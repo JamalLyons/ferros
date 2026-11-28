@@ -3,9 +3,9 @@
 //! [`MachOFormat`] answers the engine's container questions for 64-bit little-endian
 //! Mach-O images as mapped in a target:
 //!
-//! - **Symbol tables** (`symtab`): an image's `LC_SYMTAB`, `LC_FUNCTION_STARTS` and
-//!   executable sections, read from its mapped header and `__LINKEDIT`, including images in
-//!   the dyld shared cache, which have no file of their own.
+//! - **Symbol tables** (`symtab`): an image's `LC_SYMTAB`, `LC_FUNCTION_STARTS`,
+//!   executable sections and `__eh_frame` ranges, read from the mapped image. This
+//!   includes images in the dyld shared cache, which have no file of their own.
 //! - **Unlisted images**: code that no listed image contains (an image a backend leaves
 //!   out, or code mapped outside every image) is named from the nearest `MH_MAGIC_64`
 //!   header before it. Images in the dyld shared cache start on 4 KiB boundaries, finer
@@ -235,7 +235,7 @@ impl MappedSymbols for MachOSymbols
         self.layout.contains(address)
     }
 
-    /// Read the image's `nlist` entries and, when it records them, its function starts.
+    /// Read the image's `nlist` entries and any function starts and FDE ranges.
     fn load(&self, memory: &mut dyn TargetMemory) -> Result<Box<dyn SymbolIndex>, String>
     {
         let (at, size) = self.layout.nlist_range();
@@ -248,6 +248,12 @@ impl MappedSymbols for MachOSymbols
                 .read(at, size)
                 .map_err(|error| format!("reading the function starts at {at}: {error}"))?;
             table = table.with_function_starts(self.layout.parse_function_starts(&starts));
+        }
+        if let Some((at, size)) = self.layout.eh_frame_range() {
+            match memory.read(at, size) {
+                Ok(bytes) => table.read_function_ranges(&self.layout, at, &bytes),
+                Err(error) => tracing::debug!("reading function ranges at {at}: {error}"),
+            }
         }
         Ok(Box::new(MachOIndex {
             layout: self.layout.clone(),

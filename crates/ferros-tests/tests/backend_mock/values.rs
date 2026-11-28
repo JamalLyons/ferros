@@ -604,7 +604,7 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
         &mut session,
         &mock,
         &vars,
-        [(images.clone(), true), (listed_images, true)],
+        vec![images.clone(), listed_images],
         LIBRARY + 0x1000,
     );
 
@@ -628,26 +628,18 @@ fn check_function_pointer_batches(
     session: &mut Session,
     mock: &MockBackend,
     vars: &[ferros_core::values::scope::Variable],
-    lists: [(Vec<LoadedImage>, bool); 2],
+    lists: Vec<Vec<LoadedImage>>,
     entry: u64,
 )
 {
     let batch = ["entry", "with_dwarf"].map(|name| vars.iter().find(|var| var.name == name).unwrap().clone());
-    let mut check = |images, named: bool| {
-        let expected = if named {
-            format!("{entry:#x} <c_entry>")
-        } else {
-            format!("{entry:#x}")
-        };
+    for images in lists {
         mock.set_images(images);
         let rendered = session.format_variables(&batch, FormatOptions::default());
-        assert_eq!(rendered[0].1, expected);
+        assert_eq!(rendered[0].1, format!("{entry:#x} <c_entry>"));
         assert_eq!(rendered[1].1, format!("{:#x} <function>", BASE + 0x100));
         let refreshes = mock.take_calls().into_iter().filter(|call| *call == MockCall::Images).count();
         assert_eq!(refreshes, 1, "each batch shares one refresh");
-    };
-    for (images, named) in lists {
-        check(images, named);
     }
 }
 

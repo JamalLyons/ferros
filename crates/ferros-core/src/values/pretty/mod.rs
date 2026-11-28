@@ -43,11 +43,11 @@ pub trait PrettyPrinter: Sync
     /// Whether the printer reads a private standard library layout to render `ty`, which it
     /// matched. The formatter does not use it for a type that a Rust release older than
     /// [`OLDEST_SUPPORTED`] compiled; that value shows its raw fields and a note naming the
-    /// release instead. `true` unless overridden; layouts that rustc itself defines (enums,
-    /// slice and `str` references, boxes, trait objects) are the same in every release.
+    /// release instead. Defaults to `false`. Return `true` for matched types whose
+    /// formatting depends on a private standard library layout.
     fn reads_std_layout(&self, _ty: &Type) -> bool
     {
-        true
+        false
     }
 }
 

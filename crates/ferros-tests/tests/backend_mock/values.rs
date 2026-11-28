@@ -996,6 +996,8 @@ fn all_ones_byte_upper_bound_uses_index_signedness()
 #[test]
 fn formatting_cuts_cycles_and_lets_a_printer_recurse()
 {
+    use ferros_core::values::release::{OLDEST_SUPPORTED, RustRelease};
+
     struct FirstByte;
 
     impl PrettyPrinter for FirstByte
@@ -1015,6 +1017,11 @@ fn formatting_cuts_cycles_and_lets_a_printer_recurse()
 
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
     let unit = &mut dwarf.unit;
+    let older = RustRelease::new(OLDEST_SUPPORTED.major, OLDEST_SUPPORTED.minor - 1, 0);
+    unit.get_mut(unit.root()).set(
+        gimli::DW_AT_producer,
+        Attr::String(format!("clang LLVM (rustc version {older} (0123456789 2025-01-01))").into_bytes()),
+    );
     unit.get_mut(byte)
         .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
     let recursive = unit.add(unit.root(), gimli::DW_TAG_structure_type);
@@ -1049,6 +1056,7 @@ fn formatting_cuts_cycles_and_lets_a_printer_recurse()
         .expect("image with debug info");
     let types = image.types().expect("type table");
     let ty = types.type_named("Recursive").expect("recursive type");
+    assert_eq!(types.release(ty), Some(older));
     let mut read = |address, len| session.read_memory(address, len);
     let printers: &[&dyn PrettyPrinter] = &[&FirstByte];
     let mut formatter = ValueFormatter::new(types, RunTimeEndian::Little, options, &mut read).with_printers(printers);

@@ -62,6 +62,11 @@ pub(super) struct SharedPrinter;
 
 impl PrettyPrinter for SharedPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().and_then(SharedKind::from_name).is_some()
@@ -367,6 +372,11 @@ pub(super) struct CellPrinter;
 
 impl PrettyPrinter for CellPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name

@@ -17,6 +17,11 @@ pub(super) struct VecPrinter;
 
 impl PrettyPrinter for VecPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().is_some_and(|name| name.starts_with(VEC_NAME))
@@ -108,11 +113,6 @@ pub(super) struct SlicePrinter;
 
 impl PrettyPrinter for SlicePrinter
 {
-    fn reads_std_layout(&self, _ty: &Type) -> bool
-    {
-        false
-    }
-
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         // References and boxes of sized arrays are thin pointers.
@@ -137,11 +137,6 @@ pub(super) struct RawSlicePrinter;
 
 impl PrettyPrinter for RawSlicePrinter
 {
-    fn reads_std_layout(&self, _ty: &Type) -> bool
-    {
-        false
-    }
-
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         !matches!(ty.kind, TypeKind::Pointer(_))
@@ -165,6 +160,11 @@ pub(super) struct IntoIterPrinter;
 
 impl PrettyPrinter for IntoIterPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(ty.kind, TypeKind::Struct(_)) && ty.name.as_deref().is_some_and(|name| name.starts_with(INTO_ITER_NAME))
@@ -208,6 +208,11 @@ pub(super) struct ArrayIntoIterPrinter;
 
 impl PrettyPrinter for ArrayIntoIterPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(ty.kind, TypeKind::Struct(_))
@@ -253,11 +258,6 @@ pub(super) struct BoxPrinter;
 
 impl PrettyPrinter for BoxPrinter
 {
-    fn reads_std_layout(&self, _ty: &Type) -> bool
-    {
-        false
-    }
-
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(&ty.kind, TypeKind::Pointer(pointer) if pointer.kind == PointerKind::Box)

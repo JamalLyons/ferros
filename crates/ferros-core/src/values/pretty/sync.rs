@@ -163,6 +163,11 @@ pub(super) struct UnsafeCellPrinter;
 
 impl PrettyPrinter for UnsafeCellPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         has_prefix(ty, UNSAFE_CELL_NAME)
@@ -181,6 +186,11 @@ pub(super) struct AtomicPrinter;
 
 impl PrettyPrinter for AtomicPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         has_prefix(ty, ATOMIC_NAME)
@@ -213,6 +223,11 @@ pub(super) struct PinPrinter;
 
 impl PrettyPrinter for PinPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         has_prefix(ty, PIN_NAME)
@@ -231,6 +246,11 @@ pub(super) struct OnceCellPrinter;
 
 impl PrettyPrinter for OnceCellPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         has_prefix(ty, ONCE_CELL_NAME) || has_prefix(ty, ONCE_LOCK_NAME)
@@ -348,6 +368,11 @@ impl<'a> LockPrinter<'a>
 
 impl PrettyPrinter for LockPrinter<'_>
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         has_any_prefix(ty, MUTEX_NAMES) || has_any_prefix(ty, RW_LOCK_NAMES)
@@ -456,6 +481,11 @@ pub(super) struct GuardPrinter;
 
 impl PrettyPrinter for GuardPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         has_any_prefix(ty, MUTEX_GUARD_NAMES)

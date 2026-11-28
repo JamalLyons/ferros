@@ -60,6 +60,11 @@ pub(super) struct NewtypePrinter;
 
 impl PrettyPrinter for NewtypePrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(ty.kind, TypeKind::Struct(_)) && ty.name.as_deref().and_then(wrapper).is_some()
@@ -92,6 +97,11 @@ pub(super) struct DurationPrinter;
 
 impl PrettyPrinter for DurationPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(ty.kind, TypeKind::Struct(_)) && ty.name.as_deref() == Some(DURATION_NAME)
@@ -152,11 +162,6 @@ pub(super) struct MaybeUninitPrinter;
 
 impl PrettyPrinter for MaybeUninitPrinter
 {
-    fn reads_std_layout(&self, _ty: &Type) -> bool
-    {
-        false
-    }
-
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().is_some_and(|name| name.starts_with(MAYBE_UNINIT_NAME))
@@ -182,11 +187,6 @@ pub(super) struct PhantomPrinter;
 
 impl PrettyPrinter for PhantomPrinter
 {
-    fn reads_std_layout(&self, _ty: &Type) -> bool
-    {
-        false
-    }
-
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().is_some_and(|name| name.starts_with(PHANTOM_NAME))

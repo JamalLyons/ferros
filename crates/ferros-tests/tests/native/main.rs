@@ -44,6 +44,7 @@ mod values_maps;
 mod values_misc;
 mod values_newtypes;
 mod values_paths;
+mod values_release;
 mod values_shared;
 mod values_statics;
 mod values_std;

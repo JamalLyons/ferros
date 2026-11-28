@@ -20,10 +20,17 @@ pub(super) use self::vec::layout as vec_layout;
 use super::format::{ValueFormatter, ValueView, format_raw, unsigned};
 use super::types::{BaseEncoding, Type, TypeId, TypeKind, TypeTable};
 use crate::types::Address;
+#[cfg(doc)]
+use crate::values::release::OLDEST_SUPPORTED;
 
 const BOX_NAME: &str = "alloc::boxed::Box<";
 
 /// A type-specific formatter. Add each family as a module and register it in [`PRINTERS`].
+///
+/// A printer that reads a private standard library layout keeps one probe function per
+/// layout, so a new release that changes it needs one more arm. It keeps arms only for
+/// the releases from [`OLDEST_SUPPORTED`] on: see
+/// [`reads_std_layout`](Self::reads_std_layout).
 pub trait PrettyPrinter: Sync
 {
     /// Match the name or layout of a type. The first matching printer wins.
@@ -32,6 +39,16 @@ pub trait PrettyPrinter: Sync
     /// Render the value. Use the formatter to read memory and render children with
     /// the current limits and cycle guard.
     fn format(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> String;
+
+    /// Whether the printer reads a private standard library layout to render `ty`, which it
+    /// matched. The formatter does not use it for a type that a Rust release older than
+    /// [`OLDEST_SUPPORTED`] compiled; that value shows its raw fields and a note naming the
+    /// release instead. `true` unless overridden; layouts that rustc itself defines (enums,
+    /// slice and `str` references, boxes, trait objects) are the same in every release.
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
 }
 
 /// Built-in printers in matching order. Unmatched types use the generic formatter.
@@ -69,6 +86,25 @@ fn field<'a>(value: ValueView<'a>, name: &str, types: &TypeTable) -> Option<Valu
         return None;
     };
     value.member(layout.member(name)?, types)
+}
+
+const MAYBE_DANGLING_NAME: &str = "core::mem::maybe_dangling::MaybeDangling<";
+
+/// The value a `ManuallyDrop` holds in its `value` field.
+pub(super) fn manually_drop_value<'a>(value: ValueView<'a>, types: &TypeTable) -> Option<ValueView<'a>>
+{
+    let inner = field(value, "value", types)?;
+    Some(maybe_dangling_value(inner, types).unwrap_or(inner))
+}
+
+/// Rust 1.94 to 1.99 wrap a `ManuallyDrop`'s value in a `MaybeDangling` tuple struct.
+fn maybe_dangling_value<'a>(value: ValueView<'a>, types: &TypeTable) -> Option<ValueView<'a>>
+{
+    let ty = types.get(types.strip_aliases(value.ty))?;
+    if !ty.name.as_deref()?.starts_with(MAYBE_DANGLING_NAME) {
+        return None;
+    }
+    field(value, "__0", types)
 }
 
 fn word(bytes: &[u8], endian: RunTimeEndian) -> Option<u64>

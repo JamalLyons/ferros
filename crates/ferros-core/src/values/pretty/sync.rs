@@ -16,7 +16,11 @@
 use gimli::RunTimeEndian;
 
 use super::dyn_trait::DynMetadata;
-use super::{PrettyPrinter, fat_pointer, field, raw_layout, thin_pointer, variant_for_tag, variant_payload, vec, word};
+use super::shared::unsized_payload_element;
+use super::{
+    PrettyPrinter, fat_pointer, field, manually_drop_value, raw_layout, thin_pointer, variant_for_tag, variant_payload, vec,
+    word,
+};
 use crate::runtime::{LockState, TargetRuntime};
 use crate::types::Address;
 use crate::values::format::{ValueFormatter, ValueView, unavailable, unsigned};
@@ -277,7 +281,7 @@ fn once_lock_state<'a>(value: ValueView<'a>, types: &TypeTable, endian: RunTimeE
         ONCE_COMPLETE => {
             let uninit = unsafe_cell_value(field(value, "value", types)?, types)?;
             let manually_drop = union_field(uninit, "value", types)?;
-            Once::Set(field(manually_drop, "value", types)?)
+            Once::Set(manually_drop_value(manually_drop, types)?)
         }
         ONCE_RUNNING => Once::Running,
         ONCE_POISONED => Once::Poisoned,
@@ -562,13 +566,14 @@ fn guarded_lock(guard: ValueView<'_>, is_mutex: bool, formatter: &mut ValueForma
     match &pointer.metadata {
         PointerMetadata::Thin => {}
         PointerMetadata::Length(_) => {
-            let TypeKind::Array(array) = &payload.kind else {
-                return None;
-            };
-            if array.lengths != [None] {
+            // Only `[T]` payloads; `str` and wrapper structs show raw fields.
+            let args = lock_names
+                .iter()
+                .find_map(|prefix| lock_ty.name.as_deref()?.strip_prefix(prefix))?;
+            if !args.starts_with('[') {
                 return None;
             }
-            pointer.ty = array.element?;
+            pointer.ty = unsized_payload_element(pointer.ty, args, types)?;
         }
         PointerMetadata::Vtable(metadata) => {
             if !has_prefix(&payload, "dyn ") {

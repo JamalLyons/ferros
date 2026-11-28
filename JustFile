@@ -126,6 +126,33 @@ test-integration:
     @echo "Running integration tests..."
     @cargo test -p ferros-tests
 
+# Debuggee releases the value formatters are tested against. The window runs from
+# `fixture_oldest` (`OLDEST_SUPPORTED` in crates/ferros-core/src/values/release.rs) to the
+# newest stable; `fixture_middle` holds layout arms neither end covers; `fixture_older` is
+# the release below the window. See "Debuggee toolchains" in crates/ferros-tests/README.md.
+fixture_oldest := "1.92"
+fixture_middle := "1.97"
+fixture_older := "1.91"
+
+# Run the value integration areas with fixtures built by another debuggee toolchain:
+# oldest, middle, pinned, stable (newest), older (below the window: `values_release` only),
+# or any rustup toolchain name. The debugger itself still builds with rust-toolchain.toml.
+test-values WHICH="pinned":
+    #!/usr/bin/env sh
+    set -eu
+    filter=values
+    case "{{WHICH}}" in
+        oldest) toolchain="{{fixture_oldest}}" ;;
+        middle) toolchain="{{fixture_middle}}" ;;
+        pinned) toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml) ;;
+        stable) toolchain=stable ;;
+        older) toolchain="{{fixture_older}}"; filter=values_release:: ;;
+        *) toolchain="{{WHICH}}" ;;
+    esac
+    echo "Value areas ($filter) with fixtures built by rustup toolchain $toolchain..."
+    rustup toolchain install "$toolchain" --profile minimal --no-self-update
+    FERROS_FIXTURE_TOOLCHAIN="$toolchain" cargo test -p ferros-tests --test native -- "$filter"
+
 # Kill fixture processes leaked by this worktree only (other worktrees keep theirs)
 kill-fixtures:
     @sh scripts/kill-worktree-fixtures.sh

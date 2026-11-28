@@ -56,6 +56,26 @@ const VALUE_FIXTURE_PREFIX: &str = "values_";
 /// tests one rustc's compilation-unit layout (#415), not the formatters.
 const PINNED_FIXTURES: &[&str] = &["values_packed"];
 
+/// Linker arguments Cargo passes for one fixture (`cargo::rustc-link-arg-bin` below), which
+/// the alternate build must pass too.
+const FIXTURE_LINK_ARGS: &[(&str, &str)] = &[
+    // The assembly fixture has an interior label. Omit the linker's function-start list,
+    // which can classify that label as an entry.
+    ("values_misc", "-Wl,-no_function_starts"),
+];
+
+/// The `dispatch2` items the value fixtures use. Cargo's `dispatch2` is compiled by the
+/// pinned toolchain, and another `rustc` cannot link its rlib, so the alternate build
+/// compiles this stand-in with the same `extern` declaration instead. Edition 2021 keeps
+/// the `unsafe` keyword out of the source.
+const DISPATCH_STAND_IN: &str = "#![no_std]
+use core::ffi::c_void;
+use core::ptr::NonNull;
+extern \"C\" {
+    pub fn dispatch_get_specific(key: NonNull<c_void>) -> *mut c_void;
+}
+";
+
 /// The fixtures use edition 2024, which Rust 1.85 introduced.
 const FIRST_EDITION_2024_MINOR: u32 = 85;
 
@@ -116,9 +136,9 @@ fn main()
         println!("cargo::rustc-link-arg-bin=ferros-fixture-{fixture}={}", object.display());
         objects.push((fixture, object));
     }
-    // The assembly fixture has an interior label. Omit the linker's function-start
-    // list, which can classify that label as an entry.
-    println!("cargo::rustc-link-arg-bin=ferros-fixture-values_misc=-Wl,-no_function_starts");
+    for (fixture, arg) in FIXTURE_LINK_ARGS {
+        println!("cargo::rustc-link-arg-bin=ferros-fixture-{fixture}={arg}");
+    }
     let library = out_dir.join("libferros_alias_fixture.dylib");
     let status = Command::new("cc")
         .args(["-arch", "arm64", "-dynamiclib"])
@@ -243,6 +263,7 @@ fn build_value_fixtures(toolchain: &str, directory: &Path, objects: &[(&str, Pat
         "no fixtures/{VALUE_FIXTURE_PREFIX}*.rs to build with {toolchain}"
     );
     fs::create_dir_all(directory).unwrap_or_else(|err| panic!("create {}: {err}", directory.display()));
+    let dispatch = build_dispatch_stand_in(&rustc, directory);
 
     let builds: Vec<_> = names
         .iter()
@@ -253,13 +274,23 @@ fn build_value_fixtures(toolchain: &str, directory: &Path, objects: &[(&str, Pat
                 .current_dir(workspace)
                 .arg(format!("--crate-name=ferros_fixture_{name}"))
                 .args(FIXTURE_RUSTC_ARGS)
-                .arg(format!("-Cincremental={}", directory.join("incremental").join(name).display()))
+                .arg(format!(
+                    "-Cincremental={}",
+                    directory.join("incremental").join(name).display()
+                ))
+                .arg("--extern")
+                .arg(format!("dispatch2={}", dispatch.display()))
                 .arg(&source)
                 .arg("-o")
                 .arg(directory.join(format!("ferros-fixture-{name}")));
             for (fixture, object) in objects {
                 if fixture == name {
                     command.arg(format!("-Clink-arg={}", object.display()));
+                }
+            }
+            for (fixture, arg) in FIXTURE_LINK_ARGS {
+                if fixture == name {
+                    command.arg(format!("-Clink-arg={arg}"));
                 }
             }
             let child = command
@@ -285,6 +316,35 @@ fn build_value_fixtures(toolchain: &str, directory: &Path, objects: &[(&str, Pat
         );
     }
     release
+}
+
+/// Compiles [`DISPATCH_STAND_IN`] with `rustc` into `directory` and returns the rlib.
+fn build_dispatch_stand_in(rustc: &Path, directory: &Path) -> PathBuf
+{
+    let source = directory.join("dispatch2.rs");
+    let rlib = directory.join("libdispatch2.rlib");
+    fs::write(&source, DISPATCH_STAND_IN).unwrap_or_else(|err| panic!("write {}: {err}", source.display()));
+    let output = Command::new(rustc)
+        .args([
+            "--edition=2021",
+            "--crate-type=rlib",
+            "--crate-name=dispatch2",
+            "--cap-lints=warn",
+        ])
+        .arg(&source)
+        .arg("-o")
+        .arg(&rlib)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|err| panic!("run {} for the dispatch2 stand-in: {err}", rustc.display()));
+    assert!(
+        output.status.success(),
+        "{} failed to build the dispatch2 stand-in: {}\n{}",
+        rustc.display(),
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    rlib
 }
 
 /// The `rustc` of an installed rustup toolchain.

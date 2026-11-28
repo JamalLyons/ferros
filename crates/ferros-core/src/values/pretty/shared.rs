@@ -177,14 +177,7 @@ fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian)
                 .name
                 .as_deref()
                 .and_then(strings::unsized_byte_string_kind);
-            let ty = types.get(unwrap_slice_wrappers(ty, types)?)?;
-            let TypeKind::Array(array) = &ty.kind else {
-                return None;
-            };
-            if array.lengths != [None] {
-                return None;
-            }
-            let element = array.element?;
+            let element = unsized_payload_element(ty, args, types)?;
             let is_byte = types.get(types.strip_aliases(element)).is_some_and(|byte| {
                 byte.size == Some(1)
                     && matches!(
@@ -223,8 +216,39 @@ fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian)
     })
 }
 
+/// The element type `T` of an unsized payload whose generic arguments are `args`. One arm
+/// per layout:
+///
+/// - Rust 1.98 and newer type the payload `[T]`, or a wrapper struct such as `Path` that
+///   holds it ([`unwrap_slice_wrappers`]).
+/// - Rust 1.97 and older type it as the element instead ([`element_payload`]).
+pub(super) fn unsized_payload_element(payload: TypeId, args: &str, types: &TypeTable) -> Option<TypeId>
+{
+    let slice = unwrap_slice_wrappers(payload, types).and_then(|ty| types.get(ty));
+    match slice.as_deref().map(|ty| &ty.kind) {
+        Some(TypeKind::Array(array)) if array.lengths == [None] => array.element,
+        Some(TypeKind::Array(_)) => None,
+        _ => element_payload(payload, args, types),
+    }
+}
+
+/// Rust 1.97 and older: the element type that stands for an unsized payload. The `T` of an
+/// `Rc<[T]>` and the `u8` of an `Rc<str>` are the payload's own type; a wrapper struct
+/// such as `Path` ends in a byte field instead of a byte slice.
+fn element_payload(payload: TypeId, args: &str, types: &TypeTable) -> Option<TypeId>
+{
+    let payload = types.strip_aliases(payload);
+    let name = types.get(payload)?.name.clone()?;
+    if args.starts_with(&format!("[{name}]")) || ((args == "str>" || args.starts_with("str,")) && name == "u8") {
+        return Some(payload);
+    }
+    let element = unwrap_slice_wrappers(payload, types)?;
+    (element != payload && matches!(types.get(element)?.kind, TypeKind::Base(_))).then_some(element)
+}
+
 /// The `[T]` under an unsized payload: the payload itself, or the slice that wrapper
 /// structs such as `Path`, `OsStr` and `CStr` hold as a single `inner` field at offset 0.
+/// Before Rust 1.98 the innermost field is the element type instead of a slice.
 fn unwrap_slice_wrappers(mut ty: TypeId, types: &TypeTable) -> Option<TypeId>
 {
     for _ in 0..=MAX_WRAPPERS {

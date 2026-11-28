@@ -13,6 +13,11 @@ pub(super) struct EnumPrinter;
 
 impl PrettyPrinter for EnumPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        false
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(ty.kind, TypeKind::Enum(_) | TypeKind::Enumeration(_))

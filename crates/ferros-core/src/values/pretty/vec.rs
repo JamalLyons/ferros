@@ -3,7 +3,7 @@
 
 use gimli::RunTimeEndian;
 
-use super::{BOX_NAME, PrettyPrinter, fat_pointer, field, raw_layout, thin_pointer, usize_value};
+use super::{BOX_NAME, PrettyPrinter, fat_pointer, field, manually_drop_value, raw_layout, thin_pointer, usize_value};
 use crate::types::Address;
 use crate::values::format::{ValueFormatter, ValueView, unavailable};
 use crate::values::types::{PointerKind, Type, TypeId, TypeKind, TypeTable};
@@ -108,6 +108,11 @@ pub(super) struct SlicePrinter;
 
 impl PrettyPrinter for SlicePrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        false
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         // References and boxes of sized arrays are thin pointers.
@@ -132,6 +137,11 @@ pub(super) struct RawSlicePrinter;
 
 impl PrettyPrinter for RawSlicePrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        false
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         !matches!(ty.kind, TypeKind::Pointer(_))
@@ -228,7 +238,7 @@ fn array_into_iter_layout<'a>(
     };
     let element = layout.template_param("T")?.ty?;
     let size = types.get(element)?.size?;
-    let state = field(value, "inner", types).map_or(value, |inner| field(inner, "value", types).unwrap_or(inner));
+    let state = field(value, "inner", types).map_or(value, |inner| manually_drop_value(inner, types).unwrap_or(inner));
     let alive = field(state, "alive", types)?;
     let start = usize_value(field(alive, "start", types)?, types, endian)?;
     let end = usize_value(field(alive, "end", types)?, types, endian)?;
@@ -243,6 +253,11 @@ pub(super) struct BoxPrinter;
 
 impl PrettyPrinter for BoxPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        false
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(&ty.kind, TypeKind::Pointer(pointer) if pointer.kind == PointerKind::Box)

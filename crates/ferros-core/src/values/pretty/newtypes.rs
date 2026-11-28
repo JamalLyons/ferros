@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use gimli::RunTimeEndian;
 
-use super::{PrettyPrinter, field, raw_layout, word};
+use super::{PrettyPrinter, field, manually_drop_value, raw_layout, word};
 use crate::values::format::{ValueFormatter, ValueView};
 use crate::values::types::{BaseEncoding, Type, TypeKind, TypeTable};
 
@@ -23,13 +23,16 @@ enum Style
     Named(&'static str),
 }
 
-/// Wrappers that hold one field: type path (generic arguments excluded), field, style.
+/// Wrappers that hold one field: type path (generic arguments excluded), field, style. A
+/// type that moved or changed between releases has one row per layout.
 const WRAPPERS: &[(&str, &str, Style)] = &[
     ("core::num::nonzero::NonZero", "__0", Style::Transparent),
     ("core::mem::manually_drop::ManuallyDrop", "value", Style::Transparent),
     ("core::num::wrapping::Wrapping", "__0", Style::Named("Wrapping")),
     ("core::num::saturating::Saturating", "__0", Style::Named("Saturating")),
     ("std::thread::id::ThreadId", "__0", Style::Named("ThreadId")),
+    // Rust 1.92 and older.
+    ("std::thread::ThreadId", "__0", Style::Named("ThreadId")),
 ];
 
 // rustc's scalar-valid-range types behind `NonZero`, `Duration` and `RawVec` capacities,
@@ -68,7 +71,12 @@ impl PrettyPrinter for NewtypePrinter
         let Some((name, style)) = types.get(value.ty).and_then(|ty| ty.name.as_deref().and_then(wrapper)) else {
             return raw_layout(value, formatter);
         };
-        let Some(inner) = field(value, name, types) else {
+        let inner = if name == "value" {
+            manually_drop_value(value, types)
+        } else {
+            field(value, name, types)
+        };
+        let Some(inner) = inner else {
             return raw_layout(value, formatter);
         };
         let text = formatter.format(inner);
@@ -144,6 +152,11 @@ pub(super) struct MaybeUninitPrinter;
 
 impl PrettyPrinter for MaybeUninitPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        false
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().is_some_and(|name| name.starts_with(MAYBE_UNINIT_NAME))
@@ -169,6 +182,11 @@ pub(super) struct PhantomPrinter;
 
 impl PrettyPrinter for PhantomPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        false
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().is_some_and(|name| name.starts_with(PHANTOM_NAME))
@@ -212,6 +230,8 @@ mod tests
     {
         assert!(wrapper("std::thread::id::ThreadId").is_some());
         assert!(wrapper("std::thread::id::ThreadIdx").is_none());
+        assert!(wrapper("std::thread::ThreadId").is_some());
+        assert!(wrapper("std::thread::ThreadIdx").is_none());
         assert!(wrapper("core::num::nonzero::NonZero<u32>").is_some());
         assert!(wrapper("core::num::nonzero::NonZeroU32").is_none());
         assert!(wrapper("core::num::niche_types::Nanoseconds").is_some());

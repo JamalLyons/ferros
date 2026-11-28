@@ -128,6 +128,13 @@ fn print_follows_fields_of_the_active_enum_variant()
     print_paths(SAMPLES, FAILURES);
 }
 
+/// `vd.head` of the fixture's `VecDeque`. Rust 1.97 wraps the index in a newtype.
+#[cfg(fixture_rustc_at_least = "1.97")]
+const VEC_DEQUE_HEAD: &str =
+    "alloc::collections::vec_deque::index::WrappedIndex = alloc::collections::vec_deque::index::WrappedIndex(2)";
+#[cfg(not(fixture_rustc_at_least = "1.97"))]
+const VEC_DEQUE_HEAD: &str = "usize = 2";
+
 #[test]
 fn print_follows_smart_pointers_and_indexes_more_containers()
 {
@@ -149,10 +156,7 @@ fn print_follows_smart_pointers_and_indexes_more_containers()
         ("cell_struct.y", "i32 = 32"),
         ("(*weak).id", "u16 = 9"),
         // The buffer wraps: head 2 of capacity 4, so logical [3, 4, 5, 6] is stored [5, 6, 3, 4].
-        (
-            "vd.head",
-            "alloc::collections::vec_deque::index::WrappedIndex = alloc::collections::vec_deque::index::WrappedIndex(2)",
-        ),
+        ("vd.head", VEC_DEQUE_HEAD),
         (
             "vd",
             "alloc::collections::vec_deque::VecDeque<u32, alloc::alloc::Global> = [3, 4, 5, 6] (len: 4, capacity: 4)",

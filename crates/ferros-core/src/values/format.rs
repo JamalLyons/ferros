@@ -8,6 +8,7 @@ use gimli::RunTimeEndian;
 
 use super::location::{Unavailable, value_size};
 use super::pretty::{PRINTERS, PrettyPrinter};
+use super::release::{RustRelease, older_release_note};
 use super::types::{BaseEncoding, Member, PointerKind, PointerType, Type, TypeId, TypeKind, TypeTable};
 use crate::error::Result as DebuggerResult;
 use crate::symbols::BinaryImage;
@@ -96,6 +97,8 @@ pub struct ValueFormatter<'a>
     depth: usize,
     remaining: usize,
     in_pointee: bool,
+    // Inside the raw fields of a value from a release older than the printers know.
+    in_older_release: bool,
 }
 
 impl<'a> ValueFormatter<'a>
@@ -120,6 +123,7 @@ impl<'a> ValueFormatter<'a>
             depth: 0,
             remaining: MAX_NODES,
             in_pointee: false,
+            in_older_release: false,
         }
     }
 
@@ -290,7 +294,17 @@ impl<'a> ValueFormatter<'a>
         }
         let value = ValueView { ty: id, bytes, address };
         if let Some(printer) = printer {
-            return printer.format(value, self);
+            let older = printer
+                .reads_std_layout(&ty)
+                .then(|| self.types().release(id))
+                .flatten()
+                .filter(|release| !release.is_supported());
+            match older {
+                None => return printer.format(value, self),
+                Some(release) if !self.in_older_release => return self.format_older_release(value, &ty, release),
+                // A field of such a value: raw too, and the outer value carries the note.
+                Some(_) => {}
+            }
         }
         let name = ty.name.as_deref().unwrap_or("?");
         match &ty.kind {
@@ -305,6 +319,24 @@ impl<'a> ValueFormatter<'a>
             TypeKind::Unreadable(reason) => unavailable(reason),
             _ => format_raw(Ok(value.bytes)),
         }
+    }
+
+    /// A standard library value from a release older than the printers know: its raw
+    /// fields, then the note naming the release. Standard library fields from that release
+    /// are raw as well, without a note of their own.
+    fn format_older_release(&mut self, value: ValueView<'_>, ty: &Type, release: RustRelease) -> String
+    {
+        let name = ty.name.as_deref();
+        let previous = std::mem::replace(&mut self.in_older_release, true);
+        let raw = match &ty.kind {
+            TypeKind::Struct(fields) | TypeKind::Union(fields) if !ty.declaration => {
+                self.format_members(value, &fields.members, name)
+            }
+            TypeKind::Tuple(fields) if !ty.declaration => self.format_members(value, &fields.members, None),
+            _ => format_raw(Ok(value.bytes)),
+        };
+        self.in_older_release = previous;
+        format!("{raw} {}", older_release_note(release))
     }
 
     fn printer(&self, ty: &Type) -> Option<&'a dyn PrettyPrinter>

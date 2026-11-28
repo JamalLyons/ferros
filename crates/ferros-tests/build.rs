@@ -5,7 +5,8 @@
 //! formatter tests. Cargo builds every fixture with the pinned toolchain. With
 //! `FERROS_FIXTURE_TOOLCHAIN` set to a rustup toolchain (`1.92`, `1.100.1`, `stable`), this
 //! script also compiles each `fixtures/values_*.rs` Cargo binary with that toolchain's
-//! `rustc`, using the flags Cargo uses for the fixtures, into `$OUT_DIR/fixture-toolchain/`.
+//! `rustc`, using the flags Cargo uses for the fixtures, into a fresh subdirectory of
+//! `$OUT_DIR/fixture-toolchain/`. Each test binary embeds its own build's directory.
 //! `Fixture::stable` (and so `fixture!`) returns those builds instead of Cargo's. The
 //! debugger, the test binaries and the packed-DWARF fixture still build with the pinned
 //! toolchain.
@@ -19,8 +20,9 @@
 #![allow(clippy::large_stack_arrays)]
 
 use std::ffi::OsStr;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{self, Command, Stdio};
 use std::{env, fs};
 
 /// `(source, compiler flags, fixture)`.
@@ -149,23 +151,44 @@ fn main()
         .expect("run cc to build the dyld alias library");
     assert!(status.success(), "cc failed to build {ALIAS_LIBRARY_SOURCE}: {status}");
 
-    let toolchain_dir = out_dir.join("fixture-toolchain");
-    // A build for another toolchain, or of a removed fixture, must not linger. The
-    // incremental cache is rebuilt too: it is specific to one compiler.
-    if toolchain_dir.exists() {
-        fs::remove_dir_all(&toolchain_dir).unwrap_or_else(|err| panic!("remove {}: {err}", toolchain_dir.display()));
-    }
     let Some(toolchain) = toolchain else {
         pinned.emit_debuggee();
         return;
     };
-    let debuggee = build_value_fixtures(&toolchain, &toolchain_dir, &objects);
+    let rustc = toolchain_rustc(&toolchain);
+    // `rustup update` replaces the compiler of a channel such as `stable`.
+    println!("cargo::rerun-if-changed={}", rustc.display());
+    let debuggee = Release::of(&rustc);
+    let toolchain_dir = new_fixture_directory(&out_dir, &debuggee);
+    build_value_fixtures(&toolchain, &rustc, &debuggee, &toolchain_dir, &objects);
     println!(
         "cargo::warning=value fixtures built with rustc {} ({TOOLCHAIN_VAR}={toolchain})",
         debuggee.text
     );
     println!("cargo::rustc-env=FERROS_FIXTURE_TOOLCHAIN_DIR={}", toolchain_dir.display());
     debuggee.emit_debuggee();
+}
+
+/// Reserve a directory for this build. Cargo reuses `OUT_DIR` when the environment
+/// changes, so keep previously published directories intact until `cargo clean`.
+fn new_fixture_directory(out_dir: &Path, release: &Release) -> PathBuf
+{
+    let root = out_dir.join("fixture-toolchain").join(&release.text);
+    fs::create_dir_all(&root).unwrap_or_else(|err| panic!("create {}: {err}", root.display()));
+    // Loader-reported image paths are compared with fixture paths.
+    let root = root
+        .canonicalize()
+        .unwrap_or_else(|err| panic!("resolve {}: {err}", root.display()));
+    let pid = process::id();
+    let mut generation = 0_u64;
+    loop {
+        let directory = root.join(format!("{pid}-{generation}"));
+        match fs::create_dir(&directory) {
+            Ok(()) => return directory,
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => generation += 1,
+            Err(err) => panic!("create {}: {err}", directory.display()),
+        }
+    }
 }
 
 fn build_packed_fixture(out_dir: &Path)
@@ -232,14 +255,9 @@ impl Release
     }
 }
 
-/// Compiles every value fixture with `toolchain` into `directory`, in parallel, and returns
-/// that toolchain's release.
-fn build_value_fixtures(toolchain: &str, directory: &Path, objects: &[(&str, PathBuf)]) -> Release
+/// Compiles every value fixture with the alternate `rustc` into `directory`, in parallel.
+fn build_value_fixtures(toolchain: &str, rustc: &Path, release: &Release, directory: &Path, objects: &[(&str, PathBuf)])
 {
-    let rustc = toolchain_rustc(toolchain);
-    // `rustup update` replaces the compiler of a channel such as `stable`.
-    println!("cargo::rerun-if-changed={}", rustc.display());
-    let release = Release::of(&rustc);
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"));
     // Cargo compiles workspace members from the workspace root with a root-relative source
     // path, which then names the compilation unit in the DWARF. Do the same.
@@ -262,14 +280,13 @@ fn build_value_fixtures(toolchain: &str, directory: &Path, objects: &[(&str, Pat
         !names.is_empty(),
         "no fixtures/{VALUE_FIXTURE_PREFIX}*.rs to build with {toolchain}"
     );
-    fs::create_dir_all(directory).unwrap_or_else(|err| panic!("create {}: {err}", directory.display()));
-    let dispatch = build_dispatch_stand_in(&rustc, directory);
+    let dispatch = build_dispatch_stand_in(rustc, directory);
 
     let builds: Vec<_> = names
         .iter()
         .map(|name| {
             let source = package.join("fixtures").join(format!("{name}.rs"));
-            let mut command = Command::new(&rustc);
+            let mut command = Command::new(rustc);
             command
                 .current_dir(workspace)
                 .arg(format!("--crate-name=ferros_fixture_{name}"))
@@ -315,7 +332,6 @@ fn build_value_fixtures(toolchain: &str, directory: &Path, objects: &[(&str, Pat
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    release
 }
 
 /// Compiles [`DISPATCH_STAND_IN`] with `rustc` into `directory` and returns the rlib.

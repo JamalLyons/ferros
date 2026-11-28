@@ -6,13 +6,15 @@ use std::fs;
 use std::process::Command;
 use std::time::Duration;
 
+use ferros_core::objfile::{ObjectFormat, TargetMemory};
 use ferros_core::values::format::FormatOptions;
-use ferros_core::{Address, BreakpointLocation, StopEvent};
+use ferros_core::{Address, BreakpointLocation, Session, StopEvent};
+use ferros_macos::MachOFormat;
 use ferros_tests::symbols::raw_symbol_address;
 use ferros_tests::{Fixture, fixture, harness, scratch, transcript};
-use object::LittleEndian;
 use object::macho::{LC_FUNCTION_STARTS, MachHeader64};
 use object::read::macho::MachHeader as _;
+use object::{LittleEndian, Object, ObjectSection};
 
 /// Values checked against addresses read from the same run.
 const OTHERS: &[&str] = &[
@@ -236,6 +238,69 @@ fn assert_function_pointer_names(t: &harness::TestContext, fixture: &Fixture, ex
         };
         assert_eq!(d.format_variable(&callback, FormatOptions::default()).1, expected, "{name}");
     }
+}
+
+#[test]
+fn mapped_symbols_read_function_ranges_only_on_the_first_entry_lookup()
+{
+    struct CountReads<'a>
+    {
+        session: &'a mut Session,
+        section: (Address, usize),
+        reads: usize,
+    }
+
+    impl TargetMemory for CountReads<'_>
+    {
+        fn read(&mut self, at: Address, len: usize) -> Result<Vec<u8>, String>
+        {
+            self.reads += usize::from((at, len) == self.section);
+            self.session
+                .backend_mut()
+                .read_memory(at, len)
+                .map_err(|error| error.to_string())
+        }
+    }
+
+    harness::run(|t| {
+        let fixture = fixture!("values_misc");
+        let mut d = t.launch(&fixture);
+        let entry = raw_symbol_address(&mut d, &fixture, "_ferros_callback_entry");
+        let marker = raw_symbol_address(&mut d, &fixture, "_ferros_callback_marker");
+        let image = d
+            .images()
+            .expect("images")
+            .into_iter()
+            .find(|image| image.path == fixture.path())
+            .expect("fixture image");
+        let data = fs::read(fixture.path()).expect("read fixture");
+        let file = object::File::parse(data.as_slice()).expect("parse fixture");
+        let eh_frame = file.section_by_name("__eh_frame").expect("mapped unwind section");
+        let at = d
+            .runtime_address(&image, eh_frame.address())
+            .expect("image mapping")
+            .expect("section address");
+        let size = usize::try_from(eh_frame.size()).expect("section size");
+        let mut memory = CountReads {
+            session: &mut d,
+            section: (at, size),
+            reads: 0,
+        };
+        let symbols = MachOFormat::default()
+            .mapped_symbols(&mut memory, image.load_address)
+            .expect("symbol layout");
+        let index = symbols.load(&mut memory).expect("symbol table");
+        let key = index.lookup(entry).expect("containing lookup");
+        assert_eq!(memory.reads, 0, "containing lookups should leave function ranges unread");
+        assert_eq!(index.lookup_entry(&mut memory, entry), Some(key));
+        assert_eq!(memory.reads, 1, "the first entry lookup reads function ranges");
+        assert_eq!(
+            index.lookup_entry(&mut memory, marker),
+            None,
+            "the FDE covers the interior label"
+        );
+        assert_eq!(memory.reads, 1, "subsequent entry lookups reuse function ranges");
+    });
 }
 
 /// Remove just the command so the copy keeps the same sections, addresses and UUID.

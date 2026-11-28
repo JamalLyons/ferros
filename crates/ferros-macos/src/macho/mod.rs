@@ -28,7 +28,7 @@ pub mod image;
 pub(crate) mod symtab;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use ferros_core::error::Result as EngineResult;
 use ferros_core::objfile::{
@@ -235,7 +235,7 @@ impl MappedSymbols for MachOSymbols
         self.layout.contains(address)
     }
 
-    /// Read the image's `nlist` entries and any function starts and FDE ranges.
+    /// Read the image's `nlist` entries and any function starts. FDE ranges are loaded on demand.
     fn load(&self, memory: &mut dyn TargetMemory) -> Result<Box<dyn SymbolIndex>, String>
     {
         let (at, size) = self.layout.nlist_range();
@@ -249,15 +249,10 @@ impl MappedSymbols for MachOSymbols
                 .map_err(|error| format!("reading the function starts at {at}: {error}"))?;
             table = table.with_function_starts(self.layout.parse_function_starts(&starts));
         }
-        if let Some((at, size)) = self.layout.eh_frame_range() {
-            match memory.read(at, size) {
-                Ok(bytes) => table.read_function_ranges(&self.layout, at, &bytes),
-                Err(error) => tracing::debug!("reading function ranges at {at}: {error}"),
-            }
-        }
         Ok(Box::new(MachOIndex {
             layout: self.layout.clone(),
             table,
+            fde_ranges: OnceLock::new(),
         }))
     }
 
@@ -272,6 +267,8 @@ struct MachOIndex
 {
     layout: SymtabLayout,
     table: SymbolTable,
+    /// Sorted FDE starts with the maximum exclusive end at or before each start.
+    fde_ranges: OnceLock<Vec<(u64, u64)>>,
 }
 
 impl SymbolIndex for MachOIndex
@@ -283,9 +280,21 @@ impl SymbolIndex for MachOIndex
             .map(|strx| SymbolKey(u64::from(strx)))
     }
 
-    fn lookup_entry(&self, address: Address) -> Option<SymbolKey>
+    fn lookup_entry(&self, memory: &mut dyn TargetMemory, address: Address) -> Option<SymbolKey>
     {
-        self.table.entry(address).map(|strx| SymbolKey(u64::from(strx)))
+        let ranges = self.fde_ranges.get_or_init(|| {
+            let Some((at, size)) = self.layout.eh_frame_range() else {
+                return Vec::new();
+            };
+            match memory.read(at, size) {
+                Ok(bytes) => SymbolTable::read_function_ranges(&self.layout, at, &bytes),
+                Err(error) => {
+                    tracing::debug!("reading function ranges at {at}: {error}");
+                    Vec::new()
+                }
+            }
+        });
+        self.table.entry(address, ranges).map(|strx| SymbolKey(u64::from(strx)))
     }
 
     fn symbols(&self) -> Box<dyn Iterator<Item = (Address, SymbolKey)> + '_>

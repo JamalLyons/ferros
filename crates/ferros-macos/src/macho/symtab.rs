@@ -337,8 +337,6 @@ pub(crate) struct SymbolTable
     symbols: Vec<(u64, u32)>,
     /// Sorted runtime addresses of function starts, when the image records them.
     function_starts: Option<Vec<u64>>,
-    /// Sorted FDE starts with the maximum exclusive end at or before each start.
-    fde_ranges: Vec<(u64, u64)>,
 }
 
 impl SymbolTable
@@ -353,8 +351,8 @@ impl SymbolTable
         self
     }
 
-    /// Record the explicit address ranges from the mapped `__eh_frame` FDEs.
-    pub(crate) fn read_function_ranges(&mut self, layout: &SymtabLayout, at: Address, bytes: &[u8])
+    /// Index the explicit address ranges from the mapped `__eh_frame` FDEs.
+    pub(crate) fn read_function_ranges(layout: &SymtabLayout, at: Address, bytes: &[u8]) -> Vec<(u64, u64)>
     {
         let bases = BaseAddresses::default().set_eh_frame(at.value()).set_text(layout.text_at);
         let section = EhFrame::new(bytes, DwarfEndian);
@@ -391,7 +389,7 @@ impl SymbolTable
             max_end = max_end.max(*end);
             *end = max_end;
         }
-        self.fde_ranges = ranges;
+        ranges
     }
 
     /// Every symbol, `(runtime address, string table index)`, sorted by address.
@@ -425,13 +423,13 @@ impl SymbolTable
     /// The string table index of the symbol at a function's entry. An FDE start
     /// confirms an entry, and an address within its range is an interior label.
     /// Outside FDE coverage, require a recorded function start if the list is present.
-    pub(crate) fn entry(&self, address: Address) -> Option<u32>
+    pub(crate) fn entry(&self, address: Address, fde_ranges: &[(u64, u64)]) -> Option<u32>
     {
         let address = address.value();
         let index = self.symbols.binary_search_by_key(&address, |&(start, _)| start).ok()?;
         let strx = self.symbols[index].1;
-        let below = self.fde_ranges.partition_point(|&(start, _)| start <= address);
-        if let Some(&(start, end)) = self.fde_ranges[..below].last()
+        let below = fde_ranges.partition_point(|&(start, _)| start <= address);
+        if let Some(&(start, end)) = fde_ranges[..below].last()
             && address < end
         {
             return (address == start).then_some(strx);
@@ -596,7 +594,11 @@ mod tests
         assert_eq!(at(0x1_0000_2000), None, "data");
         assert_eq!(at(0x1_0000_0ffc), None, "before the section");
 
-        assert_eq!(table.entry(Address::new(0x1_0000_1000)), Some(1), "no function-start data");
+        assert_eq!(
+            table.entry(Address::new(0x1_0000_1000), &[]),
+            Some(1),
+            "no function-start data"
+        );
     }
 
     #[test]
@@ -617,7 +619,7 @@ mod tests
         assert_eq!(at(0x1_0000_1110), None, "inside an unnamed function");
         assert_eq!(at(0x1_0000_1014), Some(2), "containing lookup still uses the interior symbol");
 
-        let entry = |address| table.entry(Address::new(address));
+        let entry = |address| table.entry(Address::new(address), &[]);
         assert_eq!(entry(0x1_0000_1000), Some(1));
         assert_eq!(entry(0x1_0000_1010), None, "inside foo");
         assert_eq!(entry(0x1_0000_1014), None, "inside foo at a named label");
@@ -627,8 +629,8 @@ mod tests
         // address is an entry.
         let table = layout.parse_symbols(&nlist(1, N_SECT.0 | 1, 1, 0x1_0000_1000));
         assert_eq!(table.lookup(&layout, Address::new(0x1_0000_1110)), Some(1));
-        assert_eq!(table.entry(Address::new(0x1_0000_1000)), Some(1));
-        assert_eq!(table.entry(Address::new(0x1_0000_1010)), None);
+        assert_eq!(table.entry(Address::new(0x1_0000_1000), &[]), Some(1));
+        assert_eq!(table.entry(Address::new(0x1_0000_1010), &[]), None);
     }
 
     #[test]
@@ -642,7 +644,7 @@ mod tests
             .zip(addresses)
             .flat_map(|(strx, address)| nlist(strx, N_SECT.0, 1, address))
             .collect::<Vec<_>>();
-        let mut table = layout.parse_symbols(&symbols);
+        let table = layout.parse_symbols(&symbols);
 
         fn push_fde(bytes: &mut Vec<u8>, start: u64, len: u64, cie_offset: usize)
         {
@@ -661,10 +663,10 @@ mod tests
         push_fde(&mut bytes, start, 0x40, 0);
         bytes.extend_from_slice(&[1, 0, 0, 0, 0xff]); // A record too short for its ID.
         push_fde(&mut bytes, start + 0x50, 4, 0);
-        table.read_function_ranges(&layout, Address::new(0x1_0000_3000), &bytes);
+        let ranges = SymbolTable::read_function_ranges(&layout, Address::new(0x1_0000_3000), &bytes);
 
-        assert_eq!(table.fde_ranges, [(start, start + 0x40), (start + 0x10, start + 0x40)]);
-        let entry = |address| table.entry(Address::new(address));
+        assert_eq!(ranges, [(start, start + 0x40), (start + 0x10, start + 0x40)]);
+        let entry = |address| table.entry(Address::new(address), &ranges);
         assert_eq!(entry(start), Some(1), "outer FDE start");
         assert_eq!(entry(start + 0x10), Some(2), "overlapping FDE start");
         assert_eq!(entry(start + 0x18), None, "zero-length FDE does not confirm a start");

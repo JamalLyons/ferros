@@ -54,8 +54,39 @@ enum Huge
     Large([u8; 2 << 20]),
 }
 
+// Four MiB, with distinct values to check both small and large offsets.
+static BIG: [u32; 1 << 20] = {
+    let mut table = [0; 1 << 20];
+    table[3] = 42;
+    table[(1 << 20) - 1] = 99;
+    table
+};
+
+#[repr(C)]
+struct BigLocal
+{
+    padding: [u8; 1 << 20],
+    field: u32,
+}
+
+#[inline(never)]
+fn inspect_large_values()
+{
+    #[expect(clippy::large_stack_arrays, reason = "the test needs a local over the read limit")]
+    let big_local = BigLocal {
+        padding: [0; 1 << 20],
+        field: 73,
+    };
+    black_box(&big_local); // BREAK: inspect_large_values
+    black_box(&BIG);
+}
+
 fn main()
 {
+    if std::env::args().any(|arg| arg == "--large-values") {
+        inspect_large_values();
+        return;
+    }
     let p = Point {
         inner: Inner { x: 5, y: -9 },
         label: "origin",
@@ -118,6 +149,8 @@ fn main()
     vd.drain(..2);
     vd.extend([4, 5, 6]);
     let raw_slice: *const [u16] = storage_u16();
+    let rc_raw = Rc::new(raw);
+    let rc_raw_slice = Rc::new(raw_slice);
     let text = String::from("hey");
     let cow_borrowed: Cow<'_, str> = Cow::Borrowed("cow");
     let cow_owned: Cow<'_, [u8]> = Cow::Owned(vec![7, 8]);
@@ -129,7 +162,7 @@ fn main()
     black_box((&shape, &sq, &empty_shape, &opt, &none, &res_ok, &res_err, &opt_ref, &ordering));
     black_box((&maybe_order, &opt_ptr, &single, &huge));
     black_box((&rc, &arc, &pinned, &cell, &cell_struct, &weak, &dangling, &vd, &raw_slice));
-    black_box(&empty_weak);
+    black_box((&empty_weak, &rc_raw, &rc_raw_slice));
     black_box((&text, &cow_borrowed, &cow_owned));
 }
 

@@ -10,6 +10,7 @@ use ferros_core::symbols::ImageDescriptor;
 use ferros_core::types::{Address, BuildIdentity, FrameKind, SymbolName};
 use ferros_core::values::format::{FormatOptions, ValueFormatter, ValueView};
 use ferros_core::values::location::{Unavailable, ValueLocation};
+use ferros_core::values::path::Path;
 use ferros_core::values::pretty::PrettyPrinter;
 use ferros_core::values::types::{Type, TypeKind, TypeTable};
 use ferros_core::{Session, SymbolCache};
@@ -554,7 +555,8 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
         .write_memory(Address::new(BASE + 0x300), &values)
         .expect("store pointers");
     let vars = session.selected_frame_variables().expect("read locals");
-    let mut images = session.images().expect("listed images");
+    let listed_images = session.images().expect("listed images");
+    let mut images = listed_images.clone();
     images.retain(|image| image.load_address != Address::new(LIBRARY));
     let mut print = |name: &str| {
         let var = vars.iter().find(|var| var.name == name).expect(name);
@@ -586,7 +588,7 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
     let repeated_calls = mock.take_calls();
 
     // Replace the loader snapshot without another stop or a stack trace.
-    mock.set_images(images);
+    mock.set_images(images.clone());
     assert_eq!(
         print("pair"),
         format!("Pair {{ first: {:#x}, second: {:#x} }}", LIBRARY + 0x1000, LIBRARY + 0x1004),
@@ -598,6 +600,68 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
         "each render refreshes once and reuses symbol data"
     );
     assert_eq!(mock.take_calls(), vec![MockCall::Images], "the whole pair shares one refresh");
+
+    check_function_pointer_batches(&mut session, &mock, &vars, images, listed_images, LIBRARY + 0x1000);
+}
+
+fn check_function_pointer_batches(
+    session: &mut Session,
+    mock: &MockBackend,
+    vars: &[ferros_core::values::scope::Variable],
+    unloaded: Vec<LoadedImage>,
+    loaded: Vec<LoadedImage>,
+    entry: u64,
+)
+{
+    let batch = ["entry", "with_dwarf"].map(|name| vars.iter().find(|var| var.name == name).unwrap().clone());
+    let mut check = |images, expected| {
+        mock.set_images(images);
+        let rendered = session.format_variables(&batch, FormatOptions::default());
+        assert_eq!(rendered[0].1, expected);
+        assert_eq!(rendered[1].1, format!("{:#x} <function>", BASE + 0x100));
+        let refreshes = mock.take_calls().into_iter().filter(|call| *call == MockCall::Images).count();
+        assert_eq!(refreshes, 1, "each batch shares one refresh");
+    };
+    check(unloaded, format!("{entry:#x}"));
+    check(loaded, format!("{entry:#x} <c_entry>"));
+}
+
+#[test]
+fn cyclic_variable_inheritance_stops_before_rereading_a_die()
+{
+    use tracing_subscriber::filter::LevelFilter;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    let id = variable(unit, function, gimli::DW_TAG_variable, Attr::String(b"cyclic".to_vec()), byte);
+    let origin = unit.add(unit.root(), gimli::DW_TAG_variable);
+    unit.get_mut(id)
+        .set(gimli::DW_AT_location, Attr::Exprloc(register_location()));
+    unit.get_mut(id).set(gimli::DW_AT_abstract_origin, Attr::UnitRef(origin));
+    unit.get_mut(origin).set(gimli::DW_AT_specification, Attr::UnitRef(id));
+    local(unit, function, "neighbor", byte, register_location());
+
+    let (mut session, _image) = session(&mut dwarf, None);
+    let (file, path) = ferros_tests::scratch::create_file("ferros-mock-cycle", ".log");
+    let _cleanup = RemoveOnDrop(vec![path.clone()]);
+    let _subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(LevelFilter::DEBUG)
+        .with_writer(file)
+        .finish()
+        .set_default();
+    let vars = session.selected_frame_variables().expect("read locals");
+    assert_eq!(vars[0].name, "cyclic");
+    assert_eq!(vars[1].name, "neighbor");
+    assert!(vars.iter().all(|var| var.value.bytes.as_deref() == Ok(&[7][..])));
+    let log = std::fs::read_to_string(path).expect("cycle diagnostics");
+    let cycles: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("cycle in DWARF attribute inheritance"))
+        .collect();
+    assert_eq!(cycles.len(), 2, "{log}");
+    assert!(cycles.iter().all(|line| line.contains("visited=2")), "{log}");
 }
 
 #[test]
@@ -817,7 +881,7 @@ fn folded_subprograms_keep_the_selected_dwarf5_unit()
     dwarf.units.add(make_unit(0x30, "folded", "wrong"));
     let mut sections = Sections::new(EndianVec::new(LittleEndian));
     dwarf.write(&mut sections).unwrap();
-    assert_ne!(sections.debug_rnglists.0.slice(), []);
+    assert_ne!(sections.debug_rnglists.0.slice(), &[] as &[u8]);
 
     let (mut session, _, _image) = session_with_sections(&sections, None, |backend| backend);
     let frame = session.selected_stack_frame().expect("selected frame");
@@ -914,6 +978,28 @@ fn expression_can_skip_unparseable_bytes()
     let vars = session.selected_frame_variables().expect("inspect locals");
     assert_eq!(vars[0].value.location, Some(ValueLocation::Register(0)));
     assert_eq!(vars[0].value.bytes.as_deref(), Ok(&[7][..]));
+}
+
+#[test]
+fn print_path_indexes_a_register_backed_root()
+{
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let array = array_with_bounds(unit, byte, None, Attr::Udata(0), Attr::Udata(0));
+    local(unit, function, "array", array, register_location());
+
+    let (mut session, _image) = session(&mut dwarf, None);
+    let vars = session.selected_frame_variables().expect("inspect locals");
+    let root = &vars[0];
+    assert_eq!(root.value.location, Some(ValueLocation::Register(0)));
+    let path = Path::parse("array[0]").expect("parse path");
+    let (ty, text) = session
+        .format_path(root, &path, FormatOptions::default())
+        .expect("format register-backed element");
+    assert_eq!(ty.as_deref(), Some("u8"));
+    assert_eq!(text, "7");
 }
 
 #[test]
@@ -1260,7 +1346,7 @@ fn raw_vec_types(unit: &mut Unit, byte: UnitEntryId) -> (UnitEntryId, UnitEntryI
 }
 
 #[test]
-fn vec_deque_and_binary_heap_reject_corrupt_headers()
+fn vec_deque_reads_each_span_once_and_collections_reject_corrupt_headers()
 {
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
     let unit = &mut dwarf.unit;
@@ -1283,17 +1369,39 @@ fn vec_deque_and_binary_heap_reject_corrupt_headers()
     static_local(unit, function, "deque", deque, deque_at);
     static_local(unit, function, "heap", heap, heap_at);
 
-    let (mut session, _image) = session(&mut dwarf, None);
+    let (mut session, mock, _image) = session_with(&mut dwarf, None, |backend| backend);
     session.write_memory(buffer, &[1, 2, 3, 4]).expect("store elements");
     let mut render = |name: &str, at: Address, header: &[u64]| {
         session.write_memory(at, &words(header)).expect("store header");
         let vars = session.selected_frame_variables().expect("collection locals");
         let var = vars.iter().find(|var| var.name == name).expect(name);
+        let _ = mock.take_calls();
         session.format_variable(var, FormatOptions::default()).1
     };
     let ptr = buffer.value();
     // VecDeque: head, len, ptr, cap.
-    assert_eq!(render("deque", deque_at, &[3, 2, ptr, 4]), "[4, 1] (len: 2, capacity: 4)");
+    assert_eq!(render("deque", deque_at, &[1, 3, ptr, 4]), "[2, 3, 4] (len: 3, capacity: 4)");
+    assert_eq!(
+        mock.take_calls(),
+        vec![MockCall::ReadMemory {
+            address: buffer.checked_add(1).unwrap(),
+            len: 3
+        }]
+    );
+    assert_eq!(
+        render("deque", deque_at, &[2, 4, ptr, 4]),
+        "[3, 4, 1, 2] (len: 4, capacity: 4)"
+    );
+    assert_eq!(
+        mock.take_calls(),
+        vec![
+            MockCall::ReadMemory {
+                address: buffer.checked_add(2).unwrap(),
+                len: 2
+            },
+            MockCall::ReadMemory { address: buffer, len: 2 },
+        ]
+    );
     assert_eq!(
         render("deque", deque_at, &[4, 1, ptr, 4]),
         "<unavailable: VecDeque head 4 is outside capacity 4>"
@@ -1453,4 +1561,29 @@ fn print_path_through_an_rc_reports_an_unreadable_payload_instead_of_the_rcs_own
         print(unmapped),
         Err(format!("`rc`: not found: address {unmapped:#x} is not mapped"))
     );
+}
+
+#[test]
+fn print_path_reports_an_unreadable_root_by_its_own_reason()
+{
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let array = array_with_bounds(unit, byte, None, Attr::Udata(0), Attr::Udata(3));
+    let mut straddling = Expression::new();
+    // Starts inside the mapped image and runs past its end, so the read fails at a known address.
+    straddling.op_addr(DwarfAddress::Constant(BASE + IMAGE_SIZE - 2));
+    local(unit, function, "array", array, straddling);
+
+    let (mut session, _image) = session(&mut dwarf, None);
+    let vars = session.selected_frame_variables().expect("inspect locals");
+    let root = &vars[0];
+    let reason = root.value.bytes.as_ref().expect_err("unreadable root bytes").to_string();
+    let path = Path::parse("array[1]").expect("parse path");
+    let error = session
+        .format_path(root, &path, FormatOptions::default())
+        .expect_err("unreadable root");
+    // Only an over-limit root is evaluated from its address; any other failure names the root.
+    assert!(error.to_string().contains(&reason), "{error} should carry `{reason}`");
 }

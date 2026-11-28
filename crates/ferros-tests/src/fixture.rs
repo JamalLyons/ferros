@@ -199,7 +199,8 @@ pub const fn fixture_rustc() -> &'static str
 fn toolchain_build(name: &str) -> Option<PathBuf>
 {
     let directory = option_env!("FERROS_FIXTURE_TOOLCHAIN_DIR")?;
-    if !name.starts_with("values_") {
+    // `values_packed` tests the pinned rustc's unit layout (`PINNED_FIXTURES` in build.rs).
+    if !name.starts_with("values_") || name == "values_packed" {
         return None;
     }
     let path = Path::new(directory).join(format!("ferros-fixture-{name}"));

@@ -1,18 +1,22 @@
 //! Builds the assembly and C code linked into individual arm64 macOS fixtures, plus
-//! the dynamic library loaded by the `dyld_aliases` fixture.
+//! the dynamic library loaded by the `dyld_aliases` fixture, and the standalone packed-DWARF fixture.
 //!
 //! It also selects the compiler that builds the value fixtures, the debuggees of the
 //! formatter tests. Cargo builds every fixture with the pinned toolchain. With
 //! `FERROS_FIXTURE_TOOLCHAIN` set to a rustup toolchain (`1.92`, `1.100.1`, `stable`), this
-//! script also compiles each `fixtures/values_*.rs` with that toolchain's `rustc`, using the
-//! flags Cargo uses for the fixtures, into `$OUT_DIR/fixture-toolchain/`. `Fixture::stable`
-//! (and so `fixture!`) returns those builds instead of Cargo's. The debugger and the test
-//! binaries still build with the pinned toolchain.
+//! script also compiles each `fixtures/values_*.rs` Cargo binary with that toolchain's
+//! `rustc`, using the flags Cargo uses for the fixtures, into `$OUT_DIR/fixture-toolchain/`.
+//! `Fixture::stable` (and so `fixture!`) returns those builds instead of Cargo's. The
+//! debugger, the test binaries and the packed-DWARF fixture still build with the pinned
+//! toolchain.
 //!
 //! For tests whose expected output depends on the debuggee's std, the script sets the
 //! `FERROS_FIXTURE_RUSTC` environment variable to the release that built the value fixtures
 //! and the cfg `fixture_rustc_at_least = "1.N"` for every release from 1.85 (the first with
 //! edition 2024) up to that one. See "Debuggee toolchains" in `README.md`.
+
+// Argument lists and panic messages here are a few dozen bytes on a build script's stack.
+#![allow(clippy::large_stack_arrays)]
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -31,12 +35,26 @@ static SOURCES: [(&str, &[&str], &str); 7] = [
 ];
 
 const ALIAS_LIBRARY_SOURCE: &str = "fixtures/c/alias_library.c";
+const PACKED_SOURCE: &str = "fixtures/values_packed.rs";
+const PACKED_FLAGS: &[&str] = &[
+    "--crate-name",
+    "probe",
+    "--edition",
+    "2024",
+    "-g",
+    "-Ccodegen-units=4",
+    "-Csplit-debuginfo=packed",
+];
 
 /// The rustup toolchain that builds the value fixtures instead of the pinned one.
 const TOOLCHAIN_VAR: &str = "FERROS_FIXTURE_TOOLCHAIN";
 
 /// Fixtures whose source file name starts with this are built by [`TOOLCHAIN_VAR`].
 const VALUE_FIXTURE_PREFIX: &str = "values_";
+
+/// Value-named fixtures that always use the pinned toolchain. The packed-DWARF fixture
+/// tests one rustc's compilation-unit layout (#415), not the formatters.
+const PINNED_FIXTURES: &[&str] = &["values_packed"];
 
 /// The fixtures use edition 2024, which Rust 1.85 introduced.
 const FIRST_EDITION_2024_MINOR: u32 = 85;
@@ -63,6 +81,7 @@ fn main()
         println!("cargo::rerun-if-changed={source}");
     }
     println!("cargo::rerun-if-changed={ALIAS_LIBRARY_SOURCE}");
+    println!("cargo::rerun-if-changed={PACKED_SOURCE}");
     println!("cargo::rerun-if-env-changed={TOOLCHAIN_VAR}");
     println!("cargo::rustc-check-cfg=cfg(fixture_rustc_at_least, values(any()))");
 
@@ -70,6 +89,10 @@ fn main()
     let toolchain = env::var(TOOLCHAIN_VAR).ok().filter(|toolchain| !toolchain.is_empty());
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
+    if os == "macos" {
+        build_packed_fixture(&out_dir);
+    }
     if os != "macos" || arch != "aarch64" {
         if toolchain.is_some() {
             println!("cargo::warning={TOOLCHAIN_VAR} is ignored: fixtures are built only on arm64 macOS");
@@ -77,7 +100,6 @@ fn main()
         pinned.emit_debuggee();
         return;
     }
-    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
     let mut objects = Vec::new();
     for &(source, flags, fixture) in &SOURCES {
         let stem = Path::new(source).file_stem().expect("source has a file name");
@@ -124,6 +146,27 @@ fn main()
     );
     println!("cargo::rustc-env=FERROS_FIXTURE_TOOLCHAIN_DIR={}", toolchain_dir.display());
     debuggee.emit_debuggee();
+}
+
+fn build_packed_fixture(out_dir: &Path)
+{
+    // Use the standalone rustc layout from #415. Cargo's incremental build
+    // partitions the source differently and did not reproduce the CU overlap.
+    let packed = out_dir.join("ferros-fixture-values_packed");
+    let status = Command::new(env::var_os("RUSTC").expect("RUSTC is set by cargo"))
+        .arg("--target")
+        .arg(env::var_os("TARGET").expect("TARGET is set by cargo"))
+        .args(PACKED_FLAGS)
+        .arg(PACKED_SOURCE)
+        .arg("-o")
+        .arg(&packed)
+        .status()
+        .expect("run rustc to build the packed-DWARF fixture");
+    assert!(status.success(), "rustc failed to build {PACKED_SOURCE}: {status}");
+    println!(
+        "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-values_packed={}",
+        packed.display()
+    );
 }
 
 /// A `rustc` release, as `rustc -vV` reports it.
@@ -192,7 +235,7 @@ fn build_value_fixtures(toolchain: &str, directory: &Path, objects: &[(&str, Pat
         .map(|entry| entry.expect("read a fixtures entry").path())
         .filter(|path| path.extension() == Some(OsStr::new("rs")))
         .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
-        .filter(|name| name.starts_with(VALUE_FIXTURE_PREFIX))
+        .filter(|name| name.starts_with(VALUE_FIXTURE_PREFIX) && !PINNED_FIXTURES.contains(&name.as_str()))
         .collect();
     names.sort_unstable();
     assert!(

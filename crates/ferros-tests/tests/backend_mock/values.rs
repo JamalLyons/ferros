@@ -2,8 +2,8 @@
 
 use std::io::Write as _;
 
-use ferros_core::backend::mock::{MockBackend, MockCall, arm64_registers};
-use ferros_core::backend::{ImageRole, LaunchSpec, LoadedImage};
+use ferros_core::backend::mock::{MockBackend, MockCall, MockStop, arm64_registers};
+use ferros_core::backend::{ImageRole, LaunchSpec, LoadedImage, StopEvent};
 use ferros_core::error::DebuggerError;
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat, MockObjectImage};
 use ferros_core::symbols::ImageDescriptor;
@@ -495,6 +495,19 @@ fn trait_objects_distinguish_exact_inferred_and_unknown_vtable_types()
     assert_rendered(unknown, &addresses);
 }
 
+fn symbol_table_image(base: u64) -> Vec<u8>
+{
+    let library = MockObjectImage::new(base + 0x1000..base + 0x1100, base + 0x2000, base + 0x3000)
+        .with_symbol(base + 0x1000, "c_entry")
+        .with_symbol(base + 0x1040, "c_other");
+    let mut bytes = library.header_bytes();
+    bytes.resize(0x2000, 0x1F);
+    bytes.extend(library.table_bytes());
+    bytes.resize(0x3000, 0);
+    bytes.extend(library.name_bytes());
+    bytes
+}
+
 #[test]
 fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
 {
@@ -529,14 +542,6 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
     add_member(unit, pair, "second", pointer, 8);
     static_local(unit, function, "pair", pair, Address::new(BASE + 0x300));
 
-    let library = MockObjectImage::new(LIBRARY + 0x1000..LIBRARY + 0x1100, LIBRARY + 0x2000, LIBRARY + 0x3000)
-        .with_symbol(LIBRARY + 0x1000, "c_entry")
-        .with_symbol(LIBRARY + 0x1040, "c_other");
-    let mut bytes = library.header_bytes();
-    bytes.resize(0x2000, 0x1F);
-    bytes.extend(library.table_bytes());
-    bytes.resize(0x3000, 0);
-    bytes.extend(library.name_bytes());
     let listed = |path: &str, address| LoadedImage {
         path: format!("/nonexistent/{path}").into(),
         load_address: Address::new(address),
@@ -545,7 +550,7 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
     };
     let (mut session, mock, _image) = session_with(&mut dwarf, None, |backend| {
         backend
-            .with_region(Address::new(LIBRARY), "r-x", bytes)
+            .with_region(Address::new(LIBRARY), "r-x", symbol_table_image(LIBRARY))
             .with_image(listed("ferros-mock-c-library", LIBRARY))
             .with_image(listed("ferros-mock-unreadable", UNREADABLE))
     });
@@ -585,7 +590,8 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
     assert_eq!(print("entry"), format!("{:#x} <c_entry>", LIBRARY + 0x1000));
     let repeated_calls = mock.take_calls();
 
-    // Replace the loader snapshot without another stop or a stack trace.
+    // Unmap the entire image and refresh the loader snapshot within the same stop.
+    mock.unmap_region(Address::new(LIBRARY));
     mock.set_images(images);
     assert_eq!(
         print("pair"),
@@ -597,7 +603,86 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
         vec![MockCall::Images; 4],
         "each render refreshes once and reuses symbol data"
     );
-    assert_eq!(mock.take_calls(), vec![MockCall::Images], "the whole pair shares one refresh");
+    assert_eq!(
+        mock.take_calls(),
+        vec![MockCall::Images, MockCall::MemoryRegions],
+        "the whole pair shares one image refresh and region listing"
+    );
+}
+
+#[test]
+fn function_pointers_find_exact_entries_in_unlisted_images()
+{
+    const LIBRARY: u64 = 0x2_0000_0000;
+    const INCOMPLETE: u64 = 0x3_0000_0000;
+    const NO_HEADER: u64 = 0x4_0000_0000;
+    const POINTERS: &[(&str, u64)] = &[
+        ("entry", LIBRARY + 0x1000),
+        ("inside", LIBRARY + 0x1004),
+        ("unmapped_entry", LIBRARY + 0x1040),
+        ("without_table", INCOMPLETE + 0x1000),
+        ("without_header", NO_HEADER),
+        ("without_header_too", NO_HEADER + 4),
+    ];
+    let (mut dwarf, function, _) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    let signature = unit.add(unit.root(), gimli::DW_TAG_subroutine_type);
+    let pointer = pointer_to(unit, "fn()", signature);
+    for (index, &(name, _)) in (0_u64..).zip(POINTERS) {
+        static_local(unit, function, name, pointer, Address::new(BASE + 0x300 + 8 * index));
+    }
+
+    let library = symbol_table_image(LIBRARY);
+    let code = &library[..0x1020];
+    let symbols = &library[0x2000..];
+    let incomplete = MockObjectImage::new(INCOMPLETE + 0x1000..INCOMPLETE + 0x1100, INCOMPLETE + 0x2000, 0)
+        .with_symbol(INCOMPLETE + 0x1000, "unreadable");
+    let mut incomplete_code = incomplete.header_bytes();
+    incomplete_code.resize(0x1100, 0);
+    let (mut session, mock, _image) = session_with(&mut dwarf, None, |backend| {
+        backend
+            .with_region(Address::new(LIBRARY), "r-x", code)
+            .with_region(Address::new(LIBRARY + 0x2000), "r--", symbols)
+            .with_region(Address::new(INCOMPLETE), "r-x", incomplete_code)
+            .with_region(Address::new(NO_HEADER), "r-x", vec![0; 16])
+    });
+    let values = words(&POINTERS.iter().map(|&(_, address)| address).collect::<Vec<_>>());
+    session
+        .write_memory(Address::new(BASE + 0x300), &values)
+        .expect("store pointers");
+    let vars = session.selected_frame_variables().expect("read locals");
+    let print = |session: &mut Session, name: &str| {
+        let var = vars.iter().find(|var| var.name == name).expect(name);
+        session.format_variable(var, FormatOptions::default()).1
+    };
+
+    // Issue #433: only the exact entry in the unlisted library gets a name.
+    let entry = LIBRARY + 0x1000;
+    assert_eq!(print(&mut session, "entry"), format!("{entry:#x} <c_entry>"));
+    assert_eq!(print(&mut session, "without_table"), format!("{:#x}", INCOMPLETE + 0x1000));
+    assert_eq!(print(&mut session, "without_header"), format!("{NO_HEADER:#x}"));
+    let _ = mock.take_calls();
+    assert_eq!(print(&mut session, "entry"), format!("{entry:#x} <c_entry>"));
+    assert_eq!(print(&mut session, "inside"), format!("{:#x}", LIBRARY + 0x1004));
+    // The mapped header and table describe an entry beyond the executable region.
+    assert_eq!(print(&mut session, "unmapped_entry"), format!("{:#x}", LIBRARY + 0x1040));
+    assert_eq!(print(&mut session, "without_header_too"), format!("{:#x}", NO_HEADER + 4));
+    assert_eq!(
+        mock.take_calls(),
+        vec![MockCall::Images; 4],
+        "new addresses within the same regions reuse both successful and failed probes"
+    );
+
+    // The loader list is unchanged when the unlisted image goes away.
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: Some(THREAD) }));
+    session.resume().expect("resume before unmapping the library");
+    mock.unmap_region(Address::new(LIBRARY));
+    mock.unmap_region(Address::new(LIBRARY + 0x2000));
+    assert_eq!(
+        session.wait(None).expect("wait for the next stop"),
+        Some(StopEvent::Interrupted { thread: Some(THREAD) })
+    );
+    assert_eq!(print(&mut session, "entry"), format!("{entry:#x}"));
 }
 
 #[test]

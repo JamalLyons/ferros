@@ -9,7 +9,7 @@ use super::breakpoints::{TrapOriginals, overlay_traps};
 use super::images::SessionSymtab;
 use crate::backend::Backend;
 use crate::error::{DebuggerError, Result};
-use crate::objfile::{ImageProbe, MappedSymbols, TargetMemory};
+use crate::objfile::{ImageProbe, MappedSymbols, ObjectFormat, TargetMemory};
 use crate::symbols::Symbolication;
 use crate::symbols::demangle::make_symbol_name;
 use crate::symbols::unwind::{MemoryAccess, StackUnwinder};
@@ -95,7 +95,7 @@ impl Session
     /// [`images`](Self::images)). A frame whose code has no DWARF (std linked without
     /// debug info, the dynamic loader, system libraries) is named from its
     /// image's symbol table instead, read from the target's memory through the session's
-    /// [`ObjectFormat`](crate::objfile::ObjectFormat); code in no listed image is named
+    /// [`ObjectFormat`]; code in no listed image is named
     /// from the image whose header precedes it in memory, if the format searches for one.
     /// Its symbol's [`source`](crate::types::SymbolName::source) is
     /// [`SymbolSource::SymbolTable`] and it has no location (see [`objfile`](crate::objfile)).
@@ -201,77 +201,75 @@ impl Session
     /// for a caller and its pc for a frame no call reached.
     fn name_frames_from_symbol_tables(&mut self, frames: &mut [StackFrame], lookups: &[Address])
     {
-        // Images found by their header in this trace, for code the loader does not list.
+        // Backtraces only probe unlisted headers when the backend reports an image list.
+        if self.loaded_images.is_empty() {
+            return;
+        }
         let mut unlisted = UnlistedImages::default();
         for (frame, &lookup) in frames.iter_mut().zip(lookups) {
             if frame.symbol.is_some() {
                 continue;
             }
             frame.symbol = self
-                .symbol_table_name(lookup, SymbolMatch::Containing)
-                .or_else(|| self.unlisted_symbol_table_name(&mut unlisted, lookup));
+                .listed_symbol_table_name(lookup, SymbolMatch::Containing)
+                .flatten()
+                .or_else(|| {
+                    unlisted.symbol_table_name(
+                        self.format.as_ref(),
+                        self.backend.as_mut(),
+                        lookup,
+                        SymbolMatch::Containing,
+                        self.symbol_request,
+                    )
+                });
         }
     }
+}
 
-    /// Name `address` from the symbol table of an image the backend does not list, found
-    /// by the nearest image header before `address` in its executable region.
-    ///
-    /// This is a fallback for code no listed image contains. A backend that lists every
-    /// image, the dynamic loader included, needs no search for the base of a main-thread
-    /// trace (the loader's entry point); a backend that leaves out an image, or code
-    /// mapped outside every image, still gets one. The header is searched for at the format's
-    /// [`unlisted_image_alignment`](crate::objfile::ObjectFormat::unlisted_image_alignment),
-    /// from `address` back to the start of its region; a format without one gets no
-    /// search. A
-    /// candidate the format does not recognize, or whose code does not contain `address`,
-    /// is skipped. Each probed address's result is kept for the rest of the trace, so
-    /// later frames in the same region reuse the probes instead of reading again; a search
-    /// that failed for one pc does not stop another pc's search.
-    fn unlisted_symbol_table_name(&mut self, unlisted: &mut UnlistedImages, address: Address) -> Option<SymbolName>
+impl UnlistedImages
+{
+    /// Name an address using the nearest matching header in its executable region.
+    /// Cache successful and failed header probes so other addresses can reuse them.
+    fn symbol_table_name(
+        &mut self,
+        format: &dyn ObjectFormat,
+        backend: &mut dyn Backend,
+        address: Address,
+        matching: SymbolMatch,
+        request: u64,
+    ) -> Option<SymbolName>
     {
-        // A backend that lists no images (one that cannot, or a mock) gets no search either.
-        if self.loaded_images.is_empty() {
-            return None;
-        }
-        let alignment = self.format.unlisted_image_alignment()?;
-        let request = self.symbol_request;
-        if let Some(entry) = unlisted.images.iter_mut().find(|entry| entry.symbols.contains(address)) {
-            return name_in(self.backend.as_mut(), entry, address, SymbolMatch::Containing, request);
-        }
-        if unlisted.regions.is_none() {
-            match self.backend.memory_regions() {
-                Ok(regions) => {
-                    unlisted.regions = Some(
-                        regions
-                            .into_iter()
-                            .filter(|region| region.permissions.contains('x'))
-                            .collect(),
-                    );
-                }
-                Err(error) => {
-                    tracing::debug!("no image header search for {address}: listing memory regions: {error}");
-                    unlisted.regions = Some(Vec::new());
-                }
+        let alignment = format.unlisted_image_alignment()?;
+        let regions = self.regions.get_or_insert_with(|| match backend.memory_regions() {
+            Ok(regions) => regions
+                .into_iter()
+                .filter(|region| region.permissions.contains('x'))
+                .collect(),
+            Err(error) => {
+                tracing::debug!("no image header search for {address}: listing memory regions: {error}");
+                Vec::new()
             }
-        }
-        let region = unlisted
-            .regions
-            .as_deref()?
+        });
+        let region = regions
             .iter()
             .find(|region| region.start <= address && address < region.end)?;
+        if let Some(entry) = self.images.iter_mut().find(|entry| entry.symbols.contains(address)) {
+            return name_in(backend, entry, address, matching, request);
+        }
         let start = region.start.value();
         tracing::debug!("searching for the header of an unlisted image containing {address}");
-        let symbols = self.search_image_header(&mut unlisted.probes, alignment, start, address)?;
-        unlisted.images.push(SessionSymtab::new(symbols));
-        let entry = unlisted.images.last_mut()?;
-        name_in(self.backend.as_mut(), entry, address, SymbolMatch::Containing, request)
+        let symbols = self.search_image_header(format, &mut BackendTarget(backend), alignment, start, address)?;
+        self.images.push(SessionSymtab::new(symbols));
+        let entry = self.images.last_mut()?;
+        name_in(backend, entry, address, matching, request)
     }
 
     /// The symbol table of the nearest image header at or before `address`, on an
     /// `alignment` boundary no lower than `start`, whose code contains `address`.
     fn search_image_header(
         &mut self,
-        probes: &mut HashMap<u64, ImageProbe>,
+        format: &dyn ObjectFormat,
+        memory: &mut dyn TargetMemory,
         alignment: u64,
         start: u64,
         address: Address,
@@ -286,18 +284,12 @@ impl Session
             if at < start {
                 return None;
             }
-            let probe = match probes.get(&at) {
-                Some(probe) => probe.clone(),
-                None => {
-                    let probe = self
-                        .format
-                        .probe_unlisted_image(&mut BackendTarget(self.backend.as_mut()), Address::new(at));
-                    probes.insert(at, probe.clone());
-                    probe
-                }
-            };
-            match probe {
-                ImageProbe::Image(symbols) if symbols.contains(address) => return Some(symbols),
+            match self
+                .probes
+                .entry(at)
+                .or_insert_with(|| format.probe_unlisted_image(memory, Address::new(at)))
+            {
+                ImageProbe::Image(symbols) if symbols.contains(address) => return Some(Arc::clone(symbols)),
                 ImageProbe::Image(_) => tracing::debug!("image header at 0x{at:x} does not contain {address}"),
                 ImageProbe::Nothing => {}
                 ImageProbe::Unreadable => {
@@ -309,7 +301,10 @@ impl Session
         }
         None
     }
+}
 
+impl Session
+{
     /// Load a frame's image: its unwind tables, and its source debug information when it
     /// has any. Returns whether the image was newly loaded, even without debug
     /// information, since its unwind tables alone can reveal further callers. A failure
@@ -358,19 +353,14 @@ impl Session
         self.load_symbols_for_address(address)?;
         Ok(self.symbols.symbolicate(address))
     }
-}
 
-impl Session
-{
-    /// The name of the function whose first instruction is `address`, from the symbol
-    /// table of the listed image whose code contains it: the target of a function pointer
-    /// into code without DWARF. An address inside a function, past its entry, has no
-    /// name. Code in no listed image is not searched for.
+    /// The name of the function whose first instruction is `address`, from a mapped
+    /// symbol table. When no listed image has code at `address`, search for a mapped
+    /// header as in a backtrace. An address past a function's entry has no name.
     ///
-    /// The answer, a name or none, is kept for the rest of the stop while the image list
-    /// stays the same ([`EntryNames`]). Each formatting request refreshes the image
-    /// list before consulting this cache. Header read failures are kept per image for
-    /// the rest of the stop, even when other images load or unload.
+    /// Each formatting request refreshes the image list. Names, misses and unlisted
+    /// header probes are kept until the stop or the image list changes ([`EntryNames`]).
+    /// Header read failures for listed images are kept per image for the rest of the stop.
     pub(super) fn symbol_table_entry_name(&mut self, address: Address) -> Option<SymbolName>
     {
         let generation = self.stop_generation;
@@ -383,22 +373,28 @@ impl Session
         if let Some(name) = self.entry_names.names.get(&address) {
             return name.clone();
         }
-        let name = self.symbol_table_name(address, SymbolMatch::Entry);
+        let name = self.listed_symbol_table_name(address, SymbolMatch::Entry).unwrap_or_else(|| {
+            self.entry_names.unlisted.symbol_table_name(
+                self.format.as_ref(),
+                self.backend.as_mut(),
+                address,
+                SymbolMatch::Entry,
+                self.symbol_request,
+            )
+        });
         self.entry_names.names.insert(address, name.clone());
         name
     }
 
-    /// The name of the function `address` matches in the symbol table of the image
-    /// mapped there, marked [`SymbolSource::SymbolTable`]. `None` when no image's code
-    /// contains it, no symbol matches, or the table could not be read (logged, and tried
-    /// again by the next request).
+    /// Look up a symbol in the listed image whose code contains `address`.
+    /// `Some(None)` means an image matched but it had no usable name.
     ///
     /// The image is found by its mapped header rather than by [`ImageMapping`], which does
     /// not map shared-cache images; each image's table is read once and its names as
     /// needed.
     ///
     /// [`ImageMapping`]: crate::symbols::ImageMapping
-    fn symbol_table_name(&mut self, address: Address, matching: SymbolMatch) -> Option<SymbolName>
+    fn listed_symbol_table_name(&mut self, address: Address, matching: SymbolMatch) -> Option<Option<SymbolName>>
     {
         let request = self.symbol_request;
         for index in 0..self.loaded_images.len() {
@@ -430,7 +426,7 @@ impl Session
                 continue;
             };
             if entry.symbols.contains(address) {
-                return name_in(backend, entry, address, matching, request);
+                return Some(name_in(backend, entry, address, matching, request));
             }
         }
         None
@@ -451,29 +447,30 @@ enum SymbolMatch
     Entry,
 }
 
-/// Function pointer targets named from symbol tables in one stop
+/// Function pointer names and mapped-header search results in one stop
 /// ([`Session::symbol_table_entry_name`]), misses included. Dropped when the stop changes
 /// (`generation`) or the image list does
 /// ([`Session::load_images`](super::Session::load_images)).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct EntryNames
 {
     /// The stop generation the names were read in.
     generation: u64,
     names: HashMap<Address, Option<SymbolName>>,
+    unlisted: UnlistedImages,
 }
 
 impl EntryNames
 {
-    /// Forget every name, for a changed image list.
+    /// Forget names and probes after an image list change.
     pub(super) fn clear(&mut self)
     {
         self.names.clear();
+        self.unlisted = UnlistedImages::default();
     }
 }
 
-/// Images found by their header during one trace (see
-/// [`Session::unlisted_symbol_table_name`]).
+/// Mapped images found by header for a backtrace or function-pointer lookup.
 #[derive(Default)]
 struct UnlistedImages
 {
@@ -490,7 +487,7 @@ struct UnlistedImages
 const MAX_HEADER_SEARCH_STEPS: usize = 4096;
 
 /// [`TargetMemory`] over a backend, for the session's
-/// [`ObjectFormat`](crate::objfile::ObjectFormat). Reads are the target's bytes as mapped:
+/// [`ObjectFormat`]. Reads are the target's bytes as mapped:
 /// an image's header and symbol table never hold a trap.
 pub(super) struct BackendTarget<'a>(pub(super) &'a mut dyn Backend);
 

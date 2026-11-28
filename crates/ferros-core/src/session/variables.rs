@@ -79,6 +79,26 @@ impl Session
     /// and its value text. Readable bytes fall back to hex when the type is missing.
     pub fn format_variable(&mut self, variable: &Variable, options: FormatOptions) -> (Option<String>, String)
     {
+        self.format_variable_with_images(variable, options, &OnceCell::new())
+    }
+
+    /// Render variables in input order, sharing one image refresh if a symbol lookup is needed.
+    pub fn format_variables(&mut self, variables: &[Variable], options: FormatOptions) -> Vec<(Option<String>, String)>
+    {
+        let images_current = OnceCell::new();
+        variables
+            .iter()
+            .map(|variable| self.format_variable_with_images(variable, options, &images_current))
+            .collect()
+    }
+
+    fn format_variable_with_images(
+        &mut self,
+        variable: &Variable,
+        options: FormatOptions,
+        images_current: &OnceCell<bool>,
+    ) -> (Option<String>, String)
+    {
         let bytes = variable.value.bytes.as_deref();
         let fallback = || (variable.type_name.clone(), format_raw(bytes));
         let Some(image) = self.symbols.image_by_id(variable.image_id) else {
@@ -100,13 +120,20 @@ impl Session
         let Ok(bytes) = bytes else {
             return (name, format_raw(bytes));
         };
-        let text = self.format_storage(&image, ty, &Storage::Bytes(bytes.to_vec(), memory_address(variable)), options);
+        let text = self.format_storage(
+            &image,
+            ty,
+            &Storage::Bytes(bytes.to_vec(), memory_address(variable)),
+            options,
+            images_current,
+        );
         (name, text)
     }
 
     /// Evaluate `path` from `root`, the variable named by [`Path::root`], and render the
     /// value it selects. Returns the value's type name, if known, and its text. A path
-    /// that is only the variable's name renders as [`Self::format_variable`].
+    /// that is only the variable's name renders as [`Self::format_variable`]. A path into
+    /// a memory-backed variable can use its address when the complete value is unavailable.
     ///
     /// # Errors
     ///
@@ -130,30 +157,36 @@ impl Session
             .type_offset
             .and_then(|offset| types.type_at(DieOffset(offset.0 as u64)))
             .ok_or_else(unknown)?;
-        let bytes = root
-            .value
-            .bytes
-            .as_ref()
-            .map_err(|reason| PathError::root(path, reason.to_string()))?;
-        let root_place = Place {
-            ty,
-            storage: Storage::Bytes(bytes.clone(), memory_address(root)),
+        let address = memory_address(root);
+        // Only an over-limit root falls back to its address: any other failure keeps its
+        // own reason instead of surfacing as a later segment's read error.
+        let storage = match (&root.value.bytes, address) {
+            (Ok(bytes), _) => Storage::Bytes(bytes.clone(), address),
+            (Err(Unavailable::TooLarge), Some(address)) => Storage::Memory(address),
+            (Err(reason), _) => return Err(PathError::root(path, reason.to_string())),
         };
+        let root_place = Place { ty, storage };
         let place = {
             let mut read = |address, len| self.read_memory(address, len);
             evaluate(path, root_place, types, image.endian(), &mut read)?
         };
         let name = types.get(place.ty).and_then(|ty| ty.name.clone());
-        let text = self.format_storage(&image, place.ty, &place.storage, options);
+        let text = self.format_storage(&image, place.ty, &place.storage, options, &OnceCell::new());
         Ok((name, text))
     }
 
-    fn format_storage(&mut self, image: &Arc<BinaryImage>, ty: TypeId, storage: &Storage, options: FormatOptions) -> String
+    fn format_storage(
+        &mut self,
+        image: &Arc<BinaryImage>,
+        ty: TypeId,
+        storage: &Storage,
+        options: FormatOptions,
+        images_current: &OnceCell<bool>,
+    ) -> String
     {
         let Ok(types) = image.types() else {
             return format_raw(Err(&Unavailable::SizeUnknown));
         };
-        self.begin_symbol_request();
         // Lock printers ask the platform runtime about system mutexes.
         let runtime = Arc::clone(&self.runtime);
         let locks = LockPrinter::with_runtime(runtime.as_ref());
@@ -161,10 +194,12 @@ impl Session
             .chain(PRINTERS.iter().copied())
             .collect();
         let session = RefCell::new(self);
-        let images_current = OnceCell::new();
         let refresh_images = |session: &mut Self| {
             images_current
-                .get_or_init(|| session.require_stopped().and_then(|()| session.load_images()).is_ok())
+                .get_or_init(|| {
+                    session.begin_symbol_request();
+                    session.require_stopped().and_then(|()| session.load_images()).is_ok()
+                })
                 .then_some(())
         };
         let mut read = |address, len| session.borrow_mut().read_memory(address, len);

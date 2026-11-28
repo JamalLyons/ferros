@@ -39,7 +39,9 @@ fn print_shows_synchronized_values_and_their_state()
         // Unsized OS and C string payloads show quoted text.
         ("rc_path", r#"Rc(strong: 1, weak: 0) "/tmp""#),
         ("arc_os_str", r#"Arc(strong: 1, weak: 0) "os""#),
-        ("rc_c_str", r#"Rc(strong: 1, weak: 0) c"cs""#),
+        ("rc_c_str", r#"Rc(strong: 1, weak: 0) c"cs\xff""#),
+        ("rc_c_str[2]", "-1"),
+        ("arc_c_str[0]", "-1"),
     ];
     let _ = transcript::ferros_bin();
     harness::run(|t| {

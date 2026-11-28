@@ -6,9 +6,9 @@
 //! first worker is running and waits for `<directory>/spawn` to exist before
 //! `spawn_later`, so a test can attach first without a fixed delay; the first worker
 //! starts its sleep only once that gate is open, so it is still alive at `spawn_later`.
-//! `spawn_later` itself
-//! waits, then starts one more worker from `spawn_second`, so a test can stop between
-//! those two creates.
+//! After creating the next worker, `spawn_later` writes `second-ready` and waits for
+//! `spawn-second` if gated. Ungated launches keep the delay before `spawn_second` so
+//! other tests can stop between those two creates.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::thread;
@@ -25,23 +25,27 @@ fn spawn_second()
 }
 
 #[inline(never)]
-fn spawn_later()
+fn spawn_later(gate: Option<&Path>)
 {
     let child = thread::spawn(|| {
         println!("new worker ran");
         thread::sleep(Duration::from_secs(2));
     });
-    // Longer than the birth-hold quiet period, so that wait observes only the
-    // first thread. The step-off test breaks on `spawn_second` instead.
-    thread::sleep(Duration::from_millis(1500));
+    if let Some(directory) = gate {
+        std::fs::write(directory.join("second-ready"), b"ready").expect("write the second ready file");
+        wait_for_gate(directory, "spawn-second");
+    } else {
+        // Longer than the birth-hold quiet period, so that wait observes only the first thread.
+        thread::sleep(Duration::from_millis(1500));
+    }
     spawn_second();
     child.join().expect("new worker");
 }
 
-/// Wait until the test opens the `spawn` gate in `directory`.
-fn wait_for_gate(directory: &Path)
+/// Wait until the test opens the named gate in `directory`.
+fn wait_for_gate(directory: &Path, name: &str)
 {
-    while !directory.join("spawn").exists() {
+    while !directory.join(name).exists() {
         thread::sleep(Duration::from_millis(1));
     }
 }
@@ -57,7 +61,7 @@ fn main()
     let worker = thread::spawn(move || {
         other.wait();
         if let Some(directory) = worker_gate {
-            wait_for_gate(&directory);
+            wait_for_gate(&directory, "spawn");
         }
         thread::sleep(Duration::from_secs(2));
     });
@@ -72,9 +76,9 @@ fn main()
     }
     if let Some(directory) = &gate {
         std::fs::write(directory.join("ready"), b"ready").expect("write the ready file");
-        wait_for_gate(directory);
+        wait_for_gate(directory, "spawn");
     }
-    spawn_later();
+    spawn_later(gate.as_deref());
     worker.join().expect("worker");
     println!("workers finished");
 }

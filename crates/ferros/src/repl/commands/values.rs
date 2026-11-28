@@ -2,7 +2,6 @@
 
 use ferros_core::values::format::FormatOptions;
 use ferros_core::values::path::Path;
-use ferros_core::values::scope::Variable;
 
 use super::{CommandError, CommandResult, Flow, ReplCommand, no_args};
 use crate::repl::Ctx;
@@ -34,8 +33,10 @@ impl ReplCommand for Locals
         if variables.is_empty() {
             writeln!(ctx.out, "No variables in scope.")?;
         }
-        for variable in &variables {
-            write_variable(ctx, variable)?;
+        let rendered = ctx.session().format_variables(&variables, FormatOptions::default());
+        for (variable, (ty, text)) in variables.iter().zip(rendered) {
+            let ty = ty.as_deref().unwrap_or("?");
+            writeln!(ctx.out, "{}: {ty} = {text}", variable.name)?;
         }
         Ok(Flow::Continue)
     }
@@ -106,12 +107,4 @@ impl ReplCommand for Print
         writeln!(ctx.out, "{ty} = {text}")?;
         Ok(Flow::Continue)
     }
-}
-
-fn write_variable(ctx: &mut Ctx<'_>, variable: &Variable) -> Result<(), CommandError>
-{
-    let (ty, text) = ctx.session().format_variable(variable, FormatOptions::default());
-    let ty = ty.as_deref().unwrap_or("?");
-    writeln!(ctx.out, "{}: {ty} = {text}", variable.name)?;
-    Ok(())
 }

@@ -5,17 +5,19 @@
 //!
 //! ```text
 //! path    := '*' path | postfix
-//! postfix := primary ( '.' name | '.' integer | '[' index ']' )*
+//! postfix := primary ( '.' identifier | '.' integer | '[' index ']' )*
 //! primary := name | '(' path ')'
-//! name    := ( '::'? identifier | qualifier '::' identifier ) ( '::' identifier )*
+//! name    := ( '::' | qualifier '::' )? segment ( '::' segment )*
+//! segment := identifier | '{impl#' decimal digits '}'
 //! qualifier := '<' any text with balanced '<' '>' '>'
 //! index   := an integer literal: decimal, 0x hex, 0o octal or 0b binary, with `_` separators
 //!            and an optional `usize` suffix
 //! ```
 //!
 //! A name with `::` segments is a static's qualified name (`my_crate::config::LIMIT`). A
-//! static in an impl method starts with the impl's qualifier, written as `globals` shows it:
-//! `<my_crate::Meters>::f::X`, `<my_crate::Meters as my_crate::Unit>::f::X`.
+//! static in an impl method uses the name `globals` shows, such as
+//! `<my_crate::Meters>::f::X`, `<my_crate::Meters as my_crate::Unit>::f::X`, or
+//! `my_crate::{impl#0}::f::X` for a debuggee with legacy symbol names.
 //!
 //! As in Rust, `*a.b` dereferences `a.b`; write `(*a).b` to dereference `a` first. `.0`
 //! selects a tuple or tuple-struct field. On a Rust enum, `.field` and `.0` select a field
@@ -275,7 +277,7 @@ fn tokenize(text: &str) -> Result<Vec<(Token<'_>, usize)>, PathError>
                 while chars.next_if(|&(next, _)| next < end).is_some() {}
                 Token::Integer(&text[start..end])
             }
-            ch if is_name_start(ch) || ch == '<' || (ch == ':' && text[start..].starts_with("::")) => {
+            ch if is_name_start(ch) || matches!(ch, '<' | '{') || (ch == ':' && text[start..].starts_with("::")) => {
                 match name_end(text, start) {
                     Some(end) => {
                         while chars.next_if(|&(next, _)| next < end).is_some() {}
@@ -308,16 +310,17 @@ fn word_end(text: &str, start: usize) -> usize
         .map_or(text.len(), |(offset, _)| start + offset)
 }
 
-/// The end of the name at `start`: identifiers joined by `::`, optionally after a leading
-/// `::` or an impl qualifier, as in a static's qualified name (`::my_crate::config::LIMIT`,
-/// `<my_crate::Meters as my_crate::Unit>::f::X`). `None` when `::` at `start` is not
-/// followed by an identifier, or a `<` at `start` does not close and continue with `::`
-/// and an identifier.
+/// The end of the name at `start`: identifiers and legacy impl namespaces joined by `::`.
+/// An optional leading `::` or impl qualifier must be followed by a valid segment.
 fn name_end(text: &str, start: usize) -> Option<usize>
 {
     let segment = |at: usize| {
         let rest = text.get(at..)?;
-        rest.starts_with(is_name_start).then(|| word_end(text, at))
+        if rest.starts_with(is_name_start) {
+            return Some(word_end(text, at));
+        }
+        let (digits, tail) = rest.strip_prefix("{impl#")?.split_once('}')?;
+        (!digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit())).then_some(text.len() - tail.len())
     };
     let mut end = if text[start..].starts_with("::") {
         segment(start + 2)?
@@ -415,7 +418,7 @@ impl<'a> Parser<'a>
                                 "unexpected `{name}` at column {column}: a field name has no `::`"
                             )));
                         }
-                        (Token::Name(name), _) => name.to_owned(),
+                        (Token::Name(name), _) if name.starts_with(is_name_start) => name.to_owned(),
                         (Token::Integer(index), column) => {
                             parse_field_index(index, column)?;
                             index.to_owned()
@@ -1302,6 +1305,27 @@ mod tests
             rejected("app::S.x::y"),
             "unexpected `x::y` at column 8: a field name has no `::`"
         );
+    }
+
+    #[test]
+    fn legacy_impl_names_are_root_segments()
+    {
+        let path = Path::parse("(*::app::{impl#123}::f::X).0").unwrap();
+        assert_eq!(path.root(), "::app::{impl#123}::f::X");
+        assert_eq!(path.to_string(), "(*::app::{impl#123}::f::X).0");
+        assert_eq!(parsed("{impl#123}::f::X"), "{impl#123}::f::X");
+
+        for text in [
+            "app::{impl#}::f::X",
+            "app::{impl#-1}::f::X",
+            "app::{impl#１２}::f::X",
+            "app::{impl#1::f::X",
+            "app::{scope#1}::f::X",
+            "app::{impl#1}suffix::f::X",
+            "x.{impl#1}",
+        ] {
+            assert!(Path::parse(text).is_err(), "{text}");
+        }
     }
 
     #[test]

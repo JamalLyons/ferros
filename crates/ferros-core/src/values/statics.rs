@@ -11,9 +11,8 @@
 //! because the enclosing namespace is only `{impl#N}`: `<my_crate::Meters>::f::X` in an
 //! inherent impl, `<my_crate::Meters as my_crate::Unit>::f::X` in a trait impl. The
 //! qualifier tells apart impls that each have an `f::X`. Without a v0-mangled (`_R`)
-//! linkage name that demangles, the namespace name stays (`my_crate::{impl#0}::f::X`):
-//! legacy demangling gives forms such as `my_crate::Foo<u8>::f::X` that a path cannot
-//! name.
+//! linkage name that demangles, the namespace name stays (`my_crate::{impl#0}::f::X`).
+//! `print` accepts that namespace spelling as shown by `globals`.
 //!
 //! Several statics can share a qualified name: two `static S` in separate blocks of one
 //! function, or the per-call-site statics a logging macro expands to. Each is its own entry,

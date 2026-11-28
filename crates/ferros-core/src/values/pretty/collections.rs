@@ -170,13 +170,51 @@ impl Ring
         if let Err(reason) = self.check() {
             return unavailable(reason);
         }
-        let mut index = 0;
-        let (elements, _) = format_elements(self.len, self.element, formatter, |_| {
-            let address = self.element_address(index);
-            index += 1;
-            address
-        });
-        format!("{elements} (len: {}, capacity: {})", self.len, self.capacity)
+        let tail_len = self.len.min(self.capacity.saturating_sub(self.head));
+        let limit = formatter.options().max_elements;
+        let mut children = Vec::new();
+        for (start, len) in [(0, tail_len), (tail_len, self.len - tail_len)] {
+            let count = len.min((limit - children.len()).min(formatter.remaining_children()) as u64);
+            if count == 0 {
+                continue;
+            }
+            let span = self.element_address(start).and_then(|address| {
+                formatter
+                    .read_sequence_prefix(address, count, self.stride)
+                    .map(|bytes| (address, bytes))
+                    .map_err(|reason| reason.to_string())
+            });
+            let (address, bytes) = match span {
+                Ok(span) => span,
+                Err(reason) => {
+                    children.push(unavailable(reason));
+                    return self.format_summary(&children);
+                }
+            };
+            let view = ValueView {
+                ty: self.element,
+                bytes: &bytes,
+                address: Some(address),
+            };
+            for index in 0..count {
+                if formatter.remaining_children() == 0 {
+                    break;
+                }
+                let child = view
+                    .slice(self.element, index * self.stride, self.stride)
+                    .expect("complete span");
+                children.push(formatter.format(child));
+            }
+        }
+        if (children.len() as u64) < self.len {
+            children.push(ELLIPSIS.to_owned());
+        }
+        self.format_summary(&children)
+    }
+
+    fn format_summary(&self, children: &[String]) -> String
+    {
+        format!("[{}] (len: {}, capacity: {})", children.join(", "), self.len, self.capacity)
     }
 }
 

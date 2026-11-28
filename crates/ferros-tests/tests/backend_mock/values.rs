@@ -1283,7 +1283,7 @@ fn raw_vec_types(unit: &mut Unit, byte: UnitEntryId) -> (UnitEntryId, UnitEntryI
 }
 
 #[test]
-fn vec_deque_and_binary_heap_reject_corrupt_headers()
+fn vec_deque_reads_each_span_once_and_collections_reject_corrupt_headers()
 {
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
     let unit = &mut dwarf.unit;
@@ -1306,17 +1306,39 @@ fn vec_deque_and_binary_heap_reject_corrupt_headers()
     static_local(unit, function, "deque", deque, deque_at);
     static_local(unit, function, "heap", heap, heap_at);
 
-    let (mut session, _image) = session(&mut dwarf, None);
+    let (mut session, mock, _image) = session_with(&mut dwarf, None, |backend| backend);
     session.write_memory(buffer, &[1, 2, 3, 4]).expect("store elements");
     let mut render = |name: &str, at: Address, header: &[u64]| {
         session.write_memory(at, &words(header)).expect("store header");
         let vars = session.selected_frame_variables().expect("collection locals");
         let var = vars.iter().find(|var| var.name == name).expect(name);
+        let _ = mock.take_calls();
         session.format_variable(var, FormatOptions::default()).1
     };
     let ptr = buffer.value();
     // VecDeque: head, len, ptr, cap.
-    assert_eq!(render("deque", deque_at, &[3, 2, ptr, 4]), "[4, 1] (len: 2, capacity: 4)");
+    assert_eq!(render("deque", deque_at, &[1, 3, ptr, 4]), "[2, 3, 4] (len: 3, capacity: 4)");
+    assert_eq!(
+        mock.take_calls(),
+        vec![MockCall::ReadMemory {
+            address: buffer.checked_add(1).unwrap(),
+            len: 3
+        }]
+    );
+    assert_eq!(
+        render("deque", deque_at, &[2, 4, ptr, 4]),
+        "[3, 4, 1, 2] (len: 4, capacity: 4)"
+    );
+    assert_eq!(
+        mock.take_calls(),
+        vec![
+            MockCall::ReadMemory {
+                address: buffer.checked_add(2).unwrap(),
+                len: 2
+            },
+            MockCall::ReadMemory { address: buffer, len: 2 },
+        ]
+    );
     assert_eq!(
         render("deque", deque_at, &[4, 1, ptr, 4]),
         "<unavailable: VecDeque head 4 is outside capacity 4>"

@@ -149,6 +149,8 @@ fn main()
     vd.drain(..2);
     vd.extend([4, 5, 6]);
     let raw_slice: *const [u16] = storage_u16();
+    let rc_raw = Rc::new(raw);
+    let rc_raw_slice = Rc::new(raw_slice);
     let text = String::from("hey");
     let cow_borrowed: Cow<'_, str> = Cow::Borrowed("cow");
     let cow_owned: Cow<'_, [u8]> = Cow::Owned(vec![7, 8]);
@@ -160,7 +162,7 @@ fn main()
     black_box((&shape, &sq, &empty_shape, &opt, &none, &res_ok, &res_err, &opt_ref, &ordering));
     black_box((&maybe_order, &opt_ptr, &single, &huge));
     black_box((&rc, &arc, &pinned, &cell, &cell_struct, &weak, &dangling, &vd, &raw_slice));
-    black_box(&empty_weak);
+    black_box((&empty_weak, &rc_raw, &rc_raw_slice));
     black_box((&text, &cow_borrowed, &cow_owned));
 }
 

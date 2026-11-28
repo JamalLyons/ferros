@@ -161,6 +161,8 @@ fn print_follows_smart_pointers_and_indexes_more_containers()
         ("vd[1]", "u32 = 4"),
         ("vd[3]", "u32 = 6"),
         ("(*raw_slice)[1]", "u16 = 20"),
+        ("(**rc_raw).x", "i32 = 5"),
+        ("(**rc_raw_slice)[1]", "u16 = 20"),
         ("text[0]", "u8 = 104"),
         ("*cow_borrowed", r#"&str = "cow""#),
         ("cow_borrowed[1]", "u8 = 111"),
@@ -186,6 +188,16 @@ fn print_follows_smart_pointers_and_indexes_more_containers()
             "raw_slice[1]",
             "cannot evaluate 'raw_slice[1]': `raw_slice[1]`: cannot index *const [u16]; dereference the raw pointer first, \
              as in `(*raw_slice)[1]`",
+        ),
+        (
+            "rc_raw.x",
+            "cannot evaluate 'rc_raw.x': `rc_raw.x`: *const ferros_fixture_values_paths::Inner has no fields; dereference \
+             the raw pointer first, as in `(**rc_raw).x`",
+        ),
+        (
+            "rc_raw_slice[1]",
+            "cannot evaluate 'rc_raw_slice[1]': `rc_raw_slice[1]`: cannot index *const [u16]; dereference the raw pointer \
+             first, as in `(**rc_raw_slice)[1]`",
         ),
         (
             "*raw_slice",

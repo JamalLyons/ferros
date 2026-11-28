@@ -618,12 +618,12 @@ impl Evaluator<'_>
             Expr::Variable(_) => Ok(root),
             Expr::Field(base, name) => {
                 let value = self.eval(base, root)?;
-                self.field_through(expr, base, value, name, 16).map(Value::Place)
+                self.field_through(expr, base, value, name, 16, 0).map(Value::Place)
             }
             Expr::Index(base, index, _) => {
                 let value = self.eval(base, root)?;
-                let value = self.auto_deref(base, value)?;
-                self.index(expr, value, *index).map(Value::Place)
+                let (value, derefs) = self.auto_deref(base, value)?;
+                self.index(expr, value, *index, derefs).map(Value::Place)
             }
             Expr::Deref(inner) => {
                 let value = self.eval(inner, root)?;
@@ -686,34 +686,43 @@ impl Evaluator<'_>
     }
 
     /// One automatic dereference: through a reference, a `Box`, an `Rc` or `Arc`, a `Pin`,
-    /// a cell or a `Cow`. `None` when `value` is none of those.
-    fn auto_deref_step(&mut self, expr: &Expr, value: &Value) -> Option<Result<Value, PathError>>
+    /// a cell or a `Cow`. Returns the value and the number of explicit dereferences the
+    /// step adds to a hint. A `Pin` and a borrowed `Cow` dereference their pointer in the
+    /// same explicit step. `None` when `value` cannot be automatically dereferenced.
+    fn auto_deref_step(&mut self, expr: &Expr, value: &Value) -> Option<Result<(Value, usize), PathError>>
     {
         let Value::Place(place) = value else {
             return None;
         };
         Some(match self.shape(place.ty) {
             Shape::Pointer(PointerKind::Reference { .. } | PointerKind::Box, Some(_)) | Shape::Shared { weak: false } => {
-                self.deref(expr, value.clone())
+                self.deref(expr, value.clone()).map(|value| (value, 1))
             }
-            Shape::Pin => self.pinned_pointer(expr, place).map(Value::Place),
-            Shape::Cell => self.cell_value(expr, place).map(Value::Place),
-            Shape::Cow => self.cow_payload(expr, place).map(|(payload, _)| Value::Place(payload)),
+            Shape::Pin => self.pinned_pointer(expr, place).map(|ptr| (Value::Place(ptr), 0)),
+            Shape::Cell => self.cell_value(expr, place).map(|payload| (Value::Place(payload), 1)),
+            Shape::Cow => self
+                .cow_payload(expr, place)
+                .map(|(payload, borrowed)| (Value::Place(payload), usize::from(!borrowed))),
             _ => return None,
         })
     }
 
     /// Look through every automatic dereference to the value an index applies to.
-    fn auto_deref(&mut self, expr: &Expr, mut value: Value) -> Result<Value, PathError>
+    fn auto_deref(&mut self, expr: &Expr, mut value: Value) -> Result<(Value, usize), PathError>
     {
         // Bound the walk so a malformed self-referential pointer type cannot loop.
+        let mut derefs = 0;
         for _ in 0..16 {
             match self.auto_deref_step(expr, &value) {
-                Some(next) => value = next?,
+                Some(next) => {
+                    let (target, explicit) = next?;
+                    value = target;
+                    derefs += explicit;
+                }
                 None => break,
             }
         }
-        Ok(value)
+        Ok((value, derefs))
     }
 
     /// Field `name` of `value` or of what it automatically dereferences to. As in Rust, the
@@ -722,22 +731,31 @@ impl Evaluator<'_>
     /// `.0`, is the wrapper's. Only a missing field falls back to the wrapper; a failure to
     /// read, dereference or lay out the inner value is the error. An error names the
     /// innermost value.
-    fn field_through(&mut self, expr: &Expr, base: &Expr, value: Value, name: &str, depth: usize)
-    -> Result<Place, PathError>
+    fn field_through(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        value: Value,
+        name: &str,
+        depth: usize,
+        derefs: usize,
+    ) -> Result<Place, PathError>
     {
         let inner = match self.auto_deref_step(base, &value) {
             Some(inner) if depth > 0 => inner,
-            _ => return self.field(expr, value, name),
+            _ => return self.field(expr, value, name, derefs),
         };
-        let error = match inner.and_then(|inner| self.field_through(expr, base, inner, name, depth - 1)) {
+        let error = match inner
+            .and_then(|(inner, explicit)| self.field_through(expr, base, inner, name, depth - 1, derefs + explicit))
+        {
             Ok(place) => return Ok(place),
             Err(error) if error.missing_field => error,
             Err(error) => return Err(error),
         };
-        self.field(expr, value, name).map_err(|_| error)
+        self.field(expr, value, name, derefs).map_err(|_| error)
     }
 
-    fn field(&mut self, expr: &Expr, value: Value, name: &str) -> Result<Place, PathError>
+    fn field(&mut self, expr: &Expr, value: Value, name: &str, derefs: usize) -> Result<Place, PathError>
     {
         let place = match value {
             Value::Place(place) => place,
@@ -753,7 +771,7 @@ impl Evaluator<'_>
             Some((TypeKind::Struct(fields) | TypeKind::Tuple(fields) | TypeKind::Union(fields), false)) => fields,
             Some((TypeKind::Enum(layout), _)) => return self.variant_field(expr, place, ty, &layout, name),
             _ => {
-                let hint = raw_pointer_hint(expr, &self.shape(ty));
+                let hint = raw_pointer_hint(expr, &self.shape(ty), derefs);
                 return Err(PathError::no_field(
                     expr,
                     format!("{} has no fields{hint}", self.type_name(ty)),
@@ -761,7 +779,7 @@ impl Evaluator<'_>
             }
         };
         let member = member_named(&fields.members, name).ok_or_else(|| {
-            let hint = raw_pointer_hint(expr, &self.shape(ty));
+            let hint = raw_pointer_hint(expr, &self.shape(ty), derefs);
             PathError::no_field(expr, format!("no field `{name}` in {}{hint}", self.type_name(ty)))
         })?;
         self.member_place(expr, &place, member, 0)
@@ -892,7 +910,7 @@ impl Evaluator<'_>
         Ok((self.member_place(expr, place, &member, base)?, borrowed))
     }
 
-    fn index(&mut self, expr: &Expr, value: Value, index: u64) -> Result<Place, PathError>
+    fn index(&mut self, expr: &Expr, value: Value, index: u64, derefs: usize) -> Result<Place, PathError>
     {
         let place = match value {
             Value::Place(place) => place,
@@ -929,7 +947,7 @@ impl Evaluator<'_>
                 })
             }
             shape => {
-                let hint = raw_pointer_hint(expr, &shape);
+                let hint = raw_pointer_hint(expr, &shape, derefs);
                 Err(PathError::at(
                     expr,
                     format!("cannot index {}{hint}", self.type_name(place.ty)),
@@ -1172,16 +1190,17 @@ fn member_named<'m>(members: &'m [Member], name: &str) -> Option<&'m Member>
 }
 
 /// Raw pointers and `Weak` are not dereferenced implicitly. Suggest the explicit form.
-fn raw_pointer_hint(expr: &Expr, shape: &Shape) -> String
+fn raw_pointer_hint(expr: &Expr, shape: &Shape, derefs: usize) -> String
 {
     let what = match shape {
         Shape::Pointer(PointerKind::Raw { .. }, _) | Shape::RawSlice => "raw pointer",
         Shape::Shared { weak: true } => "Weak",
         _ => return String::new(),
     };
+    let dereference = |base: &Expr| (0..=derefs).fold(Box::new(base.clone()), |base, _| Box::new(Expr::Deref(base)));
     let explicit = match expr {
-        Expr::Field(base, name) => Expr::Field(Box::new(Expr::Deref(base.clone())), name.clone()),
-        Expr::Index(base, index, literal) => Expr::Index(Box::new(Expr::Deref(base.clone())), *index, literal.clone()),
+        Expr::Field(base, name) => Expr::Field(dereference(base), name.clone()),
+        Expr::Index(base, index, literal) => Expr::Index(dereference(base), *index, literal.clone()),
         _ => return String::new(),
     };
     format!("; dereference the {what} first, as in `{explicit}`")

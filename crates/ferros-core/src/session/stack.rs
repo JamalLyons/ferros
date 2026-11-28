@@ -358,6 +358,9 @@ impl Session
     /// symbol table. When no listed image has code at `address`, search for a mapped
     /// header as in a backtrace. An address past a function's entry has no name.
     ///
+    /// Unlike a backtrace, this searches even when the backend lists no images: a pointer
+    /// value has no unwinder to fall back on, and the probes are cached per stop.
+    ///
     /// Each formatting request refreshes the image list. Names, misses and unlisted
     /// header probes are kept until the stop or the image list changes ([`EntryNames`]).
     /// Header read failures for listed images are kept per image for the rest of the stop.

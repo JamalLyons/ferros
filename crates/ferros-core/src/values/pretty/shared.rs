@@ -110,7 +110,7 @@ impl PrettyPrinter for SharedPrinter
         let pointee = match layout.pointee {
             Pointee::Sized(ty) => formatter.format_at(ty, address),
             Pointee::Str(len) => strings::format_string(address, len, formatter),
-            Pointee::ByteStr(len, is_c) => strings::format_byte_string(address, len, is_c, formatter),
+            Pointee::ByteStr(_, len, is_c) => strings::format_byte_string(address, len, is_c, formatter),
             Pointee::Slice(element, len) => formatter.format_sequence(Some(element), &[Some(len)], Some(address), None),
         };
         let name = match layout.kind {
@@ -139,7 +139,7 @@ pub(in crate::values) enum Pointee
     Sized(TypeId),
     Str(u64),
     /// An `OsStr`, `Path` or (when `true`) `CStr` of this many bytes.
-    ByteStr(u64, bool),
+    ByteStr(TypeId, u64, bool),
     Slice(TypeId, u64),
 }
 
@@ -198,7 +198,7 @@ fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian)
                     )
             });
             if let Some(is_c) = byte_string.filter(|_| is_byte) {
-                Pointee::ByteStr(len, is_c)
+                Pointee::ByteStr(element, len, is_c)
             } else if args == "str>" || args.starts_with("str,") {
                 let byte = types.get(types.strip_aliases(element))?;
                 if byte.name.as_deref() != Some("u8") || byte.size != Some(1) {

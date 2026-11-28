@@ -1112,21 +1112,20 @@ impl Evaluator<'_>
                 ty,
                 storage: Storage::Memory(address),
             }),
-            SharedPointee::Slice(element, len) => Value::Slice(Slice {
+            SharedPointee::Slice(element, len) | SharedPointee::ByteStr(element, len, _) => Value::Slice(Slice {
                 data: address,
                 len,
                 element,
                 text: false,
             }),
-            // An `OsStr`, `Path` or `CStr` payload indexes as its bytes, like a `str`.
-            SharedPointee::Str(len) | SharedPointee::ByteStr(len, _) => Value::Slice(Slice {
+            SharedPointee::Str(len) => Value::Slice(Slice {
                 data: address,
                 len,
                 element: self
                     .types
                     .type_named("u8")
                     .ok_or_else(|| PathError::at(expr, "type u8 unknown"))?,
-                text: matches!(pointee, SharedPointee::Str(_)),
+                text: true,
             }),
         })
     }

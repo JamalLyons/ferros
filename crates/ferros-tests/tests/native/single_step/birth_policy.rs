@@ -432,7 +432,7 @@ struct AttachedHold
 /// Attach to `spawn_thread` while it waits at its gate, run it to `spawn_later`, and
 /// resume only the creator under default `Suspend`. Waits until Mach shows the newborn
 /// suspended, interrupts, and requires an `Interrupted` stop with the newborn on its
-/// trapped entry and the other threads where they were.
+/// trapped entry and the other threads where they were. Then allows the second birth.
 fn attach_and_hold_newborn(t: &harness::TestContext) -> AttachedHold
 {
     let fixture = fixture!("spawn_thread");
@@ -466,6 +466,7 @@ fn attach_and_hold_newborn(t: &harness::TestContext) -> AttachedHold
         .backend_mut()
         .resume(&ResumeRequest::all(ThreadAction::Suspend).with_thread(creator, ThreadAction::Continue))
         .expect("hold new threads");
+    control.wait("second-ready");
     wait_until_only_the_creator_runs(pid, suspended.len() + 2);
     session.backend_mut().interrupt().expect("interrupt the hold");
     let stop = session.wait(Some(STOP_TIMEOUT)).expect("stop");
@@ -498,6 +499,7 @@ fn attach_and_hold_newborn(t: &harness::TestContext) -> AttachedHold
         BRK,
         "the newborn is not held on a birth trap at {pc}"
     );
+    control.release("spawn-second");
     AttachedHold {
         target,
         session,

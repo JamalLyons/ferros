@@ -88,7 +88,8 @@ fn main()
 
     let rc_path: Rc<Path> = Rc::from(Path::new("/tmp"));
     let arc_os_str: Arc<OsStr> = Arc::from(OsStr::new("os"));
-    let rc_c_str: Rc<CStr> = Rc::from(c"cs");
+    let rc_c_str: Rc<CStr> = Rc::from(c"cs\xff");
+    let arc_c_str: Arc<CStr> = Arc::from(c"\xff");
 
     black_box(&mutex); // BREAK: inspect
     black_box((
@@ -105,7 +106,7 @@ fn main()
     ));
     black_box((&once_set, &once_unset, &once_lock, &once_lock_unset, &unsafe_cell));
     black_box((&rc, &rc_weak, &arc, &arc_weak, &arc_dangling, &rc_new, &pinned, &pinned_ref));
-    black_box((&poisoned, &held, &rc_path, &arc_os_str, &rc_c_str));
+    black_box((&poisoned, &held, &rc_path, &arc_os_str, &rc_c_str, &arc_c_str));
     black_box((&guarded, &guard, &poisoned_guard, &poisoned_writer));
     inspect_guard_payloads();
 }

@@ -20,4 +20,15 @@ _ferros_callback_marker:
 	.no_dead_strip	_ferros_callback_next
 _ferros_callback_next:
 	ret
+	// Ordinary CFI lets the linker keep only the compact unwind encoding.
+	.globl	_ferros_compact_callback_entry
+	.no_dead_strip	_ferros_compact_callback_entry
+_ferros_compact_callback_entry:
+	.cfi_startproc
+	nop
+	.globl	_ferros_compact_callback_marker
+	.alt_entry	_ferros_compact_callback_marker
+_ferros_compact_callback_marker:
+	ret
+	.cfi_endproc
 	.subsections_via_symbols

@@ -186,6 +186,28 @@ fn function_pointer_skips_a_named_instruction_inside_a_function()
 
 fn assert_callback_names(t: &harness::TestContext, fixture: &Fixture)
 {
+    const EXPECTED: &[(&str, u64, bool)] = &[
+        ("ferros_callback_entry", 0, true),
+        ("ferros_callback_next", 8, true),
+        ("ferros_callback_marker", 4, false),
+    ];
+    assert_function_pointer_names(t, fixture, EXPECTED);
+}
+
+// #437 tracks rejecting named interior instructions without an FDE.
+#[test]
+#[ignore = "interior labels in functions with only compact unwind are still named; #437"]
+fn function_pointer_skips_a_named_instruction_inside_a_compact_unwind_function()
+{
+    const EXPECTED: &[(&str, u64, bool)] = &[
+        ("ferros_compact_callback_entry", 0, true),
+        ("ferros_compact_callback_marker", 4, false),
+    ];
+    harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
+}
+
+fn assert_function_pointer_names(t: &harness::TestContext, fixture: &Fixture, expected: &[(&str, u64, bool)])
+{
     let mut d = t.launch(fixture);
     d.set_breakpoint(BreakpointLocation::Line {
         file: "values_misc.rs".to_owned(),
@@ -196,24 +218,24 @@ fn assert_callback_names(t: &harness::TestContext, fixture: &Fixture)
     let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
     assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
 
-    let entry = raw_symbol_address(&mut d, fixture, "_ferros_callback_entry");
-    let marker = raw_symbol_address(&mut d, fixture, "_ferros_callback_marker");
-    let next = raw_symbol_address(&mut d, fixture, "_ferros_callback_next");
-    assert_eq!(marker, entry + 4);
-    assert_eq!(next, entry + 8);
     let mut callback = d
         .selected_frame_variables()
         .expect("read variables")
         .into_iter()
         .find(|var| var.name == "callback")
         .expect("function pointer variable");
-    let mut render = |address: Address| {
+    let entry = raw_symbol_address(&mut d, fixture, &format!("_{}", expected[0].0));
+    for &(name, offset, named) in expected {
+        let address: Address = raw_symbol_address(&mut d, fixture, &format!("_{name}"));
+        assert_eq!(address, entry + offset, "{name}");
         callback.value.bytes = Ok(address.value().to_le_bytes().to_vec());
-        d.format_variable(&callback, FormatOptions::default()).1
-    };
-    assert_eq!(render(entry), format!("{:#x} <ferros_callback_entry>", entry.value()));
-    assert_eq!(render(next), format!("{:#x} <ferros_callback_next>", next.value()));
-    assert_eq!(render(marker), format!("{:#x}", marker.value()));
+        let expected = if named {
+            format!("{:#x} <{name}>", address.value())
+        } else {
+            format!("{:#x}", address.value())
+        };
+        assert_eq!(d.format_variable(&callback, FormatOptions::default()).1, expected, "{name}");
+    }
 }
 
 /// Remove just the command so the copy keeps the same sections, addresses and UUID.

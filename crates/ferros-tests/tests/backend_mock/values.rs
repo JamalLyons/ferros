@@ -602,6 +602,44 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
 }
 
 #[test]
+fn cyclic_variable_inheritance_stops_before_rereading_a_die()
+{
+    use tracing_subscriber::filter::LevelFilter;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    let id = variable(unit, function, gimli::DW_TAG_variable, Attr::String(b"cyclic".to_vec()), byte);
+    let origin = unit.add(unit.root(), gimli::DW_TAG_variable);
+    unit.get_mut(id)
+        .set(gimli::DW_AT_location, Attr::Exprloc(register_location()));
+    unit.get_mut(id).set(gimli::DW_AT_abstract_origin, Attr::UnitRef(origin));
+    unit.get_mut(origin).set(gimli::DW_AT_specification, Attr::UnitRef(id));
+    local(unit, function, "neighbor", byte, register_location());
+
+    let (mut session, _image) = session(&mut dwarf, None);
+    let (file, path) = ferros_tests::scratch::create_file("ferros-mock-cycle", ".log");
+    let _cleanup = RemoveOnDrop(vec![path.clone()]);
+    let _subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(LevelFilter::DEBUG)
+        .with_writer(file)
+        .finish()
+        .set_default();
+    let vars = session.selected_frame_variables().expect("read locals");
+    assert_eq!(vars[0].name, "cyclic");
+    assert_eq!(vars[1].name, "neighbor");
+    assert!(vars.iter().all(|var| var.value.bytes.as_deref() == Ok(&[7][..])));
+    let log = std::fs::read_to_string(path).expect("cycle diagnostics");
+    let cycles: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("cycle in DWARF attribute inheritance"))
+        .collect();
+    assert_eq!(cycles.len(), 2, "{log}");
+    assert!(cycles.iter().all(|line| line.contains("visited=2")), "{log}");
+}
+
+#[test]
 fn bad_variable_name_leaves_its_neighbors_readable()
 {
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
@@ -818,7 +856,7 @@ fn folded_subprograms_keep_the_selected_dwarf5_unit()
     dwarf.units.add(make_unit(0x30, "folded", "wrong"));
     let mut sections = Sections::new(EndianVec::new(LittleEndian));
     dwarf.write(&mut sections).unwrap();
-    assert_ne!(sections.debug_rnglists.0.slice(), []);
+    assert_ne!(sections.debug_rnglists.0.slice(), &[] as &[u8]);
 
     let (mut session, _, _image) = session_with_sections(&sections, None, |backend| backend);
     let frame = session.selected_stack_frame().expect("selected frame");

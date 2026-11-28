@@ -158,9 +158,12 @@ impl Session
             .and_then(|offset| types.type_at(DieOffset(offset.0 as u64)))
             .ok_or_else(unknown)?;
         let address = memory_address(root);
-        let storage = match &root.value.bytes {
-            Ok(bytes) => Storage::Bytes(bytes.clone(), address),
-            Err(reason) => Storage::Memory(address.ok_or_else(|| PathError::root(path, reason.to_string()))?),
+        // Only an over-limit root falls back to its address: any other failure keeps its
+        // own reason instead of surfacing as a later segment's read error.
+        let storage = match (&root.value.bytes, address) {
+            (Ok(bytes), _) => Storage::Bytes(bytes.clone(), address),
+            (Err(Unavailable::TooLarge), Some(address)) => Storage::Memory(address),
+            (Err(reason), _) => return Err(PathError::root(path, reason.to_string())),
         };
         let root_place = Place { ty, storage };
         let place = {

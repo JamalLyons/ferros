@@ -200,10 +200,13 @@ impl Ring
                 if formatter.remaining_children() == 0 {
                     break;
                 }
-                let child = view
-                    .slice(self.element, index * self.stride, self.stride)
-                    .expect("complete span");
-                children.push(formatter.format(child));
+                match view.slice(self.element, index * self.stride, self.stride) {
+                    Some(child) => children.push(formatter.format(child)),
+                    None => {
+                        children.push(unavailable("incomplete element read".to_owned()));
+                        return self.format_summary(&children);
+                    }
+                }
             }
         }
         if (children.len() as u64) < self.len {

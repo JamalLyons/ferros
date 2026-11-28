@@ -1562,3 +1562,28 @@ fn print_path_through_an_rc_reports_an_unreadable_payload_instead_of_the_rcs_own
         Err(format!("`rc`: not found: address {unmapped:#x} is not mapped"))
     );
 }
+
+#[test]
+fn print_path_reports_an_unreadable_root_by_its_own_reason()
+{
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let array = array_with_bounds(unit, byte, None, Attr::Udata(0), Attr::Udata(3));
+    let mut straddling = Expression::new();
+    // Starts inside the mapped image and runs past its end, so the read fails at a known address.
+    straddling.op_addr(DwarfAddress::Constant(BASE + IMAGE_SIZE - 2));
+    local(unit, function, "array", array, straddling);
+
+    let (mut session, _image) = session(&mut dwarf, None);
+    let vars = session.selected_frame_variables().expect("inspect locals");
+    let root = &vars[0];
+    let reason = root.value.bytes.as_ref().expect_err("unreadable root bytes").to_string();
+    let path = Path::parse("array[1]").expect("parse path");
+    let error = session
+        .format_path(root, &path, FormatOptions::default())
+        .expect_err("unreadable root");
+    // Only an over-limit root is evaluated from its address; any other failure names the root.
+    assert!(error.to_string().contains(&reason), "{error} should carry `{reason}`");
+}

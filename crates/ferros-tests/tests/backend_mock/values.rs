@@ -555,7 +555,8 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
         .write_memory(Address::new(BASE + 0x300), &values)
         .expect("store pointers");
     let vars = session.selected_frame_variables().expect("read locals");
-    let mut images = session.images().expect("listed images");
+    let listed_images = session.images().expect("listed images");
+    let mut images = listed_images.clone();
     images.retain(|image| image.load_address != Address::new(LIBRARY));
     let mut print = |name: &str| {
         let var = vars.iter().find(|var| var.name == name).expect(name);
@@ -587,7 +588,7 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
     let repeated_calls = mock.take_calls();
 
     // Replace the loader snapshot without another stop or a stack trace.
-    mock.set_images(images);
+    mock.set_images(images.clone());
     assert_eq!(
         print("pair"),
         format!("Pair {{ first: {:#x}, second: {:#x} }}", LIBRARY + 0x1000, LIBRARY + 0x1004),
@@ -599,6 +600,30 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
         "each render refreshes once and reuses symbol data"
     );
     assert_eq!(mock.take_calls(), vec![MockCall::Images], "the whole pair shares one refresh");
+
+    check_function_pointer_batches(&mut session, &mock, &vars, images, listed_images, LIBRARY + 0x1000);
+}
+
+fn check_function_pointer_batches(
+    session: &mut Session,
+    mock: &MockBackend,
+    vars: &[ferros_core::values::scope::Variable],
+    unloaded: Vec<LoadedImage>,
+    loaded: Vec<LoadedImage>,
+    entry: u64,
+)
+{
+    let batch = ["entry", "with_dwarf"].map(|name| vars.iter().find(|var| var.name == name).unwrap().clone());
+    let mut check = |images, expected| {
+        mock.set_images(images);
+        let rendered = session.format_variables(&batch, FormatOptions::default());
+        assert_eq!(rendered[0].1, expected);
+        assert_eq!(rendered[1].1, format!("{:#x} <function>", BASE + 0x100));
+        let refreshes = mock.take_calls().into_iter().filter(|call| *call == MockCall::Images).count();
+        assert_eq!(refreshes, 1, "each batch shares one refresh");
+    };
+    check(unloaded, format!("{entry:#x}"));
+    check(loaded, format!("{entry:#x} <c_entry>"));
 }
 
 #[test]

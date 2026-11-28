@@ -14,6 +14,11 @@ use std::thread;
 
 fn main()
 {
+    if std::env::args().any(|arg| arg == "--queued-rwlock") {
+        inspect_queued_rwlock();
+        return;
+    }
+
     let mutex = Mutex::new(9_u32);
     // Taking a lock once allocates the system mutex a free lock is then read from.
     let released = Mutex::new(10_u32);
@@ -162,4 +167,24 @@ fn inspect_guard_payloads()
         &object_writer,
         &large_guard,
     ));
+}
+
+fn inspect_queued_rwlock()
+{
+    let lock = RwLock::new(23_u32);
+    let readers = [lock.read().unwrap(), lock.read().unwrap(), lock.read().unwrap()];
+    thread::scope(|threads| {
+        threads.spawn(|| {
+            *lock.write().unwrap() += 1;
+        });
+
+        // Another read can only fail once the waiting writer has enqueued. The
+        // original guards stay live, so the writer cannot dequeue before the stop.
+        while lock.try_read().is_ok() {
+            thread::yield_now();
+        }
+        black_box(&lock); // BREAK: queued_readers
+        drop(readers);
+    });
+    assert_eq!(lock.into_inner().unwrap(), 24);
 }

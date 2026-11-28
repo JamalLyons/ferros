@@ -10,6 +10,7 @@ fn print_shows_shared_values_and_ownership_state()
         ("rc", r#"Rc(strong: 2, weak: 1) "shared""#),
         ("arc", "Arc(strong: 1, weak: 1) [7, 8, 9] (len: 3, capacity: 3)"),
         ("rc_slice", "Rc(strong: 1, weak: 0) [4, 8]"),
+        ("rc_arrays", "Rc(strong: 1, weak: 0) [[1, 2], [3, 4]]"),
         ("arc_str", r#"Arc(strong: 1, weak: 0) "café""#),
         ("cell", "Some(7)"),
         ("idle", "-6 (unborrowed)"),

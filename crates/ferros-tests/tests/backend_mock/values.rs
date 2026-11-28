@@ -1507,10 +1507,10 @@ fn std_values_older_than_the_window_show_raw_fields_and_one_note()
 }
 
 #[test]
-fn guard_over_a_pre_1_98_unsized_payload_reads_the_element_type()
+fn guard_over_a_pre_1_98_slice_of_arrays_reads_whole_elements()
 {
-    const LOCK: &str = "std::sync::poison::mutex::Mutex<[u8]>";
-    const GUARD: &str = "std::sync::poison::mutex::MutexGuard<[u8]>";
+    const LOCK: &str = "std::sync::poison::mutex::Mutex<[[u8; 2]]>";
+    const GUARD: &str = "std::sync::poison::mutex::MutexGuard<[[u8; 2]]>";
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
     let unit = &mut dwarf.unit;
     let root = unit.root();
@@ -1518,14 +1518,15 @@ fn guard_over_a_pre_1_98_unsized_payload_reads_the_element_type()
         .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
     let usize = index_type(unit, gimli::DW_ATE_unsigned, 8);
     unit.get_mut(usize).set(gimli::DW_AT_name, Attr::String(b"usize".to_vec()));
-    // Before Rust 1.98 the unsized `[u8]` payload is typed as its element, `u8`.
-    let cell = named_struct(unit, root, "core::cell::UnsafeCell<[u8]>", 0);
-    add_member(unit, cell, "value", byte, 0);
+    // Before Rust 1.98 the unsized slice payload is typed as its element, `[u8; 2]`.
+    let array = array_with_bounds(unit, byte, Some(usize), Attr::Udata(0), Attr::Udata(1));
+    let cell = named_struct(unit, root, "core::cell::UnsafeCell<[[u8; 2]]>", 0);
+    add_member(unit, cell, "value", array, 0);
     let lock = named_struct(unit, root, LOCK, 0);
     add_member(unit, lock, "inner", usize, 0);
     add_member(unit, lock, "data", cell, 8);
-    let data = pointer_to(unit, "*const Mutex<[u8]>", lock);
-    let reference = named_struct(unit, root, "&std::sync::poison::mutex::Mutex<[u8]>", 16);
+    let data = pointer_to(unit, "*const Mutex<[[u8; 2]]>", lock);
+    let reference = named_struct(unit, root, "&std::sync::poison::mutex::Mutex<[[u8; 2]]>", 16);
     add_member(unit, reference, "data_ptr", data, 0);
     add_member(unit, reference, "length", usize, 8);
     let guard = named_struct(unit, root, GUARD, 16);
@@ -1536,12 +1537,15 @@ fn guard_over_a_pre_1_98_unsized_payload_reads_the_element_type()
 
     let (mut session, _image) = session(&mut dwarf, None);
     let mut lock_bytes = words(&[0]);
-    lock_bytes.extend([1, 2]);
+    lock_bytes.extend([1, 2, 3, 4]);
     session.write_memory(lock_address, &lock_bytes).expect("store mock lock");
     session
         .write_memory(guard_address, &words(&[lock_address.value(), 2]))
         .expect("store mock guard");
     let vars = session.selected_frame_variables().expect("mock values");
     let var = vars.iter().find(|var| var.name == "guard").expect("guard");
-    assert_eq!(session.format_variable(var, FormatOptions::default()).1, "MutexGuard [1, 2]");
+    assert_eq!(
+        session.format_variable(var, FormatOptions::default()).1,
+        "MutexGuard [[1, 2], [3, 4]]"
+    );
 }

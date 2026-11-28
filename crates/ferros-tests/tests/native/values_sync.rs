@@ -78,6 +78,7 @@ fn print_reads_unsized_and_large_guard_payloads()
 {
     const SAMPLES: &[(&str, &str)] = &[
         ("slice_guard", "MutexGuard [1, 2]"),
+        ("array_slice_guard", "MutexGuard [[1, 2], [3, 4]]"),
         ("slice_reader", "RwLockReadGuard [3, 4]"),
         ("slice_writer", "RwLockWriteGuard [5, 6]"),
         (

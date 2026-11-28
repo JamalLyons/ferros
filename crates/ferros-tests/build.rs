@@ -1,9 +1,23 @@
 //! Builds the assembly and C code linked into individual arm64 macOS fixtures, plus
 //! the dynamic library loaded by the `dyld_aliases` fixture.
+//!
+//! It also selects the compiler that builds the value fixtures, the debuggees of the
+//! formatter tests. Cargo builds every fixture with the pinned toolchain. With
+//! `FERROS_FIXTURE_TOOLCHAIN` set to a rustup toolchain (`1.92`, `1.100.1`, `stable`), this
+//! script also compiles each `fixtures/values_*.rs` with that toolchain's `rustc`, using the
+//! flags Cargo uses for the fixtures, into `$OUT_DIR/fixture-toolchain/`. `Fixture::stable`
+//! (and so `fixture!`) returns those builds instead of Cargo's. The debugger and the test
+//! binaries still build with the pinned toolchain.
+//!
+//! For tests whose expected output depends on the debuggee's std, the script sets the
+//! `FERROS_FIXTURE_RUSTC` environment variable to the release that built the value fixtures
+//! and the cfg `fixture_rustc_at_least = "1.N"` for every release from 1.85 (the first with
+//! edition 2024) up to that one. See "Debuggee toolchains" in `README.md`.
 
-use std::env;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::{env, fs};
 
 /// `(source, compiler flags, fixture)`.
 static SOURCES: [(&str, &[&str], &str); 6] = [
@@ -17,18 +31,53 @@ static SOURCES: [(&str, &[&str], &str); 6] = [
 
 const ALIAS_LIBRARY_SOURCE: &str = "fixtures/c/alias_library.c";
 
+/// The rustup toolchain that builds the value fixtures instead of the pinned one.
+const TOOLCHAIN_VAR: &str = "FERROS_FIXTURE_TOOLCHAIN";
+
+/// Fixtures whose source file name starts with this are built by [`TOOLCHAIN_VAR`].
+const VALUE_FIXTURE_PREFIX: &str = "values_";
+
+/// The fixtures use edition 2024, which Rust 1.85 introduced.
+const FIRST_EDITION_2024_MINOR: u32 = 85;
+
+/// Arguments Cargo passes for a fixture binary in the dev profile of this crate
+/// (`[profile.dev.package.ferros-tests]` in the workspace `Cargo.toml`).
+const FIXTURE_RUSTC_ARGS: &[&str] = &[
+    "--edition=2024",
+    "--crate-type=bin",
+    "-Copt-level=0",
+    "-Cdebuginfo=2",
+    "-Csplit-debuginfo=packed",
+    // Cargo's dev profile also compiles incrementally (see `build_value_fixtures`), which
+    // splits a crate into many codegen units. Keep the same flags so both builds produce
+    // the same shape of debug info.
+    "-Cembed-bitcode=no",
+    // Lints differ between releases; a new warning must not fail an old build.
+    "--cap-lints=warn",
+];
+
 fn main()
 {
     for (source, _, _) in &SOURCES {
         println!("cargo::rerun-if-changed={source}");
     }
     println!("cargo::rerun-if-changed={ALIAS_LIBRARY_SOURCE}");
+    println!("cargo::rerun-if-env-changed={TOOLCHAIN_VAR}");
+    println!("cargo::rustc-check-cfg=cfg(fixture_rustc_at_least, values(any()))");
+
+    let pinned = Release::of(Path::new(&env::var_os("RUSTC").expect("RUSTC is set by cargo")));
+    let toolchain = env::var(TOOLCHAIN_VAR).ok().filter(|toolchain| !toolchain.is_empty());
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     if os != "macos" || arch != "aarch64" {
+        if toolchain.is_some() {
+            println!("cargo::warning={TOOLCHAIN_VAR} is ignored: fixtures are built only on arm64 macOS");
+        }
+        pinned.emit_debuggee();
         return;
     }
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
+    let mut objects = Vec::new();
     for &(source, flags, fixture) in &SOURCES {
         let stem = Path::new(source).file_stem().expect("source has a file name");
         let object = out_dir.join(stem).with_extension("o");
@@ -42,6 +91,7 @@ fn main()
             .unwrap_or_else(|err| panic!("run cc to build {source}: {err}"));
         assert!(status.success(), "cc failed to build {source}: {status}");
         println!("cargo::rustc-link-arg-bin=ferros-fixture-{fixture}={}", object.display());
+        objects.push((fixture, object));
     }
     let library = out_dir.join("libferros_alias_fixture.dylib");
     let status = Command::new("cc")
@@ -52,4 +102,157 @@ fn main()
         .status()
         .expect("run cc to build the dyld alias library");
     assert!(status.success(), "cc failed to build {ALIAS_LIBRARY_SOURCE}: {status}");
+
+    let toolchain_dir = out_dir.join("fixture-toolchain");
+    // A build for another toolchain, or of a removed fixture, must not linger. The
+    // incremental cache is rebuilt too: it is specific to one compiler.
+    if toolchain_dir.exists() {
+        fs::remove_dir_all(&toolchain_dir).unwrap_or_else(|err| panic!("remove {}: {err}", toolchain_dir.display()));
+    }
+    let Some(toolchain) = toolchain else {
+        pinned.emit_debuggee();
+        return;
+    };
+    let debuggee = build_value_fixtures(&toolchain, &toolchain_dir, &objects);
+    println!(
+        "cargo::warning=value fixtures built with rustc {} ({TOOLCHAIN_VAR}={toolchain})",
+        debuggee.text
+    );
+    println!("cargo::rustc-env=FERROS_FIXTURE_TOOLCHAIN_DIR={}", toolchain_dir.display());
+    debuggee.emit_debuggee();
+}
+
+/// A `rustc` release, as `rustc -vV` reports it.
+struct Release
+{
+    /// For example `1.92.0`.
+    text: String,
+    minor: u32,
+}
+
+impl Release
+{
+    fn of(rustc: &Path) -> Self
+    {
+        let output = Command::new(rustc)
+            .arg("-vV")
+            .stderr(Stdio::inherit())
+            .output()
+            .unwrap_or_else(|err| panic!("run {} -vV: {err}", rustc.display()));
+        assert!(output.status.success(), "{} -vV failed: {}", rustc.display(), output.status);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let text = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("release: "))
+            .unwrap_or_else(|| panic!("no release line in {} -vV:\n{stdout}", rustc.display()))
+            .trim()
+            .to_owned();
+        let mut parts = text.split(['.', '-']);
+        let minor = match (parts.next(), parts.next().and_then(|minor| minor.parse().ok())) {
+            (Some("1"), Some(minor)) if minor >= FIRST_EDITION_2024_MINOR => minor,
+            _ => panic!("rustc {text} cannot build the edition 2024 fixtures (1.85 or newer needed)"),
+        };
+        Self { text, minor }
+    }
+
+    /// Tells the crate which release built the value fixtures.
+    fn emit_debuggee(&self)
+    {
+        println!("cargo::rustc-env=FERROS_FIXTURE_RUSTC={}", self.text);
+        for minor in FIRST_EDITION_2024_MINOR..=self.minor {
+            println!("cargo::rustc-cfg=fixture_rustc_at_least=\"1.{minor}\"");
+        }
+    }
+}
+
+/// Compiles every value fixture with `toolchain` into `directory`, in parallel, and returns
+/// that toolchain's release.
+fn build_value_fixtures(toolchain: &str, directory: &Path, objects: &[(&str, PathBuf)]) -> Release
+{
+    let rustc = toolchain_rustc(toolchain);
+    // `rustup update` replaces the compiler of a channel such as `stable`.
+    println!("cargo::rerun-if-changed={}", rustc.display());
+    let release = Release::of(&rustc);
+    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"));
+    // Cargo compiles workspace members from the workspace root with a root-relative source
+    // path, which then names the compilation unit in the DWARF. Do the same.
+    let workspace = manifest_dir
+        .parent()
+        .and_then(Path::parent)
+        .expect("crate is two levels below the workspace root");
+    let package = manifest_dir.strip_prefix(workspace).expect("crate is inside the workspace");
+    // A new or edited value fixture reruns this script.
+    println!("cargo::rerun-if-changed=fixtures");
+    let mut names: Vec<String> = fs::read_dir(manifest_dir.join("fixtures"))
+        .expect("list the fixtures directory")
+        .map(|entry| entry.expect("read a fixtures entry").path())
+        .filter(|path| path.extension() == Some(OsStr::new("rs")))
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+        .filter(|name| name.starts_with(VALUE_FIXTURE_PREFIX))
+        .collect();
+    names.sort_unstable();
+    assert!(
+        !names.is_empty(),
+        "no fixtures/{VALUE_FIXTURE_PREFIX}*.rs to build with {toolchain}"
+    );
+    fs::create_dir_all(directory).unwrap_or_else(|err| panic!("create {}: {err}", directory.display()));
+
+    let builds: Vec<_> = names
+        .iter()
+        .map(|name| {
+            let source = package.join("fixtures").join(format!("{name}.rs"));
+            let mut command = Command::new(&rustc);
+            command
+                .current_dir(workspace)
+                .arg(format!("--crate-name=ferros_fixture_{name}"))
+                .args(FIXTURE_RUSTC_ARGS)
+                .arg(format!("-Cincremental={}", directory.join("incremental").join(name).display()))
+                .arg(&source)
+                .arg("-o")
+                .arg(directory.join(format!("ferros-fixture-{name}")));
+            for (fixture, object) in objects {
+                if fixture == name {
+                    command.arg(format!("-Clink-arg={}", object.display()));
+                }
+            }
+            let child = command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap_or_else(|err| panic!("run {} for {}: {err}", rustc.display(), source.display()));
+            (source, child)
+        })
+        .collect();
+    for (source, child) in builds {
+        let output = child
+            .wait_with_output()
+            .unwrap_or_else(|err| panic!("wait for rustc building {}: {err}", source.display()));
+        assert!(
+            output.status.success(),
+            "rustc {} ({TOOLCHAIN_VAR}={toolchain}) failed to build {}: {}\n{}",
+            release.text,
+            source.display(),
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    release
+}
+
+/// The `rustc` of an installed rustup toolchain.
+fn toolchain_rustc(toolchain: &str) -> PathBuf
+{
+    let output = Command::new("rustup")
+        .args(["which", "--toolchain", toolchain, "rustc"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|err| panic!("{TOOLCHAIN_VAR}={toolchain} needs rustup: {err}"));
+    assert!(
+        output.status.success(),
+        "{TOOLCHAIN_VAR}={toolchain}: toolchain not installed (`rustup toolchain install {toolchain} --profile \
+         minimal`):\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
 }

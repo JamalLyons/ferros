@@ -106,7 +106,8 @@ impl Session
 
     /// Evaluate `path` from `root`, the variable named by [`Path::root`], and render the
     /// value it selects. Returns the value's type name, if known, and its text. A path
-    /// that is only the variable's name renders as [`Self::format_variable`].
+    /// that is only the variable's name renders as [`Self::format_variable`]. A path into
+    /// a memory-backed variable can use its address when the complete value is unavailable.
     ///
     /// # Errors
     ///
@@ -130,15 +131,12 @@ impl Session
             .type_offset
             .and_then(|offset| types.type_at(DieOffset(offset.0 as u64)))
             .ok_or_else(unknown)?;
-        let bytes = root
-            .value
-            .bytes
-            .as_ref()
-            .map_err(|reason| PathError::root(path, reason.to_string()))?;
-        let root_place = Place {
-            ty,
-            storage: Storage::Bytes(bytes.clone(), memory_address(root)),
+        let address = memory_address(root);
+        let storage = match &root.value.bytes {
+            Ok(bytes) => Storage::Bytes(bytes.clone(), address),
+            Err(reason) => Storage::Memory(address.ok_or_else(|| PathError::root(path, reason.to_string()))?),
         };
+        let root_place = Place { ty, storage };
         let place = {
             let mut read = |address, len| self.read_memory(address, len);
             evaluate(path, root_place, types, image.endian(), &mut read)?

@@ -33,8 +33,10 @@
 //! selects its variant's field unless the payload has its own `.0`. Raw pointers need an explicit `*`. There are no function
 //! calls, operators or literals other than an index.
 //!
-//! Evaluation reads only what the path needs: the root variable's bytes, the pointers and
-//! headers it follows, and the bytes of the final value, which the caller formats.
+//! Evaluation starts with the root's available bytes or its address in target memory.
+//! Field access and array indexing can project an address without loading the enclosing
+//! value. Evaluation reads metadata such as discriminants, pointers and container headers as
+//! needed, and the caller formats the selected value.
 //!
 //! # Map of this file
 //!

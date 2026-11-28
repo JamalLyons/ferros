@@ -54,8 +54,39 @@ enum Huge
     Large([u8; 2 << 20]),
 }
 
+// Four MiB, with distinct values to check both small and large offsets.
+static BIG: [u32; 1 << 20] = {
+    let mut table = [0; 1 << 20];
+    table[3] = 42;
+    table[(1 << 20) - 1] = 99;
+    table
+};
+
+#[repr(C)]
+struct BigLocal
+{
+    padding: [u8; 1 << 20],
+    field: u32,
+}
+
+#[inline(never)]
+fn inspect_large_values()
+{
+    #[expect(clippy::large_stack_arrays, reason = "the test needs a local over the read limit")]
+    let big_local = BigLocal {
+        padding: [0; 1 << 20],
+        field: 73,
+    };
+    black_box(&big_local); // BREAK: inspect_large_values
+    black_box(&BIG);
+}
+
 fn main()
 {
+    if std::env::args().any(|arg| arg == "--large-values") {
+        inspect_large_values();
+        return;
+    }
     let p = Point {
         inner: Inner { x: 5, y: -9 },
         label: "origin",

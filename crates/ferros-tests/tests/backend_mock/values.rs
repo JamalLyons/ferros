@@ -10,6 +10,7 @@ use ferros_core::symbols::ImageDescriptor;
 use ferros_core::types::{Address, BuildIdentity, FrameKind, SymbolName};
 use ferros_core::values::format::{FormatOptions, ValueFormatter, ValueView};
 use ferros_core::values::location::{Unavailable, ValueLocation};
+use ferros_core::values::path::Path;
 use ferros_core::values::pretty::PrettyPrinter;
 use ferros_core::values::types::{Type, TypeKind, TypeTable};
 use ferros_core::{Session, SymbolCache};
@@ -914,6 +915,28 @@ fn expression_can_skip_unparseable_bytes()
     let vars = session.selected_frame_variables().expect("inspect locals");
     assert_eq!(vars[0].value.location, Some(ValueLocation::Register(0)));
     assert_eq!(vars[0].value.bytes.as_deref(), Ok(&[7][..]));
+}
+
+#[test]
+fn print_path_indexes_a_register_backed_root()
+{
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let array = array_with_bounds(unit, byte, None, Attr::Udata(0), Attr::Udata(0));
+    local(unit, function, "array", array, register_location());
+
+    let (mut session, _image) = session(&mut dwarf, None);
+    let vars = session.selected_frame_variables().expect("inspect locals");
+    let root = &vars[0];
+    assert_eq!(root.value.location, Some(ValueLocation::Register(0)));
+    let path = Path::parse("array[0]").expect("parse path");
+    let (ty, text) = session
+        .format_path(root, &path, FormatOptions::default())
+        .expect("format register-backed element");
+    assert_eq!(ty.as_deref(), Some("u8"));
+    assert_eq!(text, "7");
 }
 
 #[test]

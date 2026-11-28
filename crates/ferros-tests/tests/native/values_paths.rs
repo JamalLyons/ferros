@@ -200,6 +200,46 @@ fn print_follows_smart_pointers_and_indexes_more_containers()
     print_paths(SAMPLES, FAILURES);
 }
 
+#[test]
+fn print_selects_fields_and_elements_in_roots_over_the_read_limit()
+{
+    const EXPECTED: &[&str] = &[
+        "BIG[3] (static ferros_fixture_values_paths::BIG): u32 = 42",
+        "BIG[1_048_575] (static ferros_fixture_values_paths::BIG): u32 = 99",
+        "big_local.field: u32 = 73",
+        concat!(
+            "BIG (static ferros_fixture_values_paths::BIG): [u32; 1048576] = ",
+            "<unavailable: value exceeds the 1048576-byte read limit>",
+        ),
+        concat!(
+            "big_local: ferros_fixture_values_paths::BigLocal = ",
+            "<unavailable: value exceeds the 1048576-byte read limit>",
+        ),
+    ];
+
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("values_paths");
+        let break_at = format!("break values_paths.rs:{}", fixture.marker_line("inspect_large_values"));
+        let commands = vec![
+            break_at.as_str(),
+            "continue",
+            "print BIG[3]",
+            "print BIG[1_048_575]",
+            "print big_local.field",
+            "print BIG",
+            "print big_local",
+            "quit",
+        ];
+        let run = transcript::launch_batch(&t.tag(), &fixture, &["--large-values"], &commands);
+        assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
+        assert!(run.stderr.is_empty(), "{}", run.stderr);
+        for &expected in EXPECTED {
+            assert!(run.stdout.lines().any(|line| line == expected), "{expected}\n{}", run.stdout);
+        }
+    });
+}
+
 /// Print every path at the fixture's `inspect` marker. Each sample renders as
 /// `<path>: <expected>`; the failures print exactly the expected errors, in order.
 fn print_paths(samples: &'static [(&'static str, &'static str)], failures: &'static [(&'static str, &'static str)])

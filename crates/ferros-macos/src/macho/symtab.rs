@@ -360,12 +360,24 @@ impl SymbolTable
         let section = EhFrame::new(bytes, DwarfEndian);
         let mut entries = section.entries(&bases);
         let mut ranges = Vec::new();
-        while let Ok(Some(entry)) = entries.next() {
-            let CieOrFde::Fde(partial) = entry else {
-                continue;
+        loop {
+            let partial = match entries.next() {
+                Ok(Some(CieOrFde::Fde(partial))) => partial,
+                Ok(Some(CieOrFde::Cie(_))) => continue,
+                Ok(None) => break,
+                Err(error) => {
+                    tracing::debug!("stopping function range scan of __eh_frame at {at}: {error}");
+                    break;
+                }
             };
-            if let Ok(fde) = partial.parse(EhFrame::cie_from_offset)
-                && fde.len() != 0
+            let fde = match partial.parse(EhFrame::cie_from_offset) {
+                Ok(fde) => fde,
+                Err(error) => {
+                    tracing::debug!("skipping malformed FDE in __eh_frame at {at}: {error}");
+                    continue;
+                }
+            };
+            if fde.len() != 0
                 && let Some(end) = fde.initial_address().checked_add(fde.len())
             {
                 ranges.push((fde.initial_address(), end));
@@ -617,6 +629,47 @@ mod tests
         assert_eq!(table.lookup(&layout, Address::new(0x1_0000_1110)), Some(1));
         assert_eq!(table.entry(Address::new(0x1_0000_1000)), Some(1));
         assert_eq!(table.entry(Address::new(0x1_0000_1010)), None);
+    }
+
+    #[test]
+    fn function_ranges_keep_overlapping_coverage_and_handle_malformed_entries()
+    {
+        let layout = SymtabLayout::from_header(&header(), 0x1_0000_0000).expect("layout");
+        let start = 0x1_0000_1000;
+        let addresses = [start, start + 0x10, start + 0x18, start + 0x30, start + 0x40, start + 0x50];
+        let symbols = [1, 2, 3, 4, 5, 6]
+            .into_iter()
+            .zip(addresses)
+            .flat_map(|(strx, address)| nlist(strx, N_SECT.0, 1, address))
+            .collect::<Vec<_>>();
+        let mut table = layout.parse_symbols(&symbols);
+
+        fn push_fde(bytes: &mut Vec<u8>, start: u64, len: u64, cie_offset: usize)
+        {
+            let cie_pointer = u32::try_from(bytes.len() + 4 - cie_offset).expect("CIE pointer");
+            push_u32(bytes, 20);
+            push_u32(bytes, cie_pointer);
+            push_u64(bytes, start);
+            push_u64(bytes, len);
+        }
+
+        // A version 1 CIE with absolute addresses, followed by FDEs in unsorted order.
+        let mut bytes = vec![12, 0, 0, 0, 0, 0, 0, 0, 1, 0, 4, 0x78, 30, 0, 0, 0];
+        push_fde(&mut bytes, start + 0x10, 4, 0);
+        push_fde(&mut bytes, start + 0x18, 0, 0);
+        push_fde(&mut bytes, start + 0x40, 0x10, 4); // CIE pointer into the CIE body.
+        push_fde(&mut bytes, start, 0x40, 0);
+        bytes.extend_from_slice(&[1, 0, 0, 0, 0xff]); // A record too short for its ID.
+        push_fde(&mut bytes, start + 0x50, 4, 0);
+        table.read_function_ranges(&layout, Address::new(0x1_0000_3000), &bytes);
+
+        assert_eq!(table.fde_ranges, [(start, start + 0x40), (start + 0x10, start + 0x40)]);
+        let entry = |address| table.entry(Address::new(address));
+        assert_eq!(entry(start), Some(1), "outer FDE start");
+        assert_eq!(entry(start + 0x10), Some(2), "overlapping FDE start");
+        assert_eq!(entry(start + 0x18), None, "zero-length FDE does not confirm a start");
+        assert_eq!(entry(start + 0x30), None, "the outer FDE still covers this label");
+        assert_eq!(entry(start + 0x40), Some(5), "the outer FDE end is exclusive");
     }
 
     #[test]

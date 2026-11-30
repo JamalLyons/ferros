@@ -64,11 +64,9 @@ const PINNED_FIXTURES: &[&str] = &["values_packed"];
 
 /// Linker arguments Cargo passes for one fixture (`cargo::rustc-link-arg-bin` below), which
 /// the alternate build must pass too.
-const FIXTURE_LINK_ARGS: &[(&str, &str)] = &[
-    // The assembly fixture has an interior label. Omit the linker's function-start list,
-    // which can classify that label as an entry.
-    ("values_misc", "-Wl,-no_function_starts"),
-];
+// None today: #428 names entries from unwind ranges, so `values_misc` keeps its
+// function-start list and a test strips it from a copy instead.
+const FIXTURE_LINK_ARGS: &[(&str, &str)] = &[];
 
 /// The `dispatch2` items the value fixtures use. Cargo's `dispatch2` is compiled by the
 /// pinned toolchain, and another `rustc` cannot link its rlib, so the alternate build

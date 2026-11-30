@@ -23,7 +23,7 @@ This document provides a comprehensive guide to Ferros' architecture, designed t
 
 ## Introduction
 
-Ferros is a Rust-native debugger built as a workspace of multiple crates. The verified engine launches a macOS arm64 process, stops, steps, and prints a backtrace. Ownership, lifetimes, and MIR are goals, not current behavior: `ferros-mir` is an empty crate, and the engine does not track borrows or lifetimes. Open design choices are recorded in [`docs/adr/`](adr/README.md).
+Ferros is a Rust-native debugger built as a workspace of multiple crates. The verified engine launches a macOS arm64 process, stops, steps, prints a backtrace, and reads and formats the values in a selected frame. Ownership, lifetimes, and MIR are goals, not current behavior: `ferros-mir` is an empty crate, and the engine does not track borrows or lifetimes. Open design choices are recorded in [`docs/adr/`](adr/README.md).
 
 The architecture follows a **layered design** where each crate has a specific responsibility, allowing for clean separation of concerns and easy extensibility.
 
@@ -143,12 +143,16 @@ ferros-core/src/
 │   ├── location.rs     # file:line, function, and address breakpoint locations
 │   ├── stack.rs        # Stack traces and symbolication
 │   ├── images.rs       # Loading the backend's image list into the symbol cache
-│   └── exits.rs        # Non-local exits (panic landing pads, longjmp)
+│   ├── exits.rs        # Non-local exits (panic landing pads, longjmp)
+│   ├── frames.rs       # Selected frame: select_frame, reset on stop and resume
+│   ├── variables.rs    # frame_variables, format_variable, format_path
+│   └── statics.rs      # statics (globals) and static_variable (print fallback)
 ├── runtime/            # TargetRuntime: exit sources, signal frames, system mutexes (platform-supplied)
 ├── backend/            # Backend trait (mechanism), StopEvent, LaunchSpec, MockBackend
 ├── arch/               # CPU knowledge independent of the OS
 ├── breakpoints/        # Breakpoint types and store
 ├── symbols/            # Symbol resolution, DWARF parsing, unwinding
+├── values/             # Variables, locations, types, value formatting, print paths, statics
 ├── types/              # Core type definitions
 ├── error.rs            # Error types
 └── events.rs           # Event types
@@ -216,7 +220,7 @@ The `symbols` module provides symbol resolution, DWARF parsing, and type introsp
 **Key Components**:
 - **`SymbolCache`**: Caches symbol information for binary images
 - **`Symbolication`**: Resolves addresses to function names and source locations
-- **`values::types::TypeTable`**: Resolves DWARF types per image through `BinaryImage::types`
+- **`values::types::TypeTable`**: Resolves DWARF types per image through `BinaryImage::types` (see [Value Inspection](#value-inspection))
 - **`BinaryImage`**: Represents a loaded binary and its DWARF sections
 
 **Code Reference**: [`crates/ferros-core/src/symbols/mod.rs`](../crates/ferros-core/src/symbols/mod.rs)
@@ -247,6 +251,64 @@ prunes unloaded images on refresh. External DWARF never supplies runtime layout 
 `__eh_frame`. Images present only in the system shared cache can be enumerated without
 loading their debug information; system-library debug symbols remain out of scope.
 
+
+#### Value Inspection
+
+The `values` module reads and renders the values in a stopped frame. Everything it reads
+comes from DWARF bytes the session's `ObjectFormat` returns and from target memory and
+registers read through the `Backend`. It never runs target code.
+
+- **Scope walk** ([`values/scope.rs`](../crates/ferros-core/src/values/scope.rs)):
+  `frame_variables` finds the parameters and locals visible at a logical frame's lookup
+  address. An inline frame sees only its inlined subroutine's scope; a physical frame
+  sees its subprogram's, and each lexical block counts only when its ranges contain the PC.
+- **Location evaluation** ([`values/location.rs`](../crates/ferros-core/src/values/location.rs)):
+  evaluates each variable's DWARF location expression or location list against the
+  frame's `FrameRegisters` (the registers and canonical frame address that
+  `Session::stack_trace_with_registers` recovered for that frame) and target memory. A
+  value it cannot read carries an `Unavailable` reason (optimized out, register unknown,
+  frame base unknown, unsupported expression, a read over the 1 MiB raw limit, and so
+  on), which prints as `<unavailable: reason>`.
+- **Type layer** ([`values/types.rs`](../crates/ferros-core/src/values/types.rs)):
+  one `TypeTable` per image, built on the first call to `BinaryImage::types`. Building it
+  indexes type names and Rust vtable locations; types are resolved lazily by DIE offset or
+  qualified Rust name into an arena of `TypeId`s, each once, so recursive types form a
+  finite graph. It records each unit's Rust release from its producer string.
+- **Formatting** ([`values/format.rs`](../crates/ferros-core/src/values/format.rs)):
+  `ValueFormatter` renders a typed value with depth and element limits (`FormatOptions`,
+  default depth 8 and 16 elements) and a node budget, reading memory behind pointers as it
+  goes. Unmatched types use the generic struct, tuple, array and pointer rendering.
+- **Pretty-printers** ([`values/pretty/`](../crates/ferros-core/src/values/pretty/mod.rs)):
+  the `PrettyPrinter` trait and the `PRINTERS` list, tried in order. They cover enums
+  (explicit tags and niches, including `Option` and `Result`), strings and C/OS strings,
+  slices, `Vec` and other collections, `HashMap` and `BTreeMap`, `Rc`/`Arc`/`Weak`, cells,
+  locks and atomics, std newtypes, and trait objects resolved through their vtable to the
+  concrete type.
+- **Release window** ([`values/release.rs`](../crates/ferros-core/src/values/release.rs)):
+  printers that read private standard library layouts keep one layout probe per change,
+  only for releases from `OLDEST_SUPPORTED` (about one year back) to the newest stable. A
+  standard library value from a unit an older rustc compiled shows its raw fields and a
+  note naming that release instead of a possibly wrong pretty form.
+- **Paths** ([`values/path.rs`](../crates/ferros-core/src/values/path.rs)): parses
+  `print <path>` (fields, `.0`, enum variant fields, `[n]` and map-key indexes, `*`,
+  parentheses, qualified static names) and evaluates it to a typed place, from memory
+  where it can, so paths into large values work. Lookup compares target bytes and is
+  bounded (map entries scanned, hash control bytes, key size).
+- **Statics** ([`values/statics.rs`](../crates/ferros-core/src/values/statics.rs)):
+  indexes an image's fixed-address variables (not thread-locals) under qualified names,
+  impl statics by their demangled linkage name. Values are read at the loaded address,
+  so they follow the image's load slide.
+
+`Session` ties these together: `frame_variables` and `selected_frame_variables` and
+`format_variable`/`format_path` in
+[`session/variables.rs`](../crates/ferros-core/src/session/variables.rs), and `statics`
+and `static_variable` in [`session/statics.rs`](../crates/ferros-core/src/session/statics.rs).
+Frame selection ([`session/frames.rs`](../crates/ferros-core/src/session/frames.rs):
+`select_frame`, back to frame 0 after each stop, resume and thread switch) picks the
+frame they read.
+The REPL's `frame`, `up`, `down`, `locals`, `print` and `globals` commands
+(`crates/ferros/src/repl/commands/frame.rs`, `values.rs`, `globals.rs`) only call these;
+[`walkthrough.md`](walkthrough.md) shows them on a real program.
 
 #### Type System
 

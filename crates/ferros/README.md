@@ -118,6 +118,10 @@ To give a program input in piped mode, use `--stdin`; in interactive mode, use `
 | `threads` | | List the threads; `*` marks the selected one |
 | `thread <index>` | | Select a thread by its index in `threads` |
 | `images` | | Load address and path of each loaded image (the address includes the ASLR slide) |
+| `frame [n]` | | Print the selected frame, or select frame `n` (0 is innermost; inline frames count, as in `backtrace`). Every stop, resume and `thread` selects frame 0 again |
+| `up [n]` / `down [n]` | | Select the frame `n` (default 1) callers out / calls in, and print it |
+| `locals` | | Arguments and locals of the selected frame, as `<name>: <type> = <value>` |
+| `print <path>` | | One local or static, or a field (`.x`, `.0`), element (`[n]`), map value (`["key"]`) or pointee (`*`) inside it; `help print` gives the syntax |
 | `globals [filter]` | | Statics of the main executable whose qualified name contains `filter`, as `<name>: <type> = <value> @ <runtime address>`; `print <name>` shows one |
 | `help [command]` | `h`, `?` | List the commands, or show one command's usage |
 

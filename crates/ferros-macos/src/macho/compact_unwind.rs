@@ -194,11 +194,15 @@ pub(crate) enum Boundary
 /// [`Boundary::Interior`] checks the previous instruction with [`ends_flow`]: a function
 /// before a real entry ends in a return or branch, and an interior label usually follows
 /// an instruction that falls through to it.
+///
+/// An entry that starts here with encoding 0 is also [`Boundary::Interior`]: older ld64
+/// gives an `.alt_entry` label inside a function its own entry without unwind information
+/// (#437), so only the previous instruction tells it from a function without any.
 pub(crate) fn boundary(section: &[u8], offset: u32) -> Boundary
 {
     match lookup(section, offset) {
         None => Boundary::Uncovered,
-        Some(entry) if entry.function_offset == offset => Boundary::Start,
+        Some(entry) if entry.function_offset == offset && entry.encoding != 0 => Boundary::Start,
         Some(_) => Boundary::Interior,
     }
 }
@@ -395,6 +399,14 @@ pub(crate) mod tests
         assert_eq!(boundary(&s, 0x2000), Boundary::Start, "regular page");
         assert_eq!(boundary(&s, 0x2004), Boundary::Interior, "regular page");
         assert_eq!(boundary(&s, 0x10), Boundary::Uncovered);
+        let mut empty = s.clone();
+        let regular_encoding = empty.len() - 4;
+        empty[regular_encoding..].copy_from_slice(&0_u32.to_le_bytes());
+        assert_eq!(
+            boundary(&empty, 0x2000),
+            Boundary::Interior,
+            "an entry without unwind information"
+        );
         for insn in [
             0xd65f_03c0,
             0xd65f_0bff,

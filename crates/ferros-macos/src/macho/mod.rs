@@ -279,7 +279,8 @@ impl MachOIndex
 {
     /// The `__unwind_info` evidence at a symbol's `address` outside FDE coverage.
     ///
-    /// An entry start confirms a function. Inside an entry, ld may have merged adjacent
+    /// An entry start with unwind information confirms a function; one with encoding 0 may
+    /// be an interior `.alt_entry` label that older ld64 split off. Inside an entry, ld may have merged adjacent
     /// functions with the same encoding (and no LSDA) into one, so a real entry can lack
     /// an entry start. Rejecting every such symbol would hide real functions, and rejecting
     /// only local ones would keep exported `.alt_entry` labels. So the label is an entry

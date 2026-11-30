@@ -207,6 +207,19 @@ fn function_pointer_skips_a_named_instruction_inside_a_compact_unwind_function()
     harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
 }
 
+/// Older ld64 (the `macos-15` runner's) gives an `.alt_entry` label inside a compact
+/// unwind function its own `__unwind_info` entry with encoding 0 (#437). The fixture spells
+/// that layout as explicit compact unwind entries, so every linker produces it.
+#[test]
+fn function_pointer_skips_a_named_instruction_with_its_own_empty_compact_unwind_entry()
+{
+    const EXPECTED: &[(&str, u64, bool)] = &[
+        ("ferros_bare_callback_entry", 0, true),
+        ("ferros_bare_callback_marker", 4, false),
+    ];
+    harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
+}
+
 fn assert_function_pointer_names(t: &harness::TestContext, fixture: &Fixture, expected: &[(&str, u64, bool)])
 {
     let mut d = t.launch(fixture);

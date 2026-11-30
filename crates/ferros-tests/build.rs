@@ -58,9 +58,6 @@ fn main()
         assert!(status.success(), "cc failed to build {source}: {status}");
         println!("cargo::rustc-link-arg-bin=ferros-fixture-{fixture}={}", object.display());
     }
-    // The assembly fixture has an interior label. Omit the linker's function-start
-    // list, which can classify that label as an entry.
-    println!("cargo::rustc-link-arg-bin=ferros-fixture-values_misc=-Wl,-no_function_starts");
     let library = out_dir.join("libferros_alias_fixture.dylib");
     let status = Command::new("cc")
         .args(["-arch", "arm64", "-dynamiclib"])

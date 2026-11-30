@@ -1,6 +1,7 @@
 //! `print <path>`: field access, indexing and dereference from a stopped Rust program
 //! (issue #391), fields of an enum's active variant (issue #413), and smart pointers, cells,
-//! `VecDeque`, strings, raw slices and index literals (issue #414).
+//! `VecDeque`, strings, raw slices and index literals (issue #414), and `LinkedList`,
+//! `BinaryHeap`, `HashMap` and `BTreeMap` (issue #434).
 #![cfg(target_os = "macos")]
 
 use ferros_tests::{fixture, harness, transcript};
@@ -78,7 +79,7 @@ fn print_follows_fields_indexes_and_dereferences()
             "invalid path 'v[1] + 1': unexpected `+` at column 6: operators are not supported",
         ),
     ];
-    print_paths(SAMPLES, FAILURES);
+    print_paths("inspect", SAMPLES, FAILURES);
 }
 
 #[test]
@@ -125,7 +126,7 @@ fn print_follows_fields_of_the_active_enum_variant()
             "cannot evaluate 'single.1': `single.1`: no field `1` in ferros_fixture_values_paths::Single::Value",
         ),
     ];
-    print_paths(SAMPLES, FAILURES);
+    print_paths("inspect", SAMPLES, FAILURES);
 }
 
 #[test]
@@ -209,7 +210,70 @@ fn print_follows_smart_pointers_and_indexes_more_containers()
         ),
         ("v[0x]", "invalid path 'v[0x]': invalid index `0x` at column 3"),
     ];
-    print_paths(SAMPLES, FAILURES);
+    print_paths("inspect", SAMPLES, FAILURES);
+}
+
+#[test]
+fn print_indexes_lists_heaps_and_maps()
+{
+    const SAMPLES: &[(&str, &str)] = &[
+        ("list[1].0", "i32 = 3"),
+        ("list[2].0", "i32 = 7"),
+        ("heap[1].0", "i32 = 3"),
+        ("heap[2].0", "i32 = 7"),
+        ("hash[-0x80000000000000000000000000000000].y", "i32 = 22"),
+        ("hash[4].x", "i32 = 41"),
+        ("unsigned[340282366920938463463374607431768211455]", "u8 = 11"),
+        ("tree[0].0", "u16 = 100"),
+        ("tree[0x4f].0", "u16 = 179"),
+        (r#"owned["a \"β\""][1]"#, "u8 = 2"),
+        (r#"owned[""][0]"#, "u8 = 3"),
+        (r#"borrowed["key]"]"#, "u8 = 31"),
+        ("boolean[true]", "u8 = 42"),
+        ("character['雪']", "u8 = 51"),
+        (r"character['\n']", "u8 = 52"),
+    ];
+    const FAILURES: &[(&str, &str)] = &[
+        (
+            "empty_list[0]",
+            "cannot evaluate 'empty_list[0]': `empty_list[0]`: index 0 is out of bounds for length 0",
+        ),
+        (
+            "list[3]",
+            "cannot evaluate 'list[3]': `list[3]`: index 3 is out of bounds for length 3",
+        ),
+        (
+            "heap[4]",
+            "cannot evaluate 'heap[4]': `heap[4]`: index 4 is out of bounds for length 4",
+        ),
+        (
+            "heap[-1]",
+            "cannot evaluate 'heap[-1]': `heap[-1]`: a positional index must be a non-negative integer",
+        ),
+        ("hash[0]", "cannot evaluate 'hash[0]': `hash[0]`: map key not found"),
+        ("tree[100]", "cannot evaluate 'tree[100]': `tree[100]`: map key not found"),
+        (
+            "tree[65536]",
+            "cannot evaluate 'tree[65536]': `tree[65536]`: integer map key is out of range for u16",
+        ),
+        (
+            "boolean[1]",
+            "cannot evaluate 'boolean[1]': `boolean[1]`: expected a key literal of type bool",
+        ),
+        (
+            "unsupported[1]",
+            "cannot evaluate 'unsupported[1]': `unsupported[1]`: unsupported map key type (u8, u8)",
+        ),
+        (
+            "empty_hash[0]",
+            "cannot evaluate 'empty_hash[0]': `empty_hash[0]`: map key not found",
+        ),
+        (
+            r#"empty_tree["x"]"#,
+            r#"cannot evaluate 'empty_tree["x"]': `empty_tree["x"]`: map key not found"#,
+        ),
+    ];
+    print_paths("collections", SAMPLES, FAILURES);
 }
 
 #[test]
@@ -252,14 +316,18 @@ fn print_selects_fields_and_elements_in_roots_over_the_read_limit()
     });
 }
 
-/// Print every path at the fixture's `inspect` marker. Each sample renders as
+/// Print every path at the given fixture marker. Each sample renders as
 /// `<path>: <expected>`; the failures print exactly the expected errors, in order.
-fn print_paths(samples: &'static [(&'static str, &'static str)], failures: &'static [(&'static str, &'static str)])
+fn print_paths(
+    marker: &'static str,
+    samples: &'static [(&'static str, &'static str)],
+    failures: &'static [(&'static str, &'static str)],
+)
 {
     let _ = transcript::ferros_bin();
     harness::run(move |t| {
         let fixture = fixture!("values_paths");
-        let break_at = format!("break values_paths.rs:{}", fixture.marker_line("inspect"));
+        let break_at = format!("break values_paths.rs:{}", fixture.marker_line(marker));
         let prints: Vec<_> = samples
             .iter()
             .chain(failures)
@@ -270,7 +338,11 @@ fn print_paths(samples: &'static [(&'static str, &'static str)], failures: &'sta
         commands.push("quit");
         let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
         for &(path, expected) in samples {
-            let display = path.replace(' ', "");
+            let display = if path.contains(['\'', '"']) {
+                path.to_owned()
+            } else {
+                path.replace(' ', "")
+            };
             let prefix = format!("{display}: ");
             let rendered = run.stdout.lines().find_map(|line| line.strip_prefix(&prefix));
             assert_eq!(rendered, Some(expected), "{path}:\n{}\nstderr:\n{}", run.stdout, run.stderr);

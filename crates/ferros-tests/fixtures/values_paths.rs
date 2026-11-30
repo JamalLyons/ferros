@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BinaryHeap, HashMap, LinkedList, VecDeque};
 use std::hint::black_box;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
@@ -164,10 +164,40 @@ fn main()
     black_box((&rc, &arc, &pinned, &cell, &cell_struct, &weak, &dangling, &vd, &raw_slice));
     black_box((&empty_weak, &rc_raw, &rc_raw_slice));
     black_box((&text, &cow_borrowed, &cow_owned));
+    collections();
 }
 
 /// A slice that outlives `main`'s raw pointer to it.
 fn storage_u16() -> &'static [u16]
 {
     &[10, 20, 30]
+}
+
+#[inline(never)]
+fn collections()
+{
+    let list: LinkedList<_> = [(9_i32,), (3,), (7,)].into_iter().collect();
+    let empty_list = LinkedList::<u8>::new();
+    let mut heap = BinaryHeap::new();
+    for n in [9_i32, 1, 7, 3] {
+        heap.push((n,));
+    }
+    let mut hash = HashMap::new();
+    hash.insert(i128::MIN, Inner { x: 21, y: 22 });
+    hash.insert(4, Inner { x: 41, y: 42 });
+    let unsigned = HashMap::from([(u128::MAX, 11_u8)]);
+    let tree: BTreeMap<u16, (u16,)> = (0..80).map(|n| (n, (n + 100,))).collect();
+    let mut owned = HashMap::new();
+    owned.insert(String::from("a \"β\""), [1_u8, 2]);
+    owned.insert(String::new(), [3, 4]);
+    let borrowed = BTreeMap::from([("key]", 31_u8), ("other", 32_u8)]);
+    let boolean = HashMap::from([(false, 41_u8), (true, 42_u8)]);
+    let character = BTreeMap::from([('雪', 51_u8), ('\n', 52_u8)]);
+    let unsupported = HashMap::from([((1_u8, 2_u8), 61_u8)]);
+    let empty_hash = HashMap::<u32, u32>::new();
+    let empty_tree = BTreeMap::<&str, u32>::new();
+
+    black_box((&list, &heap)); // BREAK: collections
+    black_box((&empty_list, &hash, &unsigned, &tree, &owned, &borrowed));
+    black_box((&boolean, &character, &unsupported, &empty_hash, &empty_tree));
 }

@@ -34,7 +34,7 @@ const IMPL_STATICS: &[(&str, &str)] = &[
 ];
 
 /// Before Rust 1.97 the fixture's symbols use legacy mangling, so each `X` keeps its
-/// namespace name (see `ferros_core::values::statics`). A path cannot name these.
+/// namespace name (see `ferros_core::values::statics`).
 #[cfg(not(fixture_rustc_at_least = "1.97"))]
 const IMPL_STATICS: &[(&str, &str)] = &[
     ("ferros_fixture_values_statics::{impl#0}::f::X", "100"),
@@ -197,8 +197,7 @@ fn print_and_globals_read_statics_at_the_loaded_address()
 }
 
 /// Each impl's `f::X` prints by the name `globals` lists, with its own value, and `f::X`
-/// alone is ambiguous between them. A fixture built before Rust 1.97 has legacy names,
-/// which a path cannot spell, so only the listing and the ambiguity are checked there.
+/// alone is ambiguous between them.
 #[test]
 fn impl_statics_are_named_after_their_impl()
 {
@@ -206,8 +205,7 @@ fn impl_statics_are_named_after_their_impl()
     harness::run(|t| {
         let fixture = fixture!("values_statics");
         let break_at = format!("break values_statics.rs:{}", fixture.marker_line("inspect"));
-        let printable = if IMPL_FIRST { IMPL_STATICS } else { &[] };
-        let prints: Vec<_> = printable.iter().map(|(name, _)| format!("print {name}")).collect();
+        let prints: Vec<_> = IMPL_STATICS.iter().map(|(name, _)| format!("print {name}")).collect();
         let mut commands = vec![break_at.as_str(), "continue", "globals ::f::X"];
         commands.extend(prints.iter().map(String::as_str));
         commands.extend(["print f::X", "quit"]);
@@ -224,7 +222,7 @@ fn impl_statics_are_named_after_their_impl()
                 .collect::<Vec<_>>(),
             "{context}"
         );
-        for &(name, value) in printable {
+        for &(name, value) in IMPL_STATICS {
             let rendered = command_output(&run.stdout, &format!("print {name}"));
             assert_eq!(rendered, format!("{name} (static {name}): u32 = {value}\n"), "{context}");
         }

@@ -70,7 +70,7 @@ impl ReplCommand for Print
          Map lookup reads target memory and limits the number of entries scanned.\n\nname may also be a static of the main executable, by its \
          qualified name (crate::module::NAME) or a trailing part of it (module::NAME, NAME); a static in an impl \
          method is named after its impl, as globals lists it (<crate::Type>::f::NAME, \
-         <crate::Type as crate::Trait>::f::NAME). A local of the same name comes first. The output names the \
+         <crate::Type as crate::Trait>::f::NAME, or crate::{impl#N}::f::NAME for older compilers). A local of the same name comes first. The output names the \
          static, as in 'LIMIT (static my_crate::config::LIMIT): u16 = 512', and a name several statics share is \
          an error listing each with its address. Field access and indexing look through references, boxes, Rc, \
          Arc, Pin, cells and Cow; raw pointers and Weak need an explicit *. Function calls and operators are not \

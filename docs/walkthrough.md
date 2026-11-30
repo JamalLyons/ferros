@@ -150,7 +150,7 @@ result: u64 = 41
 point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 }
 pair: (u64, &str) = (40, "two")
 numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3)
-ages: std::collections::hash::map::HashMap<&str, i32, ...> = {"ada": 36}
+ages: std::collections::hash::map::HashMap<&str, i32, std::hash::random::RandomState, alloc::alloc::Global> = {"ada": 36}
 boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1
 ```
 

@@ -1,6 +1,6 @@
 # Ferros Debugger Roadmap
 
-_Last updated: 2026-11-26_
+_Last updated: 2026-11-30_
 
 **Status:** Items are ticked once a test exercises them. Phase 1, epic [#26](https://github.com/JamalLyons/ferros/issues/26), closed on 2026-11-24 (81 of 82 sub-issues closed; the owner walkthrough [#40](https://github.com/JamalLyons/ferros/issues/40) is still open). Follow-ups [#182](https://github.com/JamalLyons/ferros/issues/182) and [#183](https://github.com/JamalLyons/ferros/issues/183) are closed. Phase 1.5, [#210](https://github.com/JamalLyons/ferros/issues/210), closed on 2026-11-26 (46 of 46 sub-issues closed). Phase 2, inspecting values, epic [#380](https://github.com/JamalLyons/ferros/issues/380), has shipped `frame`/`up`/`down`, `locals`, `print <path>`, `globals`, the type layer, and the pretty-printers; [#437](https://github.com/JamalLyons/ferros/issues/437) is still open. The owner walkthrough [#40](https://github.com/JamalLyons/ferros/issues/40) is unblocked and runs independently of Phase 2; it does not block Phase 2. Then Phase 3, the Debug Adapter Protocol, and Phase 4, async debugging, which depends on Phase 2. Hardware breakpoints, watchpoints, and x86-64 macOS are not done.
 

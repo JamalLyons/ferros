@@ -267,7 +267,7 @@ registers read through the `Backend`. It never runs target code.
   frame's `FrameRegisters` (the registers and canonical frame address that
   `Session::stack_trace_with_registers` recovered for that frame) and target memory. A
   value it cannot read carries an `Unavailable` reason (optimized out, register unknown,
-  frame base unknown, unsupported expression, a read over the 1 MiB raw limit, and so
+  frame base unknown, unsupported DWARF location, a read over the 1 MiB raw limit, and so
   on), which prints as `<unavailable: reason>`.
 - **Type layer** ([`values/types.rs`](../crates/ferros-core/src/values/types.rs)):
   one `TypeTable` per image, built on the first call to `BinaryImage::types`. Building it

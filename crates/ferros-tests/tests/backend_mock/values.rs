@@ -1371,6 +1371,109 @@ fn lock_and_guard_reject_incompatible_data_field()
     }
 }
 
+#[test]
+fn queue_rwlock_reads_the_tail_using_dwarf_and_rejects_bad_links()
+{
+    const QUEUE: &str = "std::sys::sync::rwlock::queue";
+    const HELD_AND_QUEUED: u64 = 0b0011;
+    const NODE_SIZE: u64 = 32;
+    const HEAD: u64 = BASE + 0x400;
+    const MIDDLE: u64 = HEAD + NODE_SIZE;
+    const TAIL: u64 = MIDDLE + NODE_SIZE;
+    const UNMAPPED: u64 = BASE + IMAGE_SIZE;
+    const LOCK: Address = Address::new(BASE + 0x200);
+
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    let root = unit.root();
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+
+    let atomic_pointer = |unit: &mut Unit, pointer, pointee_name| {
+        let cell = named_struct(unit, root, &format!("core::cell::UnsafeCell<*mut {pointee_name}>"), 8);
+        add_member(unit, cell, "value", pointer, 0);
+        let atomic = named_struct(unit, root, &format!("core::sync::atomic::AtomicPtr<{pointee_name}>"), 8);
+        add_member(unit, atomic, "p", cell, 0);
+        atomic
+    };
+    let node_name = format!("{QUEUE}::Node");
+    let node = named_struct(unit, root, &node_name, NODE_SIZE);
+    let pointer = pointer_to(unit, "*mut Node", node);
+    let node_atomic = atomic_pointer(unit, pointer, node_name.as_str());
+    let link = named_struct(unit, root, &format!("{QUEUE}::AtomicLink"), 8);
+    add_member(unit, link, "__0", node_atomic, 0);
+    // Different offsets from the distributed std layout.
+    add_member(unit, node, "tail", link, 8);
+    add_member(unit, node, "next", link, 24);
+
+    let unit_type = named_struct(unit, root, "()", 0);
+    let state_pointer = pointer_to(unit, "*mut ()", unit_type);
+    let state = atomic_pointer(unit, state_pointer, "()");
+    let inner = named_struct(unit, root, &format!("{QUEUE}::RwLock"), 8);
+    add_member(unit, inner, "state", state, 0);
+    let data = named_struct(unit, root, "core::cell::UnsafeCell<u8>", 1);
+    add_member(unit, data, "value", byte, 0);
+    let lock = named_struct(unit, root, "std::sync::poison::rwlock::RwLock<u8>", 16);
+    add_member(unit, lock, "inner", inner, 0);
+    add_member(unit, lock, "data", data, 8);
+    static_local(unit, function, "lock", lock, LOCK);
+
+    let (mut session, _image) = session(&mut dwarf, None);
+    let check = |session: &mut Session, state, expected| {
+        session.write_memory(LOCK, &words(&[state, 42])).expect("store lock");
+        let vars = session.selected_frame_variables().expect("read lock");
+        assert_eq!(
+            session.format_variable(&vars[0], FormatOptions::default()).1,
+            format!("RwLock({expected}) 42"),
+            "state {state:#x}"
+        );
+    };
+    let set_links = |session: &mut Session, at, next, tail| {
+        session
+            .write_memory(Address::new(at), &words(&[0, tail, 0, next]))
+            .expect("store links");
+    };
+
+    set_links(&mut session, HEAD, MIDDLE, TAIL);
+    set_links(&mut session, MIDDLE, TAIL, 0);
+    set_links(&mut session, TAIL, 3 << 4, TAIL);
+    let queued = HEAD | HELD_AND_QUEUED;
+    check(&mut session, queued, "readers: 3");
+    check(&mut session, queued | 0b0100, "locked"); // Queue lock held
+    check(&mut session, queued | 0b1000, "locked"); // Downgrade in progress
+    check(&mut session, HEAD | 0b0010, "unlocked");
+    check(&mut session, HELD_AND_QUEUED, "locked"); // Null head
+    check(&mut session, UNMAPPED | HELD_AND_QUEUED, "locked");
+
+    set_links(&mut session, HEAD, MIDDLE, 0);
+    check(&mut session, queued, "readers: 3");
+    set_links(&mut session, TAIL, 0, TAIL);
+    check(&mut session, queued, "write-locked");
+    set_links(&mut session, TAIL, 3, TAIL); // Misaligned count
+    check(&mut session, queued, "locked");
+    set_links(&mut session, TAIL, UNMAPPED, TAIL); // Pointer-shaped tail word
+    check(&mut session, queued, "locked");
+
+    set_links(&mut session, MIDDLE, HEAD, 0); // Next-link cycle
+    check(&mut session, queued, "locked");
+    set_links(&mut session, HEAD, MIDDLE, MIDDLE);
+    set_links(&mut session, MIDDLE, TAIL, HEAD); // Cache points to a non-tail
+    check(&mut session, queued, "locked");
+    set_links(&mut session, HEAD, MIDDLE, UNMAPPED);
+    check(&mut session, queued, "locked");
+
+    // A valid tail beyond the read limit must not be visited.
+    for index in 0..65 {
+        let at = HEAD + index * NODE_SIZE;
+        if index == 64 {
+            set_links(&mut session, at, 3 << 4, at);
+        } else {
+            set_links(&mut session, at, at + NODE_SIZE, 0);
+        }
+    }
+    check(&mut session, queued, "locked");
+}
+
 fn named_struct(unit: &mut Unit, parent: UnitEntryId, name: &str, size: u64) -> UnitEntryId
 {
     let ty = unit.add(parent, gimli::DW_TAG_structure_type);

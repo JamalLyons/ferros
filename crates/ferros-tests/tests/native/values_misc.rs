@@ -2,12 +2,19 @@
 //! program (issue #412), and function pointers into code without DWARF (#419).
 #![cfg(target_os = "macos")]
 
+use std::fs;
+use std::process::Command;
 use std::time::Duration;
 
+use ferros_core::objfile::{ObjectFormat, TargetMemory};
 use ferros_core::values::format::FormatOptions;
-use ferros_core::{Address, BreakpointLocation, StopEvent};
+use ferros_core::{Address, BreakpointLocation, Session, StopEvent};
+use ferros_macos::MachOFormat;
 use ferros_tests::symbols::raw_symbol_address;
-use ferros_tests::{fixture, harness, transcript};
+use ferros_tests::{Fixture, fixture, harness, scratch, transcript};
+use object::macho::{LC_FUNCTION_STARTS, MachHeader64};
+use object::read::macho::MachHeader as _;
+use object::{LittleEndian, Object, ObjectSection};
 
 /// Values checked against addresses read from the same run.
 const OTHERS: &[&str] = &[
@@ -147,67 +154,173 @@ fn assert_c_function_pointers(c_function: &str, c_stray: &str)
     );
 }
 
-/// The fixture is linked without function starts, so the symbol table is the only
-/// evidence: a pointer to a symbol is named after it.
 #[test]
 fn function_pointer_is_named_without_function_starts()
 {
     harness::run(|t| {
         let fixture = fixture!("values_misc");
-        let mut d = t.launch(&fixture);
-        d.set_breakpoint(BreakpointLocation::Line {
-            file: "values_misc.rs".to_owned(),
-            line: fixture.marker_line("inspect"),
-        })
-        .expect("set breakpoint");
-        d.resume().expect("resume");
-        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
-        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+        let directory = fs::canonicalize(scratch::create_dir("ferros-no-function-starts")).expect("scratch path");
+        t.remove_on_cleanup(directory.clone());
+        let path = directory.join(fixture.path().file_name().expect("fixture file name"));
+        fs::copy(fixture.path(), &path).expect("copy fixture");
+        let mut bytes = fs::read(&path).expect("read fixture copy");
+        remove_function_starts(&mut bytes);
+        fs::write(&path, bytes).expect("write fixture without function starts");
+        let status = Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&path)
+            .status()
+            .expect("run codesign");
+        assert!(status.success(), "codesign failed: {status}");
 
-        let entry = raw_symbol_address(&mut d, &fixture, "_ferros_callback_entry");
-        let mut callback = d
-            .selected_frame_variables()
-            .expect("read variables")
-            .into_iter()
-            .find(|var| var.name == "callback")
-            .expect("function pointer variable");
-        callback.value.bytes = Ok(entry.value().to_le_bytes().to_vec());
-        let rendered = d.format_variable(&callback, FormatOptions::default()).1;
-        assert_eq!(rendered, format!("{:#x} <ferros_callback_entry>", entry.value()));
+        let path: &'static str = path.to_str().expect("UTF-8 scratch path").to_owned().leak();
+        let copy = Fixture::from_built("values_misc", path);
+        std::os::unix::fs::symlink(fixture.dsym_path(), copy.dsym_path()).expect("use the original DWARF");
+        assert_callback_names(t, &copy);
     });
 }
 
-// Without boundary evidence beyond the symbol table, an interior label reads as an
-// entry; the linker records such labels as function starts too.
 #[test]
-#[ignore = "an interior code label is named as a function entry: #428"]
 fn function_pointer_skips_a_named_instruction_inside_a_function()
 {
+    harness::run(|t| assert_callback_names(t, &fixture!("values_misc")));
+}
+
+fn assert_callback_names(t: &harness::TestContext, fixture: &Fixture)
+{
+    const EXPECTED: &[(&str, u64, bool)] = &[
+        ("ferros_callback_entry", 0, true),
+        ("ferros_callback_next", 8, true),
+        ("ferros_callback_marker", 4, false),
+    ];
+    assert_function_pointer_names(t, fixture, EXPECTED);
+}
+
+// #437 tracks rejecting named interior instructions without an FDE.
+#[test]
+#[ignore = "interior labels in functions with only compact unwind are still named; #437"]
+fn function_pointer_skips_a_named_instruction_inside_a_compact_unwind_function()
+{
+    const EXPECTED: &[(&str, u64, bool)] = &[
+        ("ferros_compact_callback_entry", 0, true),
+        ("ferros_compact_callback_marker", 4, false),
+    ];
+    harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
+}
+
+fn assert_function_pointer_names(t: &harness::TestContext, fixture: &Fixture, expected: &[(&str, u64, bool)])
+{
+    let mut d = t.launch(fixture);
+    d.set_breakpoint(BreakpointLocation::Line {
+        file: "values_misc.rs".to_owned(),
+        line: fixture.marker_line("inspect"),
+    })
+    .expect("set breakpoint");
+    d.resume().expect("resume");
+    let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+    assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+
+    let mut callback = d
+        .selected_frame_variables()
+        .expect("read variables")
+        .into_iter()
+        .find(|var| var.name == "callback")
+        .expect("function pointer variable");
+    let entry = raw_symbol_address(&mut d, fixture, &format!("_{}", expected[0].0));
+    for &(name, offset, named) in expected {
+        let address: Address = raw_symbol_address(&mut d, fixture, &format!("_{name}"));
+        assert_eq!(address, entry + offset, "{name}");
+        callback.value.bytes = Ok(address.value().to_le_bytes().to_vec());
+        let expected = if named {
+            format!("{:#x} <{name}>", address.value())
+        } else {
+            format!("{:#x}", address.value())
+        };
+        assert_eq!(d.format_variable(&callback, FormatOptions::default()).1, expected, "{name}");
+    }
+}
+
+#[test]
+fn mapped_symbols_read_function_ranges_only_on_the_first_entry_lookup()
+{
+    struct CountReads<'a>
+    {
+        session: &'a mut Session,
+        section: (Address, usize),
+        reads: usize,
+    }
+
+    impl TargetMemory for CountReads<'_>
+    {
+        fn read(&mut self, at: Address, len: usize) -> Result<Vec<u8>, String>
+        {
+            self.reads += usize::from((at, len) == self.section);
+            self.session
+                .backend_mut()
+                .read_memory(at, len)
+                .map_err(|error| error.to_string())
+        }
+    }
+
     harness::run(|t| {
         let fixture = fixture!("values_misc");
         let mut d = t.launch(&fixture);
-        d.set_breakpoint(BreakpointLocation::Line {
-            file: "values_misc.rs".to_owned(),
-            line: fixture.marker_line("inspect"),
-        })
-        .expect("set breakpoint");
-        d.resume().expect("resume");
-        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
-        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
-
         let entry = raw_symbol_address(&mut d, &fixture, "_ferros_callback_entry");
         let marker = raw_symbol_address(&mut d, &fixture, "_ferros_callback_marker");
-        assert_eq!(marker, entry + 4);
-        let mut callback = d
-            .selected_frame_variables()
-            .expect("read variables")
+        let image = d
+            .images()
+            .expect("images")
             .into_iter()
-            .find(|var| var.name == "callback")
-            .expect("function pointer variable");
-        let mut render = |address: Address| {
-            callback.value.bytes = Ok(address.value().to_le_bytes().to_vec());
-            d.format_variable(&callback, FormatOptions::default()).1
+            .find(|image| image.path == fixture.path())
+            .expect("fixture image");
+        let data = fs::read(fixture.path()).expect("read fixture");
+        let file = object::File::parse(data.as_slice()).expect("parse fixture");
+        let eh_frame = file.section_by_name("__eh_frame").expect("mapped unwind section");
+        let at = d
+            .runtime_address(&image, eh_frame.address())
+            .expect("image mapping")
+            .expect("section address");
+        let size = usize::try_from(eh_frame.size()).expect("section size");
+        let mut memory = CountReads {
+            session: &mut d,
+            section: (at, size),
+            reads: 0,
         };
-        assert_eq!(render(marker), format!("{:#x}", marker.value()));
+        let symbols = MachOFormat::default()
+            .mapped_symbols(&mut memory, image.load_address)
+            .expect("symbol layout");
+        let index = symbols.load(&mut memory).expect("symbol table");
+        let key = index.lookup(entry).expect("containing lookup");
+        assert_eq!(memory.reads, 0, "containing lookups should leave function ranges unread");
+        assert_eq!(index.lookup_entry(&mut memory, entry), Some(key));
+        assert_eq!(memory.reads, 1, "the first entry lookup reads function ranges");
+        assert_eq!(
+            index.lookup_entry(&mut memory, marker),
+            None,
+            "the FDE covers the interior label"
+        );
+        assert_eq!(memory.reads, 1, "subsequent entry lookups reuse function ranges");
     });
+}
+
+/// Remove just the command so the copy keeps the same sections, addresses and UUID.
+fn remove_function_starts(bytes: &mut [u8])
+{
+    let endian = LittleEndian;
+    let header = MachHeader64::parse(&*bytes, 0).expect("parse fixture header");
+    let command = header
+        .load_commands(endian, &*bytes, 0)
+        .expect("read fixture load commands")
+        .map(|command| command.expect("valid load command"))
+        .find(|command| command.cmd() == LC_FUNCTION_STARTS)
+        .expect("the original fixture has function starts");
+    let at = usize::try_from(command.offset()).expect("load command offset");
+    let size = command.cmdsize();
+    let end = size_of::<MachHeader64<LittleEndian>>() + header.sizeofcmds(endian) as usize;
+    bytes.copy_within(at + size as usize..end, at);
+    bytes[end - size as usize..end].fill(0);
+
+    let (header, _) = object::pod::from_bytes_mut::<MachHeader64<LittleEndian>>(bytes).expect("edit fixture header");
+    header.ncmds.set(endian, header.ncmds(endian) - 1);
+    header.sizeofcmds.set(endian, header.sizeofcmds(endian) - size);
 }

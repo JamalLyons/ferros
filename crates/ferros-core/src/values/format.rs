@@ -405,6 +405,12 @@ impl<'a> ValueFormatter<'a>
         self.format_dimensions(address, bytes, element, size, lengths)
     }
 
+    pub(super) fn read_sequence_prefix(&mut self, address: Address, count: u64, stride: u64)
+    -> Result<Vec<u8>, Unavailable>
+    {
+        value_size(count.checked_mul(stride)).and_then(|size| self.read_memory(address, size))
+    }
+
     fn format_dimensions(
         &mut self,
         address: Option<Address>,
@@ -424,13 +430,8 @@ impl<'a> ValueFormatter<'a>
         let bytes = match (bytes, address) {
             (Some(bytes), _) => bytes,
             (None, Some(address)) => {
-                let count = len.min(self.options.max_elements.min(self.remaining) as u64);
-                let read_size = if self.depth >= self.options.max_depth {
-                    Some(0)
-                } else {
-                    count.checked_mul(stride)
-                };
-                owned = match value_size(read_size).and_then(|size| self.read_memory(address, size)) {
+                let count = len.min(self.options.max_elements.min(self.remaining_children()) as u64);
+                owned = match self.read_sequence_prefix(address, count, stride) {
                     Ok(bytes) => bytes,
                     Err(reason) => return unavailable(reason),
                 };

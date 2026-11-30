@@ -14,6 +14,7 @@ categories = ["development-tools"]
 # so every dependency is a macOS target dependency.
 [target.'cfg(target_os = "macos")'.dependencies]
 ferros-core = { path = "../ferros-core" }
+gimli = "=0.32.3"
 libc = "0.2.177"
 libproc = "0.14"
 mach2 = "0.6.0"
@@ -26,7 +27,6 @@ tracing = { workspace = true }
 # slice tests write DWARF with `gimli::write`.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 ferros-core = { path = "../ferros-core", features = ["test-util"] }
-gimli = "=0.32.3"
 
 # ferros-macos is the one crate in the workspace allowed to use `unsafe`, for raw
 # Mach FFI. Mirror the workspace lints minus `unsafe_code = "forbid"` and minus

@@ -3,10 +3,10 @@
 //!
 //! Lock state comes from the standard library's own lock words. A `Mutex` or `RwLock`
 //! built on a 32-bit wait word (`futex`), and an `RwLock` built on a tagged queue pointer,
-//! show whether they are locked. Where the standard library keeps the operating system's
-//! mutex behind a lazily allocated box (`pal`), the `Mutex` is `unlocked` while the box is
-//! unallocated (it has never been locked). Once it is allocated, its state is in the
-//! system's private layout, which the session's
+//! show whether they are locked and how many readers are active when that can be decoded.
+//! When the standard library keeps the operating system's mutex behind a lazily allocated
+//! box (`pal`), the `Mutex` is `unlocked` while the box is unallocated. Once allocated,
+//! its state is in the system's private layout, which the session's
 //! [`TargetRuntime::system_mutex_state`] reads; without a runtime that knows the layout,
 //! no lock state shows. Poisoning is the standard library's own flag and always shows.
 //!
@@ -70,7 +70,16 @@ const FUTEX_RW_MASK: u64 = (1 << 30) - 1;
 // count readers in units of `QUEUE_SINGLE`.
 const QUEUE_LOCKED: u64 = 1;
 const QUEUE_QUEUED: u64 = 1 << 1;
+const QUEUE_HELD_WITH_WAITERS: u64 = QUEUE_LOCKED | QUEUE_QUEUED;
 const QUEUE_SINGLE: u64 = 1 << 4;
+const QUEUE_TAGS: u64 = QUEUE_SINGLE - 1;
+const QUEUE_RWLOCK_NAME: &str = "std::sys::sync::rwlock::queue::RwLock";
+const QUEUE_NODE_NAME: &str = "std::sys::sync::rwlock::queue::Node";
+const MAX_QUEUE_NODES: usize = 64;
+const MAX_QUEUE_NODE_BYTES: u64 = 256;
+// A writer taking over a queue may leave the previous tail's address in the
+// current tail's next word. Keep pointer-sized values out of the reader count.
+const MAX_QUEUED_READERS: u64 = u16::MAX as u64;
 // Larger than any system mutex object, so a corrupt size cannot cause a large read.
 const MAX_SYSTEM_MUTEX_BYTES: u64 = 256;
 
@@ -397,7 +406,7 @@ impl PrettyPrinter for LockPrinter<'_>
         let lock = if is_mutex {
             self.mutex_state(inner, formatter)
         } else {
-            rw_lock_state(inner, types, endian)
+            rw_lock_state(inner, formatter)
         };
         // A poisoned lock is usually free again: its holder panicked and released it.
         let mut states: Vec<String> = lock.into_iter().filter(|state| !(poisoned && state == "unlocked")).collect();
@@ -634,30 +643,135 @@ fn guarded_lock(guard: ValueView<'_>, is_mutex: bool, formatter: &mut ValueForma
     Some((poisoned, pointer))
 }
 
-fn rw_lock_state(inner: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<String>
+fn rw_lock_state(inner: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<String>
 {
+    let types = formatter.types();
+    let endian = formatter.endian();
     let state = field(inner, "state", types)?;
     let raw = atomic_word(state, types, endian)?;
     if has_member(inner, "writer_notify", types) {
-        return Some(match raw & FUTEX_RW_MASK {
-            0 => "unlocked".to_owned(),
-            FUTEX_RW_MASK => "write-locked".to_owned(),
-            readers => format!("readers: {readers}"),
-        });
+        return Some(futex_rw_lock_state(raw));
     }
     let storage = atomic_storage(state, types)?;
     if !matches!(types.get(types.strip_aliases(storage.ty))?.kind, TypeKind::Pointer(_)) {
         return None;
     }
-    Some(if raw & QUEUE_LOCKED == 0 {
-        "unlocked".to_owned()
-    } else if raw & QUEUE_QUEUED != 0 {
-        // The reader count moves to the queue's tail node while waiters are queued.
-        "locked".to_owned()
-    } else {
-        match raw / QUEUE_SINGLE {
-            0 => "write-locked".to_owned(),
-            readers => format!("readers: {readers}"),
+    Some(queue_rw_lock_state(inner, raw, storage.bytes.len(), formatter))
+}
+
+fn futex_rw_lock_state(raw: u64) -> String
+{
+    match raw & FUTEX_RW_MASK {
+        0 => "unlocked".to_owned(),
+        FUTEX_RW_MASK => "write-locked".to_owned(),
+        readers => format!("readers: {readers}"),
+    }
+}
+
+fn queue_rw_lock_state(inner: ValueView<'_>, raw: u64, word_size: usize, formatter: &mut ValueFormatter<'_>) -> String
+{
+    let head = raw & !QUEUE_TAGS;
+    let tags = raw & QUEUE_TAGS;
+    match tags {
+        0 if head == 0 => "unlocked".to_owned(),
+        QUEUE_LOCKED if head == 0 => "write-locked".to_owned(),
+        QUEUE_LOCKED => format!("readers: {}", head / QUEUE_SINGLE),
+        QUEUE_QUEUED if head != 0 => "unlocked".to_owned(),
+        QUEUE_HELD_WITH_WAITERS => match queued_readers(inner, formatter, head, word_size) {
+            Some(0) => "write-locked".to_owned(),
+            Some(readers) => format!("readers: {readers}"),
+            None => "locked".to_owned(),
+        },
+        // QUEUE_LOCKED and DOWNGRADED mark transitions where links may be changing.
+        _ => "locked".to_owned(),
+    }
+}
+
+enum QueueNodeLayout
+{
+    Dwarf
+    {
+        ty: TypeId,
+        size: usize,
+    },
+    PointerWords,
+}
+
+impl QueueNodeLayout
+{
+    fn find(inner: ValueView<'_>, word_size: usize, types: &TypeTable) -> Option<Self>
+    {
+        if types.get(types.strip_aliases(inner.ty))?.name.as_deref() != Some(QUEUE_RWLOCK_NAME) {
+            return None;
         }
-    })
+        if let Some(ty) = types.type_named(QUEUE_NODE_NAME) {
+            let size = types.get(ty)?.size?;
+            return (size <= MAX_QUEUE_NODE_BYTES).then_some(Self::Dwarf { ty, size: size as usize });
+        }
+
+        // Distribution builds can omit private std DWARF. The known 64-bit
+        // queue layout starts with next, prev, and tail, each one pointer word.
+        (word_size == 8).then_some(Self::PointerWords)
+    }
+
+    fn read_links(&self, address: u64, word_size: usize, formatter: &mut ValueFormatter<'_>) -> Option<(u64, u64)>
+    {
+        let address = Address::new(address);
+        let endian = formatter.endian();
+        match *self {
+            Self::Dwarf { ty, size } => {
+                let bytes = formatter.read_memory(address, size).ok()?;
+                let node = ValueView {
+                    ty,
+                    bytes: &bytes,
+                    address: Some(address),
+                };
+                let types = formatter.types();
+                let link = |name| {
+                    let link = field(node, name, types)?;
+                    let atomic = field(link, "__0", types).unwrap_or(link);
+                    let pointer = atomic_storage(atomic, types)?;
+                    let (address, pointee) = thin_pointer(pointer, types, endian)?;
+                    let pointee = types.get(types.strip_aliases(pointee))?;
+                    (pointer.bytes.len() == word_size && pointee.name.as_deref() == Some(QUEUE_NODE_NAME))
+                        .then_some(address.value())
+                };
+                Some((link("next")?, link("tail")?))
+            }
+            Self::PointerWords => {
+                let bytes = formatter.read_memory(address, 24).ok()?;
+                Some((word(&bytes[..8], endian)?, word(&bytes[16..], endian)?))
+            }
+        }
+    }
+}
+
+fn queued_readers(inner: ValueView<'_>, formatter: &mut ValueFormatter<'_>, head: u64, word_size: usize) -> Option<u64>
+{
+    let layout = QueueNodeLayout::find(inner, word_size, formatter.types())?;
+    let mut visited = [0; MAX_QUEUE_NODES];
+    let mut address = head;
+    let mut followed_cache = false;
+    for index in 0..MAX_QUEUE_NODES {
+        if address == 0 || address & QUEUE_TAGS != 0 || visited[..index].contains(&address) {
+            return None;
+        }
+        visited[index] = address;
+        let (next, tail) = layout.read_links(address, word_size, formatter)?;
+
+        // The original tail caches itself. Its next word holds the encoded
+        // reader count, or zero for a writer. A handoff may leave a stale link
+        // in its place, so accept only counts in a plausible range.
+        if tail == address {
+            let readers = next / QUEUE_SINGLE;
+            return (next & QUEUE_TAGS == 0 && readers <= MAX_QUEUED_READERS && !visited[..=index].contains(&next))
+                .then_some(readers);
+        }
+        if followed_cache || next == 0 || next & QUEUE_TAGS != 0 || visited[..=index].contains(&next) {
+            return None;
+        }
+        followed_cache = tail != 0;
+        address = if followed_cache { tail } else { next };
+    }
+    None
 }

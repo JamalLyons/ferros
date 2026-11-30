@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BinaryHeap, HashMap, LinkedList, VecDeque};
 use std::hint::black_box;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
@@ -54,8 +54,39 @@ enum Huge
     Large([u8; 2 << 20]),
 }
 
+// Four MiB, with distinct values to check both small and large offsets.
+static BIG: [u32; 1 << 20] = {
+    let mut table = [0; 1 << 20];
+    table[3] = 42;
+    table[(1 << 20) - 1] = 99;
+    table
+};
+
+#[repr(C)]
+struct BigLocal
+{
+    padding: [u8; 1 << 20],
+    field: u32,
+}
+
+#[inline(never)]
+fn inspect_large_values()
+{
+    #[expect(clippy::large_stack_arrays, reason = "the test needs a local over the read limit")]
+    let big_local = BigLocal {
+        padding: [0; 1 << 20],
+        field: 73,
+    };
+    black_box(&big_local); // BREAK: inspect_large_values
+    black_box(&BIG);
+}
+
 fn main()
 {
+    if std::env::args().any(|arg| arg == "--large-values") {
+        inspect_large_values();
+        return;
+    }
     let p = Point {
         inner: Inner { x: 5, y: -9 },
         label: "origin",
@@ -118,6 +149,8 @@ fn main()
     vd.drain(..2);
     vd.extend([4, 5, 6]);
     let raw_slice: *const [u16] = storage_u16();
+    let rc_raw = Rc::new(raw);
+    let rc_raw_slice = Rc::new(raw_slice);
     let text = String::from("hey");
     let cow_borrowed: Cow<'_, str> = Cow::Borrowed("cow");
     let cow_owned: Cow<'_, [u8]> = Cow::Owned(vec![7, 8]);
@@ -129,12 +162,42 @@ fn main()
     black_box((&shape, &sq, &empty_shape, &opt, &none, &res_ok, &res_err, &opt_ref, &ordering));
     black_box((&maybe_order, &opt_ptr, &single, &huge));
     black_box((&rc, &arc, &pinned, &cell, &cell_struct, &weak, &dangling, &vd, &raw_slice));
-    black_box(&empty_weak);
+    black_box((&empty_weak, &rc_raw, &rc_raw_slice));
     black_box((&text, &cow_borrowed, &cow_owned));
+    collections();
 }
 
 /// A slice that outlives `main`'s raw pointer to it.
 fn storage_u16() -> &'static [u16]
 {
     &[10, 20, 30]
+}
+
+#[inline(never)]
+fn collections()
+{
+    let list: LinkedList<_> = [(9_i32,), (3,), (7,)].into_iter().collect();
+    let empty_list = LinkedList::<u8>::new();
+    let mut heap = BinaryHeap::new();
+    for n in [9_i32, 1, 7, 3] {
+        heap.push((n,));
+    }
+    let mut hash = HashMap::new();
+    hash.insert(i128::MIN, Inner { x: 21, y: 22 });
+    hash.insert(4, Inner { x: 41, y: 42 });
+    let unsigned = HashMap::from([(u128::MAX, 11_u8)]);
+    let tree: BTreeMap<u16, (u16,)> = (0..80).map(|n| (n, (n + 100,))).collect();
+    let mut owned = HashMap::new();
+    owned.insert(String::from("a \"β\""), [1_u8, 2]);
+    owned.insert(String::new(), [3, 4]);
+    let borrowed = BTreeMap::from([("key]", 31_u8), ("other", 32_u8)]);
+    let boolean = HashMap::from([(false, 41_u8), (true, 42_u8)]);
+    let character = BTreeMap::from([('雪', 51_u8), ('\n', 52_u8)]);
+    let unsupported = HashMap::from([((1_u8, 2_u8), 61_u8)]);
+    let empty_hash = HashMap::<u32, u32>::new();
+    let empty_tree = BTreeMap::<&str, u32>::new();
+
+    black_box((&list, &heap)); // BREAK: collections
+    black_box((&empty_list, &hash, &unsigned, &tree, &owned, &borrowed));
+    black_box((&boolean, &character, &unsupported, &empty_hash, &empty_tree));
 }

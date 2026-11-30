@@ -35,8 +35,13 @@
 //! The starts give no function ends, so padding after a function's last instruction, up to
 //! the next start (or the section end for the last function), still takes that function's
 //! name. An image without `LC_FUNCTION_STARTS` falls back to the nearest preceding symbol
-//! in the section, which can also misname a pc in an unnamed function. Naming a function
-//! pointer requires a symbol at an address recorded in `LC_FUNCTION_STARTS`.
+//! in the section, which can also misname a pc in an unnamed function.
+//!
+//! Function pointers use exact symbols and check the mapped `__eh_frame` FDE ranges.
+//! `LC_FUNCTION_STARTS` can include interior labels, and compact unwind rows can span
+//! multiple functions with identical encodings. FDEs record both a start and an explicit
+//! length. Outside their coverage, the lookup falls back to function starts when present,
+//! or the exact symbol alone.
 //!
 //! Only symbols in executable sections (`S_ATTR_PURE_INSTRUCTIONS` or
 //! `S_ATTR_SOME_INSTRUCTIONS`) count, and only for a pc in the same section, so a pc
@@ -44,6 +49,7 @@
 
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::types::Address;
+use gimli::{BaseAddresses, CieOrFde, EhFrame, LittleEndian as DwarfEndian, UnwindSection as _};
 use object::macho::{LC_FUNCTION_STARTS, MachHeader64, N_SECT, Nlist64, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS};
 use object::read::macho::{MachHeader as _, Section as _, Segment as _};
 use object::{Endianness, LittleEndian, pod};
@@ -57,6 +63,9 @@ const MAX_SYMBOLS: u32 = 1 << 22;
 /// Largest `LC_FUNCTION_STARTS` blob read; a larger one is ignored (the lookup falls back
 /// to the nearest symbol).
 const MAX_FUNCTION_STARTS: u32 = 16 << 20;
+
+/// Largest mapped `__eh_frame` read. Skip larger sections when naming function pointers.
+const MAX_EH_FRAME_SIZE: u64 = 16 << 20;
 
 /// Where an image's symbol table lies in the target, and its executable sections.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +83,8 @@ pub(crate) struct SymtabLayout
     text_at: u64,
     /// Runtime address and size of the `LC_FUNCTION_STARTS` data, when present.
     function_starts: Option<(u64, u32)>,
+    /// Runtime address and size of the image's `__eh_frame`, when present.
+    eh_frame: Option<(Address, usize)>,
 }
 
 impl SymtabLayout
@@ -96,6 +107,7 @@ impl SymtabLayout
         let mut linkedit = None;
         let mut symtab = None;
         let mut function_starts = None;
+        let mut eh_frame = None;
         // File addresses of executable sections, by their 1-based index across segments.
         let mut sections = Vec::new();
         let mut index: u32 = 0;
@@ -111,6 +123,19 @@ impl SymtabLayout
                 for section in segment.sections(endian, data).map_err(invalid)? {
                     index += 1;
                     let flags = section.flags(endian);
+                    if segment.name() == b"__TEXT" && section.name() == b"__eh_frame" {
+                        let size = section.size(endian);
+                        eh_frame = section
+                            .addr(endian)
+                            .checked_sub(segment.vmaddr(endian))
+                            .filter(|&offset| {
+                                (1..=MAX_EH_FRAME_SIZE).contains(&size)
+                                    && offset.checked_add(size).is_some_and(|end| end <= segment.vmsize(endian))
+                            })
+                            .and_then(|offset| load_address.checked_add(offset))
+                            .filter(|at| at.checked_add(size).is_some())
+                            .map(|at| (Address::new(at), size as usize));
+                    }
                     if flags.intersects(S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)
                         && let Ok(index) = u8::try_from(index)
                     {
@@ -185,6 +210,7 @@ impl SymtabLayout
             strings_size: strsize,
             text_at: load_address,
             function_starts,
+            eh_frame,
         })
     }
 
@@ -214,6 +240,12 @@ impl SymtabLayout
     {
         // `size` is bounded by `MAX_FUNCTION_STARTS`, so it fits.
         self.function_starts.map(|(at, size)| (Address::new(at), size as usize))
+    }
+
+    /// Where the mapped `__eh_frame` lies in the target, when the image has one.
+    pub(crate) fn eh_frame_range(&self) -> Option<(Address, usize)>
+    {
+        self.eh_frame
     }
 
     /// Decode the data read from [`function_starts_range`](Self::function_starts_range):
@@ -275,7 +307,7 @@ impl SymtabLayout
         symbols.dedup_by_key(|&mut (address, _)| address);
         SymbolTable {
             symbols,
-            function_starts: None,
+            ..SymbolTable::default()
         }
     }
 
@@ -319,6 +351,47 @@ impl SymbolTable
         self
     }
 
+    /// Index the explicit address ranges from the mapped `__eh_frame` FDEs.
+    pub(crate) fn read_function_ranges(layout: &SymtabLayout, at: Address, bytes: &[u8]) -> Vec<(u64, u64)>
+    {
+        let bases = BaseAddresses::default().set_eh_frame(at.value()).set_text(layout.text_at);
+        let section = EhFrame::new(bytes, DwarfEndian);
+        let mut entries = section.entries(&bases);
+        let mut ranges = Vec::new();
+        loop {
+            let partial = match entries.next() {
+                Ok(Some(CieOrFde::Fde(partial))) => partial,
+                Ok(Some(CieOrFde::Cie(_))) => continue,
+                Ok(None) => break,
+                Err(error) => {
+                    tracing::debug!("stopping function range scan of __eh_frame at {at}: {error}");
+                    break;
+                }
+            };
+            let fde = match partial.parse(EhFrame::cie_from_offset) {
+                Ok(fde) => fde,
+                Err(error) => {
+                    tracing::debug!("skipping malformed FDE in __eh_frame at {at}: {error}");
+                    continue;
+                }
+            };
+            if fde.len() != 0
+                && let Some(end) = fde.initial_address().checked_add(fde.len())
+            {
+                ranges.push((fde.initial_address(), end));
+            }
+        }
+        ranges.sort_unstable();
+        // Keep every start for exact matches. A prefix maximum preserves coverage
+        // when one FDE overlaps another with an earlier end.
+        let mut max_end = 0;
+        for (_, end) in &mut ranges {
+            max_end = max_end.max(*end);
+            *end = max_end;
+        }
+        ranges
+    }
+
     /// Every symbol, `(runtime address, string table index)`, sorted by address.
     pub(crate) fn symbols(&self) -> impl Iterator<Item = (Address, u32)> + '_
     {
@@ -347,18 +420,24 @@ impl SymbolTable
         Some(strx)
     }
 
-    /// The string table index of the symbol at `address` when the address is a function
-    /// entry. A text symbol alone may label an instruction inside a function, so with
-    /// function starts the address must also be a recorded start; an image without them
-    /// (linked with `-no_function_starts`) trusts the symbol.
-    pub(crate) fn entry(&self, address: Address) -> Option<u32>
+    /// The string table index of the symbol at a function's entry. An FDE start
+    /// confirms an entry, and an address within its range is an interior label.
+    /// Outside FDE coverage, require a recorded function start if the list is present.
+    pub(crate) fn entry(&self, address: Address, fde_ranges: &[(u64, u64)]) -> Option<u32>
     {
         let address = address.value();
+        let index = self.symbols.binary_search_by_key(&address, |&(start, _)| start).ok()?;
+        let strx = self.symbols[index].1;
+        let below = fde_ranges.partition_point(|&(start, _)| start <= address);
+        if let Some(&(start, end)) = fde_ranges[..below].last()
+            && address < end
+        {
+            return (address == start).then_some(strx);
+        }
         if let Some(starts) = &self.function_starts {
             starts.binary_search(&address).ok()?;
         }
-        let index = self.symbols.binary_search_by_key(&address, |&(start, _)| start).ok()?;
-        Some(self.symbols[index].1)
+        Some(strx)
     }
 }
 
@@ -515,7 +594,11 @@ mod tests
         assert_eq!(at(0x1_0000_2000), None, "data");
         assert_eq!(at(0x1_0000_0ffc), None, "before the section");
 
-        assert_eq!(table.entry(Address::new(0x1_0000_1000)), Some(1), "no function-start data");
+        assert_eq!(
+            table.entry(Address::new(0x1_0000_1000), &[]),
+            Some(1),
+            "no function-start data"
+        );
     }
 
     #[test]
@@ -536,7 +619,7 @@ mod tests
         assert_eq!(at(0x1_0000_1110), None, "inside an unnamed function");
         assert_eq!(at(0x1_0000_1014), Some(2), "containing lookup still uses the interior symbol");
 
-        let entry = |address| table.entry(Address::new(address));
+        let entry = |address| table.entry(Address::new(address), &[]);
         assert_eq!(entry(0x1_0000_1000), Some(1));
         assert_eq!(entry(0x1_0000_1010), None, "inside foo");
         assert_eq!(entry(0x1_0000_1014), None, "inside foo at a named label");
@@ -546,8 +629,49 @@ mod tests
         // address is an entry.
         let table = layout.parse_symbols(&nlist(1, N_SECT.0 | 1, 1, 0x1_0000_1000));
         assert_eq!(table.lookup(&layout, Address::new(0x1_0000_1110)), Some(1));
-        assert_eq!(table.entry(Address::new(0x1_0000_1000)), Some(1));
-        assert_eq!(table.entry(Address::new(0x1_0000_1010)), None);
+        assert_eq!(table.entry(Address::new(0x1_0000_1000), &[]), Some(1));
+        assert_eq!(table.entry(Address::new(0x1_0000_1010), &[]), None);
+    }
+
+    #[test]
+    fn function_ranges_keep_overlapping_coverage_and_handle_malformed_entries()
+    {
+        let layout = SymtabLayout::from_header(&header(), 0x1_0000_0000).expect("layout");
+        let start = 0x1_0000_1000;
+        let addresses = [start, start + 0x10, start + 0x18, start + 0x30, start + 0x40, start + 0x50];
+        let symbols = [1, 2, 3, 4, 5, 6]
+            .into_iter()
+            .zip(addresses)
+            .flat_map(|(strx, address)| nlist(strx, N_SECT.0, 1, address))
+            .collect::<Vec<_>>();
+        let table = layout.parse_symbols(&symbols);
+
+        fn push_fde(bytes: &mut Vec<u8>, start: u64, len: u64, cie_offset: usize)
+        {
+            let cie_pointer = u32::try_from(bytes.len() + 4 - cie_offset).expect("CIE pointer");
+            push_u32(bytes, 20);
+            push_u32(bytes, cie_pointer);
+            push_u64(bytes, start);
+            push_u64(bytes, len);
+        }
+
+        // A version 1 CIE with absolute addresses, followed by FDEs in unsorted order.
+        let mut bytes = vec![12, 0, 0, 0, 0, 0, 0, 0, 1, 0, 4, 0x78, 30, 0, 0, 0];
+        push_fde(&mut bytes, start + 0x10, 4, 0);
+        push_fde(&mut bytes, start + 0x18, 0, 0);
+        push_fde(&mut bytes, start + 0x40, 0x10, 4); // CIE pointer into the CIE body.
+        push_fde(&mut bytes, start, 0x40, 0);
+        bytes.extend_from_slice(&[1, 0, 0, 0, 0xff]); // A record too short for its ID.
+        push_fde(&mut bytes, start + 0x50, 4, 0);
+        let ranges = SymbolTable::read_function_ranges(&layout, Address::new(0x1_0000_3000), &bytes);
+
+        assert_eq!(ranges, [(start, start + 0x40), (start + 0x10, start + 0x40)]);
+        let entry = |address| table.entry(Address::new(address), &ranges);
+        assert_eq!(entry(start), Some(1), "outer FDE start");
+        assert_eq!(entry(start + 0x10), Some(2), "overlapping FDE start");
+        assert_eq!(entry(start + 0x18), None, "zero-length FDE does not confirm a start");
+        assert_eq!(entry(start + 0x30), None, "the outer FDE still covers this label");
+        assert_eq!(entry(start + 0x40), Some(5), "the outer FDE end is exclusive");
     }
 
     #[test]

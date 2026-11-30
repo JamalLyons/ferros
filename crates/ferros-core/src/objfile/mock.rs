@@ -235,7 +235,7 @@ impl SymbolIndex for MockIndex
         Some(SymbolKey(index as u64))
     }
 
-    fn lookup_entry(&self, address: Address) -> Option<SymbolKey>
+    fn lookup_entry(&self, _memory: &mut dyn TargetMemory, address: Address) -> Option<SymbolKey>
     {
         let key = self.lookup(address)?;
         let index = usize::try_from(key.0).ok()?;
@@ -653,7 +653,7 @@ mod tests
         assert_eq!(name(&mut memory, 0x1050).as_deref(), Some("bar"));
         assert_eq!(name(&mut memory, 0x1100), None);
         assert_eq!(index.symbols().count(), 2);
-        let entry = |address| index.lookup_entry(Address::new(address));
+        let mut entry = |address| index.lookup_entry(&mut memory, Address::new(address));
         assert_eq!(entry(0x1040), index.lookup(Address::new(0x1040)));
         assert!(entry(0x1000).is_some());
         assert_eq!(entry(0x1044), None, "inside bar");

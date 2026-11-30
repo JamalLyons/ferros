@@ -73,7 +73,8 @@
 //!   `read_bytes` / `write_bytes`.
 //! - `impl MockBackend`: builders (`with_thread`, `with_region`, `with_image`, ...), scripting
 //!   (`script`, `script_simultaneous`, `die`, `stop_before_nth_resume`, ...), failure injection
-//!   (`fail_next`, `fail_on_nth`), and inspection (`calls`, `take_calls`, `peek_*`).
+//!   (`fail_next`, `fail_on_nth`), mapping changes (`set_images`, `unmap_region`, ...),
+//!   and inspection (`calls`, `take_calls`, `peek_*`).
 //! - `impl Backend for MockBackend`: the contract implementation; unit tests in `mod tests`.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -724,6 +725,18 @@ impl MockBackend
     pub fn set_images(&self, images: Vec<LoadedImage>)
     {
         self.lock().images = images;
+    }
+
+    /// Remove the region mapped at `start`.
+    ///
+    /// # Panics
+    /// If no region starts at `start`: a mistake in the test setup.
+    pub fn unmap_region(&self, start: Address)
+    {
+        assert!(
+            self.lock().memory.remove(&start.value()).is_some(),
+            "no mock region at {start}"
+        );
     }
 
     /// Overwrite bytes already mapped at `address`.

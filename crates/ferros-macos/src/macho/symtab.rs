@@ -37,11 +37,14 @@
 //! name. An image without `LC_FUNCTION_STARTS` falls back to the nearest preceding symbol
 //! in the section, which can also misname a pc in an unnamed function.
 //!
-//! Function pointers use exact symbols and check the mapped `__eh_frame` FDE ranges.
-//! `LC_FUNCTION_STARTS` can include interior labels, and compact unwind rows can span
-//! multiple functions with identical encodings. FDEs record both a start and an explicit
-//! length. Outside their coverage, the lookup falls back to function starts when present,
-//! or the exact symbol alone.
+//! Function pointers use exact symbols and check them against unwind evidence, since
+//! `LC_FUNCTION_STARTS` can include interior and `.alt_entry` labels. The mapped
+//! `__eh_frame` FDEs record a start and an explicit length. On arm64 ld keeps an FDE for
+//! few functions, so outside FDE coverage the mapped `__unwind_info` entries decide
+//! ([`super::compact_unwind::boundary`]): an entry start confirms a function, and a label
+//! inside an entry is one only when the instruction before it cannot fall through. Where
+//! neither covers the address, the lookup falls back to function starts when present, or
+//! the exact symbol alone.
 //!
 //! Only symbols in executable sections (`S_ATTR_PURE_INSTRUCTIONS` or
 //! `S_ATTR_SOME_INSTRUCTIONS`) count, and only for a pc in the same section, so a pc
@@ -54,6 +57,8 @@ use object::macho::{LC_FUNCTION_STARTS, MachHeader64, N_SECT, Nlist64, S_ATTR_PU
 use object::read::macho::{MachHeader as _, Section as _, Segment as _};
 use object::{Endianness, LittleEndian, pod};
 
+pub(crate) use super::compact_unwind::Boundary;
+
 /// Size of one 64-bit `nlist` entry.
 pub(crate) const NLIST_SIZE: usize = 16;
 
@@ -64,8 +69,9 @@ const MAX_SYMBOLS: u32 = 1 << 22;
 /// to the nearest symbol).
 const MAX_FUNCTION_STARTS: u32 = 16 << 20;
 
-/// Largest mapped `__eh_frame` read. Skip larger sections when naming function pointers.
-const MAX_EH_FRAME_SIZE: u64 = 16 << 20;
+/// Largest mapped `__eh_frame` or `__unwind_info` read. Skip larger sections when naming
+/// function pointers.
+const MAX_UNWIND_SECTION_SIZE: u64 = 16 << 20;
 
 /// Where an image's symbol table lies in the target, and its executable sections.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +91,8 @@ pub(crate) struct SymtabLayout
     function_starts: Option<(u64, u32)>,
     /// Runtime address and size of the image's `__eh_frame`, when present.
     eh_frame: Option<(Address, usize)>,
+    /// Runtime address and size of the image's `__unwind_info`, when present.
+    unwind_info: Option<(Address, usize)>,
 }
 
 impl SymtabLayout
@@ -108,6 +116,7 @@ impl SymtabLayout
         let mut symtab = None;
         let mut function_starts = None;
         let mut eh_frame = None;
+        let mut unwind_info = None;
         // File addresses of executable sections, by their 1-based index across segments.
         let mut sections = Vec::new();
         let mut index: u32 = 0;
@@ -123,13 +132,18 @@ impl SymtabLayout
                 for section in segment.sections(endian, data).map_err(invalid)? {
                     index += 1;
                     let flags = section.flags(endian);
-                    if segment.name() == b"__TEXT" && section.name() == b"__eh_frame" {
+                    let slot = match (segment.name(), section.name()) {
+                        (b"__TEXT", b"__eh_frame") => Some(&mut eh_frame),
+                        (b"__TEXT", b"__unwind_info") => Some(&mut unwind_info),
+                        _ => None,
+                    };
+                    if let Some(slot) = slot {
                         let size = section.size(endian);
-                        eh_frame = section
+                        *slot = section
                             .addr(endian)
                             .checked_sub(segment.vmaddr(endian))
                             .filter(|&offset| {
-                                (1..=MAX_EH_FRAME_SIZE).contains(&size)
+                                (1..=MAX_UNWIND_SECTION_SIZE).contains(&size)
                                     && offset.checked_add(size).is_some_and(|end| end <= segment.vmsize(endian))
                             })
                             .and_then(|offset| load_address.checked_add(offset))
@@ -211,6 +225,7 @@ impl SymtabLayout
             text_at: load_address,
             function_starts,
             eh_frame,
+            unwind_info,
         })
     }
 
@@ -246,6 +261,19 @@ impl SymtabLayout
     pub(crate) fn eh_frame_range(&self) -> Option<(Address, usize)>
     {
         self.eh_frame
+    }
+
+    /// Where the mapped `__unwind_info` lies in the target, when the image has one.
+    pub(crate) fn unwind_info_range(&self) -> Option<(Address, usize)>
+    {
+        self.unwind_info
+    }
+
+    /// Runtime address of the image's Mach-O header, which `__unwind_info` offsets are
+    /// relative to.
+    pub(crate) fn header_at(&self) -> u64
+    {
+        self.text_at
     }
 
     /// Decode the data read from [`function_starts_range`](Self::function_starts_range):
@@ -422,8 +450,15 @@ impl SymbolTable
 
     /// The string table index of the symbol at a function's entry. An FDE start
     /// confirms an entry, and an address within its range is an interior label.
-    /// Outside FDE coverage, require a recorded function start if the list is present.
-    pub(crate) fn entry(&self, address: Address, fde_ranges: &[(u64, u64)]) -> Option<u32>
+    /// Outside FDE coverage, `compact` (called only for a symbol's address) gives the
+    /// `__unwind_info` evidence: [`Boundary::Interior`] rejects the label. Otherwise
+    /// require a recorded function start if the list is present.
+    pub(crate) fn entry(
+        &self,
+        address: Address,
+        fde_ranges: &[(u64, u64)],
+        compact: impl FnOnce(u64) -> Boundary,
+    ) -> Option<u32>
     {
         let address = address.value();
         let index = self.symbols.binary_search_by_key(&address, |&(start, _)| start).ok()?;
@@ -433,6 +468,9 @@ impl SymbolTable
             && address < end
         {
             return (address == start).then_some(strx);
+        }
+        if compact(address) == Boundary::Interior {
+            return None;
         }
         if let Some(starts) = &self.function_starts {
             starts.binary_search(&address).ok()?;
@@ -595,7 +633,7 @@ mod tests
         assert_eq!(at(0x1_0000_0ffc), None, "before the section");
 
         assert_eq!(
-            table.entry(Address::new(0x1_0000_1000), &[]),
+            table.entry(Address::new(0x1_0000_1000), &[], |_| Boundary::Uncovered),
             Some(1),
             "no function-start data"
         );
@@ -619,7 +657,7 @@ mod tests
         assert_eq!(at(0x1_0000_1110), None, "inside an unnamed function");
         assert_eq!(at(0x1_0000_1014), Some(2), "containing lookup still uses the interior symbol");
 
-        let entry = |address| table.entry(Address::new(address), &[]);
+        let entry = |address| table.entry(Address::new(address), &[], |_| Boundary::Uncovered);
         assert_eq!(entry(0x1_0000_1000), Some(1));
         assert_eq!(entry(0x1_0000_1010), None, "inside foo");
         assert_eq!(entry(0x1_0000_1014), None, "inside foo at a named label");
@@ -629,8 +667,11 @@ mod tests
         // address is an entry.
         let table = layout.parse_symbols(&nlist(1, N_SECT.0 | 1, 1, 0x1_0000_1000));
         assert_eq!(table.lookup(&layout, Address::new(0x1_0000_1110)), Some(1));
-        assert_eq!(table.entry(Address::new(0x1_0000_1000), &[]), Some(1));
-        assert_eq!(table.entry(Address::new(0x1_0000_1010), &[]), None);
+        assert_eq!(
+            table.entry(Address::new(0x1_0000_1000), &[], |_| Boundary::Uncovered),
+            Some(1)
+        );
+        assert_eq!(table.entry(Address::new(0x1_0000_1010), &[], |_| Boundary::Uncovered), None);
     }
 
     #[test]
@@ -666,12 +707,17 @@ mod tests
         let ranges = SymbolTable::read_function_ranges(&layout, Address::new(0x1_0000_3000), &bytes);
 
         assert_eq!(ranges, [(start, start + 0x40), (start + 0x10, start + 0x40)]);
-        let entry = |address| table.entry(Address::new(address), &ranges);
+        let entry = |address| table.entry(Address::new(address), &ranges, |_| Boundary::Uncovered);
         assert_eq!(entry(start), Some(1), "outer FDE start");
         assert_eq!(entry(start + 0x10), Some(2), "overlapping FDE start");
         assert_eq!(entry(start + 0x18), None, "zero-length FDE does not confirm a start");
         assert_eq!(entry(start + 0x30), None, "the outer FDE still covers this label");
         assert_eq!(entry(start + 0x40), Some(5), "the outer FDE end is exclusive");
+
+        // FDE coverage wins over the compact evidence; outside it an interior compact label is rejected.
+        let compact = |address| table.entry(Address::new(address), &ranges, |_| Boundary::Interior);
+        assert_eq!(compact(start), Some(1));
+        assert_eq!(compact(start + 0x40), None);
     }
 
     #[test]

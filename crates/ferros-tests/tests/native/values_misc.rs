@@ -196,9 +196,8 @@ fn assert_callback_names(t: &harness::TestContext, fixture: &Fixture)
     assert_function_pointer_names(t, fixture, EXPECTED);
 }
 
-// #437 tracks rejecting named interior instructions without an FDE.
+// #437: `__unwind_info` rejects a named interior instruction in a function without an FDE.
 #[test]
-#[ignore = "interior labels in functions with only compact unwind are still named; #437"]
 fn function_pointer_skips_a_named_instruction_inside_a_compact_unwind_function()
 {
     const EXPECTED: &[(&str, u64, bool)] = &[

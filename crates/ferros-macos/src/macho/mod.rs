@@ -4,7 +4,8 @@
 //! Mach-O images as mapped in a target:
 //!
 //! - **Symbol tables** (`symtab`): an image's `LC_SYMTAB`, `LC_FUNCTION_STARTS`,
-//!   executable sections and `__eh_frame` ranges, read from the mapped image. This
+//!   executable sections, `__eh_frame` ranges and `__unwind_info` entry starts, read from
+//!   the mapped image. This
 //!   includes images in the dyld shared cache, which have no file of their own.
 //! - **Unlisted images**: code that no listed image contains (an image a backend leaves
 //!   out, or code mapped outside every image) is named from the nearest `MH_MAGIC_64`
@@ -42,7 +43,7 @@ use object::read::macho::MachHeader as _;
 
 pub use self::debuginfo::DebugInfoOptions;
 pub use self::image::{SliceIdentity, file_mapping, slice_mapping};
-use self::symtab::{SymbolTable, SymtabLayout};
+use self::symtab::{Boundary, SymbolTable, SymtabLayout};
 
 /// `MH_MAGIC_64`, the first word of a 64-bit Mach-O header.
 pub(crate) const MH_MAGIC_64: u32 = 0xfeed_facf;
@@ -253,6 +254,7 @@ impl MappedSymbols for MachOSymbols
             layout: self.layout.clone(),
             table,
             fde_ranges: OnceLock::new(),
+            unwind_info: OnceLock::new(),
         }))
     }
 
@@ -269,6 +271,54 @@ struct MachOIndex
     table: SymbolTable,
     /// Sorted FDE starts with the maximum exclusive end at or before each start.
     fde_ranges: OnceLock<Vec<(u64, u64)>>,
+    /// The mapped `__unwind_info`, empty when absent or unreadable.
+    unwind_info: OnceLock<Vec<u8>>,
+}
+
+impl MachOIndex
+{
+    /// The `__unwind_info` evidence at a symbol's `address` outside FDE coverage.
+    ///
+    /// An entry start confirms a function. Inside an entry, ld may have merged adjacent
+    /// functions with the same encoding (and no LSDA) into one, so a real entry can lack
+    /// an entry start. Rejecting every such symbol would hide real functions, and rejecting
+    /// only local ones would keep exported `.alt_entry` labels. So the label is an entry
+    /// only when the instruction before it never falls through
+    /// ([`compact_unwind::ends_flow`]): code that falls into a label is that function's
+    /// interior. A previous instruction that cannot be read is no evidence.
+    fn compact_boundary(&self, memory: &mut dyn TargetMemory, address: u64) -> Boundary
+    {
+        let section = self.unwind_info.get_or_init(|| {
+            let Some((at, size)) = self.layout.unwind_info_range() else {
+                return Vec::new();
+            };
+            memory.read(at, size).unwrap_or_else(|error| {
+                tracing::debug!("reading __unwind_info at {at}: {error}");
+                Vec::new()
+            })
+        });
+        let Some(offset) = address
+            .checked_sub(self.layout.header_at())
+            .and_then(|offset| u32::try_from(offset).ok())
+        else {
+            return Boundary::Uncovered;
+        };
+        match compact_unwind::boundary(section, offset) {
+            Boundary::Interior => {}
+            other => return other,
+        }
+        let Some(previous) = address.checked_sub(4) else {
+            return Boundary::Uncovered;
+        };
+        match memory.read(Address::new(previous), 4) {
+            Ok(bytes) => match <[u8; 4]>::try_from(bytes.as_slice()) {
+                Ok(insn) if compact_unwind::ends_flow(u32::from_le_bytes(insn)) => Boundary::Start,
+                Ok(_) => Boundary::Interior,
+                Err(_) => Boundary::Uncovered,
+            },
+            Err(_) => Boundary::Uncovered,
+        }
+    }
 }
 
 impl SymbolIndex for MachOIndex
@@ -294,7 +344,9 @@ impl SymbolIndex for MachOIndex
                 }
             }
         });
-        self.table.entry(address, ranges).map(|strx| SymbolKey(u64::from(strx)))
+        self.table
+            .entry(address, ranges, |at| self.compact_boundary(memory, at))
+            .map(|strx| SymbolKey(u64::from(strx)))
     }
 
     fn symbols(&self) -> Box<dyn Iterator<Item = (Address, SymbolKey)> + '_>

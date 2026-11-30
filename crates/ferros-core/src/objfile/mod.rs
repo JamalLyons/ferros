@@ -232,8 +232,8 @@ pub trait SymbolIndex: Send + Sync
     /// does. An address inside a function (`strlen + 4`) has no entry symbol even though
     /// [`lookup`](Self::lookup) names the function containing it: a value that points
     /// there is not a pointer to that function. Only code symbols count, as for
-    /// [`lookup`](Self::lookup).
-    fn lookup_entry(&self, address: Address) -> Option<SymbolKey>;
+    /// [`lookup`](Self::lookup). The format may read additional entry data from `memory`.
+    fn lookup_entry(&self, memory: &mut dyn TargetMemory, address: Address) -> Option<SymbolKey>;
 
     /// Every code symbol, `(runtime address, key)`, sorted by address.
     fn symbols(&self) -> Box<dyn Iterator<Item = (Address, SymbolKey)> + '_>;

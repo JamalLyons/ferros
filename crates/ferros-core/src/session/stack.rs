@@ -533,7 +533,7 @@ fn name_in(
     let index = entry.index.as_ref()?;
     let key = match matching {
         SymbolMatch::Containing => index.lookup(address),
-        SymbolMatch::Entry => index.lookup_entry(address),
+        SymbolMatch::Entry => index.lookup_entry(&mut memory, address),
     }?;
     let raw = if let Some(raw) = entry.names.get(&key) {
         raw.clone()

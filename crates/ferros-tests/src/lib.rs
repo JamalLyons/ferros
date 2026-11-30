@@ -13,6 +13,8 @@ mod staging;
 pub mod stripped;
 #[cfg(target_os = "macos")]
 pub mod symbols;
+#[cfg(test)]
+mod toolchain_dir;
 #[cfg(target_os = "macos")]
 pub mod transcript;
 

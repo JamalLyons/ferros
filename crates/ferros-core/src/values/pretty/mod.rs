@@ -12,8 +12,9 @@ mod vec;
 
 use gimli::RunTimeEndian;
 
-pub(super) use self::collections::ring_layout;
+pub(super) use self::collections::{CollectionKind, heap_layout, list_layout, ring_layout};
 pub(super) use self::enums::{variant_for_tag, variant_payload};
+pub(super) use self::maps::MapKind;
 pub(super) use self::shared::{Pointee as SharedPointee, SharedTarget, follow_shared};
 pub(crate) use self::sync::LockPrinter;
 pub(super) use self::vec::layout as vec_layout;
@@ -43,11 +44,11 @@ pub trait PrettyPrinter: Sync
     /// Whether the printer reads a private standard library layout to render `ty`, which it
     /// matched. The formatter does not use it for a type that a Rust release older than
     /// [`OLDEST_SUPPORTED`] compiled; that value shows its raw fields and a note naming the
-    /// release instead. `true` unless overridden; layouts that rustc itself defines (enums,
-    /// slice and `str` references, boxes, trait objects) are the same in every release.
+    /// release instead. Defaults to `false`. Return `true` for matched types whose
+    /// formatting depends on a private standard library layout.
     fn reads_std_layout(&self, _ty: &Type) -> bool
     {
-        true
+        false
     }
 }
 
@@ -156,4 +157,41 @@ fn raw_layout(value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Strin
     });
     let raw = fields.unwrap_or_else(|| format_raw(Ok(value.bytes)));
     format!("{raw} <unrecognized layout>")
+}
+
+#[cfg(test)]
+mod tests
+{
+    use gimli::constants::{DW_AT_byte_size, DW_AT_encoding, DW_AT_name, DW_ATE_unsigned, DW_TAG_base_type};
+    use gimli::write::{AttributeValue, DwarfUnit};
+
+    use super::*;
+    use crate::backend::Backend;
+    use crate::backend::mock::MockBackend;
+    use crate::types::ProcessId;
+    use crate::values::format::FormatOptions;
+    use crate::values::location::tests::{encoding, synthetic_dwarf};
+
+    pub(super) fn with_mock_memory(
+        address: Address,
+        bytes: impl Into<Vec<u8>>,
+        test: impl FnOnce(TypeId, &mut ValueFormatter<'_>),
+    )
+    {
+        let endian = RunTimeEndian::Little;
+        let mut unit = DwarfUnit::new(encoding(4));
+        let byte = unit.unit.add(unit.unit.root(), DW_TAG_base_type);
+        let ty = unit.unit.get_mut(byte);
+        ty.set(DW_AT_name, AttributeValue::String(b"u8".to_vec()));
+        ty.set(DW_AT_encoding, AttributeValue::Encoding(DW_ATE_unsigned));
+        ty.set(DW_AT_byte_size, AttributeValue::Data1(1));
+        let types = TypeTable::build(synthetic_dwarf(unit, endian), endian);
+        let byte = types.type_named("u8").expect("byte type");
+
+        let mut backend = MockBackend::new().with_region(address, "r--", bytes);
+        backend.attach(ProcessId(1)).expect("stop mock target");
+        let mut read = |address, len| Ok(backend.read_memory(address, len)?);
+        let mut formatter = ValueFormatter::new(&types, endian, FormatOptions::default(), &mut read);
+        test(byte, &mut formatter);
+    }
 }

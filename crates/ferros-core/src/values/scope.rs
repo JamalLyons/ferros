@@ -1,8 +1,11 @@
 //! Find the parameters and local variables visible in one logical DWARF frame.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use gimli::{AttributeValue, DebugInfoOffset, DebuggingInformationEntry, DwAt, DwTag, Reader as _, UnitOffset, UnitRef};
+use gimli::{
+    AttributeValue, DebugInfoOffset, DebuggingInformationEntry, DwAt, DwTag, Reader as _, UnitOffset, UnitRef,
+    UnitSectionOffset,
+};
 
 use super::location::{LocationEvaluator, Unavailable, VariableValue, expression_at, read_constant};
 use crate::error::Result;
@@ -197,17 +200,13 @@ impl FrameScope
             }
         };
         let die_offset = entry.offset().to_debug_info_offset(&unit.header)?;
-        let ty = inherited_attribute(
-            unit,
-            entry,
-            gimli::DW_AT_type,
-            &|unit, attr| with_reference(unit, Some(attr), |unit, offset| describe_type(unit, offset, 0)),
-            0,
-        );
+        let ty = inherited_attribute(unit, entry, gimli::DW_AT_type, &|unit, attr| {
+            with_reference(unit, Some(attr), |unit, offset| describe_type(unit, offset, 0))
+        });
         let (ty, value) = match ty {
             Ok(ty) => {
                 let ty = ty.flatten().unwrap_or_default();
-                let constant = inherited_attribute(unit, entry, gimli::DW_AT_const_value, &|_, attr| Ok(attr), 0);
+                let constant = inherited_attribute(unit, entry, gimli::DW_AT_const_value, &|_, attr| Ok(attr));
                 let value = inspect(ty.byte_size, constant);
                 (ty, value)
             }
@@ -241,7 +240,7 @@ impl FrameScope
         {
             return Ok(None);
         }
-        inherited_attribute(unit, entry, gimli::DW_AT_name, &read_name, 0)
+        inherited_attribute(unit, entry, gimli::DW_AT_name, &read_name)
     }
 }
 
@@ -308,7 +307,7 @@ fn variable_in_scope(unit: Unit<'_>, entry: &Entry<'_, '_>, pc: u64, scope_start
             .and_then(|start| start.checked_add(offset))
             .is_some_and(|start| start <= pc))
     };
-    Ok(inherited_attribute(unit, entry, gimli::DW_AT_start_scope, &contains_pc, 0)?.unwrap_or(true))
+    Ok(inherited_attribute(unit, entry, gimli::DW_AT_start_scope, &contains_pc)?.unwrap_or(true))
 }
 
 #[derive(Default)]
@@ -327,23 +326,38 @@ fn inherited_attribute<T>(
     entry: &Entry<'_, '_>,
     attribute: DwAt,
     read: &impl Fn(Unit<'_>, Attr) -> DwarfResult<T>,
-    depth: usize,
 ) -> DwarfResult<Option<T>>
 {
-    if let Some(value) = entry.attr_value(attribute)? {
-        return read(unit, value).map(Some);
+    fn find<T>(
+        unit: Unit<'_>,
+        entry: &Entry<'_, '_>,
+        attribute: DwAt,
+        read: &impl Fn(Unit<'_>, Attr) -> DwarfResult<T>,
+        visited: &mut HashSet<(UnitSectionOffset<usize>, UnitOffset<usize>)>,
+    ) -> DwarfResult<Option<T>>
+    {
+        if let Some(value) = entry.attr_value(attribute)? {
+            return read(unit, value).map(Some);
+        }
+        if visited.len() == MAX_REFERENCE_DEPTH {
+            return Ok(None);
+        }
+        let origin = match entry.attr_value(gimli::DW_AT_abstract_origin)? {
+            Some(origin) => Some(origin),
+            None => entry.attr_value(gimli::DW_AT_specification)?,
+        };
+        Ok(with_reference(unit, origin, |target, offset| {
+            visited.insert((unit.header.offset(), entry.offset()));
+            if visited.contains(&(target.header.offset(), offset)) {
+                tracing::debug!(%attribute, ?offset, visited = visited.len(), "cycle in DWARF attribute inheritance");
+                return Ok(None);
+            }
+            find(target, &target.entry(offset)?, attribute, read, visited)
+        })?
+        .flatten())
     }
-    if depth == MAX_REFERENCE_DEPTH {
-        return Ok(None);
-    }
-    let origin = match entry.attr_value(gimli::DW_AT_abstract_origin)? {
-        Some(origin) => Some(origin),
-        None => entry.attr_value(gimli::DW_AT_specification)?,
-    };
-    Ok(with_reference(unit, origin, |unit, offset| {
-        inherited_attribute(unit, &unit.entry(offset)?, attribute, read, depth + 1)
-    })?
-    .flatten())
+
+    find(unit, entry, attribute, read, &mut HashSet::new())
 }
 
 fn describe_type(unit: Unit<'_>, offset: UnitOffset<usize>, depth: usize) -> DwarfResult<TypeDescription>

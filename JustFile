@@ -136,7 +136,7 @@ fixture_older := "1.91"
 
 # Run the value integration areas with fixtures built by another debuggee toolchain:
 # oldest, middle, pinned, stable (newest), older (below the window: `values_release` only),
-# or any rustup toolchain name. The debugger itself still builds with rust-toolchain.toml.
+# or a rustup toolchain name for Rust 1.85 or newer. The debugger uses rust-toolchain.toml.
 test-values WHICH="pinned":
     #!/usr/bin/env sh
     set -eu
@@ -149,8 +149,9 @@ test-values WHICH="pinned":
         older) toolchain="{{fixture_older}}"; filter=values_release:: ;;
         *) toolchain="{{WHICH}}" ;;
     esac
-    echo "Value areas ($filter) with fixtures built by rustup toolchain $toolchain..."
     rustup toolchain install "$toolchain" --profile minimal --no-self-update
+    echo "Value areas ($filter) with a separate fixture build for rustup toolchain $toolchain..."
+    # Keep Cargo's shared target cache. Each test binary embeds its own fixture build path.
     FERROS_FIXTURE_TOOLCHAIN="$toolchain" cargo test -p ferros-tests --test native -- "$filter"
 
 # Kill fixture processes leaked by this worktree only (other worktrees keep theirs)

@@ -234,11 +234,15 @@ stable (1.100.1 at the time of writing). CI tests it in the `values-toolchains` 
 | `older` | `fixture_older` (1.91) | below the window; runs only `values_release` |
 
 Each recipe installs its toolchain with rustup (`--profile minimal`) and runs
-`FERROS_FIXTURE_TOOLCHAIN=<toolchain> cargo test -p ferros-tests --test native -- values`.
-Any rustup toolchain name works too: `just test-values 1.95`. With
-`FERROS_FIXTURE_TOOLCHAIN` set, `build.rs` compiles each `fixtures/values_*.rs` Cargo binary
+`FERROS_FIXTURE_TOOLCHAIN=<toolchain> cargo test -p ferros-tests --test native`.
+The filter is `-- values_release::` for `older` and `-- values` for the other entries.
+You can also pass a rustup toolchain name such as `just test-values 1.95`. Fixtures
+require Rust 1.85 or newer.
+
+With `FERROS_FIXTURE_TOOLCHAIN` set, `build.rs` compiles each `fixtures/values_*.rs` Cargo binary
 with that toolchain's `rustc`, using the flags Cargo uses for the fixtures, and `fixture!`
-returns those builds. The debugger, the test binaries, the other fixtures and the
+returns those builds. Each test binary records its own fixture build directory, which
+is kept until `cargo clean`. The debugger, the test binaries, the other fixtures and the
 packed-DWARF fixture `values_packed` keep the pinned toolchain. Tests whose expected text
 depends on the debuggee's std branch on `#[cfg(fixture_rustc_at_least = "1.N")]`;
 `ferros_tests::fixture::fixture_rustc()` returns the release.

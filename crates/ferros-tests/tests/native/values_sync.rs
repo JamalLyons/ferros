@@ -1,5 +1,5 @@
 //! Render locks, atomics, lazily set cells, weak references and pins from a stopped Rust
-//! program (issues #409, #422).
+//! program (issues #409, #422, #435).
 #![cfg(target_os = "macos")]
 
 use ferros_tests::{fixture, harness, transcript};
@@ -39,7 +39,9 @@ fn print_shows_synchronized_values_and_their_state()
         // Unsized OS and C string payloads show quoted text.
         ("rc_path", r#"Rc(strong: 1, weak: 0) "/tmp""#),
         ("arc_os_str", r#"Arc(strong: 1, weak: 0) "os""#),
-        ("rc_c_str", r#"Rc(strong: 1, weak: 0) c"cs""#),
+        ("rc_c_str", r#"Rc(strong: 1, weak: 0) c"cs\xff""#),
+        ("rc_c_str[2]", "-1"),
+        ("arc_c_str[0]", "-1"),
     ];
     let _ = transcript::ferros_bin();
     harness::run(|t| {
@@ -74,10 +76,47 @@ fn print_shows_synchronized_values_and_their_state()
 }
 
 #[test]
+fn queue_rwlock_shows_active_readers_with_a_waiting_writer()
+{
+    use std::time::Duration;
+
+    use ferros_core::values::format::FormatOptions;
+    use ferros_core::{BreakpointLocation, StopEvent};
+
+    harness::run(|t| {
+        let fixture = fixture!("values_sync");
+        let mut d = t.launch_with_args(&fixture, &["--queued-rwlock"]);
+        let id = d
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "values_sync.rs".to_owned(),
+                line: fixture.marker_line("queued_readers"),
+            })
+            .expect("set queued_readers breakpoint");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait for queued writer");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "{stop:?}");
+        assert_eq!(d.breakpoint_hit().expect("breakpoint hit").id, id);
+        let lock = d
+            .selected_frame_variables()
+            .expect("variables")
+            .into_iter()
+            .find(|var| var.name == "lock")
+            .expect("queued lock");
+        assert_eq!(d.format_variable(&lock, FormatOptions::default()).1, "RwLock(readers: 3) 23");
+        d.resume().expect("resume queued writer");
+        assert_eq!(
+            d.wait(Some(Duration::from_secs(5))).expect("exit"),
+            Some(StopEvent::Exited { code: 0 })
+        );
+    });
+}
+
+#[test]
 fn print_reads_unsized_and_large_guard_payloads()
 {
     const SAMPLES: &[(&str, &str)] = &[
         ("slice_guard", "MutexGuard [1, 2]"),
+        ("array_slice_guard", "MutexGuard [[1, 2], [3, 4]]"),
         ("slice_reader", "RwLockReadGuard [3, 4]"),
         ("slice_writer", "RwLockWriteGuard [5, 6]"),
         (

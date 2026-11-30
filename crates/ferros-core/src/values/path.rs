@@ -5,13 +5,15 @@
 //!
 //! ```text
 //! path    := '*' path | postfix
-//! postfix := primary ( '.' identifier | '.' integer | '[' index ']' )*
+//! postfix := primary ( '.' identifier | '.' integer | '[' literal ']' )*
 //! primary := name | '(' path ')'
 //! name    := ( '::' | qualifier '::' )? segment ( '::' segment )*
 //! segment := identifier | '{impl#' decimal digits '}'
 //! qualifier := '<' any text with balanced '<' '>' '>'
-//! index   := an integer literal: decimal, 0x hex, 0o octal or 0b binary, with `_` separators
-//!            and an optional `usize` suffix
+//! literal := integer | '-' integer | 'true' | 'false' | char | string
+//! integer := decimal, 0x hex, 0o octal or 0b binary, with underscore separators
+//! char    := one Unicode scalar in single quotes
+//! string  := UTF-8 text in double quotes
 //! ```
 //!
 //! A name with `::` segments is a static's qualified name (`my_crate::config::LIMIT`). A
@@ -24,7 +26,14 @@
 //! of the active variant, read from the discriminant (an explicit tag or a niche) as the
 //! enum printer does; a field only another variant has is an error naming both. `[n]`
 //! indexes an array, a slice (`&[T]`, `Box<[T]>`, `*p` for a raw `*const [T]`), a `Vec`,
-//! a `VecDeque` in logical order, or the bytes of a `String` or `str`.
+//! a `VecDeque` or `LinkedList` in logical order, a `BinaryHeap` in storage order, or
+//! the bytes of a `String` or `str`. A `HashMap` or `BTreeMap` takes a key literal of the
+//! map's key type: an integer (negative for signed keys), bool, char, or text for `&str`
+//! and `String`. An unsigned literal can also end in `usize`. Quoted literals support
+//! `\n`, `\r`, `\t`, `\0`, `\\`, `\'` and `\"`. Lookup compares target bytes without
+//! running target code. A lookup walks at most 4,096 list nodes or map entries, scans
+//! at most 64 KiB of hash control bytes, and accepts text keys up to 4,096 bytes.
+//! Reaching a traversal limit reports an error when the requested item has yet to be found.
 //!
 //! `*` follows a reference, a raw pointer, a `Box`, an `Rc` or `Arc` (to its payload), a
 //! live `Weak` (a dangling one is an error), a `Pin` (through the pointer it pins), a
@@ -35,15 +44,17 @@
 //! selects its variant's field unless the payload has its own `.0`. Raw pointers need an explicit `*`. There are no function
 //! calls, operators or literals other than an index.
 //!
-//! Evaluation reads only what the path needs: the root variable's bytes, the pointers and
-//! headers it follows, and the bytes of the final value, which the caller formats.
+//! Evaluation starts with the root's available bytes or its address in target memory.
+//! Field access and array indexing can project an address without loading the enclosing
+//! value. Evaluation reads metadata such as discriminants, pointers, container headers and
+//! map keys as needed, and the caller formats the selected value.
 //!
 //! # Map of this file
 //!
-//! - `MAX_TOKENS`, `Path`, `Expr`, their `Display` and `write_base`: the parsed path.
+//! - `MAX_TOKENS`, `Path`, `Expr`, `IndexLiteral`, their `Display` and `write_base`: the parsed path.
 //! - `PathError`: parse and evaluation errors, naming the failing segment.
 //! - `Token`, `tokenize`, `is_name_start`, `word_end`, `name_end`, `qualifier_end`,
-//!   `unexpected`, `Parser`, `parse_index`, `parse_field_index`: the parser.
+//!   `unexpected`, `Parser`, `parse_index`, `parse_quoted`, `parse_field_index`: the parser.
 //! - `Storage`, `Place`, `evaluate`: the evaluated value the caller formats.
 //! - `Evaluator`, `Value`, `Slice`, `Shape`, the type-name prefixes and
 //!   `starts_with_any`: one step per path segment (`field`, `index`, `deref`,
@@ -54,10 +65,11 @@ use std::fmt;
 
 use gimli::RunTimeEndian;
 
-use super::format::{ValueView, unsigned};
+use super::format::{FormatOptions, ValueFormatter, ValueView, unsigned};
 use super::location::value_size;
 use super::pretty::{
-    SharedPointee, SharedTarget, fat_pointer, follow_shared, ring_layout, variant_for_tag, variant_payload, vec_layout,
+    CollectionKind, MapKind, SharedPointee, SharedTarget, fat_pointer, follow_shared, heap_layout, list_layout, ring_layout,
+    variant_for_tag, variant_payload, vec_layout,
 };
 use super::types::{Member, PointerKind, RustEnum, TypeId, TypeKind, TypeTable, Variant};
 use crate::error::Result as DebuggerResult;
@@ -78,8 +90,21 @@ enum Expr
     Variable(String),
     Field(Box<Expr>, String),
     /// The index and its literal as written, so errors echo `v[0x10]`.
-    Index(Box<Expr>, u64, String),
+    Index(Box<Expr>, IndexLiteral, String),
     Deref(Box<Expr>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum IndexLiteral
+{
+    Integer
+    {
+        magnitude: u128,
+        negative: bool,
+    },
+    Bool(bool),
+    Char(char),
+    String(String),
 }
 
 impl Path
@@ -231,6 +256,7 @@ enum Token<'a>
 {
     Name(&'a str),
     Integer(&'a str),
+    Quoted(&'a str),
     Dot,
     Star,
     OpenParen,
@@ -245,7 +271,7 @@ impl fmt::Display for Token<'_>
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         match self {
-            Self::Name(text) | Self::Integer(text) => f.write_str(text),
+            Self::Name(text) | Self::Integer(text) | Self::Quoted(text) => f.write_str(text),
             Self::Dot => f.write_str("."),
             Self::Star => f.write_str("*"),
             Self::OpenParen => f.write_str("("),
@@ -272,6 +298,18 @@ fn tokenize(text: &str) -> Result<Vec<(Token<'_>, usize)>, PathError>
             ')' => Token::CloseParen,
             '[' => Token::OpenBracket,
             ']' => Token::CloseBracket,
+            '"' | '\'' => {
+                let mut escaped = false;
+                let end = chars.find_map(|(offset, next)| {
+                    if !escaped && next == ch {
+                        return Some(offset + 1);
+                    }
+                    escaped = !escaped && next == '\\';
+                    None
+                });
+                let end = end.ok_or_else(|| PathError::syntax(format!("unterminated literal at column {column}")))?;
+                Token::Quoted(&text[start..end])
+            }
             ch if ch.is_ascii_digit() => {
                 let end = word_end(text, start);
                 while chars.next_if(|&(next, _)| next < end).is_some() {}
@@ -429,14 +467,7 @@ impl<'a> Parser<'a>
                 }
                 Some(Token::OpenBracket) => {
                     self.next += 1;
-                    let (index, literal) = match self.take()? {
-                        (Token::Integer(literal), column) => (parse_index(literal, column)?, literal.to_owned()),
-                        (token, column) => {
-                            return Err(PathError::syntax(format!(
-                                "unexpected `{token}` at column {column}: an index is a non-negative integer"
-                            )));
-                        }
-                    };
+                    let (index, literal) = self.index_literal()?;
                     match self.take()? {
                         (Token::CloseBracket, _) => {}
                         (token, column) => return Err(unexpected(token, column)),
@@ -450,6 +481,37 @@ impl<'a> Parser<'a>
                 _ => return Ok(expr),
             }
         }
+    }
+
+    fn index_literal(&mut self) -> Result<(IndexLiteral, String), PathError>
+    {
+        let (token, column) = self.take()?;
+        let index = match token {
+            Token::Integer(text) => IndexLiteral::Integer {
+                magnitude: parse_index(text, column, false)?,
+                negative: false,
+            },
+            Token::Other('-') => {
+                let (next, next_column) = self.take()?;
+                let Token::Integer(text) = next else {
+                    return Err(unexpected(next, next_column));
+                };
+                let index = IndexLiteral::Integer {
+                    magnitude: parse_index(text, next_column, true)?,
+                    negative: true,
+                };
+                return Ok((index, format!("-{text}")));
+            }
+            Token::Name("true") => IndexLiteral::Bool(true),
+            Token::Name("false") => IndexLiteral::Bool(false),
+            Token::Quoted(text) => parse_quoted(text, column)?,
+            _ => {
+                return Err(PathError::syntax(format!(
+                    "unexpected `{token}` at column {column}: expected an index or map key literal"
+                )));
+            }
+        };
+        Ok((index, token.to_string()))
     }
 
     fn primary(&mut self) -> Result<Expr, PathError>
@@ -471,10 +533,8 @@ impl<'a> Parser<'a>
     }
 }
 
-/// An index literal as Rust spells integers: decimal, `0x`, `0o` or `0b`, with `_`
-/// separators after the first digit and an optional `usize` suffix, the only type Rust
-/// indexes with.
-fn parse_index(text: &str, column: usize) -> Result<u64, PathError>
+/// An integer literal used as a positional index or a map key.
+fn parse_index(text: &str, column: usize, negative: bool) -> Result<u128, PathError>
 {
     let invalid = || PathError::syntax(format!("invalid index `{text}` at column {column}"));
     let (radix, digits) = match text.get(..2) {
@@ -483,7 +543,8 @@ fn parse_index(text: &str, column: usize) -> Result<u64, PathError>
         Some("0b") => (2, &text[2..]),
         _ => (10, text),
     };
-    let digits = digits.strip_suffix("usize").unwrap_or(digits);
+    let suffixless = if negative { None } else { digits.strip_suffix("usize") };
+    let digits = suffixless.unwrap_or(digits);
     // No digit in any radix is `u` or `i`, so either starts another integer suffix.
     if let Some(suffix) = digits.find(['u', 'i']).map(|start| &digits[start..]) {
         return Err(PathError::syntax(format!(
@@ -495,7 +556,43 @@ fn parse_index(text: &str, column: usize) -> Result<u64, PathError>
     if digits.is_empty() || !digits.chars().all(|ch| ch.is_digit(radix)) {
         return Err(invalid());
     }
-    u64::from_str_radix(&digits, radix).map_err(|_| invalid())
+    let magnitude = u128::from_str_radix(&digits, radix).map_err(|_| invalid())?;
+    if suffixless.is_some() && magnitude > u128::from(u64::MAX) {
+        return Err(invalid());
+    }
+    Ok(magnitude)
+}
+
+/// Decode the quoted key without treating its contents as path tokens.
+fn parse_quoted(text: &str, column: usize) -> Result<IndexLiteral, PathError>
+{
+    let invalid = || PathError::syntax(format!("invalid quoted map key at column {column}"));
+    let mut value = String::new();
+    let mut chars = text[1..text.len() - 1].chars();
+    while let Some(ch) = chars.next() {
+        let ch = match ch {
+            '\\' => match chars.next() {
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('t') => '\t',
+                Some('0') => '\0',
+                Some(ch @ ('\\' | '\'' | '"')) => ch,
+                _ => return Err(invalid()),
+            },
+            ch if !ch.is_control() => ch,
+            _ => return Err(invalid()),
+        };
+        value.push(ch);
+    }
+    if text.starts_with('\'') {
+        let mut chars = value.chars();
+        match (chars.next(), chars.next()) {
+            (Some(ch), None) => Ok(IndexLiteral::Char(ch)),
+            _ => Err(invalid()),
+        }
+    } else {
+        Ok(IndexLiteral::String(value))
+    }
 }
 
 /// A tuple field index: plain decimal digits, as Rust requires after `.`.
@@ -582,7 +679,8 @@ enum Shape
     Array(TypeId, u64),
     /// A slice reference, `Box<[T]>`, `Vec`, `String` or string reference.
     Elements,
-    VecDeque,
+    Collection(CollectionKind),
+    Map(MapKind),
     Pointer(PointerKind, Option<TypeId>),
     /// `*const [T]`, `*mut [T]`, `*const str` or `*mut str`.
     RawSlice,
@@ -604,7 +702,6 @@ const CELL_NAMES: &[&str] = &["core::cell::Cell<", "core::cell::RefCell<"];
 const RAW_SLICE_NAMES: &[&str] = &["*const [", "*mut [", "*const str", "*mut str"];
 const PIN_NAME: &str = "core::pin::Pin<";
 const COW_NAME: &str = "alloc::borrow::Cow<";
-const VEC_DEQUE_NAME: &str = "alloc::collections::vec_deque::VecDeque<";
 
 fn starts_with_any(name: &str, prefixes: &[&str]) -> bool
 {
@@ -619,12 +716,12 @@ impl Evaluator<'_>
             Expr::Variable(_) => Ok(root),
             Expr::Field(base, name) => {
                 let value = self.eval(base, root)?;
-                self.field_through(expr, base, value, name, 16).map(Value::Place)
+                self.field_through(expr, base, value, name, 16, 0).map(Value::Place)
             }
             Expr::Index(base, index, _) => {
                 let value = self.eval(base, root)?;
-                let value = self.auto_deref(base, value)?;
-                self.index(expr, value, *index).map(Value::Place)
+                let (value, derefs) = self.auto_deref(base, value)?;
+                self.index(expr, value, index, derefs).map(Value::Place)
             }
             Expr::Deref(inner) => {
                 let value = self.eval(inner, root)?;
@@ -655,6 +752,12 @@ impl Evaluator<'_>
         let Some(ty) = self.types.get(self.types.strip_aliases(ty)) else {
             return Shape::Other;
         };
+        if let Some(kind) = CollectionKind::of(&ty) {
+            return Shape::Collection(kind);
+        }
+        if let Some(kind) = MapKind::indexable(&ty) {
+            return Shape::Map(kind);
+        }
         let name = ty.name.as_deref().unwrap_or_default();
         match &ty.kind {
             TypeKind::Pointer(pointer) => Shape::Pointer(pointer.kind, pointer.pointee),
@@ -675,7 +778,6 @@ impl Evaluator<'_>
             {
                 Shape::Elements
             }
-            TypeKind::Struct(_) if name.starts_with(VEC_DEQUE_NAME) => Shape::VecDeque,
             TypeKind::Struct(_) if starts_with_any(name, RAW_SLICE_NAMES) => Shape::RawSlice,
             TypeKind::Struct(_) if starts_with_any(name, SHARED_NAMES) => Shape::Shared { weak: false },
             TypeKind::Struct(_) if starts_with_any(name, WEAK_NAMES) => Shape::Shared { weak: true },
@@ -687,34 +789,43 @@ impl Evaluator<'_>
     }
 
     /// One automatic dereference: through a reference, a `Box`, an `Rc` or `Arc`, a `Pin`,
-    /// a cell or a `Cow`. `None` when `value` is none of those.
-    fn auto_deref_step(&mut self, expr: &Expr, value: &Value) -> Option<Result<Value, PathError>>
+    /// a cell or a `Cow`. Returns the value and the number of explicit dereferences the
+    /// step adds to a hint. A `Pin` and a borrowed `Cow` dereference their pointer in the
+    /// same explicit step. `None` when `value` cannot be automatically dereferenced.
+    fn auto_deref_step(&mut self, expr: &Expr, value: &Value) -> Option<Result<(Value, usize), PathError>>
     {
         let Value::Place(place) = value else {
             return None;
         };
         Some(match self.shape(place.ty) {
             Shape::Pointer(PointerKind::Reference { .. } | PointerKind::Box, Some(_)) | Shape::Shared { weak: false } => {
-                self.deref(expr, value.clone())
+                self.deref(expr, value.clone()).map(|value| (value, 1))
             }
-            Shape::Pin => self.pinned_pointer(expr, place).map(Value::Place),
-            Shape::Cell => self.cell_value(expr, place).map(Value::Place),
-            Shape::Cow => self.cow_payload(expr, place).map(|(payload, _)| Value::Place(payload)),
+            Shape::Pin => self.pinned_pointer(expr, place).map(|ptr| (Value::Place(ptr), 0)),
+            Shape::Cell => self.cell_value(expr, place).map(|payload| (Value::Place(payload), 1)),
+            Shape::Cow => self
+                .cow_payload(expr, place)
+                .map(|(payload, borrowed)| (Value::Place(payload), usize::from(!borrowed))),
             _ => return None,
         })
     }
 
     /// Look through every automatic dereference to the value an index applies to.
-    fn auto_deref(&mut self, expr: &Expr, mut value: Value) -> Result<Value, PathError>
+    fn auto_deref(&mut self, expr: &Expr, mut value: Value) -> Result<(Value, usize), PathError>
     {
         // Bound the walk so a malformed self-referential pointer type cannot loop.
+        let mut derefs = 0;
         for _ in 0..16 {
             match self.auto_deref_step(expr, &value) {
-                Some(next) => value = next?,
+                Some(next) => {
+                    let (target, explicit) = next?;
+                    value = target;
+                    derefs += explicit;
+                }
                 None => break,
             }
         }
-        Ok(value)
+        Ok((value, derefs))
     }
 
     /// Field `name` of `value` or of what it automatically dereferences to. As in Rust, the
@@ -723,22 +834,31 @@ impl Evaluator<'_>
     /// `.0`, is the wrapper's. Only a missing field falls back to the wrapper; a failure to
     /// read, dereference or lay out the inner value is the error. An error names the
     /// innermost value.
-    fn field_through(&mut self, expr: &Expr, base: &Expr, value: Value, name: &str, depth: usize)
-    -> Result<Place, PathError>
+    fn field_through(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        value: Value,
+        name: &str,
+        depth: usize,
+        derefs: usize,
+    ) -> Result<Place, PathError>
     {
         let inner = match self.auto_deref_step(base, &value) {
             Some(inner) if depth > 0 => inner,
-            _ => return self.field(expr, value, name),
+            _ => return self.field(expr, value, name, derefs),
         };
-        let error = match inner.and_then(|inner| self.field_through(expr, base, inner, name, depth - 1)) {
+        let error = match inner
+            .and_then(|(inner, explicit)| self.field_through(expr, base, inner, name, depth - 1, derefs + explicit))
+        {
             Ok(place) => return Ok(place),
             Err(error) if error.missing_field => error,
             Err(error) => return Err(error),
         };
-        self.field(expr, value, name).map_err(|_| error)
+        self.field(expr, value, name, derefs).map_err(|_| error)
     }
 
-    fn field(&mut self, expr: &Expr, value: Value, name: &str) -> Result<Place, PathError>
+    fn field(&mut self, expr: &Expr, value: Value, name: &str, derefs: usize) -> Result<Place, PathError>
     {
         let place = match value {
             Value::Place(place) => place,
@@ -754,7 +874,7 @@ impl Evaluator<'_>
             Some((TypeKind::Struct(fields) | TypeKind::Tuple(fields) | TypeKind::Union(fields), false)) => fields,
             Some((TypeKind::Enum(layout), _)) => return self.variant_field(expr, place, ty, &layout, name),
             _ => {
-                let hint = raw_pointer_hint(expr, &self.shape(ty));
+                let hint = raw_pointer_hint(expr, &self.shape(ty), derefs);
                 return Err(PathError::no_field(
                     expr,
                     format!("{} has no fields{hint}", self.type_name(ty)),
@@ -762,7 +882,7 @@ impl Evaluator<'_>
             }
         };
         let member = member_named(&fields.members, name).ok_or_else(|| {
-            let hint = raw_pointer_hint(expr, &self.shape(ty));
+            let hint = raw_pointer_hint(expr, &self.shape(ty), derefs);
             PathError::no_field(expr, format!("no field `{name}` in {}{hint}", self.type_name(ty)))
         })?;
         self.member_place(expr, &place, member, 0)
@@ -893,14 +1013,22 @@ impl Evaluator<'_>
         Ok((self.member_place(expr, place, &member, base)?, borrowed))
     }
 
-    fn index(&mut self, expr: &Expr, value: Value, index: u64) -> Result<Place, PathError>
+    fn index(&mut self, expr: &Expr, value: Value, literal: &IndexLiteral, derefs: usize) -> Result<Place, PathError>
     {
+        let index = || match literal {
+            IndexLiteral::Integer {
+                magnitude,
+                negative: false,
+            } => u64::try_from(*magnitude).map_err(|_| PathError::at(expr, "positional index exceeds u64")),
+            _ => Err(PathError::at(expr, "a positional index must be a non-negative integer")),
+        };
         let place = match value {
             Value::Place(place) => place,
-            Value::Slice(slice) => return self.slice_element(expr, &slice, index),
+            Value::Slice(slice) => return self.slice_element(expr, &slice, index()?),
         };
         match self.shape(place.ty) {
             Shape::Array(element, len) => {
+                let index = index()?;
                 check_bounds(expr, index, len)?;
                 let size = self.element_size(expr, element)?;
                 let offset = index
@@ -909,34 +1037,93 @@ impl Evaluator<'_>
                 child(expr, &place, element, offset, size)
             }
             Shape::Elements => {
+                let index = index()?;
                 let slice = self.elements(expr, &place)?;
                 self.slice_element(expr, &slice, index)
             }
-            Shape::VecDeque => {
+            Shape::Collection(kind) => self.collection_element(expr, &place, kind, index()?),
+            Shape::Map(kind) => {
                 let bytes = self.load(expr, &place)?;
                 let view = ValueView {
                     ty: self.types.strip_aliases(place.ty),
                     bytes: &bytes,
                     address: None,
                 };
-                let ring = ring_layout(view, self.types, self.endian)
-                    .ok_or_else(|| PathError::at(expr, format!("unrecognized layout of {}", self.type_name(place.ty))))?;
-                ring.check().map_err(|reason| PathError::at(expr, reason))?;
-                check_bounds(expr, index, ring.len)?;
-                let address = ring.element_address(index).map_err(|reason| PathError::at(expr, reason))?;
+                let mut reader = ValueFormatter::new(self.types, self.endian, FormatOptions::default(), self.read);
+                let (ty, address) = kind
+                    .lookup(view, literal, &mut reader)
+                    .map_err(|reason| PathError::at(expr, reason))?;
                 Ok(Place {
-                    ty: ring.element,
+                    ty,
                     storage: Storage::Memory(address),
                 })
             }
             shape => {
-                let hint = raw_pointer_hint(expr, &shape);
+                let hint = raw_pointer_hint(expr, &shape, derefs);
                 Err(PathError::at(
                     expr,
                     format!("cannot index {}{hint}", self.type_name(place.ty)),
                 ))
             }
         }
+    }
+
+    fn collection_element(
+        &mut self,
+        expr: &Expr,
+        place: &Place,
+        kind: CollectionKind,
+        index: u64,
+    ) -> Result<Place, PathError>
+    {
+        let bytes = self.load(expr, place)?;
+        let view = ValueView {
+            ty: self.types.strip_aliases(place.ty),
+            bytes: &bytes,
+            address: None,
+        };
+        let layout_error = || PathError::at(expr, format!("unrecognized layout of {}", self.type_name(place.ty)));
+        let (ty, address) = match kind {
+            CollectionKind::VecDeque => {
+                let ring = ring_layout(view, self.types, self.endian).ok_or_else(layout_error)?;
+                ring.check().map_err(|reason| PathError::at(expr, reason))?;
+                check_bounds(expr, index, ring.len)?;
+                let address = ring.element_address(index).map_err(|reason| PathError::at(expr, reason))?;
+                (ring.element, address)
+            }
+            CollectionKind::LinkedList => {
+                let list = list_layout(view, self.types, self.endian).ok_or_else(layout_error)?;
+                check_bounds(expr, index, list.len)?;
+                let mut reader = ValueFormatter::new(self.types, self.endian, FormatOptions::default(), self.read);
+                let address = list
+                    .element_address(index, &mut reader)
+                    .map_err(|reason| PathError::at(expr, reason))?;
+                (list.element, address)
+            }
+            CollectionKind::BinaryHeap => {
+                let heap = heap_layout(view, self.types, self.endian).ok_or_else(layout_error)?;
+                if heap.len > heap.capacity {
+                    return Err(PathError::at(
+                        expr,
+                        format!(
+                            "corrupt BinaryHeap layout: length {} exceeds capacity {}",
+                            heap.len, heap.capacity
+                        ),
+                    ));
+                }
+                let slice = Slice {
+                    data: heap.address,
+                    len: heap.len,
+                    element: heap.element,
+                    text: false,
+                };
+                return self.slice_element(expr, &slice, index);
+            }
+        };
+        Ok(Place {
+            ty,
+            storage: Storage::Memory(address),
+        })
     }
 
     /// The contents of a slice reference, `Box<[T]>`, `Vec`, `String` or string reference.
@@ -1113,21 +1300,20 @@ impl Evaluator<'_>
                 ty,
                 storage: Storage::Memory(address),
             }),
-            SharedPointee::Slice(element, len) => Value::Slice(Slice {
+            SharedPointee::Slice(element, len) | SharedPointee::ByteStr(element, len, _) => Value::Slice(Slice {
                 data: address,
                 len,
                 element,
                 text: false,
             }),
-            // An `OsStr`, `Path` or `CStr` payload indexes as its bytes, like a `str`.
-            SharedPointee::Str(len) | SharedPointee::ByteStr(len, _) => Value::Slice(Slice {
+            SharedPointee::Str(len) => Value::Slice(Slice {
                 data: address,
                 len,
                 element: self
                     .types
                     .type_named("u8")
                     .ok_or_else(|| PathError::at(expr, "type u8 unknown"))?,
-                text: matches!(pointee, SharedPointee::Str(_)),
+                text: true,
             }),
         })
     }
@@ -1174,16 +1360,17 @@ fn member_named<'m>(members: &'m [Member], name: &str) -> Option<&'m Member>
 }
 
 /// Raw pointers and `Weak` are not dereferenced implicitly. Suggest the explicit form.
-fn raw_pointer_hint(expr: &Expr, shape: &Shape) -> String
+fn raw_pointer_hint(expr: &Expr, shape: &Shape, derefs: usize) -> String
 {
     let what = match shape {
         Shape::Pointer(PointerKind::Raw { .. }, _) | Shape::RawSlice => "raw pointer",
         Shape::Shared { weak: true } => "Weak",
         _ => return String::new(),
     };
+    let dereference = |base: &Expr| (0..=derefs).fold(Box::new(base.clone()), |base, _| Box::new(Expr::Deref(base)));
     let explicit = match expr {
-        Expr::Field(base, name) => Expr::Field(Box::new(Expr::Deref(base.clone())), name.clone()),
-        Expr::Index(base, index, literal) => Expr::Index(Box::new(Expr::Deref(base.clone())), *index, literal.clone()),
+        Expr::Field(base, name) => Expr::Field(dereference(base), name.clone()),
+        Expr::Index(base, index, literal) => Expr::Index(dereference(base), index.clone(), literal.clone()),
         _ => return String::new(),
     };
     format!("; dereference the {what} first, as in `{explicit}`")
@@ -1376,11 +1563,11 @@ mod tests
         assert_eq!(rejected("a)"), "unexpected `)` at column 2");
         assert_eq!(
             rejected("a[]"),
-            "unexpected `]` at column 3: an index is a non-negative integer"
+            "unexpected `]` at column 3: expected an index or map key literal"
         );
         assert_eq!(
             rejected("v[i]"),
-            "unexpected `i` at column 3: an index is a non-negative integer"
+            "unexpected `i` at column 3: expected an index or map key literal"
         );
         assert_eq!(
             rejected("0"),
@@ -1388,7 +1575,7 @@ mod tests
         );
         assert_eq!(rejected("a: :b"), "unexpected `:` at column 2");
         assert_eq!(rejected("a.*"), "unexpected `*` at column 3");
-        assert!(rejected("v[99999999999999999999999]").starts_with("invalid index"));
+        assert!(rejected("v[999999999999999999999999999999999999999]").starts_with("invalid index"));
         assert_eq!(rejected("t.1x"), "invalid field index `1x` at column 3");
         assert_eq!(rejected("t.0x1"), "invalid field index `0x1` at column 3");
         assert!(rejected("1.0").contains("starts with a variable name"));
@@ -1398,7 +1585,14 @@ mod tests
     fn parses_index_literals_as_rust_does()
     {
         let index = |text: &str| match Path::parse(text).unwrap_or_else(|error| panic!("{text}: {error}")).expr {
-            Expr::Index(_, index, _) => index,
+            Expr::Index(
+                _,
+                IndexLiteral::Integer {
+                    magnitude,
+                    negative: false,
+                },
+                _,
+            ) => magnitude,
             expr => panic!("{text}: {expr:?}"),
         };
         assert_eq!(index("v[1_000]"), 1000);
@@ -1408,7 +1602,7 @@ mod tests
         assert_eq!(index("v[0b101]"), 5);
         assert_eq!(index("v[0x_1]"), 1);
         assert_eq!(index("v[007]"), 7);
-        assert_eq!(index("v[18446744073709551615]"), u64::MAX);
+        assert_eq!(index("v[18446744073709551615]"), u128::from(u64::MAX));
         assert_eq!(index("v[1usize]"), 1);
         assert_eq!(index("v[0x1f_usize]"), 31);
         // Errors name the segment as written.
@@ -1436,7 +1630,7 @@ mod tests
             rejected("v[2i32]"),
             "invalid index `2i32` at column 3: an index is a usize, so `i32` is not a valid suffix"
         );
-        assert!(rejected("v[0x10000000000000000]").starts_with("invalid index"));
+        assert!(rejected("v[0x10000000000000000usize]").starts_with("invalid index"));
     }
 
     #[test]

@@ -2,7 +2,6 @@
 
 use ferros_core::values::format::FormatOptions;
 use ferros_core::values::path::Path;
-use ferros_core::values::scope::Variable;
 
 use super::{CommandError, CommandResult, Flow, ReplCommand, no_args};
 use crate::repl::Ctx;
@@ -34,8 +33,10 @@ impl ReplCommand for Locals
         if variables.is_empty() {
             writeln!(ctx.out, "No variables in scope.")?;
         }
-        for variable in &variables {
-            write_variable(ctx, variable)?;
+        let rendered = ctx.session().format_variables(&variables, FormatOptions::default());
+        for (variable, (ty, text)) in variables.iter().zip(rendered) {
+            let ty = ty.as_deref().unwrap_or("?");
+            writeln!(ctx.out, "{}: {ty} = {text}", variable.name)?;
         }
         Ok(Flow::Continue)
     }
@@ -60,10 +61,13 @@ impl ReplCommand for Print
     {
         "print <path>\n\nShow the type and value of an argument or local variable in the selected frame, or of a \
          value reached from it:\n  name        the variable\n  name.field  a field of a struct or of an enum's \
-         active variant (name.0 for a tuple field)\n  name[n]     an element of an array, slice, Vec or VecDeque, \
-         or a byte of a String or str; n may be written 1_000, 0x10, 0o7 or 0b1\n  *name       the value a \
+         active variant (name.0 for a tuple field)\n  name[n]     an element of an array, slice, Vec, VecDeque, \
+         LinkedList (link order), BinaryHeap (storage order), or a byte of a String or str; \
+         n may be written 1_000, 0x10, 0o7 or 0b1\n  name[key]   a HashMap or BTreeMap value; \
+         use integers (including negative signed keys), true, false, 'c', or \"text\" for &str and String keys\n  *name       the value a \
          reference, Box, raw pointer, Rc, Arc, live Weak, Pin, Cell, RefCell or Cow points to or holds\n  \
-         (path)      grouping, as in (*name).field\n\nname may also be a static of the main executable, by its \
+         (path)      grouping, as in (*name).field\n\nQuoted keys accept \\n, \\r, \\t, \\0, \\\\, \\' and \\\". \
+         Map lookup reads target memory and limits the number of entries scanned.\n\nname may also be a static of the main executable, by its \
          qualified name (crate::module::NAME) or a trailing part of it (module::NAME, NAME); a static in an impl \
          method is named after its impl, as globals lists it (<crate::Type>::f::NAME, \
          <crate::Type as crate::Trait>::f::NAME). A local of the same name comes first. The output names the \
@@ -106,12 +110,4 @@ impl ReplCommand for Print
         writeln!(ctx.out, "{ty} = {text}")?;
         Ok(Flow::Continue)
     }
-}
-
-fn write_variable(ctx: &mut Ctx<'_>, variable: &Variable) -> Result<(), CommandError>
-{
-    let (ty, text) = ctx.session().format_variable(variable, FormatOptions::default());
-    let ty = ty.as_deref().unwrap_or("?");
-    writeln!(ctx.out, "{}: {ty} = {text}", variable.name)?;
-    Ok(())
 }

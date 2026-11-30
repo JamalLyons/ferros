@@ -62,6 +62,11 @@ pub(super) struct SharedPrinter;
 
 impl PrettyPrinter for SharedPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().and_then(SharedKind::from_name).is_some()
@@ -110,7 +115,7 @@ impl PrettyPrinter for SharedPrinter
         let pointee = match layout.pointee {
             Pointee::Sized(ty) => formatter.format_at(ty, address),
             Pointee::Str(len) => strings::format_string(address, len, formatter),
-            Pointee::ByteStr(len, is_c) => strings::format_byte_string(address, len, is_c, formatter),
+            Pointee::ByteStr(_, len, is_c) => strings::format_byte_string(address, len, is_c, formatter),
             Pointee::Slice(element, len) => formatter.format_sequence(Some(element), &[Some(len)], Some(address), None),
         };
         let name = match layout.kind {
@@ -139,7 +144,7 @@ pub(in crate::values) enum Pointee
     Sized(TypeId),
     Str(u64),
     /// An `OsStr`, `Path` or (when `true`) `CStr` of this many bytes.
-    ByteStr(u64, bool),
+    ByteStr(TypeId, u64, bool),
     Slice(TypeId, u64),
 }
 
@@ -191,7 +196,7 @@ fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian)
                     )
             });
             if let Some(is_c) = byte_string.filter(|_| is_byte) {
-                Pointee::ByteStr(len, is_c)
+                Pointee::ByteStr(element, len, is_c)
             } else if args == "str>" || args.starts_with("str,") {
                 let byte = types.get(types.strip_aliases(element))?;
                 if byte.name.as_deref() != Some("u8") || byte.size != Some(1) {
@@ -216,34 +221,27 @@ fn shared_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian)
     })
 }
 
-/// The element type `T` of an unsized payload whose generic arguments are `args`. One arm
-/// per layout:
-///
-/// - Rust 1.98 and newer type the payload `[T]`, or a wrapper struct such as `Path` that
-///   holds it ([`unwrap_slice_wrappers`]).
-/// - Rust 1.97 and older type it as the element instead ([`element_payload`]).
+/// The element type `T` of an unsized payload whose generic arguments are `args`.
 pub(super) fn unsized_payload_element(payload: TypeId, args: &str, types: &TypeTable) -> Option<TypeId>
 {
-    let slice = unwrap_slice_wrappers(payload, types).and_then(|ty| types.get(ty));
-    match slice.as_deref().map(|ty| &ty.kind) {
-        Some(TypeKind::Array(array)) if array.lengths == [None] => array.element,
-        Some(TypeKind::Array(_)) => None,
-        _ => element_payload(payload, args, types),
-    }
-}
-
-/// Rust 1.97 and older: the element type that stands for an unsized payload. The `T` of an
-/// `Rc<[T]>` and the `u8` of an `Rc<str>` are the payload's own type; a wrapper struct
-/// such as `Path` ends in a byte field instead of a byte slice.
-fn element_payload(payload: TypeId, args: &str, types: &TypeTable) -> Option<TypeId>
-{
     let payload = types.strip_aliases(payload);
-    let name = types.get(payload)?.name.clone()?;
-    if args.starts_with(&format!("[{name}]")) || ((args == "str>" || args.starts_with("str,")) && name == "u8") {
+    let ty = types.get(payload)?;
+    let name = ty.name.as_deref();
+    // Before Rust 1.98 the payload can be the element itself, including a sized array.
+    if name.is_some_and(|name| {
+        args.starts_with(&format!("[{name}]")) || ((args == "str>" || args.starts_with("str,")) && name == "u8")
+    }) {
         return Some(payload);
     }
-    let element = unwrap_slice_wrappers(payload, types)?;
-    (element != payload && matches!(types.get(element)?.kind, TypeKind::Base(_))).then_some(element)
+
+    let inner = unwrap_slice_wrappers(payload, types)?;
+    match &types.get(inner)?.kind {
+        // Rust 1.98 and newer type the payload as a slice, possibly wrapped.
+        TypeKind::Array(array) if array.lengths == [None] => array.element,
+        // Before 1.98 a named wrapper such as `Path` ends in the byte type.
+        TypeKind::Base(_) if inner != payload && name.is_some() => Some(inner),
+        _ => None,
+    }
 }
 
 /// The `[T]` under an unsized payload: the payload itself, or the slice that wrapper
@@ -374,6 +372,11 @@ pub(super) struct CellPrinter;
 
 impl PrettyPrinter for CellPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name

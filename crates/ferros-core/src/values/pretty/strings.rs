@@ -121,6 +121,11 @@ impl ByteStringPrinter
 
 impl PrettyPrinter for ByteStringPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().and_then(Self::kind).is_some()

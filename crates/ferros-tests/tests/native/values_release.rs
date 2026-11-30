@@ -11,7 +11,10 @@
 use std::fs;
 use std::path::Path;
 
+use ferros_core::SymbolCache;
+use ferros_core::symbols::ImageDescriptor;
 use ferros_core::values::release::{OLDEST_SUPPORTED, RustRelease, older_release_note};
+use ferros_macos::MachOFormat;
 use ferros_tests::fixture::fixture_rustc;
 use ferros_tests::{fixture, harness, transcript};
 
@@ -22,6 +25,25 @@ const SAMPLES: &[(&str, &str)] = &[
     ("cell", "Some(7)"),
     ("exclusive", "42 (mutably borrowed)"),
 ];
+
+// Also runs in a saved test binary after a different fixture toolchain has been built.
+#[test]
+fn value_fixture_debug_info_matches_the_compiler_selected_at_build_time()
+{
+    let fixture = fixture!("values_shared");
+    let mut cache = SymbolCache::new(MachOFormat::shared());
+    let image = cache
+        .load_image(ImageDescriptor {
+            path: fixture.path().to_path_buf(),
+            load_address: 0x1_0000_0000,
+        })
+        .expect("load fixture debug info");
+    let types = image.types().expect("fixture type table");
+    let cell = types
+        .type_named("core::cell::Cell<core::option::Option<u16>>")
+        .expect("fixture Cell type");
+    assert_eq!(types.release(cell), RustRelease::parse(fixture_rustc()));
+}
 
 #[test]
 fn std_values_follow_the_debuggee_release()

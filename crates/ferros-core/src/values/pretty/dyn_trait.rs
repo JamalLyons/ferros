@@ -14,11 +14,6 @@ pub(super) struct DynTraitPrinter;
 
 impl PrettyPrinter for DynTraitPrinter
 {
-    fn reads_std_layout(&self, _ty: &Type) -> bool
-    {
-        false
-    }
-
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(ty.kind, TypeKind::Struct(_))

@@ -85,8 +85,7 @@ impl Fixture
         }
     }
 
-    /// Creates a fixture descriptor for a private, stable copy of the built executable
-    /// `path` (and, on macOS, its dSYM) under `root`.
+    /// Creates a fixture descriptor for a stable executable path (and, on macOS, its dSYM).
     ///
     /// Every Cargo command removes and recreates the uplifted `target/debug/ferros-fixture-*`
     /// files, so a concurrent `cargo test` could otherwise find them missing (issue #84).
@@ -99,13 +98,13 @@ impl Fixture
     /// Panics when the copy cannot be made, for example when the fixture stays missing.
     ///
     /// When the value fixtures were built with `FERROS_FIXTURE_TOOLCHAIN` (see
-    /// [`fixture_rustc`]), a `values_*` fixture's copy is made from that build instead of
-    /// `path`.
+    /// [`fixture_rustc`]), the test binary embeds a private build directory that later
+    /// builds leave intact. A `values_*` fixture uses that path directly.
     #[must_use]
     pub fn stable(name: &'static str, path: &'static str, root: &'static str) -> Self
     {
         #[cfg(target_os = "macos")]
-        let path = crate::staging::staged(&toolchain_build(name).unwrap_or_else(|| PathBuf::from(path)), Path::new(root));
+        let path = toolchain_build(name).unwrap_or_else(|| crate::staging::staged(Path::new(path), Path::new(root)));
         #[cfg(not(target_os = "macos"))]
         let (path, _) = (PathBuf::from(path), root);
         Self { name, path }
@@ -119,7 +118,7 @@ impl Fixture
     }
 
     /// Returns the path to the fixture executable (for [`fixture!`](crate::fixture!), the
-    /// stable copy).
+    /// stable path).
     #[must_use]
     pub fn path(&self) -> &Path
     {
@@ -212,7 +211,7 @@ fn toolchain_build(name: &str) -> Option<PathBuf>
 }
 
 /// Locates a built fixture binary by short name using compile-time cargo environment
-/// variables, and returns a stable private copy of it (see [`Fixture::stable`]).
+/// variables, and returns its stable path (see [`Fixture::stable`]).
 ///
 /// Only usable in integration tests, where Cargo sets `CARGO_TARGET_TMPDIR`.
 #[macro_export]

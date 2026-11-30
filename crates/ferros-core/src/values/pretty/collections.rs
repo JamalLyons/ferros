@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use gimli::RunTimeEndian;
 
+use super::vec::VecLayout;
 use super::{PrettyPrinter, field, raw_layout, usize_value, vec, vec_layout, word};
 use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView, unavailable};
@@ -12,9 +13,10 @@ use crate::values::types::{Type, TypeId, TypeKind, TypeTable};
 const VEC_DEQUE_NAME: &str = "alloc::collections::vec_deque::VecDeque<";
 const LINKED_LIST_NAME: &str = "alloc::collections::linked_list::LinkedList<";
 const BINARY_HEAP_NAME: &str = "alloc::collections::binary_heap::BinaryHeap<";
+const MAX_LIST_NODES: u64 = 4096;
 
 #[derive(Clone, Copy)]
-enum CollectionKind
+pub(in crate::values) enum CollectionKind
 {
     VecDeque,
     LinkedList,
@@ -23,7 +25,7 @@ enum CollectionKind
 
 impl CollectionKind
 {
-    fn of(ty: &Type) -> Option<Self>
+    pub(in crate::values) fn of(ty: &Type) -> Option<Self>
     {
         let name = ty.name.as_deref()?;
         if name.starts_with(VEC_DEQUE_NAME) {
@@ -42,6 +44,11 @@ pub(super) struct CollectionPrinter;
 
 impl PrettyPrinter for CollectionPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         CollectionKind::of(ty).is_some()
@@ -170,28 +177,69 @@ impl Ring
         if let Err(reason) = self.check() {
             return unavailable(reason);
         }
-        let mut index = 0;
-        let (elements, _) = format_elements(self.len, self.element, formatter, |_| {
-            let address = self.element_address(index);
-            index += 1;
-            address
-        });
-        format!("{elements} (len: {}, capacity: {})", self.len, self.capacity)
+        let tail_len = self.len.min(self.capacity.saturating_sub(self.head));
+        let limit = formatter.options().max_elements;
+        let mut children = Vec::new();
+        for (start, len) in [(0, tail_len), (tail_len, self.len - tail_len)] {
+            let count = len.min((limit - children.len()).min(formatter.remaining_children()) as u64);
+            if count == 0 {
+                continue;
+            }
+            let span = self.element_address(start).and_then(|address| {
+                formatter
+                    .read_sequence_prefix(address, count, self.stride)
+                    .map(|bytes| (address, bytes))
+                    .map_err(|reason| reason.to_string())
+            });
+            let (address, bytes) = match span {
+                Ok(span) => span,
+                Err(reason) => {
+                    children.push(unavailable(reason));
+                    return self.format_summary(&children);
+                }
+            };
+            let view = ValueView {
+                ty: self.element,
+                bytes: &bytes,
+                address: Some(address),
+            };
+            for index in 0..count {
+                if formatter.remaining_children() == 0 {
+                    break;
+                }
+                match view.slice(self.element, index * self.stride, self.stride) {
+                    Some(child) => children.push(formatter.format(child)),
+                    None => {
+                        children.push(unavailable("incomplete element read".to_owned()));
+                        return self.format_summary(&children);
+                    }
+                }
+            }
+        }
+        if (children.len() as u64) < self.len {
+            children.push(ELLIPSIS.to_owned());
+        }
+        self.format_summary(&children)
+    }
+
+    fn format_summary(&self, children: &[String]) -> String
+    {
+        format!("[{}] (len: {}, capacity: {})", children.join(", "), self.len, self.capacity)
     }
 }
 
 /// A `LinkedList`: `len` nodes linked through `next` from `head`.
-struct List
+pub(in crate::values) struct List
 {
     head: Address,
-    len: u64,
+    pub(in crate::values) len: u64,
     next_offset: u64,
     next_size: usize,
-    element: TypeId,
+    pub(in crate::values) element: TypeId,
     element_offset: u64,
 }
 
-fn list_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<List>
+pub(in crate::values) fn list_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<List>
 {
     let ty = types.get(types.strip_aliases(value.ty))?;
     let TypeKind::Struct(layout) = &ty.kind else {
@@ -259,29 +307,75 @@ fn only_member(container: TypeId, name: &str, types: &TypeTable) -> Option<TypeI
     (member.offset == Some(0) && member.bit_size.is_none()).then_some(member.ty?)
 }
 
+struct ListWalk<'a>
+{
+    list: &'a List,
+    node: Address,
+    seen: HashSet<Address>,
+}
+
+impl ListWalk<'_>
+{
+    fn next(&mut self, formatter: &mut ValueFormatter<'_>) -> Result<Address, String>
+    {
+        if self.node == Address::ZERO {
+            return Err("LinkedList has fewer nodes than its length".to_owned());
+        }
+        if !self.seen.insert(self.node) {
+            return Err("repeated LinkedList node".to_owned());
+        }
+        let overflow = || "LinkedList node address overflows".to_owned();
+        let element = self.node.checked_add(self.list.element_offset).ok_or_else(overflow)?;
+        let link = self.node.checked_add(self.list.next_offset).ok_or_else(overflow)?;
+        let bytes = formatter
+            .read_memory(link, self.list.next_size)
+            .map_err(|err| err.to_string())?;
+        self.node = Address::new(word(&bytes, formatter.endian()).ok_or("invalid LinkedList link")?);
+        Ok(element)
+    }
+}
+
 impl List
 {
+    fn walk(&self) -> ListWalk<'_>
+    {
+        ListWalk {
+            list: self,
+            node: self.head,
+            seen: HashSet::new(),
+        }
+    }
+
+    /// The address of an element below the list's length.
+    pub(in crate::values) fn element_address(
+        &self,
+        index: u64,
+        formatter: &mut ValueFormatter<'_>,
+    ) -> Result<Address, String>
+    {
+        if index >= MAX_LIST_NODES {
+            return Err(format!("LinkedList traversal limit reached ({MAX_LIST_NODES} nodes)"));
+        }
+        let corrupt = |reason| format!("corrupt LinkedList layout: {reason}");
+        let mut walk = self.walk();
+        for _ in 0..index {
+            walk.next(formatter).map_err(corrupt)?;
+        }
+        let address = walk.next(formatter).map_err(corrupt)?;
+        if walk.seen.contains(&walk.node) {
+            return Err(corrupt("repeated LinkedList node".to_owned()));
+        }
+        if (walk.node == Address::ZERO) != (index + 1 == self.len) {
+            return Err(corrupt("LinkedList links disagree with its length".to_owned()));
+        }
+        Ok(address)
+    }
+
     fn format(&self, formatter: &mut ValueFormatter<'_>) -> String
     {
         let len = self.len;
-        let mut node = self.head;
-        let mut seen = HashSet::new();
-        let (elements, truncated) = format_elements(len, self.element, formatter, |formatter| {
-            if node == Address::ZERO {
-                return Err("LinkedList has fewer nodes than its length".to_owned());
-            }
-            // The walk is bounded by len and the element limit, but a corrupt list could
-            // still revisit a node before either.
-            if !seen.insert(node) {
-                return Err("repeated LinkedList node".to_owned());
-            }
-            let overflow = || "LinkedList node address overflows".to_owned();
-            let element = node.checked_add(self.element_offset).ok_or_else(overflow)?;
-            let link = node.checked_add(self.next_offset).ok_or_else(overflow)?;
-            let bytes = formatter.read_memory(link, self.next_size).map_err(|err| err.to_string())?;
-            node = Address::new(word(&bytes, formatter.endian()).ok_or("invalid LinkedList link")?);
-            Ok(element)
-        });
+        let mut walk = self.walk();
+        let (elements, truncated) = format_elements(len, self.element, formatter, |formatter| walk.next(formatter));
         if truncated {
             format!("{elements} (len: {len})")
         } else {
@@ -290,10 +384,62 @@ impl List
     }
 }
 
-/// A `BinaryHeap` is a `Vec` in heap order. Show its elements in storage order.
+/// A BinaryHeap is backed by a Vec in storage order.
+pub(in crate::values) fn heap_layout(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<VecLayout>
+{
+    vec_layout(field(value, "data", types)?, types, endian)
+}
+
 fn format_heap(value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<String>
 {
-    let types = formatter.types();
-    let data = vec_layout(field(value, "data", types)?, types, formatter.endian())?;
+    let data = heap_layout(value, formatter.types(), formatter.endian())?;
     Some(vec::format_contents(&data, "heap", formatter))
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::values::pretty::tests::with_mock_memory;
+
+    #[test]
+    fn linked_list_lookup_rejects_cycles_and_short_chains()
+    {
+        let head = Address::new(0x1000);
+        for (link, reason) in [
+            (head.value(), "repeated LinkedList node"),
+            (0, "LinkedList links disagree with its length"),
+        ] {
+            with_mock_memory(head, link.to_le_bytes(), |element, formatter| {
+                let list = List {
+                    head,
+                    len: 2,
+                    next_offset: 0,
+                    next_size: 8,
+                    element,
+                    element_offset: 8,
+                };
+                let error = list.element_address(0, formatter).unwrap_err();
+                assert_eq!(error, format!("corrupt LinkedList layout: {reason}"));
+            });
+        }
+    }
+
+    #[test]
+    fn linked_list_lookup_rejects_an_index_beyond_the_walk_limit_before_reading()
+    {
+        let address = Address::new(0x1000);
+        with_mock_memory(address, [0], |element, formatter| {
+            let list = List {
+                head: Address::ZERO,
+                len: MAX_LIST_NODES + 1,
+                next_offset: 0,
+                next_size: 8,
+                element,
+                element_offset: 8,
+            };
+            let error = list.element_address(MAX_LIST_NODES, formatter).unwrap_err();
+            assert!(error.contains("traversal limit"), "{error}");
+        });
+    }
 }

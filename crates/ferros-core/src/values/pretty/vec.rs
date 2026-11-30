@@ -3,7 +3,7 @@
 
 use gimli::RunTimeEndian;
 
-use super::{BOX_NAME, PrettyPrinter, fat_pointer, field, raw_layout, thin_pointer, usize_value};
+use super::{BOX_NAME, PrettyPrinter, fat_pointer, field, manually_drop_value, raw_layout, thin_pointer, usize_value};
 use crate::types::Address;
 use crate::values::format::{ValueFormatter, ValueView, unavailable};
 use crate::values::types::{PointerKind, Type, TypeId, TypeKind, TypeTable};
@@ -17,6 +17,11 @@ pub(super) struct VecPrinter;
 
 impl PrettyPrinter for VecPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().is_some_and(|name| name.starts_with(VEC_NAME))
@@ -155,6 +160,11 @@ pub(super) struct IntoIterPrinter;
 
 impl PrettyPrinter for IntoIterPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(ty.kind, TypeKind::Struct(_)) && ty.name.as_deref().is_some_and(|name| name.starts_with(INTO_ITER_NAME))
@@ -198,6 +208,11 @@ pub(super) struct ArrayIntoIterPrinter;
 
 impl PrettyPrinter for ArrayIntoIterPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         matches!(ty.kind, TypeKind::Struct(_))
@@ -228,7 +243,7 @@ fn array_into_iter_layout<'a>(
     };
     let element = layout.template_param("T")?.ty?;
     let size = types.get(element)?.size?;
-    let state = field(value, "inner", types).map_or(value, |inner| field(inner, "value", types).unwrap_or(inner));
+    let state = field(value, "inner", types).map_or(value, |inner| manually_drop_value(inner, types).unwrap_or(inner));
     let alive = field(state, "alive", types)?;
     let start = usize_value(field(alive, "start", types)?, types, endian)?;
     let end = usize_value(field(alive, "end", types)?, types, endian)?;

@@ -128,6 +128,11 @@ pub(super) struct MapPrinter;
 
 impl PrettyPrinter for MapPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         MapKind::of(ty).is_some()

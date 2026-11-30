@@ -54,9 +54,9 @@
 //!   `Enumerator`, `ArrayType`, `PointerType`, `PointerKind`, `Qualifier`, `FunctionType`.
 //! - Table storage: `IndexedUnit`, `Arena`, `TypeTable`.
 //! - `TypeTable`: `build`, `skipped`, `len`, `is_empty`, `get`, `type_at`, `type_of`,
-//!   `concrete_type_for_vtable`, `type_named`, `array_named`, `strip_aliases`, `unit_at`, `resolve`, `read_type`,
-//!   `read_entry`, `composite`, `variant_part`, `member`, `scalar_info`.
-//! - Name and vtable indexing: `index_unit`, `vtable_address`.
+//!   `concrete_type_for_vtable`, `type_named`, `array_named`, `release`, `strip_aliases`, `unit_at`, `resolve`,
+//!   `read_type`, `read_entry`, `composite`, `variant_part`, `member`, `scalar_info`.
+//! - Name and vtable indexing: `index_unit`, `unit_release`, `vtable_address`.
 //! - Derived type metadata: `derive_name`, `derive_size`, `variant_template_params`, `unreadable`, `qualified`.
 //! - Attribute helpers: `own_name`, `udata`, `flag`, `type_ref`, `die_ref`, `member_location`,
 //!   `raw_bits`, `cut`, `discriminant_list`, `base_encoding`, `pointer_kind`, `is_type_tag`.
@@ -69,6 +69,7 @@ use gimli::{
     AttributeValue, DebuggingInformationEntry, DwTag, EntriesTreeNode, Reader as _, RunTimeEndian, UnitOffset, constants,
 };
 
+use super::release::RustRelease;
 use crate::symbols::lines::SkippedDebugInfo;
 use crate::symbols::{OwnedDwarf, OwnedReader};
 
@@ -478,6 +479,8 @@ struct IndexedUnit
     start: usize,
     end: usize,
     unit: Unit,
+    /// The Rust release its `DW_AT_producer` names.
+    release: Option<RustRelease>,
 }
 
 /// The resolved types and the entry each came from.
@@ -553,7 +556,13 @@ impl TypeTable
                     continue;
                 }
             };
-            let unit = IndexedUnit { start, end, unit };
+            let release = unit_release(&dwarf, &unit);
+            let unit = IndexedUnit {
+                start,
+                end,
+                unit,
+                release,
+            };
             index_unit(
                 &dwarf,
                 &unit,
@@ -687,6 +696,15 @@ impl TypeTable
                 let id = self.resolve(offset);
                 (self.get(id)?.name.as_deref() == Some(spelling.as_str())).then_some(id)
             })
+    }
+
+    /// The Rust release that compiled the unit holding `id`'s entry, from the unit's
+    /// `DW_AT_producer`. `None` for a unit that names no rustc release, such as C code.
+    #[must_use]
+    pub fn release(&self, id: TypeId) -> Option<RustRelease>
+    {
+        let ty = self.get(id)?;
+        self.unit_at(usize::try_from(ty.die.0).ok()?)?.release
     }
 
     /// `id` with typedefs and qualifiers removed: the type a value of `id` is laid out as.
@@ -1165,6 +1183,16 @@ fn index_unit(
         .flatten();
         scopes.push(scope);
     }
+}
+
+/// The Rust release the unit's root `DW_AT_producer` names.
+fn unit_release(dwarf: &OwnedDwarf, unit: &Unit) -> Option<RustRelease>
+{
+    let mut entries = unit.entries();
+    let (_, root) = entries.next_dfs().ok()??;
+    let producer = root.attr_value(constants::DW_AT_producer).ok()??;
+    let producer = dwarf.attr_string(unit, producer).ok()?;
+    RustRelease::from_producer(&producer.to_string_lossy().ok()?)
 }
 
 fn vtable_address(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> Option<u64>

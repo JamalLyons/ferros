@@ -18,6 +18,12 @@ pub(super) struct StringPrinter;
 
 impl PrettyPrinter for StringPrinter
 {
+    // `&str` and `Box<str>` are rustc's fat pointers; `String` holds a std `Vec`.
+    fn reads_std_layout(&self, ty: &Type) -> bool
+    {
+        ty.name.as_deref() == Some(STRING_NAME)
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().is_some_and(|name| {
@@ -115,6 +121,11 @@ impl ByteStringPrinter
 
 impl PrettyPrinter for ByteStringPrinter
 {
+    fn reads_std_layout(&self, _ty: &Type) -> bool
+    {
+        true
+    }
+
     fn matches(&self, ty: &Type, _types: &TypeTable) -> bool
     {
         ty.name.as_deref().and_then(Self::kind).is_some()

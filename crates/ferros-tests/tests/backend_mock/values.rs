@@ -1174,6 +1174,8 @@ fn all_ones_byte_upper_bound_uses_index_signedness()
 #[test]
 fn formatting_cuts_cycles_and_lets_a_printer_recurse()
 {
+    use ferros_core::values::release::{OLDEST_SUPPORTED, RustRelease};
+
     struct FirstByte;
 
     impl PrettyPrinter for FirstByte
@@ -1193,6 +1195,11 @@ fn formatting_cuts_cycles_and_lets_a_printer_recurse()
 
     let (mut dwarf, function, byte) = dwarf_function(Some("function"));
     let unit = &mut dwarf.unit;
+    let older = RustRelease::new(OLDEST_SUPPORTED.major, OLDEST_SUPPORTED.minor - 1, 0);
+    unit.get_mut(unit.root()).set(
+        gimli::DW_AT_producer,
+        Attr::String(format!("clang LLVM (rustc version {older} (0123456789 2025-01-01))").into_bytes()),
+    );
     unit.get_mut(byte)
         .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
     let recursive = unit.add(unit.root(), gimli::DW_TAG_structure_type);
@@ -1227,6 +1234,7 @@ fn formatting_cuts_cycles_and_lets_a_printer_recurse()
         .expect("image with debug info");
     let types = image.types().expect("type table");
     let ty = types.type_named("Recursive").expect("recursive type");
+    assert_eq!(types.release(ty), Some(older));
     let mut read = |address, len| session.read_memory(address, len);
     let printers: &[&dyn PrettyPrinter] = &[&FirstByte];
     let mut formatter = ValueFormatter::new(types, RunTimeEndian::Little, options, &mut read).with_printers(printers);
@@ -1755,6 +1763,101 @@ fn print_path_through_an_rc_reports_an_unreadable_payload_instead_of_the_rcs_own
     assert_eq!(
         print(unmapped),
         Err(format!("`rc`: not found: address {unmapped:#x} is not mapped"))
+    );
+}
+
+/// A `Cell<isize>` holding an `UnsafeCell<isize>`, in a unit whose `DW_AT_producer` is
+/// `producer`, as local `cell` in the selected frame.
+fn cell_from_producer(producer: Option<&str>) -> DwarfUnit
+{
+    let (mut dwarf, function, _) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    let root = unit.root();
+    if let Some(producer) = producer {
+        unit.get_mut(root)
+            .set(gimli::DW_AT_producer, Attr::String(producer.as_bytes().to_vec()));
+    }
+    let isize = index_type(unit, gimli::DW_ATE_signed, 8);
+    unit.get_mut(isize).set(gimli::DW_AT_name, Attr::String(b"isize".to_vec()));
+    let unsafe_cell = named_struct(unit, root, "core::cell::UnsafeCell<isize>", 8);
+    add_member(unit, unsafe_cell, "value", isize, 0);
+    let cell = named_struct(unit, root, "core::cell::Cell<isize>", 8);
+    add_member(unit, cell, "value", unsafe_cell, 0);
+    local(unit, function, "cell", cell, register_location());
+    dwarf
+}
+
+#[test]
+fn std_values_older_than_the_window_show_raw_fields_and_one_note()
+{
+    use ferros_core::values::release::{OLDEST_SUPPORTED, RustRelease, older_release_note};
+
+    let older = RustRelease::new(OLDEST_SUPPORTED.major, OLDEST_SUPPORTED.minor - 1, 1);
+    let rustc = |release: RustRelease| format!("clang LLVM (rustc version {release} (0123456789 2025-01-01))");
+    let format_cell = |producer: Option<&str>| {
+        let mut dwarf = cell_from_producer(producer);
+        let (mut session, _image) = session(&mut dwarf, None);
+        let vars = session.selected_frame_variables().expect("mock values");
+        let cell = vars.iter().find(|var| var.name == "cell").expect("cell");
+        session.format_variable(cell, FormatOptions::default()).1
+    };
+
+    // The nested `UnsafeCell` is raw too, and only the outermost value has the note.
+    assert_eq!(
+        format_cell(Some(&rustc(older))),
+        format!(
+            "core::cell::Cell<isize> {{ value: core::cell::UnsafeCell<isize> {{ value: 7 }} }} {}",
+            older_release_note(older)
+        )
+    );
+    // The oldest release in the window, a producer with no rustc release (C code) and no
+    // producer at all still use the printer.
+    assert_eq!(format_cell(Some(&rustc(OLDEST_SUPPORTED))), "7");
+    assert_eq!(format_cell(Some("Apple clang version 17.0.0 (clang-1700.0.13.5)")), "7");
+    assert_eq!(format_cell(None), "7");
+}
+
+#[test]
+fn guard_over_a_pre_1_98_slice_of_arrays_reads_whole_elements()
+{
+    const LOCK: &str = "std::sync::poison::mutex::Mutex<[[u8; 2]]>";
+    const GUARD: &str = "std::sync::poison::mutex::MutexGuard<[[u8; 2]]>";
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    let root = unit.root();
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let usize = index_type(unit, gimli::DW_ATE_unsigned, 8);
+    unit.get_mut(usize).set(gimli::DW_AT_name, Attr::String(b"usize".to_vec()));
+    // Before Rust 1.98 the unsized slice payload is typed as its element, `[u8; 2]`.
+    let array = array_with_bounds(unit, byte, Some(usize), Attr::Udata(0), Attr::Udata(1));
+    let cell = named_struct(unit, root, "core::cell::UnsafeCell<[[u8; 2]]>", 0);
+    add_member(unit, cell, "value", array, 0);
+    let lock = named_struct(unit, root, LOCK, 0);
+    add_member(unit, lock, "inner", usize, 0);
+    add_member(unit, lock, "data", cell, 8);
+    let data = pointer_to(unit, "*const Mutex<[[u8; 2]]>", lock);
+    let reference = named_struct(unit, root, "&std::sync::poison::mutex::Mutex<[[u8; 2]]>", 16);
+    add_member(unit, reference, "data_ptr", data, 0);
+    add_member(unit, reference, "length", usize, 8);
+    let guard = named_struct(unit, root, GUARD, 16);
+    add_member(unit, guard, "lock", reference, 0);
+    let lock_address = Address::new(BASE + 0x200);
+    let guard_address = Address::new(BASE + 0x220);
+    static_local(unit, function, "guard", guard, guard_address);
+
+    let (mut session, _image) = session(&mut dwarf, None);
+    let mut lock_bytes = words(&[0]);
+    lock_bytes.extend([1, 2, 3, 4]);
+    session.write_memory(lock_address, &lock_bytes).expect("store mock lock");
+    session
+        .write_memory(guard_address, &words(&[lock_address.value(), 2]))
+        .expect("store mock guard");
+    let vars = session.selected_frame_variables().expect("mock values");
+    let var = vars.iter().find(|var| var.name == "guard").expect("guard");
+    assert_eq!(
+        session.format_variable(var, FormatOptions::default()).1,
+        "MutexGuard [[1, 2], [3, 4]]"
     );
 }
 

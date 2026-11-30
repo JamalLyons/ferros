@@ -131,3 +131,38 @@ jobs:
           printf '%s\n' "$leaked" >&2
           exit 1
         fi
+
+  # The value formatters read private std layouts, so they are tested against the
+  # debuggee releases they support: a rolling window from about one year before the newest
+  # stable (`fixture_oldest` in JustFile) to the newest stable, plus a middle release whose
+  # layouts neither end has (`fixture_middle`). Only the fixtures change; the debugger keeps
+  # rust-toolchain.toml. See "Debuggee toolchains" in crates/ferros-tests/README.md.
+  values-toolchains:
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [oldest, middle, pinned, stable]
+    name: values (${{ matrix.fixture }} debuggee)
+    steps:
+    - uses: actions/checkout@v5
+    - name: Install just
+      run: brew install just
+    # Same runner setup as integration-macos; the tests still run without sudo.
+    - name: Allow task_for_pid without a dialog (runner setup)
+      run: sudo security authorizationdb write system.privilege.taskport allow
+    - name: Value areas
+      run: just test-values ${{ matrix.fixture }}
+    # A release below the window prints raw fields and a note instead of failing.
+    - name: Below the window
+      if: matrix.fixture == 'oldest'
+      run: just test-values older
+    - name: No fixture process left behind
+      if: always()
+      run: |
+        if leaked=$(pgrep -fl ferros-fixture-); then
+          echo "Found leaked fixture processes:" >&2
+          printf '%s\n' "$leaked" >&2
+          exit 1
+        fi

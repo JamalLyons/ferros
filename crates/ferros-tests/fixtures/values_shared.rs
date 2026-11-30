@@ -13,6 +13,7 @@ fn main()
     let arc = Arc::new(vec![7_u32, 8, 9]);
     let arc_weak = Arc::downgrade(&arc);
     let rc_slice: Rc<[u8]> = Rc::new([4, 8]);
+    let rc_arrays: Rc<[[u8; 2]]> = Rc::new([[1, 2], [3, 4]]);
     let arc_str: Arc<str> = Arc::from("café");
 
     let cell = Cell::new(Some(7_u16));
@@ -25,6 +26,6 @@ fn main()
     *guard = 42;
 
     black_box(&rc); // BREAK: inspect
-    black_box((&rc_clone, &weak, &arc, &arc_weak, &rc_slice, &arc_str));
+    black_box((&rc_clone, &weak, &arc, &arc_weak, &rc_slice, &rc_arrays, &arc_str));
     black_box((&cell, &idle, &shared, &first, &second, &exclusive, &guard));
 }

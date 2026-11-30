@@ -85,8 +85,7 @@ impl Fixture
         }
     }
 
-    /// Creates a fixture descriptor for a private, stable copy of the built executable
-    /// `path` (and, on macOS, its dSYM) under `root`.
+    /// Creates a fixture descriptor for a stable executable path (and, on macOS, its dSYM).
     ///
     /// Every Cargo command removes and recreates the uplifted `target/debug/ferros-fixture-*`
     /// files, so a concurrent `cargo test` could otherwise find them missing (issue #84).
@@ -97,11 +96,15 @@ impl Fixture
     /// # Panics
     ///
     /// Panics when the copy cannot be made, for example when the fixture stays missing.
+    ///
+    /// When the value fixtures were built with `FERROS_FIXTURE_TOOLCHAIN` (see
+    /// [`fixture_rustc`]), the test binary embeds a private build directory that later
+    /// builds leave intact. A `values_*` fixture uses that path directly.
     #[must_use]
     pub fn stable(name: &'static str, path: &'static str, root: &'static str) -> Self
     {
         #[cfg(target_os = "macos")]
-        let path = crate::staging::staged(Path::new(path), Path::new(root));
+        let path = toolchain_build(name).unwrap_or_else(|| crate::staging::staged(Path::new(path), Path::new(root)));
         #[cfg(not(target_os = "macos"))]
         let (path, _) = (PathBuf::from(path), root);
         Self { name, path }
@@ -115,7 +118,7 @@ impl Fixture
     }
 
     /// Returns the path to the fixture executable (for [`fixture!`](crate::fixture!), the
-    /// stable copy).
+    /// stable path).
     #[must_use]
     pub fn path(&self) -> &Path
     {
@@ -176,8 +179,39 @@ impl Fixture
     }
 }
 
+/// The release of the `rustc` that built the value fixtures (`values_*`), for example
+/// `"1.92.0"`.
+///
+/// That is the pinned toolchain unless `FERROS_FIXTURE_TOOLCHAIN` named another one when
+/// this crate was built (see "Debuggee toolchains" in the crate README). A test whose
+/// expected output depends on the debuggee's std can branch on the
+/// `fixture_rustc_at_least = "1.N"` cfg instead, which `build.rs` sets for every release up
+/// to this one.
+#[must_use]
+pub const fn fixture_rustc() -> &'static str
+{
+    env!("FERROS_FIXTURE_RUSTC")
+}
+
+/// The build of value fixture `name` made with `FERROS_FIXTURE_TOOLCHAIN`, if there is one.
+#[cfg(target_os = "macos")]
+fn toolchain_build(name: &str) -> Option<PathBuf>
+{
+    let directory = option_env!("FERROS_FIXTURE_TOOLCHAIN_DIR")?;
+    // `values_packed` tests the pinned rustc's unit layout (`PINNED_FIXTURES` in build.rs).
+    if !name.starts_with("values_") || name == "values_packed" {
+        return None;
+    }
+    let path = Path::new(directory).join(format!("ferros-fixture-{name}"));
+    assert!(
+        path.is_file(),
+        "fixture {name} has no build in {directory}; build.rs compiles every fixtures/values_*.rs there"
+    );
+    Some(path)
+}
+
 /// Locates a built fixture binary by short name using compile-time cargo environment
-/// variables, and returns a stable private copy of it (see [`Fixture::stable`]).
+/// variables, and returns its stable path (see [`Fixture::stable`]).
 ///
 /// Only usable in integration tests, where Cargo sets `CARGO_TARGET_TMPDIR`.
 #[macro_export]

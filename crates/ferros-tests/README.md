@@ -213,6 +213,62 @@ If a test fails with "task_for_pid was denied", the test executable is not signe
 entitlement. Run through `just test-integration` (or sign it with the `codesign` command the
 failure prints). If it is signed and still denied, check `DevToolsSecurity -status`.
 
+## Debuggee toolchains
+
+Ferros builds with the pinned toolchain in `rust-toolchain.toml`. A debuggee is built with
+whatever release its project uses, and the value formatters read private std layouts
+(`RawVec`, `RcInner`, hashbrown, B-tree nodes, `Once`) that change between releases. A
+printer keeps one probe function per layout, so a std change costs one more arm.
+
+Supported debuggees form a rolling window, from about one year (8–9 stable releases)
+before the newest stable up to the newest stable. The window is currently **1.92** to
+stable (1.100.1 at the time of writing). CI tests it in the `values-toolchains` job of
+`.github/workflows/rust.yml`, which runs the `values*` areas with value fixtures built by:
+
+| `just test-values …` | Fixture toolchain | Why |
+|---|---|---|
+| `oldest` | `fixture_oldest` in `JustFile` (1.92) | lower bound of the window |
+| `middle` | `fixture_middle` (1.97) | `MaybeDangling` in `ManuallyDrop` (1.94–1.99), element-typed unsized payloads (before 1.98), v0 symbol names (from 1.97) |
+| `pinned` | `rust-toolchain.toml` | what `just test-integration` uses |
+| `stable` | newest stable | upper bound |
+| `older` | `fixture_older` (1.91) | below the window; runs only `values_release` |
+
+Each recipe installs its toolchain with rustup (`--profile minimal`) and runs
+`FERROS_FIXTURE_TOOLCHAIN=<toolchain> cargo test -p ferros-tests --test native`.
+The filter is `-- values_release::` for `older` and `-- values` for the other entries.
+You can also pass a rustup toolchain name such as `just test-values 1.95`. Fixtures
+require Rust 1.85 or newer.
+
+With `FERROS_FIXTURE_TOOLCHAIN` set, `build.rs` compiles each `fixtures/values_*.rs` Cargo binary
+with that toolchain's `rustc`, using the flags Cargo uses for the fixtures, and `fixture!`
+returns those builds. Each test binary records its own fixture build directory, which
+is kept until `cargo clean`. The debugger, the test binaries, the other fixtures and the
+packed-DWARF fixture `values_packed` keep the pinned toolchain. Tests whose expected text
+depends on the debuggee's std branch on `#[cfg(fixture_rustc_at_least = "1.N")]`;
+`ferros_tests::fixture::fixture_rustc()` returns the release.
+
+Older than the window, a std value prints its raw fields, then one note such as
+`<Rust 1.91.1 std layout: pretty-printing needs 1.92.0 or newer>`; fields inside it are
+raw too and carry no note of their own. The command still succeeds. The release comes from
+each compilation unit's `DW_AT_producer`. Units that name no rustc release (C code) and
+layouts rustc itself defines (enums, references, slices, `str`, boxes, trait objects) are
+not limited. A layout no probe recognises inside the window prints raw fields and
+`<unrecognized layout>`. `just test-values older` checks the fallback, and so does the
+mock test `std_values_older_than_the_window_show_raw_fields_and_one_note` in
+`tests/backend_mock/values.rs`, which runs everywhere.
+
+To move the window forward when a stable release ships:
+
+1. Raise `OLDEST_SUPPORTED` in `crates/ferros-core/src/values/release.rs` to the release
+   about one year back, and set `fixture_oldest` to it and `fixture_older` to the one
+   before it in `JustFile`. `values_release::justfile_window_matches_the_oldest_supported_release`
+   fails until the two agree.
+2. Drop probe arms, `fixture_rustc_at_least` branches and doc comments for releases now
+   below the window.
+3. When a std layout change falls inside the window, add its arm and point
+   `fixture_middle` at a release on the side neither end covers.
+4. Run `just test-values oldest`, `middle`, `stable` and `older` locally.
+
 ## Writing an integration test
 
 Real-process tests live in one test binary, `tests/native/`: `main.rs` declares one module per

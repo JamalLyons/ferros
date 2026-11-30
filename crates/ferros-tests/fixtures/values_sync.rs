@@ -133,6 +133,7 @@ fn inspect_guard_payloads()
     static LARGE: Mutex<[u8; 2_097_152]> = Mutex::new([0; 2_097_152]);
 
     let slice: Box<Mutex<[u8]>> = Box::new(Mutex::new([1, 2]));
+    let arrays: Box<Mutex<[[u8; 2]]>> = Box::new(Mutex::new([[1, 2], [3, 4]]));
     let read_slice: Box<RwLock<[u8]>> = Box::new(RwLock::new([3, 4]));
     let write_slice: Box<RwLock<[u8]>> = Box::new(RwLock::new([5, 6]));
     let reading = Reading {
@@ -151,6 +152,7 @@ fn inspect_guard_payloads()
     }));
 
     let slice_guard = slice.lock().unwrap();
+    let array_slice_guard = arrays.lock().unwrap();
     let slice_reader = read_slice.read().unwrap();
     let slice_writer = write_slice.write().unwrap();
     let object_guard = object.lock().unwrap();
@@ -161,6 +163,7 @@ fn inspect_guard_payloads()
 
     black_box(&slice_guard); // BREAK: guard_payloads
     black_box((
+        &array_slice_guard,
         &slice_reader,
         &slice_writer,
         &object_guard,

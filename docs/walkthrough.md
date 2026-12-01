@@ -155,9 +155,9 @@ boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1
 ```
 
 `print <path>` shows one value, or a value inside one: `print point.x` a field
-(`i32 = 3`), `print pair.0` a tuple field (`u64 = 40`), `print numbers[1]` an element
-(`i32 = 20`), `print ages["ada"]` a map value by key (`i32 = 36`), and `print *boxed`
-the value a `Box` holds (`i32 = -1`). A name that is no local falls back to the main
+(`point.x: i32 = 3`), `print pair.0` a tuple field (`pair.0: u64 = 40`), `print numbers[1]`
+an element (`numbers[1]: i32 = 20`), `print ages["ada"]` a map value by key
+(`ages["ada"]: i32 = 36`), and `print *boxed` the value a `Box` holds (`*boxed: i32 = -1`). A name that is no local falls back to the main
 executable's statics: `print GREETING` prints
 `GREETING (static ferros_walkthrough::GREETING): &str = "hello"`. `globals <filter>` lists
 the statics whose qualified name contains the filter, with their runtime addresses.

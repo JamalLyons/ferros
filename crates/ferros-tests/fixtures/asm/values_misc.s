@@ -86,4 +86,23 @@ _ferros_bare_padded_entry:
 	.long	0
 	.quad	0
 	.quad	0
+
+	// Two adjacent functions with identical frameless compact unwind encodings: ld merges
+	// them into one `__unwind_info` entry, so `_ferros_merged_second` has no entry start
+	// and keeps its name only because `_ferros_merged_first` ends in `ret` (#437).
+	.text
+	.p2align	2
+	.globl	_ferros_merged_first
+	.no_dead_strip	_ferros_merged_first
+_ferros_merged_first:
+	.cfi_startproc
+	ret
+	.cfi_endproc
+
+	.globl	_ferros_merged_second
+	.no_dead_strip	_ferros_merged_second
+_ferros_merged_second:
+	.cfi_startproc
+	ret
+	.cfi_endproc
 	.subsections_via_symbols

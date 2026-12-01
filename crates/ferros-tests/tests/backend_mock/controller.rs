@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockState, MockStop};
 use ferros_core::backend::{LaunchSpec, ResumeRequest, StopEvent};
-use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, Released, ResumeMode, Target};
+use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, Released, Request, ResumeMode, Target};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::ProcessId;
 use ferros_core::{DebuggerError, Session, SessionState};
@@ -262,4 +262,71 @@ fn dropping_the_handle_detaches_a_stopped_attached_process()
     let kinds: Vec<_> = mock.calls().iter().map(MockCall::kind).collect();
     assert!(kinds.contains(&MockCallKind::Detach), "{kinds:?}");
     assert!(!kinds.contains(&MockCallKind::Kill), "{kinds:?}");
+}
+
+#[test]
+fn a_stream_of_requests_does_not_hold_back_the_stop()
+{
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 3 }));
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+
+    // Keep the inbox from ever running empty, then let the program run.
+    let done = Arc::new(AtomicBool::new(false));
+    let pollers: Vec<_> = (0..64)
+        .map(|_| {
+            let requester = controller.requester();
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let _ = requester.request(Request::Status);
+                }
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(20));
+    controller.resume(ResumeMode::Continue).expect("resume");
+    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    let event = controller.next_event(Some(Duration::from_secs(2))).expect("controller alive");
+    done.store(true, Ordering::Relaxed);
+    for poller in pollers {
+        poller.join().expect("poller");
+    }
+    assert!(
+        matches!(event, Some(ControllerEvent::Exited(StopEvent::Exited { code: 3 }))),
+        "{event:?}"
+    );
+}
+
+#[test]
+fn a_panicking_task_is_answered_with_an_error_and_releases_the_process()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    let result = controller.with_session(|_| -> () { panic!("task bug") });
+    assert!(
+        matches!(&result, Err(DebuggerError::Io(error)) if error.to_string().contains("panicked")),
+        "{result:?}"
+    );
+    // The worker released the launched process and ended.
+    assert_eq!(mock.state(), MockState::NoProcess);
+    assert!(controller.status().is_err());
+}
+
+#[test]
+fn a_request_from_inside_a_task_fails_instead_of_deadlocking()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    let interrupter = controller.interrupter();
+    let inner = controller.with_session(move |_| interrupter.interrupt()).expect("task");
+    assert!(matches!(inner, Err(DebuggerError::InvalidArgument(_))), "{inner:?}");
+    // The controller still serves requests.
+    assert_eq!(controller.status().expect("status").state, SessionState::Stopped);
 }

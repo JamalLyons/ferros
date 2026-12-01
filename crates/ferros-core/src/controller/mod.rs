@@ -34,10 +34,10 @@
 //!
 //! ## Events
 //!
-//! Every successful resume publishes [`ControllerEvent::Continued`], followed later by
-//! exactly one of [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`] or
-//! [`ControllerEvent::WaitFailed`]. A [`Request::Kill`] also publishes
-//! [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end
+//! Every successful resume publishes [`ControllerEvent::Continued`]. The worker then
+//! publishes one of [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`] or
+//! [`ControllerEvent::WaitFailed`] for that run, unless a [`Request::Kill`] ends it first.
+//! A [`Request::Kill`] always publishes its own [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end
 //! that only cares about the next run can [`drain_events`](Controller::drain_events)
 //! before it resumes.
 //!
@@ -82,7 +82,7 @@ mod worker;
 
 use std::fmt;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::thread::JoinHandle;
+use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
 
 use crate::backend::{LaunchSpec, StopEvent};
@@ -174,6 +174,12 @@ pub struct Status
 }
 
 /// Work run on the controller thread with the session ([`Request::WithSession`]).
+///
+/// A task reads the session or edits it while the program is stopped. It must not resume,
+/// wait for, or interrupt the program (use the [`Controller`] requests), and must not move
+/// the session out or to another thread. A request sent from inside a task to its own
+/// controller fails instead of deadlocking. A task that panics is answered with an error
+/// and ends the controller: the process is released as on drop.
 pub struct SessionTask(Box<dyn FnOnce(&mut Session) + Send>);
 
 impl SessionTask
@@ -220,7 +226,8 @@ pub enum Request
     Release,
     /// Answered with [`Response::Status`].
     Status,
-    /// Run a task with the session. Answered with [`Response::Done`] after it ran.
+    /// Run a task with the session ([`SessionTask`] lists what a task must not do).
+    /// Answered with [`Response::Done`] after it ran.
     WithSession(SessionTask),
 }
 
@@ -235,7 +242,8 @@ pub enum Response
     Resumed,
     /// The program was killed; the event that records it.
     Killed(StopEvent),
-    /// What a release did, or `None` when there was nothing to release.
+    /// What a release did, or `None` when it did nothing: no process, or an attached
+    /// process that is running (the session's drop interrupts and detaches it).
     Released(Option<Released>),
     /// The snapshot asked for.
     Status(Status),
@@ -281,9 +289,15 @@ fn unexpected(response: &Response) -> DebuggerError
     DebuggerError::Io(std::io::Error::other(format!("unexpected controller response: {response:?}")))
 }
 
-/// Send `request` on `requests` and wait for its answer.
-fn call(requests: &Sender<Message>, request: Request) -> Result<Response>
+/// Send `request` on `requests` and wait for its answer. Fails on the worker thread
+/// itself (`worker`), which could never answer.
+fn call(requests: &Sender<Message>, worker: OsThreadId, request: Request) -> Result<Response>
 {
+    if std::thread::current().id() == worker {
+        return Err(DebuggerError::InvalidArgument(
+            "a controller request from inside a session task would deadlock".to_owned(),
+        ));
+    }
     let (reply, answer) = mpsc::channel();
     requests.send(Message::Request(request, reply)).map_err(|_| disconnected())?;
     answer.recv().map_err(|_| disconnected())?
@@ -291,11 +305,13 @@ fn call(requests: &Sender<Message>, request: Request) -> Result<Response>
 
 /// The handle of a controller thread. See the [module documentation](self).
 ///
-/// Methods block until the worker answers, which takes at most about one
-/// [`ControllerOptions::wait_slice`] while the program runs.
+/// Methods block until the worker answers. While the program runs that is usually within
+/// one [`ControllerOptions::wait_slice`]; a request queued behind a slow one (a resume
+/// that first steps over breakpoints) waits for it.
 pub struct Controller
 {
     requests: Sender<Message>,
+    worker_id: OsThreadId,
     events: Receiver<ControllerEvent>,
     worker: Option<JoinHandle<()>>,
 }
@@ -326,6 +342,7 @@ impl Controller
             .expect("spawn the controller thread");
         Self {
             requests,
+            worker_id: worker.thread().id(),
             events,
             worker: Some(worker),
         }
@@ -338,7 +355,18 @@ impl Controller
     /// The session's error for the request, or an I/O error when the worker has ended.
     pub fn request(&self, request: Request) -> Result<Response>
     {
-        call(&self.requests, request)
+        call(&self.requests, self.worker_id, request)
+    }
+
+    /// A handle that sends requests from another thread (a request reader) while this
+    /// one reads events.
+    #[must_use]
+    pub fn requester(&self) -> Requester
+    {
+        Requester {
+            requests: self.requests.clone(),
+            worker_id: self.worker_id,
+        }
     }
 
     /// A handle that can interrupt the program from another thread.
@@ -347,6 +375,7 @@ impl Controller
     {
         Interrupter {
             requests: self.requests.clone(),
+            worker_id: self.worker_id,
         }
     }
 
@@ -367,8 +396,9 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// [`DebuggerError::InvalidArgument`] when the target was attached or never started,
-    /// or the session's launch error.
+    /// [`DebuggerError::InvalidArgument`] when the target was attached,
+    /// [`DebuggerError::NotAttached`] when nothing was ever started, or the session's
+    /// launch error.
     pub fn relaunch(&self) -> Result<ProcessId>
     {
         match self.request(Request::Relaunch)? {
@@ -397,7 +427,7 @@ impl Controller
     /// The session's interrupt error.
     pub fn interrupt(&self) -> Result<()>
     {
-        interrupt(&self.requests)
+        interrupt(&self.requests, self.worker_id)
     }
 
     /// Terminate the program ([`Request::Kill`]).
@@ -456,7 +486,8 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// An I/O error when the worker has ended (or `task` panicked).
+    /// An I/O error when the worker has ended or `task` panicked (the controller then
+    /// shuts down); [`DebuggerError::InvalidArgument`] when called from inside a task.
     pub fn with_session<R>(&self, task: impl FnOnce(&mut Session) -> R + Send + 'static) -> Result<R>
     where
         R: Send + 'static,
@@ -504,8 +535,8 @@ impl Controller
 
 impl Drop for Controller
 {
-    /// Release the process (kill a launched one, detach an attached one) and join the
-    /// worker.
+    /// Release the process (kill a launched one, detach a stopped attached one; the
+    /// session's drop interrupts and detaches a running attached one) and join the worker.
     fn drop(&mut self)
     {
         let _ = self.requests.send(Message::Shutdown);
@@ -518,9 +549,9 @@ impl Drop for Controller
 }
 
 /// Send an interrupt on `requests`.
-fn interrupt(requests: &Sender<Message>) -> Result<()>
+fn interrupt(requests: &Sender<Message>, worker: OsThreadId) -> Result<()>
 {
-    match call(requests, Request::Interrupt)? {
+    match call(requests, worker, Request::Interrupt)? {
         Response::Done => Ok(()),
         other => Err(unexpected(&other)),
     }
@@ -531,6 +562,7 @@ fn interrupt(requests: &Sender<Message>) -> Result<()>
 pub struct Interrupter
 {
     requests: Sender<Message>,
+    worker_id: OsThreadId,
 }
 
 impl fmt::Debug for Interrupter
@@ -551,6 +583,37 @@ impl Interrupter
     /// The session's interrupt error, or an I/O error when the controller has shut down.
     pub fn interrupt(&self) -> Result<()>
     {
-        interrupt(&self.requests)
+        interrupt(&self.requests, self.worker_id)
+    }
+}
+
+/// Sends any [`Request`] from another thread; events still go to the [`Controller`].
+/// Cloneable. Requests from every handle are served in the order they arrive.
+#[derive(Clone)]
+pub struct Requester
+{
+    requests: Sender<Message>,
+    worker_id: OsThreadId,
+}
+
+impl fmt::Debug for Requester
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        f.debug_struct("Requester").finish_non_exhaustive()
+    }
+}
+
+impl Requester
+{
+    /// Send `request` and wait for its answer, as [`Controller::request`].
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, or an I/O error when the controller has shut
+    /// down.
+    pub fn request(&self, request: Request) -> Result<Response>
+    {
+        call(&self.requests, self.worker_id, request)
     }
 }

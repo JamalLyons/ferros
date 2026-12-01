@@ -62,6 +62,8 @@ pub fn wait_for_stop(controller: &Controller, flag: &AtomicBool, jobs: &dyn JobC
         match controller.next_event(Some(WAIT_SLICE))? {
             Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(event),
             Some(ControllerEvent::WaitFailed(error)) => return Err(error),
+            // `Continued` needs nothing here. A new event kind (for example target output)
+            // must get its own arm: it is dropped otherwise.
             Some(_) | None => {}
         }
     }

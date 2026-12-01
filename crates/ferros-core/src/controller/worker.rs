@@ -1,5 +1,6 @@
 //! The controller thread: owns the [`Session`], serves requests, publishes stops.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Instant;
 
@@ -7,6 +8,10 @@ use super::{ControllerEvent, ControllerOptions, Message, Released, Request, Resp
 use crate::backend::StopEvent;
 use crate::error::{DebuggerError, Result};
 use crate::session::{ProcessOwnership, Session, SessionState};
+
+/// Most requests already queued that the worker serves after one wait slice before it
+/// waits again, so a stream of requests cannot hold back the program's stop.
+const QUEUED_PER_SLICE: usize = 16;
 
 /// State of the controller thread.
 pub(super) struct Worker
@@ -21,6 +26,15 @@ pub(super) struct Worker
     running: bool,
     /// End of the last wait slice that found nothing.
     idle_until: Instant,
+    /// A [`Request::WithSession`] task panicked; the worker shuts down.
+    poisoned: bool,
+}
+
+/// Whether the worker keeps serving after a message.
+enum Flow
+{
+    Continue,
+    Shutdown,
 }
 
 impl Worker
@@ -41,39 +55,65 @@ impl Worker
             at_entry: false,
             running: false,
             idle_until: Instant::now(),
+            poisoned: false,
         }
     }
 
     /// Serve requests until shutdown, then release the process.
     pub(super) fn run(mut self)
     {
-        loop {
-            let message = if self.running {
-                // A backend whose wait returned early is not asked again before the slice
-                // is over; requests are still served at once.
-                let idle = self.idle_until.saturating_duration_since(Instant::now());
-                match self.inbox.recv_timeout(idle) {
-                    Ok(message) => Some(message),
-                    Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => Some(Message::Shutdown),
+        'serve: loop {
+            if !self.running {
+                let message = self.inbox.recv().unwrap_or(Message::Shutdown);
+                if let Flow::Shutdown = self.handle(message) {
+                    break;
                 }
-            } else {
-                Some(self.inbox.recv().unwrap_or(Message::Shutdown))
+                continue;
+            }
+            let idle = self.idle_until.saturating_duration_since(Instant::now());
+            if idle.is_zero() {
+                // The slice is due. Wait before taking more requests, so requests that
+                // keep arriving cannot hold back the stop; then serve what queued up.
+                self.wait_slice();
+                for _ in 0..QUEUED_PER_SLICE {
+                    let Ok(message) = self.inbox.try_recv() else {
+                        break;
+                    };
+                    if let Flow::Shutdown = self.handle(message) {
+                        break 'serve;
+                    }
+                }
+                continue;
+            }
+            // A backend whose wait returned early is not asked again before the slice is
+            // over; requests are still served at once.
+            let message = match self.inbox.recv_timeout(idle) {
+                Ok(message) => message,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => Message::Shutdown,
             };
-            match message {
-                Some(Message::Request(request, reply)) => {
-                    let answer = self.serve(request);
-                    // The requester may have gone; the work is done either way.
-                    let _ = reply.send(answer);
-                }
-                Some(Message::Shutdown) => break,
-                None => self.wait_slice(),
+            if let Flow::Shutdown = self.handle(message) {
+                break;
             }
         }
         if let Err(error) = self.release() {
             tracing::warn!("releasing the process at controller shutdown failed: {error}");
         }
         // Dropping the session handles what release left (a running attached process).
+    }
+
+    /// Serve one message.
+    fn handle(&mut self, message: Message) -> Flow
+    {
+        match message {
+            Message::Request(request, reply) => {
+                let answer = self.serve(request);
+                // The requester may have gone; the work is done either way.
+                let _ = reply.send(answer);
+                if self.poisoned { Flow::Shutdown } else { Flow::Continue }
+            }
+            Message::Shutdown => Flow::Shutdown,
+        }
     }
 
     /// Wait for the running program for one slice and publish its stop, if any.
@@ -124,11 +164,28 @@ impl Worker
             }
             Request::Release => self.release().map(Response::Released),
             Request::Status => Ok(Response::Status(self.status())),
-            Request::WithSession(task) => {
-                (task.0)(&mut self.session);
-                Ok(Response::Done)
-            }
+            Request::WithSession(task) => self.run_task(task),
         }
+    }
+
+    /// Run a [`Request::WithSession`] task. A panic is caught and answered with an error;
+    /// the session may be half-changed, so the worker then releases the process and ends.
+    fn run_task(&mut self, task: super::SessionTask) -> Result<Response>
+    {
+        let before = self.session.state();
+        if catch_unwind(AssertUnwindSafe(|| (task.0)(&mut self.session))).is_err() {
+            self.poisoned = true;
+            return Err(DebuggerError::Io(std::io::Error::other(
+                "a controller task panicked; the controller has shut down",
+            )));
+        }
+        // A task must not resume or wait, but if it changed whether the program runs,
+        // follow the session so its stop is still published (or not waited for).
+        let after = self.session.state();
+        if after != before {
+            self.running = after == SessionState::Running;
+        }
+        Ok(Response::Done)
     }
 
     fn start(&mut self, target: Target) -> Result<Response>

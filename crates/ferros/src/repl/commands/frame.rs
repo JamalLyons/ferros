@@ -1,6 +1,6 @@
 //! Frame selection: `frame`, `up`, `down`.
 
-use ferros_core::DebuggerError;
+use ferros_core::{DebuggerError, Session};
 
 use super::stack::format_frame;
 use super::{CommandError, CommandResult, Flow, ReplCommand, parse_number};
@@ -39,7 +39,8 @@ impl ReplCommand for Frame
         if args.is_empty() {
             return print_selected(ctx);
         }
-        let frame = ctx.session().select_frame(parse_index(args)?)?;
+        let index = parse_index(args)?;
+        let frame = ctx.session(move |session| session.select_frame(index))?;
         writeln!(ctx.out, "{}", format_frame(&frame, true))?;
         Ok(Flow::Continue)
     }
@@ -102,7 +103,7 @@ enum Direction
 
 fn move_frame(ctx: &mut Ctx<'_>, direction: Direction, count: usize) -> CommandResult
 {
-    let current = ctx.session().selected_frame();
+    let current = ctx.with_session(|session| session.selected_frame())?;
     let target = match direction {
         Direction::Up => match current.checked_add(count) {
             Some(target) => target,
@@ -113,7 +114,7 @@ fn move_frame(ctx: &mut Ctx<'_>, direction: Direction, count: usize) -> CommandR
             None => return end_of_stack_if_stopped(ctx, "already at the newest frame"),
         },
     };
-    let frame = match ctx.session().select_frame(target) {
+    let frame = match ctx.with_session(move |session| session.select_frame(target))? {
         Ok(frame) => frame,
         Err(error) => return Err(end_of_stack(error, direction)),
     };
@@ -125,7 +126,7 @@ fn move_frame(ctx: &mut Ctx<'_>, direction: Direction, count: usize) -> CommandR
 /// or running process reports that error instead.
 fn end_of_stack_if_stopped(ctx: &mut Ctx<'_>, at_end: &str) -> CommandResult
 {
-    ctx.session().selected_stack_frame()?;
+    ctx.session(Session::selected_stack_frame)?;
     Err(CommandError::new(at_end))
 }
 
@@ -143,7 +144,7 @@ fn end_of_stack(error: DebuggerError, direction: Direction) -> CommandError
 
 fn print_selected(ctx: &mut Ctx<'_>) -> CommandResult
 {
-    let frame = ctx.session().selected_stack_frame()?;
+    let frame = ctx.session(Session::selected_stack_frame)?;
     writeln!(ctx.out, "{}", format_frame(&frame, true))?;
     Ok(Flow::Continue)
 }

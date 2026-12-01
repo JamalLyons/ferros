@@ -86,13 +86,15 @@ fn parse_id(command: &str, args: &str) -> Result<LogicalBreakpointId, CommandErr
     Ok(LogicalBreakpointId::from_raw(parse_number(args)?))
 }
 
-fn find(ctx: &mut Ctx<'_>, id: LogicalBreakpointId) -> Option<LogicalBreakpoint>
+fn find(ctx: &Ctx<'_>, id: LogicalBreakpointId) -> Result<Option<LogicalBreakpoint>, CommandError>
 {
-    ctx.session()
-        .logical_breakpoints()
-        .iter()
-        .find(|breakpoint| breakpoint.id == id)
-        .cloned()
+    ctx.with_session(move |session| {
+        session
+            .logical_breakpoints()
+            .iter()
+            .find(|breakpoint| breakpoint.id == id)
+            .cloned()
+    })
 }
 
 /// `break <file:line | function | *address>`: add a breakpoint.
@@ -125,8 +127,9 @@ impl ReplCommand for Break
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let location = parse_location(args)?;
-        let id = ctx.session().set_breakpoint(location.clone())?;
-        let breakpoint = find(ctx, id).ok_or_else(|| CommandError::new("the new breakpoint disappeared"))?;
+        let requested = location.clone();
+        let id = ctx.session(move |session| session.set_breakpoint(requested))?;
+        let breakpoint = find(ctx, id)?.ok_or_else(|| CommandError::new("the new breakpoint disappeared"))?;
         if let Some(reason) = &breakpoint.pending {
             writeln!(ctx.out, "breakpoint {} at {location} (pending: {reason})", id.raw())?;
             return Ok(Flow::Continue);
@@ -179,7 +182,7 @@ impl ReplCommand for Delete
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let id = parse_id("delete", args)?;
-        ctx.session().delete_breakpoint(id)?;
+        ctx.session(move |session| session.delete_breakpoint(id))?;
         writeln!(ctx.out, "deleted breakpoint {}", id.raw())?;
         Ok(Flow::Continue)
     }
@@ -209,7 +212,7 @@ impl ReplCommand for Enable
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let id = parse_id("enable", args)?;
-        ctx.session().enable_logical_breakpoint(id)?;
+        ctx.session(move |session| session.enable_logical_breakpoint(id))?;
         writeln!(ctx.out, "enabled breakpoint {}", id.raw())?;
         Ok(Flow::Continue)
     }
@@ -239,7 +242,7 @@ impl ReplCommand for Disable
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let id = parse_id("disable", args)?;
-        ctx.session().disable_logical_breakpoint(id)?;
+        ctx.session(move |session| session.disable_logical_breakpoint(id))?;
         writeln!(ctx.out, "disabled breakpoint {}", id.raw())?;
         Ok(Flow::Continue)
     }
@@ -270,7 +273,7 @@ impl ReplCommand for Breakpoints
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("breakpoints", args)?;
-        let breakpoints = ctx.session().logical_breakpoints().to_vec();
+        let breakpoints = ctx.with_session(|session| session.logical_breakpoints().to_vec())?;
         if breakpoints.is_empty() {
             writeln!(ctx.out, "no breakpoints")?;
         }

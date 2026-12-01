@@ -1,0 +1,332 @@
+//! The controller thread (issue #451) driven through its handle with `MockBackend`:
+//! launch, resume, interrupt from another thread, stop events, and shutdown.
+
+use std::time::Duration;
+
+use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockState, MockStop};
+use ferros_core::backend::{LaunchSpec, ResumeRequest, StopEvent};
+use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, Released, Request, ResumeMode, Target};
+use ferros_core::objfile::mock::MockObjectFormat;
+use ferros_core::types::ProcessId;
+use ferros_core::{DebuggerError, Session, SessionState};
+
+use crate::helpers::THREAD;
+
+/// Long enough for any event in these tests; a hang fails instead of blocking.
+const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn mock() -> MockBackend
+{
+    let mut registers = ferros_core::backend::mock::arm64_registers();
+    registers.pc = ferros_core::types::Address::new(0x1_0000_0000);
+    MockBackend::new().with_pid(ProcessId(4242)).with_thread(THREAD, registers)
+}
+
+fn spawn(mock: &MockBackend, suppress_on_continue: Vec<i32>) -> Controller
+{
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    Controller::spawn(
+        session,
+        ControllerOptions {
+            suppress_on_continue,
+            wait_slice: Duration::from_millis(5),
+        },
+    )
+}
+
+fn launch() -> Target
+{
+    Target::Launch(LaunchSpec::new("/bin/prog"))
+}
+
+fn next(controller: &Controller) -> ControllerEvent
+{
+    controller
+        .next_event(Some(EVENT_TIMEOUT))
+        .expect("controller alive")
+        .expect("an event before the timeout")
+}
+
+fn resumes(mock: &MockBackend) -> Vec<ResumeRequest>
+{
+    mock.calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::Resume(request) => Some(request),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn launch_resume_publishes_continued_then_the_stop()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 11,
+    }));
+    mock.script(MockStop::new(StopEvent::Exited { code: 7 }));
+    let controller = spawn(&mock, Vec::new());
+
+    assert_eq!(controller.start(launch()).expect("launch"), ProcessId(4242));
+    let status = controller.status().expect("status");
+    assert!(status.at_entry);
+    assert_eq!(status.state, SessionState::Stopped);
+    assert_eq!(status.target, Some(launch()));
+
+    controller.resume(ResumeMode::Continue).expect("resume");
+    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Stopped(StopEvent::Signal {
+            thread: THREAD,
+            signal: 11
+        })
+    ));
+    assert!(!controller.status().expect("status").at_entry);
+
+    controller.resume(ResumeMode::Continue).expect("resume");
+    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Exited(StopEvent::Exited { code: 7 })
+    ));
+    assert_eq!(controller.status().expect("status").state, SessionState::Exited);
+    // The signal is passed back on the second continue.
+    assert_eq!(
+        resumes(&mock),
+        vec![
+            ResumeRequest::continue_all(),
+            ResumeRequest::continue_all().with_signal(THREAD, 11),
+        ]
+    );
+}
+
+#[test]
+fn an_interrupter_on_another_thread_stops_a_running_program()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    // Nothing is scripted: the program runs until it is interrupted.
+    controller.resume(ResumeMode::Continue).expect("resume");
+    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(
+        controller
+            .next_event(Some(Duration::from_millis(50)))
+            .expect("alive")
+            .is_none()
+    );
+    assert!(controller.status().expect("status").running);
+
+    let interrupter = controller.interrupter();
+    std::thread::spawn(move || interrupter.interrupt())
+        .join()
+        .expect("interrupting thread")
+        .expect("interrupt");
+
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Stopped(StopEvent::Interrupted { thread: None })
+    ));
+    let status = controller.status().expect("status");
+    assert_eq!(status.state, SessionState::Stopped);
+    assert!(!status.running);
+    assert!(mock.calls().iter().any(|call| call.kind() == MockCallKind::Interrupt));
+}
+
+#[test]
+fn suppressed_signals_are_not_passed_back_on_continue()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 2,
+    }));
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let controller = spawn(&mock, vec![2]);
+    controller.start(launch()).expect("launch");
+    for _ in 0..2 {
+        controller.resume(ResumeMode::Continue).expect("resume");
+        assert!(matches!(next(&controller), ControllerEvent::Continued));
+        let _ = next(&controller);
+    }
+    assert_eq!(
+        resumes(&mock),
+        vec![ResumeRequest::continue_all(), ResumeRequest::continue_all()]
+    );
+}
+
+#[test]
+fn a_step_resumes_the_thread_and_publishes_its_stop()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }).expect_resume(ResumeRequest::step(THREAD)));
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    controller.resume(ResumeMode::StepInstruction(THREAD)).expect("step");
+    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Stopped(StopEvent::SingleStep { thread: THREAD })
+    ));
+}
+
+#[test]
+fn a_failed_resume_publishes_nothing()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    // No process yet.
+    assert!(matches!(
+        controller.resume(ResumeMode::Continue),
+        Err(DebuggerError::NotAttached)
+    ));
+    assert!(controller.drain_events().is_empty());
+}
+
+#[test]
+fn kill_publishes_the_exit_and_relaunch_starts_at_entry()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    controller.resume(ResumeMode::Continue).expect("resume");
+    assert!(matches!(next(&controller), ControllerEvent::Continued));
+
+    let killed = controller.kill().expect("kill");
+    assert!(killed.is_terminal());
+    assert!(matches!(next(&controller), ControllerEvent::Exited(event) if event == killed));
+    assert_eq!(mock.state(), MockState::NoProcess);
+
+    assert_eq!(controller.relaunch().expect("relaunch"), ProcessId(4242));
+    let status = controller.status().expect("status");
+    assert!(status.at_entry);
+    assert_eq!(status.state, SessionState::Stopped);
+}
+
+#[test]
+fn an_attached_process_cannot_be_relaunched_and_is_detached_on_release()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    assert!(matches!(controller.relaunch(), Err(DebuggerError::InvalidArgument(_))));
+    assert_eq!(
+        controller.release().expect("release"),
+        Some(Released::Detached(ProcessId(4242)))
+    );
+    assert_eq!(controller.release().expect("release"), None);
+    let kinds: Vec<_> = mock.calls().iter().map(MockCall::kind).collect();
+    assert!(kinds.contains(&MockCallKind::Detach), "{kinds:?}");
+    assert!(!kinds.contains(&MockCallKind::Kill), "{kinds:?}");
+}
+
+#[test]
+fn the_session_is_used_only_on_the_controller_thread()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    let name = controller
+        .with_session(|_| std::thread::current().name().map(str::to_owned))
+        .expect("task");
+    assert_eq!(name.as_deref(), Some("ferros-controller"));
+    let pid = controller.with_session(|session| session.pid()).expect("task");
+    assert_eq!(pid, None);
+}
+
+#[test]
+fn dropping_the_handle_kills_a_running_launched_process()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let interrupter = controller.interrupter();
+    drop(controller);
+    assert_eq!(mock.state(), MockState::NoProcess);
+    assert!(mock.calls().iter().any(|call| call.kind() == MockCallKind::Kill));
+    // The worker is gone; a leftover interrupter reports it instead of hanging.
+    assert!(interrupter.interrupt().is_err());
+}
+
+#[test]
+fn dropping_the_handle_detaches_a_stopped_attached_process()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    drop(controller);
+    assert_eq!(mock.state(), MockState::NoProcess);
+    let kinds: Vec<_> = mock.calls().iter().map(MockCall::kind).collect();
+    assert!(kinds.contains(&MockCallKind::Detach), "{kinds:?}");
+    assert!(!kinds.contains(&MockCallKind::Kill), "{kinds:?}");
+}
+
+#[test]
+fn a_stream_of_requests_does_not_hold_back_the_stop()
+{
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 3 }));
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+
+    // Keep the inbox from ever running empty, then let the program run.
+    let done = Arc::new(AtomicBool::new(false));
+    let pollers: Vec<_> = (0..64)
+        .map(|_| {
+            let requester = controller.requester();
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let _ = requester.request(Request::Status);
+                }
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(20));
+    controller.resume(ResumeMode::Continue).expect("resume");
+    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    let event = controller.next_event(Some(Duration::from_secs(2))).expect("controller alive");
+    done.store(true, Ordering::Relaxed);
+    for poller in pollers {
+        poller.join().expect("poller");
+    }
+    assert!(
+        matches!(event, Some(ControllerEvent::Exited(StopEvent::Exited { code: 3 }))),
+        "{event:?}"
+    );
+}
+
+#[test]
+fn a_panicking_task_is_answered_with_an_error_and_releases_the_process()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    let result = controller.with_session(|_| -> () { panic!("task bug") });
+    assert!(
+        matches!(&result, Err(DebuggerError::Io(error)) if error.to_string().contains("panicked")),
+        "{result:?}"
+    );
+    // The worker released the launched process and ended.
+    assert_eq!(mock.state(), MockState::NoProcess);
+    assert!(controller.status().is_err());
+}
+
+#[test]
+fn a_request_from_inside_a_task_fails_instead_of_deadlocking()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    let interrupter = controller.interrupter();
+    let inner = controller.with_session(move |_| interrupter.interrupt()).expect("task");
+    assert!(matches!(inner, Err(DebuggerError::InvalidArgument(_))), "{inner:?}");
+    // The controller still serves requests.
+    assert_eq!(controller.status().expect("status").state, SessionState::Stopped);
+}

@@ -7,6 +7,7 @@
 
 mod build_ids;
 mod carried_signals;
+mod controller;
 mod handler_exits;
 mod held_signals;
 mod helpers;

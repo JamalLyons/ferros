@@ -1,8 +1,10 @@
 //! Ctrl-C handling.
 //!
 //! ferros never dies on `SIGINT`. The handler installed by [`install`] only sets a flag;
-//! while the debuggee runs, [`wait_for_stop`] waits in short slices and turns a set flag
-//! into [`Session::interrupt`], so Ctrl-C stops the debuggee and returns to the prompt.
+//! while the debuggee runs, [`wait_for_stop`] waits for the controller's next event in
+//! short slices and turns a set flag into an interrupt request
+//! ([`Controller::interrupt`]), so Ctrl-C stops the debuggee and returns to the prompt.
+//! The controller thread, not this loop, waits on the session.
 //!
 //! Launched debuggees have their own background process group; ferros keeps the
 //! terminal foreground. Terminal Ctrl-C reaches only ferros and uses the flag below.
@@ -14,12 +16,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ferros_core::{Result, Session, StopEvent};
+use ferros_core::controller::{Controller, ControllerEvent};
+use ferros_core::{Result, StopEvent};
 use ferros_utils::warn;
 
 use super::jobs::JobControl;
 
-/// Length of each `Session::wait` slice while the debuggee runs.
+/// How long [`wait_for_stop`] waits for an event before it looks at Ctrl-C and Ctrl-Z again.
 pub const WAIT_SLICE: Duration = Duration::from_millis(50);
 
 /// Install the `SIGINT` handler and return the flag it sets.
@@ -36,13 +39,14 @@ pub fn install() -> Arc<AtomicBool>
     flag
 }
 
-/// Wait until the running debuggee stops, interrupting it whenever `flag` is set, and
-/// once when `jobs` reports Ctrl-Z.
+/// Wait until the controller publishes the running debuggee's stop, sending an interrupt
+/// request whenever `flag` is set, and once when `jobs` reports Ctrl-Z.
 ///
 /// # Errors
 ///
-/// The error of [`Session::wait`].
-pub fn wait_for_stop(session: &mut Session, flag: &AtomicBool, jobs: &dyn JobControl) -> Result<StopEvent>
+/// The controller's wait error ([`ControllerEvent::WaitFailed`]), or the controller has
+/// stopped.
+pub fn wait_for_stop(controller: &Controller, flag: &AtomicBool, jobs: &dyn JobControl) -> Result<StopEvent>
 {
     let mut suspending = false;
     loop {
@@ -50,13 +54,17 @@ pub fn wait_for_stop(session: &mut Session, flag: &AtomicBool, jobs: &dyn JobCon
         let ctrl_z = !suspending && jobs.suspend_requested();
         suspending |= ctrl_z;
         if (ctrl_c || ctrl_z)
-            && let Err(error) = session.interrupt()
+            && let Err(error) = controller.interrupt()
         {
             // The process may be exiting; its terminal event is still awaited below.
             warn!("interrupt failed: {error}");
         }
-        if let Some(event) = session.wait(Some(WAIT_SLICE))? {
-            return Ok(event);
+        match controller.next_event(Some(WAIT_SLICE))? {
+            Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(event),
+            Some(ControllerEvent::WaitFailed(error)) => return Err(error),
+            // `Continued` needs nothing here. A new event kind (for example target output)
+            // must get its own arm: it is dropped otherwise.
+            Some(_) | None => {}
         }
     }
 }

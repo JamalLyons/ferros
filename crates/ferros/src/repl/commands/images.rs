@@ -1,5 +1,7 @@
 //! Loaded images: `images`.
 
+use ferros_core::Session;
+
 use super::{CommandResult, Flow, ReplCommand, no_args};
 use crate::repl::Ctx;
 
@@ -28,7 +30,7 @@ impl ReplCommand for Images
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("images", args)?;
-        for image in ctx.session().images()? {
+        for image in ctx.session(Session::images)? {
             writeln!(ctx.out, "{:#x} {}", image.load_address.value(), image.path.display())?;
         }
         Ok(Flow::Continue)

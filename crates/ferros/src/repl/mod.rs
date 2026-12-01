@@ -1,4 +1,5 @@
-//! The command loop: one [`Session`], driven by lines of commands.
+//! The command loop: one [`Session`], owned by a controller thread
+//! ([`ferros_core::controller`]), driven by lines of commands.
 //!
 //! Commands come from one of three [`Input`] sources:
 //!
@@ -28,7 +29,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferros_core::backend::ProcessGroup;
-use ferros_core::{LaunchSpec, ProcessId, ProcessOwnership, Session, SessionState, StopEvent, ThreadId};
+pub use ferros_core::controller::Target;
+use ferros_core::controller::{Controller, ControllerOptions, Released, ResumeMode, Status};
+use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent, ThreadId};
 use ferros_utils::warn;
 
 use self::commands::{CommandError, Flow};
@@ -47,32 +50,22 @@ pub struct TerminalSignals
     pub background_io: &'static [i32],
 }
 
-/// How the session got its process, and how `run` starts it again.
-#[derive(Debug, Clone)]
-pub enum Target
-{
-    /// Started from this spec; `run` relaunches it after it exited.
-    Launch(LaunchSpec),
-    /// Attached to this pid; it cannot be restarted.
-    Attach(ProcessId),
-}
-
-/// The session and what the commands remember about it.
+/// The controller that owns the session, and what the loop needs from the platform.
+///
+/// No front-end struct holds the [`Session`]: commands reach it through
+/// [`Ctx::with_session`], which runs on the controller thread.
 #[derive(Debug)]
 pub struct Debugger
 {
-    /// The engine.
-    pub session: Session,
-    /// How the process was obtained.
-    pub target: Target,
-    /// The process is at its initial stop and has never run.
-    pub at_entry: bool,
+    /// The handle of the controller thread.
+    pub controller: Controller,
     terminal_signals: TerminalSignals,
 }
 
 impl Debugger
 {
-    /// Launch or attach to `target` with `session`, which has no process yet.
+    /// Move `session`, which has no process yet, to a controller thread, then launch or
+    /// attach to `target`.
     ///
     /// Returns the debugger and the line to print (`launched process <pid>` or
     /// `attached to process <pid>`).
@@ -80,24 +73,24 @@ impl Debugger
     /// # Errors
     ///
     /// The launch or attach error of the session.
-    pub fn start(
-        mut session: Session,
-        target: Target,
-        terminal_signals: TerminalSignals,
-    ) -> ferros_core::Result<(Self, String)>
+    pub fn start(session: Session, target: Target, terminal_signals: TerminalSignals)
+    -> ferros_core::Result<(Self, String)>
     {
-        let message = match &target {
-            Target::Launch(spec) => format!("launched process {}", session.launch(spec)?.0),
-            Target::Attach(pid) => {
-                session.attach(*pid)?;
-                format!("attached to process {}", pid.0)
-            }
+        let options = ControllerOptions {
+            suppress_on_continue: terminal_signals.suppress_on_continue.to_vec(),
+            ..ControllerOptions::default()
+        };
+        let controller = Controller::spawn(session, options);
+        let launched = matches!(target, Target::Launch(_));
+        let pid = controller.start(target)?;
+        let message = if launched {
+            format!("launched process {}", pid.0)
+        } else {
+            format!("attached to process {}", pid.0)
         };
         Ok((
             Self {
-                session,
-                target,
-                at_entry: true,
+                controller,
                 terminal_signals,
             },
             message,
@@ -113,29 +106,19 @@ impl Debugger
     /// The kill or detach error of the session.
     pub fn finish(&mut self) -> ferros_core::Result<Option<String>>
     {
-        let Some(pid) = self.session.pid() else {
-            return Ok(None);
-        };
-        match (self.session.ownership(), self.session.state()) {
-            (Some(ProcessOwnership::Launched), _) => {
-                self.session.kill()?;
-                Ok(Some(format!("killed process {}", pid.0)))
-            }
-            (Some(ProcessOwnership::Attached), SessionState::Stopped) => {
-                self.session.detach()?;
-                Ok(Some(format!("detached from process {}", pid.0)))
-            }
-            // A running attached process is interrupted and released when the session
-            // is dropped; the loop never leaves one running.
-            _ => Ok(None),
-        }
+        // A running attached process is interrupted and released when the controller is
+        // dropped; the loop never leaves one running.
+        Ok(self.controller.release()?.map(|released| match released {
+            Released::Killed(pid) => format!("killed process {}", pid.0),
+            Released::Detached(pid) => format!("detached from process {}", pid.0),
+        }))
     }
 }
 
 /// What a command can reach.
 pub struct Ctx<'a>
 {
-    /// The session and its bookkeeping.
+    /// The controller and its settings.
     pub debugger: &'a mut Debugger,
     /// Standard output of the command.
     pub out: &'a mut dyn Write,
@@ -147,40 +130,65 @@ pub struct Ctx<'a>
 
 impl Ctx<'_>
 {
-    pub fn session(&mut self) -> &mut Session
+    /// The controller that owns the session.
+    pub fn controller(&self) -> &Controller
     {
-        &mut self.debugger.session
+        &self.debugger.controller
+    }
+
+    /// Run `task` with the session on the controller thread and return its result.
+    ///
+    /// # Errors
+    ///
+    /// The controller thread has stopped.
+    pub fn with_session<R: Send + 'static>(
+        &self,
+        task: impl FnOnce(&mut Session) -> R + Send + 'static,
+    ) -> Result<R, CommandError>
+    {
+        Ok(self.debugger.controller.with_session(task)?)
+    }
+
+    /// Run the fallible session call `task` on the controller thread.
+    ///
+    /// # Errors
+    ///
+    /// The error of `task`, or the controller thread has stopped.
+    pub fn session<R: Send + 'static>(
+        &self,
+        task: impl FnOnce(&mut Session) -> ferros_core::Result<R> + Send + 'static,
+    ) -> Result<R, CommandError>
+    {
+        Ok(self.with_session(task)??)
+    }
+
+    /// The controller's status snapshot.
+    ///
+    /// # Errors
+    ///
+    /// The controller thread has stopped.
+    pub fn status(&self) -> Result<Status, CommandError>
+    {
+        Ok(self.debugger.controller.status()?)
     }
 
     /// Resume the stopped process (or step `step`), wait for the next stop and print it.
     ///
     /// A held `SIGINT` or `SIGTSTP` is not passed back to the program, any other held
-    /// signal is. A fault holds no signal, so continuing after one delivers nothing
-    /// for it (signals still held for other threads are passed on) and the program
-    /// retries the faulting instruction. See [`run_program`](Self::run_program) for Ctrl-C and Ctrl-Z.
+    /// signal is (the controller's `suppress_on_continue`). A fault holds no signal, so
+    /// continuing after one delivers nothing for it (signals still held for other threads
+    /// are passed on) and the program retries the faulting instruction. See
+    /// [`run_program`](Self::run_program) for Ctrl-C and Ctrl-Z.
     ///
     /// # Errors
     ///
     /// The session's resume, step or wait error.
     pub fn resume_and_wait(&mut self, step: Option<ThreadId>) -> Result<StopEvent, CommandError>
     {
-        let suppress_on_continue = self.debugger.terminal_signals.suppress_on_continue;
-        self.run_program(|session| match step {
-            Some(thread) => session.step_instruction(thread),
-            None if matches!(
-                session.last_stop(),
-                Some(StopEvent::Signal {
-                    signal, ..
-                }) if suppress_on_continue.contains(signal)
-            ) =>
-            {
-                session.resume()
-            }
-            None => session.resume_with_signal(),
-        })
+        self.run_program(step.map_or(ResumeMode::Continue, ResumeMode::StepInstruction))
     }
 
-    /// Let the program run with `start` (a resume or a step), wait for the next stop and
+    /// Let the program run with `mode` (a resume or a step), wait for the next stop and
     /// print it.
     ///
     /// A pending Ctrl-C from before the start is forgotten; one pressed while the process
@@ -190,22 +198,20 @@ impl Ctx<'_>
     ///
     /// # Errors
     ///
-    /// The error of `start` or of the wait, or a job control error.
-    pub fn run_program(
-        &mut self,
-        start: impl FnOnce(&mut Session) -> ferros_core::Result<()>,
-    ) -> Result<StopEvent, CommandError>
+    /// The error of the resume or of the wait, or a job control error.
+    pub fn run_program(&mut self, mode: ResumeMode) -> Result<StopEvent, CommandError>
     {
         self.out.flush()?;
         self.interrupt.store(false, Ordering::SeqCst);
-        let group = self.program_group();
+        let group = self.program_group()?;
         self.jobs.program_runs(group).map_err(|error| job_error(&error))?;
-        if let Err(error) = start(&mut self.debugger.session) {
+        // Events of earlier requests (a kill) are not this run's stop.
+        let _ = self.debugger.controller.drain_events();
+        if let Err(error) = self.debugger.controller.resume(mode) {
             let _ = self.jobs.program_stopped();
             return Err(error.into());
         }
-        self.debugger.at_entry = false;
-        let waited = interrupt::wait_for_stop(&mut self.debugger.session, self.interrupt, &*self.jobs);
+        let waited = interrupt::wait_for_stop(&self.debugger.controller, self.interrupt, &*self.jobs);
         let suspend = self.jobs.program_stopped();
         let event = waited?;
         self.print_stop(&event)?;
@@ -218,15 +224,17 @@ impl Ctx<'_>
     }
 
     /// The program's own process group: a launched program in a new group leads it.
-    fn program_group(&self) -> Option<ProcessId>
+    fn program_group(&self) -> Result<Option<ProcessId>, CommandError>
     {
-        let session = &self.debugger.session;
-        match (&self.debugger.target, session.ownership()) {
-            (Target::Launch(spec), Some(ProcessOwnership::Launched)) if spec.process_group == Some(ProcessGroup::New) => {
-                session.pid()
+        let status = self.status()?;
+        Ok(match (&status.target, status.ownership) {
+            (Some(Target::Launch(spec)), Some(ProcessOwnership::Launched))
+                if spec.process_group == Some(ProcessGroup::New) =>
+            {
+                status.pid
             }
             _ => None,
-        }
+        })
     }
 
     /// Print one line describing `event`.
@@ -236,7 +244,8 @@ impl Ctx<'_>
     /// An output error.
     pub fn print_stop(&mut self, event: &StopEvent) -> Result<(), CommandError>
     {
-        let line = output::describe_stop(&mut self.debugger.session, event);
+        let described = event.clone();
+        let line = self.with_session(move |session| output::describe_stop(session, &described))?;
         writeln!(self.out, "{line}")?;
         if let StopEvent::Signal { signal, .. } = event
             && self.debugger.terminal_signals.background_io.contains(signal)

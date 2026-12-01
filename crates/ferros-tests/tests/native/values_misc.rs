@@ -196,15 +196,36 @@ fn assert_callback_names(t: &harness::TestContext, fixture: &Fixture)
     assert_function_pointer_names(t, fixture, EXPECTED);
 }
 
-// #437 tracks rejecting named interior instructions without an FDE.
+// #437: `__unwind_info` rejects a named interior instruction in a function without an FDE.
 #[test]
-#[ignore = "interior labels in functions with only compact unwind are still named; #437"]
 fn function_pointer_skips_a_named_instruction_inside_a_compact_unwind_function()
 {
     const EXPECTED: &[(&str, u64, bool)] = &[
         ("ferros_compact_callback_entry", 0, true),
         ("ferros_compact_callback_marker", 4, false),
     ];
+    harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
+}
+
+/// Older ld64 (the `macos-15` runner's) gives an `.alt_entry` label inside a compact
+/// unwind function its own `__unwind_info` entry with encoding 0 (#437). The fixture spells
+/// that layout as explicit compact unwind entries, so every linker produces it.
+#[test]
+fn function_pointer_skips_a_named_instruction_with_its_own_empty_compact_unwind_entry()
+{
+    const EXPECTED: &[(&str, u64, bool)] = &[
+        ("ferros_bare_callback_entry", 0, true),
+        ("ferros_bare_callback_marker", 4, false),
+    ];
+    harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
+}
+
+/// A real function with encoding 0 in `__unwind_info` preceded by `ret` and `nop`
+/// alignment padding keeps its name (#437).
+#[test]
+fn function_pointer_names_an_aligned_empty_compact_unwind_entry_after_nop_padding()
+{
+    const EXPECTED: &[(&str, u64, bool)] = &[("ferros_bare_padded_prev", 0, true), ("ferros_bare_padded_entry", 8, true)];
     harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
 }
 

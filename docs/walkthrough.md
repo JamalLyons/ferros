@@ -1,4 +1,4 @@
-# A complete Phase 1 debugging session
+# A complete debugging session
 
 Run this from the Ferros repository root on macOS arm64, with the repository's
 Rust toolchain and Xcode command-line tools available. Cargo's configured runner
@@ -35,7 +35,22 @@ fn main() {
     let seed = std::hint::black_box(40);
     let result = add_one(seed);
     println!("result: {result}");
+    let point = Point { x: 3, y: -4 };
+    let pair = (seed, "two");
+    let numbers = vec![10, 20, 30];
+    let mut ages = std::collections::HashMap::new();
+    ages.insert("ada", 36);
+    let boxed = Box::new(point.x + point.y);
+    let count = add_one(numbers.len() as u64);
+    println!("{GREETING} {count} {} {} {} {}", pair.1, numbers[1], ages["ada"], *boxed);
 }
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+static GREETING: &str = "hello";
 RUST
 cargo build --manifest-path "$FERROS_DEMO/Cargo.toml"
 ```
@@ -68,8 +83,9 @@ after its prologue; `continue` reaches its first statement (line 8). `bt` prints
 the current stack. `next` (`n`) reaches the call on line 9 without entering helpers.
 `step` (`s`) enters `add_one` after its prologue, at line 3. The second `bt` shows
 `add_one` above `main`. `finish` returns to `main` at the instruction following the
-call. `next` reaches the print on line 10. `continue` prints `result: 41` and reports
-`process exited with status 0`. `quit` ends the debugger.
+call. `next` reaches the print on line 10. `continue` prints `result: 41`, then the
+second line, `hello 4 two 20 36 -1`, and reports `process exited with status 0`. `quit`
+ends the debugger.
 
 Every breakpoint and step stop prints the function and `file:line` it stopped at, and
 the source line itself, below the `stopped:` line.
@@ -87,3 +103,71 @@ a process exit is reported as an exit. `finish` distinguishes recursive frames b
 their stack pointer, even when their return addresses are identical.
 
 For an interactive session, omit `--batch` and type the same commands at the prompt.
+
+## Inspect values
+
+The second half of `main` builds values to look at, then calls `add_one` again on line 17.
+This batch stops in that second call and reads values from both frames:
+
+```sh
+cat > "$FERROS_DEMO/values.ferros" <<'COMMANDS'
+break ferros_walkthrough::add_one
+continue
+continue
+locals
+up
+frame
+locals
+print point
+print point.x
+print pair.0
+print numbers[1]
+print ages["ada"]
+print *boxed
+print GREETING
+globals ferros_walkthrough
+down
+print value
+continue
+quit
+COMMANDS
+cargo run -p ferros -- launch --batch "$FERROS_DEMO/values.ferros" \
+  "$FERROS_DEMO/target/debug/ferros_walkthrough"
+```
+
+The first `continue` stops in the call from line 9 and the second in the call from
+line 17, after `result: 41` is printed. `locals` lists the selected frame's arguments and
+locals as `<name>: <type> = <value>`; in `add_one` that is `value: u64 = 3`.
+
+`up` selects the caller and prints it like one `backtrace` line, with `*` marking the
+selected frame: `#1 ... * in ferros_walkthrough::main at .../src/main.rs:17`. `frame`
+prints the selected frame again, and `frame <n>` selects frame `n`. `locals` now shows
+`main`'s variables, formatted by type:
+
+```text
+seed: u64 = 40
+result: u64 = 41
+point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 }
+pair: (u64, &str) = (40, "two")
+numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3)
+ages: std::collections::hash::map::HashMap<&str, i32, std::hash::random::RandomState, alloc::alloc::Global> = {"ada": 36}
+boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1
+```
+
+`print <path>` shows one value, or a value inside one: `print point.x` a field
+(`i32 = 3`), `print pair.0` a tuple field (`u64 = 40`), `print numbers[1]` an element
+(`i32 = 20`), `print ages["ada"]` a map value by key (`i32 = 36`), and `print *boxed`
+the value a `Box` holds (`i32 = -1`). A name that is no local falls back to the main
+executable's statics: `print GREETING` prints
+`GREETING (static ferros_walkthrough::GREETING): &str = "hello"`. `globals <filter>` lists
+the statics whose qualified name contains the filter, with their runtime addresses.
+
+`down` returns to `add_one`, where `print value` shows the argument again. Any stop,
+`continue` or step resets the selection to frame 0. The last `continue` prints
+`hello 4 two 20 36 -1` and the exit status.
+
+`help print` lists the full path syntax: enum variant fields, indexes written as `0x10`
+or `1_000`, `char` and `bool` map keys, dereferencing `Rc`, `Arc`, `Weak`, `Pin`, cells and
+`Cow`, and parentheses as in `(*name).field`. Function calls and operators are not
+supported. A value Ferros cannot read prints its reason, such as
+`<unavailable: optimized out>` for a variable the compiler did not keep at this PC.

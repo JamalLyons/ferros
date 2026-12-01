@@ -118,6 +118,10 @@ To give a program input in piped mode, use `--stdin`; in interactive mode, use `
 | `threads` | | List the threads; `*` marks the selected one |
 | `thread <index>` | | Select a thread by its index in `threads` |
 | `images` | | Load address and path of each loaded image (the address includes the ASLR slide) |
+| `frame [n]` | | Print the selected frame, or select frame `n` (0 is innermost; inline frames count, as in `backtrace`). Every stop, resume and `thread` selects frame 0 again |
+| `up [n]` / `down [n]` | | Select the frame `n` (default 1) callers out / calls in, and print it |
+| `locals` | | Arguments and locals of the selected frame, as `<name>: <type> = <value>` |
+| `print <path>` | | One local or static, or a field (`.x`, `.0`), element (`[n]`), map value (`["key"]`) or pointee (`*`) inside it; `help print` gives the syntax |
 | `globals [filter]` | | Statics of the main executable whose qualified name contains `filter`, as `<name>: <type> = <value> @ <runtime address>`; `print <name>` shows one |
 | `help [command]` | `h`, `?` | List the commands, or show one command's usage |
 
@@ -177,10 +181,11 @@ an error otherwise. It has no effect on `attach`.
 
 ### Adding a command
 
-Commands live in `src/repl/commands/`, one module per area (`process.rs`, `inspect.rs`,
-`threads.rs`, `breakpoints.rs`, `step.rs`, `images.rs`, `help.rs`). A command is a unit struct
-implementing `ReplCommand` (`names`, `summary`, `help`, `run`). To add one, put it in a new file and
-add one line to the `registry!` list in `src/repl/commands/mod.rs`.
+Commands live in `src/repl/commands/`, one module per area (`breakpoints.rs`, `frame.rs`,
+`globals.rs`, `help.rs`, `images.rs`, `inspect.rs`, `process.rs`, `stack.rs`, `step.rs`,
+`threads.rs`, `values.rs`). A command is a unit struct implementing `ReplCommand` (`names`,
+`summary`, `help`, `run`). To add one, put it in a new file and add one line to the
+`registry!` list in `src/repl/commands/mod.rs`.
 
 ## Platform Support
 

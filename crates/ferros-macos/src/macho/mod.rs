@@ -284,11 +284,14 @@ impl MachOIndex
     /// functions with the same encoding (and no LSDA) into one, so a real entry can lack
     /// an entry start. Rejecting every such symbol would hide real functions, and rejecting
     /// only local ones would keep exported `.alt_entry` labels. So the label is an entry
-    /// only when the instruction before it never falls through
+    /// only when the instruction before it (skipping `nop` alignment padding strictly
+    /// after the previous known start) never falls through
     /// ([`compact_unwind::ends_flow`]): code that falls into a label is that function's
     /// interior. A previous instruction that cannot be read is no evidence.
     fn compact_boundary(&self, memory: &mut dyn TargetMemory, address: u64) -> Boundary
     {
+        const MAX_PADDING_INSNS: usize = 16;
+
         let section = self.unwind_info.get_or_init(|| {
             let Some((at, size)) = self.layout.unwind_info_range() else {
                 return Vec::new();
@@ -311,14 +314,42 @@ impl MachOIndex
         let Some(previous) = address.checked_sub(4) else {
             return Boundary::Uncovered;
         };
-        match memory.read(Address::new(previous), 4) {
-            Ok(bytes) => match <[u8; 4]>::try_from(bytes.as_slice()) {
-                Ok(insn) if compact_unwind::ends_flow(u32::from_le_bytes(insn)) => Boundary::Start,
-                Ok(_) => Boundary::Interior,
-                Err(_) => Boundary::Uncovered,
-            },
-            Err(_) => Boundary::Uncovered,
+        let read_insn = |mem: &mut dyn TargetMemory, at: u64| -> Option<u32> {
+            let bytes = mem.read(Address::new(at), 4).ok()?;
+            <[u8; 4]>::try_from(bytes.as_slice()).ok().map(u32::from_le_bytes)
+        };
+        let Some(first) = read_insn(memory, previous) else {
+            return Boundary::Uncovered;
+        };
+        if compact_unwind::ends_flow(first) {
+            return Boundary::Start;
         }
+        if first != compact_unwind::NOP {
+            return Boundary::Interior;
+        }
+        let Some(floor) = self.table.previous_start(address) else {
+            return Boundary::Interior;
+        };
+        let mut cursor = previous;
+        for _ in 1..MAX_PADDING_INSNS {
+            if cursor <= floor {
+                break;
+            }
+            let Some(next) = cursor.checked_sub(4) else {
+                break;
+            };
+            let Some(insn) = read_insn(memory, next) else {
+                return Boundary::Uncovered;
+            };
+            if compact_unwind::ends_flow(insn) {
+                return Boundary::Start;
+            }
+            if insn != compact_unwind::NOP {
+                return Boundary::Interior;
+            }
+            cursor = next;
+        }
+        Boundary::Interior
     }
 }
 

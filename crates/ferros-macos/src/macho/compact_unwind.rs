@@ -191,13 +191,16 @@ pub(crate) enum Boundary
 ///
 /// ld merges adjacent functions with identical encodings (and no LSDA) into one entry, so
 /// a real entry inside such a run has no entry start. A caller that sees
-/// [`Boundary::Interior`] checks the previous instruction with [`ends_flow`]: a function
+/// [`Boundary::Interior`] checks the instruction before the symbol (skipping `nop`
+/// alignment padding up to the previous known start) with [`ends_flow`]: a function
 /// before a real entry ends in a return or branch, and an interior label usually follows
 /// an instruction that falls through to it.
 ///
 /// An entry that starts here with encoding 0 is also [`Boundary::Interior`]: older ld64
 /// gives an `.alt_entry` label inside a function its own entry without unwind information
-/// (#437), so only the previous instruction tells it from a function without any.
+/// (#437), so only the preceding instructions tell it from a real function without any.
+/// Real encoding-0 functions preceded by `bl` or inline data (with no terminator) print
+/// as bare addresses under this heuristic.
 pub(crate) fn boundary(section: &[u8], offset: u32) -> Boundary
 {
     match lookup(section, offset) {
@@ -206,6 +209,10 @@ pub(crate) fn boundary(section: &[u8], offset: u32) -> Boundary
         Some(_) => Boundary::Interior,
     }
 }
+
+/// Arm64 `nop` encoding (`0xd503201f`), skipped when scanning backwards across alignment
+/// padding after a terminating instruction.
+pub(crate) const NOP: u32 = 0xd503_201f;
 
 /// Whether the arm64 instruction `insn` never falls through to the next one: `b`, `br`,
 /// `braa`, `ret` (with or without pointer authentication), `brk`, or `udf` (zero padding).

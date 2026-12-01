@@ -41,10 +41,11 @@
 //! `LC_FUNCTION_STARTS` can include interior and `.alt_entry` labels. The mapped
 //! `__eh_frame` FDEs record a start and an explicit length. On arm64 ld keeps an FDE for
 //! few functions, so outside FDE coverage the mapped `__unwind_info` entries decide
-//! ([`super::compact_unwind::boundary`]): an entry start confirms a function, and a label
-//! inside an entry is one only when the instruction before it cannot fall through. Where
-//! neither covers the address, the lookup falls back to function starts when present, or
-//! the exact symbol alone.
+//! ([`super::compact_unwind::boundary`]): an entry start with unwind information confirms
+//! a function, while an entry with encoding 0 or a label inside an entry is one only when
+//! the instruction before it (skipping `nop` alignment padding up to the previous known
+//! start) cannot fall through. Where neither covers the address, the lookup falls back to
+//! function starts when present, or the exact symbol alone.
 //!
 //! Only symbols in executable sections (`S_ATTR_PURE_INSTRUCTIONS` or
 //! `S_ATTR_SOME_INSTRUCTIONS`) count, and only for a pc in the same section, so a pc
@@ -477,6 +478,22 @@ impl SymbolTable
         }
         Some(strx)
     }
+
+    /// Nearest known symbol or function start strictly before `address`.
+    pub(crate) fn previous_start(&self, address: u64) -> Option<u64>
+    {
+        let prev_sym = self.symbols[..self.symbols.partition_point(|&(start, _)| start < address)]
+            .last()
+            .map(|&(start, _)| start);
+        let prev_fn = self
+            .function_starts
+            .as_ref()
+            .and_then(|starts| starts[..starts.partition_point(|&start| start < address)].last().copied());
+        match (prev_sym, prev_fn) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
 }
 
 /// The function name of a raw symbol table name: Mach-O prefixes C-level names with an
@@ -718,6 +735,20 @@ mod tests
         let compact = |address| table.entry(Address::new(address), &ranges, |_| Boundary::Interior);
         assert_eq!(compact(start), Some(1));
         assert_eq!(compact(start + 0x40), None);
+    }
+
+    #[test]
+    fn previous_start_picks_the_closest_symbol_or_function_start()
+    {
+        let layout = SymtabLayout::from_header(&header(), 0x1_0000_0000).expect("layout");
+        let symbols = [nlist(1, N_SECT.0, 1, 0x1_0000_1000), nlist(2, N_SECT.0, 1, 0x1_0000_1040)].concat();
+        let table = layout
+            .parse_symbols(&symbols)
+            .with_function_starts(vec![0x1_0000_1000, 0x1_0000_1020, 0x1_0000_1040]);
+        assert_eq!(table.previous_start(0x1_0000_1000), None);
+        assert_eq!(table.previous_start(0x1_0000_1010), Some(0x1_0000_1000));
+        assert_eq!(table.previous_start(0x1_0000_1040), Some(0x1_0000_1020));
+        assert_eq!(table.previous_start(0x1_0000_1050), Some(0x1_0000_1040));
     }
 
     #[test]

@@ -220,6 +220,15 @@ fn function_pointer_skips_a_named_instruction_with_its_own_empty_compact_unwind_
     harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
 }
 
+/// A real function with encoding 0 in `__unwind_info` preceded by `ret` and `nop`
+/// alignment padding keeps its name (#437).
+#[test]
+fn function_pointer_names_an_aligned_empty_compact_unwind_entry_after_nop_padding()
+{
+    const EXPECTED: &[(&str, u64, bool)] = &[("ferros_bare_padded_prev", 0, true), ("ferros_bare_padded_entry", 8, true)];
+    harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
+}
+
 fn assert_function_pointer_names(t: &harness::TestContext, fixture: &Fixture, expected: &[(&str, u64, bool)])
 {
     let mut d = t.launch(fixture);

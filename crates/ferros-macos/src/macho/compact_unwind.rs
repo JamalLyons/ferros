@@ -175,6 +175,56 @@ pub(crate) fn lookup(section: &[u8], offset: u32) -> Option<CompactEntry>
     }
 }
 
+/// What `__unwind_info` says about a symbol's address, for naming function pointers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Boundary
+{
+    /// An entry starts here.
+    Start,
+    /// An entry covers the address and does not start there.
+    Interior,
+    /// No entry covers the address, or the section is malformed.
+    Uncovered,
+}
+
+/// Where `offset` (relative to the image header) lies among the entries of `section`.
+///
+/// ld merges adjacent functions with identical encodings (and no LSDA) into one entry, so
+/// a real entry inside such a run has no entry start. A caller that sees
+/// [`Boundary::Interior`] checks the instruction before the symbol (skipping `nop`
+/// alignment padding up to the previous known start) with [`ends_flow`]: a function
+/// before a real entry ends in a return or branch, and an interior label usually follows
+/// an instruction that falls through to it.
+///
+/// An entry that starts here with encoding 0 is also [`Boundary::Interior`]: older ld64
+/// gives an `.alt_entry` label inside a function its own entry without unwind information
+/// (#437), so only the preceding instructions tell it from a real function without any.
+/// Real encoding-0 functions preceded by `bl` or inline data (with no terminator) print
+/// as bare addresses under this heuristic.
+pub(crate) fn boundary(section: &[u8], offset: u32) -> Boundary
+{
+    match lookup(section, offset) {
+        None => Boundary::Uncovered,
+        Some(entry) if entry.function_offset == offset && entry.encoding != 0 => Boundary::Start,
+        Some(_) => Boundary::Interior,
+    }
+}
+
+/// Arm64 `nop` encoding (`0xd503201f`), skipped when scanning backwards across alignment
+/// padding after a terminating instruction.
+pub(crate) const NOP: u32 = 0xd503_201f;
+
+/// Whether the arm64 instruction `insn` never falls through to the next one: `b`, `br`,
+/// `braa`, `ret` (with or without pointer authentication), `brk`, or `udf` (zero padding).
+/// `bl` is excluded: the label after a call is its return address, inside the caller, so a
+/// function that ends in a call that never returns loses its successor's name instead.
+pub(crate) fn ends_flow(insn: u32) -> bool
+{
+    let branch_register = insn & 0xfe1f_0000 == 0xd61f_0000 && matches!((insn >> 21) & 0xf, 0 | 2 | 8);
+    let branch_immediate = insn & 0xfc00_0000 == 0x1400_0000;
+    branch_register || branch_immediate || insn & 0xffe0_001f == 0xd420_0000 || insn & 0xffff_0000 == 0
+}
+
 /// The arm64 unwind mode of an encoding (`UNWIND_ARM64_MODE_MASK`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Arm64Mode
@@ -345,6 +395,39 @@ pub(crate) mod tests
         s[regular_encoding..].copy_from_slice(&0x0100_0000_u32.to_le_bytes());
         let unknown = CompactUnwind::new(s.into(), 0);
         assert_eq!(unknown.lookup(Address::new(0x2000)), None);
+    }
+
+    #[test]
+    fn boundaries_and_flow_ends()
+    {
+        let s = section();
+        assert_eq!(boundary(&s, 0x1000), Boundary::Start);
+        assert_eq!(boundary(&s, 0x1004), Boundary::Interior);
+        assert_eq!(boundary(&s, 0x2000), Boundary::Start, "regular page");
+        assert_eq!(boundary(&s, 0x2004), Boundary::Interior, "regular page");
+        assert_eq!(boundary(&s, 0x10), Boundary::Uncovered);
+        let mut empty = s.clone();
+        let regular_encoding = empty.len() - 4;
+        empty[regular_encoding..].copy_from_slice(&0_u32.to_le_bytes());
+        assert_eq!(
+            boundary(&empty, 0x2000),
+            Boundary::Interior,
+            "an entry without unwind information"
+        );
+        for insn in [
+            0xd65f_03c0,
+            0xd65f_0bff,
+            0xd61f_0200,
+            0xd71f_081f,
+            0x1400_0002,
+            0xd420_0020,
+            0,
+        ] {
+            assert!(ends_flow(insn), "{insn:#x}");
+        }
+        for insn in [0xd503_201f, 0xd63f_0200, 0x9400_0002, 0x5400_0040, 0x9100_0000] {
+            assert!(!ends_flow(insn), "{insn:#x}");
+        }
     }
 
     #[test]

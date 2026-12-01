@@ -299,8 +299,8 @@ registers read through the `Backend`. It never runs target code.
   impl statics by their demangled linkage name. Values are read at the loaded address,
   so they follow the image's load slide.
 
-`Session` ties these together: `frame_variables` and `selected_frame_variables` and
-`format_variable`/`format_path` in
+`Session` ties these together: `frame_variables`, `selected_frame_variables`,
+`format_variable`, `format_variables`, and `format_path` in
 [`session/variables.rs`](../crates/ferros-core/src/session/variables.rs), and `statics`
 and `static_variable` in [`session/statics.rs`](../crates/ferros-core/src/session/statics.rs).
 Frame selection ([`session/frames.rs`](../crates/ferros-core/src/session/frames.rs):

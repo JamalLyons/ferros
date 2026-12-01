@@ -75,8 +75,9 @@ The session controller lives in `crates/ferros-core/src/controller/` ([#451](htt
 Policy that previously lived in `crates/ferros/src/repl/mod.rs` moves into the controller so every front end gets identical semantics:
 
 - **Target tracking & `at_entry`:** Stores whether the target was launched (`LaunchSpec`) or attached (`ProcessId`), enabling `run` to resume from entry or relaunch after exit while rejecting relaunch of an attached process.
-- **Signal suppression:** Terminal signal numbers (`suppress_on_continue`, `background_io` from `crates/ferros/src/platform.rs`) are passed into the controller as plain integer slices (no OS `cfg` in `ferros-core`). Signals in `suppress_on_continue` are not forwarded when resuming; all other held `StopEvent::Signal` stops use `Session::resume_with_signal()`.
+- **Signal suppression:** Terminal signal numbers (`suppress_on_continue`, `background_io` from `crates/ferros/src/platform.rs`) are passed into the controller as plain integer slices (no OS `cfg` in `ferros-core`). Signals in `suppress_on_continue` are not forwarded when resuming; the controller resumes them with `Session::resume()`. All other held `StopEvent::Signal` stops resume with `Session::resume_with_signal()`, which forwards the held signal.
 - **Request/reply + event stream:** Every operation (lifecycle, stepping, breakpoints, threads, frames, registers, memory, images, locals/print/globals, value-tree expansion, `interrupt`) is a request sent to the worker thread, which executes it and replies on a per-request channel. State transitions and target output emit asynchronous events (`stopped`, `continued`, `exited`, `output`, `breakpoint`) on the controller's event stream.
+- **One stop record per stop:** When a request waits for the target to stop (`run`, `continue`, `next`, `step`, `finish`, `stepi`, `kill`), the stop is reported once, as that request's `stop` response. The JSON front ends do not also emit a `stopped` or `exited` event for it. A `stopped` or `exited` event is emitted only for a stop no request is waiting on (for example after DAP `continue`, which replies before the target stops).
 - **Interruptible wait loop:** While `SessionState::Running`, the worker waits on `Session::wait(Some(slice))` in short slices (matching the 50 ms `WAIT_SLICE` in `crates/ferros/src/repl/interrupt.rs`) and drains pending requests between slices. An `interrupt` request (from Ctrl-C, JSON-RPC, DAP `pause`, or a live breakpoint edit) causes the worker to call `Session::interrupt()` and report the resulting stop.
 - **Shutdown on drop:** When the controller handle shuts down or its command channel closes, the worker releases the target cleanly—killing a launched process or restoring traps and detaching an attached process, matching `Debugger::finish` and `Session`'s drop contract.
 
@@ -97,7 +98,7 @@ Per **Owner Decision 4** ([#452](https://github.com/JamalLyons/ferros/issues/452
 3. **`Running`:**
    1. The controller marks an internal interrupt as active and calls `Session::interrupt()`.
    2. The controller waits for the next `StopEvent` via `Session::wait`:
-      - **Internal interrupt won (`StopEvent::Interrupted`):** The controller applies the breakpoint mutation (and any coalesced pending edits), emits a `breakpoint` event if sites changed, and immediately resumes execution using `Session`'s held-signal carry semantics (`carry_last_signal` / `resume_with_signal` when a non-suppressed signal is still held). Neither the internal `Interrupted` stop nor a synthetic `continued` event is emitted to front ends.
+      - **Internal interrupt won (`StopEvent::Interrupted`):** The controller applies the breakpoint mutation (and any coalesced pending edits), emits a `breakpoint` event if sites changed, and immediately resumes with `Session::resume_with_signal()` when a non-suppressed signal is still held, or `Session::resume()` otherwise. Neither the internal `Interrupted` stop nor a synthetic `continued` event is emitted to front ends.
       - **Concurrent real stop won (`Breakpoint`, `SingleStep`, `Signal`, `Fault`, `Other`):** The controller applies the breakpoint mutation while stopped (if applicable), reports the real `stopped` event to front ends, and **does not resume**. The real stop is never swallowed.
       - **Concurrent exit won (`Exited`, `Killed`):** The controller drains stdio, reports the terminal `exited` event, and replies to the breakpoint edit with the appropriate state/process-exited result or error. It **does not resume**.
 
@@ -124,11 +125,11 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 
 | Command | Aliases | Arguments | JSON Response `type` | Notes |
 |---|---|---|---|---|
-| `run` | `r` | *(none)* | `stop` or `launched` | At entry (`at_entry`), resumes and waits, returning `stop`. From `NotStarted` or `Exited`, relaunches stopped at entry and returns `launched` (with `pending_breakpoints`; rejects `attach` targets). |
+| `run` | `r` | *(none)* | `stop` or `launched` | At entry (`at_entry`), resumes and waits, returning `stop`. From `NotStarted` or `Exited`, relaunches stopped at entry and returns `launched` (with `pending_breakpoints`; rejects `attach` targets). Address breakpoints are deleted when the process ends; only file and function breakpoints carry over as pending. A stopped process that is not at entry returns `invalid_argument` ("the program has already started (use 'continue')"). |
 | `continue` | `c` | *(none)* | `stop` | Resumes all threads (forwarding non-suppressed held signal) and waits for next stop. |
 | `interrupt` | — | *(none)* | `stop` or `status` | In JSON/RPC while running, interrupts and yields `stop`; when already stopped, returns `status` (plain REPL prints `the process is already stopped`). |
-| `kill` | — | *(none)* | `stop` | Terminates process (`SIGKILL`) and returns terminal `stop` (`reason: "killed"`). |
-| `status` | — | *(none)* | `status` | Reports `state` (`not_started` \| `stopped` \| `running` \| `exited`), `pid`, `selected_thread`, and `last_stop`. |
+| `kill` | — | *(none)* | `stop` | Sends `SIGKILL` and returns the terminal `StopEvent` `Session::kill` returns: usually `reason: "killed"`, but an already-queued `exited` is returned unchanged. `BackendError::KillCleanup` returns `cleanup_failed`. |
+| `status` | — | *(none)* | `status` | Reports `state` (`not_started` \| `stopped` \| `running` \| `exited`), `pid`, `selected_thread`, `at_entry`, and `last_stop`. |
 | `quit` | `q`, `exit` | *(none)* | `quit` | Ends the session loop (`Flow::Quit`); teardown kills launched or detaches attached target. |
 | `next` | `n` | *(none)* | `stop` | Source-line step over calls on selected thread; other threads stay suspended. |
 | `step` | `s` | *(none)* | `stop` | Source-line step into calls with line info; skips calls without line info. |
@@ -140,7 +141,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `disable` | — | `<id>` | `breakpoint_toggled` | Disarms all sites of logical breakpoint `<id>` while keeping it in the list. |
 | `breakpoints` | `info-breakpoints` | *(none)* | `breakpoints_list` | Lists all `LogicalBreakpoint`s in ID order with `sites`, `enabled`, `hit_count`, and `pending`. |
 | `registers` | `regs` | *(none)* | `registers` | Selected thread's `architecture`, `pc`, `sp`, `fp`, `lr` (arm64), `status` (`cpsr`/`flags`), and general registers (`x0`..`x28` or `r0`..). |
-| `memory` | `x` | `<address> [len]` | `memory` | Reads `len` bytes (default 64, max 1 MiB = 1048576) at `address` with software traps hidden. |
+| `memory` | `x` | `<address> [len]` | `memory` | Reads `len` bytes (default 64, min 1, max 1 MiB = 1048576) at `address` with software traps hidden. |
 | `threads` | — | *(none)* | `threads_list` | Lists target threads with index, `thread_id`, and `selected` flag. |
 | `thread` | — | `[index]` | `thread_selected` | Without `index`, reports the currently selected thread; with `index`, selects that thread (resets selected frame to 0). |
 | `backtrace` | `bt` | `[n]` | `backtrace` | Selected thread's logical frames (innermost first, including `[inlined]`), up to `n` (default 256, min 1). |
@@ -148,7 +149,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `up` | — | `[n]` | `frame_selected` | Moves selection `n` callers out (default 1, min 1) and returns the newly selected `Frame`. |
 | `down` | — | `[n]` | `frame_selected` | Moves selection `n` calls in (default 1, min 1) and returns the newly selected `Frame`. |
 | `images` | — | *(none)* | `images_list` | Lists loaded images with `path`, `load_address`, `role`, and `build_id`. |
-| `help` | `h`, `?` | `[command]` | `help` | Without argument, lists all commands and summaries; with `command`, returns detailed help for that command or alias. |
+| `help` | `h`, `?` | `[command]` | `help` | Without argument, `commands` lists every command; with `command`, `commands` holds one entry with its detailed `help`. |
 | `locals` | — | *(none)* | `locals` | Lists arguments and local variables visible in the selected frame as `Variable` objects. |
 | `print` | — | `<path>` | `print` | Evaluates a `values::path` (`name`, `.field`, `.0`, `[n]`, `[key]`, `*`, `(...)`, or static fallback) in the selected frame and returns a `Variable` + `is_static`. |
 | `globals` | — | `[filter]` | `globals` | Lists main executable statics (matching optional substring `filter`) as `Variable` objects with `file_address` and runtime `address`. |
@@ -160,7 +161,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 ### Versioning and Encoding Conventions
 
 - **`version` field:** Every envelope includes `"version": 1` (unsigned 32-bit integer). Additive optional fields preserve `version: 1`; breaking field removals, renames, or semantic changes increment `version`.
-- **Addresses:** Encoded as lowercase `0x`-prefixed hex strings without zero-padding (e.g. `"0x100003f40"`, matching `Address::Display` and `repl/output.rs`).
+- **Addresses:** Encoded as lowercase `0x`-prefixed hex strings without zero-padding (e.g. `"0x100003f40"`, the `{:#x}` form `describe_stop` uses). This deliberately differs from `Address::Display` and the register and backtrace text, which pad to 16 digits; JSON never pads.
 - **Large identifiers:** `FrameId` is `u128` (`crates/ferros-core/src/types/stack.rs`), which exceeds JSON's exact 53-bit integer range. `FrameId` is always serialized as a lowercase hex string (`"0x..."`). `pid` (`u32`), `thread_id` (`u64`), `breakpoint_id` (`u64`), `hit_count` (`u64`), and `children_handle` (`u64`) are JSON numbers.
 - **No prompts or ANSI escapes:** JSON output is compact single-line JSON (`serde_json::to_string`), newline-terminated, with zero prompts or color codes. Logs remain file-only (`ferros-utils`).
 
@@ -236,7 +237,7 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `reason` | `string` | One of `"breakpoint"`, `"single_step"`, `"signal"`, `"fault"`, `"interrupted"`, `"exited"`, `"killed"`, `"other"`. |
 | `terminal` | `bool` | `true` for `"exited"` and `"killed"` (`StopEvent::is_terminal()`), `false` otherwise. |
 | `thread_id` | `u64 \| null` | Stopping thread (`StopEvent::thread()`), if any. |
-| `pc` | `string \| null` | Hex PC at stop (raw trap PC for `Breakpoint`, read register PC for `SingleStep`/`Fault` when available). |
+| `pc` | `string \| null` | Hex PC at stop. For `Breakpoint` this is the trap address `Session::wait` returns after `Arch::pc_after_trap` (the address `breakpoint_hit` matches), not the raw `Backend::wait` value; for `SingleStep`/`Fault`, the thread's PC when available. |
 | `breakpoint_id` | `u64 \| null` | Logical breakpoint ID from `Session::breakpoint_hit()` when `reason == "breakpoint"` and matched; `null` for raw traps. |
 | `signal` | `i32 \| null` | Signal number for `"signal"` or `"killed"`. |
 | `suppressed` | `bool \| null` | Present on `"signal"` when terminal job-control policy suppresses delivery on continue. |
@@ -244,7 +245,7 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `exit_code` | `i32 \| null` | Process exit status for `"exited"`. |
 | `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`). |
 | `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. |
-| `source_line` | `string \| null` | Single source line text when `location.file` is readable and absolute (omitted/`null` otherwise). |
+| `source_line` | `string \| null` | The raw source line text, trailing whitespace trimmed, when `location.file` is absolute and readable; `null` otherwise. Unlike the REPL, JSON does not prefix the line number. |
 
 ```json
 {
@@ -285,7 +286,9 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 
 **Stable Error Code Mapping:**
 
-| Error `code` | Source (`DebuggerError`, `BackendError`, `SourceLookupError`, CLI/RPC) | JSON-RPC `code` |
+Session methods return `DebuggerError`. `From<BackendError>` turns `BackendError::PermissionDenied` into `DebuggerError::PermissionDenied` and wraps every other backend error as `DebuggerError::Backend(..)`; the `BackendError` rows below match that wrapped value.
+
+| Error `code` | Source (`DebuggerError`, `DebuggerError::Backend(BackendError)`, `SourceLookupError`, CLI/RPC) | JSON-RPC `code` |
 |---|---|---|
 | `parse_error` | Malformed JSON line on stdin | `-32700` |
 | `invalid_request` | Missing/invalid envelope or JSON-RPC fields | `-32600` |
@@ -295,7 +298,8 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 | `not_stopped` | `DebuggerError::NotStopped` | `-32002` |
 | `already_attached` | `DebuggerError::AlreadyAttached` | `-32003` |
 | `not_running` | `DebuggerError::NotRunning` | `-32004` |
-| `process_not_found` | `DebuggerError::ProcessNotFound` or `BackendError::NotFound` | `-32005` |
+| `process_not_found` | `DebuggerError::ProcessNotFound` | `-32005` |
+| `not_found` | `BackendError::NotFound` (a process, thread, or program the backend could not find) | `-32022` |
 | `thread_not_found` | `DebuggerError::ThreadNotFound` | `-32006` |
 | `no_thread_selected` | `DebuggerError::NoThreadSelected` | `-32007` |
 | `breakpoint_not_found` | `DebuggerError::NoBreakpoint`, `DebuggerError::BreakpointIdNotFound` | `-32008` |
@@ -322,7 +326,7 @@ Mirrors `LogicalBreakpoint`, `BreakpointLocation`, and `BreakpointSite` (`crates
 |---|---|---|
 | `id` | `u64` | `LogicalBreakpointId::raw()` (1-based). |
 | `location` | `object` | `{ "kind": "line", "file": string, "line": u32 }` \| `{ "kind": "function", "function": string }` \| `{ "kind": "address", "address": string }`. |
-| `enabled` | `bool` | Whether all sites are armed (or enabled once resolved if pending). |
+| `enabled` | `bool` | Whether the breakpoint is enabled (armed once resolved if pending). `false` after a failed re-arm may leave some sites still trapping. |
 | `hit_count` | `u64` | Total stops across its sites while enabled. |
 | `pending` | `string \| null` | `null` when resolved; reason string when unresolved. |
 | `sites` | `BreakpointSite[]` | Resolved traps: `{ "address": string, "function": string \| null, "file": string \| null, "line": u32 \| null }`. |
@@ -350,7 +354,7 @@ Mirrors `LogicalBreakpoint`, `BreakpointLocation`, and `BreakpointSite` (`crates
 
 #### 4. `Frame` (`frame`)
 
-Mirrors `StackFrame` (`crates/ferros-core/src/types/stack.rs`).
+Built from `StackFrame` (`crates/ferros-core/src/types/stack.rs`). `StackFrame::parameters` is intentionally omitted: `locals` carries argument values. `selected` is session state (`selected_frame == index`), not a `StackFrame` field.
 
 | Field | Type | Description |
 |---|---|---|
@@ -407,8 +411,8 @@ Grounded in `values::scope::Variable`, `values::format::ValueFormatter` (`crates
 | `value` | `string` | Summary rendered by `ValueFormatter` / pretty-printers (or `<unavailable: reason>`). |
 | `available` | `bool` | `false` when the value could not be read (`Unavailable`). |
 | `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`. |
-| `address` | `string \| null` | Target runtime address (`0x...`) when memory-backed. |
-| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. |
+| `address` | `string \| null` | Target runtime address (`0x...`) when the location is `ValueLocation::Memory`; `null` otherwise. |
+| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. New: `values::scope::Variable` sorts formal parameters first but drops the tag today, so [#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455) must keep it. |
 | `children_handle` | `u64 \| null` | Stop-scoped lazy expansion handle from [#450](https://github.com/JamalLyons/ferros/issues/450); `null` for leaves, invalidated on resume. |
 | `has_children` | `bool` | `true` when expanding `children_handle` yields fields, elements, or pointees. |
 | `older_release_note` | `string \| null` | Present when a stdlib type came from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`). |
@@ -458,7 +462,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`breakpoint_deleted`:** `{ "id": u64 }`.
 - **`breakpoint_toggled`:** `{ "id": u64, "enabled": bool }`.
 - **`breakpoints_list`:** `{ "breakpoints": Breakpoint[] }`.
-- **`registers`:** `{ "thread_id": u64, "architecture": "arm64" | "x86_64", "pc": string, "sp": string, "fp": string, "lr": string | null, "status_name": "cpsr" | "flags", "status": string, "general": [{ "name": string, "value": string }] }`.
+- **`registers`:** `{ "thread_id": u64, "architecture": "arm64" | "x86_64" | string, "pc": string, "sp": string, "fp": string, "lr": string | null, "status_name": "cpsr" | "flags", "status": string, "general": [{ "name": string, "value": string }] }`.
 - **`memory`:** `{ "address": string, "length": usize, "hex": string }` (lowercase hex byte string, trap bytes hidden).
 - **`threads_list`:** `{ "selected_thread": u64 | null, "threads": [{ "index": usize, "thread_id": u64, "selected": bool }] }`.
 - **`thread_selected`:** `{ "index": usize | null, "thread_id": u64 | null }`.
@@ -490,6 +494,8 @@ Both machine CLI modes share the same `ferros-protocol` response, event, and err
 
 ### 2. JSON-RPC 2.0 Stdio Loop (`ferros rpc`)
 
+Owner decision 2 puts the JSON-RPC stdio loop under the `--json` work; its entry point is the `ferros rpc` subcommand, not a `--json` flag value. `--json` alone selects JSON-lines.
+
 Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc attach <pid>` ([#457](https://github.com/JamalLyons/ferros/issues/457)):
 
 - **Framing:** Newline-delimited JSON-RPC 2.0 objects on stdin and stdout (one JSON object per `\n`-terminated line).
@@ -511,7 +517,7 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 |---|---|---|
 | `supportsConfigurationDoneRequest` | `true` | Client finishes initial breakpoints before execution begins. |
 | `supportsFunctionBreakpoints` | `true` | Maps to `BreakpointLocation::Function`. |
-| `supportsTerminateRequest` | `true` | Maps to `kill` / graceful termination. |
+| `supportsTerminateRequest` | `true` | Maps to `kill` (`SIGKILL`). Not a graceful shutdown. |
 | `supportsEvaluateForHovers` | `true` | Evaluates `values::path` expressions in a frame. |
 | `supportsSingleThreadExecutionRequests` | `false` | `continue` resumes all threads; `next`/`stepIn`/`stepOut` step the requested thread while suspending peers. |
 | `supportsConditionalBreakpoints` | `false` | Not in Phase 3. |
@@ -536,17 +542,17 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 - **Requests:**
   - `initialize`: returns the capability table above and emits the `initialized` event once ready for configuration requests.
   - `launch`: parses `program`, `args`, `cwd`, `env`, `stopOnEntry`; enables stdio capture (`StdioSpec::Path`), launches stopped at entry, and holds release until `configurationDone`.
-  - `attach`: attaches by `pid` (with optional `stopOnEntry` behavior—either stays stopped on entry or resumes on `configurationDone`).
+  - `attach`: attaches by `pid`. The process stops wherever it was (there is no entry point) and stays stopped through configuration; `configurationDone` resumes it. `stopOnEntry` applies to `launch` only.
   - `configurationDone`: finishes startup configuration; resumes if `stopOnEntry` is false, or emits `stopped` (`reason: "entry"`) if `stopOnEntry` is true.
   - `threads`: queries controller thread list and maps `ThreadId::raw()` to DAP `Thread { id: i64, name }`.
   - `disconnect`: ends debug session (kills launched target if `terminateDebuggee` is true/default, detaches attached target).
-  - `terminate`: kills launched target (or terminates per DAP semantics).
+  - `terminate`: kills the launched target with `SIGKILL` (same as `kill`; there is no graceful shutdown in Phase 3).
   - Any unsupported request returns a DAP response with `success: false` and a clear error `message`.
 - **Events:**
   - `initialized`: emitted after `initialize` response.
   - `stopped`: emitted on entry (if `stopOnEntry`) and whenever the controller reports a non-terminal stop (`allThreadsStopped: true`, `threadId` set when known).
-  - `continued`: emitted when execution resumes (`allThreadsContinued: true`).
-  - `exited`: emitted with `exitCode` on `StopEvent::Exited`.
+  - `continued`: emitted when execution resumes. `allThreadsContinued: true` for `continue` and `run` from entry; for `next`/`stepIn`/`stepOut`, `allThreadsContinued: false` with `threadId` set to the stepped thread, since peers stay suspended.
+  - `exited`: emitted with `exitCode` on `StopEvent::Exited`. `StopEvent::Killed` has no exit code, so it emits no `exited` event, only `terminated`.
   - `terminated`: emitted after process exit/kill and stdio drain.
   - `output`: emitted for captured debuggee output (`category: "stdout" | "stderr"`, `output: text`).
 
@@ -555,7 +561,7 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#452](https://github.com/JamalLyons/ferros/issues/452), and [#458](https://github.com/JamalLyons/ferros/issues/458).
 
 - **Requests:**
-  - `setBreakpoints`: DAP sends the complete breakpoint list for one `Source.path`. The adapter diffs that list against the controller's existing `LogicalBreakpoint`s for that path—removing deleted lines and adding new `file:line` breakpoints (using the controller's live interrupt-apply-resume path if running)—and returns each DAP `Breakpoint` with `id`, `verified`, resolved `line`, and `message` if pending.
+  - `setBreakpoints`: DAP sends the complete breakpoint list for one `Source.path`. The adapter diffs that list against the controller's existing `LogicalBreakpoint`s for that path—removing deleted lines and adding new `file:line` breakpoints (the DAP `column` is ignored: `BreakpointLocation::Line` has no column) (using the controller's live interrupt-apply-resume path if running)—and returns each DAP `Breakpoint` with `id`, `verified`, resolved `line`, and `message` if pending.
   - `setFunctionBreakpoints`: replaces function breakpoints by diffing `LogicalBreakpoint`s for `BreakpointLocation::Function` and returning `verified` status.
   - `setExceptionBreakpoints`: accepts empty `filters: []` as a no-op (editors send this unconditionally during startup); rejects non-empty filters.
   - `continue`: resumes all threads and emits `continued`.
@@ -566,12 +572,12 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#452](https:/
 - **Events:**
   - `breakpoint`: emitted with `reason: "changed"` when pending breakpoints resolve at launch/image load.
 - **Stop-reason mapping (`StopEvent` → DAP `stopped.reason`):**
-  - `StopEvent::Breakpoint` → `"breakpoint"` (with `hitBreakpointIds` when `breakpoint_hit()` matches)
+  - `StopEvent::Breakpoint` → `"breakpoint"` (`hitBreakpointIds` holds the single id `breakpoint_hit()` returns: the lowest enabled id at that pc)
   - `StopEvent::SingleStep` → `"step"`
   - `StopEvent::Interrupted` → `"pause"`
   - `StopEvent::Signal` / `StopEvent::Fault` → `"exception"` (with `text` describing the signal or `FaultKind`)
   - Initial `stopOnEntry` stop → `"entry"`
-  - `StopEvent::Other` → `"pause"` (or `"exception"` with `description` / `text`)
+  - `StopEvent::Other` → `"pause"`, with the raw reason string in `text`
 
 #### 3. Stack, Scopes, Variables, and Evaluate ([#460](https://github.com/JamalLyons/ferros/issues/460))
 
@@ -579,11 +585,11 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#450](https:/
 
 - **Stop-scoped handle table:** All DAP `frameId` (`i64`) and `variablesReference` (`i64`, > 0) handles are allocated per stop and invalidated on any resume/step. Any request presenting a stale handle from an earlier stop returns `success: false` (`stale_handle`), never stale data.
 - **Requests:**
-  - `stackTrace`: queries explicit-`ThreadId` `stack_trace_with_registers` (backed by the per-stop stack cache from [#449](https://github.com/JamalLyons/ferros/issues/449)), applies `startFrame`/`levels` slicing, assigns stop-scoped `i64` frame IDs mapped to `FrameId`, and returns `StackFrame` entries with `source` (`SourceLocation::file`), `line`, `column`, `instructionPointerReference` (`pc`), and `presentationHint` (`"subtle"` for unsymbolicated frames, `"label"` / inline annotation for `[inlined]` frames).
+  - `stackTrace`: queries explicit-`ThreadId` `stack_trace_with_registers` (backed by the per-stop stack cache from [#449](https://github.com/JamalLyons/ferros/issues/449)), applies `startFrame`/`levels` slicing, assigns stop-scoped `i64` frame IDs mapped to `FrameId`, and returns `StackFrame` entries with `source` (`SourceLocation::file`), `line`, `column`, `instructionPointerReference` (`pc`), and `presentationHint: "subtle"` for unsymbolicated frames. Inlined frames are ordinary DAP frames whose `name` ends in ` [inlined]`, matching `backtrace`; `"label"` is not used.
   - `scopes`: for a `frameId`, returns three DAP `Scope` entries with stop-scoped `variablesReference` handles:
     1. **Locals** (`presentationHint: "locals"`, `expensive: false`): frame arguments and local variables.
     2. **Statics** (`expensive: true`): main-executable statics (`Session::statics`).
-    3. **Registers** (`presentationHint: "registers"`, `expensive: false`): registers for that frame (`FrameRegisters` / `Registers` for frame 0).
+    3. **Registers** (`presentationHint: "registers"`, `expensive: false`): registers for that frame. Frame 0 uses named `Registers`; deeper frames have only `FrameRegisters`, an array indexed by DWARF register number, so #460 adds a per-architecture DWARF-number-to-name table for this scope.
   - `variables`: expands a `variablesReference` handle (scope root or lazy value-tree node from [#450](https://github.com/JamalLyons/ferros/issues/450)), honoring `start` and `count` paging for collections (`Vec`, slices, maps, structs, enums) and returning child `Variable` entries with `name`, `value`, `type`, and nested `variablesReference` (`0` for leaves).
   - `evaluate`: parses `arguments.expression` with `values::path::Path` in the context of `arguments.frameId` (locals first, then static fallback, identical to `print <path>`), returning `result`, `type`, and an expandable `variablesReference` if the resulting value has children. Supports `"hover"`, `"watch"`, and `"repl"` contexts without mutating target state.
 
@@ -598,7 +604,7 @@ The following items are explicitly excluded from Phase 3 ([#362](https://github.
 - **Full Rust expression evaluation:** Operators, function calls, and MIR interpretation wait for the `ferros-mir` epic; Phase 3 evaluates `values::path` only.
 - **Advanced breakpoints:** Conditional breakpoints, hit-count conditions, logpoints, hardware breakpoints, and data breakpoints/watchpoints.
 - **DAP inspection/mutation extras:** `setVariable`, `setExpression`, `disassemble`, `readMemory`, `writeMemory`, `restart`, `stepBack`, and `exceptionInfo`.
-- **Target `stdin` forwarding from editors/RPC:** Launched debuggees in JSON/RPC/DAP modes use `/dev/null` or `--stdin FILE`; interactive terminal input stays `--terminal` in the plain REPL.
+- **Target `stdin` forwarding from editors/RPC:** Launched debuggees in JSON/RPC/DAP modes use `StdioSpec::Null` or `--stdin FILE`; interactive terminal input stays `--terminal` in the plain REPL.
 - **TCP transport for JSON-RPC:** `ferros rpc` is stdio-only (`ferros dap` allows optional `--port` for adapter debugging).
 - **Linux and Windows backends:** `ferros-core` and `ferros-protocol` stay OS-neutral, while macOS remains the only implemented backend in Phase 3.
 - **Async task/future debugging:** Phase 4 (depends on Phase 2 and a separate future epic).

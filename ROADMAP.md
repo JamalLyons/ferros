@@ -9,7 +9,7 @@ _Last updated: 2026-11-30_
 1. Phase 1 ([#26](https://github.com/JamalLyons/ferros/issues/26)) — done. Closed 2026-11-24.
 2. Phase 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) — done. Closed 2026-11-26.
 3. Phase 2 ([#380](https://github.com/JamalLyons/ferros/issues/380)) — inspecting values (`frame`, `locals`, `print`, `globals`, and the type layer). Shipped.
-4. Phase 3 — editor integration (Debug Adapter Protocol).
+4. Phase 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)) — session controller, JSON CLI, and DAP server ([interface-layer design](docs/design/interface-layer.md)).
 5. Phase 4 — async debugging. Depends on Phase 2.
 
 The owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is unblocked. It runs independently of Phase 2 and does not gate it.
@@ -70,7 +70,7 @@ _`ferros-ui` is currently excluded from the workspace while it is rebuilt; `ferr
 ## Cross-cutting initiatives
 
 - [ ] **MIR integration:** Ingest MIR from `ferros-mir` to correlate machine state with high-level Rust constructs (drops, pattern matches, async state machines) and expose that context through CLI/UI.
-- [ ] **Unified protocol:** Finalize `ferros-protocol` so CLI and TUI can both talk to headless debugger cores locally or remote, enabling IDE integrations later.
+- [ ] **Unified protocol:** Finalize `ferros-protocol` so CLI and TUI can both talk to headless debugger cores locally or remote, enabling IDE integrations later (see [interface-layer design](docs/design/interface-layer.md)).
 - [ ] **Documentation & tutorials:** A walkthrough is in `docs/walkthrough.md` (build a small program, break, step, backtrace, then `frame`/`up`/`down`, `locals`, `print` and `globals`). The owner walkthrough [#40](https://github.com/JamalLyons/ferros/issues/40) is unblocked now that Phase 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) closed on 2026-11-26. It runs independently of Phase 2 and does not gate it. There is no async-debugging guide.
 - [ ] **CI & QA:** Linux CI builds the workspace and tests `ferros-core`. macOS CI runs format, clippy, unit tests, and the arm64 integration suite (`.github/workflows/rust.yml`). Attach/launch is not run on Linux or Windows, and there are no nightly stress tests.
 - [ ] **Telemetry & crash reporting:** Capture anonymized crash dumps/hangs (opt-in) so stability matches production debuggers that ship with OS toolchains.

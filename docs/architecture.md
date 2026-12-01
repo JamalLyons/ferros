@@ -23,7 +23,7 @@ This document provides a comprehensive guide to Ferros' architecture, designed t
 
 ## Introduction
 
-Ferros is a Rust-native debugger built as a workspace of multiple crates. The verified engine launches a macOS arm64 process, stops, steps, prints a backtrace, and reads and formats the values in a selected frame. Ownership, lifetimes, and MIR are goals, not current behavior: `ferros-mir` is an empty crate, and the engine does not track borrows or lifetimes. Open design choices are recorded in [`docs/adr/`](adr/README.md).
+Ferros is a Rust-native debugger built as a workspace of multiple crates. The verified engine launches a macOS arm64 process, stops, steps, prints a backtrace, and reads and formats the values in a selected frame. Ownership, lifetimes, and MIR are goals, not current behavior: `ferros-mir` is an empty crate, and the engine does not track borrows or lifetimes. Open design choices are recorded in [`docs/adr/`](adr/README.md), and the Phase 3 controller, JSON contract, and DAP design is in [`docs/design/interface-layer.md`](design/interface-layer.md).
 
 The architecture follows a **layered design** where each crate has a specific responsibility, allowing for clean separation of concerns and easy extensibility.
 
@@ -415,6 +415,8 @@ The `ferros-protocol` crate is currently a placeholder for future remote debuggi
 - Support for remote debugging over network
 
 **Code Reference**: [`crates/ferros-protocol/src/lib.rs`](../crates/ferros-protocol/src/lib.rs)
+
+**Design Reference**: [`docs/design/interface-layer.md`](design/interface-layer.md)
 
 ---
 

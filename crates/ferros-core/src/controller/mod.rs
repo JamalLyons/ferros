@@ -1,0 +1,556 @@
+//! # Controller: one thread that owns the [`Session`]
+//!
+//! A front end (the command loop, and later a TUI, JSON or DAP server) does not hold a
+//! [`Session`]. It holds a [`Controller`], a handle to a worker thread that owns the
+//! session and is the only thread that ever calls it, as the
+//! [backend threading rules](crate::backend#threading) require. The handle sends
+//! [`Request`]s and gets one [`Response`] for each; the worker publishes what the
+//! target does on its own as [`ControllerEvent`]s.
+//!
+//! ```text
+//!  front end                         worker thread ("ferros-controller")
+//!  ---------                         -----------------------------------
+//!  Controller::resume  --Request-->  Session::resume ... publishes Continued
+//!                      <-Response--
+//!  Controller::next_event <-------   Session::wait(slice), slice after slice;
+//!  Interrupter::interrupt --Req-->     requests are served between slices
+//!                                    publishes Stopped or Exited
+//! ```
+//!
+//! Concurrency is plain [`std::thread`] and [`std::sync::mpsc`]; there is no async runtime.
+//!
+//! ## Policy kept here
+//!
+//! - **Target**: how the process was obtained ([`Target`]); [`Request::Relaunch`] starts a
+//!   launched program again.
+//! - **At entry**: whether the process is at its initial stop and has never run
+//!   ([`Status::at_entry`]).
+//! - **Signals on continue**: [`ResumeMode::Continue`] passes a held signal back to the
+//!   program, except the ones in [`ControllerOptions::suppress_on_continue`]. The
+//!   numbers are data from the platform; this crate names none.
+//! - **Waiting**: while the program runs, the worker waits in slices of
+//!   [`ControllerOptions::wait_slice`] and serves requests between them, so an
+//!   [`Interrupter`] on any thread can stop the program.
+//!
+//! ## Events
+//!
+//! Every successful resume publishes [`ControllerEvent::Continued`], followed later by
+//! exactly one of [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`] or
+//! [`ControllerEvent::WaitFailed`]. A [`Request::Kill`] also publishes
+//! [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end
+//! that only cares about the next run can [`drain_events`](Controller::drain_events)
+//! before it resumes.
+//!
+//! ## Shutdown
+//!
+//! Dropping the [`Controller`] releases the process as [`Request::Release`] does (a
+//! launched process is killed, a stopped attached one is detached; a running attached
+//! one is left to the session's drop, which interrupts and detaches it), then ends and
+//! joins the worker. [`Interrupter`]s that outlive the handle report an error.
+//!
+//! ## Example
+//!
+//! ```
+//! use ferros_core::backend::mock::MockBackend;
+//! use ferros_core::controller::{
+//!     Controller, ControllerEvent, ControllerOptions, ResumeMode, Target,
+//! };
+//! use ferros_core::objfile::mock::MockObjectFormat;
+//! use ferros_core::{LaunchSpec, Session, StopEvent};
+//!
+//! let mock = MockBackend::new();
+//! mock.script(ferros_core::backend::mock::MockStop::new(
+//!     StopEvent::Exited { code: 0 },
+//! ));
+//! let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+//! let controller = Controller::spawn(session, ControllerOptions::default());
+//! controller
+//!     .start(Target::Launch(LaunchSpec::new("/bin/prog")))
+//!     .unwrap();
+//! controller.resume(ResumeMode::Continue).unwrap();
+//! assert!(matches!(
+//!     controller.next_event(None),
+//!     Ok(Some(ControllerEvent::Continued))
+//! ));
+//! assert!(matches!(
+//!     controller.next_event(None),
+//!     Ok(Some(ControllerEvent::Exited(StopEvent::Exited { code: 0 })))
+//! ));
+//! ```
+
+mod worker;
+
+use std::fmt;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use crate::backend::{LaunchSpec, StopEvent};
+use crate::error::{DebuggerError, Result};
+use crate::session::{ProcessOwnership, Session, SessionState};
+use crate::types::{ProcessId, ThreadId};
+
+/// Default length of each [`Session::wait`] slice while the program runs.
+pub const DEFAULT_WAIT_SLICE: Duration = Duration::from_millis(50);
+
+/// How the session got its process, and how [`Request::Relaunch`] starts it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target
+{
+    /// Started from this spec; it can be launched again after it ended.
+    Launch(LaunchSpec),
+    /// Attached to this pid; it cannot be restarted.
+    Attach(ProcessId),
+}
+
+/// Settings of a [`Controller`], fixed when it is spawned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControllerOptions
+{
+    /// Signals that [`ResumeMode::Continue`] does not pass back to the program when the
+    /// last stop was one of them (for example the platform's terminal interrupt and
+    /// terminal stop signals). Any other held signal is passed on.
+    pub suppress_on_continue: Vec<i32>,
+    /// Longest single [`Session::wait`] while the program runs; requests (an interrupt)
+    /// are served between slices.
+    pub wait_slice: Duration,
+}
+
+impl Default for ControllerOptions
+{
+    fn default() -> Self
+    {
+        Self {
+            suppress_on_continue: Vec::new(),
+            wait_slice: DEFAULT_WAIT_SLICE,
+        }
+    }
+}
+
+/// How a [`Request::Resume`] lets the program run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ResumeMode
+{
+    /// Resume every thread. A held signal is passed on unless it is in
+    /// [`ControllerOptions::suppress_on_continue`]; a fault holds none.
+    Continue,
+    /// Execute one instruction of this thread ([`Session::step_instruction`]).
+    StepInstruction(ThreadId),
+    /// One source line over calls ([`Session::step_over`]).
+    StepOver,
+    /// One source line into calls ([`Session::step_into`]).
+    StepInto,
+    /// Run to the caller of the current frame ([`Session::step_out`]).
+    StepOut,
+}
+
+/// What [`Request::Release`] did to the process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Released
+{
+    /// The launched process with this pid was killed.
+    Killed(ProcessId),
+    /// The attached process with this pid was detached and keeps running.
+    Detached(ProcessId),
+}
+
+/// A snapshot of the controller and its session, answered by [`Request::Status`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status
+{
+    /// The session's state.
+    pub state: SessionState,
+    /// The process, if there is one.
+    pub pid: Option<ProcessId>,
+    /// Whether the process was launched or attached.
+    pub ownership: Option<ProcessOwnership>,
+    /// The target of the last successful start, if any.
+    pub target: Option<Target>,
+    /// The process is at its initial stop and has never run.
+    pub at_entry: bool,
+    /// A resume succeeded and its stop has not been published yet.
+    pub running: bool,
+}
+
+/// Work run on the controller thread with the session ([`Request::WithSession`]).
+pub struct SessionTask(Box<dyn FnOnce(&mut Session) + Send>);
+
+impl SessionTask
+{
+    /// Wrap `task`.
+    pub fn new(task: impl FnOnce(&mut Session) + Send + 'static) -> Self
+    {
+        Self(Box::new(task))
+    }
+}
+
+impl fmt::Debug for SessionTask
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        f.write_str("SessionTask")
+    }
+}
+
+/// A request to the controller thread. Each is answered with one [`Response`] (or an
+/// error) in the order sent.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Request
+{
+    /// Launch or attach. Answered with [`Response::Started`].
+    Start(Target),
+    /// Launch the [`Target::Launch`] program again after it ended. Answered with
+    /// [`Response::Started`].
+    Relaunch,
+    /// Let the stopped program run. Answered with [`Response::Resumed`] once it runs;
+    /// its stop is published as an event.
+    Resume(ResumeMode),
+    /// Ask a running program to stop; does nothing while it is stopped. Answered with
+    /// [`Response::Done`]; the stop is published as an event.
+    Interrupt,
+    /// Terminate the program. Answered with [`Response::Killed`]; also published as
+    /// [`ControllerEvent::Exited`].
+    Kill,
+    /// Detach from the stopped program. Answered with [`Response::Done`].
+    Detach,
+    /// Kill a launched process or detach a stopped attached one. Answered with
+    /// [`Response::Released`].
+    Release,
+    /// Answered with [`Response::Status`].
+    Status,
+    /// Run a task with the session. Answered with [`Response::Done`] after it ran.
+    WithSession(SessionTask),
+}
+
+/// The answer to a [`Request`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Response
+{
+    /// The process was launched or attached.
+    Started(ProcessId),
+    /// The program runs; its stop will be published.
+    Resumed,
+    /// The program was killed; the event that records it.
+    Killed(StopEvent),
+    /// What a release did, or `None` when there was nothing to release.
+    Released(Option<Released>),
+    /// The snapshot asked for.
+    Status(Status),
+    /// The request was carried out.
+    Done,
+}
+
+/// Something the target did, published asynchronously by the controller thread.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ControllerEvent
+{
+    /// A resume succeeded: the program runs.
+    Continued,
+    /// The program stopped (breakpoint, step, signal, fault, interrupt).
+    Stopped(StopEvent),
+    /// The program ended ([`StopEvent::is_terminal`]), on its own or by a kill.
+    Exited(StopEvent),
+    /// Waiting for the running program failed; the controller stops waiting until the
+    /// next resume.
+    WaitFailed(DebuggerError),
+}
+
+/// A message to the worker.
+enum Message
+{
+    Request(Request, Sender<Result<Response>>),
+    Shutdown,
+}
+
+/// The error of a handle whose worker has ended.
+fn disconnected() -> DebuggerError
+{
+    DebuggerError::Io(std::io::Error::new(
+        std::io::ErrorKind::BrokenPipe,
+        "the controller thread has stopped",
+    ))
+}
+
+/// The error of a typed handle method given the wrong kind of answer.
+fn unexpected(response: &Response) -> DebuggerError
+{
+    DebuggerError::Io(std::io::Error::other(format!("unexpected controller response: {response:?}")))
+}
+
+/// Send `request` on `requests` and wait for its answer.
+fn call(requests: &Sender<Message>, request: Request) -> Result<Response>
+{
+    let (reply, answer) = mpsc::channel();
+    requests.send(Message::Request(request, reply)).map_err(|_| disconnected())?;
+    answer.recv().map_err(|_| disconnected())?
+}
+
+/// The handle of a controller thread. See the [module documentation](self).
+///
+/// Methods block until the worker answers, which takes at most about one
+/// [`ControllerOptions::wait_slice`] while the program runs.
+pub struct Controller
+{
+    requests: Sender<Message>,
+    events: Receiver<ControllerEvent>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl fmt::Debug for Controller
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        f.debug_struct("Controller").finish_non_exhaustive()
+    }
+}
+
+impl Controller
+{
+    /// Move `session`, which has no process yet, to a new controller thread.
+    ///
+    /// # Panics
+    ///
+    /// When the operating system cannot start a thread.
+    #[must_use]
+    pub fn spawn(session: Session, options: ControllerOptions) -> Self
+    {
+        let (requests, inbox) = mpsc::channel();
+        let (publish, events) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("ferros-controller".to_owned())
+            .spawn(move || worker::Worker::new(session, options, inbox, publish).run())
+            .expect("spawn the controller thread");
+        Self {
+            requests,
+            events,
+            worker: Some(worker),
+        }
+    }
+
+    /// Send `request` and wait for its answer.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, or an I/O error when the worker has ended.
+    pub fn request(&self, request: Request) -> Result<Response>
+    {
+        call(&self.requests, request)
+    }
+
+    /// A handle that can interrupt the program from another thread.
+    #[must_use]
+    pub fn interrupter(&self) -> Interrupter
+    {
+        Interrupter {
+            requests: self.requests.clone(),
+        }
+    }
+
+    /// Launch or attach to `target` ([`Request::Start`]). Returns the pid.
+    ///
+    /// # Errors
+    ///
+    /// The session's launch or attach error.
+    pub fn start(&self, target: Target) -> Result<ProcessId>
+    {
+        match self.request(Request::Start(target))? {
+            Response::Started(pid) => Ok(pid),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Launch the program again ([`Request::Relaunch`]). Returns the new pid.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::InvalidArgument`] when the target was attached or never started,
+    /// or the session's launch error.
+    pub fn relaunch(&self) -> Result<ProcessId>
+    {
+        match self.request(Request::Relaunch)? {
+            Response::Started(pid) => Ok(pid),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Let the program run ([`Request::Resume`]); its stop is published as an event.
+    ///
+    /// # Errors
+    ///
+    /// The session's resume or step error; nothing is published then.
+    pub fn resume(&self, mode: ResumeMode) -> Result<()>
+    {
+        match self.request(Request::Resume(mode))? {
+            Response::Resumed => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Ask a running program to stop ([`Request::Interrupt`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's interrupt error.
+    pub fn interrupt(&self) -> Result<()>
+    {
+        interrupt(&self.requests)
+    }
+
+    /// Terminate the program ([`Request::Kill`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's kill error.
+    pub fn kill(&self) -> Result<StopEvent>
+    {
+        match self.request(Request::Kill)? {
+            Response::Killed(event) => Ok(event),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Detach from the stopped program ([`Request::Detach`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's detach error.
+    pub fn detach(&self) -> Result<()>
+    {
+        match self.request(Request::Detach)? {
+            Response::Done => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Kill a launched process or detach a stopped attached one ([`Request::Release`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's kill or detach error.
+    pub fn release(&self) -> Result<Option<Released>>
+    {
+        match self.request(Request::Release)? {
+            Response::Released(released) => Ok(released),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// A snapshot of the session and the controller ([`Request::Status`]).
+    ///
+    /// # Errors
+    ///
+    /// An I/O error when the worker has ended.
+    pub fn status(&self) -> Result<Status>
+    {
+        match self.request(Request::Status)? {
+            Response::Status(status) => Ok(status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Run `task` with the session on the controller thread and return its result.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error when the worker has ended (or `task` panicked).
+    pub fn with_session<R>(&self, task: impl FnOnce(&mut Session) -> R + Send + 'static) -> Result<R>
+    where
+        R: Send + 'static,
+    {
+        let (result, received) = mpsc::channel();
+        let task = SessionTask::new(move |session| {
+            let _ = result.send(task(session));
+        });
+        match self.request(Request::WithSession(task))? {
+            Response::Done => received.recv().map_err(|_| disconnected()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The next published event, waiting up to `timeout` (forever with `None`).
+    /// Returns `Ok(None)` when the timeout passed first.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error when the worker has ended and every event was read.
+    pub fn next_event(&self, timeout: Option<Duration>) -> Result<Option<ControllerEvent>>
+    {
+        match timeout {
+            None => self.events.recv().map(Some).map_err(|_| disconnected()),
+            Some(timeout) => match self.events.recv_timeout(timeout) {
+                Ok(event) => Ok(Some(event)),
+                Err(RecvTimeoutError::Timeout) => Ok(None),
+                Err(RecvTimeoutError::Disconnected) => Err(disconnected()),
+            },
+        }
+    }
+
+    /// Every event published and not read yet, oldest first.
+    pub fn drain_events(&self) -> Vec<ControllerEvent>
+    {
+        let mut events = Vec::new();
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => events.push(event),
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return events,
+            }
+        }
+    }
+}
+
+impl Drop for Controller
+{
+    /// Release the process (kill a launched one, detach an attached one) and join the
+    /// worker.
+    fn drop(&mut self)
+    {
+        let _ = self.requests.send(Message::Shutdown);
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            tracing::warn!("the controller thread panicked");
+        }
+    }
+}
+
+/// Send an interrupt on `requests`.
+fn interrupt(requests: &Sender<Message>) -> Result<()>
+{
+    match call(requests, Request::Interrupt)? {
+        Response::Done => Ok(()),
+        other => Err(unexpected(&other)),
+    }
+}
+
+/// Interrupts the program from any thread (a Ctrl-C handler, a UI). Cloneable.
+#[derive(Clone)]
+pub struct Interrupter
+{
+    requests: Sender<Message>,
+}
+
+impl fmt::Debug for Interrupter
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        f.debug_struct("Interrupter").finish_non_exhaustive()
+    }
+}
+
+impl Interrupter
+{
+    /// Ask the running program to stop, as [`Controller::interrupt`]. The stop is
+    /// published to the [`Controller`]'s events.
+    ///
+    /// # Errors
+    ///
+    /// The session's interrupt error, or an I/O error when the controller has shut down.
+    pub fn interrupt(&self) -> Result<()>
+    {
+        interrupt(&self.requests)
+    }
+}

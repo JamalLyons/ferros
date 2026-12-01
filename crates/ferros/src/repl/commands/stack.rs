@@ -42,8 +42,10 @@ impl ReplCommand for Backtrace
                 .filter(|&n| n > 0)
                 .ok_or_else(|| CommandError::new("the frame count must be at least 1"))?
         };
-        let selected = ctx.session().selected_frame();
-        let frames = ctx.session().stack_trace(limit)?;
+        let (selected, frames) = ctx.session(move |session| {
+            let selected = session.selected_frame();
+            Ok((selected, session.stack_trace(limit)?))
+        })?;
         for frame in &frames {
             writeln!(ctx.out, "{}", format_frame(frame, frame.index == selected))?;
         }

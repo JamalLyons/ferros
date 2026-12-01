@@ -27,8 +27,7 @@ impl ReplCommand for Threads
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("threads", args)?;
-        let threads = ctx.session().threads()?;
-        let selected = ctx.session().selected_thread();
+        let (threads, selected) = ctx.session(|session| Ok((session.threads()?, session.selected_thread())))?;
         for (index, thread) in threads.iter().enumerate() {
             let marker = if Some(*thread) == selected { '*' } else { ' ' };
             writeln!(ctx.out, "{marker} {index} thread {}", thread.raw())?;
@@ -60,9 +59,8 @@ impl ReplCommand for Thread
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        let threads = ctx.session().threads()?;
+        let (threads, selected) = ctx.session(|session| Ok((session.threads()?, session.selected_thread())))?;
         if args.is_empty() {
-            let selected = ctx.session().selected_thread();
             match selected.and_then(|thread| threads.iter().position(|t| *t == thread).map(|i| (i, thread))) {
                 Some((index, thread)) => writeln!(ctx.out, "thread {index} (thread {})", thread.raw())?,
                 None => writeln!(ctx.out, "no thread is selected")?,
@@ -74,7 +72,7 @@ impl ReplCommand for Thread
             .ok()
             .and_then(|index| threads.get(index).copied())
             .ok_or_else(|| CommandError::new(format!("no thread with index {index} (the process has {})", threads.len())))?;
-        ctx.session().select_thread(thread)?;
+        ctx.session(move |session| session.select_thread(thread))?;
         writeln!(ctx.out, "selected thread {index} (thread {})", thread.raw())?;
         Ok(Flow::Continue)
     }

@@ -1,5 +1,7 @@
 //! State inspection: `registers`, `memory`.
 
+use ferros_core::Session;
+
 use super::{CommandError, CommandResult, Flow, ReplCommand, no_args, parse_address, parse_number};
 use crate::repl::Ctx;
 use crate::repl::output::{DEFAULT_MEMORY_LEN, format_registers, hexdump};
@@ -31,7 +33,7 @@ impl ReplCommand for Registers
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("registers", args)?;
-        let registers = ctx.session().read_registers()?;
+        let registers = ctx.session(Session::read_registers)?;
         write!(ctx.out, "{}", format_registers(&registers))?;
         Ok(Flow::Continue)
     }
@@ -74,7 +76,7 @@ impl ReplCommand for Memory
             return Err(CommandError::new(format!("length must be between 1 and {MAX_MEMORY_LEN}")));
         }
         let len = usize::try_from(len).map_err(|_| CommandError::new("length too large"))?;
-        let bytes = ctx.session().read_memory(address, len)?;
+        let bytes = ctx.session(move |session| session.read_memory(address, len))?;
         write!(ctx.out, "{}", hexdump(address, &bytes))?;
         Ok(Flow::Continue)
     }

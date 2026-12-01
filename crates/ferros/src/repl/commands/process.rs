@@ -33,25 +33,26 @@ impl ReplCommand for Run
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("run", args)?;
-        match ctx.session().state() {
-            SessionState::Stopped if ctx.debugger.at_entry => {}
+        let status = ctx.status()?;
+        match status.state {
+            SessionState::Stopped if status.at_entry => {}
             SessionState::Stopped | SessionState::Running => {
                 return Err(CommandError::new("the program has already started (use 'continue')"));
             }
             SessionState::NotStarted | SessionState::Exited => {
-                let Target::Launch(spec) = ctx.debugger.target.clone() else {
+                if !matches!(status.target, Some(Target::Launch(_))) {
                     return Err(CommandError::new("an attached process cannot be restarted"));
-                };
-                let pid = ctx.session().launch(&spec)?;
-                ctx.debugger.at_entry = true;
+                }
+                let pid = ctx.controller().relaunch()?;
                 writeln!(ctx.out, "launched process {} (stopped at entry; address breakpoints were cleared)", pid.0)?;
                 // A breakpoint that did not resolve in the new process would never stop it.
-                let pending: Vec<_> = ctx
-                    .session()
-                    .logical_breakpoints()
-                    .iter()
-                    .filter_map(|breakpoint| Some((breakpoint.id.raw(), breakpoint.location.to_string(), breakpoint.pending.clone()?)))
-                    .collect();
+                let pending: Vec<_> = ctx.with_session(|session| {
+                    session
+                        .logical_breakpoints()
+                        .iter()
+                        .filter_map(|breakpoint| Some((breakpoint.id.raw(), breakpoint.location.to_string(), breakpoint.pending.clone()?)))
+                        .collect()
+                })?;
                 for (id, location, reason) in pending {
                     writeln!(ctx.out, "breakpoint {id} at {location} is pending: {reason}")?;
                 }
@@ -120,7 +121,7 @@ impl ReplCommand for Interrupt
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("interrupt", args)?;
-        ctx.session().interrupt()?;
+        ctx.controller().interrupt()?;
         writeln!(ctx.out, "the process is already stopped")?;
         Ok(Flow::Continue)
     }
@@ -150,7 +151,7 @@ impl ReplCommand for Kill
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("kill", args)?;
-        let event = ctx.session().kill()?;
+        let event = ctx.controller().kill()?;
         ctx.print_stop(&event)?;
         Ok(Flow::Continue)
     }
@@ -180,26 +181,28 @@ impl ReplCommand for Status
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("status", args)?;
-        let session = ctx.session();
-        let last = session.last_stop().cloned();
-        let (head, detail) = match session.state() {
-            SessionState::Stopped => {
-                let pid = session.pid().map_or(0, |pid| pid.0);
-                let head = match session.selected_thread() {
-                    Some(thread) => format!("status: stopped (pid {pid}, thread {})", thread.raw()),
-                    None => format!("status: stopped (pid {pid})"),
-                };
-                let detail = match &last {
-                    Some(event) => describe_stop(session, event),
-                    None if ctx.debugger.at_entry => "at entry".to_owned(),
-                    None => "no stop event".to_owned(),
-                };
-                (head, Some(detail))
+        let at_entry = ctx.status()?.at_entry;
+        let (head, detail) = ctx.with_session(move |session| {
+            let last = session.last_stop().cloned();
+            match session.state() {
+                SessionState::Stopped => {
+                    let pid = session.pid().map_or(0, |pid| pid.0);
+                    let head = match session.selected_thread() {
+                        Some(thread) => format!("status: stopped (pid {pid}, thread {})", thread.raw()),
+                        None => format!("status: stopped (pid {pid})"),
+                    };
+                    let detail = match &last {
+                        Some(event) => describe_stop(session, event),
+                        None if at_entry => "at entry".to_owned(),
+                        None => "no stop event".to_owned(),
+                    };
+                    (head, Some(detail))
+                }
+                SessionState::Running => ("status: running".to_owned(), None),
+                SessionState::Exited => ("status: exited".to_owned(), last.map(|event| describe_stop(session, &event))),
+                SessionState::NotStarted => ("status: no process".to_owned(), None),
             }
-            SessionState::Running => ("status: running".to_owned(), None),
-            SessionState::Exited => ("status: exited".to_owned(), last.map(|event| describe_stop(session, &event))),
-            SessionState::NotStarted => ("status: no process".to_owned(), None),
-        };
+        })?;
         writeln!(ctx.out, "{head}")?;
         if let Some(detail) = detail {
             writeln!(ctx.out, "  {detail}")?;

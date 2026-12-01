@@ -33,6 +33,12 @@
 //! the policy (state machine, software breakpoint table, stack traces and
 //! symbolication) that works the same with every backend.
 //!
+//! ## Controller
+//!
+//! [`controller::Controller`] is the handle front ends use instead of a session: a
+//! worker thread owns the [`session::Session`], serves launch, attach, resume, step,
+//! interrupt, kill and detach requests, and publishes stops as events.
+//!
 //! ## Object-file boundary
 //!
 //! [`objfile::ObjectFormat`] is the format-neutral question set the session asks about
@@ -53,6 +59,7 @@
 pub mod arch;
 pub mod backend;
 pub mod breakpoints;
+pub mod controller;
 pub mod error;
 pub mod events;
 pub mod objfile;

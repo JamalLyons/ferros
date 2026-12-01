@@ -32,15 +32,22 @@ impl ReplCommand for Globals
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let filter = (!args.is_empty()).then_some(args);
-        let statics = ctx.session().statics(filter)?;
+        let owned = filter.map(str::to_owned);
+        let statics = ctx.session(move |session| {
+            let statics = session.statics(owned.as_deref())?;
+            let rendered = statics
+                .iter()
+                .map(|found| session.format_variable(&found.variable, FormatOptions::default()))
+                .collect::<Vec<_>>();
+            Ok(statics.into_iter().zip(rendered).collect::<Vec<_>>())
+        })?;
         if statics.is_empty() {
             match filter {
                 Some(filter) => writeln!(ctx.out, "No statics matching '{filter}'.")?,
                 None => writeln!(ctx.out, "No statics.")?,
             }
         }
-        for found in &statics {
-            let (ty, text) = ctx.session().format_variable(&found.variable, FormatOptions::default());
+        for (found, (ty, text)) in &statics {
             // Written in pieces: one `writeln!` with every argument trips `large_stack_arrays`.
             write!(ctx.out, "{}: {}", found.variable.name, ty.as_deref().unwrap_or("?"))?;
             write!(ctx.out, " = {text}")?;

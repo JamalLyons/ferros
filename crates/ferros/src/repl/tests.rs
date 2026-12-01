@@ -476,15 +476,18 @@ fn continue_after_a_fault_prints_its_kind_and_passes_no_signal()
 fn interrupt_flag_interrupts_a_running_process()
 {
     let mock = mock();
-    let (mut debugger, _) = Debugger::start(
+    let (debugger, _) = Debugger::start(
         session(&mock),
         Target::Launch(LaunchSpec::new("/bin/prog")),
         TEST_TERMINAL_SIGNALS,
     )
     .expect("start");
-    debugger.session.resume().expect("resume");
+    debugger
+        .controller
+        .resume(ferros_core::controller::ResumeMode::Continue)
+        .expect("resume");
     let flag = AtomicBool::new(true);
-    let event = super::interrupt::wait_for_stop(&mut debugger.session, &flag, &NoJobControl).expect("wait");
+    let event = super::interrupt::wait_for_stop(&debugger.controller, &flag, &NoJobControl).expect("wait");
     assert_eq!(event, StopEvent::Interrupted { thread: None });
 }
 

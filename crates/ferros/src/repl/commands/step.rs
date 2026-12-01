@@ -1,5 +1,7 @@
 //! Source and instruction stepping.
 
+use ferros_core::controller::ResumeMode;
+
 use super::{CommandError, CommandResult, Flow, ReplCommand, no_args};
 use crate::repl::Ctx;
 
@@ -29,8 +31,7 @@ impl ReplCommand for StepInstruction
     {
         no_args("stepi", args)?;
         let thread = ctx
-            .session()
-            .selected_thread()
+            .with_session(|session| session.selected_thread())?
             .ok_or_else(|| CommandError::new("no thread is selected"))?;
         ctx.resume_and_wait(Some(thread))?;
         Ok(Flow::Continue)
@@ -53,16 +54,16 @@ macro_rules! source_command {
             fn help(&self) -> &'static str { $help }
             fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
                 no_args(self.names()[0], args)?;
-                ctx.run_program(|session| session.$method())?;
+                ctx.run_program(ResumeMode::$method)?;
                 Ok(Flow::Continue)
             }
         }
     };
 }
 
-source_command!(Next, step_over, &["next", "n"], "advance one source line, over calls",
+source_command!(Next, StepOver, &["next", "n"], "advance one source line, over calls",
     "next (alias: n)\n\nAdvance one source line, stepping over calls. Other threads stay suspended. A user breakpoint or other stop ends the step.");
-source_command!(Step, step_into, &["step", "s"], "advance one source line, into calls",
+source_command!(Step, StepInto, &["step", "s"], "advance one source line, into calls",
     "step (alias: s)\n\nEnter calls with line information, stopping after the prologue. Skip calls without line information. Other threads stay suspended.");
-source_command!(Finish, step_out, &["finish"], "run to the caller of the current frame",
+source_command!(Finish, StepOut, &["finish"], "run to the caller of the current frame",
     "finish\n\nRun to the caller of the selected thread's current frame. Other threads stay suspended. A user breakpoint or other stop ends the step.");

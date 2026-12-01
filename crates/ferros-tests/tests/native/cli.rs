@@ -470,3 +470,70 @@ fn help_lists_no_stub_subcommands()
         .collect();
     assert_eq!(commands.join(" "), "launch attach find-logs help", "{help}");
 }
+
+/// Issue #451: the command loop's controller. A real running debuggee is interrupted from a
+/// second thread through the controller handle while the client thread waits for the stop
+/// event, and the session answers again afterwards; dropping the handle kills it.
+#[test]
+fn controller_interrupt_from_another_thread_stops_the_running_debuggee()
+{
+    use ferros_core::backend::StdioSpec;
+    use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
+    use ferros_core::{LaunchSpec, Session, SessionState, StopEvent};
+
+    run(|t| {
+        let fixture = fixture!("loop_counter");
+        let tag = t.tag();
+        let spec = LaunchSpec::new(fixture.path())
+            .args([LONG_LOOP, tag.as_str()])
+            .stdin(StdioSpec::Null)
+            .stdout(StdioSpec::Null)
+            .stderr(StdioSpec::Null);
+        let session = ferros_macos::new_session().expect("session");
+        let controller = Controller::spawn(session, ControllerOptions::default());
+        let pid = controller.start(Target::Launch(spec)).expect("launch");
+
+        controller.resume(ResumeMode::Continue).expect("resume");
+        assert!(matches!(
+            controller.next_event(Some(Duration::from_secs(5))),
+            Ok(Some(ControllerEvent::Continued))
+        ));
+        // Still running: no stop within a few wait slices.
+        assert!(
+            controller
+                .next_event(Some(Duration::from_millis(300)))
+                .expect("controller alive")
+                .is_none(),
+            "the debuggee stopped on its own"
+        );
+
+        let interrupter = controller.interrupter();
+        let interrupting = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            interrupter.interrupt()
+        });
+        // The client waits for the event while the other thread interrupts.
+        let event = controller
+            .next_event(Some(Duration::from_secs(10)))
+            .expect("controller alive")
+            .expect("a stop after the interrupt");
+        interrupting.join().expect("interrupting thread").expect("interrupt");
+        assert!(
+            matches!(event, ControllerEvent::Stopped(StopEvent::Interrupted { .. })),
+            "{event:?}"
+        );
+
+        let status = controller.status().expect("status");
+        assert_eq!(status.state, SessionState::Stopped);
+        assert!(!status.running);
+        let threads = controller.with_session(Session::threads).expect("task");
+        assert_ne!(threads.expect("threads"), Vec::new());
+
+        drop(controller);
+        assert!(
+            harness::wait_until_gone(pid.0, Duration::from_secs(5)),
+            "pid {} is still alive",
+            pid.0
+        );
+    });
+}

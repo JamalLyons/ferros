@@ -229,6 +229,15 @@ fn function_pointer_names_an_aligned_empty_compact_unwind_entry_after_nop_paddin
     harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
 }
 
+/// Adjacent functions with identical compact unwind encodings are merged into one
+/// `__unwind_info` entry; the second keeps its name when the first ends in `ret` (#437).
+#[test]
+fn function_pointer_names_a_second_function_in_a_merged_compact_unwind_entry()
+{
+    const EXPECTED: &[(&str, u64, bool)] = &[("ferros_merged_first", 0, true), ("ferros_merged_second", 4, true)];
+    harness::run(|t| assert_function_pointer_names(t, &fixture!("values_misc"), EXPECTED));
+}
+
 fn assert_function_pointer_names(t: &harness::TestContext, fixture: &Fixture, expected: &[(&str, u64, bool)])
 {
     let mut d = t.launch(fixture);

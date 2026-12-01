@@ -636,19 +636,22 @@ mod tests
     fn hash_walk_rejects_missing_occupied_buckets()
     {
         let control = Address::new(0x1000);
-        with_mock_memory(control, [0xff; 4], |ty, formatter| {
-            let table = HashTable {
-                control,
-                buckets: 4,
-                stride: 1,
-                key: Slot { ty, offset: 0, size: 1 },
-                value: None,
-            };
-            let error = table
-                .visit(1, formatter, &mut |_, _| panic!("all buckets are empty"))
-                .unwrap_err();
-            assert_eq!(error, "hash table has fewer occupied buckets than its count");
-        });
+        // Both empty (`0xff`) and deleted (`0x80`) control bytes share the high bit.
+        for controls in [[0xff; 4], [0x80; 4], [0xff, 0x80, 0xff, 0x80]] {
+            with_mock_memory(control, controls, |ty, formatter| {
+                let table = HashTable {
+                    control,
+                    buckets: 4,
+                    stride: 1,
+                    key: Slot { ty, offset: 0, size: 1 },
+                    value: None,
+                };
+                let error = table
+                    .visit(1, formatter, &mut |_, _| panic!("all buckets are empty or deleted"))
+                    .unwrap_err();
+                assert_eq!(error, "hash table has fewer occupied buckets than its count");
+            });
+        }
     }
 
     #[test]

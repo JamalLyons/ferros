@@ -181,10 +181,11 @@ an error otherwise. It has no effect on `attach`.
 
 ### Adding a command
 
-Commands live in `src/repl/commands/`, one module per area (`process.rs`, `inspect.rs`,
-`threads.rs`, `breakpoints.rs`, `step.rs`, `images.rs`, `help.rs`). A command is a unit struct
-implementing `ReplCommand` (`names`, `summary`, `help`, `run`). To add one, put it in a new file and
-add one line to the `registry!` list in `src/repl/commands/mod.rs`.
+Commands live in `src/repl/commands/`, one module per area (`breakpoints.rs`, `frame.rs`,
+`globals.rs`, `help.rs`, `images.rs`, `inspect.rs`, `process.rs`, `stack.rs`, `step.rs`,
+`threads.rs`, `values.rs`). A command is a unit struct implementing `ReplCommand` (`names`,
+`summary`, `help`, `run`). To add one, put it in a new file and add one line to the
+`registry!` list in `src/repl/commands/mod.rs`.
 
 ## Platform Support
 

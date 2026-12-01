@@ -401,7 +401,7 @@ Mirrors `StackFrame` (`crates/ferros-core/src/types/stack.rs`).
 Grounded in `values::scope::Variable`, `values::format::ValueFormatter` (`crates/ferros-core/src/values/format.rs`), `values::statics::Static`, and the lazy value-tree API ([#450](https://github.com/JamalLyons/ferros/issues/450)).
 
 | Field | Type | Description |
-|---|---|---|---|
+|---|---|---|
 | `name` | `string` | Variable name, field/index label, or qualified static name. |
 | `type_name` | `string \| null` | DWARF/Rust type name, or `null` when unknown. |
 | `value` | `string` | Summary rendered by `ValueFormatter` / pretty-printers (or `<unavailable: reason>`). |

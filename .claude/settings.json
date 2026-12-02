@@ -36,6 +36,17 @@
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && log=\"$(git rev-parse --path-format=absolute --git-common-dir)/skills-sync.log\" && if just skills-sync >\"$log\" 2>&1; then grep -E '^(skills-sync|Summary)' \"$log\"; else echo \"skills-sync failed; agent skills may be stale. Log: $log\"; tail -n 5 \"$log\"; fi",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit",

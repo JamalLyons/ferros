@@ -1,5 +1,6 @@
 //! The controller thread (issue #451) driven through its handle with `MockBackend`:
-//! launch, resume, interrupt from another thread, stop events, and shutdown.
+//! launch, resume, interrupt from another thread, stop events, shutdown, and the typed
+//! inspection requests (issue #465).
 
 use std::time::Duration;
 
@@ -354,4 +355,122 @@ fn a_request_from_inside_a_task_fails_instead_of_deadlocking()
     assert!(matches!(inner, Err(DebuggerError::InvalidArgument(_))), "{inner:?}");
     // The controller still serves requests.
     assert_eq!(controller.status().expect("status").state, SessionState::Stopped);
+}
+
+/// Issue #465: every typed inspection request of the controller, served from a stopped
+/// mock process with synthetic DWARF (a local, a static, a breakpoint and its hit).
+#[test]
+fn each_typed_inspection_request_is_served()
+{
+    use ferros_core::controller::{Evaluation, ValueOrigin};
+    use ferros_core::types::Address;
+    use ferros_core::values::path::Path;
+    use ferros_core::{BreakpointLocation, ThreadId};
+    use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
+
+    use crate::values::{BASE, PC, dwarf_function, local, register_location, session_with, variable};
+
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    local(unit, function, "x", byte, register_location());
+    let root = unit.root();
+    let krate = unit.add(root, gimli::DW_TAG_namespace);
+    unit.get_mut(krate).set(gimli::DW_AT_name, Attr::String(b"app".to_vec()));
+    let limit = Address::new(BASE + 0x300);
+    let mut location = Expression::new();
+    location.op_addr(DwarfAddress::Constant(limit.value()));
+    let id = variable(unit, krate, gimli::DW_TAG_variable, Attr::String(b"LIMIT".to_vec()), byte);
+    unit.get_mut(id).set(gimli::DW_AT_location, Attr::Exprloc(location));
+
+    let (mut session, mock, _image) = session_with(&mut dwarf, None, |backend| backend);
+    session.write_memory(limit, &[42]).expect("store the static");
+    let controller = Controller::spawn(session, ControllerOptions::default());
+
+    // Threads, selection, registers, memory, images.
+    assert_eq!(controller.threads().expect("threads"), (vec![THREAD], Some(THREAD)));
+    controller.select_thread(THREAD).expect("select thread");
+    assert!(controller.select_thread(ThreadId(99)).is_err());
+    assert_eq!(controller.registers().expect("registers").pc, Address::new(PC));
+    assert_eq!(controller.read_memory(limit, 1).expect("memory"), vec![42]);
+    let images = controller.images().expect("images");
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].load_address, Address::new(BASE));
+
+    // Frames.
+    let (frames, selected) = controller.backtrace(8).expect("backtrace");
+    assert_eq!(selected, 0);
+    assert_eq!(frames[0].pc, Address::new(PC));
+    assert_eq!(controller.select_frame(0).expect("select frame").pc, Address::new(PC));
+    assert!(controller.select_frame(99).is_err());
+    assert_eq!(controller.selected_frame().expect("selected frame").index, 0);
+    let status = controller.status().expect("status");
+    assert_eq!((status.selected_thread, status.selected_frame), (Some(THREAD), 0));
+
+    // Values.
+    let locals = controller.locals().expect("locals");
+    assert_eq!(locals.len(), 1);
+    assert_eq!(
+        (
+            locals[0].name.as_str(),
+            locals[0].type_name.as_deref(),
+            locals[0].text.as_str()
+        ),
+        ("x", Some("u8"), "7")
+    );
+    assert_eq!(locals[0].origin, ValueOrigin::Local);
+    let globals = controller.globals(None).expect("globals");
+    assert_eq!(globals.len(), 1);
+    assert_eq!((globals[0].name.as_str(), globals[0].text.as_str()), ("app::LIMIT", "42"));
+    assert_eq!(globals[0].origin, ValueOrigin::Static { address: Some(limit) });
+    assert_eq!(controller.globals(Some("nothing".to_owned())).expect("globals"), Vec::new());
+    let evaluate = |text: &str| controller.evaluate(Path::parse(text).expect("path")).expect("evaluate");
+    assert!(matches!(evaluate("x"), Evaluation::Value(value) if value.text == "7" && value.origin == ValueOrigin::Local));
+    assert!(matches!(
+        evaluate("LIMIT"),
+        Evaluation::Value(value) if value.name == "app::LIMIT" && value.text == "42"
+            && value.origin == ValueOrigin::Static { address: Some(limit) }
+    ));
+    assert_eq!(evaluate("missing"), Evaluation::NotFound);
+    assert!(matches!(evaluate("x.field"), Evaluation::Invalid(_)));
+
+    // Breakpoints.
+    let site = Address::new(BASE + 0x110);
+    let breakpoint = controller
+        .set_breakpoint(BreakpointLocation::Address(site))
+        .expect("set breakpoint");
+    assert_eq!(breakpoint.sites[0].address, site);
+    assert_eq!(breakpoint.sites[0].position.function.as_deref(), Some("function"));
+    let spare = controller
+        .set_breakpoint(BreakpointLocation::Address(site + 4))
+        .expect("set breakpoint");
+    controller.disable_breakpoint(spare.id).expect("disable");
+    assert!(!controller.breakpoints().expect("list")[1].enabled);
+    controller.enable_breakpoint(spare.id).expect("enable");
+    assert!(controller.breakpoints().expect("list")[1].enabled);
+    controller.delete_breakpoint(spare.id).expect("delete");
+    assert!(controller.delete_breakpoint(spare.id).is_err());
+    assert_eq!(controller.breakpoints().expect("list"), vec![breakpoint.clone()]);
+
+    // Stop details: a single step, then a hit of the breakpoint.
+    let step = StopEvent::SingleStep { thread: THREAD };
+    let details = controller.stop_details(step).expect("details");
+    assert_eq!(details.pc, Some(Address::new(PC)));
+    assert_eq!(details.position.function.as_deref(), Some("function"));
+    assert_eq!(details.breakpoint, None);
+    let hit = StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: site,
+    };
+    mock.script(MockStop::new(hit.clone()).set_pc(THREAD, site));
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let timeout = Some(EVENT_TIMEOUT);
+    assert!(matches!(controller.next_event(timeout), Ok(Some(ControllerEvent::Continued))));
+    assert!(matches!(controller.next_event(timeout), Ok(Some(ControllerEvent::Stopped(event))) if event == hit));
+    let details = controller.stop_details(hit.clone()).expect("details");
+    assert_eq!(details.breakpoint.map(|hit| hit.id), Some(breakpoint.id));
+    assert_eq!(details.position, breakpoint.sites[0].position);
+    assert_eq!(controller.status().expect("status").last_stop, Some(hit));
+    assert_eq!(controller.breakpoints().expect("list")[0].hit_count, 1);
 }

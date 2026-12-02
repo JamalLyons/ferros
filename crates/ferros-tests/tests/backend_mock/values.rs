@@ -22,8 +22,8 @@ use gimli::{DwTag, Encoding, Format, LineEncoding, LittleEndian, RunTimeEndian, 
 
 use crate::helpers::{RemoveOnDrop, THREAD};
 
-const BASE: u64 = 0x1_0000_0000;
-const PC: u64 = BASE + 0x108;
+pub(crate) const BASE: u64 = 0x1_0000_0000;
+pub(crate) const PC: u64 = BASE + 0x108;
 const IMAGE_SIZE: u64 = 0x1000;
 
 fn session(dwarf: &mut DwarfUnit, omit: Option<SectionId>) -> (Session, RemoveOnDrop)
@@ -33,7 +33,7 @@ fn session(dwarf: &mut DwarfUnit, omit: Option<SectionId>) -> (Session, RemoveOn
 }
 
 /// [`session`], with `extra` adding regions and images to the backend, which is returned too.
-fn session_with(
+pub(crate) fn session_with(
     dwarf: &mut DwarfUnit,
     omit: Option<SectionId>,
     extra: impl FnOnce(MockBackend) -> MockBackend,
@@ -92,7 +92,7 @@ fn session_with_object(
     (session, backend, cleanup)
 }
 
-fn dwarf_function(name: Option<&str>) -> (DwarfUnit, UnitEntryId, UnitEntryId)
+pub(crate) fn dwarf_function(name: Option<&str>) -> (DwarfUnit, UnitEntryId, UnitEntryId)
 {
     dwarf_function_for_version(4, name)
 }
@@ -125,7 +125,7 @@ fn dwarf_function_for_version(version: u16, name: Option<&str>) -> (DwarfUnit, U
     (dwarf, function, byte)
 }
 
-fn variable(unit: &mut Unit, parent: UnitEntryId, tag: DwTag, name: Attr, ty: UnitEntryId) -> UnitEntryId
+pub(crate) fn variable(unit: &mut Unit, parent: UnitEntryId, tag: DwTag, name: Attr, ty: UnitEntryId) -> UnitEntryId
 {
     let id = unit.add(parent, tag);
     unit.get_mut(id).set(gimli::DW_AT_name, name);
@@ -133,7 +133,7 @@ fn variable(unit: &mut Unit, parent: UnitEntryId, tag: DwTag, name: Attr, ty: Un
     id
 }
 
-fn local(unit: &mut Unit, parent: UnitEntryId, name: &str, ty: UnitEntryId, expression: Expression)
+pub(crate) fn local(unit: &mut Unit, parent: UnitEntryId, name: &str, ty: UnitEntryId, expression: Expression)
 {
     let id = variable(
         unit,
@@ -145,7 +145,7 @@ fn local(unit: &mut Unit, parent: UnitEntryId, name: &str, ty: UnitEntryId, expr
     unit.get_mut(id).set(gimli::DW_AT_location, Attr::Exprloc(expression));
 }
 
-fn register_location() -> Expression
+pub(crate) fn register_location() -> Expression
 {
     let mut expression = Expression::new();
     expression.op_reg(gimli::Register(0));

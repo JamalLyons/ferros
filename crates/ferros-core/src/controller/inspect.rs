@@ -1,0 +1,177 @@
+//! Typed inspection requests: what the worker computes for the requests that read the
+//! session or edit its breakpoints and selection, and the payloads it answers with.
+//!
+//! Each function runs on the controller thread with the session; front ends get plain
+//! data back ([`RenderedValue`], [`Evaluation`], [`StopDetails`], and session types such
+//! as [`LogicalBreakpoint`] and [`StackFrame`](crate::types::StackFrame)).
+
+use crate::backend::StopEvent;
+use crate::error::{DebuggerError, Result};
+use crate::session::{BreakpointHit, BreakpointLocation, LogicalBreakpoint, Session, SourcePosition};
+use crate::types::Address;
+use crate::values::format::FormatOptions;
+use crate::values::path::{Path, PathError};
+
+/// Where a [`RenderedValue`] lives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValueOrigin
+{
+    /// An argument or local of the selected frame.
+    Local,
+    /// A static of the main executable, at this runtime address when a mapped segment
+    /// holds it.
+    Static
+    {
+        /// The static's runtime address in the loaded image.
+        address: Option<Address>,
+    },
+}
+
+/// A variable rendered as text on the controller thread
+/// ([`Session::format_variable`] with the default [`FormatOptions`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedValue
+{
+    /// The variable's name; a static's is its qualified name.
+    pub name: String,
+    /// The value's type name, when known.
+    pub type_name: Option<String>,
+    /// The value's text.
+    pub text: String,
+    /// A local or a static.
+    pub origin: ValueOrigin,
+}
+
+/// The answer to [`Request::Evaluate`](super::Request::Evaluate).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Evaluation
+{
+    /// The value the path selects. [`RenderedValue::name`] is the root variable's (for a
+    /// static, its qualified name), not the path's.
+    Value(RenderedValue),
+    /// No local of the selected frame and no static is named by the path's root.
+    NotFound,
+    /// The root was found but the path cannot be evaluated from it.
+    Invalid(PathError),
+}
+
+/// What the session knows about a stop, answered by
+/// [`Request::StopDetails`](super::Request::StopDetails). Every lookup is best effort.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StopDetails
+{
+    /// For a breakpoint stop, the logical breakpoint hit at the stop's pc.
+    pub breakpoint: Option<BreakpointHit>,
+    /// For a single-step or fault stop, the stopped thread's pc, when its registers can
+    /// be read.
+    pub pc: Option<Address>,
+    /// For a breakpoint or single-step stop, the function and source line of the pc:
+    /// the hit site's position, or the position looked up for the pc.
+    pub position: SourcePosition,
+}
+
+/// Add a breakpoint and return its record.
+pub(super) fn set_breakpoint(session: &mut Session, location: BreakpointLocation) -> Result<LogicalBreakpoint>
+{
+    let id = session.set_breakpoint(location)?;
+    session
+        .logical_breakpoints()
+        .iter()
+        .find(|breakpoint| breakpoint.id == id)
+        .cloned()
+        .ok_or_else(|| DebuggerError::Io(std::io::Error::other("the new breakpoint disappeared")))
+}
+
+/// The selected frame's arguments and locals, rendered.
+pub(super) fn locals(session: &mut Session) -> Result<Vec<RenderedValue>>
+{
+    let variables = session.selected_frame_variables()?;
+    let rendered = session.format_variables(&variables, FormatOptions::default());
+    Ok(variables
+        .into_iter()
+        .zip(rendered)
+        .map(|(variable, (type_name, text))| RenderedValue {
+            name: variable.name,
+            type_name,
+            text,
+            origin: ValueOrigin::Local,
+        })
+        .collect())
+}
+
+/// The main executable's statics whose name contains `filter`, rendered.
+pub(super) fn globals(session: &mut Session, filter: Option<&str>) -> Result<Vec<RenderedValue>>
+{
+    let statics = session.statics(filter)?;
+    Ok(statics
+        .into_iter()
+        .map(|found| {
+            let (type_name, text) = session.format_variable(&found.variable, FormatOptions::default());
+            RenderedValue {
+                name: found.variable.name,
+                type_name,
+                text,
+                origin: ValueOrigin::Static { address: found.address },
+            }
+        })
+        .collect())
+}
+
+/// Evaluate `path` from a local of the selected frame or, when none has its root's name,
+/// a static.
+pub(super) fn evaluate(session: &mut Session, path: &Path) -> Result<Evaluation>
+{
+    let root = path.root();
+    let variables = session.selected_frame_variables()?;
+    // Outer scopes precede inner scopes, so the last declaration wins when shadowed.
+    // A local shadows a static of the same name, as in Rust.
+    let (variable, origin) = if let Some(variable) = variables.into_iter().rfind(|variable| variable.name == root) {
+        (variable, ValueOrigin::Local)
+    } else {
+        let Some(found) = session.static_variable(root)? else {
+            return Ok(Evaluation::NotFound);
+        };
+        (found.variable, ValueOrigin::Static { address: found.address })
+    };
+    Ok(match session.format_path(&variable, path, FormatOptions::default()) {
+        Ok((type_name, text)) => Evaluation::Value(RenderedValue {
+            name: variable.name,
+            type_name,
+            text,
+            origin,
+        }),
+        Err(error) => Evaluation::Invalid(error),
+    })
+}
+
+/// What the session knows about `event`.
+pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDetails
+{
+    match event {
+        StopEvent::Breakpoint { pc, .. } => {
+            let breakpoint = session.breakpoint_hit().filter(|hit| hit.site.address == *pc);
+            let position = match &breakpoint {
+                Some(hit) => hit.site.position.clone(),
+                None => session.source_position(*pc).unwrap_or_default(),
+            };
+            StopDetails {
+                breakpoint,
+                pc: None,
+                position,
+            }
+        }
+        StopEvent::SingleStep { thread } => match session.read_registers_for(*thread) {
+            Ok(registers) => StopDetails {
+                breakpoint: None,
+                pc: Some(registers.pc),
+                position: session.source_position(registers.pc).unwrap_or_default(),
+            },
+            Err(_) => StopDetails::default(),
+        },
+        StopEvent::Fault { thread, .. } => StopDetails {
+            pc: session.read_registers_for(*thread).ok().map(|registers| registers.pc),
+            ..StopDetails::default()
+        },
+        _ => StopDetails::default(),
+    }
+}

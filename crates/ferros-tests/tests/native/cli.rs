@@ -479,7 +479,7 @@ fn controller_interrupt_from_another_thread_stops_the_running_debuggee()
 {
     use ferros_core::backend::StdioSpec;
     use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
-    use ferros_core::{LaunchSpec, Session, SessionState, StopEvent};
+    use ferros_core::{LaunchSpec, SessionState, StopEvent};
 
     run(|t| {
         let fixture = fixture!("loop_counter");
@@ -526,8 +526,8 @@ fn controller_interrupt_from_another_thread_stops_the_running_debuggee()
         let status = controller.status().expect("status");
         assert_eq!(status.state, SessionState::Stopped);
         assert!(!status.running);
-        let threads = controller.with_session(Session::threads).expect("task");
-        assert_ne!(threads.expect("threads"), Vec::new());
+        let (threads, _) = controller.threads().expect("threads");
+        assert_ne!(threads, Vec::new());
 
         drop(controller);
         assert!(

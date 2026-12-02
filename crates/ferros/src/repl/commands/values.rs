@@ -1,6 +1,6 @@
 //! Inspect the values visible in the selected frame.
 
-use ferros_core::values::format::FormatOptions;
+use ferros_core::controller::{Evaluation, ValueOrigin};
 use ferros_core::values::path::Path;
 
 use super::{CommandError, CommandResult, Flow, ReplCommand, no_args};
@@ -29,17 +29,13 @@ impl ReplCommand for Locals
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("locals", args)?;
-        let (variables, rendered) = ctx.session(|session| {
-            let variables = session.selected_frame_variables()?;
-            let rendered = session.format_variables(&variables, FormatOptions::default());
-            Ok((variables, rendered))
-        })?;
+        let variables = ctx.controller().locals()?;
         if variables.is_empty() {
             writeln!(ctx.out, "No variables in scope.")?;
         }
-        for (variable, (ty, text)) in variables.iter().zip(rendered) {
-            let ty = ty.as_deref().unwrap_or("?");
-            writeln!(ctx.out, "{}: {ty} = {text}", variable.name)?;
+        for variable in &variables {
+            let ty = variable.type_name.as_deref().unwrap_or("?");
+            writeln!(ctx.out, "{}: {ty} = {}", variable.name, variable.text)?;
         }
         Ok(Flow::Continue)
     }
@@ -86,32 +82,21 @@ impl ReplCommand for Print
             return Err(CommandError::new("usage: print <path>"));
         }
         let path = Path::parse(args).map_err(|error| CommandError::new(format!("invalid path '{args}': {error}")))?;
-        let evaluated = path.clone();
-        let (variable, is_static, (ty, text)) = ctx.with_session(move |session| {
-            let path = evaluated;
-            let root = path.root();
-            let variables = session.selected_frame_variables()?;
-            // Outer scopes precede inner scopes, so the last declaration wins when shadowed.
-            // A local shadows a static of the same name, as in Rust.
-            let (variable, is_static) =
-                if let Some(variable) = variables.into_iter().rfind(|variable| variable.name == root) {
-                    (variable, false)
-                } else {
-                    let found = session.static_variable(root)?.ok_or_else(|| {
-                        CommandError::new(format!("no variable or static named '{root}' in the selected frame"))
-                    })?;
-                    (found.variable, true)
-                };
-            let formatted = session
-                .format_path(&variable, &path, FormatOptions::default())
-                .map_err(|error| CommandError::new(format!("cannot evaluate '{path}': {error}")))?;
-            Ok::<_, CommandError>((variable, is_static, formatted))
-        })??;
-        let ty = ty.as_deref().unwrap_or("?");
+        let value = match ctx.controller().evaluate(path.clone())? {
+            Evaluation::Value(value) => value,
+            Evaluation::NotFound => {
+                return Err(CommandError::new(format!(
+                    "no variable or static named '{}' in the selected frame",
+                    path.root()
+                )));
+            }
+            Evaluation::Invalid(error) => return Err(CommandError::new(format!("cannot evaluate '{path}': {error}"))),
+        };
+        let (ty, text) = (value.type_name.as_deref().unwrap_or("?"), &value.text);
         // Name the static the root resolved to, so a short name that matched a static of
         // another module or crate shows which one.
-        if is_static {
-            write!(ctx.out, "{path} (static {}): ", variable.name)?;
+        if matches!(value.origin, ValueOrigin::Static { .. }) {
+            write!(ctx.out, "{path} (static {}): ", value.name)?;
         } else {
             write!(ctx.out, "{path}: ")?;
         }

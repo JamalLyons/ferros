@@ -6,7 +6,8 @@
 
 use std::fmt::Write as _;
 
-use ferros_core::{Address, Architecture, Registers, Session, SourcePosition, StopEvent};
+use ferros_core::controller::StopDetails;
+use ferros_core::{Address, Architecture, Registers, SourcePosition, StopEvent};
 
 use super::commands::describe_position;
 
@@ -16,64 +17,41 @@ pub const DEFAULT_MEMORY_LEN: usize = 64;
 /// Bytes per hexdump row.
 pub const HEXDUMP_ROW: usize = 16;
 
-/// The lines describing `event`.
+/// The lines describing `event`, from what the session knows about it (`details`, from
+/// `Controller::stop_details`).
 ///
 /// A breakpoint stop names the logical breakpoint, then, when known, the function and
 /// `file:line` of the stop on a second line and that source line's text on a third (when
-/// the file is readable). A single-step stop (`stepi`, `next`, `step`, `finish`) reads the
+/// the file is readable). A single-step stop (`stepi`, `next`, `step`, `finish`) shows the
 /// stepped thread's pc and adds the same function, `file:line` and source text when known.
 /// Every lookup is best effort.
-pub fn describe_stop(session: &mut Session, event: &StopEvent) -> String
+pub fn describe_stop(event: &StopEvent, details: &StopDetails) -> String
 {
     match event {
         StopEvent::Breakpoint { thread, pc } => {
-            let hit = session.breakpoint_hit().filter(|hit| hit.site.address == *pc);
-            let (head, position) = match hit {
-                Some(hit) => (
-                    format!(
-                        "stopped: breakpoint {} at {:#x} (thread {})",
-                        hit.id.raw(),
-                        pc.value(),
-                        thread.raw()
-                    ),
-                    hit.site.position,
+            let head = match &details.breakpoint {
+                Some(hit) => format!(
+                    "stopped: breakpoint {} at {:#x} (thread {})",
+                    hit.id.raw(),
+                    pc.value(),
+                    thread.raw()
                 ),
-                None => (
-                    format!("stopped: trap at {:#x} (thread {})", pc.value(), thread.raw()),
-                    session.source_position(*pc).unwrap_or_default(),
-                ),
+                None => format!("stopped: trap at {:#x} (thread {})", pc.value(), thread.raw()),
             };
-            let mut text = head;
-            let described = describe_position(&position);
-            if !described.is_empty() {
-                let _ = write!(text, "\n  {described}");
-            }
-            if let Some(source) = source_line(&position) {
-                let _ = write!(text, "\n  {source}");
-            }
-            text
+            with_position(head, &details.position)
         }
-        StopEvent::SingleStep { thread } => match session.read_registers_for(*thread) {
-            Ok(registers) => {
-                let pc = registers.pc;
-                let mut text = format!("stopped: step at {:#x} (thread {})", pc.value(), thread.raw());
-                // After a source-level step, show where it landed, as a breakpoint stop does.
-                let position = session.source_position(pc).unwrap_or_default();
-                let described = describe_position(&position);
-                if !described.is_empty() {
-                    let _ = write!(text, "\n  {described}");
-                }
-                if let Some(source) = source_line(&position) {
-                    let _ = write!(text, "\n  {source}");
-                }
-                text
-            }
-            Err(_) => format!("stopped: step (thread {})", thread.raw()),
+        StopEvent::SingleStep { thread } => match details.pc {
+            // After a source-level step, show where it landed, as a breakpoint stop does.
+            Some(pc) => with_position(
+                format!("stopped: step at {:#x} (thread {})", pc.value(), thread.raw()),
+                &details.position,
+            ),
+            None => format!("stopped: step (thread {})", thread.raw()),
         },
         StopEvent::Signal { thread, signal } => format!("stopped: signal {signal} (thread {})", thread.raw()),
-        StopEvent::Fault { thread, kind, .. } => match session.read_registers_for(*thread) {
-            Ok(registers) => format!("stopped: {kind} at {:#x} (thread {})", registers.pc.value(), thread.raw()),
-            Err(_) => format!("stopped: {kind} (thread {})", thread.raw()),
+        StopEvent::Fault { thread, kind, .. } => match details.pc {
+            Some(pc) => format!("stopped: {kind} at {:#x} (thread {})", pc.value(), thread.raw()),
+            None => format!("stopped: {kind} (thread {})", thread.raw()),
         },
         StopEvent::Interrupted { thread } => match thread {
             Some(thread) => format!("stopped: interrupted (thread {})", thread.raw()),
@@ -87,6 +65,19 @@ pub fn describe_stop(session: &mut Session, event: &StopEvent) -> String
         },
         other => format!("stopped: {other:?}"),
     }
+}
+
+/// `head`, then `position` and its source line on their own lines when known.
+fn with_position(mut text: String, position: &SourcePosition) -> String
+{
+    let described = describe_position(position);
+    if !described.is_empty() {
+        let _ = write!(text, "\n  {described}");
+    }
+    if let Some(source) = source_line(position) {
+        let _ = write!(text, "\n  {source}");
+    }
+    text
 }
 
 /// `<line>  <text>` for the source line of `position`, when its file is an absolute path

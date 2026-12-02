@@ -86,6 +86,8 @@ cargo test -p ferros-tests --test backend_mock        # mock-backend engine test
 
 Off macOS (a Linux VM) `ferros-macos` compiles empty and every `#![cfg(target_os = "macos")]` test compiles empty and passes, so a pass proves nothing about them. The loop that does run there: `just test-crate ferros-core`, `just check-boundary`, and `cargo test -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary`. macOS failures are not reproducible there, and `#![warn(missing_docs)]` failures show only in `just lint` on macOS.
 
+Dump a built fixture's DWARF with `just dwarfdump <fixture> --debug-line` (after `cargo test -p ferros-tests --no-run`); see `crates/ferros-tests/README.md`.
+
 "task_for_pid was denied" or `Session::launch did not return within 5s`: see Troubleshooting in [`CONTRIBUTING.md`](CONTRIBUTING.md). Run integration tests via `just test-integration` so the runner signs them.
 
 ## Rule

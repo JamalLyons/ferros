@@ -50,6 +50,21 @@ Read before changing engine behavior; module docs carry the contracts. Paths und
 ## Toolchain
 Rust/Cargo 1.100.0 with `clippy` and `rust-analyzer`, pinned by `rust-toolchain.toml`. Claude Code sessions get rust-analyzer diagnostics and navigation through the `rust-analyzer-lsp` plugin enabled in `.claude/settings.json`. Formatting: `cargo +nightly fmt` (unstable options in `rustfmt.toml`). Task runner: `just`.
 
+## Code navigation
+In Claude Code, use the `LSP` tool (rust-analyzer) for semantic questions about Rust code. It is deferred: load it first with `ToolSearch` query `select:LSP`. Use `rg` for text, comments, and non-Rust files.
+
+| Question | `operation` |
+|---|---|
+| Where is this defined? | `goToDefinition` |
+| Who uses this? (before renaming or changing a signature) | `findReferences` |
+| Who implements this trait (`Backend`, `ObjectFormat`, `TargetRuntime`)? | `goToImplementation` |
+| What is this type / what does it return? | `hover` |
+| Who calls this function? | `prepareCallHierarchy`, then `incomingCalls` |
+| What is in this file? | `documentSymbol` |
+| Find a symbol by name | `workspaceSymbol` (pass `query`) |
+
+`line` and `character` are 1-based and must point at the symbol's name. Right after a session starts, rust-analyzer is still indexing the workspace: an empty `workspaceSymbol` or `findReferences` result then means "not indexed yet", not "unused". Retry, or confirm with `rg`, before deleting or renaming anything. Other agents (Codex, Cursor) have no `LSP` tool; use `rg` and the per-crate `AGENTS.md` maps.
+
 ## Build
 ```sh
 just build

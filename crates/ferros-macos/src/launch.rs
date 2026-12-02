@@ -492,6 +492,79 @@ fn open_fifo(path: &Path) -> std::io::Result<(std::fs::File, std::fs::File)>
     Ok((reader, writer))
 }
 
+/// The [`StreamProbe`](ferros_core::controller::StreamProbe) of a FIFO: a duplicate of
+/// its read descriptor, asked with `ioctl(FIONREAD)` and `poll`. It never reads.
+///
+/// `poll` (and kqueue) on a FIFO can miss the wakeup for bytes that arrive while it
+/// waits, notably while the writer is blocked in a write larger than the buffer; the
+/// check made when `poll` is called is reliable. So [`wait_readable`] polls in slices of
+/// [`FIFO_POLL_SLICE_MS`] and checks `FIONREAD` between them: a lost wakeup costs at most
+/// one slice. Measured on macOS 27 (`FIONREAD` reported 8192 unread while a blocking
+/// `poll` timed out).
+///
+/// [`wait_readable`]: ferros_core::controller::StreamProbe::wait_readable
+struct FifoProbe(std::os::fd::OwnedFd);
+
+/// Longest single `poll` of [`FifoProbe::wait_readable`](ferros_core::controller::StreamProbe::wait_readable).
+const FIFO_POLL_SLICE_MS: c_int = 10;
+
+impl FifoProbe
+{
+    fn of(reader: &std::fs::File) -> std::io::Result<Self>
+    {
+        use std::os::fd::AsFd as _;
+
+        // `try_clone_to_owned` duplicates close-on-exec (F_DUPFD_CLOEXEC).
+        Ok(Self(reader.as_fd().try_clone_to_owned()?))
+    }
+}
+
+impl ferros_core::controller::StreamProbe for FifoProbe
+{
+    fn unread(&self) -> std::io::Result<usize>
+    {
+        use std::os::fd::AsRawFd as _;
+
+        let mut unread: c_int = 0;
+        // SAFETY: the descriptor is open for the probe's lifetime; FIONREAD stores an
+        // int through the pointer, which points at `unread`.
+        if unsafe { libc::ioctl(self.0.as_raw_fd(), libc::FIONREAD, &raw mut unread) } < 0 {
+            return Err(Error::last_os_error());
+        }
+        Ok(usize::try_from(unread).unwrap_or(0))
+    }
+
+    fn wait_readable(&self) -> std::io::Result<()>
+    {
+        use std::os::fd::AsRawFd as _;
+
+        let mut entry = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            if self.unread()? > 0 {
+                return Ok(());
+            }
+            entry.revents = 0;
+            // SAFETY: `entry` is one valid pollfd for the descriptor the probe owns.
+            match unsafe { libc::poll(&raw mut entry, 1, FIFO_POLL_SLICE_MS) } {
+                // Readable, hung up (every writer closed) or an error: a read returns.
+                ready if ready > 0 => return Ok(()),
+                // The slice ended: look again (a wakeup may have been lost).
+                0 => {}
+                _ => {
+                    let error = Error::last_os_error();
+                    if error.kind() != ErrorKind::Interrupted {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl ferros_core::controller::StdioCapture for FifoCapture
 {
     fn open(&mut self) -> std::io::Result<ferros_core::controller::CaptureEndpoints>
@@ -511,14 +584,24 @@ impl ferros_core::controller::StdioCapture for FifoCapture
                 return Err(error);
             }
         };
+        let probes = FifoProbe::of(&stdout).and_then(|out| Ok((out, FifoProbe::of(&stderr)?)));
+        let (stdout_probe, stderr_probe) = match probes {
+            Ok(probes) => probes,
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&directory);
+                return Err(error);
+            }
+        };
         Ok(CaptureEndpoints {
             stdout: CapturedStream {
                 spec: StdioSpec::Path(stdout_path),
                 reader: Box::new(stdout),
+                probe: Some(Box::new(stdout_probe)),
             },
             stderr: CapturedStream {
                 spec: StdioSpec::Path(stderr_path),
                 reader: Box::new(stderr),
+                probe: Some(Box::new(stderr_probe)),
             },
             launch_guard: Box::new(FifoLaunch {
                 _writers: [stdout_writer, stderr_writer],

@@ -1,5 +1,6 @@
 //! Capture of a launched program's stdout and stderr (issue #453): the controller
-//! publishes them as `ControllerEvent::Output`, drained before `Exited`, and
+//! publishes them as `ControllerEvent::Output`, settled before `Stopped` and drained
+//! before `Exited`, and
 //! `ferros launch --capture-output` keeps them off ferros's stdout.
 #![cfg(target_os = "macos")]
 
@@ -138,6 +139,62 @@ fn output_events_carry_both_streams_and_precede_the_exit()
             .next_event(Some(Duration::from_millis(200)))
             .expect("controller alive");
         assert!(late.is_none(), "an event after Exited: {late:?}");
+    });
+}
+
+/// Bytes of `y` the `stdio_burst` fixture writes before its marker (`BURST_BYTES` there).
+const BURST_BYTES: usize = 200_000;
+
+/// Everything the program wrote before a breakpoint is published before `Stopped`, and
+/// nothing of it after. The burst is larger than the FIFO and the readers are throttled
+/// ([`Slow`]), so when the breakpoint is hit the FIFO still holds most of a buffer: only
+/// the settle before `Stopped` makes it arrive first.
+#[test]
+fn output_written_before_a_stop_precedes_stopped()
+{
+    harness::run(|t| {
+        let fixture = fixture!("stdio_burst");
+        let tag = t.tag();
+        let controller = Controller::spawn_capturing(
+            ferros_macos::new_session().expect("session"),
+            ControllerOptions::default(),
+            Box::new(SlowCapture(FifoCapture::new())),
+        );
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+            .expect("launch");
+        controller
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "stdio_burst.rs".into(),
+                line: fixture.marker_line("after_burst"),
+            })
+            .expect("breakpoint");
+
+        let mut before = Collected::default();
+        controller.resume(ResumeMode::Continue).expect("resume");
+        let stop = before.until_stop(&controller);
+        assert!(
+            matches!(stop, ControllerEvent::Stopped(StopEvent::Breakpoint { .. })),
+            "{stop:?}"
+        );
+        let expected = format!("{}\n", "y".repeat(BURST_BYTES));
+        assert!(
+            before.stdout == expected,
+            "stdout before Stopped: {} of {} bytes",
+            before.stdout.len(),
+            expected.len()
+        );
+        assert_eq!(before.stderr, "err: before the stop\n");
+
+        let mut after = Collected::default();
+        controller.resume(ResumeMode::Continue).expect("resume to exit");
+        let exit = after.until_stop(&controller);
+        assert!(
+            matches!(exit, ControllerEvent::Exited(StopEvent::Exited { code: 0 })),
+            "{exit:?}"
+        );
+        assert_eq!(after.stdout, "out: after the stop\n");
+        assert_eq!(after.stderr, "");
     });
 }
 

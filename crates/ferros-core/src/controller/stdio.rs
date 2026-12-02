@@ -17,10 +17,25 @@
 //! Output events share the channel with every other event, so a front end sees one
 //! order. Before the worker publishes [`ControllerEvent::Exited`] it waits for both
 //! readers to reach end of file (every writer closed), at most
-//! [`OUTPUT_DRAIN_TIMEOUT`]: output written right before the exit arrives before
-//! `Exited`. A descendant that keeps a stream open past the timeout delays nothing; its
-//! output still arrives, after `Exited`. A [`ControllerEvent::Stopped`] makes no such
-//! promise: bytes written just before a stop can still be in the pipe and arrive after it.
+//! [`ControllerOptions::output_drain_timeout`](super::ControllerOptions::output_drain_timeout)
+//! ([`OUTPUT_DRAIN_TIMEOUT`] by default): output written right before the exit arrives
+//! before `Exited`. A descendant that keeps a stream open past the timeout delays
+//! nothing; its output still arrives, after `Exited`.
+//!
+//! Before it publishes [`ControllerEvent::Stopped`] the worker settles each stream that
+//! has a [`StreamProbe`], bounded by the same timeout: it waits until the stream holds no
+//! unread byte and no chunk is between a read and its event. The program is suspended
+//! then, so the stream holds a finite amount, and everything written before the stop
+//! arrives before `Stopped`. This is exact, not a pause: a reader thread with a probe
+//! reads only once [`StreamProbe::wait_readable`] says a read will not block, and marks
+//! itself busy (under a lock) from before that read until its event is sent. The worker
+//! checks "not busy and [`StreamProbe::unread`] is zero" under the same lock, so a byte
+//! is either still in the stream or in a busy reader's hands. With empty streams the
+//! check returns at once. An incomplete UTF-8 character at the end of what was read is
+//! held for the next read and does not delay the stop; it is published with the bytes
+//! that complete it. A stream without a probe (a platform that offers none, an in-memory
+//! test stream) is not settled: bytes written just before a stop can arrive after it.
+//!
 //! Detaching a launched program abandons its readers: nothing it writes afterwards is
 //! published, and a later launch does not wait for its streams.
 //!
@@ -28,16 +43,17 @@
 //! reads grows the queue without limit (a bound is issue #466).
 
 use std::io::{ErrorKind, Read};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::ControllerEvent;
 use crate::backend::StdioSpec;
 
-/// Longest time the worker waits for the readers to reach end of file before it
-/// publishes [`ControllerEvent::Exited`].
+/// Default of [`ControllerOptions::output_drain_timeout`](super::ControllerOptions::output_drain_timeout):
+/// the longest time the worker waits for captured output before it publishes
+/// [`ControllerEvent::Exited`] or [`ControllerEvent::Stopped`].
 pub const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Bytes read at once by a reader thread; one [`Output`] event carries at most this many.
@@ -84,6 +100,35 @@ pub struct CapturedStream
     pub spec: StdioSpec,
     /// The debugger's end. It must report end of file once every writer has closed.
     pub reader: Box<dyn Read + Send>,
+    /// Looks into the same stream as `reader`, so the worker can publish everything
+    /// written before a stop ahead of [`ControllerEvent::Stopped`] (see the module docs).
+    /// `None`: the stream is not settled at stops.
+    pub probe: Option<Box<dyn StreamProbe>>,
+}
+
+/// A view of a captured stream's buffer, from the platform: what lets the worker settle
+/// the stream before it publishes [`ControllerEvent::Stopped`].
+///
+/// Both methods look at the stream [`CapturedStream::reader`] reads; only that reader
+/// consumes it.
+pub trait StreamProbe: Send + Sync
+{
+    /// Bytes written to the stream that no read has taken yet.
+    ///
+    /// # Errors
+    ///
+    /// The OS error asking; the stream is then not settled.
+    fn unread(&self) -> std::io::Result<usize>;
+
+    /// Block until a read of the stream would not block: bytes are waiting, or every
+    /// writer closed (end of file). Returning early with neither is allowed but makes a
+    /// stop wait (at most the drain timeout) for the read it lets start.
+    ///
+    /// # Errors
+    ///
+    /// The OS error waiting; the reader then reads without the probe and the stream is
+    /// no longer settled.
+    fn wait_readable(&self) -> std::io::Result<()>;
 }
 
 /// The endpoints of one launch, from [`StdioCapture::open`].
@@ -118,38 +163,163 @@ pub(super) struct Readers
     running: usize,
     /// Set by [`abandon`](Self::abandon): the readers publish nothing more.
     abandoned: Arc<AtomicBool>,
+    /// The gate of each stream that has a probe.
+    gates: Vec<(OutputStream, Arc<Gate>)>,
+}
+
+/// A probed stream's reader state, shared between its reader thread and the worker.
+struct Gate
+{
+    probe: Box<dyn StreamProbe>,
+    state: Mutex<GateState>,
+    /// Notified whenever `state` changes.
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct GateState
+{
+    /// The reader may hold bytes taken from the stream whose event is not sent yet: set
+    /// before a read, cleared after its event.
+    busy: bool,
+    /// The reader thread ended, or stopped using the probe: nothing more to settle.
+    done: bool,
+}
+
+/// Clears [`GateState::busy`] when dropped, whichever way the read ended.
+struct Busy<'a>(&'a Gate);
+
+impl Drop for Busy<'_>
+{
+    fn drop(&mut self)
+    {
+        self.0.update(|state| state.busy = false);
+    }
+}
+
+impl Gate
+{
+    fn lock(&self) -> MutexGuard<'_, GateState>
+    {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn update(&self, change: impl FnOnce(&mut GateState))
+    {
+        change(&mut self.lock());
+        self.changed.notify_all();
+    }
+
+    /// Wait until a read will not block, then mark the reader busy. `None` when the
+    /// probe failed: the reader goes on without it and the stream is no longer settled.
+    fn enter(&self, stream: OutputStream) -> Option<Busy<'_>>
+    {
+        if let Err(error) = self.probe.wait_readable() {
+            tracing::warn!(
+                "waiting for the program's {}: {error}; stops no longer wait for it",
+                stream.as_str()
+            );
+            self.update(|state| state.done = true);
+            return None;
+        }
+        self.update(|state| state.busy = true);
+        Some(Busy(self))
+    }
+
+    /// Wait until the stream holds no unread byte and the reader holds none either, at
+    /// most until `deadline`. Returns whether it settled.
+    fn settle(&self, stream: OutputStream, deadline: Instant) -> bool
+    {
+        let mut state = self.lock();
+        loop {
+            if state.done {
+                return true;
+            }
+            if !state.busy {
+                match self.probe.unread() {
+                    Ok(0) => return true,
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!("asking how much of the program's {} is unread: {error}", stream.as_str());
+                        return true;
+                    }
+                }
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
 }
 
 impl Readers
 {
     /// Start a reader thread for each stream; they publish on `publish`.
     pub(super) fn spawn(
-        streams: [(OutputStream, Box<dyn Read + Send>); 2],
+        streams: [(OutputStream, CapturedStream); 2],
         publish: &Sender<ControllerEvent>,
     ) -> std::io::Result<Self>
     {
         let (done, finished) = mpsc::channel();
         let abandoned = Arc::new(AtomicBool::new(false));
         let mut running = 0;
-        for (stream, reader) in streams {
+        let mut gates = Vec::new();
+        for (stream, captured) in streams {
             let publish = publish.clone();
             let done = done.clone();
             let abandoned = Arc::clone(&abandoned);
+            let gate = captured.probe.map(|probe| {
+                Arc::new(Gate {
+                    probe,
+                    state: Mutex::new(GateState::default()),
+                    changed: Condvar::new(),
+                })
+            });
+            let thread_gate = gate.clone();
+            let reader = captured.reader;
             std::thread::Builder::new()
                 .name(format!("ferros-{}", stream.as_str()))
                 .spawn(move || {
-                    pump(stream, reader, |output| {
+                    pump(stream, reader, thread_gate.as_deref(), |output| {
                         !abandoned.load(Ordering::SeqCst) && publish.send(ControllerEvent::Output(output)).is_ok()
                     });
+                    if let Some(gate) = thread_gate {
+                        gate.update(|state| state.done = true);
+                    }
                     let _ = done.send(());
                 })?;
             running += 1;
+            gates.extend(gate.map(|gate| (stream, gate)));
         }
         Ok(Self {
             finished,
             running,
             abandoned,
+            gates,
         })
+    }
+
+    /// Wait until every probed stream is settled: nothing unread in it, nothing read and
+    /// not yet published. At most `timeout` in all. Called before a
+    /// [`ControllerEvent::Stopped`], while the program is suspended.
+    pub(super) fn settle(&self, timeout: Duration)
+    {
+        let deadline = Instant::now() + timeout;
+        for (stream, gate) in &self.gates {
+            if !gate.settle(*stream, deadline) {
+                tracing::warn!(
+                    "the program's {} still had output {timeout:?} after the stop; it follows the stop",
+                    stream.as_str()
+                );
+                return;
+            }
+        }
     }
 
     /// Stop publishing without waiting: the program was detached and keeps its streams,
@@ -181,29 +351,46 @@ impl Readers
 
 /// Read `reader` to end of file, passing each chunk as an [`Output`] to `send` until it
 /// returns `false`. A UTF-8 character split between reads is sent whole with the next one.
-fn pump(stream: OutputStream, mut reader: Box<dyn Read + Send>, mut send: impl FnMut(Output) -> bool)
+/// With a `gate`, each read waits until it will not block, and the reader is marked busy
+/// from before the read until its chunk is sent. An incomplete character held between
+/// reads does not count as busy: a stop does not wait for it.
+fn pump(stream: OutputStream, mut reader: Box<dyn Read + Send>, gate: Option<&Gate>, mut send: impl FnMut(Output) -> bool)
 {
     let mut buffer = vec![0; CHUNK];
     let mut pending = Vec::new();
+    let mut gate = gate;
     loop {
+        let busy = match gate.map(|gate| gate.enter(stream)) {
+            Some(None) => {
+                gate = None;
+                None
+            }
+            entered => entered.flatten(),
+        };
         let read = match reader.read(&mut buffer) {
-            Ok(0) => break,
+            Ok(0) => 0,
             Ok(read) => read,
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
             Err(error) => {
                 tracing::warn!("reading the program's {}: {error}", stream.as_str());
-                break;
+                0
             }
         };
+        if read == 0 {
+            // End of file: what is left is all there will be. Sent while still busy.
+            if !pending.is_empty() {
+                let text = String::from_utf8_lossy(&pending).into_owned();
+                let _ = send(Output { stream, text });
+            }
+            drop(busy);
+            return;
+        }
         pending.extend_from_slice(&buffer[..read]);
         let text = take_text(&mut pending);
         if !text.is_empty() && !send(Output { stream, text }) {
             return;
         }
-    }
-    if !pending.is_empty() {
-        let text = String::from_utf8_lossy(&pending).into_owned();
-        let _ = send(Output { stream, text });
+        drop(busy);
     }
 }
 
@@ -273,7 +460,7 @@ mod tests
     fn collect(reader: impl Read + Send + 'static) -> Vec<Output>
     {
         let mut outputs = Vec::new();
-        pump(OutputStream::Stderr, Box::new(reader), |output| {
+        pump(OutputStream::Stderr, Box::new(reader), None, |output| {
             outputs.push(output);
             true
         });

@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Instant;
 
-use super::stdio::{OUTPUT_DRAIN_TIMEOUT, OutputStream, Readers, StdioCapture};
+use super::stdio::{OutputStream, Readers, StdioCapture};
 use super::{ControllerEvent, ControllerOptions, Message, Released, Request, Response, ResumeMode, Status, Target, inspect};
 use crate::backend::StopEvent;
 use crate::error::{DebuggerError, Result};
@@ -148,6 +148,7 @@ impl Worker
             self.drain_output();
             ControllerEvent::Exited(event)
         } else {
+            self.settle_output();
             ControllerEvent::Stopped(event)
         };
         let _ = self.publish.send(event);
@@ -232,7 +233,16 @@ impl Worker
     fn drain_output(&mut self)
     {
         if let Some(readers) = self.readers.take() {
-            readers.drain(OUTPUT_DRAIN_TIMEOUT);
+            readers.drain(self.options.output_drain_timeout);
+        }
+    }
+
+    /// Wait until what the suspended program wrote to its captured streams is published,
+    /// so it comes before the `Stopped` event. Streams without a probe are not waited for.
+    fn settle_output(&self)
+    {
+        if let Some(readers) = &self.readers {
+            readers.settle(self.options.output_drain_timeout);
         }
     }
 
@@ -254,16 +264,16 @@ impl Worker
         };
         let endpoints = capture.open()?;
         let mut captured = spec.clone();
-        captured.stdout = endpoints.stdout.spec;
-        captured.stderr = endpoints.stderr.spec;
+        captured.stdout = endpoints.stdout.spec.clone();
+        captured.stderr = endpoints.stderr.spec.clone();
         let pid = self.session.launch(&captured)?;
         // The program holds its own ends now.
         drop(endpoints.launch_guard);
         // Output of an earlier process still being read goes first.
         self.drain_output();
         let streams = [
-            (OutputStream::Stdout, endpoints.stdout.reader),
-            (OutputStream::Stderr, endpoints.stderr.reader),
+            (OutputStream::Stdout, endpoints.stdout),
+            (OutputStream::Stderr, endpoints.stderr),
         ];
         match Readers::spawn(streams, &self.publish) {
             Ok(readers) => self.readers = Some(readers),

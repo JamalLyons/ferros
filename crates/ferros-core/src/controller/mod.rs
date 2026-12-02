@@ -49,9 +49,11 @@
 //!
 //! A controller made with [`Controller::spawn_capturing`] publishes what a launched
 //! program writes to stdout and stderr as [`ControllerEvent::Output`], on the same
-//! channel, and drains both streams before it publishes that process's
-//! [`ControllerEvent::Exited`]. The platform makes the OS endpoints; [`stdio`] has the
-//! details.
+//! channel. It drains both streams before it publishes that process's
+//! [`ControllerEvent::Exited`], and settles the streams the platform can probe before a
+//! [`ControllerEvent::Stopped`], so output written before a stop or exit comes first;
+//! each wait is bounded by [`ControllerOptions::output_drain_timeout`]. The platform
+//! makes the OS endpoints; [`stdio`] has the details.
 //!
 //! ## Shutdown
 //!
@@ -100,7 +102,7 @@ use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
 
 pub use self::inspect::{Evaluation, RenderedValue, StopDetails, ValueOrigin};
-pub use self::stdio::{CaptureEndpoints, CapturedStream, Output, OutputStream, StdioCapture};
+pub use self::stdio::{CaptureEndpoints, CapturedStream, Output, OutputStream, StdioCapture, StreamProbe};
 use crate::backend::{LaunchSpec, LoadedImage, StopEvent};
 use crate::error::{DebuggerError, Result};
 use crate::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, Session, SessionState};
@@ -131,6 +133,11 @@ pub struct ControllerOptions
     /// Longest single [`Session::wait`] while the program runs; requests (an interrupt)
     /// are served between slices.
     pub wait_slice: Duration,
+    /// Longest wait for captured output before an event that must follow it: until the
+    /// streams reach end of file before [`ControllerEvent::Exited`], until they are
+    /// settled before [`ControllerEvent::Stopped`] ([`stdio`] has the rules). Unused
+    /// without capture. Default [`OUTPUT_DRAIN_TIMEOUT`](stdio::OUTPUT_DRAIN_TIMEOUT).
+    pub output_drain_timeout: Duration,
 }
 
 impl Default for ControllerOptions
@@ -140,6 +147,7 @@ impl Default for ControllerOptions
         Self {
             suppress_on_continue: Vec::new(),
             wait_slice: DEFAULT_WAIT_SLICE,
+            output_drain_timeout: stdio::OUTPUT_DRAIN_TIMEOUT,
         }
     }
 }

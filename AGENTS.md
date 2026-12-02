@@ -48,7 +48,7 @@ Read before changing engine behavior; module docs carry the contracts. Paths und
 [`docs/adr/README.md`](docs/adr/README.md) indexes the records. An accepted record is an owner decision, restated in Conventions when it binds day-to-day work; a proposed record is not a rule. [ADR 0001](docs/adr/0001-object-file-boundary.md) is accepted.
 
 ## Toolchain
-Rust/Cargo 1.100.0 with `clippy`, pinned by `rust-toolchain.toml`. Formatting: `cargo +nightly fmt` (unstable options in `rustfmt.toml`). Task runner: `just`.
+Rust/Cargo 1.100.0 with `clippy` and `rust-analyzer`, pinned by `rust-toolchain.toml`. Claude Code sessions get rust-analyzer diagnostics and navigation through the `rust-analyzer-lsp` plugin enabled in `.claude/settings.json`. Formatting: `cargo +nightly fmt` (unstable options in `rustfmt.toml`). Task runner: `just`.
 
 ## Build
 ```sh

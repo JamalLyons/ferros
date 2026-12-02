@@ -57,5 +57,8 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "rust-analyzer-lsp@anthropic-plugin-directory": true
   }
 }

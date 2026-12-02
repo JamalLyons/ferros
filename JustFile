@@ -103,6 +103,10 @@ fmt-check:
 check-boundary:
     @sh scripts/check-boundary.sh
 
+# Check advisories, licenses, bans and sources (needs `brew install cargo-deny`)
+deny:
+    @cargo deny check
+
 # Run clippy linter
 lint:
     @echo "Running clippy..."

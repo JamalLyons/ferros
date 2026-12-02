@@ -1,0 +1,44 @@
+# cargo-deny policy. Run locally with `just deny`; CI runs the `deny` job in
+# .github/workflows/rust.yml. `crates/ferros-ui` is excluded from the workspace, so
+# its dependencies are not checked.
+
+[graph]
+# Dependencies differ per OS; check all targets so a platform crate cannot hide a finding.
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+    # chrono is unmaintained. It is a direct dependency of ferros-utils and comes in through
+    # tracing-subscriber. Replacing it is a dependency change, tracked separately.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; replacing it is out of scope for adding the check" },
+]
+
+[licenses]
+version = 2
+# The workspace license (every crate declares it) plus what the dependency tree needs.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception", # linux-raw-sys, rustix
+    "MIT",
+    "BSD-2-Clause", # mach2
+    "BSD-3-Clause", # bindgen
+    "BSL-1.0", # clipboard-win, error-code, ryu
+    "ISC", # libloading
+    "Unicode-3.0", # unicode-ident
+    "Unlicense", # memchr
+    "Zlib", # dispatch2, miniz_oxide
+    "0BSD", # adler2
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

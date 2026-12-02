@@ -224,3 +224,22 @@ fn without_capture_output_the_program_shares_ferros_streams()
         assert_eq!(run.stderr, "err: first line\nerr: last line\n");
     });
 }
+
+/// `--capture-output` and `--terminal` are refused together: a program that owns the
+/// terminal writes to it directly, so nothing would be captured. Clap rejects the
+/// arguments before any launch, so no fixture process starts and the harness is not
+/// needed.
+#[test]
+fn capture_output_conflicts_with_terminal()
+{
+    let output = std::process::Command::new(transcript::ferros_bin())
+        .args(["launch", "--capture-output", "--terminal", "--"])
+        .arg(fixture!("stdio_streams").path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ferros");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+}

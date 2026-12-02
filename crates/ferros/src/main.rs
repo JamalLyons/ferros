@@ -79,8 +79,9 @@ struct Streams
     terminal: bool,
     /// Capture the program's stdout and stderr instead of sharing ferros's: ferros
     /// reads both and prints them on its own stderr, in order with its output, so
-    /// its stdout carries only ferros's lines
-    #[arg(long)]
+    /// its stdout carries only ferros's lines. Not with --terminal: a program that owns
+    /// the terminal writes to it directly
+    #[arg(long, conflicts_with = "terminal")]
     capture_output: bool,
 }
 

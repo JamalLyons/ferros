@@ -1,0 +1,388 @@
+// ferros-storage: report and reclaim disk used by ferros worktrees and their Cargo caches.
+//
+// Every worktree (T3 Code, Worktrunk, `git worktree add`) has its own `target/`. A fresh
+// one is an APFS clone of the primary checkout's cache and costs almost nothing, but it
+// diverges as it rebuilds, Cargo never deletes outputs it stopped using, and nothing
+// removes worktrees whose branch already merged. See CONTRIBUTING.md, "Disk usage".
+import Darwin
+import Foundation
+
+let usage = """
+    usage: ferros-storage [report]                 sizes, states, and the `clean --all` plan
+           ferros-storage clean <what> [--apply]   prints the plan; --apply does it
+
+    what to clean (combine freely):
+      --sweep       delete stale build units and incremental sessions (any worktree)
+      --targets     delete target/ of merged worktrees and worktrees idle >= --idle-days
+      --worktrees   remove merged, clean worktrees (git worktree remove); prune missing ones
+      --all         all three
+
+    options:
+      --apply           do it (default: print the plan only)
+      --ignore <wt>     leave this worktree alone entirely, sweep included (repeatable,
+                        or comma-separated). Matches the directory name, branch, or path.
+                        Agents pass their own thread's worktree here.
+      --branches        with --worktrees: also `git branch -d` each removed branch
+      --base <ref>      a worktree is merged when HEAD is an ancestor of this (origin/trunk)
+      --fetch           git fetch the base ref's remote first
+      --idle-days <n>   --targets idle threshold in days (7)
+      --stale-days <n>  --sweep unit age in days (2)
+      --no-cache        stateless: ignore and do not write the size cache
+                        (~/Library/Caches/ferros-storage). Every unit is walked.
+      --foreground      delete in this process and wait, instead of renaming into the
+                        trash and purging in a background process
+      --min-idle-hours <n>  --worktrees/--targets: never touch a worktree active this
+                        recently, merged or not (24). A worktree just created from trunk
+                        has no commits yet and so looks merged.
+
+    sizes: "target" and "stale" are allocated bytes (what `du` shows); "frees" is the APFS
+    private size, the bytes no clone shares, which is what deleting actually returns.
+
+    output: colors on a terminal only (NO_COLOR disables, FORCE_COLOR forces); progress on
+    stderr.
+
+    never touched: --ignore'd worktrees, the primary checkout and the current worktree (sweep only), any
+    worktree with a fixture process running from its target/, and (for removal) any
+    worktree with uncommitted or untracked changes.
+    """
+
+struct Options {
+    var command = "report"
+    var apply = false
+    var sweep = false
+    var targets = false
+    var worktrees = false
+    var branches = false
+    var fetch = false
+    var base = "origin/trunk"
+    var idleDays = 7.0
+    var staleDays = 2.0
+    var minIdleHours = 24.0
+    var ignore: [String] = []
+    var cache = true
+    var foreground = false
+}
+
+func fail(_ message: String) -> Never {
+    warn("ferros-storage: \(message)\n\n\(usage)")
+    exit(2)
+}
+
+func parse(_ args: [String]) -> Options {
+    var o = Options()
+    var rest = args[...]
+    func value(_ flag: String) -> String {
+        guard let v = rest.popFirst() else { fail("\(flag) needs a value") }
+        return v
+    }
+    func number(_ flag: String) -> Double {
+        guard let n = Double(value(flag)), n >= 0 else { fail("\(flag) needs a number") }
+        return n
+    }
+    while let arg = rest.popFirst() {
+        switch arg {
+        case "report", "clean": o.command = arg
+        case "--apply": o.apply = true
+        case "--sweep": o.sweep = true
+        case "--targets": o.targets = true
+        case "--worktrees": o.worktrees = true
+        case "--all": (o.sweep, o.targets, o.worktrees) = (true, true, true)
+        case "--branches": o.branches = true
+        case "--fetch": o.fetch = true
+        case "--base": o.base = value(arg)
+        case "--idle-days": o.idleDays = number(arg)
+        case "--stale-days": o.staleDays = number(arg)
+        case "--min-idle-hours": o.minIdleHours = number(arg)
+        case "--no-cache": o.cache = false
+        case "--foreground": o.foreground = true
+        case "--ignore":
+            o.ignore += value(arg).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        case "-h", "--help", "help":
+            print(usage)
+            exit(0)
+        default: fail("unknown argument \(arg)")
+        }
+    }
+    if o.command == "report" {
+        (o.sweep, o.targets, o.worktrees) = (true, true, true)
+        o.apply = false
+    } else if !(o.sweep || o.targets || o.worktrees) {
+        fail("clean needs --sweep, --targets, --worktrees, or --all")
+    }
+    return o
+}
+
+/// What the plan does with one worktree, and why.
+enum Action {
+    case remove, empty, sweep, prune
+    case keep(String)
+    case skip(String)  // excluded from every action; logged
+
+    var label: String {
+        switch self {
+        case .remove: "remove"
+        case .empty: "empty target"
+        case .sweep: "sweep"
+        case .prune: "prune entry"
+        case .keep: "keep"
+        case .skip: "skip"
+        }
+    }
+    var reason: String {
+        switch self {
+        case .keep(let why), .skip(let why): why
+        default: ""
+        }
+    }
+    func styled(_ text: String) -> String {
+        switch self {
+        case .remove: Term.red(text)
+        case .empty: Term.magenta(text)
+        case .sweep: Term.yellow(text)
+        case .prune: Term.blue(text)
+        case .keep: Term.green(text)
+        case .skip: Term.cyan(text)
+        }
+    }
+}
+
+struct Plan {
+    var actions: [(Worktree, Action)] = []
+
+    func with(_ match: (Action) -> Bool) -> [Worktree] {
+        actions.filter { match($0.1) }.map(\.0)
+    }
+    var remove: [Worktree] { with { if case .remove = $0 { true } else { false } } }
+    var empty: [Worktree] { with { if case .empty = $0 { true } else { false } } }
+    var sweep: [Worktree] { with { if case .sweep = $0 { true } else { false } } }
+    var prune: [Worktree] { with { if case .prune = $0 { true } else { false } } }
+
+    var isEmpty: Bool { remove.isEmpty && empty.isEmpty && sweep.isEmpty && prune.isEmpty }
+    /// Bytes the plan frees: private (unshared) bytes of what it deletes.
+    var bytes: UInt64 { actions.reduce(0) { $0 + frees($1.0, $1.1) } }
+}
+
+func frees(_ wt: Worktree, _ action: Action) -> UInt64 {
+    switch action {
+    case .remove, .empty: wt.targetUsage.privateBytes
+    case .sweep: wt.staleUsage.privateBytes
+    default: 0
+    }
+}
+
+/// True when `pattern` names this worktree: its directory name, branch, or path.
+func matches(_ wt: Worktree, _ pattern: String) -> Bool {
+    pattern == wt.name || pattern == wt.branch || pattern == wt.path
+        || (pattern.contains("/") && resolved(pattern) == resolved(wt.path))
+}
+
+func decide(_ wt: Worktree, _ o: Options) -> Action {
+    if o.ignore.contains(where: { matches(wt, $0) }) {
+        return .skip("--ignore")
+    }
+    guard wt.exists else { return o.worktrees ? .prune : .keep("missing") }
+    if !wt.fixtures.isEmpty { return .skip("\(wt.fixtures.count) fixture process(es) running") }
+    let sweep: Action? = o.sweep && !wt.stale.isEmpty ? .sweep : nil
+    if wt.primary { return sweep ?? .keep("primary checkout") }
+    if wt.current { return sweep ?? .keep("current worktree") }
+    // Unknown activity counts as active.
+    if (wt.idleDays ?? 0) * 24 < o.minIdleHours {
+        return sweep ?? .keep("active < \(Int(o.minIdleHours))h")
+    }
+    if o.worktrees && wt.merged && !wt.dirty { return .remove }
+    let idle = (wt.idleDays ?? 0) >= o.idleDays
+    if o.targets && isDirectory(wt.target) && (wt.merged || idle) { return .empty }
+    if let sweep { return sweep }
+    if wt.merged && wt.dirty { return .keep("merged, uncommitted changes") }
+    if !wt.merged { return .keep("open") }
+    return .keep("nothing to clean")
+}
+
+func makePlan(_ worktrees: [Worktree], _ o: Options) -> Plan {
+    for pattern in o.ignore where !worktrees.contains(where: { matches($0, pattern) }) {
+        warn(Term.yellow("warning: --ignore \(pattern) matches no worktree"))
+    }
+    return Plan(actions: worktrees.map { ($0, decide($0, o)) })
+}
+
+func fmtIdle(_ days: Double) -> String {
+    days < 1 ? "\(Int(days * 24))h" : "\(Int(days))d"
+}
+
+func printTable(_ plan: Plan, _ o: Options) {
+    var table = Table(header: ["worktree", "branch", "state", "idle", "target", "stale", "action", "frees", "reason"])
+    table.shrinkable = [8, 1, 0]
+    table.rightAligned = [3, 4, 5, 7]
+    let order: (Action) -> Int = {
+        switch $0 {
+        case .remove: 0
+        case .empty: 1
+        case .sweep: 2
+        case .prune: 3
+        case .skip: 4
+        case .keep: 5
+        }
+    }
+    let sorted = plan.actions.sorted {
+        order($0.1) != order($1.1) ? order($0.1) < order($1.1) : $0.0.targetUsage.bytes > $1.0.targetUsage.bytes
+    }
+    for (wt, action) in sorted {
+        var tags: [(String, (String) -> String)] = []
+        if !wt.exists {
+            tags = [("missing", Term.dim)]
+        } else {
+            if wt.primary { tags.append(("primary", Term.bold)) }
+            if wt.current { tags.append(("current", Term.bold)) }
+            tags.append(wt.merged ? ("merged", Term.green) : ("open", Term.blue))
+            if wt.dirty { tags.append(("dirty", Term.yellow)) }
+            if !wt.fixtures.isEmpty { tags.append(("fixtures", Term.red)) }
+        }
+        let state = tags.map(\.0).joined(separator: ",")
+        let styledState = Term.color ? tags.map { $0.1($0.0) }.joined(separator: ",") : state
+        let frees = frees(wt, action)
+        let target = wt.targetUsage.bytes
+        let stale = wt.staleUsage.bytes
+        table.rows.append([
+            .init(wt.name),
+            .init(wt.branch.isEmpty ? String(wt.head.prefix(10)) : wt.branch, Term.dim),
+            Table.Cell(state, { _ in styledState }),
+            .init(wt.idleDays.map(fmtIdle) ?? "-"),
+            .init(target > 0 ? human(target) : "-", { Term.size(target, $0) }),
+            .init(stale > 0 ? human(stale) : "-", { Term.size(stale, $0) }),
+            .init(action.label, action.styled),
+            .init(frees > 0 ? human(frees) : "-", { frees > 0 ? Term.bold($0) : Term.dim($0) }),
+            .init(action.reason, Term.dim),
+        ])
+    }
+    print(table.render())
+}
+
+func printSummary(_ worktrees: [Worktree], _ plan: Plan, _ o: Options, free: UInt64?, stats: String) {
+    let total = worktrees.reduce(Usage()) { $0 + $1.targetUsage }
+    let stale = worktrees.reduce(Usage()) { $0 + $1.staleUsage }
+    print("")
+    print("\(Term.bold("\(worktrees.count)")) worktrees   target/ \(Term.size(total.bytes, human(total.bytes)))"
+        + " (\(human(total.privateBytes)) unshared)   stale \(Term.size(stale.bytes, human(stale.bytes)))"
+        + (free.map { "   volume free \(Term.bold(human($0)))" } ?? ""))
+    print(Term.dim(stats))
+    for (wt, action) in plan.actions {
+        if case .skip(let why) = action { print(Term.cyan("skip \(wt.name): \(why)")) }
+    }
+    if plan.isEmpty {
+        print(Term.green("nothing to clean"))
+        return
+    }
+    let counts = "\(plan.remove.count) remove, \(plan.empty.count) empty, \(plan.sweep.count) sweep, \(plan.prune.count) prune"
+    if o.apply {
+        print("plan: \(counts), up to \(Term.bold(human(plan.bytes)))")
+    } else {
+        let what = o.command == "report" ? "`clean --all`" : "this clean"
+        print("\(what) would free up to \(Term.bold(Term.green(human(plan.bytes)))) (\(counts))")
+        print(Term.dim(o.command == "report" ? "run `just storage clean --all --apply` to do it" : "re-run with --apply to do it"))
+    }
+}
+
+/// Carries out the plan. Trees are renamed into the trash (instant) and a background
+/// process deletes them, unless `foreground`.
+func execute(_ plan: Plan, repo: String, trash: String, branches: Bool, foreground: Bool) -> Bool {
+    var ok = true
+    func discard(_ path: String) -> Bool {
+        foreground ? deleteTree(path) : moveToTrash(path, trash: trash)
+    }
+    if !plan.prune.isEmpty { ok = git(repo, "worktree", "prune").ok && ok }
+    let jobs = plan.remove.count + plan.empty.count + plan.sweep.count
+    let progress = Progress(foreground ? "deleting" : "cleaning", total: jobs)
+    // Removals run git; the others are renames. Both are independent per worktree.
+    let lock = NSLock()
+    let removeList = plan.remove
+    DispatchQueue.concurrentPerform(iterations: removeList.count) { i in
+        let wt = removeList[i]
+        defer { progress.step(wt.name) }
+        // Git refuses any worktree with a checked-out submodule (`vendor/agent-skills`)
+        // unless forced, so re-check right before removing: status covers the
+        // submodule's own changes too. Only a still-clean worktree is forced.
+        let status = run("git", ["--no-optional-locks", "-C", wt.path, "status", "--porcelain",
+                                 "--untracked-files=normal"])
+        guard status.ok && status.text.isEmpty else {
+            warn(Term.yellow("kept \(wt.name): changed since inspection"))
+            return
+        }
+        // Move the cache out first so `git worktree remove` sees only the checkout.
+        _ = discard(wt.target)
+        let out = git(repo, "worktree", "remove", "--force", wt.path)
+        guard out.ok else {
+            warn(Term.red("kept \(wt.name): \(out.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"))
+            lock.lock()
+            ok = false
+            lock.unlock()
+            return
+        }
+    }
+    // `git branch -d` takes the packed-refs lock, so branches go one at a time.
+    if branches {
+        for wt in plan.remove where !wt.branch.isEmpty && !isDirectory(wt.path) {
+            let del = git(repo, "branch", "-d", wt.branch)
+            if !del.ok { warn("kept branch \(wt.branch): \(del.stderr.trimmingCharacters(in: .whitespacesAndNewlines))") }
+        }
+    }
+    for wt in plan.empty {
+        ok = discard(wt.target) && ok
+        progress.step(wt.name)
+    }
+    for wt in plan.sweep {
+        for unit in wt.stale { ok = discard(unit.path) && ok }
+        progress.step(wt.name)
+    }
+    progress.finish()
+    return ok
+}
+
+// MARK: - main
+
+// `_purge <trash>`: the detached background deleter started by a clean.
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "_purge" {
+    setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG)
+    purge(CommandLine.arguments[2])
+    exit(0)
+}
+
+let options = parse(Array(CommandLine.arguments.dropFirst()))
+let here = FileManager.default.currentDirectoryPath
+let common = git(here, "rev-parse", "--path-format=absolute", "--git-common-dir")
+guard common.ok else { fail("not inside a git repository: \(here)") }
+let repo = (common.text as NSString).deletingLastPathComponent
+
+if options.fetch, let remote = options.base.split(separator: "/").first {
+    let out = git(repo, "fetch", "--quiet", String(remote))
+    if !out.ok { warn("fetch failed: \(out.stderr)") }
+}
+
+let trash = trashDir(commonDir: common.text)
+let before = freeSpace(repo)
+// Trash left by an interrupted purge: finish it in the background.
+spawnPurge(trash)
+
+let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+let cache = options.cache ? UnitCache() : nil
+let worktrees = listWorktrees(repo: repo, here: here)
+inspect(worktrees, repo: repo, base: options.base, staleDays: options.staleDays, cache: cache)
+cache?.save()
+let elapsed = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started) / 1e9
+let files = worktrees.reduce(0) { $0 + $1.targetUsage.files }
+let stats = String(format: "scanned %d files in %.2f s", files, elapsed)
+    + (cache.map { " (cache: \($0.hits) units reused, \($0.misses) walked)" } ?? " (no cache)")
+
+let plan = makePlan(worktrees, options)
+printTable(plan, options)
+printSummary(worktrees, plan, options, free: before, stats: stats)
+guard options.apply, !plan.isEmpty else { exit(0) }
+
+let ok = execute(plan, repo: repo, trash: trash, branches: options.branches, foreground: options.foreground)
+cache?.drop()
+if !options.foreground && spawnPurge(trash) {
+    print(Term.dim("deleting in the background; disk space returns over the next few seconds"))
+}
+print("\(ok ? Term.green("done") : Term.red("done with errors"))"
+    + ((before.flatMap { b in freeSpace(repo).map { "   volume free \(human(b)) -> \(Term.bold(human($0)))" } }) ?? ""))
+exit(ok ? 0 : 1)

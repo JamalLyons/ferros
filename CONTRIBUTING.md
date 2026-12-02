@@ -186,6 +186,35 @@ T3 Code creates its worktrees without `wt`, so these hooks do not run there. Eac
 | Warm build cache | `wt step copy-ignored --require-include` | Run automatically on worktree creation; Wait for it to finish before the agent starts |
 | Kill fixtures | `just kill-fixtures` | Run in the thread's worktree when the thread settles |
 
+### Disk usage
+
+Each worktree's `target/` starts as an APFS clone of the primary checkout's cache and costs almost nothing, but grows to several GB as it rebuilds. Cargo never deletes a build unit it stopped using (old `target/debug/build/<crate>/<hash>` and `target/debug/incremental/<crate>-<hash>` directories; each `ferros-tests` build-script run keeps its compiled fixtures), and nothing removes a worktree after its branch merges.
+
+`just storage` (a Swift CLI in `tools/ferros-storage`, Foundation only, built on first use) scans every worktree of this repository with a progress bar, then prints one table row per worktree: branch, merged or open, dirty, idle time, `target/` size, stale bytes, and the action a full clean would take with the bytes it frees, or why it keeps the worktree. Colors appear on a terminal only (`NO_COLOR` turns them off, `FORCE_COLOR` forces them). `clean` prints the same table for the chosen actions and acts only with `--apply`:
+
+```sh
+just storage                                # report and plan; changes nothing
+just storage clean --sweep --apply          # stale build units only, every worktree; safe anytime
+just storage clean --all --apply            # also remove merged worktrees and empty idle targets
+just storage clean --worktrees --branches --apply   # also `git branch -d` removed branches
+just storage clean --all --ignore t3-1234abcd --apply   # leave one worktree alone
+```
+
+- `--ignore <worktree>` (repeatable or comma-separated) excludes a worktree from every action, sweep included, and logs it as skipped. It matches the directory name, branch, or path. An agent running a clean passes its own worktree.
+
+- `--sweep` keeps the newest unit of each crate and deletes others untouched for `--stale-days` (2). Cargo rebuilds anything it needs.
+- `--worktrees` removes a worktree whose HEAD is an ancestor of `--base` (`origin/trunk`; add `--fetch` to update it) and that has no uncommitted or untracked changes. A squash-merged branch is not an ancestor and stays.
+- `--targets` deletes `target/` of merged worktrees and of open ones idle at least `--idle-days` (7). Idle time comes from git (HEAD reflog, changed files), not `target/`, which rust-analyzer touches.
+- Never touched: the primary checkout and the worktree you run from (sweep only), a worktree active in the last `--min-idle-hours` (24), and any worktree with a fixture process running from its `target/`.
+
+Sizes: `target` and `stale` are allocated bytes, matching `du`. `frees` is the APFS private size, the bytes no clone shares, which is what deleting returns: a freshly cloned `target/` reports gigabytes but frees almost nothing.
+
+Speed: a full scan of about 80 worktrees (280k files) takes about 1.8 s cold and 0.6 s warm.
+- Directories are read with `getattrlistbulk(2)`: one syscall returns sizes for a whole batch of entries.
+- Cargo units are walked in parallel on about as many threads as the machine has performance cores. More threads only add APFS lock contention.
+- Unit sizes are cached in `~/Library/Caches/ferros-storage`. A unit is walked again only when one of its directories' mtimes changed. The cache expires after 6 hours or after any clean. `--no-cache` runs stateless.
+- A clean renames trees into `<git dir>/ferros-storage-trash/` (instant), and a detached background process deletes them; the next run finishes any leftover trash. `--foreground` deletes in place and waits.
+
 ---
 
 ## 🩺 Troubleshooting

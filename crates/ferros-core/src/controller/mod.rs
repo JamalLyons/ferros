@@ -35,6 +35,14 @@
 //! - **Waiting**: while the program runs, the worker waits in slices of
 //!   [`ControllerOptions::wait_slice`] and serves requests between them, so an
 //!   [`Interrupter`] on any thread can stop the program.
+//! - **Breakpoint edits while running**: adding, removing, enabling or disabling a
+//!   breakpoint interrupts a running continue, applies the change and resumes. That
+//!   internal stop and its resume are not published. A real stop or exit that arrives
+//!   instead is published, and the program is not resumed. An interrupt already
+//!   outstanding is not issued again. An edit during a source step or an instruction
+//!   step does not interrupt: it is applied when that step's stop arrives, before the
+//!   stop is published. Queued edits are applied only as a contiguous run at the front
+//!   of the queue, so a later edit is not served ahead of an earlier request.
 //!
 //! ## Events
 //!
@@ -91,7 +99,19 @@
 //!     Ok(Some(ControllerEvent::Exited(StopEvent::Exited { code: 0 })))
 //! ));
 //! ```
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `breakpoints`, `inspect`, `stdio`, `worker`: the worker's helpers.
+//! - `DEFAULT_WAIT_SLICE`, `Target`, `ControllerOptions`, `ResumeMode`, `Released`,
+//!   `Status`, `SessionTask`, `Request`, `Response`, `ControllerEvent`.
+//! - `Message`, `disconnected`, `unexpected`, `call`: the request channel.
+//! - `Controller` and its `Drop`.
+//! - `interrupt`, `Interrupter`, `Requester` (`request`, `submit`).
 
+mod breakpoints;
 pub mod inspect;
 pub mod stdio;
 mod worker;
@@ -965,7 +985,9 @@ impl Interrupter
 }
 
 /// Sends any [`Request`] from another thread; events still go to the [`Controller`].
-/// Cloneable. Requests from every handle are served in the order they arrive.
+/// Cloneable. Requests from every handle are served in the order they arrive. A
+/// breakpoint edit held for an in-progress step is the exception: it is applied when
+/// that step stops, and requests that are not edits are still served while it runs.
 #[derive(Clone)]
 pub struct Requester
 {
@@ -992,5 +1014,34 @@ impl Requester
     pub fn request(&self, request: Request) -> Result<Response>
     {
         call(&self.requests, self.worker_id, request)
+    }
+
+    /// Queue `request` and return the receiver its answer arrives on.
+    ///
+    /// Tests use this to put several requests in the worker's inbox before it drains
+    /// them. [`request`](Self::request) waits for the answer, so the worker would serve
+    /// the first before the second was sent.
+    ///
+    /// # Errors
+    ///
+    /// The receiver yields the session's error, or an I/O error when the controller has
+    /// shut down or the call was made on the worker thread.
+    #[cfg(any(test, feature = "test-util"))]
+    #[must_use]
+    pub fn submit(&self, request: Request) -> Receiver<Result<Response>>
+    {
+        let (reply, answer) = mpsc::channel();
+        if std::thread::current().id() == self.worker_id {
+            let _ = reply.send(Err(DebuggerError::InvalidArgument(
+                "a controller request from inside a session task would deadlock".to_owned(),
+            )));
+            return answer;
+        }
+        if let Err(std::sync::mpsc::SendError(Message::Request(_, reply))) =
+            self.requests.send(Message::Request(Box::new(request), reply))
+        {
+            let _ = reply.send(Err(disconnected()));
+        }
+        answer
     }
 }

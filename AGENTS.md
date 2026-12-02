@@ -56,7 +56,7 @@ just build
 ```
 
 ## Sign
-`task_for_pid` attach requires root or the `com.apple.security.cs.debugger` entitlement. `.cargo/config.toml` runs `scripts/cargo-test-runner.sh`, which ad-hoc signs every executable Cargo invokes (`cargo test`, `cargo run`, doctests) with `crates/ferros-macos/ferros.entitlements`. Sudo is not needed and must not be used for tests.
+`task_for_pid` attach requires root or the `com.apple.security.cs.debugger` entitlement. `.cargo/config.toml` runs `scripts/cargo-test-runner.sh`, which ad-hoc signs every executable Cargo invokes (`cargo test`, `cargo nextest run`, `cargo run`, doctests) with `crates/ferros-macos/ferros.entitlements`. Sudo is not needed and must not be used for tests.
 
 To sign a manually executed binary:
 ```sh
@@ -65,8 +65,9 @@ just sign-debugger target/debug/ferros
 Raw: `codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - <binary>`.
 
 ## Test
+Tests run under [cargo-nextest](https://nexte.st) (`brew install cargo-nextest`; config in `.config/nextest.toml`), which runs each test in its own process and fails a test whose child still holds its stdout or stderr (a leaked fixture). Nextest cannot run doctests, so `just test` adds `cargo test --doc`.
 ```sh
-just test                     # unit tests and doctests; excludes ferros-tests, no entitlement needed
+just test                     # unit tests (nextest) and doctests; excludes ferros-tests, no entitlement needed
 just test-integration         # launches real fixture processes with signed runners
 just test-crate ferros-core   # one crate
 just fmt-check
@@ -77,16 +78,16 @@ just check                    # the five pre-commit checks below, read-only
 
 Before committing, all five must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`. `just check` runs exactly those five and writes nothing.
 
-Targeted loop while iterating (the `just` recipes take no filter):
+Targeted loop while iterating (the `just` recipes take no filter). A bare filter matches any test whose name contains it; `-E 'test(=<area>::<name>)'` selects one test exactly:
 ```sh
-cargo test -p ferros-core session::tests::            # one engine module's unit tests
-cargo test -p ferros-tests --test native stepping::   # one integration area
-cargo test -p ferros-tests --test backend_mock        # mock-backend engine tests, any OS
+cargo nextest run -p ferros-core session::tests::            # one engine module's unit tests
+cargo nextest run -p ferros-tests --test native stepping::   # one integration area
+cargo nextest run -p ferros-tests --test backend_mock        # mock-backend engine tests, any OS
 ```
 
-Off macOS (a Linux VM) `ferros-macos` compiles empty and every `#![cfg(target_os = "macos")]` test compiles empty and passes, so a pass proves nothing about them. The loop that does run there: `just test-crate ferros-core`, `just check-boundary`, and `cargo test -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary`. macOS failures are not reproducible there, and `#![warn(missing_docs)]` failures show only in `just lint` on macOS.
+Off macOS (a Linux VM) `ferros-macos` compiles empty and every `#![cfg(target_os = "macos")]` test compiles empty and passes, so a pass proves nothing about them. The loop that does run there: `just test-crate ferros-core`, `just check-boundary`, and `cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary`. macOS failures are not reproducible there, and `#![warn(missing_docs)]` failures show only in `just lint` on macOS.
 
-Dump a built fixture's DWARF with `just dwarfdump <fixture> --debug-line` (after `cargo test -p ferros-tests --no-run`); see `crates/ferros-tests/README.md`.
+Dump a built fixture's DWARF with `just dwarfdump <fixture> --debug-line` (after `cargo nextest run -p ferros-tests --no-run`); see `crates/ferros-tests/README.md`.
 
 "task_for_pid was denied" or `Session::launch did not return within 5s`: see Troubleshooting in [`CONTRIBUTING.md`](CONTRIBUTING.md). Run integration tests via `just test-integration` so the runner signs them.
 
@@ -94,7 +95,7 @@ Dump a built fixture's DWARF with `just dwarfdump <fixture> --debug-line` (after
 Every engine change lands with an integration test in `crates/ferros-tests` that fails without the change. Known-broken behaviour keeps its test as `#[ignore = "..."]` with a comment naming the fixing issue; never delete it.
 
 ## Writing an integration test
-Real-process tests are one binary, `crates/ferros-tests/tests/native/`: one module per area (`tests/native/<area>.rs`, declared in `tests/native/main.rs`), each gated with `#![cfg(target_os = "macos")]`. Run one area with `cargo test -p ferros-tests --test native <area>::`. All areas share one process, so a test that depends on process-wide state (its own IPC port counts, signal dispositions, environment variables, a global `tracing` subscriber) gets its own binary instead, as `tests/exceptions.rs` does. Run every test body inside `harness::run(|t| { ... })`. Resolve fixtures with `fixture!("name")` and breakpoint lines with `fixture.marker_line("<name>")`. Never hard-code line numbers or `target/...` paths. Full example and API: `crates/ferros-tests/README.md`.
+Real-process tests are one binary, `crates/ferros-tests/tests/native/`: one module per area (`tests/native/<area>.rs`, declared in `tests/native/main.rs`), each gated with `#![cfg(target_os = "macos")]`. Run one area with `cargo nextest run -p ferros-tests --test native <area>::`. Nextest gives every test its own process, but plain `cargo test` still runs all areas in one process, so a test that depends on process-wide state (its own IPC port counts, signal dispositions, environment variables, a global `tracing` subscriber) gets its own binary instead, as `tests/exceptions.rs` does. Do not rely on another test having run first, either: a process-wide cache filled by an earlier test hides a broken test under `cargo test` that fails alone under nextest. Run every test body inside `harness::run(|t| { ... })`. Resolve fixtures with `fixture!("name")` and breakpoint lines with `fixture.marker_line("<name>")`. Never hard-code line numbers or `target/...` paths. Full example and API: `crates/ferros-tests/README.md`.
 
 Exceptions (tests that launch no fixture):
 - `tests/backend_mock/` (in-memory `MockBackend`), `tests/unwind_eh_frame.rs` (synthetic image in `MockObjectFormat`, fake memory), and `tests/platform_boundary.rs` (reads source files and `cargo metadata`) use neither the macOS gate nor the harness.

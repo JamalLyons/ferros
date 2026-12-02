@@ -552,6 +552,9 @@ fn handler_return_reissues_a_real_peer_breakpoint_step()
         // the same bound as every other wait here rather than the hook's default.
         faults.set_stop_publication_deadline(STOP_TIMEOUT);
         let mut d = t.launch_with_backend(&fixture, &[control.path().to_str().expect("path")], debugger);
+        // Look the site up before any breakpoint is written: a write splits the text
+        // mapping, and `marker_address` scans only the region holding the load address.
+        let peer_site = marker_address(&mut d, &fixture, "step_site");
         let interrupted = Some(StopEvent::Interrupted { thread: None });
         d.resume().expect("start gated workers");
         control.wait("ready-0");
@@ -599,7 +602,6 @@ fn handler_return_reissues_a_real_peer_breakpoint_step()
         assert_eq!(d.breakpoint_hit().expect("handler hit").id, handler_breakpoint);
         d.delete_breakpoint(handler_breakpoint).expect("remove handler breakpoint");
 
-        let peer_site = marker_address(&mut d, &fixture, "step_site");
         d.add_breakpoint(BreakpointRequest::Software { address: peer_site })
             .expect("peer breakpoint");
         control.release(&format!("run-{peer_slot}"));

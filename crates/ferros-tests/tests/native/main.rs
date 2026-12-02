@@ -2,7 +2,7 @@
 //!
 //! One binary instead of one per area: each test binary links `ferros-core` and
 //! `ferros-macos`, so a single binary keeps an engine change to one link (issue #294).
-//! Run one area with `cargo test -p ferros-tests --test native <area>::`. Each module keeps
+//! Run one area with `cargo nextest run -p ferros-tests --test native <area>::`. Each module keeps
 //! its own `#![cfg(target_os = "macos")]`.
 //!
 //! `tests/exceptions.rs` stays a separate binary: two of its tests count this process's

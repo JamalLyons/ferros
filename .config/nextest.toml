@@ -1,0 +1,31 @@
+# cargo-nextest configuration (https://nexte.st/docs/configuration/).
+#
+# `just test`, `just test-crate` and `just test-integration` run tests through nextest.
+# Nextest runs every test in its own process, through the same Cargo target runner
+# (scripts/cargo-test-runner.sh, see .cargo/config.toml) that signs the test executable
+# with the debugger entitlement. Doctests are not supported by nextest; `just test` runs
+# them with `cargo test --doc`.
+
+[profile.default]
+# Run every test even after a failure, as `cargo test --no-fail-fast` would, so one
+# run reports every broken test.
+fail-fast = false
+# `harness::run` gives a test body 30 s (`DEFAULT_TIMEOUT`) and kills its fixtures on
+# expiry; `run_with_timeout` allows up to 120 s. This is the backstop for a test that
+# hangs outside the harness: flag it as slow every 30 s, kill it after 150 s, later than
+# any harness deadline so the harness reports first.
+slow-timeout = { period = "30s", terminate-after = 5 }
+# A test whose child (a fixture, a spawned process) still holds the test's stdout or
+# stderr after the test returns is a leak: nextest waits this long for the pipes to
+# close, then fails the test. Without this a leaked suspended fixture can hang the
+# next command (see "Leaked processes" in AGENTS.md).
+leak-timeout = { period = "1s", result = "fail" }
+
+[profile.ci]
+# GitHub Actions: no progress bar, failures printed at the end, and a JUnit report
+# at target/nextest/ci/junit.xml.
+fail-fast = false
+failure-output = "immediate-final"
+
+[profile.ci.junit]
+path = "junit.xml"

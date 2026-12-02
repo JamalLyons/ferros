@@ -12,6 +12,16 @@
 # it alongside the original executable. Nothing is printed on success. The
 # script never prompts and never uses sudo.
 #
+# cargo-nextest runs every test in its own process, so this script runs once per
+# test. Choosing a mode reads the executable's signature, and preparing the copy
+# hashes the executable and reads two more signatures under an exclusive lock,
+# which serializes those runs. After a successful prepare the cache directory
+# holds a `.stamp` naming the copy and the file identity (device, inode, size,
+# mtime, ctime) of the executable and the entitlements file it was made from.
+# Signing in place or rebuilding changes that identity. A later run whose
+# identities match reuses the mode and execs that copy under a shared lock,
+# skipping both steps; any other run decides and prepares as before.
+#
 # Environment:
 #   FERROS_TEST_UNSIGNED=1  Run without the debugger entitlement. If the Cargo
 #                           artifact already has it, make a separate ad-hoc
@@ -73,6 +83,8 @@ sweep_stale_staging() {
 }
 
 # Called with the cache directory locked until the selected binary execs.
+# $identity was read before any byte was hashed, so a stamp never records an
+# identity newer than the bytes its copy was made from.
 prepare_executable() {
     basename=${exe##*/}
     sweep_stale_staging "$cache_dir"
@@ -107,6 +119,14 @@ prepare_executable() {
         fi
     fi
 
+    if [ -n "$identity" ]; then
+        stamp_temp="$cache_dir/.stamp.$$"
+        if ! { printf '%s\n%s\n' "$identity" "$cached/$basename" > "$stamp_temp" &&
+            mv -f -- "$stamp_temp" "$cache_dir/.stamp"; }; then
+            rm -f -- "$stamp_temp" "$cache_dir/.stamp"
+        fi
+    fi
+
     for previous in "$cache_dir"/*; do
         if [ "$previous" != "$cached" ] && [ -d "$previous" ]; then
             rm -rf -- "$previous" 2>/dev/null || true
@@ -119,6 +139,7 @@ if [ "$exe" = --prepare ]; then
     mode=$1
     cache_dir=$2
     exe=$3
+    identity=${4:-}
     prepare_executable
     exit
 fi
@@ -126,13 +147,26 @@ fi
 exe_dir=$(dirname -- "$exe")
 sweep_stale_staging "$exe_dir"
 
+# Fast path (see the header): a stamp written for this identity fixes the mode.
+# The stamp is read again under the cache lock before its copy is used.
+identity=$(stat -f '%d:%i:%z:%Fm:%Fc' -- "$exe" "$entitlements" 2>/dev/null) || identity=
+identity=$(printf '%s\n' "$identity" | tr '\n' ' ')
+stamped_mode() {
+    stamp="$exe_dir/.ferros-runner/${exe##*/}/$1/.stamp"
+    [ -n "$identity" ] && [ -f "$stamp" ] && IFS= read -r line < "$stamp" && [ "$line" = "$identity" ]
+}
+
 # A codesign failure does not stop the run: this runner applies to every
 # executable cargo runs on this target, most of which (unit tests, the CLI)
 # do not need the entitlement, and refusing to run them would turn a signing
 # problem into unrelated failures. Tests that do need the entitlement fail on
 # their own with guidance that names this signing step.
 mode=
-if ! command -v codesign >/dev/null 2>&1; then
+if [ "${FERROS_TEST_UNSIGNED:-}" = "1" ] && stamped_mode unsigned; then
+    mode=unsigned
+elif [ "${FERROS_TEST_UNSIGNED:-}" != "1" ] && stamped_mode signed; then
+    mode=signed
+elif ! command -v codesign >/dev/null 2>&1; then
     echo "cargo-test-runner: warning: codesign not found; running $exe unsigned" >&2
 elif [ "${FERROS_TEST_UNSIGNED:-}" = "1" ]; then
     if has_debugger_entitlement "$exe"; then
@@ -152,11 +186,20 @@ if [ -n "$mode" ]; then
         # Perl keeps the directory lock open until exec closes it. A later
         # runner can then prune this copy even while it is still running.
         exec /usr/bin/perl -MFcntl=:flock,F_SETFD,FD_CLOEXEC -MErrno=ENOENT -e '
-            my ($runner, $mode, $cache, $original, @args) = @ARGV;
+            my ($runner, $mode, $cache, $identity, $original, @args) = @ARGV;
             my ($exe, $lock);
+            # Fast path: a matching stamp names a copy that is already prepared.
+            # The shared lock keeps a concurrent prepare from pruning it before exec.
+            if ($identity ne "" && open($lock, "<", $cache) && flock($lock, LOCK_SH)) {
+                if (open(my $stamp, "<", "$cache/.stamp")) {
+                    chomp(my @line = <$stamp>);
+                    $exe = "$line[1]\n" if @line == 2 && $line[0] eq $identity && -x $line[1];
+                }
+            }
             # The preparer inherits the lock in case this process is killed.
-            if (open($lock, "<", $cache) && flock($lock, LOCK_EX) && fcntl($lock, F_SETFD, 0)) {
-                if (open(my $prepare, "-|", $runner, "--prepare", $mode, $cache, $original)) {
+            if (!defined $exe && (defined fileno($lock) || open($lock, "<", $cache))
+                && flock($lock, LOCK_EX) && fcntl($lock, F_SETFD, 0)) {
+                if (open(my $prepare, "-|", $runner, "--prepare", $mode, $cache, $original, $identity)) {
                     local $/;
                     $exe = <$prepare>;
                     undef $exe unless close $prepare;
@@ -175,7 +218,7 @@ if [ -n "$mode" ]; then
                 warn "cargo-test-runner: $exe: $!\n";
                 exit $status;
             };
-        ' -- "$script_dir/cargo-test-runner.sh" "$mode" "$cache_dir" "$exe" "$@"
+        ' -- "$script_dir/cargo-test-runner.sh" "$mode" "$cache_dir" "$identity" "$exe" "$@"
     fi
     echo "cargo-test-runner: warning: could not prepare $mode copy of $exe; running original" >&2
 fi

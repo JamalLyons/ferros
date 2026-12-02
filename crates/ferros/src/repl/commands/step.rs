@@ -31,7 +31,8 @@ impl ReplCommand for StepInstruction
     {
         no_args("stepi", args)?;
         let thread = ctx
-            .with_session(|session| session.selected_thread())?
+            .status()?
+            .selected_thread
             .ok_or_else(|| CommandError::new("no thread is selected"))?;
         ctx.resume_and_wait(Some(thread))?;
         Ok(Flow::Continue)

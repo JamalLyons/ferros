@@ -52,8 +52,8 @@ pub struct TerminalSignals
 
 /// The controller that owns the session, and what the loop needs from the platform.
 ///
-/// No front-end struct holds the [`Session`]: commands reach it through
-/// [`Ctx::with_session`], which runs on the controller thread.
+/// No front-end struct holds the [`Session`]: commands reach it through the controller's
+/// typed requests ([`Ctx::controller`]), served on the controller thread.
 #[derive(Debug)]
 pub struct Debugger
 {
@@ -134,32 +134,6 @@ impl Ctx<'_>
     pub fn controller(&self) -> &Controller
     {
         &self.debugger.controller
-    }
-
-    /// Run `task` with the session on the controller thread and return its result.
-    ///
-    /// # Errors
-    ///
-    /// The controller thread has stopped.
-    pub fn with_session<R: Send + 'static>(
-        &self,
-        task: impl FnOnce(&mut Session) -> R + Send + 'static,
-    ) -> Result<R, CommandError>
-    {
-        Ok(self.debugger.controller.with_session(task)?)
-    }
-
-    /// Run the fallible session call `task` on the controller thread.
-    ///
-    /// # Errors
-    ///
-    /// The error of `task`, or the controller thread has stopped.
-    pub fn session<R: Send + 'static>(
-        &self,
-        task: impl FnOnce(&mut Session) -> ferros_core::Result<R> + Send + 'static,
-    ) -> Result<R, CommandError>
-    {
-        Ok(self.with_session(task)??)
     }
 
     /// The controller's status snapshot.
@@ -244,8 +218,8 @@ impl Ctx<'_>
     /// An output error.
     pub fn print_stop(&mut self, event: &StopEvent) -> Result<(), CommandError>
     {
-        let described = event.clone();
-        let line = self.with_session(move |session| output::describe_stop(session, &described))?;
+        let details = self.debugger.controller.stop_details(event.clone())?;
+        let line = output::describe_stop(event, &details);
         writeln!(self.out, "{line}")?;
         if let StopEvent::Signal { signal, .. } = event
             && self.debugger.terminal_signals.background_io.contains(signal)

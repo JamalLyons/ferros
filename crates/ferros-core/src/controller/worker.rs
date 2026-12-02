@@ -1,10 +1,11 @@
 //! The controller thread: owns the [`Session`], serves requests, publishes stops.
 
+#[cfg(any(test, feature = "test-util"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Instant;
 
-use super::{ControllerEvent, ControllerOptions, Message, Released, Request, Response, ResumeMode, Status, Target};
+use super::{ControllerEvent, ControllerOptions, Message, Released, Request, Response, ResumeMode, Status, Target, inspect};
 use crate::backend::StopEvent;
 use crate::error::{DebuggerError, Result};
 use crate::session::{ProcessOwnership, Session, SessionState};
@@ -107,7 +108,7 @@ impl Worker
     {
         match message {
             Message::Request(request, reply) => {
-                let answer = self.serve(request);
+                let answer = self.serve(*request);
                 // The requester may have gone; the work is done either way.
                 let _ = reply.send(answer);
                 if self.poisoned { Flow::Shutdown } else { Flow::Continue }
@@ -164,12 +165,40 @@ impl Worker
             }
             Request::Release => self.release().map(Response::Released),
             Request::Status => Ok(Response::Status(self.status())),
+            Request::SetBreakpoint(location) => {
+                inspect::set_breakpoint(&mut self.session, location).map(Response::Breakpoint)
+            }
+            Request::DeleteBreakpoint(id) => self.session.delete_breakpoint(id).map(|()| Response::Done),
+            Request::EnableBreakpoint(id) => self.session.enable_logical_breakpoint(id).map(|()| Response::Done),
+            Request::DisableBreakpoint(id) => self.session.disable_logical_breakpoint(id).map(|()| Response::Done),
+            Request::Breakpoints => Ok(Response::Breakpoints(self.session.logical_breakpoints().to_vec())),
+            Request::Threads => Ok(Response::Threads {
+                threads: self.session.threads()?,
+                selected: self.session.selected_thread(),
+            }),
+            Request::SelectThread(thread) => self.session.select_thread(thread).map(|()| Response::Done),
+            Request::Backtrace { limit } => {
+                let selected = self.session.selected_frame();
+                let frames = self.session.stack_trace(limit)?;
+                Ok(Response::Backtrace { frames, selected })
+            }
+            Request::SelectFrame(index) => self.session.select_frame(index).map(Response::Frame),
+            Request::SelectedFrame => self.session.selected_stack_frame().map(Response::Frame),
+            Request::Registers => self.session.read_registers().map(Response::Registers),
+            Request::ReadMemory { address, len } => self.session.read_memory(address, len).map(Response::Memory),
+            Request::Images => self.session.images().map(Response::Images),
+            Request::Locals => inspect::locals(&mut self.session).map(Response::Values),
+            Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref()).map(Response::Values),
+            Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path).map(Response::Evaluation),
+            Request::StopDetails(event) => Ok(Response::StopDetails(inspect::stop_details(&mut self.session, &event))),
+            #[cfg(any(test, feature = "test-util"))]
             Request::WithSession(task) => self.run_task(task),
         }
     }
 
     /// Run a [`Request::WithSession`] task. A panic is caught and answered with an error;
     /// the session may be half-changed, so the worker then releases the process and ends.
+    #[cfg(any(test, feature = "test-util"))]
     fn run_task(&mut self, task: super::SessionTask) -> Result<Response>
     {
         let before = self.session.state();
@@ -268,6 +297,9 @@ impl Worker
             target: self.target.clone(),
             at_entry: self.at_entry,
             running: self.running,
+            last_stop: self.session.last_stop().cloned(),
+            selected_thread: self.session.selected_thread(),
+            selected_frame: self.session.selected_frame(),
         }
     }
 }

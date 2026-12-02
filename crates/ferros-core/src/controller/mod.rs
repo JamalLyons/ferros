@@ -28,6 +28,10 @@
 //! - **Signals on continue**: [`ResumeMode::Continue`] passes a held signal back to the
 //!   program, except the ones in [`ControllerOptions::suppress_on_continue`]. The
 //!   numbers are data from the platform; this crate names none.
+//! - **Inspection**: front ends read and edit the stopped program only through typed
+//!   requests (breakpoints, threads, frames, registers, memory, images, values, stop
+//!   details), so the worker can check what each does and a wire protocol can build each
+//!   from a message. The payloads are in [`inspect`].
 //! - **Waiting**: while the program runs, the worker waits in slices of
 //!   [`ControllerOptions::wait_slice`] and serves requests between them, so an
 //!   [`Interrupter`] on any thread can stop the program.
@@ -78,6 +82,7 @@
 //! ));
 //! ```
 
+pub mod inspect;
 mod worker;
 
 use std::fmt;
@@ -85,10 +90,12 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
 
-use crate::backend::{LaunchSpec, StopEvent};
+pub use self::inspect::{Evaluation, RenderedValue, StopDetails, ValueOrigin};
+use crate::backend::{LaunchSpec, LoadedImage, StopEvent};
 use crate::error::{DebuggerError, Result};
-use crate::session::{ProcessOwnership, Session, SessionState};
-use crate::types::{ProcessId, ThreadId};
+use crate::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, Session, SessionState};
+use crate::types::{Address, ProcessId, Registers, StackFrame, ThreadId};
+use crate::values::path::Path;
 
 /// Default length of each [`Session::wait`] slice while the program runs.
 pub const DEFAULT_WAIT_SLICE: Duration = Duration::from_millis(50);
@@ -171,17 +178,26 @@ pub struct Status
     pub at_entry: bool,
     /// A resume succeeded and its stop has not been published yet.
     pub running: bool,
+    /// The last stop of the process, if any ([`Session::last_stop`]).
+    pub last_stop: Option<StopEvent>,
+    /// The selected thread ([`Session::selected_thread`]).
+    pub selected_thread: Option<ThreadId>,
+    /// Index of the selected frame on the selected thread ([`Session::selected_frame`]).
+    pub selected_frame: usize,
 }
 
 /// Work run on the controller thread with the session ([`Request::WithSession`]).
 ///
-/// A task reads the session or edits it while the program is stopped. It must not resume,
+/// Only with the `test-util` feature: front ends use the typed requests, which the
+/// controller can check. A task reads the session or edits it while the program is stopped. It must not resume,
 /// wait for, or interrupt the program (use the [`Controller`] requests), and must not move
 /// the session out or to another thread. A request sent from inside a task to its own
 /// controller fails instead of deadlocking. A task that panics is answered with an error
 /// and ends the controller: the process is released as on drop.
+#[cfg(any(test, feature = "test-util"))]
 pub struct SessionTask(Box<dyn FnOnce(&mut Session) + Send>);
 
+#[cfg(any(test, feature = "test-util"))]
 impl SessionTask
 {
     /// Wrap `task`.
@@ -191,6 +207,7 @@ impl SessionTask
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 impl fmt::Debug for SessionTask
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
@@ -226,13 +243,70 @@ pub enum Request
     Release,
     /// Answered with [`Response::Status`].
     Status,
+    /// Add a breakpoint ([`Session::set_breakpoint`]). Answered with
+    /// [`Response::Breakpoint`].
+    SetBreakpoint(BreakpointLocation),
+    /// Remove a breakpoint ([`Session::delete_breakpoint`]). Answered with
+    /// [`Response::Done`].
+    DeleteBreakpoint(LogicalBreakpointId),
+    /// Re-arm a breakpoint ([`Session::enable_logical_breakpoint`]). Answered with
+    /// [`Response::Done`].
+    EnableBreakpoint(LogicalBreakpointId),
+    /// Stop trapping at a breakpoint ([`Session::disable_logical_breakpoint`]). Answered
+    /// with [`Response::Done`].
+    DisableBreakpoint(LogicalBreakpointId),
+    /// Every breakpoint ([`Session::logical_breakpoints`]). Answered with
+    /// [`Response::Breakpoints`].
+    Breakpoints,
+    /// The threads and the selected one. Answered with [`Response::Threads`].
+    Threads,
+    /// Select a thread ([`Session::select_thread`]). Answered with [`Response::Done`].
+    SelectThread(ThreadId),
+    /// The selected thread's frames, at most `limit`, and the selected frame's index.
+    /// Answered with [`Response::Backtrace`].
+    Backtrace
+    {
+        /// Most frames returned.
+        limit: usize,
+    },
+    /// Select a frame ([`Session::select_frame`]). Answered with [`Response::Frame`].
+    SelectFrame(usize),
+    /// The selected frame ([`Session::selected_stack_frame`]). Answered with
+    /// [`Response::Frame`].
+    SelectedFrame,
+    /// The selected thread's registers ([`Session::read_registers`]). Answered with
+    /// [`Response::Registers`].
+    Registers,
+    /// Read memory ([`Session::read_memory`]). Answered with [`Response::Memory`].
+    ReadMemory
+    {
+        /// First byte.
+        address: Address,
+        /// Bytes to read.
+        len: usize,
+    },
+    /// The loaded images ([`Session::images`]). Answered with [`Response::Images`].
+    Images,
+    /// The selected frame's arguments and locals, rendered. Answered with
+    /// [`Response::Values`].
+    Locals,
+    /// The main executable's statics, rendered, whose qualified name contains the filter
+    /// ([`Session::statics`]). Answered with [`Response::Values`].
+    Globals(Option<String>),
+    /// Evaluate a path from a local of the selected frame or, when none has its root's
+    /// name, a static. Answered with [`Response::Evaluation`].
+    Evaluate(Path),
+    /// What the session knows about a stop: the breakpoint hit, the pc and its source
+    /// position. Answered with [`Response::StopDetails`].
+    StopDetails(StopEvent),
     /// Run a task with the session ([`SessionTask`] lists what a task must not do).
-    /// Answered with [`Response::Done`] after it ran.
+    /// Answered with [`Response::Done`] after it ran. Only with the `test-util` feature.
+    #[cfg(any(test, feature = "test-util"))]
     WithSession(SessionTask),
 }
 
 /// The answer to a [`Request`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Response
 {
@@ -247,6 +321,40 @@ pub enum Response
     Released(Option<Released>),
     /// The snapshot asked for.
     Status(Status),
+    /// The breakpoint just added.
+    Breakpoint(LogicalBreakpoint),
+    /// Every breakpoint, in id order.
+    Breakpoints(Vec<LogicalBreakpoint>),
+    /// The threads of the process.
+    Threads
+    {
+        /// Every thread, in the backend's order.
+        threads: Vec<ThreadId>,
+        /// The selected thread.
+        selected: Option<ThreadId>,
+    },
+    /// The selected thread's frames.
+    Backtrace
+    {
+        /// Innermost first.
+        frames: Vec<StackFrame>,
+        /// Index of the selected frame.
+        selected: usize,
+    },
+    /// One frame.
+    Frame(StackFrame),
+    /// The selected thread's registers.
+    Registers(Registers),
+    /// Bytes read from memory.
+    Memory(Vec<u8>),
+    /// The loaded images.
+    Images(Vec<LoadedImage>),
+    /// Rendered variables.
+    Values(Vec<RenderedValue>),
+    /// The result of evaluating a path.
+    Evaluation(Evaluation),
+    /// What the session knows about a stop.
+    StopDetails(StopDetails),
     /// The request was carried out.
     Done,
 }
@@ -270,7 +378,7 @@ pub enum ControllerEvent
 /// A message to the worker.
 enum Message
 {
-    Request(Request, Sender<Result<Response>>),
+    Request(Box<Request>, Sender<Result<Response>>),
     Shutdown,
 }
 
@@ -299,7 +407,9 @@ fn call(requests: &Sender<Message>, worker: OsThreadId, request: Request) -> Res
         ));
     }
     let (reply, answer) = mpsc::channel();
-    requests.send(Message::Request(request, reply)).map_err(|_| disconnected())?;
+    requests
+        .send(Message::Request(Box::new(request), reply))
+        .map_err(|_| disconnected())?;
     answer.recv().map_err(|_| disconnected())?
 }
 
@@ -482,12 +592,238 @@ impl Controller
         }
     }
 
+    /// Add a breakpoint at `location` ([`Request::SetBreakpoint`]) and return it.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn set_breakpoint(&self, location: BreakpointLocation) -> Result<LogicalBreakpoint>
+    {
+        match self.request(Request::SetBreakpoint(location))? {
+            Response::Breakpoint(breakpoint) => Ok(breakpoint),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Remove a breakpoint ([`Request::DeleteBreakpoint`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn delete_breakpoint(&self, id: LogicalBreakpointId) -> Result<()>
+    {
+        self.done(Request::DeleteBreakpoint(id))
+    }
+
+    /// Re-arm a breakpoint ([`Request::EnableBreakpoint`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn enable_breakpoint(&self, id: LogicalBreakpointId) -> Result<()>
+    {
+        self.done(Request::EnableBreakpoint(id))
+    }
+
+    /// Stop trapping at a breakpoint ([`Request::DisableBreakpoint`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn disable_breakpoint(&self, id: LogicalBreakpointId) -> Result<()>
+    {
+        self.done(Request::DisableBreakpoint(id))
+    }
+
+    /// Every breakpoint ([`Request::Breakpoints`]).
+    ///
+    /// # Errors
+    ///
+    /// An I/O error when the worker has ended.
+    pub fn breakpoints(&self) -> Result<Vec<LogicalBreakpoint>>
+    {
+        match self.request(Request::Breakpoints)? {
+            Response::Breakpoints(breakpoints) => Ok(breakpoints),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The threads and the selected one ([`Request::Threads`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn threads(&self) -> Result<(Vec<ThreadId>, Option<ThreadId>)>
+    {
+        match self.request(Request::Threads)? {
+            Response::Threads { threads, selected } => Ok((threads, selected)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Select a thread ([`Request::SelectThread`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn select_thread(&self, thread: ThreadId) -> Result<()>
+    {
+        self.done(Request::SelectThread(thread))
+    }
+
+    /// At most `limit` frames of the selected thread and the selected frame's index
+    /// ([`Request::Backtrace`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn backtrace(&self, limit: usize) -> Result<(Vec<StackFrame>, usize)>
+    {
+        match self.request(Request::Backtrace { limit })? {
+            Response::Backtrace { frames, selected } => Ok((frames, selected)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Select frame `index` and return it ([`Request::SelectFrame`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn select_frame(&self, index: usize) -> Result<StackFrame>
+    {
+        self.frame(Request::SelectFrame(index))
+    }
+
+    /// The selected frame ([`Request::SelectedFrame`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn selected_frame(&self) -> Result<StackFrame>
+    {
+        self.frame(Request::SelectedFrame)
+    }
+
+    /// The selected thread's registers ([`Request::Registers`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn registers(&self) -> Result<Registers>
+    {
+        match self.request(Request::Registers)? {
+            Response::Registers(registers) => Ok(registers),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// `len` bytes at `address` ([`Request::ReadMemory`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn read_memory(&self, address: Address, len: usize) -> Result<Vec<u8>>
+    {
+        match self.request(Request::ReadMemory { address, len })? {
+            Response::Memory(bytes) => Ok(bytes),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The loaded images ([`Request::Images`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn images(&self) -> Result<Vec<LoadedImage>>
+    {
+        match self.request(Request::Images)? {
+            Response::Images(images) => Ok(images),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The selected frame's arguments and locals, rendered ([`Request::Locals`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn locals(&self) -> Result<Vec<RenderedValue>>
+    {
+        self.values(Request::Locals)
+    }
+
+    /// The main executable's statics whose name contains `filter`, rendered
+    /// ([`Request::Globals`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn globals(&self, filter: Option<String>) -> Result<Vec<RenderedValue>>
+    {
+        self.values(Request::Globals(filter))
+    }
+
+    /// Evaluate `path` in the selected frame ([`Request::Evaluate`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error reading the frame's variables or the statics.
+    pub fn evaluate(&self, path: Path) -> Result<Evaluation>
+    {
+        match self.request(Request::Evaluate(path))? {
+            Response::Evaluation(evaluation) => Ok(evaluation),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// What the session knows about `event` ([`Request::StopDetails`]).
+    ///
+    /// # Errors
+    ///
+    /// An I/O error when the worker has ended.
+    pub fn stop_details(&self, event: StopEvent) -> Result<StopDetails>
+    {
+        match self.request(Request::StopDetails(event))? {
+            Response::StopDetails(details) => Ok(details),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    fn done(&self, request: Request) -> Result<()>
+    {
+        match self.request(request)? {
+            Response::Done => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    fn frame(&self, request: Request) -> Result<StackFrame>
+    {
+        match self.request(request)? {
+            Response::Frame(frame) => Ok(frame),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    fn values(&self, request: Request) -> Result<Vec<RenderedValue>>
+    {
+        match self.request(request)? {
+            Response::Values(values) => Ok(values),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Run `task` with the session on the controller thread and return its result.
+    ///
+    /// Only with the `test-util` feature: front ends use the typed requests.
     ///
     /// # Errors
     ///
     /// An I/O error when the worker has ended or `task` panicked (the controller then
     /// shuts down); [`DebuggerError::InvalidArgument`] when called from inside a task.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn with_session<R>(&self, task: impl FnOnce(&mut Session) -> R + Send + 'static) -> Result<R>
     where
         R: Send + 'static,

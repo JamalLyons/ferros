@@ -21,6 +21,7 @@ mod frames;
 mod harness;
 mod images;
 mod lifecycle;
+mod live_breakpoints;
 mod macos_crate;
 mod memory_reads;
 mod no_debug_info;

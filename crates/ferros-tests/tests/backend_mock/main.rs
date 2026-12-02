@@ -16,6 +16,7 @@ mod injected_runtime;
 mod late_build_ids;
 mod lifecycle;
 mod line_breakpoints;
+mod live_breakpoints;
 mod logical_breakpoints;
 mod stale_return_traps;
 mod step_out_traps;

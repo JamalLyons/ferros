@@ -102,6 +102,15 @@ Per **Owner Decision 4** ([#452](https://github.com/JamalLyons/ferros/issues/452
       - **Concurrent real stop won (`Breakpoint`, `SingleStep`, `Signal`, `Fault`, `Other`):** The controller applies the breakpoint mutation while stopped (if applicable), reports the real `stopped` event to front ends, and **does not resume**. The real stop is never swallowed.
       - **Concurrent exit won (`Exited`, `Killed`):** The controller drains stdio, reports the terminal `exited` event, and replies to the breakpoint edit with the appropriate state/process-exited result or error. It **does not resume**.
 
+As implemented ([#452](https://github.com/JamalLyons/ferros/issues/452)):
+
+- `SetBreakpoint`, `DeleteBreakpoint`, `EnableBreakpoint`, and `DisableBreakpoint` apply in any state. While the target runs, the worker calls `Session::interrupt`, waits, applies the edit and any breakpoint edits already queued behind it, then resumes. Front ends see no `Stopped` for that internal `Interrupted` and no extra `Continued`. The request's response is the result.
+- A `Breakpoint`, `SingleStep`, `Signal`, `Fault`, or `Other` stop is published as `Stopped` after the edit, and the target stays stopped. `Exited` and `Killed` are published as `Exited` (stdio drained as for any exit) and nothing resumes. A source breakpoint set as the process exits stays pending; an address breakpoint fails with no process.
+- An `interrupt` the user already requested, if that `Interrupted` stop is the one the edit observes, is published and not resumed.
+- The quiet resume is always `Session::resume_with_signal`. `Interrupted` holds no signal, so nothing is injected. Signals still held for a thread that stayed suspended are passed on; `Session::resume` would discard them. A signal the user already continued past, including one `suppress_on_continue` dropped, was consumed then and is not held.
+- No separate controller `breakpoint` event is published: `ControllerEvent` has no such variant. The edit's response carries the updated breakpoint. The JSON and DAP `breakpoint` notifications are [#459](https://github.com/JamalLyons/ferros/issues/459).
+- The plain REPL still blocks inside `continue` (`wait_for_stop`) until a published stop, so `break`, `delete`, `enable`, and `disable` run only while the program is stopped. Those commands already call the controller; a front end that sends the requests during a run gets the behavior above.
+
 ---
 
 ## Target Stdio Capture

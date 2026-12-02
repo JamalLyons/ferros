@@ -35,6 +35,10 @@
 //! - **Waiting**: while the program runs, the worker waits in slices of
 //!   [`ControllerOptions::wait_slice`] and serves requests between them, so an
 //!   [`Interrupter`] on any thread can stop the program.
+//! - **Breakpoint edits while running**: adding, removing, enabling or disabling a
+//!   breakpoint interrupts a running program, applies the change and resumes. That
+//!   internal stop and its resume are not published. A real stop or exit that arrives
+//!   instead is published, and the program is not resumed.
 //!
 //! ## Events
 //!
@@ -92,6 +96,7 @@
 //! ));
 //! ```
 
+mod breakpoints;
 pub mod inspect;
 pub mod stdio;
 mod worker;

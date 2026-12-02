@@ -72,7 +72,8 @@
 //! - `Inner`: memory regions, threads, script, pending events; byte helpers
 //!   `read_bytes` / `write_bytes`.
 //! - `impl MockBackend`: builders (`with_thread`, `with_region`, `with_image`, ...), scripting
-//!   (`script`, `script_simultaneous`, `die`, `stop_before_nth_resume`, ...), failure injection
+//!   (`script`, `script_simultaneous`, `script_wins_over_interrupt`, `die`,
+//!   `stop_before_nth_resume`, ...), failure injection
 //!   (`fail_next`, `fail_on_nth`), mapping changes (`set_images`, `unmap_region`, ...),
 //!   and inspection (`calls`, `take_calls`, `peek_*`).
 //! - `impl Backend for MockBackend`: the contract implementation; unit tests in `mod tests`.
@@ -399,6 +400,9 @@ struct Inner
     /// published (see [`MockBackend::die_refusing_nth_resume`]).
     dying: Option<(StopEvent, Instant)>,
     interrupt_requested: bool,
+    /// The next scripted stop wins over an interrupt. See
+    /// [`MockBackend::script_wins_over_interrupt`].
+    script_beats_interrupt: bool,
     calls: Vec<MockCall>,
     failures: VecDeque<(MockCallKind, usize, BackendError)>,
 }
@@ -525,6 +529,7 @@ impl Inner
         self.racing.clear();
         self.dying = None;
         self.interrupt_requested = false;
+        self.script_beats_interrupt = false;
     }
 
     /// `wait` on a target that died after a refused resume: its terminal event once it is
@@ -623,6 +628,7 @@ impl MockBackend
                 racing: VecDeque::new(),
                 dying: None,
                 interrupt_requested: false,
+                script_beats_interrupt: false,
                 calls: Vec::new(),
                 failures: VecDeque::new(),
             })),
@@ -769,6 +775,19 @@ impl MockBackend
         if !stops.is_empty() {
             self.lock().script.push_back(stops);
         }
+    }
+
+    /// Hold the next scripted stop until [`Backend::interrupt`] is called, then deliver
+    /// that stop from the interrupt's `wait` instead of [`StopEvent::Interrupted`].
+    ///
+    /// This models a stop that won the race against an interrupt. Until the interrupt, a
+    /// `wait` with a timeout returns `Ok(None)` and leaves the script queued, so a
+    /// controller's wait slices do not take the stop early. One shot: the interrupt's
+    /// `wait` consumes the stop, or reports [`StopEvent::Interrupted`] when the script is
+    /// empty. An interrupt that was not marked this way still jumps ahead of the script.
+    pub fn script_wins_over_interrupt(&self)
+    {
+        self.lock().script_beats_interrupt = true;
     }
 
     /// Simulate the process dying on its own (for example killed from outside) while it
@@ -1019,9 +1038,26 @@ impl Backend for MockBackend
                 )),
             },
             MockState::Running => {
+                // A scripted stop held for an interrupt stays queued through ordinary
+                // waits, then wins over `Interrupted` on the interrupt's wait.
+                let held = inner.script_beats_interrupt;
+                if held && !inner.interrupt_requested {
+                    return match timeout {
+                        Some(_) => Ok(None),
+                        None => Err(invalid_state(
+                            "wait(None): a scripted stop is held for an interrupt; a real backend would block",
+                        )),
+                    };
+                }
+                let beats = held && inner.script.front().is_some();
+                if inner.interrupt_requested && !beats {
+                    inner.interrupt_requested = false;
+                    inner.script_beats_interrupt = false;
+                    return Ok(Some(inner.deliver(StopEvent::Interrupted { thread: None })));
+                }
                 if inner.interrupt_requested {
                     inner.interrupt_requested = false;
-                    return Ok(Some(inner.deliver(StopEvent::Interrupted { thread: None })));
+                    inner.script_beats_interrupt = false;
                 }
                 let Some(stops) = inner.script.front().cloned() else {
                     return match timeout {
@@ -1585,6 +1621,23 @@ mod tests
         mock.resume(&ResumeRequest::continue_all()).expect("resume");
         assert_eq!(mock.wait(None), Ok(Some(StopEvent::Exited { code: 3 })));
         assert_eq!(mock.state(), MockState::NoProcess);
+    }
+
+    #[test]
+    fn a_scripted_stop_can_win_over_an_interrupt()
+    {
+        let mut mock = process();
+        mock.script(MockStop::new(StopEvent::Exited { code: 4 }));
+        mock.script_wins_over_interrupt();
+        mock.launch(&spec()).expect("launch");
+        mock.resume(&ResumeRequest::continue_all()).expect("resume");
+        assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(None), "the stop stays queued");
+        assert_eq!(mock.script_len(), 1);
+
+        mock.interrupt().expect("interrupt");
+        assert_eq!(mock.wait(None), Ok(Some(StopEvent::Exited { code: 4 })));
+        assert_eq!(mock.state(), MockState::NoProcess);
+        assert_eq!(mock.script_len(), 0);
     }
 
     #[test]

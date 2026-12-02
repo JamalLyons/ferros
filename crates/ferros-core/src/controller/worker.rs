@@ -1,5 +1,6 @@
 //! The controller thread: owns the [`Session`], serves requests, publishes stops.
 
+use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-util"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -26,6 +27,11 @@ pub(super) struct Worker
     at_entry: bool,
     /// A resume succeeded and its stop has not been published.
     running: bool,
+    /// Messages taken out of the inbox ahead of time, served before the next receive.
+    deferred: VecDeque<Message>,
+    /// [`Request::Interrupt`] was served while the program was running and its stop has
+    /// not been published. A breakpoint edit must not resume over that stop.
+    user_interrupt: bool,
     /// End of the last wait slice that found nothing.
     idle_until: Instant,
     /// A [`Request::WithSession`] task panicked; the worker shuts down.
@@ -61,6 +67,8 @@ impl Worker
             target: None,
             at_entry: false,
             running: false,
+            deferred: VecDeque::new(),
+            user_interrupt: false,
             idle_until: Instant::now(),
             poisoned: false,
             capture,
@@ -73,7 +81,10 @@ impl Worker
     {
         'serve: loop {
             if !self.running {
-                let message = self.inbox.recv().unwrap_or(Message::Shutdown);
+                let message = self
+                    .deferred
+                    .pop_front()
+                    .unwrap_or_else(|| self.inbox.recv().unwrap_or(Message::Shutdown));
                 if let Flow::Shutdown = self.handle(message) {
                     break;
                 }
@@ -85,7 +96,7 @@ impl Worker
                 // keep arriving cannot hold back the stop; then serve what queued up.
                 self.wait_slice();
                 for _ in 0..QUEUED_PER_SLICE {
-                    let Ok(message) = self.inbox.try_recv() else {
+                    let Some(message) = self.deferred.pop_front().or_else(|| self.inbox.try_recv().ok()) else {
                         break;
                     };
                     if let Flow::Shutdown = self.handle(message) {
@@ -95,11 +106,16 @@ impl Worker
                 continue;
             }
             // A backend whose wait returned early is not asked again before the slice is
-            // over; requests are still served at once.
-            let message = match self.inbox.recv_timeout(idle) {
-                Ok(message) => message,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => Message::Shutdown,
+            // over; requests are still served at once. Messages held back by a breakpoint
+            // edit come first.
+            let message = if let Some(message) = self.deferred.pop_front() {
+                message
+            } else {
+                match self.inbox.recv_timeout(idle) {
+                    Ok(message) => message,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => Message::Shutdown,
+                }
             };
             if let Flow::Shutdown = self.handle(message) {
                 break;
@@ -144,6 +160,7 @@ impl Worker
 
     fn publish_stop(&mut self, event: StopEvent)
     {
+        self.user_interrupt = false;
         let event = if event.is_terminal() {
             self.drain_output();
             ControllerEvent::Exited(event)
@@ -166,22 +183,28 @@ impl Worker
                 None => Err(DebuggerError::NotAttached),
             },
             Request::Resume(mode) => self.resume(mode).map(|()| Response::Resumed),
-            Request::Interrupt => self.session.interrupt().map(|()| Response::Done),
+            Request::Interrupt => {
+                let was_running = self.running;
+                self.session.interrupt()?;
+                if was_running {
+                    self.user_interrupt = true;
+                }
+                Ok(Response::Done)
+            }
             Request::Kill => self.kill().map(Response::Killed),
             Request::Detach => {
                 self.session.detach()?;
                 self.running = false;
+                self.user_interrupt = false;
                 self.abandon_output();
                 Ok(Response::Done)
             }
             Request::Release => self.release().map(Response::Released),
             Request::Status => Ok(Response::Status(self.status())),
-            Request::SetBreakpoint(location) => {
-                inspect::set_breakpoint(&mut self.session, location).map(Response::Breakpoint)
-            }
-            Request::DeleteBreakpoint(id) => self.session.delete_breakpoint(id).map(|()| Response::Done),
-            Request::EnableBreakpoint(id) => self.session.enable_logical_breakpoint(id).map(|()| Response::Done),
-            Request::DisableBreakpoint(id) => self.session.disable_logical_breakpoint(id).map(|()| Response::Done),
+            request @ (Request::SetBreakpoint(_)
+            | Request::DeleteBreakpoint(_)
+            | Request::EnableBreakpoint(_)
+            | Request::DisableBreakpoint(_)) => self.edit_breakpoint(request),
             Request::Breakpoints => Ok(Response::Breakpoints(self.session.logical_breakpoints().to_vec())),
             Request::Threads => Ok(Response::Threads {
                 threads: self.session.threads()?,
@@ -295,7 +318,63 @@ impl Worker
         self.target = Some(target);
         self.at_entry = true;
         self.running = false;
+        self.user_interrupt = false;
         Ok(Response::Started(pid))
+    }
+
+    /// Apply a breakpoint edit. While the program runs, interrupt around it and resume
+    /// without publishing that stop or a [`ControllerEvent::Continued`].
+    fn edit_breakpoint(&mut self, request: Request) -> Result<Response>
+    {
+        let outcome = super::breakpoints::edit(
+            super::breakpoints::Edit {
+                session: &mut self.session,
+                inbox: &self.inbox,
+                deferred: &mut self.deferred,
+                running: self.running,
+                user_interrupt: &mut self.user_interrupt,
+            },
+            request,
+        );
+        match outcome {
+            super::breakpoints::Outcome::Ready(result) => result,
+            super::breakpoints::Outcome::Resume { event, result } => match self.resume_quietly() {
+                Ok(()) => result,
+                Err(error) => {
+                    self.running = false;
+                    self.publish_stop(event);
+                    result.and(Err(error))
+                }
+            },
+            super::breakpoints::Outcome::Stop { event, result } => {
+                self.running = false;
+                self.publish_stop(event);
+                result
+            }
+            super::breakpoints::Outcome::WaitFailed(error) => {
+                self.running = false;
+                self.user_interrupt = false;
+                let message = error.to_string();
+                let _ = self.publish.send(ControllerEvent::WaitFailed(error));
+                Err(DebuggerError::Io(std::io::Error::other(message)))
+            }
+        }
+    }
+
+    /// Resume after an internal interrupt. No [`ControllerEvent::Continued`]: the front
+    /// end was not told about the stop.
+    ///
+    /// [`Session::resume_with_signal`](crate::session::Session::resume_with_signal) carries
+    /// a signal only from a signal stop. The internal stop is
+    /// [`StopEvent::Interrupted`], so this injects nothing. A signal still held for a
+    /// thread that stayed suspended is passed on; [`Session::resume`](crate::session::Session::resume)
+    /// would discard it. A signal the user already continued past was consumed then.
+    fn resume_quietly(&mut self) -> Result<()>
+    {
+        self.session.resume_with_signal()?;
+        self.at_entry = false;
+        self.running = true;
+        Ok(())
     }
 
     fn resume(&mut self, mode: ResumeMode) -> Result<()>
@@ -328,6 +407,7 @@ impl Worker
     {
         let event = self.session.kill()?;
         self.running = false;
+        self.user_interrupt = false;
         self.drain_output();
         let _ = self.publish.send(ControllerEvent::Exited(event.clone()));
         Ok(event)

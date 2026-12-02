@@ -39,6 +39,8 @@ fn all_fixtures() -> Vec<Fixture>
         fixture!("signal_tracing"),
         fixture!("soft_faults"),
         fixture!("spawn_thread"),
+        fixture!("stdio_burst"),
+        fixture!("stdio_streams"),
         fixture!("step_races"),
         fixture!("step_targets"),
         fixture!("symbols"),

@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Instant;
 
+use super::stdio::{OutputStream, Readers, StdioCapture};
 use super::{ControllerEvent, ControllerOptions, Message, Released, Request, Response, ResumeMode, Status, Target, inspect};
 use crate::backend::StopEvent;
 use crate::error::{DebuggerError, Result};
@@ -29,6 +30,10 @@ pub(super) struct Worker
     idle_until: Instant,
     /// A [`Request::WithSession`] task panicked; the worker shuts down.
     poisoned: bool,
+    /// Makes the stdout and stderr endpoints of each launch, when output is captured.
+    capture: Option<Box<dyn StdioCapture>>,
+    /// The reader threads of the last captured launch, until drained.
+    readers: Option<Readers>,
 }
 
 /// Whether the worker keeps serving after a message.
@@ -45,6 +50,7 @@ impl Worker
         options: ControllerOptions,
         inbox: Receiver<Message>,
         publish: Sender<ControllerEvent>,
+        capture: Option<Box<dyn StdioCapture>>,
     ) -> Self
     {
         Self {
@@ -57,6 +63,8 @@ impl Worker
             running: false,
             idle_until: Instant::now(),
             poisoned: false,
+            capture,
+            readers: None,
         }
     }
 
@@ -134,11 +142,13 @@ impl Worker
         }
     }
 
-    fn publish_stop(&self, event: StopEvent)
+    fn publish_stop(&mut self, event: StopEvent)
     {
         let event = if event.is_terminal() {
+            self.drain_output();
             ControllerEvent::Exited(event)
         } else {
+            self.settle_output();
             ControllerEvent::Stopped(event)
         };
         let _ = self.publish.send(event);
@@ -161,6 +171,7 @@ impl Worker
             Request::Detach => {
                 self.session.detach()?;
                 self.running = false;
+                self.abandon_output();
                 Ok(Response::Done)
             }
             Request::Release => self.release().map(Response::Released),
@@ -217,10 +228,65 @@ impl Worker
         Ok(Response::Done)
     }
 
+    /// Wait for the captured streams of the last launch to reach end of file, so their
+    /// output is published before what follows (the `Exited` event).
+    fn drain_output(&mut self)
+    {
+        if let Some(readers) = self.readers.take() {
+            readers.drain(self.options.output_drain_timeout);
+        }
+    }
+
+    /// Wait until what the suspended program wrote to its captured streams is published,
+    /// so it comes before the `Stopped` event. Streams without a probe are not waited for.
+    fn settle_output(&self)
+    {
+        if let Some(readers) = &self.readers {
+            readers.settle(self.options.output_drain_timeout);
+        }
+    }
+
+    /// Stop publishing the captured output of a detached program without waiting for it:
+    /// it keeps its streams open.
+    fn abandon_output(&mut self)
+    {
+        if let Some(readers) = self.readers.take() {
+            readers.abandon();
+        }
+    }
+
+    /// Launch `spec`, with its stdout and stderr captured when the controller captures
+    /// output. The readers start once the launch succeeded.
+    fn launch(&mut self, spec: &crate::backend::LaunchSpec) -> Result<crate::types::ProcessId>
+    {
+        let Some(capture) = &mut self.capture else {
+            return self.session.launch(spec);
+        };
+        let endpoints = capture.open()?;
+        let mut captured = spec.clone();
+        captured.stdout = endpoints.stdout.spec.clone();
+        captured.stderr = endpoints.stderr.spec.clone();
+        let pid = self.session.launch(&captured)?;
+        // The program holds its own ends now.
+        drop(endpoints.launch_guard);
+        // Output of an earlier process still being read goes first.
+        self.drain_output();
+        let streams = [
+            (OutputStream::Stdout, endpoints.stdout),
+            (OutputStream::Stderr, endpoints.stderr),
+        ];
+        match Readers::spawn(streams, &self.publish) {
+            Ok(readers) => self.readers = Some(readers),
+            // The program runs without its output read; it blocks once a pipe fills.
+            Err(error) => tracing::warn!("cannot start the output reader threads: {error}"),
+        }
+        Ok(pid)
+    }
+
     fn start(&mut self, target: Target) -> Result<Response>
     {
         let pid = match &target {
-            Target::Launch(spec) => self.session.launch(spec)?,
+            Target::Launch(spec) => self.launch(spec)?,
             Target::Attach(pid) => {
                 self.session.attach(*pid)?;
                 *pid
@@ -262,6 +328,7 @@ impl Worker
     {
         let event = self.session.kill()?;
         self.running = false;
+        self.drain_output();
         let _ = self.publish.send(ControllerEvent::Exited(event.clone()));
         Ok(event)
     }
@@ -280,6 +347,7 @@ impl Worker
             (Some(ProcessOwnership::Attached), SessionState::Stopped) => {
                 self.session.detach()?;
                 self.running = false;
+                self.abandon_output();
                 Ok(Some(Released::Detached(pid)))
             }
             // A running attached process is interrupted and released when the session

@@ -7,6 +7,7 @@
 use std::io;
 
 use ferros_core::Session;
+use ferros_core::controller::StdioCapture;
 
 use crate::repl::TerminalSignals;
 use crate::repl::jobs::JobControl;
@@ -33,6 +34,35 @@ pub fn create_session() -> ferros_core::Result<Session>
         Err(ferros_core::DebuggerError::Backend(ferros_core::BackendError::Unsupported(
             format!("no debugger backend for platform: {}", std::env::consts::OS),
         )))
+    }
+}
+
+/// The capture of a launched program's stdout and stderr for the current operating
+/// system (`launch --capture-output`, and the future JSON and DAP modes).
+///
+/// - macOS: `ferros_macos::launch::FifoCapture`, two FIFOs per launch
+/// - any other OS: not implemented yet, returns an error
+///
+/// # Errors
+///
+/// On any OS but macOS, an unsupported error naming the platform.
+#[cfg_attr(
+    target_os = "macos",
+    expect(clippy::unnecessary_wraps, reason = "fails on other operating systems")
+)]
+pub fn stdio_capture() -> io::Result<Box<dyn StdioCapture>>
+{
+    #[cfg(target_os = "macos")]
+    {
+        Ok(Box::new(ferros_macos::launch::FifoCapture::new()))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("capturing program output is not supported on {}", std::env::consts::OS),
+        ))
     }
 }
 

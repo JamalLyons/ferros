@@ -147,6 +147,8 @@ impl ReplCommand for Kill
     {
         no_args("kill", args)?;
         let event = ctx.controller().kill()?;
+        // The kill drained the program's captured output; it precedes the banner.
+        ctx.debugger.print_queued_output(ctx.err);
         ctx.print_stop(&event)?;
         Ok(Flow::Continue)
     }

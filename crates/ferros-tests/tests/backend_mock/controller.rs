@@ -5,8 +5,11 @@
 use std::time::Duration;
 
 use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockState, MockStop};
-use ferros_core::backend::{LaunchSpec, ResumeRequest, StopEvent};
-use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, Released, Request, ResumeMode, Target};
+use ferros_core::backend::{LaunchSpec, ResumeRequest, StdioSpec, StopEvent};
+use ferros_core::controller::{
+    CaptureEndpoints, CapturedStream, Controller, ControllerEvent, ControllerOptions, Output, OutputStream, Released,
+    Request, ResumeMode, StdioCapture, StreamProbe, Target,
+};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::ProcessId;
 use ferros_core::{DebuggerError, Session, SessionState};
@@ -31,6 +34,7 @@ fn spawn(mock: &MockBackend, suppress_on_continue: Vec<i32>) -> Controller
         ControllerOptions {
             suppress_on_continue,
             wait_slice: Duration::from_millis(5),
+            ..ControllerOptions::default()
         },
     )
 }
@@ -473,4 +477,440 @@ fn each_typed_inspection_request_is_served()
     assert_eq!(details.position, breakpoint.sites[0].position);
     assert_eq!(controller.status().expect("status").last_stop, Some(hit));
     assert_eq!(controller.breakpoints().expect("list")[0].hit_count, 1);
+}
+
+/// A [`StdioCapture`] over in-memory readers: the program's "output" is whatever the
+/// readers hold, and the spec the backend sees names a fake path per stream.
+struct MemoryCapture
+{
+    stdout: &'static [u8],
+    stderr: &'static [u8],
+}
+
+impl StdioCapture for MemoryCapture
+{
+    fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+    {
+        Ok(CaptureEndpoints {
+            stdout: CapturedStream {
+                spec: StdioSpec::Path("/capture/stdout".into()),
+                reader: Box::new(std::io::Cursor::new(self.stdout)),
+                probe: None,
+            },
+            stderr: CapturedStream {
+                spec: StdioSpec::Path("/capture/stderr".into()),
+                reader: Box::new(std::io::Cursor::new(self.stderr)),
+                probe: None,
+            },
+            launch_guard: Box::new(()),
+        })
+    }
+}
+
+/// A capturing controller launches with the capture's specs and publishes what the
+/// readers hold as `Output` events, all before `Exited` (issue #453).
+#[test]
+fn captured_output_is_published_before_exited()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(
+        session,
+        ControllerOptions {
+            suppress_on_continue: Vec::new(),
+            wait_slice: Duration::from_millis(5),
+            ..ControllerOptions::default()
+        },
+        Box::new(MemoryCapture {
+            stdout: b"to stdout\n",
+            stderr: b"to stderr\n",
+        }),
+    );
+    controller.start(launch()).expect("launch");
+    let spec = mock
+        .calls()
+        .into_iter()
+        .find_map(|call| match call {
+            MockCall::Launch(spec) => Some(spec),
+            _ => None,
+        })
+        .expect("a launch");
+    assert_eq!(spec.stdout, StdioSpec::Path("/capture/stdout".into()));
+    assert_eq!(spec.stderr, StdioSpec::Path("/capture/stderr".into()));
+
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let mut outputs = Vec::new();
+    loop {
+        match next(&controller) {
+            ControllerEvent::Output(output) => outputs.push(output),
+            ControllerEvent::Continued => {}
+            ControllerEvent::Exited(StopEvent::Exited { code: 0 }) => break,
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    outputs.sort_by_key(|output| output.stream.as_str());
+    assert_eq!(
+        outputs,
+        vec![
+            Output {
+                stream: OutputStream::Stderr,
+                text: "to stderr\n".to_owned()
+            },
+            Output {
+                stream: OutputStream::Stdout,
+                text: "to stdout\n".to_owned()
+            },
+        ]
+    );
+}
+
+/// An attached process is never captured: the capture is not asked for endpoints.
+#[test]
+fn an_attached_process_is_not_captured()
+{
+    struct Refuse;
+    impl StdioCapture for Refuse
+    {
+        fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+        {
+            Err(std::io::Error::other("an attach asked for capture endpoints"))
+        }
+    }
+    let mock = mock();
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(session, ControllerOptions::default(), Box::new(Refuse));
+    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+}
+
+/// A reader that blocks until its sender sends or drops, as a stream a running program
+/// still holds open does.
+struct Held(std::sync::mpsc::Receiver<Vec<u8>>);
+
+impl std::io::Read for Held
+{
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize>
+    {
+        match self.0.recv() {
+            Ok(bytes) => {
+                buffer[..bytes.len()].copy_from_slice(&bytes);
+                Ok(bytes.len())
+            }
+            Err(_) => Ok(0),
+        }
+    }
+}
+
+/// The first launch's streams stay open (the detached program keeps them); later
+/// launches get readers that end at once.
+struct DetachedThenFresh
+{
+    first: Option<(Held, Held)>,
+}
+
+impl StdioCapture for DetachedThenFresh
+{
+    fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+    {
+        let (stdout, stderr): (Box<dyn std::io::Read + Send>, Box<dyn std::io::Read + Send>) = match self.first.take() {
+            Some((stdout, stderr)) => (Box::new(stdout), Box::new(stderr)),
+            None => (Box::new(std::io::empty()), Box::new(std::io::empty())),
+        };
+        Ok(CaptureEndpoints {
+            stdout: CapturedStream {
+                spec: StdioSpec::Path("/capture/stdout".into()),
+                reader: stdout,
+                probe: None,
+            },
+            stderr: CapturedStream {
+                spec: StdioSpec::Path("/capture/stderr".into()),
+                reader: stderr,
+                probe: None,
+            },
+            launch_guard: Box::new(()),
+        })
+    }
+}
+
+/// Detaching a captured launch abandons its readers: a new launch does not wait for the
+/// detached program's still-open streams, and what that program writes afterwards is not
+/// published (issue #453 review).
+#[test]
+fn a_detached_launch_neither_delays_the_next_nor_publishes_its_output()
+{
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+    let (_stderr_tx, stderr_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let mock = mock();
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(
+        session,
+        ControllerOptions::default(),
+        Box::new(DetachedThenFresh {
+            first: Some((Held(stdout_rx), Held(stderr_rx))),
+        }),
+    );
+    controller.start(launch()).expect("first launch");
+    controller.detach().expect("detach the launched program");
+
+    let started = std::time::Instant::now();
+    controller.start(launch()).expect("second launch");
+    assert!(
+        started.elapsed() < ferros_core::controller::stdio::OUTPUT_DRAIN_TIMEOUT,
+        "the second launch waited {:?} for the detached program's streams",
+        started.elapsed()
+    );
+
+    stdout_tx.send(b"from the detached program\n".to_vec()).expect("write");
+    std::thread::sleep(Duration::from_millis(100));
+    let late: Vec<_> = controller
+        .drain_events()
+        .into_iter()
+        .filter(|event| matches!(event, ControllerEvent::Output(_)))
+        .collect();
+    assert!(late.is_empty(), "a detached program's output was published: {late:?}");
+}
+
+/// An in-memory stream with a [`StreamProbe`]: what a test writes stays unread until the
+/// probe is first asked how much is unread, as if the reader thread were behind. A stop
+/// published without settling the stream therefore comes before all of its output.
+#[derive(Clone, Default)]
+struct ProbedPipe(std::sync::Arc<(std::sync::Mutex<PipeState>, std::sync::Condvar)>);
+
+#[derive(Default)]
+struct PipeState
+{
+    bytes: std::collections::VecDeque<u8>,
+    /// The probe was asked `unread`: the reader may go on.
+    released: bool,
+    /// Every writer closed: end of file once `bytes` is empty.
+    closed: bool,
+}
+
+impl ProbedPipe
+{
+    fn change(&self, change: impl FnOnce(&mut PipeState))
+    {
+        change(&mut self.0.0.lock().expect("pipe lock"));
+        self.0.1.notify_all();
+    }
+
+    fn write(&self, bytes: &[u8])
+    {
+        self.change(|state| state.bytes.extend(bytes));
+    }
+
+    fn close(&self)
+    {
+        self.change(|state| state.closed = true);
+    }
+
+    /// Wait until `ready` holds for the state, then run `then` on it.
+    fn when<T>(&self, ready: impl Fn(&PipeState) -> bool, then: impl FnOnce(&mut PipeState) -> T) -> T
+    {
+        let (lock, changed) = &*self.0;
+        let mut state = changed
+            .wait_while(lock.lock().expect("pipe lock"), |state| !ready(state))
+            .expect("pipe lock");
+        then(&mut state)
+    }
+
+    fn stream(&self, path: &str) -> CapturedStream
+    {
+        CapturedStream {
+            spec: StdioSpec::Path(path.into()),
+            reader: Box::new(self.clone()),
+            probe: Some(Box::new(self.clone())),
+        }
+    }
+}
+
+impl std::io::Read for ProbedPipe
+{
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize>
+    {
+        Ok(self.when(
+            |state| !state.bytes.is_empty() || state.closed,
+            |state| {
+                let len = buffer.len().min(state.bytes.len());
+                for (slot, byte) in buffer.iter_mut().zip(state.bytes.drain(..len)) {
+                    *slot = byte;
+                }
+                len
+            },
+        ))
+    }
+}
+
+impl StreamProbe for ProbedPipe
+{
+    fn unread(&self) -> std::io::Result<usize>
+    {
+        let unread = self.0.0.lock().expect("pipe lock").bytes.len();
+        self.change(|state| state.released = true);
+        Ok(unread)
+    }
+
+    fn wait_readable(&self) -> std::io::Result<()>
+    {
+        self.when(|state| (state.released && !state.bytes.is_empty()) || state.closed, |_| ());
+        Ok(())
+    }
+}
+
+/// A capture whose single launch gets the two pipes.
+struct PipeCapture(Option<(ProbedPipe, ProbedPipe)>);
+
+impl StdioCapture for PipeCapture
+{
+    fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+    {
+        let (stdout, stderr) = self.0.take().expect("one launch");
+        Ok(CaptureEndpoints {
+            stdout: stdout.stream("/capture/stdout"),
+            stderr: stderr.stream("/capture/stderr"),
+            launch_guard: Box::new(()),
+        })
+    }
+}
+
+/// A capturing controller over two [`ProbedPipe`]s with `drain` as its output timeout.
+fn spawn_piped(mock: &MockBackend, drain: Duration) -> (Controller, ProbedPipe, ProbedPipe)
+{
+    let (stdout, stderr) = (ProbedPipe::default(), ProbedPipe::default());
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(
+        session,
+        ControllerOptions {
+            wait_slice: Duration::from_millis(5),
+            output_drain_timeout: drain,
+            ..ControllerOptions::default()
+        },
+        Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
+    );
+    (controller, stdout, stderr)
+}
+
+/// Output events up to the first stop or exit, and that event; `Continued` is skipped.
+fn output_until_stop(controller: &Controller, timeout: Duration) -> (String, String, ControllerEvent)
+{
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    loop {
+        match controller.next_event(Some(timeout)).expect("controller alive") {
+            Some(ControllerEvent::Output(output)) => match output.stream {
+                OutputStream::Stdout => stdout.push_str(&output.text),
+                OutputStream::Stderr => stderr.push_str(&output.text),
+            },
+            Some(ControllerEvent::Continued) => {}
+            Some(event) => return (stdout, stderr, event),
+            None => panic!("no stop within {timeout:?}"),
+        }
+    }
+}
+
+/// Before `Stopped`, the worker settles every probed stream: everything written before
+/// the stop (several reads' worth here) is published first (issue #453 follow-up). The
+/// pipe hands nothing to its reader until the probe is consulted, so a stop published
+/// without the settle would come before all of it.
+#[test]
+fn output_written_before_a_stop_is_published_before_stopped()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: None }));
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let (controller, stdout, stderr) = spawn_piped(&mock, Duration::from_secs(5));
+    controller.start(launch()).expect("launch");
+
+    let burst = "z".repeat(20_000);
+    stdout.write(burst.as_bytes());
+    stderr.write(b"to stderr\n");
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let (out, err, stop) = output_until_stop(&controller, EVENT_TIMEOUT);
+    assert!(
+        matches!(stop, ControllerEvent::Stopped(StopEvent::Interrupted { thread: None })),
+        "{stop:?}"
+    );
+    assert!(out == burst, "stdout before Stopped: {} of {} bytes", out.len(), burst.len());
+    assert_eq!(err, "to stderr\n");
+
+    stdout.write(b"after\n");
+    stdout.close();
+    stderr.close();
+    controller.resume(ResumeMode::Continue).expect("resume to exit");
+    let (out, err, exit) = output_until_stop(&controller, EVENT_TIMEOUT);
+    assert!(
+        matches!(exit, ControllerEvent::Exited(StopEvent::Exited { code: 0 })),
+        "{exit:?}"
+    );
+    assert_eq!(out, "after\n");
+    assert_eq!(err, "");
+}
+
+/// A stop with nothing unread, or with only an incomplete UTF-8 character held by the
+/// reader, is published at once: the settle does not wait for the drain timeout. The
+/// timeout here is long, so a wait for it would show.
+#[test]
+fn a_stop_with_nothing_left_to_publish_is_not_delayed()
+{
+    let drain = Duration::from_secs(30);
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: None }));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: None }));
+    let (controller, stdout, stderr) = spawn_piped(&mock, drain);
+    controller.start(launch()).expect("launch");
+    let prompt = Duration::from_secs(5);
+
+    let started = std::time::Instant::now();
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let (out, err, stop) = output_until_stop(&controller, drain);
+    assert!(matches!(stop, ControllerEvent::Stopped(_)), "{stop:?}");
+    assert!(started.elapsed() < prompt, "an empty stop waited {:?}", started.elapsed());
+    assert_eq!((out.as_str(), err.as_str()), ("", ""));
+
+    // "a" and the first byte of a snowman: the reader publishes "a" and holds the byte.
+    let snowman = "\u{2603}".as_bytes();
+    stdout.write(&[b"a".as_slice(), &snowman[..1]].concat());
+    let started = std::time::Instant::now();
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let (out, _, stop) = output_until_stop(&controller, drain);
+    assert!(matches!(stop, ControllerEvent::Stopped(_)), "{stop:?}");
+    assert!(
+        started.elapsed() < prompt,
+        "a held partial character delayed the stop {:?}",
+        started.elapsed()
+    );
+    assert_eq!(out, "a");
+
+    // The rest of the character completes it.
+    stdout.write(&snowman[1..]);
+    stdout.close();
+    stderr.close();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    controller.resume(ResumeMode::Continue).expect("resume to exit");
+    let (out, _, exit) = output_until_stop(&controller, EVENT_TIMEOUT);
+    assert!(matches!(exit, ControllerEvent::Exited(_)), "{exit:?}");
+    assert_eq!(out, "\u{2603}");
+}
+
+/// `ControllerOptions::output_drain_timeout` bounds the wait before `Exited` for a stream
+/// that never reaches end of file (a descendant keeps it open).
+#[test]
+fn the_configured_drain_timeout_bounds_the_exit_drain()
+{
+    let drain = Duration::from_millis(100);
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    // Neither pipe is ever closed.
+    let (controller, _stdout, _stderr) = spawn_piped(&mock, drain);
+    controller.start(launch()).expect("launch");
+
+    let started = std::time::Instant::now();
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let (_, _, exit) = output_until_stop(&controller, EVENT_TIMEOUT);
+    let waited = started.elapsed();
+    assert!(matches!(exit, ControllerEvent::Exited(_)), "{exit:?}");
+    assert!(waited >= drain, "Exited after {waited:?}, before the drain timeout");
+    assert!(
+        waited < ferros_core::controller::stdio::OUTPUT_DRAIN_TIMEOUT,
+        "Exited after {waited:?}: the configured {drain:?} was not used"
+    );
 }

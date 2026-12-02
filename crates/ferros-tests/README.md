@@ -179,6 +179,22 @@ The crate defines twenty-two fixture binaries:
   or `read: <eof>` at end of file. Used by `tests/native/cli.rs` to check which stdin `ferros launch` gives
   the program (issue #95).
 
+## Inspecting fixture DWARF
+
+`just dwarfdump TARGET [ARGS...]` runs `xcrun llvm-dwarfdump ARGS` on a built fixture, so you need not locate the tool:
+
+```sh
+cargo test -p ferros-tests --no-run          # builds the fixtures
+just dwarfdump values_basic --debug-line     # line table
+just dwarfdump values_basic --name=main      # one DIE
+```
+
+`TARGET` is a fixture name (`values_basic` or `ferros-fixture-values_basic`), or a path to a binary or `.dSYM`.
+Linked binaries keep only a debug map to their object files, so the script dumps the DWARF inside the `.dSYM` next to the binary (Cargo writes it); without one it warns and dumps the binary.
+It finds binaries through `cargo metadata`, including `values_packed`, which `build.rs` writes into the build-script output directory (the newest copy wins).
+An unbuilt fixture exits non-zero naming `cargo test -p ferros-tests --no-run`.
+The fixtures `FERROS_FIXTURE_TOOLCHAIN` builds are not covered; pass their path.
+
 ## Marker Convention
 
 Fixture source files include line markers formatted as trailing comments on executable statements:

@@ -158,6 +158,11 @@ test-values WHICH="pinned":
 kill-fixtures:
     @sh scripts/kill-worktree-fixtures.sh
 
+# Dump DWARF of a built fixture or binary/.dSYM path (usage: just dwarfdump values_basic --debug-line)
+[positional-arguments]
+dwarfdump TARGET *ARGS:
+    @sh scripts/dwarfdump.sh "$@"
+
 # Run tests for a specific crate (usage: just test-crate ferros-core)
 test-crate CRATE:
     @echo "Running tests for {{CRATE}}..."

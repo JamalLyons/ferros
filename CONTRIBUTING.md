@@ -26,7 +26,7 @@ Our architecture includes:
 
 Before contributing, make sure you have the following installed:
 
-- 🦀 [Rust toolchain](https://www.rust-lang.org/tools/install): Rust 1.100.0 with `clippy` (pinned automatically by [`rust-toolchain.toml`](./rust-toolchain.toml)), plus a nightly toolchain with `rustfmt` for the unstable options in `rustfmt.toml` (`just install-nightly`)
+- 🦀 [Rust toolchain](https://www.rust-lang.org/tools/install): Rust 1.100.0 with `clippy` and `rust-analyzer` (pinned automatically by [`rust-toolchain.toml`](./rust-toolchain.toml)), plus a nightly toolchain with `rustfmt` for the unstable options in `rustfmt.toml` (`just install-nightly`)
 - 🧱 `cargo` and `rustup`
 - 🧪 [Git](https://git-scm.com/)
 - ⚡ [`just`](https://github.com/casey/just) task runner (`brew install just` or `cargo install just`)

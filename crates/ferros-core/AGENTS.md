@@ -27,8 +27,8 @@ Open first: `src/session/mod.rs` (state-machine table), then `src/backend/mod.rs
 
 ## Fast loop
 ```sh
-cargo test -p ferros-core session::tests::   # Session unit tests
-cargo test -p ferros-core symbols::lines::   # one module
-just test-crate ferros-core                  # whole crate, any OS
+cargo nextest run -p ferros-core session::tests::   # Session unit tests
+cargo nextest run -p ferros-core symbols::lines::   # one module
+just test-crate ferros-core                         # whole crate and its doctests, any OS
 ```
 Engine behaviour still needs an integration test in `crates/ferros-tests` (root Rule).

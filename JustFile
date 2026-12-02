@@ -19,8 +19,7 @@ setup: check-prerequisites install-rust install-nightly verify-setup run-setup-t
 # Run tests as part of setup (unit tests only, see `test`)
 run-setup-tests:
     @echo ""
-    @echo "Running tests..."
-    @cargo test --workspace --exclude ferros-tests --all-features
+    @just test
 
 # Check if prerequisites are installed
 check-prerequisites:
@@ -33,6 +32,8 @@ check-prerequisites:
     @echo "  rustup found"
     @command -v cargo >/dev/null 2>&1 || { echo "  cargo not found - will install with rustup"; exit 0; }
     @echo "  cargo found"
+    @command -v cargo-nextest >/dev/null 2>&1 || { echo "  cargo-nextest not found. Install it with: brew install cargo-nextest"; exit 1; }
+    @echo "  cargo-nextest found"
     @command -v cargo-ws >/dev/null 2>&1 || { echo "  cargo-ws not found (optional, install with: cargo install cargo-workspaces)"; exit 0; }
     @echo "  cargo-ws found"
 
@@ -117,18 +118,23 @@ lint-fix:
     @echo "Running clippy with auto-fix..."
     @cargo clippy --all --all-targets --fix --allow-dirty --allow-staged
 
-# Run unit tests (excludes ferros-tests, so they never need debugging permission)
+# Run unit tests (excludes ferros-tests, so they never need debugging permission).
+# cargo-nextest runs the tests (config: .config/nextest.toml); it cannot run doctests,
+# so `cargo test --doc` runs those.
 test:
     @echo "Running tests..."
-    @cargo test --workspace --exclude ferros-tests --all-features
+    @cargo nextest run --workspace --exclude ferros-tests --all-features
+    @cargo test --workspace --exclude ferros-tests --all-features --doc
 
 # Run the integration tests in crates/ferros-tests. They launch real fixture
 # processes under the debugger. On arm64 macOS the cargo runner
 # (scripts/cargo-test-runner.sh, see .cargo/config.toml) signs the test binary
-# with the debugger entitlement first, so no sudo is needed.
+# with the debugger entitlement first, so no sudo is needed. cargo-nextest runs each
+# test in its own process and fails a test that leaks a child holding its output
+# (leak-timeout in .config/nextest.toml). Its doctests are all `ignore`.
 test-integration:
     @echo "Running integration tests..."
-    @cargo test -p ferros-tests
+    @cargo nextest run -p ferros-tests
 
 # Debuggee releases the value formatters are tested against. The window runs from
 # `fixture_oldest` (`OLDEST_SUPPORTED` in crates/ferros-core/src/values/release.rs) to the
@@ -156,7 +162,7 @@ test-values WHICH="pinned":
     rustup toolchain install "$toolchain" --profile minimal --no-self-update
     echo "Value areas ($filter) with a separate fixture build for rustup toolchain $toolchain..."
     # Keep Cargo's shared target cache. Each test binary embeds its own fixture build path.
-    FERROS_FIXTURE_TOOLCHAIN="$toolchain" cargo test -p ferros-tests --test native -- "$filter"
+    FERROS_FIXTURE_TOOLCHAIN="$toolchain" cargo nextest run -p ferros-tests --test native "$filter"
 
 # Kill fixture processes leaked by this worktree only (other worktrees keep theirs)
 kill-fixtures:
@@ -167,10 +173,11 @@ kill-fixtures:
 dwarfdump TARGET *ARGS:
     @sh scripts/dwarfdump.sh "$@"
 
-# Run tests for a specific crate (usage: just test-crate ferros-core)
+# Run tests for a specific crate (usage: just test-crate ferros-core), doctests included
 test-crate CRATE:
     @echo "Running tests for {{CRATE}}..."
-    @cargo test -p {{CRATE}} --all-features
+    @cargo nextest run -p {{CRATE}} --all-features --no-tests=pass
+    @if [ -f "crates/{{CRATE}}/src/lib.rs" ]; then cargo test -p {{CRATE}} --all-features --doc; fi
 
 # Build the project with default features. Test hooks are enabled by test builds.
 build:

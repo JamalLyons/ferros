@@ -18,4 +18,4 @@ Open first: `src/lib.rs` (launch, stops, resume, permissions), then `src/task/mo
 - `ffi.rs`, `constants.rs`, `types.rs`, `error.rs`, `diagnostics.rs`, `file_identity.rs`: bindings and support.
 
 ## Loop
-Unit tests: `cargo test -p ferros-macos`. Behaviour is proven by `crates/ferros-tests/tests/native/` (`cargo test -p ferros-tests --test native <area>::`). macOS only; a Linux checkout cannot build or test this crate.
+Unit tests: `just test-crate ferros-macos`. Behaviour is proven by `crates/ferros-tests/tests/native/` (`cargo nextest run -p ferros-tests --test native <area>::`). macOS only; a Linux checkout cannot build or test this crate.

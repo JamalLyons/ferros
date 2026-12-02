@@ -53,19 +53,21 @@ fn stops_at_loop_call_then_exits()
 }
 ```
 
-Run one test (the cargo runner signs the executable; no sudo):
+Run one test (the cargo runner signs the executable; no sudo). [cargo-nextest](https://nexte.st)
+(`brew install cargo-nextest`) runs each test in its own process; a bare filter matches any test
+whose name contains it:
 
 ```sh
-cargo test -p ferros-tests --test native <area>::<test_name>   # one test
-cargo test -p ferros-tests --test native <area>::               # one area
-just test-integration                                          # all of them
+cargo nextest run -p ferros-tests --test native -E 'test(=<area>::<test_name>)'   # one test
+cargo nextest run -p ferros-tests --test native <area>::                          # one area
+just test-integration                                                             # all of them
 ```
 
 Off macOS, every `#![cfg(target_os = "macos")]` target compiles empty and passes. Only these
 run there:
 
 ```sh
-cargo test -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary
+cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary
 ```
 
 After any run, check for leaked fixtures. It prints nothing when clean (it also lists other
@@ -184,7 +186,7 @@ The crate defines twenty-two fixture binaries:
 `just dwarfdump TARGET [ARGS...]` runs `xcrun llvm-dwarfdump ARGS` on a built fixture, so you need not locate the tool:
 
 ```sh
-cargo test -p ferros-tests --no-run          # builds the fixtures
+cargo nextest run -p ferros-tests --no-run   # builds the fixtures
 just dwarfdump values_basic --debug-line     # line table
 just dwarfdump values_basic --name=main      # one DIE
 ```
@@ -192,7 +194,7 @@ just dwarfdump values_basic --name=main      # one DIE
 `TARGET` is a fixture name (`values_basic` or `ferros-fixture-values_basic`), or a path to a binary or `.dSYM`.
 Linked binaries keep only a debug map to their object files, so the script dumps the DWARF inside the `.dSYM` next to the binary (Cargo writes it); without one it warns and dumps the binary.
 It finds binaries through `cargo metadata`, including `values_packed`, which `build.rs` writes into the build-script output directory (the newest copy wins).
-An unbuilt fixture exits non-zero naming `cargo test -p ferros-tests --no-run`.
+An unbuilt fixture exits non-zero naming `cargo test -p ferros-tests --no-run` (`cargo nextest run` with `--no-run` builds the same fixtures).
 The fixtures `FERROS_FIXTURE_TOOLCHAIN` builds are not covered; pass their path.
 
 ## Marker Convention
@@ -209,8 +211,14 @@ line numbers to set breakpoints precisely without hardcoding line numbers in tes
 ## Running the integration tests
 
 ```sh
-just test-integration    # cargo test -p ferros-tests
+just test-integration    # cargo nextest run -p ferros-tests
 ```
+
+Nextest settings are in `.config/nextest.toml`. A test fails if a child it started still holds
+its stdout or stderr one second after it returns (`leak-timeout`): that is a leaked fixture, which
+would otherwise hang the next command. A test still running after 150 s is killed
+(`slow-timeout`), later than any `harness::run_with_timeout` deadline. CI uses the `ci` profile
+(`NEXTEST_PROFILE=ci`), which writes `target/nextest/ci/junit.xml`.
 
 The tests launch real fixture processes under the debugger, which needs `task_for_pid`. On arm64
 macOS, `.cargo/config.toml` routes every executable cargo runs through
@@ -250,8 +258,8 @@ stable (1.100.1 at the time of writing). CI tests it in the `values-toolchains` 
 | `older` | `fixture_older` (1.91) | below the window; runs only `values_release` |
 
 Each recipe installs its toolchain with rustup (`--profile minimal`) and runs
-`FERROS_FIXTURE_TOOLCHAIN=<toolchain> cargo test -p ferros-tests --test native`.
-The filter is `-- values_release::` for `older` and `-- values` for the other entries.
+`FERROS_FIXTURE_TOOLCHAIN=<toolchain> cargo nextest run -p ferros-tests --test native <filter>`.
+The filter is `values_release::` for `older` and `values` for the other entries.
 You can also pass a rustup toolchain name such as `just test-values 1.95`. Fixtures
 require Rust 1.85 or newer.
 
@@ -291,10 +299,12 @@ Real-process tests live in one test binary, `tests/native/`: `main.rs` declares 
 area (`tests/native/<area>.rs`, or a directory with `mod.rs` such as `single_step/`). Each module
 starts with `#![cfg(target_os = "macos")]`. One binary means an engine change relinks one test
 executable instead of one per area. libtest names a test `<area>::<test>`, so run one area with
-`cargo test -p ferros-tests --test native <area>::`. All areas share one process: a test must not
-depend on process-wide state (port counts, signal dispositions, environment variables, a global
-`tracing` subscriber) that tests in other modules also touch. A test that does lives in its own
-binary, as `tests/exceptions.rs` does. Run every test body under `harness::run` (30 second
+`cargo nextest run -p ferros-tests --test native <area>::`. Nextest runs each test in its own
+process, but plain `cargo test` runs all areas in one: a test must not depend on process-wide state
+(port counts, signal dispositions, environment variables, a global `tracing` subscriber) that tests
+in other modules also touch. A test that does lives in its own binary, as `tests/exceptions.rs`
+does. Nor may a test depend on another having run first: a process-wide cache (such as
+`symbols::marker_address`'s offsets) filled by an earlier test can hide a test that fails alone. Run every test body under `harness::run` (30 second
 deadline) or `harness::run_with_timeout`:
 
 ```rust,ignore

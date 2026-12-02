@@ -30,6 +30,7 @@ Before contributing, make sure you have the following installed:
 - 🧱 `cargo` and `rustup`
 - 🧪 [Git](https://git-scm.com/)
 - ⚡ [`just`](https://github.com/casey/just) task runner (`brew install just` or `cargo install just`)
+- 🧪 [`cargo-nextest`](https://nexte.st) test runner (`brew install cargo-nextest`)
 - 🍏 macOS (Apple Silicon arm64) for debugging real targets; Linux and Windows are planned
 
 To verify your setup:
@@ -142,16 +143,19 @@ Ensure all five verification checks pass:
 
 All new code should include tests when applicable. Every engine change should land with a test that exercises it.
 
+Tests run under [cargo-nextest](https://nexte.st) (`brew install cargo-nextest`), configured in `.config/nextest.toml`. It runs each test in its own process and fails a test that leaves a child holding its output, such as a leaked fixture. It cannot run doctests, so `just test` runs those with `cargo test --doc`.
+
 - **Run unit tests and doctests** (requires no special permissions):
   ```bash
   just test
-  # or: cargo test --workspace --exclude ferros-tests --all-features
+  # or: cargo nextest run --workspace --exclude ferros-tests --all-features
+  #     cargo test --workspace --exclude ferros-tests --all-features --doc
   ```
 
 - **Run integration tests** (launches real fixture processes):
   ```bash
   just test-integration
-  # or: cargo test -p ferros-tests
+  # or: cargo nextest run -p ferros-tests
   ```
   On arm64 macOS, `scripts/cargo-test-runner.sh` automatically signs the test executable with `crates/ferros-macos/ferros.entitlements` (`com.apple.security.cs.debugger`). No `sudo` is required.
 
@@ -198,7 +202,7 @@ Two environment switches are available for diagnostic and harness verification:
 - `FERROS_TEST_UNSIGNED=1`: runs without the debugger entitlement to verify the permission-failure path.
 - `FERROS_TEST_FORCE_FAIL=1`: triggers an intentional harness test failure with a running fixture to verify process cleanup.
 
-When the runner needs to change a signature, it executes a cached copy alongside the Cargo artifact. A full `cargo clean` removes these copies. Use `just sign-debugger` to sign an artifact for direct execution.
+When the runner needs to change a signature, it executes a cached copy alongside the Cargo artifact. A `.stamp` file there records the file identity the copy was made from, so the one-process-per-test runs under nextest skip re-checking signatures until the executable or the entitlements file changes. A full `cargo clean` removes these copies. Use `just sign-debugger` to sign an artifact for direct execution.
 
 Leaked fixtures: after an interrupted run, `pgrep -fl ferros-fixture-` lists orphans (also from other worktrees); `just kill-fixtures` kills only this worktree's. Do not use `pkill -f ferros-fixture-`.
 

@@ -89,7 +89,13 @@ jobs:
         cargo clippy -p ferros-macos --target x86_64-apple-darwin --all-targets -- -D warnings
     - name: Check platform boundary
       run: just check-boundary
+    - name: Install cargo-nextest
+      uses: taiki-e/install-action@v2.90.5
+      with:
+        tool: nextest
     - name: Test
+      env:
+        NEXTEST_PROFILE: ci
       run: just test
 
   integration-macos:
@@ -113,10 +119,16 @@ jobs:
     # user, without sudo.
     - name: Allow task_for_pid without a dialog (runner setup)
       run: sudo security authorizationdb write system.privilege.taskport allow
+    - name: Install cargo-nextest
+      uses: taiki-e/install-action@v2.90.5
+      with:
+        tool: nextest
     - name: Integration tests
+      env:
+        NEXTEST_PROFILE: ci
       run: just test-integration
     # `measure_mapped_uuid_and_backtrace_cost` writes the before/after #170 timings here.
-    # libtest swallows the test's own output when it passes, so print the file explicitly.
+    # nextest hides a passing test's own output, so print the file explicitly.
     - name: Mapped UUID measurement
       if: always()
       run: |
@@ -128,6 +140,13 @@ jobs:
           echo "mapped UUID measurement file is missing" >&2
           exit 1
         fi
+    - name: Upload JUnit report
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: integration-junit
+        path: target/nextest/ci/junit.xml
+        if-no-files-found: warn
     - name: Authorization log
       if: always()
       run: |
@@ -161,7 +180,13 @@ jobs:
     # Same runner setup as integration-macos; the tests still run without sudo.
     - name: Allow task_for_pid without a dialog (runner setup)
       run: sudo security authorizationdb write system.privilege.taskport allow
+    - name: Install cargo-nextest
+      uses: taiki-e/install-action@v2.90.5
+      with:
+        tool: nextest
     - name: Value areas
+      env:
+        NEXTEST_PROFILE: ci
       run: just test-values ${{ matrix.fixture }}
     # A release below the window prints raw fields and a note instead of failing.
     - name: Below the window

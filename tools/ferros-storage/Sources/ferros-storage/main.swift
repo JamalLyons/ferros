@@ -18,6 +18,9 @@ let usage = """
 
     options:
       --apply           do it (default: print the plan only)
+      --ignore <wt>     leave this worktree alone entirely, sweep included (repeatable,
+                        or comma-separated). Matches the directory name, branch, or path.
+                        Agents pass their own thread's worktree here.
       --branches        with --worktrees: also `git branch -d` each removed branch
       --base <ref>      a worktree is merged when HEAD is an ancestor of this (origin/trunk)
       --fetch           git fetch the base ref's remote first
@@ -27,7 +30,10 @@ let usage = """
                         recently, merged or not (24). A worktree just created from trunk
                         has no commits yet and so looks merged.
 
-    never touched: the primary checkout and the current worktree (sweep only), any
+    output: colors on a terminal only (NO_COLOR disables, FORCE_COLOR forces); progress on
+    stderr.
+
+    never touched: --ignore'd worktrees, the primary checkout and the current worktree (sweep only), any
     worktree with a fixture process running from its target/, and (for removal) any
     worktree with uncommitted or untracked changes.
     """
@@ -44,6 +50,7 @@ struct Options {
     var idleDays = 7.0
     var staleDays = 2.0
     var minIdleHours = 24.0
+    var ignore: [String] = []
 }
 
 func fail(_ message: String) -> Never {
@@ -76,6 +83,9 @@ func parse(_ args: [String]) -> Options {
         case "--idle-days": o.idleDays = number(arg)
         case "--stale-days": o.staleDays = number(arg)
         case "--min-idle-hours": o.minIdleHours = number(arg)
+        case "--ignore":
+            o.ignore += value(arg).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
         case "-h", "--help", "help":
             print(usage)
             exit(0)
@@ -91,118 +101,185 @@ func parse(_ args: [String]) -> Options {
     return o
 }
 
-struct Plan {
-    var prune: [Worktree] = []
-    var remove: [Worktree] = []
-    var empty: [Worktree] = []
-    var sweep: [Worktree] = []
-    var skipped: [String] = []
+/// What the plan does with one worktree, and why.
+enum Action {
+    case remove, empty, sweep, prune
+    case keep(String)
+    case skip(String)  // excluded from every action; logged
 
-    var isEmpty: Bool { prune.isEmpty && remove.isEmpty && empty.isEmpty && sweep.isEmpty }
+    var label: String {
+        switch self {
+        case .remove: "remove"
+        case .empty: "empty target"
+        case .sweep: "sweep"
+        case .prune: "prune entry"
+        case .keep: "keep"
+        case .skip: "skip"
+        }
+    }
+    var reason: String {
+        switch self {
+        case .keep(let why), .skip(let why): why
+        default: ""
+        }
+    }
+    func styled(_ text: String) -> String {
+        switch self {
+        case .remove: Term.red(text)
+        case .empty: Term.magenta(text)
+        case .sweep: Term.yellow(text)
+        case .prune: Term.blue(text)
+        case .keep: Term.green(text)
+        case .skip: Term.cyan(text)
+        }
+    }
+}
+
+struct Plan {
+    var actions: [(Worktree, Action)] = []
+
+    func with(_ match: (Action) -> Bool) -> [Worktree] {
+        actions.filter { match($0.1) }.map(\.0)
+    }
+    var remove: [Worktree] { with { if case .remove = $0 { true } else { false } } }
+    var empty: [Worktree] { with { if case .empty = $0 { true } else { false } } }
+    var sweep: [Worktree] { with { if case .sweep = $0 { true } else { false } } }
+    var prune: [Worktree] { with { if case .prune = $0 { true } else { false } } }
+
+    var isEmpty: Bool { remove.isEmpty && empty.isEmpty && sweep.isEmpty && prune.isEmpty }
     var bytes: UInt64 {
         (remove + empty).reduce(0) { $0 + $1.targetBytes } + sweep.reduce(0) { $0 + $1.staleBytes }
     }
 }
 
+/// True when `pattern` names this worktree: its directory name, branch, or path.
+func matches(_ wt: Worktree, _ pattern: String) -> Bool {
+    pattern == wt.name || pattern == wt.branch || pattern == wt.path
+        || (pattern.contains("/") && resolved(pattern) == resolved(wt.path))
+}
+
+func decide(_ wt: Worktree, _ o: Options) -> Action {
+    if o.ignore.contains(where: { matches(wt, $0) }) {
+        return .skip("--ignore")
+    }
+    guard wt.exists else { return o.worktrees ? .prune : .keep("missing") }
+    if !wt.fixtures.isEmpty { return .skip("\(wt.fixtures.count) fixture process(es) running") }
+    let sweep: Action? = o.sweep && !wt.stale.isEmpty ? .sweep : nil
+    if wt.primary { return sweep ?? .keep("primary checkout") }
+    if wt.current { return sweep ?? .keep("current worktree") }
+    // Unknown activity counts as active.
+    if (wt.idleDays ?? 0) * 24 < o.minIdleHours {
+        return sweep ?? .keep("active < \(Int(o.minIdleHours))h")
+    }
+    if o.worktrees && wt.merged && !wt.dirty { return .remove }
+    let idle = (wt.idleDays ?? 0) >= o.idleDays
+    if o.targets && isDirectory(wt.target) && (wt.merged || idle) { return .empty }
+    if let sweep { return sweep }
+    if wt.merged && wt.dirty { return .keep("merged, uncommitted changes") }
+    if !wt.merged { return .keep("open") }
+    return .keep("nothing to clean")
+}
+
 func makePlan(_ worktrees: [Worktree], _ o: Options) -> Plan {
-    var plan = Plan()
-    for wt in worktrees {
-        guard wt.exists else {
-            if o.worktrees { plan.prune.append(wt) }
-            continue
-        }
-        if !wt.fixtures.isEmpty {
-            plan.skipped.append("\(wt.name): \(wt.fixtures.count) fixture process(es) running")
-            continue
-        }
-        // Unknown activity counts as active.
-        let settled = (wt.idleDays ?? 0) * 24 >= o.minIdleHours
-        if !wt.protected && settled && o.worktrees && wt.merged {
-            if wt.dirty {
-                plan.skipped.append("\(wt.name): merged but has uncommitted changes")
-            } else {
-                plan.remove.append(wt)
-                continue
-            }
-        }
-        let idle = (wt.idleDays ?? 0) >= o.idleDays
-        if !wt.protected && settled && o.targets && isDirectory(wt.target) && (wt.merged || idle) {
-            plan.empty.append(wt)
-            continue
-        }
-        if o.sweep && !wt.stale.isEmpty { plan.sweep.append(wt) }
+    for pattern in o.ignore where !worktrees.contains(where: { matches($0, pattern) }) {
+        warn(Term.yellow("warning: --ignore \(pattern) matches no worktree"))
     }
-    return plan
+    return Plan(actions: worktrees.map { ($0, decide($0, o)) })
 }
 
-func pad(_ s: String, _ width: Int) -> String {
-    s.count >= width ? String(s.prefix(width)) : s + String(repeating: " ", count: width - s.count)
+func fmtIdle(_ days: Double) -> String {
+    days < 1 ? "\(Int(days * 24))h" : "\(Int(days))d"
 }
 
-func printReport(_ worktrees: [Worktree]) {
-    let fmtIdle: (Double) -> String = { $0 < 1 ? "\(Int($0 * 24))h" : "\(Int($0))d" }
-    let rows: [[String]] = worktrees.sorted { $0.targetBytes > $1.targetBytes }.map { wt in
-        var tags: [String] = []
+func printTable(_ plan: Plan, _ o: Options) {
+    var table = Table(header: ["worktree", "branch", "state", "idle", "target", "stale", "action", "frees", "reason"])
+    table.shrinkable = [8, 1, 0]
+    table.rightAligned = [3, 4, 5, 7]
+    let order: (Action) -> Int = {
+        switch $0 {
+        case .remove: 0
+        case .empty: 1
+        case .sweep: 2
+        case .prune: 3
+        case .skip: 4
+        case .keep: 5
+        }
+    }
+    let sorted = plan.actions.sorted {
+        order($0.1) != order($1.1) ? order($0.1) < order($1.1) : $0.0.targetBytes > $1.0.targetBytes
+    }
+    for (wt, action) in sorted {
+        var tags: [(String, (String) -> String)] = []
         if !wt.exists {
-            tags = ["missing"]
+            tags = [("missing", Term.dim)]
         } else {
-            if wt.primary { tags.append("primary") }
-            if wt.current { tags.append("current") }
-            tags.append(wt.merged ? "merged" : "open")
-            if wt.dirty { tags.append("dirty") }
-            if !wt.fixtures.isEmpty { tags.append("fixtures") }
+            if wt.primary { tags.append(("primary", Term.bold)) }
+            if wt.current { tags.append(("current", Term.bold)) }
+            tags.append(wt.merged ? ("merged", Term.green) : ("open", Term.blue))
+            if wt.dirty { tags.append(("dirty", Term.yellow)) }
+            if !wt.fixtures.isEmpty { tags.append(("fixtures", Term.red)) }
         }
-        return [
-            wt.name,
-            wt.branch.isEmpty ? String(wt.head.prefix(10)) : wt.branch,
-            tags.joined(separator: ","),
-            wt.idleDays.map(fmtIdle) ?? "-",
-            wt.targetBytes > 0 ? human(wt.targetBytes) : "-",
-            wt.staleBytes > 0 ? human(wt.staleBytes) : "-",
-        ]
+        let state = tags.map(\.0).joined(separator: ",")
+        let styledState = Term.color ? tags.map { $0.1($0.0) }.joined(separator: ",") : state
+        let frees: UInt64 = {
+            switch action {
+            case .remove, .empty: wt.targetBytes
+            case .sweep: wt.staleBytes
+            default: 0
+            }
+        }()
+        table.rows.append([
+            .init(wt.name),
+            .init(wt.branch.isEmpty ? String(wt.head.prefix(10)) : wt.branch, Term.dim),
+            Table.Cell(state, { _ in styledState }),
+            .init(wt.idleDays.map(fmtIdle) ?? "-"),
+            .init(wt.targetBytes > 0 ? human(wt.targetBytes) : "-", { Term.size(wt.targetBytes, $0) }),
+            .init(wt.staleBytes > 0 ? human(wt.staleBytes) : "-", { Term.size(wt.staleBytes, $0) }),
+            .init(action.label, action.styled),
+            .init(frees > 0 ? human(frees) : "-", { frees > 0 ? Term.bold($0) : Term.dim($0) }),
+            .init(action.reason, Term.dim),
+        ])
     }
-    let header = ["worktree", "branch", "state", "idle", "target", "stale"]
-    var widths = header.indices.map { i in max(header[i].count, rows.map { $0[i].count }.max() ?? 0) }
-    widths[1] = min(widths[1], 40)
-    for row in [header] + rows {
-        print(row.indices.map { pad(row[$0], widths[$0]) }.joined(separator: "  "))
-    }
+    print(table.render())
+}
+
+func printSummary(_ worktrees: [Worktree], _ plan: Plan, _ o: Options, free: UInt64?) {
     let total = worktrees.reduce(0) { $0 + $1.targetBytes }
     let stale = worktrees.reduce(0) { $0 + $1.staleBytes }
-    print("\n\(worktrees.count) worktrees, target/ total \(human(total)), stale units \(human(stale))")
-}
-
-func printPlan(_ plan: Plan, apply: Bool) {
-    let verb = apply ? "" : "would "
-    for wt in plan.prune { print("\(verb)prune missing worktree \(wt.path)") }
-    for wt in plan.remove {
-        print("\(verb)remove worktree \(wt.name) (\(wt.branch.isEmpty ? "detached" : wt.branch), \(human(wt.targetBytes)))")
+    print("")
+    print("\(Term.bold("\(worktrees.count)")) worktrees   target/ \(Term.size(total, human(total)))   stale \(Term.size(stale, human(stale)))"
+        + (free.map { "   volume free \(Term.bold(human($0)))" } ?? ""))
+    for (wt, action) in plan.actions {
+        if case .skip(let why) = action { print(Term.cyan("skip \(wt.name): \(why)")) }
     }
-    for wt in plan.empty {
-        let why = wt.merged ? "merged" : "idle \(Int(wt.idleDays ?? 0))d"
-        print("\(verb)delete \(wt.name)/target (\(why), \(human(wt.targetBytes)))")
-    }
-    for wt in plan.sweep {
-        print("\(verb)sweep \(wt.stale.count) stale units in \(wt.name) (\(human(wt.staleBytes)))")
-    }
-    for note in plan.skipped { print("skip \(note)") }
     if plan.isEmpty {
-        print("nothing to clean")
-    } else if !apply {
-        print("\nwould free up to \(human(plan.bytes)); re-run with --apply to do it")
+        print(Term.green("nothing to clean"))
+        return
+    }
+    let counts = "\(plan.remove.count) remove, \(plan.empty.count) empty, \(plan.sweep.count) sweep, \(plan.prune.count) prune"
+    if o.apply {
+        print("plan: \(counts), up to \(Term.bold(human(plan.bytes)))")
+    } else {
+        let what = o.command == "report" ? "`clean --all`" : "this clean"
+        print("\(what) would free up to \(Term.bold(Term.green(human(plan.bytes)))) (\(counts))")
+        print(Term.dim(o.command == "report" ? "run `just storage clean --all --apply` to do it" : "re-run with --apply to do it"))
     }
 }
 
 func execute(_ plan: Plan, repo: String, branches: Bool) -> Bool {
     var ok = true
     if !plan.prune.isEmpty { ok = git(repo, "worktree", "prune").ok && ok }
+    let jobs = plan.remove.count + plan.empty.count + plan.sweep.count
+    let progress = Progress("cleaning", total: jobs)
+    defer { progress.finish() }
     for wt in plan.remove {
+        defer { progress.step(wt.name) }
         // Delete the cache first so `git worktree remove` does not walk it. Git still
         // refuses a worktree that gained changes since inspection, and the worktree stays.
         _ = removeTree(wt.target)
         let out = git(repo, "worktree", "remove", wt.path)
         guard out.ok else {
-            warn("kept \(wt.name): \(out.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
+            warn(Term.red("kept \(wt.name): \(out.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"))
             ok = false
             continue
         }
@@ -211,9 +288,13 @@ func execute(_ plan: Plan, repo: String, branches: Bool) -> Bool {
             if !del.ok { warn("kept branch \(wt.branch): \(del.stderr.trimmingCharacters(in: .whitespacesAndNewlines))") }
         }
     }
-    for wt in plan.empty { ok = removeTree(wt.target) && ok }
+    for wt in plan.empty {
+        ok = removeTree(wt.target) && ok
+        progress.step(wt.name)
+    }
     for wt in plan.sweep {
         for unit in wt.stale { ok = removeTree(unit) && ok }
+        progress.step(wt.name)
     }
     return ok
 }
@@ -235,19 +316,11 @@ let before = freeSpace(repo)
 let worktrees = listWorktrees(repo: repo, here: here)
 inspect(worktrees, repo: repo, base: options.base, staleDays: options.staleDays)
 let plan = makePlan(worktrees, options)
-
-if options.command == "report" {
-    printReport(worktrees)
-    if let free = before { print("volume free: \(human(free))") }
-    print("\nclean --all plan:")
-    printPlan(plan, apply: false)
-    exit(0)
-}
-
-printPlan(plan, apply: options.apply)
+printTable(plan, options)
+printSummary(worktrees, plan, options, free: before)
 guard options.apply, !plan.isEmpty else { exit(0) }
+
 let ok = execute(plan, repo: repo, branches: options.branches)
-if let b = before, let a = freeSpace(repo) {
-    print("\nvolume free: \(human(b)) -> \(human(a))")
-}
+print("\(ok ? Term.green("done") : Term.red("done with errors"))"
+    + ((before.flatMap { b in freeSpace(repo).map { "   volume free \(human(b)) -> \(Term.bold(human($0)))" } }) ?? ""))
 exit(ok ? 0 : 1)

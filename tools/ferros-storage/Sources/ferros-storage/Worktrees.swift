@@ -104,8 +104,11 @@ func inspect(_ worktrees: [Worktree], repo: String, base: String, staleDays: Dou
     let baseOK = git(repo, "rev-parse", "--verify", "-q", base).ok
     if !baseOK { warn("warning: base ref \(base) not found; no worktree counts as merged") }
 
+    let progress = Progress("scanning", total: worktrees.count)
+    defer { progress.finish() }
     DispatchQueue.concurrentPerform(iterations: worktrees.count) { i in
         let wt = worktrees[i]
+        defer { progress.step(wt.name) }
         guard wt.exists else { return }
         let prefix = wt.target + "/"
         wt.fixtures = fixtures.filter { $0.hasPrefix(prefix) }

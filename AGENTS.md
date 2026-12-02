@@ -130,7 +130,7 @@ It prints each process it kills; exits 0 when none match. Do not use `pkill -f f
 ## Parallel worktrees
 Agents work in parallel git worktrees. A worktree not made by `wt switch -c` has an empty `target/`: run `wt step copy-ignored` once before the first build. Worktrunk and T3 setup: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-Disk: `just storage` reports worktree and `target/` usage; `just storage clean --sweep --apply` deletes stale Cargo units. Never pass `--worktrees` or `--targets` unless the user asks: they delete other agents' worktrees and caches. Details: Disk usage in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Disk: `just storage` reports worktree and `target/` usage; `just storage clean --sweep --apply` deletes stale Cargo units. Never pass `--worktrees` or `--targets` unless the user asks: they delete other agents' worktrees and caches. Always pass `--ignore "$(basename "$PWD")"` (run from the worktree root) so your own worktree is left alone. Details: Disk usage in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Skills
 Shared agent skills come from the `vendor/agent-skills` submodule ([Agent-Skills](https://github.com/JamalLyons/Agent-Skills)); `.claude/skills/<name>` are relative symlinks into it.

@@ -103,6 +103,10 @@ fmt-check:
 check-boundary:
     @sh scripts/check-boundary.sh
 
+# Check advisories, licenses, bans and sources (needs `brew install cargo-deny`)
+deny:
+    @cargo deny check
+
 # Run clippy linter
 lint:
     @echo "Running clippy..."
@@ -157,6 +161,11 @@ test-values WHICH="pinned":
 # Kill fixture processes leaked by this worktree only (other worktrees keep theirs)
 kill-fixtures:
     @sh scripts/kill-worktree-fixtures.sh
+
+# Dump DWARF of a built fixture or binary/.dSYM path (usage: just dwarfdump values_basic --debug-line)
+[positional-arguments]
+dwarfdump TARGET *ARGS:
+    @sh scripts/dwarfdump.sh "$@"
 
 # Run tests for a specific crate (usage: just test-crate ferros-core)
 test-crate CRATE:

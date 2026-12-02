@@ -89,6 +89,7 @@ mod stepping;
 mod tests;
 mod variables;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -186,6 +187,9 @@ pub struct Session
     /// build id is [`BuildIdentity::Absent`](crate::types::BuildIdentity::Absent) is kept
     /// only while this is unchanged: within one stop the process cannot replace it.
     stop_generation: u64,
+    /// Unwound stack traces for the current stop, keyed by thread. Cleared whenever
+    /// execution resumes, target registers or memory are written, or images change.
+    stack_cache: HashMap<ThreadId, stack::CachedStack>,
 }
 
 /// How the session got its process, which decides what dropping the session does.
@@ -366,6 +370,7 @@ impl Session
             symbol_request: 0,
             entry_names: stack::EntryNames::default(),
             stop_generation: 0,
+            stack_cache: HashMap::new(),
         }
     }
 
@@ -380,6 +385,7 @@ impl Session
     {
         self.runtime = runtime;
         self.exit_images.clear();
+        self.invalidate_stack_cache();
         self
     }
 
@@ -440,7 +446,21 @@ impl Session
     /// the target's memory.
     pub fn backend_mut(&mut self) -> &mut dyn Backend
     {
+        self.invalidate_stack_cache();
         self.backend.as_mut()
+    }
+
+    /// Drop every cached stack trace for the current stop.
+    pub(super) fn invalidate_stack_cache(&mut self)
+    {
+        self.stack_cache.clear();
+    }
+
+    /// Write raw bytes through the backend and invalidate any cached stack traces.
+    pub(super) fn write_backend_memory(&mut self, address: Address, data: &[u8]) -> Result<()>
+    {
+        self.invalidate_stack_cache();
+        Ok(self.backend.write_memory(address, data)?)
     }
 
     /// Typed error for calls that need a stopped process, decided before any backend call.
@@ -485,6 +505,7 @@ impl Session
     fn update_threads(&mut self, threads: Vec<ThreadId>)
     {
         self.carried_signals.retain(|(thread, _)| threads.contains(thread));
+        self.stack_cache.retain(|thread, _| threads.contains(thread));
         if let Some(StopEvent::Signal { thread, .. }) = self.last_stop
             && !threads.contains(&thread)
         {
@@ -529,6 +550,7 @@ impl Session
         self.detach_intent = None;
         self.breakpoints.drain();
         self.forget_logical_sites();
+        self.invalidate_stack_cache();
     }
 
     fn selected_or_error(&self) -> Result<ThreadId>
@@ -616,7 +638,7 @@ impl Session
     {
         self.require_stopped()?;
         let thread = self.selected_or_error()?;
-        Ok(self.backend.write_registers(thread, registers)?)
+        self.write_registers_for(thread, registers)
     }
 
     /// Write `registers` to `thread`.
@@ -627,6 +649,7 @@ impl Session
     pub fn write_registers_for(&mut self, thread: ThreadId, registers: &Registers) -> Result<()>
     {
         self.require_stopped()?;
+        self.invalidate_stack_cache();
         Ok(self.backend.write_registers(thread, registers)?)
     }
 

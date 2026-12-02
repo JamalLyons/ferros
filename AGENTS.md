@@ -48,7 +48,7 @@ Read before changing engine behavior; module docs carry the contracts. Paths und
 [`docs/adr/README.md`](docs/adr/README.md) indexes the records. An accepted record is an owner decision, restated in Conventions when it binds day-to-day work; a proposed record is not a rule. [ADR 0001](docs/adr/0001-object-file-boundary.md) is accepted.
 
 ## Toolchain
-Rust/Cargo 1.100.0 with `clippy`, pinned by `rust-toolchain.toml`. Formatting: `cargo +nightly fmt` (unstable options in `rustfmt.toml`). Task runner: `just`.
+Rust/Cargo 1.100.0 with `clippy` and `rust-analyzer`, pinned by `rust-toolchain.toml`. Claude Code sessions get rust-analyzer diagnostics and navigation through the `rust-analyzer-lsp` plugin enabled in `.claude/settings.json`. Formatting: `cargo +nightly fmt` (unstable options in `rustfmt.toml`). Task runner: `just`.
 
 ## Build
 ```sh
@@ -85,6 +85,8 @@ cargo test -p ferros-tests --test backend_mock        # mock-backend engine test
 ```
 
 Off macOS (a Linux VM) `ferros-macos` compiles empty and every `#![cfg(target_os = "macos")]` test compiles empty and passes, so a pass proves nothing about them. The loop that does run there: `just test-crate ferros-core`, `just check-boundary`, and `cargo test -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary`. macOS failures are not reproducible there, and `#![warn(missing_docs)]` failures show only in `just lint` on macOS.
+
+Dump a built fixture's DWARF with `just dwarfdump <fixture> --debug-line` (after `cargo test -p ferros-tests --no-run`); see `crates/ferros-tests/README.md`.
 
 "task_for_pid was denied" or `Session::launch did not return within 5s`: see Troubleshooting in [`CONTRIBUTING.md`](CONTRIBUTING.md). Run integration tests via `just test-integration` so the runner signs them.
 

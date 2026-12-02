@@ -1315,6 +1315,52 @@ fn stripped_executable_still_unwinds_its_caller()
     });
 }
 
+/// Issue #449: a stack trace cached for the current stop still retries a failed debug
+/// info load when the companion appears, as an uncached trace does, rather than returning
+/// the frames it named before the companion existed.
+#[test]
+fn cached_stack_trace_picks_up_a_late_companion_in_the_same_stop()
+{
+    harness::run(|t| {
+        let original = fixture!("hello");
+        let stripped = StrippedFixture::new(&original, Path::new(env!("CARGO_TARGET_TMPDIR")));
+        t.remove_on_cleanup(stripped.directory.clone());
+        let fixture = &stripped.fixture;
+        let scratch = Scratch::new();
+        t.remove_on_cleanup(scratch.0.clone());
+        let tag = t.tag();
+        let mut d = launch_with_debug_options(fixture, tag.as_str(), scratch.options());
+        let load_address = d
+            .images()
+            .expect("images")
+            .into_iter()
+            .find(|image| image.role == ferros_core::backend::ImageRole::MainExecutable)
+            .expect("main executable")
+            .load_address;
+        let (file, _) = symbol(fixture.path(), "ferros_fixture_hello::main");
+        let entry = ferros_macos::macho::file_mapping(fixture.path(), load_address.value())
+            .expect("mapping")
+            .runtime_address(file)
+            .expect("runtime address of main");
+        d.add_breakpoint(BreakpointRequest::Software { address: entry })
+            .expect("break on main");
+        d.resume().expect("resume");
+        let thread = match d.wait(Some(Duration::from_secs(10))).expect("wait") {
+            Some(StopEvent::Breakpoint { pc, thread }) if pc == entry => thread,
+            other => panic!("expected a breakpoint stop at {entry}, got {other:?}"),
+        };
+        d.select_thread(thread).expect("select the stopped thread");
+
+        let frames = d.stack_trace(4).expect("stack trace before installing DWARF");
+        assert!(frames[0].location.is_none(), "{frames:#?}");
+
+        std::os::unix::fs::symlink(original.dsym_path(), fixture.dsym_path()).expect("install matching companion");
+        let frames = d.stack_trace(4).expect("stack trace after installing DWARF");
+        let location = frames[0].location.as_ref().unwrap_or_else(|| panic!("{frames:#?}"));
+        assert!(location.file.ends_with("hello.rs"), "{location:?}");
+    });
+}
+
 #[test]
 fn late_companion_repairs_the_same_session_lookup()
 {

@@ -265,6 +265,31 @@ fn dropping_the_handle_detaches_a_stopped_attached_process()
 }
 
 #[test]
+fn dropping_the_handle_interrupts_and_detaches_a_running_attached_process()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    controller.resume(ResumeMode::Continue).expect("resume");
+    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    let interrupter = controller.interrupter();
+    drop(controller);
+    assert_eq!(mock.state(), MockState::NoProcess);
+    let kinds: Vec<_> = mock.calls().iter().map(MockCall::kind).collect();
+    let interrupt_pos = kinds
+        .iter()
+        .position(|kind| *kind == MockCallKind::Interrupt)
+        .expect("mock recorded interrupt");
+    let detach_pos = kinds
+        .iter()
+        .position(|kind| *kind == MockCallKind::Detach)
+        .expect("mock recorded detach");
+    assert!(interrupt_pos < detach_pos, "interrupt must precede detach: {kinds:?}");
+    assert!(!kinds.contains(&MockCallKind::Kill), "{kinds:?}");
+    assert!(interrupter.interrupt().is_err());
+}
+
+#[test]
 fn a_stream_of_requests_does_not_hold_back_the_stop()
 {
     use std::sync::Arc;

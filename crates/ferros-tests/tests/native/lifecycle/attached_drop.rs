@@ -1,9 +1,10 @@
 //! Lifecycle tests: `attached_drop`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferros_core::arch::Arm64;
 use ferros_core::backend::{Backend, BackendError, ResumeRequest};
+use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::{BreakpointLocation, LaunchSpec, ProcessOwnership, SessionState, StopEvent};
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::{fixture, harness};
@@ -32,6 +33,73 @@ fn attached_session_drop_releases_ownership_and_restores_ports()
             again.detach().expect("detach again");
             assert_eq!(diagnostics::exception_ports(pid).expect("ports after second detach"), before);
         }
+    });
+}
+
+#[test]
+fn controller_drop_releases_a_running_attached_target()
+{
+    harness::run(|t| {
+        let (_, gate_path) = t.scratch_file("ferros-controller-drop", ".gate");
+        let gate = gate_path.to_str().expect("exit gate path must be UTF-8");
+        let mut target = t.spawn(&fixture!("loop_counter"), &["0", "--exit-gate", gate]);
+        let pid = target.pid();
+        let before = diagnostics::exception_ports(pid).expect("ports before");
+
+        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        assert_eq!(controller.start(Target::Attach(pid)).expect("attach"), pid);
+        controller.resume(ResumeMode::Continue).expect("resume");
+        assert!(matches!(
+            controller.next_event(Some(TIMEOUT)),
+            Ok(Some(ControllerEvent::Continued))
+        ));
+        // Let the worker wait-slice loop observe the running target before dropping.
+        assert!(
+            controller
+                .next_event(Some(Duration::from_millis(120)))
+                .expect("controller alive")
+                .is_none(),
+            "attached target stopped on its own"
+        );
+
+        let interrupter = controller.interrupter();
+        drop(controller);
+        assert!(interrupter.interrupt().is_err());
+
+        assert!(!harness::process_is_gone(pid.0), "target exited on controller drop");
+        assert_eq!(target.try_wait().expect("check target status"), None);
+        let state = process_state(pid.0);
+        assert!(!state.starts_with('T'), "target remained stopped: {state}");
+        assert!(!state.contains('X'), "target is still traced: {state}");
+        assert_eq!(
+            diagnostics::process_suspend_counts(pid)
+                .expect("suspend counts")
+                .task
+                .expect("task suspend count"),
+            0,
+            "target remained suspended after controller drop"
+        );
+        assert_eq!(diagnostics::exception_ports(pid).expect("restored ports"), before);
+
+        let mut again = ferros_macos::new_session().expect("backend");
+        again.attach(pid).expect("attach again: controller drop released tracing");
+        again.detach().expect("detach again");
+        assert_eq!(diagnostics::exception_ports(pid).expect("ports after second detach"), before);
+
+        std::fs::write(&gate_path, b"exit\n").expect("open exit gate");
+        let deadline = Instant::now() + TIMEOUT;
+        let status = loop {
+            if let Some(status) = target.try_wait().expect("wait for detached target") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "detached target did not run to completion (state {})",
+                process_state(pid.0)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(status.success(), "detached target exited with {status}");
     });
 }
 

@@ -186,6 +186,26 @@ T3 Code creates its worktrees without `wt`, so these hooks do not run there. Eac
 | Warm build cache | `wt step copy-ignored --require-include` | Run automatically on worktree creation; Wait for it to finish before the agent starts |
 | Kill fixtures | `just kill-fixtures` | Run in the thread's worktree when the thread settles |
 
+### Disk usage
+
+Each worktree's `target/` starts as an APFS clone of the primary checkout's cache and costs almost nothing, but grows to several GB as it rebuilds. Cargo never deletes a build unit it stopped using (old `target/debug/build/<crate>/<hash>` and `target/debug/incremental/<crate>-<hash>` directories; each `ferros-tests` build-script run keeps its compiled fixtures), and nothing removes a worktree after its branch merges.
+
+`just storage` (a Swift CLI in `tools/ferros-storage`, Foundation only, built on first use) reports every worktree of this repository: branch, merged or open, dirty, idle time, `target/` size, and stale bytes, then prints what a full clean would do. `clean` prints the same kind of plan and acts only with `--apply`:
+
+```sh
+just storage                                # report and plan; changes nothing
+just storage clean --sweep --apply          # stale build units only, every worktree; safe anytime
+just storage clean --all --apply            # also remove merged worktrees and empty idle targets
+just storage clean --worktrees --branches --apply   # also `git branch -d` removed branches
+```
+
+- `--sweep` keeps the newest unit of each crate and deletes others untouched for `--stale-days` (2). Cargo rebuilds anything it needs.
+- `--worktrees` removes a worktree whose HEAD is an ancestor of `--base` (`origin/trunk`; add `--fetch` to update it) and that has no uncommitted or untracked changes. A squash-merged branch is not an ancestor and stays.
+- `--targets` deletes `target/` of merged worktrees and of open ones idle at least `--idle-days` (7). Idle time comes from git (HEAD reflog, changed files), not `target/`, which rust-analyzer touches.
+- Never touched: the primary checkout and the worktree you run from (sweep only), a worktree active in the last `--min-idle-hours` (24), and any worktree with a fixture process running from its `target/`.
+
+Sizes count each inode once but cannot see APFS block sharing, so a freshly cloned `target/` frees less than its reported size.
+
 ---
 
 ## 🩺 Troubleshooting

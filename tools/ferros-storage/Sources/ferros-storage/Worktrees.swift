@@ -84,15 +84,17 @@ func runningFixtures() -> [String] {
         }
 }
 
-/// Newest of: index write, HEAD reflog, top-level `target/<profile>` change.
-func lastActive(_ wt: Worktree) -> Date? {
+/// Newest of: HEAD reflog (creation, commit, checkout, reset) and the newest
+/// tracked-or-untracked file git reports as changed.
+///
+/// Not the index: plain `git status` rewrites it. Not `target/`: rust-analyzer's
+/// background `cargo check` touches it in every worktree an editor or agent has open,
+/// including long-merged ones.
+func lastActive(_ wt: Worktree, changed: [String]) -> Date? {
     var dates: [Date?] = []
     let gitdir = git(wt.path, "rev-parse", "--absolute-git-dir")
-    if gitdir.ok {
-        dates.append(modified(gitdir.text + "/index"))
-        dates.append(modified(gitdir.text + "/logs/HEAD"))
-    }
-    for profile in profiles { dates.append(modified(wt.target + "/" + profile)) }
+    if gitdir.ok { dates.append(modified(gitdir.text + "/logs/HEAD")) }
+    for file in changed { dates.append(modified(wt.path + "/" + file)) }
     return dates.compactMap { $0 }.max()
 }
 
@@ -110,10 +112,14 @@ func inspect(_ worktrees: [Worktree], repo: String, base: String, staleDays: Dou
         if baseOK && !wt.head.isEmpty {
             wt.merged = git(repo, "merge-base", "--is-ancestor", wt.head, base).ok
         }
-        let status = git(wt.path, "status", "--porcelain", "--untracked-files=normal")
+        // --no-optional-locks: do not refresh (rewrite) the worktree's index.
+        let status = run("git", ["--no-optional-locks", "-C", wt.path, "status", "--porcelain", "--untracked-files=normal"])
         // An unreadable worktree counts as dirty so nothing removes it.
         wt.dirty = !status.ok || !status.text.isEmpty
-        wt.lastActive = lastActive(wt)
+        let changed = status.stdout.split(separator: "\n").compactMap { line -> String? in
+            line.count > 3 ? String(line.dropFirst(3)) : nil
+        }
+        wt.lastActive = lastActive(wt, changed: changed)
         if isDirectory(wt.target) {
             wt.targetBytes = diskUsage(wt.target)
             wt.stale = staleUnits(target: wt.target, days: staleDays)

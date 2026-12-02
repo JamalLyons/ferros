@@ -217,6 +217,7 @@ impl Session
         self.state = SessionState::Running;
         self.last_stop = None;
         self.reset_selected_frame();
+        self.invalidate_stack_cache();
         self.drive_step_overs()
     }
 
@@ -421,6 +422,7 @@ impl Session
     {
         self.interrupt_requested = false;
         self.reset_selected_frame();
+        self.invalidate_stack_cache();
         if event.is_terminal() {
             self.clear_process();
             self.state = SessionState::Exited;

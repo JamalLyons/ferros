@@ -191,7 +191,7 @@ impl Session
                 address.value()
             )));
         }
-        self.backend.write_memory(address, trap)?;
+        self.write_backend_memory(address, trap)?;
 
         let mut info = BreakpointInfo::new(BreakpointId::from_raw(0), address, BreakpointKind::Software);
         info.state = BreakpointState::Resolved;
@@ -241,7 +241,7 @@ impl Session
         }
         let address = entry.info.address;
         let trap = self.arch()?.trap_instruction();
-        self.backend.write_memory(address, trap)?;
+        self.write_backend_memory(address, trap)?;
         if let Some(entry) = self.breakpoints.get_mut(id) {
             entry.info.state = BreakpointState::Resolved;
             entry.info.enabled = true;
@@ -314,7 +314,7 @@ impl Session
     pub(super) fn restore_original(&mut self, entry: &BreakpointEntry) -> Result<()>
     {
         if let BreakpointPayload::Software { original_bytes } = &entry.payload {
-            self.backend.write_memory(entry.info.address, original_bytes)?;
+            self.write_backend_memory(entry.info.address, original_bytes)?;
         }
         // With its trap gone, a stopped handler cannot return to it as a rendezvous; a
         // trap enabled there later counts its hits.
@@ -423,7 +423,7 @@ impl Session
                 updates.push(entry);
             }
         }
-        self.backend.write_memory(address, &written)?;
+        self.write_backend_memory(address, &written)?;
         for entry in updates {
             if let Some(stored) = self.breakpoints.get_mut(entry.info.id) {
                 *stored = entry;
@@ -723,7 +723,7 @@ impl Session
                 for (previous, _) in released.iter().rev().filter(|(entry, _)| entry.info.enabled) {
                     let rollback = self
                         .arch()
-                        .and_then(|arch| Ok(self.backend.write_memory(previous.info.address, arch.trap_instruction())?));
+                        .and_then(|arch| self.write_backend_memory(previous.info.address, arch.trap_instruction()));
                     if let Err(rollback_error) = rollback {
                         self.mark_disabled(previous.info.id);
                         tracing::warn!("could not roll back breakpoint {}: {rollback_error}", previous.info.id.raw());

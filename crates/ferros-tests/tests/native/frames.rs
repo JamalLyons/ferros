@@ -1,6 +1,9 @@
 //! Selected stack frame through the `frame`, `up`, and `down` commands (issue #382).
 #![cfg(target_os = "macos")]
 
+use std::time::Duration;
+
+use ferros_core::{BreakpointLocation, StopEvent};
 use ferros_tests::fixture;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::transcript::{self, Transcript};
@@ -93,6 +96,69 @@ fn up_selects_the_grandparent_and_the_selection_resets()
                 "help missing {name}:\n{help}"
             );
         }
+    });
+}
+
+#[test]
+fn non_selected_thread_stack_and_variables_can_be_inspected_without_changing_selection()
+{
+    harness::run(|t| {
+        let fixture = fixture!("threads");
+        let mut d = t.launch_with_args(&fixture, &["0", "1"]);
+        let main = d.selected_thread().expect("main thread");
+        let bp = d
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "threads.rs".into(),
+                line: fixture.marker_line("worker_body"),
+            })
+            .expect("worker breakpoint");
+        d.resume().expect("resume");
+        let event = d.wait(Some(Duration::from_secs(5))).expect("wait").expect("breakpoint stop");
+        assert!(matches!(event, StopEvent::Breakpoint { .. }), "got {event:?}");
+        // Drain a simultaneous second worker stop if both hit at once.
+        while d
+            .wait(Some(Duration::from_millis(20)))
+            .expect("drain simultaneous stops")
+            .is_some()
+        {}
+        let worker = d.selected_thread().expect("stopped worker");
+        assert_ne!(worker, main);
+        d.delete_breakpoint(bp).expect("delete breakpoint");
+
+        d.select_thread(main).expect("select main");
+        assert_eq!(d.selected_thread(), Some(main));
+
+        let trace = d.stack_trace_with_registers_for(worker, 64).expect("worker trace");
+        assert_eq!(d.selected_thread(), Some(main));
+        assert!(!trace.frames().is_empty());
+        assert!(trace.frames().iter().all(|frame| frame.thread == worker));
+        let top = &trace.frames()[0];
+        assert!(
+            top.symbol
+                .as_ref()
+                .is_some_and(|symbol| symbol.display_name().ends_with("::worker_body")),
+            "unexpected top frame for worker: {top:?}"
+        );
+        assert_eq!(
+            top.location.as_ref().and_then(|location| location.line),
+            Some(fixture.marker_line("worker_body"))
+        );
+        assert!(trace.frame_registers(0).is_some());
+
+        let vars = d.frame_variables_for(worker, 0).expect("worker locals");
+        assert!(vars.iter().any(|var| var.name == "id"), "expected `id` in {vars:?}");
+        assert_eq!(d.selected_thread(), Some(main));
+
+        let main_frames = d.stack_trace(64).expect("main trace");
+        assert!(main_frames.iter().all(|frame| frame.thread == main));
+        assert!(
+            !main_frames[0]
+                .symbol
+                .as_ref()
+                .is_some_and(|symbol| symbol.display_name().ends_with("::worker_body")),
+            "main should not be in worker_body: {:?}",
+            main_frames[0]
+        );
     });
 }
 

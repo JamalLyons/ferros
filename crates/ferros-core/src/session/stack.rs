@@ -13,7 +13,17 @@ use crate::objfile::{ImageProbe, MappedSymbols, ObjectFormat, TargetMemory};
 use crate::symbols::Symbolication;
 use crate::symbols::demangle::make_symbol_name;
 use crate::symbols::unwind::{MemoryAccess, StackUnwinder};
-use crate::types::{Address, FrameRegisters, MemoryRegion, StackFrame, StackTrace, SymbolName, SymbolSource};
+use crate::types::{Address, FrameRegisters, MemoryRegion, StackFrame, StackTrace, SymbolName, SymbolSource, ThreadId};
+
+/// Cached stack trace for one thread within a single stop.
+pub(super) struct CachedStack
+{
+    trace: StackTrace,
+    requested_max: usize,
+    /// True if a listed image's symbol-table read failed while naming frames, so a later
+    /// call in the same stop can retry naming unnamed frames without re-unwinding.
+    needs_symtab_retry: bool,
+}
 
 /// [`MemoryAccess`] over a backend.
 ///
@@ -126,6 +136,23 @@ impl Session
         Ok(self.stack_trace_with_registers(max_frames)?.frames)
     }
 
+    /// Unwind `thread`'s stack, at most `max_frames` logical frames (inlined frames
+    /// included), innermost first. The selected thread and frame are unchanged.
+    ///
+    /// See [`stack_trace`](Self::stack_trace) for the ordering, symbolication, and image
+    /// list semantics.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::NotAttached`] with no process, [`DebuggerError::NotStopped`]
+    /// while running, [`DebuggerError::Backend`] with `NotFound` for an unknown thread or
+    /// `Unsupported` for an architecture without an [`Arch`](crate::arch::Arch), or an
+    /// error from the backend.
+    pub fn stack_trace_for(&mut self, thread: ThreadId, max_frames: usize) -> Result<Vec<StackFrame>>
+    {
+        Ok(self.stack_trace_with_registers_for(thread, max_frames)?.frames)
+    }
+
     /// Unwind frames, their registers and their DWARF lookup addresses together.
     /// All entries in the result refer to the same walk and its image list. See
     /// [`stack_trace`](Self::stack_trace) for the ordering and frame limit.
@@ -135,8 +162,65 @@ impl Session
     /// The same errors as [`stack_trace`](Self::stack_trace).
     pub fn stack_trace_with_registers(&mut self, max_frames: usize) -> Result<StackTrace>
     {
-        let mut stack = self.unwind_stack(max_frames)?;
-        self.name_frames_from_symbol_tables(&mut stack.frames, &stack.lookups);
+        self.require_stopped()?;
+        let thread = self.selected_or_error()?;
+        self.stack_trace_with_registers_for(thread, max_frames)
+    }
+
+    /// Unwind `thread`'s frames, their registers, and their DWARF lookup addresses
+    /// together. The selected thread and frame are unchanged.
+    ///
+    /// Within one stop, repeated calls reuse the cached unwind for `thread` unless the
+    /// requested frame budget exceeds a truncated cached trace, target memory or
+    /// registers are written, the backend's image list changes, or a frame's image whose
+    /// load failed loads after its inputs changed.
+    ///
+    /// # Errors
+    ///
+    /// The same errors as [`stack_trace_for`](Self::stack_trace_for).
+    pub fn stack_trace_with_registers_for(&mut self, thread: ThreadId, max_frames: usize) -> Result<StackTrace>
+    {
+        self.require_stopped()?;
+        let mut images_refreshed = false;
+        if let Some(cached) = self.stack_cache.get(&thread) {
+            let mut addresses: Vec<Address> = cached.trace.frames.iter().map(|frame| frame.pc).collect();
+            addresses.extend_from_slice(&cached.trace.lookups);
+            addresses.sort_unstable();
+            addresses.dedup();
+            self.load_images()?;
+            images_refreshed = true;
+            // A failed load retries when its inputs change (see `symbolicate`); a load that
+            // now succeeds invalidates the cache, so the trace below walks again.
+            self.begin_symbol_request();
+            for address in addresses {
+                self.load_symbols_for_frame(address);
+            }
+            if let Some(cached) = self.stack_cache.get(&thread)
+                && (max_frames <= cached.requested_max || cached.trace.frames().len() < cached.requested_max)
+            {
+                let mut trace = cached.trace.clone();
+                let retry = cached.needs_symtab_retry;
+                if retry {
+                    let still_failed = self.name_frames_from_symbol_tables(&mut trace.frames, &trace.lookups);
+                    if let Some(entry) = self.stack_cache.get_mut(&thread) {
+                        entry.trace = trace.clone();
+                        entry.needs_symtab_retry = still_failed;
+                    }
+                }
+                trace.truncate(max_frames);
+                return Ok(trace);
+            }
+        }
+        let mut stack = self.unwind_stack(thread, max_frames, images_refreshed)?;
+        let needs_symtab_retry = self.name_frames_from_symbol_tables(&mut stack.frames, &stack.lookups);
+        self.stack_cache.insert(
+            thread,
+            CachedStack {
+                trace: stack.clone(),
+                requested_max: max_frames,
+                needs_symtab_retry,
+            },
+        );
         Ok(stack)
     }
 
@@ -153,16 +237,32 @@ impl Session
     /// The same errors as [`stack_trace`](Self::stack_trace).
     pub fn frame_registers(&mut self, index: usize) -> Result<Option<FrameRegisters>>
     {
-        let stack = self.unwind_stack(index.saturating_add(1))?;
+        self.require_stopped()?;
+        let thread = self.selected_or_error()?;
+        self.frame_registers_for(thread, index)
+    }
+
+    /// Read `thread`'s registers for logical stack frame `index`.
+    ///
+    /// `index` follows [`stack_trace_for`](Self::stack_trace_for), starting at zero and
+    /// including inline frames. The selected thread and frame are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// The same errors as [`stack_trace_for`](Self::stack_trace_for).
+    pub fn frame_registers_for(&mut self, thread: ThreadId, index: usize) -> Result<Option<FrameRegisters>>
+    {
+        let stack = self.stack_trace_with_registers_for(thread, index.saturating_add(1))?;
         Ok(stack.frame_registers(index).cloned())
     }
 
-    fn unwind_stack(&mut self, max_frames: usize) -> Result<StackTrace>
+    fn unwind_stack(&mut self, thread: ThreadId, max_frames: usize, images_refreshed: bool) -> Result<StackTrace>
     {
         self.require_stopped()?;
-        let thread = self.selected_or_error()?;
         let registers = self.backend.read_registers(thread)?;
-        self.load_images()?;
+        if !images_refreshed {
+            self.load_images()?;
+        }
         self.begin_symbol_request();
 
         // Missing symbols never prevent returning raw stack frames.
@@ -195,34 +295,37 @@ impl Session
     }
 
     /// Name each physical frame that has no DWARF symbol from its image's symbol table.
+    /// Returns whether any listed image's symbol-table read failed, so cached traces can
+    /// retry naming unnamed frames on a later call within the same stop.
     ///
     /// `lookups` holds each frame's lookup address from the unwinder, in the order of
     /// `frames`: the address the frame's code is found at, which is its call instruction
     /// for a caller and its pc for a frame no call reached.
-    fn name_frames_from_symbol_tables(&mut self, frames: &mut [StackFrame], lookups: &[Address])
+    fn name_frames_from_symbol_tables(&mut self, frames: &mut [StackFrame], lookups: &[Address]) -> bool
     {
         // Backtraces only probe unlisted headers when the backend reports an image list.
         if self.loaded_images.is_empty() {
-            return;
+            return false;
         }
         let mut unlisted = UnlistedImages::default();
+        let mut symtab_failed = false;
         for (frame, &lookup) in frames.iter_mut().zip(lookups) {
             if frame.symbol.is_some() {
                 continue;
             }
-            frame.symbol = self
-                .listed_symbol_table_name(lookup, SymbolMatch::Containing)
-                .flatten()
-                .or_else(|| {
-                    unlisted.symbol_table_name(
-                        self.format.as_ref(),
-                        self.backend.as_mut(),
-                        lookup,
-                        SymbolMatch::Containing,
-                        self.symbol_request,
-                    )
-                });
+            let (listed, failed) = self.listed_symbol_table_name(lookup, SymbolMatch::Containing);
+            symtab_failed |= failed;
+            frame.symbol = listed.flatten().or_else(|| {
+                unlisted.symbol_table_name(
+                    self.format.as_ref(),
+                    self.backend.as_mut(),
+                    lookup,
+                    SymbolMatch::Containing,
+                    self.symbol_request,
+                )
+            });
         }
+        symtab_failed
     }
 }
 
@@ -254,14 +357,14 @@ impl UnlistedImages
             .iter()
             .find(|region| region.start <= address && address < region.end)?;
         if let Some(entry) = self.images.iter_mut().find(|entry| entry.symbols.contains(address)) {
-            return name_in(backend, entry, address, matching, request);
+            return name_in(backend, entry, address, matching, request).0;
         }
         let start = region.start.value();
         tracing::debug!("searching for the header of an unlisted image containing {address}");
         let symbols = self.search_image_header(format, &mut BackendTarget(backend), alignment, start, address)?;
         self.images.push(SessionSymtab::new(symbols));
         let entry = self.images.last_mut()?;
-        name_in(backend, entry, address, matching, request)
+        name_in(backend, entry, address, matching, request).0
     }
 
     /// The symbol table of the nearest image header at or before `address`, on an
@@ -376,30 +479,35 @@ impl Session
         if let Some(name) = self.entry_names.names.get(&address) {
             return name.clone();
         }
-        let name = self.listed_symbol_table_name(address, SymbolMatch::Entry).unwrap_or_else(|| {
-            self.entry_names.unlisted.symbol_table_name(
-                self.format.as_ref(),
-                self.backend.as_mut(),
-                address,
-                SymbolMatch::Entry,
-                self.symbol_request,
-            )
-        });
+        let name = self
+            .listed_symbol_table_name(address, SymbolMatch::Entry)
+            .0
+            .unwrap_or_else(|| {
+                self.entry_names.unlisted.symbol_table_name(
+                    self.format.as_ref(),
+                    self.backend.as_mut(),
+                    address,
+                    SymbolMatch::Entry,
+                    self.symbol_request,
+                )
+            });
         self.entry_names.names.insert(address, name.clone());
         name
     }
 
     /// Look up a symbol in the listed image whose code contains `address`.
     /// `Some(None)` means an image matched but it had no usable name.
+    /// The boolean reports whether reading the table or name failed for that image.
     ///
     /// The image is found by its mapped header rather than by [`ImageMapping`], which does
     /// not map shared-cache images; each image's table is read once and its names as
     /// needed.
     ///
     /// [`ImageMapping`]: crate::symbols::ImageMapping
-    fn listed_symbol_table_name(&mut self, address: Address, matching: SymbolMatch) -> Option<Option<SymbolName>>
+    fn listed_symbol_table_name(&mut self, address: Address, matching: SymbolMatch) -> (Option<Option<SymbolName>>, bool)
     {
         let request = self.symbol_request;
+        let mut failed = false;
         for index in 0..self.loaded_images.len() {
             let image = &self.loaded_images[index];
             let load_address = Address::new(image.descriptor_load_address());
@@ -425,14 +533,19 @@ impl Session
                 }
             }
             let backend = self.backend.as_mut();
-            let Some(entry) = &mut self.loaded_images[index].symtab else {
+            let image = &mut self.loaded_images[index];
+            let Some(entry) = &mut image.symtab else {
+                if image.symtab_failed_in_request == Some(request) {
+                    failed = true;
+                }
                 continue;
             };
             if entry.symbols.contains(address) {
-                return Some(name_in(backend, entry, address, matching, request));
+                let (name, read_failed) = name_in(backend, entry, address, matching, request);
+                return (Some(name), failed || read_failed);
             }
         }
-        None
+        (None, failed)
     }
 }
 
@@ -511,12 +624,12 @@ fn name_in(
     address: Address,
     matching: SymbolMatch,
     request: u64,
-) -> Option<SymbolName>
+) -> (Option<SymbolName>, bool)
 {
     let mut memory = BackendTarget(backend);
     if entry.index.is_none() {
         if entry.index_failed_in_request == Some(request) {
-            return None;
+            return (None, true);
         }
         match entry.symbols.load(&mut memory) {
             Ok(index) => {
@@ -526,15 +639,20 @@ fn name_in(
             Err(detail) => {
                 tracing::debug!("no symbol table name for {address}: {detail}");
                 entry.index_failed_in_request = Some(request);
-                return None;
+                return (None, true);
             }
         }
     }
-    let index = entry.index.as_ref()?;
-    let key = match matching {
+    let Some(index) = entry.index.as_ref() else {
+        return (None, false);
+    };
+    let Some(key) = (match matching {
         SymbolMatch::Containing => index.lookup(address),
         SymbolMatch::Entry => index.lookup_entry(&mut memory, address),
-    }?;
+    }) else {
+        return (None, false);
+    };
+    let mut read_failed = false;
     let raw = if let Some(raw) = entry.names.get(&key) {
         raw.clone()
     } else {
@@ -545,10 +663,14 @@ fn name_in(
             }
             Err(detail) => {
                 tracing::debug!("no symbol table name for {address}: {detail}");
+                read_failed = true;
                 None
             }
         }
-    }?;
+    };
+    let Some(raw) = raw else {
+        return (None, read_failed);
+    };
     let name = entry.symbols.function_name(&raw).to_owned();
-    Some(make_symbol_name(name, SymbolSource::SymbolTable))
+    (Some(make_symbol_name(name, SymbolSource::SymbolTable)), false)
 }

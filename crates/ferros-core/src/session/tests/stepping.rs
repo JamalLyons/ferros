@@ -653,3 +653,86 @@ fn refused_step_off_a_breakpoint_on_a_dying_target_reports_its_death()
     assert_eq!(session.wait(None).unwrap(), Some(StopEvent::Exited { code: 4 }));
     assert_eq!(session.state(), SessionState::Exited);
 }
+
+#[test]
+fn line_stepping_for_explicit_thread_checks_thread_and_steps_target()
+{
+    let mut r1 = regs_at(CODE);
+    r1.fp = Address::new(0x2000);
+    r1.sp = Address::new(0x2000);
+    let mut stack1 = vec![0u8; 16];
+    stack1[8..].copy_from_slice(&0x1010u64.to_le_bytes());
+
+    let mut r2 = regs_at(CODE + 4);
+    r2.fp = Address::new(0x2100);
+    r2.sp = Address::new(0x2100);
+    let mut stack2 = vec![0u8; 16];
+    stack2[8..].copy_from_slice(&0x1014u64.to_le_bytes());
+
+    let mock = MockBackend::new()
+        .with_pid(ProcessId(42))
+        .with_thread(T1, r1)
+        .with_thread(T2, r2)
+        .with_region(Address::new(CODE), "r-x", (0u8..32).collect::<Vec<_>>())
+        .with_region(Address::new(0x2000), "rw-", stack1)
+        .with_region(Address::new(0x2100), "rw-", stack2);
+    let mut session = session(&mock);
+    assert!(matches!(session.step_over_for(T2), Err(DebuggerError::NotAttached)));
+    assert!(matches!(session.step_into_for(T2), Err(DebuggerError::NotAttached)));
+    assert!(matches!(session.step_out_for(T2), Err(DebuggerError::NotAttached)));
+
+    session.launch(&spec()).expect("launch");
+    assert_eq!(session.selected_thread(), Some(T1));
+    assert!(matches!(
+        session.step_over_for(ThreadId(99)),
+        Err(DebuggerError::ThreadNotFound(99))
+    ));
+    assert!(matches!(
+        session.step_into_for(ThreadId(99)),
+        Err(DebuggerError::ThreadNotFound(99))
+    ));
+    assert!(matches!(
+        session.step_out_for(ThreadId(99)),
+        Err(DebuggerError::ThreadNotFound(99))
+    ));
+
+    let t2_frames = session.stack_trace_for(T2, 8).expect("t2 frames");
+    let caller_sp = t2_frames[1].sp;
+    let return_pc = t2_frames[0].return_address.expect("t2 return address");
+    assert_eq!(return_pc, Address::new(0x1014));
+
+    let mut r2_after = regs_at(0x1014);
+    r2_after.sp = caller_sp;
+
+    // step_out_for(T2) unwinds T2's stack (return pc 0x1014), suspends T1, and steps T2.
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: T2,
+            pc: Address::new(0x1014),
+        })
+        .set_registers(T2, r2_after)
+        .expect_resume(ResumeRequest::all(ThreadAction::Suspend).with_thread(T2, ThreadAction::Continue)),
+    );
+    session.step_out_for(T2).expect("step_out_for T2");
+    assert!(matches!(session.step_over_for(T2), Err(DebuggerError::NotStopped)));
+    // Selected thread remains T1 until the stop event for T2 is delivered.
+    assert_eq!(session.selected_thread(), Some(T1));
+    assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::SingleStep { thread: T2 }));
+    assert_eq!(session.selected_thread(), Some(T2));
+    assert_eq!(peek(&mock, 0x1014), original(0x1014));
+
+    // Switch selection back to T1 and exercise step_over_for and step_into_for on T2.
+    session.select_thread(T1).expect("reselect T1");
+    for step_fn in [Session::step_over_for, Session::step_into_for] {
+        mock.script(
+            MockStop::new(StopEvent::SingleStep { thread: T2 })
+                .set_pc(T2, Address::new(0x1018))
+                .expect_resume(ResumeRequest::step(T2)),
+        );
+        step_fn(&mut session, T2).expect("line step for T2");
+        assert_eq!(session.selected_thread(), Some(T1));
+        assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::SingleStep { thread: T2 }));
+        assert_eq!(session.selected_thread(), Some(T2));
+        session.select_thread(T1).expect("reselect T1");
+    }
+}

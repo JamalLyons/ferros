@@ -182,6 +182,7 @@ impl Session
         self.loaded_images.clear();
         self.exit_images.clear();
         self.entry_names.clear();
+        self.invalidate_stack_cache();
         self
     }
 
@@ -315,6 +316,7 @@ impl Session
         }
         let mut previous = std::mem::take(&mut self.loaded_images);
         let mut changed = false;
+        let mut stack_changed = false;
         for image in images {
             let descriptor = ImageDescriptor {
                 path: image.path,
@@ -333,11 +335,12 @@ impl Session
                 if kept.symbols.is_none() && updated_build != kept.build_id {
                     // The known id can select a different part of the same file.
                     kept.failed_load = None;
+                    stack_changed = true;
                 }
                 kept.build_id = updated_build;
                 kept.role = image.role;
                 kept.slice = kept.slice.map(|slice| slice.or_later(kept.build_id));
-                self.forget_contradicted_file(&mut kept);
+                stack_changed |= self.forget_contradicted_file(&mut kept);
                 self.loaded_images.push(kept);
             } else {
                 changed = true;
@@ -360,6 +363,10 @@ impl Session
         if changed || !previous.is_empty() {
             // A name, or the lack of one, may come from an image that is gone or new.
             self.entry_names.clear();
+            stack_changed = true;
+        }
+        if stack_changed {
+            self.invalidate_stack_cache();
         }
         self.symbols
             .retain_ids(&self.loaded_images.iter().filter_map(|image| image.symbols).collect());
@@ -377,16 +384,16 @@ impl Session
     /// known build. A file of the same build, or one whose id the format could not tell,
     /// is kept without being opened again. The mapping and the symbol table come from the
     /// target's memory, not from the file, and are kept either way.
-    fn forget_contradicted_file(&self, image: &mut SessionImage)
+    fn forget_contradicted_file(&self, image: &mut SessionImage) -> bool
     {
         let Some(id) = image.symbols else {
-            return;
+            return false;
         };
         let Some(file) = self.symbols.file_build_id(id) else {
-            return;
+            return false;
         };
         if image.build_id.known().is_none() || same_build(file, image.build_id) {
-            return;
+            return false;
         }
         tracing::debug!(
             "{} at 0x{:x}: the opened file is another build ({file:?}) than the mapped one ({:?}); reading it again",
@@ -396,6 +403,7 @@ impl Session
         );
         image.symbols = None;
         image.failed_load = None;
+        true
     }
 
     /// Read the segment layout and the slice from the header mapped at `load_address`,
@@ -517,6 +525,7 @@ impl Session
                     inputs: inputs.with_discovered_companions(&loaded),
                     error: error.duplicate(),
                 });
+                self.invalidate_stack_cache();
                 Ok(true)
             }
             Err(error) => {

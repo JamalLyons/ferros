@@ -1,22 +1,39 @@
 //! Breakpoint edits in any session state.
 //!
 //! [`Session`](crate::session::Session) refuses to add, remove, enable or disable a
-//! breakpoint while the program is running. A front end sends those edits anyway. When
-//! the worker is waiting on a running program, it interrupts, applies the edit (and any
-//! breakpoint edits already queued behind it), then resumes. The internal
-//! [`StopEvent::Interrupted`] and that resume are not published.
+//! breakpoint while the program is running. A front end sends those edits anyway.
 //!
+//! While a continue is in progress the worker interrupts, applies the edit, then
+//! resumes. The internal [`StopEvent::Interrupted`] and that resume are not published.
 //! A real stop or a process exit that arrives instead is published and the program is
 //! not resumed. An interrupt the user already requested is the same: that stop is
-//! published, not resumed over.
+//! published, not resumed over, and the worker does not interrupt a second time while
+//! one is still outstanding.
+//!
+//! An edit during a source step or an instruction step does not interrupt. The worker
+//! holds the request and applies it when that step's stop arrives, before the stop is
+//! published, so the step is not turned into a continue. Steps are short; the edit
+//! lands on the stop the step was already going to report.
+//!
+//! Edits already queued are applied only while they form a contiguous run at the front
+//! of the queue. The first request that is not an edit stops the run, and it and
+//! everything behind it stay in arrival order.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 
 use super::{Message, Request, Response, inspect};
 use crate::backend::StopEvent;
 use crate::error::{DebuggerError, Result};
 use crate::session::Session;
+
+/// How many wait slices an interrupt's stop is given before the edit fails.
+const INTERRUPT_WAIT_SLICES: u32 = 8;
+
+/// Upper bound on that wait, so a long [`super::ControllerOptions::wait_slice`] cannot
+/// hold an edit open for the whole slice.
+const INTERRUPT_WAIT_CAP: Duration = Duration::from_secs(3);
 
 /// Borrows of the worker an edit needs. The worker applies the [`Outcome`].
 pub(super) struct Edit<'a>
@@ -28,6 +45,11 @@ pub(super) struct Edit<'a>
     pub(super) running: bool,
     /// A user [`Request::Interrupt`] is outstanding and its stop is not published yet.
     pub(super) user_interrupt: &'a mut bool,
+    /// Some interrupt (the user's, or an earlier edit's) has been issued and its stop
+    /// has not been observed. A further interrupt must not be issued.
+    pub(super) interrupt_outstanding: &'a mut bool,
+    /// [`super::ControllerOptions::wait_slice`], used to bound the interrupt wait.
+    pub(super) wait_slice: Duration,
 }
 
 /// What the worker does after the edit has been applied.
@@ -64,24 +86,97 @@ pub(super) fn edit(mut edit: Edit<'_>, request: Request) -> Outcome
     if !edit.running {
         return Outcome::Ready(apply(edit.session, request));
     }
-    if let Err(error) = edit.session.interrupt() {
-        return Outcome::Ready(Err(error));
-    }
-    let event = match edit.session.wait(None) {
-        Ok(Some(event)) => event,
-        Ok(None) => {
-            return Outcome::Ready(Err(DebuggerError::Io(std::io::Error::other(
-                "the internal interrupt returned no stop",
-            ))));
+    // The worker does not call this for an edit held across a step.
+    if !*edit.interrupt_outstanding {
+        if let Err(error) = edit.session.interrupt() {
+            return interrupt_failed(&mut edit, request, error);
         }
-        Err(error) => return Outcome::WaitFailed(error),
+        *edit.interrupt_outstanding = true;
+    }
+    let event = match wait_for_stop(&mut edit) {
+        Ok(event) => event,
+        Err(outcome) => return *outcome,
     };
+    finish_edit(&mut edit, request, event)
+}
+
+/// The interrupt call failed. A process that has just exited surfaces that as an
+/// error from the backend; take a terminal stop if one is already waiting, and
+/// otherwise keep the original error. A non-terminal stop is published too: `wait`
+/// has already stopped the session, and dropping the event would leave the worker
+/// running over a stopped program.
+fn interrupt_failed(edit: &mut Edit<'_>, request: Request, error: DebuggerError) -> Outcome
+{
+    match edit.session.wait(Some(Duration::ZERO)) {
+        Ok(Some(event)) if event.is_terminal() => finish_edit(edit, request, event),
+        Ok(Some(event)) => {
+            *edit.interrupt_outstanding = false;
+            *edit.user_interrupt = false;
+            Outcome::Stop {
+                event,
+                result: Err(error),
+            }
+        }
+        _ => Outcome::Ready(Err(error)),
+    }
+}
+
+/// Bound the wait for the interrupt's stop. On the deadline the edit fails and the
+/// worker stays in its normal wait loop (`running` is left set); a stop that arrives
+/// later is published there.
+fn wait_for_stop(edit: &mut Edit<'_>) -> std::result::Result<StopEvent, Box<Outcome>>
+{
+    let budget = interrupt_wait_budget(edit.wait_slice);
+    let Some(deadline) = Instant::now().checked_add(budget) else {
+        return Err(Box::new(Outcome::Ready(Err(interrupt_timeout()))));
+    };
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(Box::new(Outcome::Ready(Err(interrupt_timeout()))));
+        }
+        // A zero slice would spin. One wait then covers whatever budget is left.
+        let slice = if edit.wait_slice.is_zero() {
+            remaining
+        } else {
+            edit.wait_slice.min(remaining)
+        };
+        match edit.session.wait(Some(slice)) {
+            Ok(Some(event)) => return Ok(event),
+            Ok(None) => {}
+            Err(error) => return Err(Box::new(Outcome::WaitFailed(error))),
+        }
+    }
+}
+
+fn interrupt_wait_budget(slice: Duration) -> Duration
+{
+    let scaled = slice.saturating_mul(INTERRUPT_WAIT_SLICES);
+    if scaled.is_zero() {
+        INTERRUPT_WAIT_CAP
+    } else {
+        scaled.min(INTERRUPT_WAIT_CAP)
+    }
+}
+
+fn interrupt_timeout() -> DebuggerError
+{
+    DebuggerError::Io(std::io::Error::other(
+        "timed out waiting for the interrupt to stop the program",
+    ))
+}
+
+/// Apply `request` now that `event` has stopped the program, plus the leading run of
+/// queued edits, and choose resume or publish.
+fn finish_edit(edit: &mut Edit<'_>, request: Request, event: StopEvent) -> Outcome
+{
+    *edit.interrupt_outstanding = false;
     // The user's interrupt, if they asked before this edit observed the stop, owns an
     // `Interrupted` result. A stop that is not `Interrupted` won the race either way.
     let user_stop = *edit.user_interrupt;
     *edit.user_interrupt = false;
     let result = apply(edit.session, request);
-    coalesce(&mut edit);
+    coalesce(edit);
     if event.is_terminal() || user_stop || !matches!(event, StopEvent::Interrupted { .. }) {
         Outcome::Stop { event, result }
     } else {
@@ -90,7 +185,7 @@ pub(super) fn edit(mut edit: Edit<'_>, request: Request) -> Outcome
 }
 
 /// Apply `request`, which is one of the four breakpoint edits.
-fn apply(session: &mut Session, request: Request) -> Result<Response>
+pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
 {
     match request {
         Request::SetBreakpoint(location) => inspect::set_breakpoint(session, location).map(Response::Breakpoint),
@@ -103,7 +198,7 @@ fn apply(session: &mut Session, request: Request) -> Result<Response>
     }
 }
 
-fn is_edit(request: &Request) -> bool
+pub(super) fn is_edit(request: &Request) -> bool
 {
     matches!(
         request,
@@ -114,20 +209,25 @@ fn is_edit(request: &Request) -> bool
     )
 }
 
-/// Apply breakpoint edits that are already queued, and put every other message back
-/// in order. A message that arrives after this drain is served on its own.
+/// Apply the contiguous run of breakpoint edits at the front of the queue, and put
+/// the first other message and everything behind it back in order. A message that
+/// arrives after this drain is served on its own.
 fn coalesce(edit: &mut Edit<'_>)
 {
     let mut queued = std::mem::take(edit.deferred);
     while let Ok(message) = edit.inbox.try_recv() {
         queued.push_back(message);
     }
-    for message in queued {
+    while let Some(message) = queued.pop_front() {
         match message {
             Message::Request(request, reply) if is_edit(&request) => {
                 let _ = reply.send(apply(edit.session, *request));
             }
-            other => edit.deferred.push_back(other),
+            other => {
+                edit.deferred.push_back(other);
+                edit.deferred.append(&mut queued);
+                return;
+            }
         }
     }
 }

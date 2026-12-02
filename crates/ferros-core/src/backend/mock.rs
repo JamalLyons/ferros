@@ -72,9 +72,10 @@
 //! - `Inner`: memory regions, threads, script, pending events; byte helpers
 //!   `read_bytes` / `write_bytes`.
 //! - `impl MockBackend`: builders (`with_thread`, `with_region`, `with_image`, ...), scripting
-//!   (`script`, `script_simultaneous`, `script_wins_over_interrupt`, `die`,
-//!   `stop_before_nth_resume`, ...), failure injection
-//!   (`fail_next`, `fail_on_nth`), mapping changes (`set_images`, `unmap_region`, ...),
+//!   (`script`, `script_simultaneous`, `script_wins_over_interrupt`,
+//!   `hold_scripted_stops`, `die`, `stop_before_nth_resume`, ...), failure injection
+//!   (`fail_next`, `fail_on_nth`), interrupt shape (`queue_each_interrupt`,
+//!   `drop_interrupts`), mapping changes (`set_images`, `unmap_region`, ...),
 //!   and inspection (`calls`, `take_calls`, `peek_*`).
 //! - `impl Backend for MockBackend`: the contract implementation; unit tests in `mod tests`.
 
@@ -400,9 +401,19 @@ struct Inner
     /// published (see [`MockBackend::die_refusing_nth_resume`]).
     dying: Option<(StopEvent, Instant)>,
     interrupt_requested: bool,
+    /// Stops queued by [`MockBackend::queue_each_interrupt`], one per `interrupt` call.
+    queued_interrupts: usize,
+    /// Each `interrupt` while running queues its own stop. See
+    /// [`MockBackend::queue_each_interrupt`].
+    queue_each_interrupt: bool,
+    /// `interrupt` while running queues nothing. See [`MockBackend::drop_interrupts`].
+    drop_interrupts: bool,
     /// The next scripted stop wins over an interrupt. See
     /// [`MockBackend::script_wins_over_interrupt`].
     script_beats_interrupt: bool,
+    /// Running `wait`s that return nothing and leave the script queued. See
+    /// [`MockBackend::hold_scripted_stops`].
+    holds: usize,
     calls: Vec<MockCall>,
     failures: VecDeque<(MockCallKind, usize, BackendError)>,
 }
@@ -529,7 +540,24 @@ impl Inner
         self.racing.clear();
         self.dying = None;
         self.interrupt_requested = false;
+        self.queued_interrupts = 0;
         self.script_beats_interrupt = false;
+    }
+
+    /// Consume one outstanding interrupt. A queued interrupt (one per call) is taken
+    /// before the single default flag. The "script wins" mark is one shot, cleared
+    /// once no interrupt remains.
+    fn take_interrupt(&mut self)
+    {
+        if self.queued_interrupts > 0 {
+            self.queued_interrupts -= 1;
+        } else {
+            self.interrupt_requested = false;
+        }
+        if self.queued_interrupts == 0 {
+            self.script_beats_interrupt = false;
+            self.interrupt_requested = false;
+        }
     }
 
     /// `wait` on a target that died after a refused resume: its terminal event once it is
@@ -628,7 +656,11 @@ impl MockBackend
                 racing: VecDeque::new(),
                 dying: None,
                 interrupt_requested: false,
+                queued_interrupts: 0,
+                queue_each_interrupt: false,
+                drop_interrupts: false,
                 script_beats_interrupt: false,
+                holds: 0,
                 calls: Vec::new(),
                 failures: VecDeque::new(),
             })),
@@ -775,6 +807,35 @@ impl MockBackend
         if !stops.is_empty() {
             self.lock().script.push_back(stops);
         }
+    }
+
+    /// Make the next `count` [`Backend::wait`] calls while running return `Ok(None)`
+    /// and leave the script queued.
+    ///
+    /// `wait(None)` in that window returns [`BackendError::InvalidState`] rather than
+    /// blocking. The count is not cleared when the process ends.
+    pub fn hold_scripted_stops(&self, count: usize)
+    {
+        self.lock().holds = count;
+    }
+
+    /// Each [`Backend::interrupt`] while running queues its own
+    /// [`StopEvent::Interrupted`], delivered by later `wait` calls one at a time.
+    ///
+    /// The default interrupt is one flag: a second call before `wait` does not queue
+    /// another stop. This opts into a backend whose interrupt is not idempotent before
+    /// `wait`. A scripted stop marked with [`script_wins_over_interrupt`](Self::script_wins_over_interrupt)
+    /// still wins over one queued interrupt.
+    pub fn queue_each_interrupt(&self)
+    {
+        self.lock().queue_each_interrupt = true;
+    }
+
+    /// [`Backend::interrupt`] while running succeeds and records the call, but queues
+    /// no stop. Later `wait` calls see whatever the script already had.
+    pub fn drop_interrupts(&self)
+    {
+        self.lock().drop_interrupts = true;
     }
 
     /// Hold the next scripted stop until [`Backend::interrupt`] is called, then deliver
@@ -1038,10 +1099,22 @@ impl Backend for MockBackend
                 )),
             },
             MockState::Running => {
+                // Leave the script queued for this many waits, so a test can send a
+                // request before the stop is delivered.
+                if inner.holds > 0 {
+                    inner.holds -= 1;
+                    return match timeout {
+                        Some(_) => Ok(None),
+                        None => Err(invalid_state(
+                            "wait(None): scripted stops are held; a real backend would block",
+                        )),
+                    };
+                }
                 // A scripted stop held for an interrupt stays queued through ordinary
                 // waits, then wins over `Interrupted` on the interrupt's wait.
                 let held = inner.script_beats_interrupt;
-                if held && !inner.interrupt_requested {
+                let interrupt_pending = inner.interrupt_requested || inner.queued_interrupts > 0;
+                if held && !interrupt_pending {
                     return match timeout {
                         Some(_) => Ok(None),
                         None => Err(invalid_state(
@@ -1050,14 +1123,12 @@ impl Backend for MockBackend
                     };
                 }
                 let beats = held && inner.script.front().is_some();
-                if inner.interrupt_requested && !beats {
-                    inner.interrupt_requested = false;
-                    inner.script_beats_interrupt = false;
+                if interrupt_pending && !beats {
+                    inner.take_interrupt();
                     return Ok(Some(inner.deliver(StopEvent::Interrupted { thread: None })));
                 }
-                if inner.interrupt_requested {
-                    inner.interrupt_requested = false;
-                    inner.script_beats_interrupt = false;
+                if interrupt_pending {
+                    inner.take_interrupt();
                 }
                 let Some(stops) = inner.script.front().cloned() else {
                     return match timeout {
@@ -1144,7 +1215,14 @@ impl Backend for MockBackend
             MockState::NoProcess => Err(invalid_state("interrupt: no process")),
             MockState::Stopped => Ok(()),
             MockState::Running => {
-                inner.interrupt_requested = true;
+                if inner.drop_interrupts {
+                    return Ok(());
+                }
+                if inner.queue_each_interrupt {
+                    inner.queued_interrupts += 1;
+                } else {
+                    inner.interrupt_requested = true;
+                }
                 Ok(())
             }
         }
@@ -1638,6 +1716,72 @@ mod tests
         assert_eq!(mock.wait(None), Ok(Some(StopEvent::Exited { code: 4 })));
         assert_eq!(mock.state(), MockState::NoProcess);
         assert_eq!(mock.script_len(), 0);
+    }
+
+    #[test]
+    fn a_second_interrupt_does_not_queue_another_stop_by_default()
+    {
+        let mut mock = process();
+        mock.launch(&spec()).expect("launch");
+        mock.resume(&ResumeRequest::continue_all()).expect("resume");
+        mock.interrupt().expect("first");
+        mock.interrupt().expect("second, still one flag");
+        assert_eq!(
+            mock.wait(Some(Duration::ZERO)),
+            Ok(Some(StopEvent::Interrupted { thread: None }))
+        );
+        mock.resume(&ResumeRequest::continue_all()).expect("resume");
+        assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(None));
+        assert_eq!(mock.state(), MockState::Running);
+    }
+
+    #[test]
+    fn each_queued_interrupt_is_its_own_stop()
+    {
+        let mut mock = process();
+        mock.launch(&spec()).expect("launch");
+        mock.resume(&ResumeRequest::continue_all()).expect("resume");
+        mock.queue_each_interrupt();
+        mock.interrupt().expect("first");
+        mock.interrupt().expect("second");
+        assert_eq!(
+            mock.wait(Some(Duration::ZERO)),
+            Ok(Some(StopEvent::Interrupted { thread: None }))
+        );
+        assert_eq!(mock.state(), MockState::Stopped);
+        mock.resume(&ResumeRequest::continue_all()).expect("resume");
+        assert_eq!(
+            mock.wait(Some(Duration::ZERO)),
+            Ok(Some(StopEvent::Interrupted { thread: None }))
+        );
+        assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(None));
+    }
+
+    #[test]
+    fn held_scripted_stops_are_delivered_after_the_hold()
+    {
+        let mut mock = process();
+        mock.script(MockStop::new(StopEvent::Exited { code: 1 }));
+        mock.hold_scripted_stops(1);
+        mock.launch(&spec()).expect("launch");
+        mock.resume(&ResumeRequest::continue_all()).expect("resume");
+        assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(None));
+        assert_eq!(mock.state(), MockState::Running);
+        assert_eq!(mock.script_len(), 1);
+        assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(Some(StopEvent::Exited { code: 1 })));
+    }
+
+    #[test]
+    fn a_dropped_interrupt_queues_no_stop()
+    {
+        let mut mock = process();
+        mock.launch(&spec()).expect("launch");
+        mock.resume(&ResumeRequest::continue_all()).expect("resume");
+        mock.drop_interrupts();
+        mock.interrupt().expect("interrupt");
+        assert_eq!(mock.wait(Some(Duration::ZERO)), Ok(None));
+        assert_eq!(mock.state(), MockState::Running);
+        assert!(mock.calls().iter().any(|call| matches!(call, MockCall::Interrupt)));
     }
 
     #[test]

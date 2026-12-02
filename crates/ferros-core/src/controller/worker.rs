@@ -27,11 +27,19 @@ pub(super) struct Worker
     at_entry: bool,
     /// A resume succeeded and its stop has not been published.
     running: bool,
+    /// How the outstanding resume let the program run. `None` while it is not running.
+    /// A breakpoint edit during a step is held until that step's stop, instead of
+    /// interrupting it into a continue.
+    resume_mode: Option<ResumeMode>,
     /// Messages taken out of the inbox ahead of time, served before the next receive.
+    /// Edits held for a step sit here until that stop is published.
     deferred: VecDeque<Message>,
     /// [`Request::Interrupt`] was served while the program was running and its stop has
     /// not been published. A breakpoint edit must not resume over that stop.
     user_interrupt: bool,
+    /// An interrupt was issued while running and its stop has not been observed. No
+    /// second interrupt is issued until then.
+    interrupt_outstanding: bool,
     /// End of the last wait slice that found nothing.
     idle_until: Instant,
     /// A [`Request::WithSession`] task panicked; the worker shuts down.
@@ -67,8 +75,10 @@ impl Worker
             target: None,
             at_entry: false,
             running: false,
+            resume_mode: None,
             deferred: VecDeque::new(),
             user_interrupt: false,
+            interrupt_outstanding: false,
             idle_until: Instant::now(),
             poisoned: false,
             capture,
@@ -96,7 +106,7 @@ impl Worker
                 // keep arriving cannot hold back the stop; then serve what queued up.
                 self.wait_slice();
                 for _ in 0..QUEUED_PER_SLICE {
-                    let Some(message) = self.deferred.pop_front().or_else(|| self.inbox.try_recv().ok()) else {
+                    let Some(message) = self.pop_ready().or_else(|| self.inbox.try_recv().ok()) else {
                         break;
                     };
                     if let Flow::Shutdown = self.handle(message) {
@@ -108,7 +118,7 @@ impl Worker
             // A backend whose wait returned early is not asked again before the slice is
             // over; requests are still served at once. Messages held back by a breakpoint
             // edit come first.
-            let message = if let Some(message) = self.deferred.pop_front() {
+            let message = if let Some(message) = self.pop_ready() {
                 message
             } else {
                 match self.inbox.recv_timeout(idle) {
@@ -132,6 +142,13 @@ impl Worker
     {
         match message {
             Message::Request(request, reply) => {
+                // A step keeps running. The edit is applied when its stop arrives,
+                // before that stop is published; answering waits until then.
+                if self.hold_step_edit(&request) {
+                    self.deferred.push_back(Message::Request(request, reply));
+                    self.idle_until = Instant::now();
+                    return Flow::Continue;
+                }
                 let answer = self.serve(*request);
                 // The requester may have gone; the work is done either way.
                 let _ = reply.send(answer);
@@ -139,6 +156,50 @@ impl Worker
             }
             Message::Shutdown => Flow::Shutdown,
         }
+    }
+
+    /// Whether `request` is a breakpoint edit that must wait for an in-progress step.
+    ///
+    /// A user interrupt already outstanding is not held: that stop is the one to
+    /// publish, and the edit is applied while it is observed.
+    fn hold_step_edit(&self, request: &Request) -> bool
+    {
+        self.running && !self.user_interrupt && self.resume_mode.is_some_and(is_step) && super::breakpoints::is_edit(request)
+    }
+
+    /// The next deferred message the running loop may serve.
+    ///
+    /// Edits held for a step stay queued, in order, until the step stops. A request
+    /// that is not an edit is still served, so the step's wait is not blocked on the
+    /// held edit's reply.
+    fn pop_ready(&mut self) -> Option<Message>
+    {
+        if self.running && self.resume_mode.is_some_and(is_step) {
+            let index = self.deferred.iter().position(|message| !is_edit_message(message))?;
+            return self.deferred.remove(index);
+        }
+        self.deferred.pop_front()
+    }
+
+    /// Apply breakpoint edits held for a step. The session is already stopped.
+    fn apply_held_edits(&mut self)
+    {
+        while self.deferred.front().is_some_and(is_edit_message) {
+            let Some(Message::Request(request, reply)) = self.deferred.pop_front() else {
+                break;
+            };
+            let answer = super::breakpoints::apply(&mut self.session, *request);
+            let _ = reply.send(answer);
+        }
+    }
+
+    /// Forget the outstanding resume and any interrupt whose stop was just observed,
+    /// or abandoned because the run ended another way.
+    fn clear_run(&mut self)
+    {
+        self.resume_mode = None;
+        self.user_interrupt = false;
+        self.interrupt_outstanding = false;
     }
 
     /// Wait for the running program for one slice and publish its stop, if any.
@@ -149,10 +210,14 @@ impl Worker
             Ok(None) => self.idle_until = started + self.options.wait_slice,
             Ok(Some(event)) => {
                 self.running = false;
+                // The session is stopped. Plant held edits before the front end sees
+                // the stop, then answer those requests.
+                self.apply_held_edits();
                 self.publish_stop(event);
             }
             Err(error) => {
                 self.running = false;
+                self.clear_run();
                 let _ = self.publish.send(ControllerEvent::WaitFailed(error));
             }
         }
@@ -161,6 +226,8 @@ impl Worker
     fn publish_stop(&mut self, event: StopEvent)
     {
         self.user_interrupt = false;
+        self.interrupt_outstanding = false;
+        self.resume_mode = None;
         let event = if event.is_terminal() {
             self.drain_output();
             ControllerEvent::Exited(event)
@@ -184,10 +251,17 @@ impl Worker
             },
             Request::Resume(mode) => self.resume(mode).map(|()| Response::Resumed),
             Request::Interrupt => {
-                let was_running = self.running;
-                self.session.interrupt()?;
-                if was_running {
+                if self.running {
+                    // The stop already coming from an outstanding interrupt is this
+                    // request's stop too. Issuing another would queue a second one on
+                    // a backend whose interrupt is not idempotent.
+                    if !self.interrupt_outstanding {
+                        self.session.interrupt()?;
+                        self.interrupt_outstanding = true;
+                    }
                     self.user_interrupt = true;
+                } else {
+                    self.session.interrupt()?;
                 }
                 Ok(Response::Done)
             }
@@ -195,7 +269,7 @@ impl Worker
             Request::Detach => {
                 self.session.detach()?;
                 self.running = false;
-                self.user_interrupt = false;
+                self.clear_run();
                 self.abandon_output();
                 Ok(Response::Done)
             }
@@ -247,6 +321,11 @@ impl Worker
         let after = self.session.state();
         if after != before {
             self.running = after == SessionState::Running;
+            if !self.running {
+                self.resume_mode = None;
+                self.user_interrupt = false;
+                self.interrupt_outstanding = false;
+            }
         }
         Ok(Response::Done)
     }
@@ -318,7 +397,7 @@ impl Worker
         self.target = Some(target);
         self.at_entry = true;
         self.running = false;
-        self.user_interrupt = false;
+        self.clear_run();
         Ok(Response::Started(pid))
     }
 
@@ -333,6 +412,8 @@ impl Worker
                 deferred: &mut self.deferred,
                 running: self.running,
                 user_interrupt: &mut self.user_interrupt,
+                interrupt_outstanding: &mut self.interrupt_outstanding,
+                wait_slice: self.options.wait_slice,
             },
             request,
         );
@@ -353,7 +434,7 @@ impl Worker
             }
             super::breakpoints::Outcome::WaitFailed(error) => {
                 self.running = false;
-                self.user_interrupt = false;
+                self.clear_run();
                 let message = error.to_string();
                 let _ = self.publish.send(ControllerEvent::WaitFailed(error));
                 Err(DebuggerError::Io(std::io::Error::other(message)))
@@ -374,6 +455,7 @@ impl Worker
         self.session.resume_with_signal()?;
         self.at_entry = false;
         self.running = true;
+        self.resume_mode = Some(ResumeMode::Continue);
         Ok(())
     }
 
@@ -399,6 +481,7 @@ impl Worker
         }?;
         self.at_entry = false;
         self.running = true;
+        self.resume_mode = Some(mode);
         let _ = self.publish.send(ControllerEvent::Continued);
         Ok(())
     }
@@ -407,7 +490,7 @@ impl Worker
     {
         let event = self.session.kill()?;
         self.running = false;
-        self.user_interrupt = false;
+        self.clear_run();
         self.drain_output();
         let _ = self.publish.send(ControllerEvent::Exited(event.clone()));
         Ok(event)
@@ -427,6 +510,7 @@ impl Worker
             (Some(ProcessOwnership::Attached), SessionState::Stopped) => {
                 self.session.detach()?;
                 self.running = false;
+                self.clear_run();
                 self.abandon_output();
                 Ok(Some(Released::Detached(pid)))
             }
@@ -450,4 +534,18 @@ impl Worker
             selected_frame: self.session.selected_frame(),
         }
     }
+}
+
+/// A source step or one instruction, as opposed to letting every thread run.
+fn is_step(mode: ResumeMode) -> bool
+{
+    matches!(
+        mode,
+        ResumeMode::StepInstruction(_) | ResumeMode::StepOver | ResumeMode::StepInto | ResumeMode::StepOut
+    )
+}
+
+fn is_edit_message(message: &Message) -> bool
+{
+    matches!(message, Message::Request(request, _) if super::breakpoints::is_edit(request))
 }

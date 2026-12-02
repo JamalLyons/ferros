@@ -172,7 +172,8 @@ impl Session
     ///
     /// Within one stop, repeated calls reuse the cached unwind for `thread` unless the
     /// requested frame budget exceeds a truncated cached trace, target memory or
-    /// registers are written, or the backend's image list changes.
+    /// registers are written, the backend's image list changes, or a frame's image whose
+    /// load failed loads after its inputs changed.
     ///
     /// # Errors
     ///
@@ -181,16 +182,25 @@ impl Session
     {
         self.require_stopped()?;
         let mut images_refreshed = false;
-        if self.stack_cache.contains_key(&thread) {
+        if let Some(cached) = self.stack_cache.get(&thread) {
+            let mut addresses: Vec<Address> = cached.trace.frames.iter().map(|frame| frame.pc).collect();
+            addresses.extend_from_slice(&cached.trace.lookups);
+            addresses.sort_unstable();
+            addresses.dedup();
             self.load_images()?;
             images_refreshed = true;
+            // A failed load retries when its inputs change (see `symbolicate`); a load that
+            // now succeeds invalidates the cache, so the trace below walks again.
+            self.begin_symbol_request();
+            for address in addresses {
+                self.load_symbols_for_frame(address);
+            }
             if let Some(cached) = self.stack_cache.get(&thread)
                 && (max_frames <= cached.requested_max || cached.trace.frames().len() < cached.requested_max)
             {
                 let mut trace = cached.trace.clone();
                 let retry = cached.needs_symtab_retry;
                 if retry {
-                    self.begin_symbol_request();
                     let still_failed = self.name_frames_from_symbol_tables(&mut trace.frames, &trace.lookups);
                     if let Some(entry) = self.stack_cache.get_mut(&thread) {
                         entry.trace = trace.clone();

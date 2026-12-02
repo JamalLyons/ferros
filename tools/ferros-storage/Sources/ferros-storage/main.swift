@@ -299,10 +299,18 @@ func execute(_ plan: Plan, repo: String, trash: String, branches: Bool, foregrou
     DispatchQueue.concurrentPerform(iterations: removeList.count) { i in
         let wt = removeList[i]
         defer { progress.step(wt.name) }
-        // Move the cache out first so `git worktree remove` sees only the checkout. Git
-        // still refuses a worktree that gained changes since inspection; it stays.
+        // Git refuses any worktree with a checked-out submodule (`vendor/agent-skills`)
+        // unless forced, so re-check right before removing: status covers the
+        // submodule's own changes too. Only a still-clean worktree is forced.
+        let status = run("git", ["--no-optional-locks", "-C", wt.path, "status", "--porcelain",
+                                 "--untracked-files=normal"])
+        guard status.ok && status.text.isEmpty else {
+            warn(Term.yellow("kept \(wt.name): changed since inspection"))
+            return
+        }
+        // Move the cache out first so `git worktree remove` sees only the checkout.
         _ = discard(wt.target)
-        let out = git(repo, "worktree", "remove", wt.path)
+        let out = git(repo, "worktree", "remove", "--force", wt.path)
         guard out.ok else {
             warn(Term.red("kept \(wt.name): \(out.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"))
             lock.lock()

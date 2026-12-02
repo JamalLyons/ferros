@@ -578,3 +578,88 @@ fn an_attached_process_is_not_captured()
     let controller = Controller::spawn_capturing(session, ControllerOptions::default(), Box::new(Refuse));
     controller.start(Target::Attach(ProcessId(4242))).expect("attach");
 }
+
+/// A reader that blocks until its sender sends or drops, as a stream a running program
+/// still holds open does.
+struct Held(std::sync::mpsc::Receiver<Vec<u8>>);
+
+impl std::io::Read for Held
+{
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize>
+    {
+        match self.0.recv() {
+            Ok(bytes) => {
+                buffer[..bytes.len()].copy_from_slice(&bytes);
+                Ok(bytes.len())
+            }
+            Err(_) => Ok(0),
+        }
+    }
+}
+
+/// The first launch's streams stay open (the detached program keeps them); later
+/// launches get readers that end at once.
+struct DetachedThenFresh
+{
+    first: Option<(Held, Held)>,
+}
+
+impl StdioCapture for DetachedThenFresh
+{
+    fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+    {
+        let (stdout, stderr): (Box<dyn std::io::Read + Send>, Box<dyn std::io::Read + Send>) = match self.first.take() {
+            Some((stdout, stderr)) => (Box::new(stdout), Box::new(stderr)),
+            None => (Box::new(std::io::empty()), Box::new(std::io::empty())),
+        };
+        Ok(CaptureEndpoints {
+            stdout: CapturedStream {
+                spec: StdioSpec::Path("/capture/stdout".into()),
+                reader: stdout,
+            },
+            stderr: CapturedStream {
+                spec: StdioSpec::Path("/capture/stderr".into()),
+                reader: stderr,
+            },
+            launch_guard: Box::new(()),
+        })
+    }
+}
+
+/// Detaching a captured launch abandons its readers: a new launch does not wait for the
+/// detached program's still-open streams, and what that program writes afterwards is not
+/// published (issue #453 review).
+#[test]
+fn a_detached_launch_neither_delays_the_next_nor_publishes_its_output()
+{
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+    let (_stderr_tx, stderr_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let mock = mock();
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(
+        session,
+        ControllerOptions::default(),
+        Box::new(DetachedThenFresh {
+            first: Some((Held(stdout_rx), Held(stderr_rx))),
+        }),
+    );
+    controller.start(launch()).expect("first launch");
+    controller.detach().expect("detach the launched program");
+
+    let started = std::time::Instant::now();
+    controller.start(launch()).expect("second launch");
+    assert!(
+        started.elapsed() < ferros_core::controller::stdio::OUTPUT_DRAIN_TIMEOUT,
+        "the second launch waited {:?} for the detached program's streams",
+        started.elapsed()
+    );
+
+    stdout_tx.send(b"from the detached program\n".to_vec()).expect("write");
+    std::thread::sleep(Duration::from_millis(100));
+    let late: Vec<_> = controller
+        .drain_events()
+        .into_iter()
+        .filter(|event| matches!(event, ControllerEvent::Output(_)))
+        .collect();
+    assert!(late.is_empty(), "a detached program's output was published: {late:?}");
+}

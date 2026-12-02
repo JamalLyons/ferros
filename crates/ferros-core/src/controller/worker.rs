@@ -170,6 +170,7 @@ impl Worker
             Request::Detach => {
                 self.session.detach()?;
                 self.running = false;
+                self.abandon_output();
                 Ok(Response::Done)
             }
             Request::Release => self.release().map(Response::Released),
@@ -232,6 +233,15 @@ impl Worker
     {
         if let Some(readers) = self.readers.take() {
             readers.drain(OUTPUT_DRAIN_TIMEOUT);
+        }
+    }
+
+    /// Stop publishing the captured output of a detached program without waiting for it:
+    /// it keeps its streams open.
+    fn abandon_output(&mut self)
+    {
+        if let Some(readers) = self.readers.take() {
+            readers.abandon();
         }
     }
 
@@ -327,6 +337,7 @@ impl Worker
             (Some(ProcessOwnership::Attached), SessionState::Stopped) => {
                 self.session.detach()?;
                 self.running = false;
+                self.abandon_output();
                 Ok(Some(Released::Detached(pid)))
             }
             // A running attached process is interrupted and released when the session

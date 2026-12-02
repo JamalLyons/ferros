@@ -21,11 +21,15 @@
 //! `Exited`. A descendant that keeps a stream open past the timeout delays nothing; its
 //! output still arrives, after `Exited`. A [`ControllerEvent::Stopped`] makes no such
 //! promise: bytes written just before a stop can still be in the pipe and arrive after it.
+//! Detaching a launched program abandons its readers: nothing it writes afterwards is
+//! published, and a later launch does not wait for its streams.
 //!
 //! The event channel is unbounded: a program that writes faster than the front end
 //! reads grows the queue without limit (a bound is issue #466).
 
 use std::io::{ErrorKind, Read};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -112,6 +116,8 @@ pub(super) struct Readers
     /// One message from each reader when it ends.
     finished: Receiver<()>,
     running: usize,
+    /// Set by [`abandon`](Self::abandon): the readers publish nothing more.
+    abandoned: Arc<AtomicBool>,
 }
 
 impl Readers
@@ -123,19 +129,35 @@ impl Readers
     ) -> std::io::Result<Self>
     {
         let (done, finished) = mpsc::channel();
+        let abandoned = Arc::new(AtomicBool::new(false));
         let mut running = 0;
         for (stream, reader) in streams {
             let publish = publish.clone();
             let done = done.clone();
+            let abandoned = Arc::clone(&abandoned);
             std::thread::Builder::new()
                 .name(format!("ferros-{}", stream.as_str()))
                 .spawn(move || {
-                    pump(stream, reader, |output| publish.send(ControllerEvent::Output(output)).is_ok());
+                    pump(stream, reader, |output| {
+                        !abandoned.load(Ordering::SeqCst) && publish.send(ControllerEvent::Output(output)).is_ok()
+                    });
                     let _ = done.send(());
                 })?;
             running += 1;
         }
-        Ok(Self { finished, running })
+        Ok(Self {
+            finished,
+            running,
+            abandoned,
+        })
+    }
+
+    /// Stop publishing without waiting: the program was detached and keeps its streams,
+    /// so they may never reach end of file. Each reader ends at its next read that
+    /// returns; until then it stays blocked on the stream, publishing nothing.
+    pub(super) fn abandon(self)
+    {
+        self.abandoned.store(true, Ordering::SeqCst);
     }
 
     /// Wait until every reader reached end of file, at most `timeout`. Readers still

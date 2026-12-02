@@ -202,10 +202,10 @@ fn capture_output_keeps_program_output_off_ferros_stdout()
         for line in "out: first line\nerr: first line\nout: last line\nerr: last line\n".lines() {
             assert!(run.stderr.contains(&format!("{line}\n")), "{line:?} missing from stderr");
         }
-        assert!(
-            run.stderr.contains(&"x".repeat(TAIL_BYTES)),
-            "the tail is missing from stderr"
-        );
+        // Both program streams reach ferros's stderr from separate readers, so a stderr
+        // line can fall between two chunks of the tail: count its bytes, not one run.
+        let tail = run.stderr.bytes().filter(|&byte| byte == b'x').count();
+        assert_eq!(tail, TAIL_BYTES, "the tail is incomplete on stderr");
         assert_eq!(harness::tagged_pids(tag.as_str()), Vec::<u32>::new());
     });
 }

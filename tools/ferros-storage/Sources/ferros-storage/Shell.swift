@@ -6,6 +6,8 @@ struct Output {
     let status: Int32
     let stdout: String
     let stderr: String
+    /// Raw stdout bytes, for output that may not be UTF-8 (patches).
+    var data = Data()
 
     var ok: Bool { status == 0 }
     var text: String { stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -79,7 +81,7 @@ func run(_ executable: String, _ args: [String]) -> Output {
     // WIFEXITED / WEXITSTATUS: low 7 bits zero means a normal exit.
     let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
     return Output(status: code, stdout: String(decoding: data[0], as: UTF8.self),
-                  stderr: String(decoding: data[1], as: UTF8.self))
+                  stderr: String(decoding: data[1], as: UTF8.self), data: data[0])
 }
 
 /// Starts `executable args...` in its own session with stdio on `/dev/null` and does

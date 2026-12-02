@@ -203,7 +203,7 @@ just storage clean --all --ignore t3-1234abcd --apply   # leave one worktree alo
 - `--ignore <worktree>` (repeatable or comma-separated) excludes a worktree from every action, sweep included, and logs it as skipped. It matches the directory name, branch, or path. An agent running a clean passes its own worktree.
 
 - `--sweep` keeps the newest unit of each crate and deletes others untouched for `--stale-days` (2). Cargo rebuilds anything it needs.
-- `--worktrees` removes a worktree whose HEAD is an ancestor of `--base` (`origin/trunk`; add `--fetch` to update it) and that has no uncommitted or untracked changes. A squash-merged branch is not an ancestor and stays.
+- `--worktrees` removes a worktree whose HEAD is an ancestor of `--base` (`origin/trunk`; add `--fetch` to update it) and that has no uncommitted or untracked changes. A squash-merged branch is not an ancestor and stays. `--discard-dirty` also removes merged worktrees with changes: each one's uncommitted and untracked changes are first saved to `.git/ferros-storage-backups/<worktree>.patch` (restore with `git apply`), and a worktree whose patch cannot be written is kept. Changes inside submodules are not saved.
 - `--targets` deletes `target/` of merged worktrees and of open ones idle at least `--idle-days` (7). Idle time comes from git (HEAD reflog, changed files), not `target/`, which rust-analyzer touches.
 - Never touched: the primary checkout and the worktree you run from (sweep only), a worktree active in the last `--min-idle-hours` (24), and any worktree with a fixture process running from its `target/`.
 

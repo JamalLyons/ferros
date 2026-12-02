@@ -23,6 +23,11 @@ let usage = """
                         or comma-separated). Matches the directory name, branch, or path.
                         Agents pass their own thread's worktree here.
       --branches        with --worktrees: also `git branch -d` each removed branch
+      --discard-dirty   with --worktrees: also remove merged worktrees that have
+                        uncommitted or untracked changes. Each one's changes are saved
+                        first as <git common dir>/ferros-storage-backups/<worktree>.patch
+                        (restore: git apply <patch>); a worktree whose patch cannot be
+                        written is kept. Changes inside submodules are not saved.
       --base <ref>      a worktree is merged when HEAD is an ancestor of this (origin/trunk)
       --fetch           git fetch the base ref's remote first
       --idle-days <n>   --targets idle threshold in days (7)
@@ -42,8 +47,8 @@ let usage = """
     stderr.
 
     never touched: --ignore'd worktrees, the primary checkout and the current worktree (sweep only), any
-    worktree with a fixture process running from its target/, and (for removal) any
-    worktree with uncommitted or untracked changes.
+    worktree with a fixture process running from its target/, and (for removal, unless
+    --discard-dirty) any worktree with uncommitted or untracked changes.
     """
 
 struct Options {
@@ -61,6 +66,7 @@ struct Options {
     var ignore: [String] = []
     var cache = true
     var foreground = false
+    var discardDirty = false
 }
 
 func fail(_ message: String) -> Never {
@@ -95,6 +101,7 @@ func parse(_ args: [String]) -> Options {
         case "--min-idle-hours": o.minIdleHours = number(arg)
         case "--no-cache": o.cache = false
         case "--foreground": o.foreground = true
+        case "--discard-dirty": o.discardDirty = true
         case "--ignore":
             o.ignore += value(arg).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
@@ -110,6 +117,7 @@ func parse(_ args: [String]) -> Options {
     } else if !(o.sweep || o.targets || o.worktrees) {
         fail("clean needs --sweep, --targets, --worktrees, or --all")
     }
+    if o.discardDirty && !o.worktrees { fail("--discard-dirty needs --worktrees or --all") }
     return o
 }
 
@@ -171,6 +179,10 @@ func frees(_ wt: Worktree, _ action: Action) -> UInt64 {
     }
 }
 
+func removesDirty(_ wt: Worktree, _ action: Action) -> Bool {
+    if case .remove = action { wt.dirty } else { false }
+}
+
 /// True when `pattern` names this worktree: its directory name, branch, or path.
 func matches(_ wt: Worktree, _ pattern: String) -> Bool {
     pattern == wt.name || pattern == wt.branch || pattern == wt.path
@@ -190,7 +202,7 @@ func decide(_ wt: Worktree, _ o: Options) -> Action {
     if (wt.idleDays ?? 0) * 24 < o.minIdleHours {
         return sweep ?? .keep("active < \(Int(o.minIdleHours))h")
     }
-    if o.worktrees && wt.merged && !wt.dirty { return .remove }
+    if o.worktrees && wt.merged && (!wt.dirty || o.discardDirty) { return .remove }
     let idle = (wt.idleDays ?? 0) >= o.idleDays
     if o.targets && isDirectory(wt.target) && (wt.merged || idle) { return .empty }
     if let sweep { return sweep }
@@ -252,7 +264,8 @@ func printTable(_ plan: Plan, _ o: Options) {
             .init(stale > 0 ? human(stale) : "-", { Term.size(stale, $0) }),
             .init(action.label, action.styled),
             .init(frees > 0 ? human(frees) : "-", { frees > 0 ? Term.bold($0) : Term.dim($0) }),
-            .init(action.reason, Term.dim),
+            .init(removesDirty(wt, action) ? "changes saved as patch" : action.reason,
+                  removesDirty(wt, action) ? Term.yellow : Term.dim),
         ])
     }
     print(table.render())
@@ -285,7 +298,8 @@ func printSummary(_ worktrees: [Worktree], _ plan: Plan, _ o: Options, free: UIn
 
 /// Carries out the plan. Trees are renamed into the trash (instant) and a background
 /// process deletes them, unless `foreground`.
-func execute(_ plan: Plan, repo: String, trash: String, branches: Bool, foreground: Bool) -> Bool {
+func execute(_ plan: Plan, repo: String, trash: String, backups: String, branches: Bool, foreground: Bool,
+             discardDirty: Bool) -> Bool {
     var ok = true
     func discard(_ path: String) -> Bool {
         foreground ? deleteTree(path) : moveToTrash(path, trash: trash)
@@ -304,9 +318,20 @@ func execute(_ plan: Plan, repo: String, trash: String, branches: Bool, foregrou
         // submodule's own changes too. Only a still-clean worktree is forced.
         let status = run("git", ["--no-optional-locks", "-C", wt.path, "status", "--porcelain",
                                  "--untracked-files=normal"])
-        guard status.ok && status.text.isEmpty else {
+        let clean = status.ok && status.text.isEmpty
+        guard clean || (discardDirty && status.ok) else {
             warn(Term.yellow("kept \(wt.name): changed since inspection"))
             return
+        }
+        if !clean {
+            guard let patch = savePatch(wt, to: backups) else {
+                warn(Term.red("kept \(wt.name): could not save its changes"))
+                lock.lock()
+                ok = false
+                lock.unlock()
+                return
+            }
+            print(Term.yellow("saved \(wt.name) changes: \(patch)"))
         }
         // Move the cache out first so `git worktree remove` sees only the checkout.
         _ = discard(wt.target)
@@ -336,6 +361,20 @@ func execute(_ plan: Plan, repo: String, trash: String, branches: Bool, foregrou
     }
     progress.finish()
     return ok
+}
+
+/// Writes a worktree's uncommitted and untracked changes (binary-safe) to
+/// `<backups>/<name>.patch`. Untracked files are marked intent-to-add first so the diff
+/// includes them; the worktree is about to be removed, so its index does not matter.
+/// Returns the patch path, or nil if anything failed.
+func savePatch(_ wt: Worktree, to backups: String) -> String? {
+    guard (try? FileManager.default.createDirectory(atPath: backups, withIntermediateDirectories: true)) != nil,
+          git(wt.path, "add", "--all", "--intent-to-add", ".").ok else { return nil }
+    let diff = git(wt.path, "diff", "--binary", "HEAD")
+    guard diff.ok, !diff.data.isEmpty else { return nil }
+    let path = backups + "/" + wt.name + ".patch"
+    guard (try? diff.data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else { return nil }
+    return path
 }
 
 // MARK: - main
@@ -378,7 +417,8 @@ printTable(plan, options)
 printSummary(worktrees, plan, options, free: before, stats: stats)
 guard options.apply, !plan.isEmpty else { exit(0) }
 
-let ok = execute(plan, repo: repo, trash: trash, branches: options.branches, foreground: options.foreground)
+let ok = execute(plan, repo: repo, trash: trash, backups: common.text + "/ferros-storage-backups",
+                 branches: options.branches, foreground: options.foreground, discardDirty: options.discardDirty)
 cache?.drop()
 if !options.foreground && spawnPurge(trash) {
     print(Term.dim("deleting in the background; disk space returns over the next few seconds"))

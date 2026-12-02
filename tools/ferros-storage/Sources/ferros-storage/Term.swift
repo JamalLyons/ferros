@@ -42,38 +42,52 @@ enum Term {
     }
 }
 
-/// Thread-safe "n/total" progress reporter on stderr.
-final class Progress {
+/// Thread-safe "n/total" progress reporter on stderr. Redraws at most every 33 ms on a
+/// terminal (a scan has thousands of steps); elsewhere prints a line every 10%.
+final class Progress: @unchecked Sendable {
     private let lock = NSLock()
-    private let total: Int
+    private var total: Int
     private let label: String
     private var done = 0
     private var lastDecile = -1
+    private var lastDraw: UInt64 = 0
 
     init(_ label: String, total: Int) {
         self.label = label
         self.total = max(total, 1)
-        draw(current: "")
+        draw(current: "", force: true)
+    }
+
+    func reset(total: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.total = max(total, 1)
+        done = 0
+        lastDecile = -1
+        draw(current: "", force: true)
     }
 
     func step(_ current: String) {
         lock.lock()
         defer { lock.unlock() }
         done += 1
-        draw(current: current)
+        draw(current: current, force: done == total)
     }
 
     func finish() {
         if Term.liveProgress { FileHandle.standardError.write(Data("\r\u{1B}[K".utf8)) }
     }
 
-    private func draw(current: String) {
+    private func draw(current: String, force: Bool) {
         if Term.liveProgress {
+            let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            guard force || now - lastDraw > 33_000_000 else { return }
+            lastDraw = now
             let width = 30
-            let filled = done * width / total
+            let filled = min(width, done * width / total)
             let bar = String(repeating: "#", count: filled) + String(repeating: ".", count: width - filled)
             let room = max(0, Term.columns - width - label.count - 20)
-            let line = "\r\u{1B}[K\(label) [\(bar)] \(done)/\(total) \(current.prefix(room))"
+            let line = "\r\u{1B}[K\(label) [\(bar)] \(done)/\(total) \(current.suffix(room))"
             FileHandle.standardError.write(Data(line.utf8))
         } else {
             let decile = done * 10 / total
@@ -82,6 +96,24 @@ final class Progress {
             FileHandle.standardError.write(Data("\(label) \(done)/\(total)\n".utf8))
         }
     }
+}
+
+/// Human-readable size.
+func human(_ bytes: UInt64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"]
+    var value = Double(bytes)
+    var unit = 0
+    while value >= 1024 && unit < units.count - 1 {
+        value /= 1024
+        unit += 1
+    }
+    return unit < 2 ? "\(Int(value)) \(units[unit])" : String(format: "%.1f %@", value, units[unit])
+}
+
+/// Bytes free on the volume holding `path`, as Finder reports it (purgeable included).
+func freeSpace(_ path: String) -> UInt64? {
+    let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+    return values?.volumeAvailableCapacityForImportantUsage.map { UInt64(max(0, $0)) }
 }
 
 /// An ASCII table. Cells carry plain text for width and an optional styled rendering.

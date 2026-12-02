@@ -207,7 +207,13 @@ just storage clean --all --ignore t3-1234abcd --apply   # leave one worktree alo
 - `--targets` deletes `target/` of merged worktrees and of open ones idle at least `--idle-days` (7). Idle time comes from git (HEAD reflog, changed files), not `target/`, which rust-analyzer touches.
 - Never touched: the primary checkout and the worktree you run from (sweep only), a worktree active in the last `--min-idle-hours` (24), and any worktree with a fixture process running from its `target/`.
 
-Sizes count each inode once but cannot see APFS block sharing, so a freshly cloned `target/` frees less than its reported size.
+Sizes: `target` and `stale` are allocated bytes, matching `du`. `frees` is the APFS private size, the bytes no clone shares, which is what deleting returns: a freshly cloned `target/` reports gigabytes but frees almost nothing.
+
+Speed: a full scan of about 80 worktrees (280k files) takes about 1.8 s cold and 0.6 s warm.
+- Directories are read with `getattrlistbulk(2)`: one syscall returns sizes for a whole batch of entries.
+- Cargo units are walked in parallel on about as many threads as the machine has performance cores. More threads only add APFS lock contention.
+- Unit sizes are cached in `~/Library/Caches/ferros-storage`. A unit is walked again only when one of its directories' mtimes changed. The cache expires after 6 hours or after any clean. `--no-cache` runs stateless.
+- A clean renames trees into `<git dir>/ferros-storage-trash/` (instant), and a detached background process deletes them; the next run finishes any leftover trash. `--foreground` deletes in place and waits.
 
 ---
 

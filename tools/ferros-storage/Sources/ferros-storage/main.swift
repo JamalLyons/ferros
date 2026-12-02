@@ -4,6 +4,7 @@
 // one is an APFS clone of the primary checkout's cache and costs almost nothing, but it
 // diverges as it rebuilds, Cargo never deletes outputs it stopped using, and nothing
 // removes worktrees whose branch already merged. See CONTRIBUTING.md, "Disk usage".
+import Darwin
 import Foundation
 
 let usage = """
@@ -26,9 +27,16 @@ let usage = """
       --fetch           git fetch the base ref's remote first
       --idle-days <n>   --targets idle threshold in days (7)
       --stale-days <n>  --sweep unit age in days (2)
+      --no-cache        stateless: ignore and do not write the size cache
+                        (~/Library/Caches/ferros-storage). Every unit is walked.
+      --foreground      delete in this process and wait, instead of renaming into the
+                        trash and purging in a background process
       --min-idle-hours <n>  --worktrees/--targets: never touch a worktree active this
                         recently, merged or not (24). A worktree just created from trunk
                         has no commits yet and so looks merged.
+
+    sizes: "target" and "stale" are allocated bytes (what `du` shows); "frees" is the APFS
+    private size, the bytes no clone shares, which is what deleting actually returns.
 
     output: colors on a terminal only (NO_COLOR disables, FORCE_COLOR forces); progress on
     stderr.
@@ -51,6 +59,8 @@ struct Options {
     var staleDays = 2.0
     var minIdleHours = 24.0
     var ignore: [String] = []
+    var cache = true
+    var foreground = false
 }
 
 func fail(_ message: String) -> Never {
@@ -83,6 +93,8 @@ func parse(_ args: [String]) -> Options {
         case "--idle-days": o.idleDays = number(arg)
         case "--stale-days": o.staleDays = number(arg)
         case "--min-idle-hours": o.minIdleHours = number(arg)
+        case "--no-cache": o.cache = false
+        case "--foreground": o.foreground = true
         case "--ignore":
             o.ignore += value(arg).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
@@ -147,8 +159,15 @@ struct Plan {
     var prune: [Worktree] { with { if case .prune = $0 { true } else { false } } }
 
     var isEmpty: Bool { remove.isEmpty && empty.isEmpty && sweep.isEmpty && prune.isEmpty }
-    var bytes: UInt64 {
-        (remove + empty).reduce(0) { $0 + $1.targetBytes } + sweep.reduce(0) { $0 + $1.staleBytes }
+    /// Bytes the plan frees: private (unshared) bytes of what it deletes.
+    var bytes: UInt64 { actions.reduce(0) { $0 + frees($1.0, $1.1) } }
+}
+
+func frees(_ wt: Worktree, _ action: Action) -> UInt64 {
+    switch action {
+    case .remove, .empty: wt.targetUsage.privateBytes
+    case .sweep: wt.staleUsage.privateBytes
+    default: 0
     }
 }
 
@@ -206,7 +225,7 @@ func printTable(_ plan: Plan, _ o: Options) {
         }
     }
     let sorted = plan.actions.sorted {
-        order($0.1) != order($1.1) ? order($0.1) < order($1.1) : $0.0.targetBytes > $1.0.targetBytes
+        order($0.1) != order($1.1) ? order($0.1) < order($1.1) : $0.0.targetUsage.bytes > $1.0.targetUsage.bytes
     }
     for (wt, action) in sorted {
         var tags: [(String, (String) -> String)] = []
@@ -221,20 +240,16 @@ func printTable(_ plan: Plan, _ o: Options) {
         }
         let state = tags.map(\.0).joined(separator: ",")
         let styledState = Term.color ? tags.map { $0.1($0.0) }.joined(separator: ",") : state
-        let frees: UInt64 = {
-            switch action {
-            case .remove, .empty: wt.targetBytes
-            case .sweep: wt.staleBytes
-            default: 0
-            }
-        }()
+        let frees = frees(wt, action)
+        let target = wt.targetUsage.bytes
+        let stale = wt.staleUsage.bytes
         table.rows.append([
             .init(wt.name),
             .init(wt.branch.isEmpty ? String(wt.head.prefix(10)) : wt.branch, Term.dim),
             Table.Cell(state, { _ in styledState }),
             .init(wt.idleDays.map(fmtIdle) ?? "-"),
-            .init(wt.targetBytes > 0 ? human(wt.targetBytes) : "-", { Term.size(wt.targetBytes, $0) }),
-            .init(wt.staleBytes > 0 ? human(wt.staleBytes) : "-", { Term.size(wt.staleBytes, $0) }),
+            .init(target > 0 ? human(target) : "-", { Term.size(target, $0) }),
+            .init(stale > 0 ? human(stale) : "-", { Term.size(stale, $0) }),
             .init(action.label, action.styled),
             .init(frees > 0 ? human(frees) : "-", { frees > 0 ? Term.bold($0) : Term.dim($0) }),
             .init(action.reason, Term.dim),
@@ -243,12 +258,14 @@ func printTable(_ plan: Plan, _ o: Options) {
     print(table.render())
 }
 
-func printSummary(_ worktrees: [Worktree], _ plan: Plan, _ o: Options, free: UInt64?) {
-    let total = worktrees.reduce(0) { $0 + $1.targetBytes }
-    let stale = worktrees.reduce(0) { $0 + $1.staleBytes }
+func printSummary(_ worktrees: [Worktree], _ plan: Plan, _ o: Options, free: UInt64?, stats: String) {
+    let total = worktrees.reduce(Usage()) { $0 + $1.targetUsage }
+    let stale = worktrees.reduce(Usage()) { $0 + $1.staleUsage }
     print("")
-    print("\(Term.bold("\(worktrees.count)")) worktrees   target/ \(Term.size(total, human(total)))   stale \(Term.size(stale, human(stale)))"
+    print("\(Term.bold("\(worktrees.count)")) worktrees   target/ \(Term.size(total.bytes, human(total.bytes)))"
+        + " (\(human(total.privateBytes)) unshared)   stale \(Term.size(stale.bytes, human(stale.bytes)))"
         + (free.map { "   volume free \(Term.bold(human($0)))" } ?? ""))
+    print(Term.dim(stats))
     for (wt, action) in plan.actions {
         if case .skip(let why) = action { print(Term.cyan("skip \(wt.name): \(why)")) }
     }
@@ -266,40 +283,61 @@ func printSummary(_ worktrees: [Worktree], _ plan: Plan, _ o: Options, free: UIn
     }
 }
 
-func execute(_ plan: Plan, repo: String, branches: Bool) -> Bool {
+/// Carries out the plan. Trees are renamed into the trash (instant) and a background
+/// process deletes them, unless `foreground`.
+func execute(_ plan: Plan, repo: String, trash: String, branches: Bool, foreground: Bool) -> Bool {
     var ok = true
+    func discard(_ path: String) -> Bool {
+        foreground ? deleteTree(path) : moveToTrash(path, trash: trash)
+    }
     if !plan.prune.isEmpty { ok = git(repo, "worktree", "prune").ok && ok }
     let jobs = plan.remove.count + plan.empty.count + plan.sweep.count
-    let progress = Progress("cleaning", total: jobs)
-    defer { progress.finish() }
-    for wt in plan.remove {
+    let progress = Progress(foreground ? "deleting" : "cleaning", total: jobs)
+    // Removals run git; the others are renames. Both are independent per worktree.
+    let lock = NSLock()
+    let removeList = plan.remove
+    DispatchQueue.concurrentPerform(iterations: removeList.count) { i in
+        let wt = removeList[i]
         defer { progress.step(wt.name) }
-        // Delete the cache first so `git worktree remove` does not walk it. Git still
-        // refuses a worktree that gained changes since inspection, and the worktree stays.
-        _ = removeTree(wt.target)
+        // Move the cache out first so `git worktree remove` sees only the checkout. Git
+        // still refuses a worktree that gained changes since inspection; it stays.
+        _ = discard(wt.target)
         let out = git(repo, "worktree", "remove", wt.path)
         guard out.ok else {
             warn(Term.red("kept \(wt.name): \(out.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"))
+            lock.lock()
             ok = false
-            continue
+            lock.unlock()
+            return
         }
-        if branches && !wt.branch.isEmpty {
+    }
+    // `git branch -d` takes the packed-refs lock, so branches go one at a time.
+    if branches {
+        for wt in plan.remove where !wt.branch.isEmpty && !isDirectory(wt.path) {
             let del = git(repo, "branch", "-d", wt.branch)
             if !del.ok { warn("kept branch \(wt.branch): \(del.stderr.trimmingCharacters(in: .whitespacesAndNewlines))") }
         }
     }
     for wt in plan.empty {
-        ok = removeTree(wt.target) && ok
+        ok = discard(wt.target) && ok
         progress.step(wt.name)
     }
     for wt in plan.sweep {
-        for unit in wt.stale { ok = removeTree(unit) && ok }
+        for unit in wt.stale { ok = discard(unit.path) && ok }
         progress.step(wt.name)
     }
+    progress.finish()
     return ok
 }
 
 // MARK: - main
+
+// `_purge <trash>`: the detached background deleter started by a clean.
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "_purge" {
+    setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG)
+    purge(CommandLine.arguments[2])
+    exit(0)
+}
 
 let options = parse(Array(CommandLine.arguments.dropFirst()))
 let here = FileManager.default.currentDirectoryPath
@@ -312,15 +350,31 @@ if options.fetch, let remote = options.base.split(separator: "/").first {
     if !out.ok { warn("fetch failed: \(out.stderr)") }
 }
 
+let trash = trashDir(commonDir: common.text)
 let before = freeSpace(repo)
+// Trash left by an interrupted purge: finish it in the background.
+spawnPurge(trash)
+
+let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+let cache = options.cache ? UnitCache() : nil
 let worktrees = listWorktrees(repo: repo, here: here)
-inspect(worktrees, repo: repo, base: options.base, staleDays: options.staleDays)
+inspect(worktrees, repo: repo, base: options.base, staleDays: options.staleDays, cache: cache)
+cache?.save()
+let elapsed = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started) / 1e9
+let files = worktrees.reduce(0) { $0 + $1.targetUsage.files }
+let stats = String(format: "scanned %d files in %.2f s", files, elapsed)
+    + (cache.map { " (cache: \($0.hits) units reused, \($0.misses) walked)" } ?? " (no cache)")
+
 let plan = makePlan(worktrees, options)
 printTable(plan, options)
-printSummary(worktrees, plan, options, free: before)
+printSummary(worktrees, plan, options, free: before, stats: stats)
 guard options.apply, !plan.isEmpty else { exit(0) }
 
-let ok = execute(plan, repo: repo, branches: options.branches)
+let ok = execute(plan, repo: repo, trash: trash, branches: options.branches, foreground: options.foreground)
+cache?.drop()
+if !options.foreground && spawnPurge(trash) {
+    print(Term.dim("deleting in the background; disk space returns over the next few seconds"))
+}
 print("\(ok ? Term.green("done") : Term.red("done with errors"))"
     + ((before.flatMap { b in freeSpace(repo).map { "   volume free \(human(b)) -> \(Term.bold(human($0)))" } }) ?? ""))
 exit(ok ? 0 : 1)

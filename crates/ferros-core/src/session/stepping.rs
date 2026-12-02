@@ -118,6 +118,7 @@ impl Session
         self.state = SessionState::Running;
         self.last_stop = None;
         self.reset_selected_frame();
+        self.invalidate_stack_cache();
         Ok(())
     }
 
@@ -420,10 +421,10 @@ impl Session
     fn rearm(&mut self, entry: &BreakpointEntry) -> Result<()>
     {
         let trap = self.arch()?.trap_instruction();
-        if let Err(error) = self.backend.write_memory(entry.info.address, trap) {
+        if let Err(error) = self.write_backend_memory(entry.info.address, trap) {
             // Memory still contains originals. Disable the entry and all logical owners.
             self.mark_disabled(entry.info.id);
-            return Err(error.into());
+            return Err(error);
         }
         Ok(())
     }
@@ -508,6 +509,7 @@ impl Session
         self.state = SessionState::Running;
         self.last_stop = None;
         self.reset_selected_frame();
+        self.invalidate_stack_cache();
         Ok(())
     }
 
@@ -537,6 +539,7 @@ impl Session
             let event = self.backend.wait(remaining)?;
             if event.is_some() {
                 self.stop_generation = self.stop_generation.wrapping_add(1);
+                self.invalidate_stack_cache();
             }
             match (&event, self.stale_step) {
                 (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {

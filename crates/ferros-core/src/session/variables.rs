@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::Session;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::BinaryImage;
-use crate::types::Address;
+use crate::types::{Address, ThreadId};
 use crate::values::format::{FormatOptions, ValueFormatter, ValueView, format_raw};
 use crate::values::location::{Unavailable, ValueLocation};
 use crate::values::path::{Path, PathError, Place, Storage, evaluate};
@@ -41,7 +41,23 @@ impl Session
     /// As for [`Self::selected_frame_variables`].
     pub fn frame_variables(&mut self, index: usize) -> Result<Vec<Variable>>
     {
-        let trace = self.stack_trace_with_registers(index.saturating_add(1))?;
+        self.require_stopped()?;
+        let thread = self.selected_or_error()?;
+        self.frame_variables_for(thread, index)
+    }
+
+    /// Read the parameters and locals in scope for `index` of `thread`.
+    ///
+    /// `index` uses [`Self::stack_trace_for`] ordering. The selected thread and frame are
+    /// unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::stack_trace_for`], or when frame scopes cannot be read from the
+    /// image's debug information.
+    pub fn frame_variables_for(&mut self, thread: ThreadId, index: usize) -> Result<Vec<Variable>>
+    {
+        let trace = self.stack_trace_with_registers_for(thread, index.saturating_add(1))?;
         let frame = trace.frames().get(index).ok_or_else(|| {
             DebuggerError::InvalidArgument(format!("no frame {index} (the stack has {} frames)", trace.frames().len()))
         })?;

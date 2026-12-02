@@ -575,3 +575,93 @@ fn interrupt_ends_a_next_that_never_leaves_its_line()
         }
     });
 }
+
+#[test]
+fn non_selected_thread_can_be_inspected_and_stepped_by_thread_id()
+{
+    harness::run(|t| {
+        let fixture = fixture!("threads");
+        let mut d = t.launch_with_args(&fixture, &["0", "1"]);
+        let main = d.selected_thread().expect("main thread");
+        start(&mut d, &fixture, "worker_body");
+        while d
+            .wait(Some(Duration::from_millis(20)))
+            .expect("drain simultaneous stops")
+            .is_some()
+        {}
+        let worker = d.selected_thread().expect("stopped worker");
+        assert_ne!(worker, main);
+
+        // Select `main` so `worker` is a non-selected thread.
+        d.select_thread(main).expect("select main");
+        let main_before = d.read_registers_for(main).expect("main registers");
+
+        let trace = d.stack_trace_with_registers_for(worker, 64).expect("worker trace");
+        assert_eq!(d.selected_thread(), Some(main));
+        assert!(trace.frames().iter().all(|frame| frame.thread == worker));
+        assert!(
+            trace.frames()[0]
+                .symbol
+                .as_ref()
+                .is_some_and(|symbol| symbol.display_name().ends_with("::worker_body")),
+            "unexpected worker frame: {:?}",
+            trace.frames()[0]
+        );
+        let worker_line_before = trace.frames()[0]
+            .location
+            .as_ref()
+            .and_then(|location| location.line)
+            .expect("worker source line");
+        assert_eq!(worker_line_before, fixture.marker_line("worker_body"));
+
+        // Step the non-selected `worker` thread over one source line.
+        d.step_over_for(worker).expect("step_over_for worker");
+        assert_eq!(d.selected_thread(), Some(main));
+        stepped(&mut d, worker);
+        // Stopping selects the thread named by the stop event, as documented.
+        assert_eq!(d.selected_thread(), Some(worker));
+
+        let after_over = d.stack_trace_with_registers_for(worker, 64).expect("worker after step_over");
+        assert!(after_over.frames().iter().all(|frame| frame.thread == worker));
+        let worker_line_after = after_over.frames()[0]
+            .location
+            .as_ref()
+            .and_then(|location| location.line)
+            .expect("worker line after step_over");
+        assert_eq!(worker_line_after, worker_line_before + 1);
+
+        let main_after = d.read_registers_for(main).expect("main registers after step_over");
+        assert_eq!(main_after.pc, main_before.pc, "selected main thread moved");
+        assert_eq!(main_after.sp, main_before.sp, "selected main thread changed frame");
+
+        // Switch selection back to `main` and step `worker` out of `worker_body`.
+        d.select_thread(main).expect("reselect main");
+        let depth_before_out = d.stack_trace_for(worker, 64).expect("worker trace before step_out").len();
+        d.step_out_for(worker).expect("step_out_for worker");
+        assert_eq!(d.selected_thread(), Some(main));
+        stepped(&mut d, worker);
+        assert_eq!(d.selected_thread(), Some(worker));
+
+        let after_out = d.stack_trace_for(worker, 64).expect("worker trace after step_out");
+        assert!(
+            after_out.len() < depth_before_out,
+            "expected fewer frames after step_out ({} < {})",
+            after_out.len(),
+            depth_before_out
+        );
+        assert!(
+            !after_out[0]
+                .symbol
+                .as_ref()
+                .is_some_and(|symbol| symbol.display_name().ends_with("::worker_body")),
+            "worker still inside worker_body: {:?}",
+            after_out[0]
+        );
+        let main_after_out = d.read_registers_for(main).expect("main registers after step_out");
+        assert_eq!(main_after_out.pc, main_before.pc, "selected main thread moved on step_out");
+        assert_eq!(
+            main_after_out.sp, main_before.sp,
+            "selected main thread changed frame on step_out"
+        );
+    });
+}

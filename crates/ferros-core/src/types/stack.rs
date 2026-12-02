@@ -58,7 +58,7 @@ impl FrameRegisters
 }
 
 /// Logical and physical frame data from one unwind of a stopped thread.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct StackTrace
 {
     pub(crate) frames: Vec<StackFrame>,
@@ -66,7 +66,7 @@ pub struct StackTrace
     physical_frames: Vec<PhysicalFrame>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct PhysicalFrame
 {
     /// Exclusive end of the logical frames produced for this physical frame.
@@ -105,6 +105,26 @@ impl StackTrace
             logical_end: self.frames.len(),
             registers,
         });
+    }
+
+    pub(crate) fn truncate(&mut self, max_frames: usize)
+    {
+        if self.frames.len() <= max_frames {
+            return;
+        }
+        self.frames.truncate(max_frames);
+        self.lookups.truncate(max_frames);
+        if max_frames == 0 {
+            self.physical_frames.clear();
+            return;
+        }
+        let keep = self.physical_frames.partition_point(|frame| frame.logical_end <= max_frames);
+        if keep < self.physical_frames.len() && (keep == 0 || self.physical_frames[keep - 1].logical_end < max_frames) {
+            self.physical_frames[keep].logical_end = max_frames;
+            self.physical_frames.truncate(keep + 1);
+        } else {
+            self.physical_frames.truncate(keep);
+        }
     }
 }
 

@@ -99,7 +99,27 @@ impl Session
     /// information or installing a temporary breakpoint. Requires a selected thread.
     pub fn step_over(&mut self) -> Result<()>
     {
-        self.start_line_step(Mode::Over)
+        self.require_stopped()?;
+        let thread = self.selected_or_error()?;
+        self.step_over_for(thread)
+    }
+
+    /// Advance `thread` to the next source line, stepping over calls, leaving every other
+    /// thread suspended.
+    ///
+    /// Follows the same policy as [`step_over`](Self::step_over), except that `thread`
+    /// rather than the selected thread is stepped. `thread`'s held signal is discarded once
+    /// the step starts it; a deferred or failed start keeps it held, and peers keep theirs.
+    /// The selected thread is unchanged while running and becomes the stopping thread once
+    /// `wait` delivers the stop.
+    ///
+    /// # Errors
+    ///
+    /// As for [`step_over`](Self::step_over), plus [`DebuggerError::ThreadNotFound`] if
+    /// `thread` is not one of the process's threads.
+    pub fn step_over_for(&mut self, thread: ThreadId) -> Result<()>
+    {
+        self.start_line_step(thread, Mode::Over)
     }
 
     /// Advance the selected thread into a call that has source information.
@@ -114,7 +134,23 @@ impl Session
     /// As for [`step_over`](Self::step_over).
     pub fn step_into(&mut self) -> Result<()>
     {
-        self.start_line_step(Mode::Into)
+        self.require_stopped()?;
+        let thread = self.selected_or_error()?;
+        self.step_into_for(thread)
+    }
+
+    /// Advance `thread` into a call that has source information, leaving every other
+    /// thread suspended.
+    ///
+    /// Follows the same policy as [`step_into`](Self::step_into), except that `thread`
+    /// rather than the selected thread is stepped.
+    ///
+    /// # Errors
+    ///
+    /// As for [`step_over_for`](Self::step_over_for).
+    pub fn step_into_for(&mut self, thread: ThreadId) -> Result<()>
+    {
+        self.start_line_step(thread, Mode::Into)
     }
 
     /// Run the selected thread to its caller, using the caller's SP to distinguish
@@ -130,13 +166,31 @@ impl Session
     /// when unwinding cannot recover a caller.
     pub fn step_out(&mut self) -> Result<()>
     {
-        self.start_line_step(Mode::Out)
-    }
-
-    fn start_line_step(&mut self, mode: Mode) -> Result<()>
-    {
         self.require_stopped()?;
         let thread = self.selected_or_error()?;
+        self.step_out_for(thread)
+    }
+
+    /// Run `thread` to its caller, leaving every other thread suspended.
+    ///
+    /// Follows the same policy as [`step_out`](Self::step_out), except that `thread`
+    /// rather than the selected thread is stepped out.
+    ///
+    /// # Errors
+    ///
+    /// As for [`step_out`](Self::step_out), plus [`DebuggerError::ThreadNotFound`] if
+    /// `thread` is not one of the process's threads.
+    pub fn step_out_for(&mut self, thread: ThreadId) -> Result<()>
+    {
+        self.start_line_step(thread, Mode::Out)
+    }
+
+    fn start_line_step(&mut self, thread: ThreadId, mode: Mode) -> Result<()>
+    {
+        self.require_stopped()?;
+        if !self.threads.contains(&thread) {
+            return Err(DebuggerError::ThreadNotFound(thread.0));
+        }
         self.carry_last_signal();
         self.interrupt_requested = false;
         if let Some(event) = self.backend_wait(Some(std::time::Duration::ZERO))? {
@@ -151,6 +205,7 @@ impl Session
                 self.state = SessionState::Running;
                 self.last_stop = None;
                 self.reset_selected_frame();
+                self.invalidate_stack_cache();
                 return Ok(());
             }
         }
@@ -176,7 +231,7 @@ impl Session
             cleanup_pending: false,
         };
         let result = if mode == Mode::Out {
-            let frames = self.stack_trace(32)?;
+            let frames = self.stack_trace_for(thread, 32)?;
             let mut physical = frames.iter().filter(|frame| !frame.is_inlined());
             let current = physical.next();
             let caller = physical.next();

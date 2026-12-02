@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ferros_core::controller::{Controller, ControllerEvent};
+use ferros_core::controller::{Controller, ControllerEvent, Output};
 use ferros_core::{Result, StopEvent};
 use ferros_utils::warn;
 
@@ -40,13 +40,19 @@ pub fn install() -> Arc<AtomicBool>
 }
 
 /// Wait until the controller publishes the running debuggee's stop, sending an interrupt
-/// request whenever `flag` is set, and once when `jobs` reports Ctrl-Z.
+/// request whenever `flag` is set, and once when `jobs` reports Ctrl-Z. Captured output
+/// published before the stop goes to `output`, in order.
 ///
 /// # Errors
 ///
 /// The controller's wait error ([`ControllerEvent::WaitFailed`]), or the controller has
 /// stopped.
-pub fn wait_for_stop(controller: &Controller, flag: &AtomicBool, jobs: &dyn JobControl) -> Result<StopEvent>
+pub fn wait_for_stop(
+    controller: &Controller,
+    flag: &AtomicBool,
+    jobs: &dyn JobControl,
+    output: &mut dyn FnMut(Output),
+) -> Result<StopEvent>
 {
     let mut suspending = false;
     loop {
@@ -62,8 +68,9 @@ pub fn wait_for_stop(controller: &Controller, flag: &AtomicBool, jobs: &dyn JobC
         match controller.next_event(Some(WAIT_SLICE))? {
             Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(event),
             Some(ControllerEvent::WaitFailed(error)) => return Err(error),
-            // `Continued` needs nothing here. A new event kind (for example target output)
-            // must get its own arm: it is dropped otherwise.
+            Some(ControllerEvent::Output(text)) => output(text),
+            // `Continued` needs nothing here. A new event kind must get its own arm: it is
+            // dropped otherwise.
             Some(_) | None => {}
         }
     }

@@ -1,0 +1,226 @@
+//! Capture of a launched program's stdout and stderr (issue #453): the controller
+//! publishes them as `ControllerEvent::Output`, drained before `Exited`, and
+//! `ferros launch --capture-output` keeps them off ferros's stdout.
+#![cfg(target_os = "macos")]
+
+use std::io::Read;
+use std::time::Duration;
+
+use ferros_core::controller::{
+    CaptureEndpoints, Controller, ControllerEvent, ControllerOptions, OutputStream, ResumeMode, StdioCapture, Target,
+};
+use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent};
+use ferros_macos::launch::FifoCapture;
+use ferros_tests::transcript::{self, normalize};
+use ferros_tests::{fixture, harness};
+
+/// Long enough for any event here; a hang fails instead of blocking.
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Bytes of `x` the fixture writes right before it exits (`TAIL_BYTES` there).
+const TAIL_BYTES: usize = 200_000;
+
+/// A reader that reads at most [`SLOW_READ`] bytes at a time and sleeps
+/// [`SLOW_PAUSE`] before each read, so bytes are still in the FIFO when the program
+/// exits.
+struct Slow(Box<dyn Read + Send>);
+
+/// Most bytes one [`Slow`] read returns.
+const SLOW_READ: usize = 4096;
+
+/// Pause before each [`Slow`] read. A full FIFO (64 KiB) then takes about 160 ms to
+/// drain, well inside the controller's one-second drain timeout.
+const SLOW_PAUSE: Duration = Duration::from_millis(10);
+
+impl Read for Slow
+{
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize>
+    {
+        std::thread::sleep(SLOW_PAUSE);
+        let len = buffer.len().min(SLOW_READ);
+        self.0.read(&mut buffer[..len])
+    }
+}
+
+/// [`FifoCapture`] with [`Slow`] readers.
+struct SlowCapture(FifoCapture);
+
+impl StdioCapture for SlowCapture
+{
+    fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+    {
+        let mut endpoints = self.0.open()?;
+        endpoints.stdout.reader = Box::new(Slow(endpoints.stdout.reader));
+        endpoints.stderr.reader = Box::new(Slow(endpoints.stderr.reader));
+        Ok(endpoints)
+    }
+}
+
+/// Text collected from `Output` events, per stream.
+#[derive(Default)]
+struct Collected
+{
+    stdout: String,
+    stderr: String,
+}
+
+impl Collected
+{
+    /// Read events until the first `Stopped` or `Exited`, collecting output; return it.
+    fn until_stop(&mut self, controller: &Controller) -> ControllerEvent
+    {
+        loop {
+            match controller.next_event(Some(TIMEOUT)).expect("controller alive") {
+                Some(ControllerEvent::Output(output)) => match output.stream {
+                    OutputStream::Stdout => self.stdout.push_str(&output.text),
+                    OutputStream::Stderr => self.stderr.push_str(&output.text),
+                },
+                Some(ControllerEvent::Continued) => {}
+                Some(event) => return event,
+                None => panic!("no stop within {TIMEOUT:?}"),
+            }
+        }
+    }
+}
+
+/// A capturing controller publishes the fixture's stdout and stderr as output events with
+/// the right stream and text, and the last bytes, written just before `exit`, arrive
+/// before `Exited`. Nothing follows `Exited`. The readers are throttled ([`Slow`]), so
+/// the FIFO still holds the tail when the exit is seen: without the drain, `Exited` would
+/// come first.
+#[test]
+fn output_events_carry_both_streams_and_precede_the_exit()
+{
+    harness::run(|t| {
+        let fixture = fixture!("stdio_streams");
+        // Every process carrying the tag is killed when the test ends or fails.
+        let tag = t.tag();
+        let controller = Controller::spawn_capturing(
+            ferros_macos::new_session().expect("session"),
+            ControllerOptions::default(),
+            Box::new(SlowCapture(FifoCapture::new())),
+        );
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+            .expect("launch");
+        controller
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "stdio_streams.rs".into(),
+                line: fixture.marker_line("after_first_lines"),
+            })
+            .expect("breakpoint");
+
+        let mut collected = Collected::default();
+        controller.resume(ResumeMode::Continue).expect("resume");
+        let stop = collected.until_stop(&controller);
+        assert!(
+            matches!(stop, ControllerEvent::Stopped(StopEvent::Breakpoint { .. })),
+            "{stop:?}"
+        );
+
+        controller.resume(ResumeMode::Continue).expect("resume to exit");
+        let exit = collected.until_stop(&controller);
+        assert!(
+            matches!(exit, ControllerEvent::Exited(StopEvent::Exited { code: 3 })),
+            "{exit:?}"
+        );
+
+        let expected_stdout = format!("out: first line\n{}\nout: last line\n", "x".repeat(TAIL_BYTES));
+        assert!(
+            collected.stdout == expected_stdout,
+            "stdout before Exited: {} bytes, ends {:?}",
+            collected.stdout.len(),
+            &collected.stdout[collected.stdout.len().saturating_sub(40)..]
+        );
+        assert_eq!(collected.stderr, "err: first line\nerr: last line\n");
+
+        let late = controller
+            .next_event(Some(Duration::from_millis(200)))
+            .expect("controller alive");
+        assert!(late.is_none(), "an event after Exited: {late:?}");
+    });
+}
+
+/// A relaunch gets fresh capture endpoints: the second process's output is captured too.
+#[test]
+fn a_relaunched_program_is_captured_again()
+{
+    harness::run(|t| {
+        let fixture = fixture!("stdio_streams");
+        let tag = t.tag();
+        let controller = Controller::spawn_capturing(
+            ferros_macos::new_session().expect("session"),
+            ControllerOptions::default(),
+            Box::new(FifoCapture::new()),
+        );
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+            .expect("launch");
+        for run in 0..2 {
+            if run > 0 {
+                controller.relaunch().expect("relaunch");
+            }
+            let mut collected = Collected::default();
+            controller.resume(ResumeMode::Continue).expect("resume");
+            let exit = collected.until_stop(&controller);
+            assert!(
+                matches!(exit, ControllerEvent::Exited(StopEvent::Exited { code: 3 })),
+                "run {run}: {exit:?}"
+            );
+            assert!(collected.stdout.starts_with("out: first line\n"), "run {run}");
+            assert!(collected.stdout.ends_with("\nout: last line\n"), "run {run}");
+            assert_eq!(collected.stderr, "err: first line\nerr: last line\n", "run {run}");
+        }
+    });
+}
+
+/// `ferros launch --capture-output`: the program's output never reaches ferros's stdout,
+/// which holds only ferros's lines; it is printed on ferros's stderr, all of it before
+/// ferros reports the exit.
+#[test]
+fn capture_output_keeps_program_output_off_ferros_stdout()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let tag = t.tag();
+        let run = transcript::launch_batch_with(
+            &tag,
+            &fixture!("stdio_streams"),
+            &["--capture-output"],
+            &[],
+            &["continue"],
+            None,
+        );
+        assert!(run.status.success(), "status {}: {}", run.status, run.stderr);
+        let stdout = normalize(&run.stdout);
+        assert!(
+            stdout == "launched process <pid>\n(ferros) continue\nprocess exited with status 3\n",
+            "program output on ferros's stdout ({} bytes), starts {:?}",
+            stdout.len(),
+            &stdout[..stdout.len().min(120)]
+        );
+        for line in "out: first line\nerr: first line\nout: last line\nerr: last line\n".lines() {
+            assert!(run.stderr.contains(&format!("{line}\n")), "{line:?} missing from stderr");
+        }
+        assert!(
+            run.stderr.contains(&"x".repeat(TAIL_BYTES)),
+            "the tail is missing from stderr"
+        );
+        assert_eq!(harness::tagged_pids(tag.as_str()), Vec::<u32>::new());
+    });
+}
+
+/// Without `--capture-output` the program shares ferros's streams, as before.
+#[test]
+fn without_capture_output_the_program_shares_ferros_streams()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let tag = t.tag();
+        let run = transcript::launch_batch(&tag, &fixture!("stdio_streams"), &[], &["continue"]);
+        assert!(run.status.success(), "status {}: {}", run.status, run.stderr);
+        assert!(run.stdout.contains("out: first line\n"));
+        assert!(run.stdout.ends_with("\nout: last line\nprocess exited with status 3\n"));
+        assert_eq!(run.stderr, "err: first line\nerr: last line\n");
+    });
+}

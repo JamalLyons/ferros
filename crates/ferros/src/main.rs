@@ -44,15 +44,8 @@ enum Commands
     {
         #[command(flatten)]
         script: Script,
-        /// Feed FILE to the program's stdin. Terminal reads otherwise stop the background
-        /// program with SIGTTIN; piped commands give it /dev/null; batch stdin is inherited
-        #[arg(long, value_name = "FILE")]
-        stdin: Option<PathBuf>,
-        /// Give the program the terminal while it runs, so it can read typed input and
-        /// change terminal settings. Ctrl-C and Ctrl-Z then stop the program with
-        /// SIGINT and SIGTSTP. Ferros takes the terminal back at each stop
-        #[arg(long)]
-        terminal: bool,
+        #[command(flatten)]
+        streams: Streams,
         /// Path to the executable to launch
         program: PathBuf,
         /// Arguments passed to the program (after `--`)
@@ -69,6 +62,26 @@ enum Commands
     },
     /// Print the directory that holds the Ferros log files
     FindLogs,
+}
+
+/// Where a launched program's standard streams go.
+#[derive(Args, Debug)]
+struct Streams
+{
+    /// Feed FILE to the program's stdin. Terminal reads otherwise stop the background
+    /// program with SIGTTIN; piped commands give it /dev/null; batch stdin is inherited
+    #[arg(long, value_name = "FILE")]
+    stdin: Option<PathBuf>,
+    /// Give the program the terminal while it runs, so it can read typed input and
+    /// change terminal settings. Ctrl-C and Ctrl-Z then stop the program with
+    /// SIGINT and SIGTSTP. Ferros takes the terminal back at each stop
+    #[arg(long)]
+    terminal: bool,
+    /// Capture the program's stdout and stderr instead of sharing ferros's: ferros
+    /// reads both and prints them on its own stderr, in order with its output, so
+    /// its stdout carries only ferros's lines
+    #[arg(long)]
+    capture_output: bool,
 }
 
 /// Commands to run instead of reading them interactively.
@@ -137,21 +150,26 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         }
     };
 
-    let (script, mut target, stdin_file, give_terminal) = match cli.command {
+    let (script, mut target, stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
         Commands::Launch {
             script,
-            stdin,
-            terminal,
+            streams,
             program,
             args,
         } => {
             let spec = LaunchSpec::new(absolute(&program))
                 .args(args)
                 .process_group(ProcessGroup::New);
-            (script, Target::Launch(spec), stdin, terminal)
+            (
+                script,
+                Target::Launch(spec),
+                streams.stdin,
+                streams.terminal,
+                streams.capture_output,
+            )
         }
-        Commands::Attach { script, pid } => (script, Target::Attach(ProcessId::from(pid)), None, false),
+        Commands::Attach { script, pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
     };
 
     // Logs go to a file so the session output stays deterministic (no timestamps, no colour).
@@ -189,7 +207,19 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         }
     };
 
-    if run_session(target, mode, &mut *jobs) {
+    let capture = if capture_output {
+        match platform::stdio_capture() {
+            Ok(capture) => Some(capture),
+            Err(error) => {
+                eprintln!("error: --capture-output: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+
+    if run_session(target, mode, &mut *jobs, capture) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -265,7 +295,12 @@ fn debuggee_stdin(file: Option<PathBuf>, mode: &Mode) -> StdioSpec
 }
 
 /// Start the session and run the command loop. Returns `true` when nothing failed.
-fn run_session(target: Target, mode: Mode, jobs: &mut dyn JobControl) -> bool
+fn run_session(
+    target: Target,
+    mode: Mode,
+    jobs: &mut dyn JobControl,
+    capture: Option<Box<dyn ferros_core::controller::StdioCapture>>,
+) -> bool
 {
     let stdout = io::stdout();
     let stderr = io::stderr();
@@ -288,7 +323,8 @@ fn run_session(target: Target, mode: Mode, jobs: &mut dyn JobControl) -> bool
     // ours afterwards so signals received while a command runs reach wait_for_stop.
     // At the prompt Ctrl-C is a raw-mode key, handled by the editor itself.
     let interrupt = repl::interrupt::install();
-    let started = create_session().and_then(|session| Debugger::start(session, target, platform::terminal_signals()));
+    let started =
+        create_session().and_then(|session| Debugger::start(session, target, platform::terminal_signals(), capture));
     let (mut debugger, message) = match started {
         Ok(started) => started,
         Err(error) => {

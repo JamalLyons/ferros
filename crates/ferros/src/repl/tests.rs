@@ -54,7 +54,7 @@ fn run_with(
     terminal_signals: TerminalSignals,
 ) -> Transcript
 {
-    let (mut debugger, _) = Debugger::start(session(mock), target, terminal_signals).expect("start");
+    let (mut debugger, _) = Debugger::start(session(mock), target, terminal_signals, None).expect("start");
     let mut out = Vec::new();
     let mut err = Vec::new();
     let ok = super::run(
@@ -480,6 +480,7 @@ fn interrupt_flag_interrupts_a_running_process()
         session(&mock),
         Target::Launch(LaunchSpec::new("/bin/prog")),
         TEST_TERMINAL_SIGNALS,
+        None,
     )
     .expect("start");
     debugger
@@ -487,7 +488,7 @@ fn interrupt_flag_interrupts_a_running_process()
         .resume(ferros_core::controller::ResumeMode::Continue)
         .expect("resume");
     let flag = AtomicBool::new(true);
-    let event = super::interrupt::wait_for_stop(&debugger.controller, &flag, &NoJobControl).expect("wait");
+    let event = super::interrupt::wait_for_stop(&debugger.controller, &flag, &NoJobControl, &mut |_| {}).expect("wait");
     assert_eq!(event, StopEvent::Interrupted { thread: None });
 }
 

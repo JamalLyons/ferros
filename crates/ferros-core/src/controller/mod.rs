@@ -43,7 +43,15 @@
 //! [`ControllerEvent::WaitFailed`] for that run, unless a [`Request::Kill`] ends it first.
 //! A [`Request::Kill`] always publishes its own [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end
 //! that only cares about the next run can [`drain_events`](Controller::drain_events)
-//! before it resumes.
+//! before it resumes. The event channel is unbounded (a bound is issue #466).
+//!
+//! ## Captured output
+//!
+//! A controller made with [`Controller::spawn_capturing`] publishes what a launched
+//! program writes to stdout and stderr as [`ControllerEvent::Output`], on the same
+//! channel, and drains both streams before it publishes that process's
+//! [`ControllerEvent::Exited`]. The platform makes the OS endpoints; [`stdio`] has the
+//! details.
 //!
 //! ## Shutdown
 //!
@@ -83,6 +91,7 @@
 //! ```
 
 pub mod inspect;
+pub mod stdio;
 mod worker;
 
 use std::fmt;
@@ -91,6 +100,7 @@ use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
 
 pub use self::inspect::{Evaluation, RenderedValue, StopDetails, ValueOrigin};
+pub use self::stdio::{CaptureEndpoints, CapturedStream, Output, OutputStream, StdioCapture};
 use crate::backend::{LaunchSpec, LoadedImage, StopEvent};
 use crate::error::{DebuggerError, Result};
 use crate::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, Session, SessionState};
@@ -373,6 +383,10 @@ pub enum ControllerEvent
     /// Waiting for the running program failed; the controller stops waiting until the
     /// next resume.
     WaitFailed(DebuggerError),
+    /// The launched program wrote to a captured stream ([`Controller::spawn_capturing`]).
+    /// Published in the order read, before the [`Exited`](Self::Exited) of its process
+    /// (see [`stdio`]).
+    Output(Output),
 }
 
 /// A message to the worker.
@@ -444,11 +458,30 @@ impl Controller
     #[must_use]
     pub fn spawn(session: Session, options: ControllerOptions) -> Self
     {
+        Self::spawn_with(session, options, None)
+    }
+
+    /// [`spawn`](Self::spawn), and capture the stdout and stderr of every launched
+    /// program: `capture` makes their endpoints at each launch, and what the program
+    /// writes is published as [`ControllerEvent::Output`] instead of reaching the
+    /// debugger's own streams. An attached program's output is not captured.
+    ///
+    /// # Panics
+    ///
+    /// When the operating system cannot start a thread.
+    #[must_use]
+    pub fn spawn_capturing(session: Session, options: ControllerOptions, capture: Box<dyn StdioCapture>) -> Self
+    {
+        Self::spawn_with(session, options, Some(capture))
+    }
+
+    fn spawn_with(session: Session, options: ControllerOptions, capture: Option<Box<dyn StdioCapture>>) -> Self
+    {
         let (requests, inbox) = mpsc::channel();
         let (publish, events) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("ferros-controller".to_owned())
-            .spawn(move || worker::Worker::new(session, options, inbox, publish).run())
+            .spawn(move || worker::Worker::new(session, options, inbox, publish, capture).run())
             .expect("spawn the controller thread");
         Self {
             requests,

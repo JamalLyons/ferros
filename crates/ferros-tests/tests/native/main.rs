@@ -31,6 +31,7 @@ mod signal_tracing;
 mod single_step;
 mod smoke;
 mod source_breakpoints;
+mod stdio_capture;
 mod stepping;
 mod symbols;
 mod types;

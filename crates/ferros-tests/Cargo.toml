@@ -103,6 +103,11 @@ path = "fixtures/step_races.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-stdio_streams"
+path = "fixtures/stdio_streams.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-hot_loop"
 path = "fixtures/hot_loop.rs"
 test = false

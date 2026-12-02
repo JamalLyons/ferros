@@ -16,6 +16,13 @@
 //! `error: <message>` on the error stream and the loop continues; [`run`] reports
 //! whether any command failed. At `quit` or the end of input a launched process is
 //! killed and an attached one is detached.
+//!
+//! By default a launched program shares ferros's stdout and stderr. With a
+//! [`StdioCapture`] ([`Debugger::start`], `launch --capture-output`) its output comes
+//! through the controller instead, and the loop writes both of its streams to
+//! [`Ctx::err`], in the order published: ferros's stdout then carries only ferros's own
+//! lines, as the JSON and DAP front ends will need. Output written before an exit is
+//! printed before the exit line.
 
 pub mod commands;
 pub mod interrupt;
@@ -30,7 +37,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferros_core::backend::ProcessGroup;
 pub use ferros_core::controller::Target;
-use ferros_core::controller::{Controller, ControllerOptions, Released, ResumeMode, Status};
+use ferros_core::controller::{
+    Controller, ControllerEvent, ControllerOptions, Output, Released, ResumeMode, Status, StdioCapture,
+};
 use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent, ThreadId};
 use ferros_utils::warn;
 
@@ -65,7 +74,8 @@ pub struct Debugger
 impl Debugger
 {
     /// Move `session`, which has no process yet, to a controller thread, then launch or
-    /// attach to `target`.
+    /// attach to `target`. With `capture`, a launched program's stdout and stderr are
+    /// captured ([`Controller::spawn_capturing`]) and printed by the loop.
     ///
     /// Returns the debugger and the line to print (`launched process <pid>` or
     /// `attached to process <pid>`).
@@ -73,14 +83,21 @@ impl Debugger
     /// # Errors
     ///
     /// The launch or attach error of the session.
-    pub fn start(session: Session, target: Target, terminal_signals: TerminalSignals)
-    -> ferros_core::Result<(Self, String)>
+    pub fn start(
+        session: Session,
+        target: Target,
+        terminal_signals: TerminalSignals,
+        capture: Option<Box<dyn StdioCapture>>,
+    ) -> ferros_core::Result<(Self, String)>
     {
         let options = ControllerOptions {
             suppress_on_continue: terminal_signals.suppress_on_continue.to_vec(),
             ..ControllerOptions::default()
         };
-        let controller = Controller::spawn(session, options);
+        let controller = match capture {
+            Some(capture) => Controller::spawn_capturing(session, options, capture),
+            None => Controller::spawn(session, options),
+        };
         let launched = matches!(target, Target::Launch(_));
         let pid = controller.start(target)?;
         let message = if launched {
@@ -113,6 +130,24 @@ impl Debugger
             Released::Detached(pid) => format!("detached from process {}", pid.0),
         }))
     }
+
+    /// Write the captured output already published (late bytes after a stop, the output
+    /// before a kill) to `err`; other queued events are dropped.
+    fn print_queued_output(&self, err: &mut dyn Write)
+    {
+        for event in self.controller.drain_events() {
+            if let ControllerEvent::Output(output) = event {
+                print_output(&output, err);
+            }
+        }
+    }
+}
+
+/// Write captured `output`, from either program stream, to `err`.
+fn print_output(output: &Output, err: &mut dyn Write)
+{
+    let _ = err.write_all(output.text.as_bytes());
+    let _ = err.flush();
 }
 
 /// What a command can reach.
@@ -122,6 +157,8 @@ pub struct Ctx<'a>
     pub debugger: &'a mut Debugger,
     /// Standard output of the command.
     pub out: &'a mut dyn Write,
+    /// Where captured program output goes (command errors are printed by the loop).
+    pub err: &'a mut dyn Write,
     /// Set by the Ctrl-C handler.
     pub interrupt: &'a AtomicBool,
     /// Ctrl-Z and the terminal foreground while the program runs.
@@ -179,13 +216,17 @@ impl Ctx<'_>
         self.interrupt.store(false, Ordering::SeqCst);
         let group = self.program_group()?;
         self.jobs.program_runs(group).map_err(|error| job_error(&error))?;
-        // Events of earlier requests (a kill) are not this run's stop.
-        let _ = self.debugger.controller.drain_events();
+        // Events of earlier requests (a kill) are not this run's stop; their output is
+        // still printed.
+        self.debugger.print_queued_output(self.err);
         if let Err(error) = self.debugger.controller.resume(mode) {
             let _ = self.jobs.program_stopped();
             return Err(error.into());
         }
-        let waited = interrupt::wait_for_stop(&self.debugger.controller, self.interrupt, &*self.jobs);
+        let err = &mut *self.err;
+        let waited = interrupt::wait_for_stop(&self.debugger.controller, self.interrupt, &*self.jobs, &mut |output| {
+            print_output(&output, err);
+        });
         let suspend = self.jobs.program_stopped();
         let event = waited?;
         self.print_stop(&event)?;
@@ -381,6 +422,7 @@ pub fn run<R: BufRead>(
         let mut ctx = Ctx {
             debugger,
             out,
+            err,
             interrupt,
             jobs: &mut *jobs,
         };
@@ -397,7 +439,9 @@ pub fn run<R: BufRead>(
         }
     }
     input.finish();
-    match debugger.finish() {
+    let finished = debugger.finish();
+    debugger.print_queued_output(err);
+    match finished {
         Ok(Some(line)) => {
             let _ = writeln!(out, "{line}");
         }

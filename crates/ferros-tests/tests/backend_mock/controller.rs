@@ -5,8 +5,11 @@
 use std::time::Duration;
 
 use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockState, MockStop};
-use ferros_core::backend::{LaunchSpec, ResumeRequest, StopEvent};
-use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, Released, Request, ResumeMode, Target};
+use ferros_core::backend::{LaunchSpec, ResumeRequest, StdioSpec, StopEvent};
+use ferros_core::controller::{
+    CaptureEndpoints, CapturedStream, Controller, ControllerEvent, ControllerOptions, Output, OutputStream, Released,
+    Request, ResumeMode, StdioCapture, Target,
+};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::ProcessId;
 use ferros_core::{DebuggerError, Session, SessionState};
@@ -473,4 +476,105 @@ fn each_typed_inspection_request_is_served()
     assert_eq!(details.position, breakpoint.sites[0].position);
     assert_eq!(controller.status().expect("status").last_stop, Some(hit));
     assert_eq!(controller.breakpoints().expect("list")[0].hit_count, 1);
+}
+
+/// A [`StdioCapture`] over in-memory readers: the program's "output" is whatever the
+/// readers hold, and the spec the backend sees names a fake path per stream.
+struct MemoryCapture
+{
+    stdout: &'static [u8],
+    stderr: &'static [u8],
+}
+
+impl StdioCapture for MemoryCapture
+{
+    fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+    {
+        Ok(CaptureEndpoints {
+            stdout: CapturedStream {
+                spec: StdioSpec::Path("/capture/stdout".into()),
+                reader: Box::new(std::io::Cursor::new(self.stdout)),
+            },
+            stderr: CapturedStream {
+                spec: StdioSpec::Path("/capture/stderr".into()),
+                reader: Box::new(std::io::Cursor::new(self.stderr)),
+            },
+            launch_guard: Box::new(()),
+        })
+    }
+}
+
+/// A capturing controller launches with the capture's specs and publishes what the
+/// readers hold as `Output` events, all before `Exited` (issue #453).
+#[test]
+fn captured_output_is_published_before_exited()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(
+        session,
+        ControllerOptions {
+            suppress_on_continue: Vec::new(),
+            wait_slice: Duration::from_millis(5),
+        },
+        Box::new(MemoryCapture {
+            stdout: b"to stdout\n",
+            stderr: b"to stderr\n",
+        }),
+    );
+    controller.start(launch()).expect("launch");
+    let spec = mock
+        .calls()
+        .into_iter()
+        .find_map(|call| match call {
+            MockCall::Launch(spec) => Some(spec),
+            _ => None,
+        })
+        .expect("a launch");
+    assert_eq!(spec.stdout, StdioSpec::Path("/capture/stdout".into()));
+    assert_eq!(spec.stderr, StdioSpec::Path("/capture/stderr".into()));
+
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let mut outputs = Vec::new();
+    loop {
+        match next(&controller) {
+            ControllerEvent::Output(output) => outputs.push(output),
+            ControllerEvent::Continued => {}
+            ControllerEvent::Exited(StopEvent::Exited { code: 0 }) => break,
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    outputs.sort_by_key(|output| output.stream.as_str());
+    assert_eq!(
+        outputs,
+        vec![
+            Output {
+                stream: OutputStream::Stderr,
+                text: "to stderr\n".to_owned()
+            },
+            Output {
+                stream: OutputStream::Stdout,
+                text: "to stdout\n".to_owned()
+            },
+        ]
+    );
+}
+
+/// An attached process is never captured: the capture is not asked for endpoints.
+#[test]
+fn an_attached_process_is_not_captured()
+{
+    struct Refuse;
+    impl StdioCapture for Refuse
+    {
+        fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+        {
+            Err(std::io::Error::other("an attach asked for capture endpoints"))
+        }
+    }
+    let mock = mock();
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(session, ControllerOptions::default(), Box::new(Refuse));
+    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
 }

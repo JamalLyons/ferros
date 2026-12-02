@@ -115,6 +115,14 @@ Per **Owner Decision 5** ([#453](https://github.com/JamalLyons/ferros/issues/453
 - **Drain before exit:** When the debuggee exits (`StopEvent::Exited` or `StopEvent::Killed`), the controller closes/drains the stdio reader threads until EOF before emitting the terminal `exited` event. Output written right before process exit is guaranteed to arrive ahead of `exited`.
 - **Plain REPL & attach behavior:** Default plain-text REPL keeps `StdioSpec::Inherit` so existing transcripts and `--terminal` are unchanged. When attaching to an already-running PID (`ferros attach`), existing file descriptors are not rebound; capture applies to launched targets (and `run` relaunches).
 
+As implemented ([#453](https://github.com/JamalLyons/ferros/issues/453)):
+
+- `ferros_core::controller::stdio` holds the portable half: the `StdioCapture` trait (the platform's per-launch endpoints: a `StdioSpec` for the program plus a `Box<dyn Read + Send>` for each stream), the reader threads, and `ControllerEvent::Output(Output { stream: OutputStream, text })`. `Controller::spawn_capturing` turns it on; `Controller::spawn` keeps `Inherit`. A UTF-8 character split between two reads is decoded whole.
+- `ferros_macos::launch::FifoCapture` makes two FIFOs in a fresh 0700 directory per launch. The debugger holds a write end until `posix_spawn` returns, so a reader cannot see end of file before the program opened its end; the paths are removed once the launch returned. `crates/ferros/src/platform.rs::stdio_capture` selects it.
+- The drain waits at most `OUTPUT_DRAIN_TIMEOUT` (1 s): a descendant that inherited the stream and outlives the program cannot hold back `exited`; its later output follows the exit. A `stopped` event has no drain: bytes written just before a stop can arrive after it.
+- `ferros launch --capture-output` is the CLI switch until the JSON and DAP modes turn capture on themselves. The plain REPL then prints both captured streams on ferros's stderr, so ferros's stdout carries only ferros's lines.
+- The event channel is still unbounded: a program that writes faster than the front end reads grows the queue without limit. A bound and backpressure policy is [#466](https://github.com/JamalLyons/ferros/issues/466).
+
 ---
 
 ## Command Set and JSON Response Mapping

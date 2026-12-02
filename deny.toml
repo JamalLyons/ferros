@@ -3,7 +3,7 @@
 # its dependencies are not checked.
 
 [graph]
-# Dependencies differ per OS; check all targets so a platform crate cannot hide a finding.
+# Check every feature, and (no `targets` list) every target, so a platform crate or feature cannot hide a finding.
 all-features = true
 
 [advisories]

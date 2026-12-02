@@ -11,6 +11,7 @@ on:
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       - '.github/workflows/rust.yml'
+      - 'deny.toml'
       - 'rust-toolchain.toml'
       - 'rustfmt.toml'
       - 'JustFile'
@@ -30,6 +31,7 @@ on:
       - '**/Cargo.toml'
       - '**/Cargo.lock'
       - '.github/workflows/rust.yml'
+      - 'deny.toml'
       - 'rust-toolchain.toml'
       - 'rustfmt.toml'
       - 'JustFile'
@@ -44,6 +46,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Advisories, licenses, bans and sources, per deny.toml. Runs off macOS: it reads Cargo.lock only.
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: EmbarkStudios/cargo-deny-action@v2.1.2
+
   build-linux:
     runs-on: ubuntu-latest
     steps:

@@ -7,6 +7,7 @@ use gimli::RunTimeEndian;
 
 use super::PrettyPrinter;
 use crate::values::format::{ValueFormatter, ValueView, unavailable, unsigned};
+use crate::values::tree::{self, Children};
 use crate::values::types::{Discriminant, Member, RustEnum, Type, TypeKind, TypeTable, Variant};
 
 pub(super) struct EnumPrinter;
@@ -38,6 +39,23 @@ impl PrettyPrinter for EnumPrinter
             }
             _ => unavailable("enum layout unknown"),
         }
+    }
+
+    // Only the active variant's fields, at the offsets `format_variant` reads them from.
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let types = formatter.types();
+        let ty = types.get(value.ty)?;
+        let TypeKind::Enum(layout) = &ty.kind else {
+            return None;
+        };
+        let variant = active_variant(value, layout, types, formatter.endian()).ok()?;
+        let place = tree::place_of(value);
+        let fields = match variant_payload(variant, ty.name.as_deref(), types) {
+            Some(payload) => tree::fields(&place, payload.fields(), payload.member.offset?, types),
+            None => tree::fields(&place, &variant.members, 0, types),
+        };
+        Children::fields(fields)
     }
 }
 

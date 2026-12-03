@@ -6,6 +6,7 @@ use gimli::RunTimeEndian;
 
 use super::{PrettyPrinter, field, manually_drop_value, raw_layout, word};
 use crate::values::format::{ValueFormatter, ValueView};
+use crate::values::tree::{Children, children_of};
 use crate::values::types::{BaseEncoding, Type, TypeKind, TypeTable};
 
 const DURATION_NAME: &str = "core::time::Duration";
@@ -89,6 +90,18 @@ impl PrettyPrinter for NewtypePrinter
             Style::Transparent => text,
             Style::Named(name) => format!("{name}({text})"),
         }
+    }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let types = formatter.types();
+        let (name, _) = types.get(value.ty).and_then(|ty| ty.name.as_deref().and_then(wrapper))?;
+        let inner = if name == "value" {
+            manually_drop_value(value, types)
+        } else {
+            field(value, name, types)
+        }?;
+        children_of(inner, formatter)
     }
 }
 

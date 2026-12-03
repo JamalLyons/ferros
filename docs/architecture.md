@@ -147,6 +147,7 @@ ferros-core/src/
 │   ├── exits.rs        # Non-local exits (panic landing pads, longjmp)
 │   ├── frames.rs       # Selected frame: select_frame, reset on stop and resume
 │   ├── variables.rs    # frame_variables, format_variable, format_path
+│   ├── value_tree.rs   # Value-tree nodes and per-stop handles: variable_node, expand_value
 │   └── statics.rs      # statics (globals) and static_variable (print fallback)
 ├── runtime/            # TargetRuntime: exit sources, signal frames, system mutexes (platform-supplied)
 ├── backend/            # Backend trait (mechanism), StopEvent, LaunchSpec, MockBackend
@@ -296,6 +297,14 @@ registers read through the `Backend`. It never runs target code.
   indexes an image's fixed-address variables (not thread-locals) under qualified names,
   impl statics by their demangled linkage name. Values are read at the loaded address,
   so they follow the image's load slide.
+- **Value tree** ([`values/tree.rs`](../crates/ferros-core/src/values/tree.rs)): a
+  `ValueNode` (name, type name, the `print` summary, children) for a value, with each
+  printer's `PrettyPrinter::children` saying what a std value expands to. Children are
+  listed a page at a time (at most `MAX_PAGE`); map pages count the entries before the
+  page instead of reading them, and a page past a walk's budget is an error, not a short
+  page. [`session/value_tree.rs`](../crates/ferros-core/src/session/value_tree.rs) has
+  `variable_node`, `static_node`, `path_node` and `expand_value`, and the per-stop table
+  of `ValueHandle`s, emptied at each stop and when the process ends.
 
 `Session` ties these together: `frame_variables`, `selected_frame_variables`,
 `format_variable`, `format_variables`, and `format_path` in

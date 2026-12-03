@@ -339,6 +339,50 @@ impl<'a> ValueFormatter<'a>
         format!("{raw} {}", older_release_note(release))
     }
 
+    /// The printer that renders a value of `id`, with the type it matched (`id` or the type
+    /// under its aliases). `None` when the generic renderer applies, including a standard
+    /// library type from a release older than the printers know.
+    pub(super) fn active_printer(&self, id: TypeId) -> Option<(TypeId, &'a dyn PrettyPrinter)>
+    {
+        let types = self.types();
+        let mut id = id;
+        let mut ty = types.get(id)?;
+        let mut printer = self.printer(&ty);
+        if printer.is_none() {
+            let underlying = types.strip_aliases(id);
+            if underlying != id {
+                ty = types.get(underlying)?;
+                id = underlying;
+                printer = self.printer(&ty);
+            }
+        }
+        let printer = printer?;
+        let older = printer.reads_std_layout(&ty) && types.release(id).is_some_and(|release| !release.is_supported());
+        (!older).then_some((id, printer))
+    }
+
+    /// Run `f` with the type table, byte order and a target reader whose errors are text.
+    pub(super) fn with_reader<R>(
+        &mut self,
+        f: impl FnOnce(&TypeTable, RunTimeEndian, &mut dyn FnMut(Address, usize) -> Result<Vec<u8>, String>) -> R,
+    ) -> R
+    {
+        let types = match &self.types {
+            Types::Borrowed(types) => *types,
+            Types::Shared(types) => types.as_ref(),
+        };
+        let read = &mut *self.read;
+        let mut read = |address: Address, len: usize| {
+            let bytes = read(address, len).map_err(|error| error.to_string())?;
+            if bytes.len() == len {
+                Ok(bytes)
+            } else {
+                Err(format!("expected {len} bytes, read {}", bytes.len()))
+            }
+        };
+        f(types, self.endian, &mut read)
+    }
+
     fn printer(&self, ty: &Type) -> Option<&'a dyn PrettyPrinter>
     {
         self.printers

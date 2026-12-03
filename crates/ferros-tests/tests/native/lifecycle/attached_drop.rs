@@ -51,7 +51,7 @@ fn controller_drop_releases_a_running_attached_target()
         controller.resume(ResumeMode::Continue).expect("resume");
         assert!(matches!(
             controller.next_event(Some(TIMEOUT)),
-            Ok(Some(ControllerEvent::Continued))
+            Ok(Some(ControllerEvent::Continued { .. }))
         ));
         // Let the worker wait-slice loop observe the running target before dropping.
         assert!(

@@ -628,6 +628,24 @@ unsafe extern "C" {
         file_actions: *mut libc::posix_spawn_file_actions_t,
         path: *const libc::c_char,
     ) -> libc::c_int;
+
+    /// Add an "inherit" action to a spawn file-actions object (macOS 10.7+).
+    ///
+    /// Under `POSIX_SPAWN_CLOEXEC_DEFAULT`, the descriptor `fd` stays open in the spawned
+    /// process instead of being closed at exec. Not exported by the `libc` crate.
+    ///
+    /// ## Returns
+    ///
+    /// - `0` on success
+    /// - Non-zero errno value on failure
+    ///
+    /// ## Safety
+    ///
+    /// `file_actions` must be initialized.
+    pub fn posix_spawn_file_actions_addinherit_np(
+        file_actions: *mut libc::posix_spawn_file_actions_t,
+        fd: libc::c_int,
+    ) -> libc::c_int;
 }
 
 /// Spawn flags for posix_spawn
@@ -652,6 +670,10 @@ pub mod spawn_flags
     ///
     /// See: [POSIX_SPAWN_START_SUSPENDED documentation](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/posix_spawn.3.html)
     pub const POSIX_SPAWN_START_SUSPENDED: c_short = 0x0080;
+
+    /// Close every descriptor in the spawned process that no file action names
+    /// (`addopen`, `adddup2`, `addinherit_np`), as if all were close-on-exec.
+    pub const POSIX_SPAWN_CLOEXEC_DEFAULT: c_short = 0x4000;
 }
 
 /// Darwin ptrace requests from `<sys/ptrace.h>`.

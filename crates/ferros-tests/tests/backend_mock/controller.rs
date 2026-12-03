@@ -81,7 +81,8 @@ fn launch_resume_publishes_continued_then_the_stop()
     assert_eq!(status.target, Some(launch()));
 
     controller.resume(ResumeMode::Continue).expect("resume");
-    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    // A continue runs every thread.
+    assert!(matches!(next(&controller), ControllerEvent::Continued { thread: None }));
     assert!(matches!(
         next(&controller),
         ControllerEvent::Stopped(StopEvent::Signal {
@@ -92,7 +93,7 @@ fn launch_resume_publishes_continued_then_the_stop()
     assert!(!controller.status().expect("status").at_entry);
 
     controller.resume(ResumeMode::Continue).expect("resume");
-    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
     assert!(matches!(
         next(&controller),
         ControllerEvent::Exited(StopEvent::Exited { code: 7 })
@@ -116,7 +117,7 @@ fn an_interrupter_on_another_thread_stops_a_running_program()
     controller.start(launch()).expect("launch");
     // Nothing is scripted: the program runs until it is interrupted.
     controller.resume(ResumeMode::Continue).expect("resume");
-    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
     assert!(
         controller
             .next_event(Some(Duration::from_millis(50)))
@@ -154,7 +155,7 @@ fn suppressed_signals_are_not_passed_back_on_continue()
     controller.start(launch()).expect("launch");
     for _ in 0..2 {
         controller.resume(ResumeMode::Continue).expect("resume");
-        assert!(matches!(next(&controller), ControllerEvent::Continued));
+        assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
         let _ = next(&controller);
     }
     assert_eq!(
@@ -171,7 +172,11 @@ fn a_step_resumes_the_thread_and_publishes_its_stop()
     let controller = spawn(&mock, Vec::new());
     controller.start(launch()).expect("launch");
     controller.resume(ResumeMode::StepInstruction(THREAD)).expect("step");
-    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    // The other threads stay suspended, so the event names the stepped thread.
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Continued { thread: Some(THREAD) }
+    ));
     assert!(matches!(
         next(&controller),
         ControllerEvent::Stopped(StopEvent::SingleStep { thread: THREAD })
@@ -198,7 +203,7 @@ fn kill_publishes_the_exit_and_relaunch_starts_at_entry()
     let controller = spawn(&mock, Vec::new());
     controller.start(launch()).expect("launch");
     controller.resume(ResumeMode::Continue).expect("resume");
-    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
 
     let killed = controller.kill().expect("kill");
     assert!(killed.is_terminal());
@@ -276,7 +281,7 @@ fn dropping_the_handle_interrupts_and_detaches_a_running_attached_process()
     let controller = spawn(&mock, Vec::new());
     controller.start(Target::Attach(ProcessId(4242))).expect("attach");
     controller.resume(ResumeMode::Continue).expect("resume");
-    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
     let interrupter = controller.interrupter();
     drop(controller);
     assert_eq!(mock.state(), MockState::NoProcess);
@@ -320,7 +325,7 @@ fn a_stream_of_requests_does_not_hold_back_the_stop()
         .collect();
     std::thread::sleep(Duration::from_millis(20));
     controller.resume(ResumeMode::Continue).expect("resume");
-    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
     let event = controller.next_event(Some(Duration::from_secs(2))).expect("controller alive");
     done.store(true, Ordering::Relaxed);
     for poller in pollers {
@@ -423,14 +428,15 @@ fn each_typed_inspection_request_is_served()
         ),
         ("x", Some("u8"), "7")
     );
-    assert_eq!(locals[0].origin, ValueOrigin::Local);
+    assert_eq!(locals[0].origin, ValueOrigin::Local { address: None });
     let globals = controller.globals(None).expect("globals");
     assert_eq!(globals.len(), 1);
     assert_eq!((globals[0].name.as_str(), globals[0].text.as_str()), ("app::LIMIT", "42"));
     assert_eq!(globals[0].origin, ValueOrigin::Static { address: Some(limit) });
     assert_eq!(controller.globals(Some("nothing".to_owned())).expect("globals"), Vec::new());
     let evaluate = |text: &str| controller.evaluate(Path::parse(text).expect("path")).expect("evaluate");
-    assert!(matches!(evaluate("x"), Evaluation::Value(value) if value.text == "7" && value.origin == ValueOrigin::Local));
+    let local = ValueOrigin::Local { address: None };
+    assert!(matches!(evaluate("x"), Evaluation::Value(value) if value.text == "7" && value.origin == local));
     assert!(matches!(
         evaluate("LIMIT"),
         Evaluation::Value(value) if value.name == "app::LIMIT" && value.text == "42"
@@ -470,13 +476,76 @@ fn each_typed_inspection_request_is_served()
     mock.script(MockStop::new(hit.clone()).set_pc(THREAD, site));
     controller.resume(ResumeMode::Continue).expect("resume");
     let timeout = Some(EVENT_TIMEOUT);
-    assert!(matches!(controller.next_event(timeout), Ok(Some(ControllerEvent::Continued))));
+    let continued = controller.next_event(timeout);
+    assert!(matches!(continued, Ok(Some(ControllerEvent::Continued { .. }))));
     assert!(matches!(controller.next_event(timeout), Ok(Some(ControllerEvent::Stopped(event))) if event == hit));
     let details = controller.stop_details(hit.clone()).expect("details");
     assert_eq!(details.breakpoint.map(|hit| hit.id), Some(breakpoint.id));
     assert_eq!(details.position, breakpoint.sites[0].position);
     assert_eq!(controller.status().expect("status").last_stop, Some(hit));
     assert_eq!(controller.breakpoints().expect("list")[0].hit_count, 1);
+}
+
+/// Issue #454: a formal parameter is reported as an argument and a local as a local,
+/// and a value in memory carries its runtime address (a register-resident one has none).
+#[test]
+fn frame_values_report_their_scope_and_address()
+{
+    use ferros_core::controller::{Evaluation, ValueOrigin};
+    use ferros_core::types::Address;
+    use ferros_core::values::path::Path;
+    use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
+
+    use crate::values::{BASE, dwarf_function, local, register_location, session_with, variable};
+
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let count = Address::new(BASE + 0x310);
+    let mut in_memory = Expression::new();
+    in_memory.op_addr(DwarfAddress::Constant(count.value()));
+    let argument = variable(
+        unit,
+        function,
+        gimli::DW_TAG_formal_parameter,
+        Attr::String(b"count".to_vec()),
+        byte,
+    );
+    unit.get_mut(argument).set(gimli::DW_AT_location, Attr::Exprloc(in_memory));
+    local(unit, function, "x", byte, register_location());
+    let total = Address::new(BASE + 0x318);
+    let mut total_location = Expression::new();
+    total_location.op_addr(DwarfAddress::Constant(total.value()));
+    local(unit, function, "total", byte, total_location);
+
+    let (mut session, _mock, _image) = session_with(&mut dwarf, None, |backend| backend);
+    session.write_memory(count, &[3]).expect("store the argument");
+    session.write_memory(total, &[9]).expect("store the local");
+    let controller = Controller::spawn(session, ControllerOptions::default());
+
+    let locals = controller.locals().expect("locals");
+    let origins: Vec<_> = locals
+        .iter()
+        .map(|value| (value.name.as_str(), value.text.as_str(), value.origin.clone()))
+        .collect();
+    assert_eq!(
+        origins,
+        vec![
+            ("count", "3", ValueOrigin::Argument { address: Some(count) }),
+            ("x", "7", ValueOrigin::Local { address: None }),
+            ("total", "9", ValueOrigin::Local { address: Some(total) }),
+        ]
+    );
+    let evaluate = |text: &str| controller.evaluate(Path::parse(text).expect("path")).expect("evaluate");
+    assert!(matches!(
+        evaluate("count"),
+        Evaluation::Value(value) if value.origin == ValueOrigin::Argument { address: Some(count) }
+    ));
+    assert!(matches!(
+        evaluate("total"),
+        Evaluation::Value(value) if value.origin == ValueOrigin::Local { address: Some(total) }
+    ));
 }
 
 /// A [`StdioCapture`] over in-memory readers: the program's "output" is whatever the
@@ -544,7 +613,7 @@ fn captured_output_is_published_before_exited()
     loop {
         match next(&controller) {
             ControllerEvent::Output(output) => outputs.push(output),
-            ControllerEvent::Continued => {}
+            ControllerEvent::Continued { .. } => {}
             ControllerEvent::Exited(StopEvent::Exited { code: 0 }) => break,
             other => panic!("unexpected event {other:?}"),
         }
@@ -800,7 +869,7 @@ fn output_until_stop(controller: &Controller, timeout: Duration) -> (String, Str
                 OutputStream::Stdout => stdout.push_str(&output.text),
                 OutputStream::Stderr => stderr.push_str(&output.text),
             },
-            Some(ControllerEvent::Continued) => {}
+            Some(ControllerEvent::Continued { .. }) => {}
             Some(event) => return (stdout, stderr, event),
             None => panic!("no stop within {timeout:?}"),
         }

@@ -161,8 +161,8 @@ impl std::fmt::Display for FaultKind
 
 /// Where one standard stream of a launched program is connected.
 ///
-/// To capture output, the caller creates a FIFO or pseudo-terminal it owns and passes
-/// its path as [`StdioSpec::Path`]; no handle type ever appears in the interface.
+/// To capture output, the caller creates a pipe or pseudo-terminal it owns and passes
+/// a path ([`StdioSpec::Path`]) or open descriptor ([`StdioSpec::Descriptor`]) for it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum StdioSpec
 {
@@ -171,8 +171,14 @@ pub enum StdioSpec
     Inherit,
     /// Connect the stream to the null device.
     Null,
-    /// Open the file, FIFO or pty at this path for the stream.
+    /// Open the file, pipe or pty at this path for the stream.
     Path(PathBuf),
+    /// Duplicate an already-open descriptor from the debugger onto the stream.
+    ///
+    /// The number's meaning is defined by the platform backend that launches the
+    /// program. The spec does not own the descriptor: whoever builds it keeps it open
+    /// until the launch returns.
+    Descriptor(i32),
 }
 
 /// Environment of a launched program.

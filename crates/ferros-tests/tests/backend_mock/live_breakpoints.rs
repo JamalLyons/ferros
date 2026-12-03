@@ -88,7 +88,7 @@ fn assert_quiet(controller: &Controller)
 fn continue_running(controller: &Controller)
 {
     controller.resume(ResumeMode::Continue).expect("resume");
-    assert!(matches!(next(controller), ControllerEvent::Continued));
+    assert!(matches!(next(controller), ControllerEvent::Continued { .. }));
 }
 
 /// The program is running and the next scripted stop is held for the internal interrupt.
@@ -354,7 +354,7 @@ fn an_edit_while_an_interrupt_is_outstanding_does_not_interrupt_again()
     assert_eq!(resumes(&mock), vec![ResumeRequest::continue_all()]);
 
     controller.resume(ResumeMode::Continue).expect("continue after the pause");
-    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
     let extra = controller
         .next_event(Some(Duration::from_millis(50)))
         .expect("controller alive");
@@ -373,7 +373,11 @@ fn an_edit_during_a_step_over_is_applied_when_the_step_stops()
     let controller = spawn(&mock, Duration::from_secs(30));
     controller.start(launch()).expect("launch");
     controller.resume(ResumeMode::StepOver).expect("step over");
-    assert!(matches!(next(&controller), ControllerEvent::Continued));
+    // A source step runs the selected thread alone (issue #454).
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Continued { thread: Some(THREAD) }
+    ));
 
     let breakpoint = controller
         .set_breakpoint(BreakpointLocation::Address(SITE))

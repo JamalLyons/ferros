@@ -85,6 +85,8 @@ Policy that previously lived in `crates/ferros/src/repl/mod.rs` moves into the c
 
 `crates/ferros-core/src/events.rs` (`DebuggerEvent`, `DebuggerEventSender`, `DebuggerEventReceiver`, `event_channel`, `format_stop_reason`) and `StopReason` in `crates/ferros-core/src/types/process.rs` are unused by any backend (only parked `ferros-ui` referenced them). `Session::wait` returning `StopEvent` (`crates/ferros-core/src/backend/types.rs`) is the live stop channel. Task [#454](https://github.com/JamalLyons/ferros/issues/454) removes those unused types; controller events and `ferros-protocol` replace them.
 
+As implemented ([#454](https://github.com/JamalLyons/ferros/issues/454)): `events.rs` and `StopReason` are deleted, and `ferros-core` no longer exports them. `ferros-protocol` holds the contract v1 serde types below, with `From` conversions from `StopEvent`, `DebuggerError`, `LogicalBreakpoint`, `StackFrame`, the controller's `RenderedValue`, `Status` and `ControllerEvent`. `ControllerEvent::WaitFailed` has no event form; a front end reports it as an `error`.
+
 ---
 
 ## Breakpoint Edits While Running
@@ -122,7 +124,7 @@ In plain-text REPL mode, `LaunchSpec` defaults to `StdioSpec::Inherit` (`crates/
 
 Per **Owner Decision 5** ([#453](https://github.com/JamalLyons/ferros/issues/453)):
 
-- **Platform pipe/FIFO/PTY creation:** `StdioSpec::Path(PathBuf)` already keeps OS handles out of `ferros-core`. The platform layer (`crates/ferros/src/platform.rs` / `crates/ferros-macos`) creates OS capture endpoints for debuggee stdout and stderr and sets `LaunchSpec::stdout` and `LaunchSpec::stderr` to `StdioSpec::Path(...)`.
+- **Platform pipe/PTY creation:** the platform layer (`crates/ferros/src/platform.rs` / `crates/ferros-macos`) creates OS capture endpoints for debuggee stdout and stderr and sets `LaunchSpec::stdout` and `LaunchSpec::stderr` to a `StdioSpec` naming them: `StdioSpec::Path(...)`, or `StdioSpec::Descriptor(n)`, an open descriptor whose meaning the platform backend defines ([#483](https://github.com/JamalLyons/ferros/issues/483)).
 - **Portable reader threads in `ferros-core`:** The controller spawns reader threads over trait-object `Box<dyn std::io::Read + Send>` handles, decodes byte chunks with `String::from_utf8_lossy`, and forwards `Output` events (`stream: "stdout" | "stderr"`, `text`) onto the controller event channel.
 - **Drain before exit:** When the debuggee exits (`StopEvent::Exited` or `StopEvent::Killed`), the controller closes/drains the stdio reader threads until EOF before emitting the terminal `exited` event. Output written right before process exit is guaranteed to arrive ahead of `exited`.
 - **Plain REPL & attach behavior:** Default plain-text REPL keeps `StdioSpec::Inherit` so existing transcripts and `--terminal` are unchanged. When attaching to an already-running PID (`ferros attach`), existing file descriptors are not rebound; capture applies to launched targets (and `run` relaunches).
@@ -130,9 +132,9 @@ Per **Owner Decision 5** ([#453](https://github.com/JamalLyons/ferros/issues/453
 As implemented ([#453](https://github.com/JamalLyons/ferros/issues/453)):
 
 - `ferros_core::controller::stdio` holds the portable half: the `StdioCapture` trait (the platform's per-launch endpoints: a `StdioSpec` for the program plus a `Box<dyn Read + Send>` for each stream), the reader threads, and `ControllerEvent::Output(Output { stream: OutputStream, text })`. `Controller::spawn_capturing` turns it on; `Controller::spawn` keeps `Inherit`. A UTF-8 character split between two reads is decoded whole.
-- `ferros_macos::launch::FifoCapture` makes two FIFOs in a fresh 0700 directory per launch. The debugger holds a write end until `posix_spawn` returns, so a reader cannot see end of file before the program opened its end; the paths are removed once the launch returned. `crates/ferros/src/platform.rs::stdio_capture` selects it.
+- `ferros_macos::launch::PipeCapture` makes two anonymous pipes per launch, keeps every pipe end above descriptor 2, and passes each write end to `posix_spawn` as `StdioSpec::Descriptor` (a `dup2` file action, which clears close-on-exec on the target). The debugger holds the write ends until `posix_spawn` returns, so a reader cannot see end of file before the program opened its end. Launches set `POSIX_SPAWN_CLOEXEC_DEFAULT`, so a concurrent launch never inherits these pipes in the window before they are marked close-on-exec. `crates/ferros/src/platform.rs::stdio_capture` selects it.
 - The drain waits at most `ControllerOptions::output_drain_timeout` (default `OUTPUT_DRAIN_TIMEOUT`, 1 s): a descendant that inherited the stream and outlives the program cannot hold back `exited`; its later output follows the exit.
-- Before `stopped`, the worker settles each stream that has a `StreamProbe` (bounded by the same timeout): it waits until the stream holds no unread byte and no reader holds a chunk it has not published. The program is suspended, so this ends; with empty streams it returns at once. A reader marks itself busy (under a lock) from before each read until its event is sent, and reads only once the probe says a read will not block, so "not busy and nothing unread" means everything written before the stop is published. An incomplete UTF-8 character held between reads does not delay the stop; it follows with the bytes that complete it. `FifoCapture`'s probe is `ioctl(FIONREAD)` plus `poll` on a duplicate of the read descriptor. `poll` on a macOS FIFO can miss the wakeup for bytes that arrive while a writer is blocked in a large write, so the probe polls in 10 ms slices and rechecks `FIONREAD`. A stream without a probe (other platforms, in-memory tests) is not settled: bytes written just before a stop can arrive after it.
+- Before `stopped`, the worker settles each stream that has a `StreamProbe` (bounded by the same timeout): it waits until the stream holds no unread byte and no reader holds a chunk it has not published. The program is suspended, so this ends; with empty streams it returns at once. A reader marks itself busy (under a lock) from before each read until its event is sent, and reads only once the probe says a read will not block, so "not busy and nothing unread" means everything written before the stop is published. An incomplete UTF-8 character held between reads does not delay the stop; it follows with the bytes that complete it. `PipeCapture`'s probe is `ioctl(FIONREAD)` plus a blocking `poll` (no timeout) on a duplicate of the read descriptor; an idle stream does not wake. A stream without a probe (other platforms, in-memory tests) is not settled: bytes written just before a stop can arrive after it.
 - `ferros launch --capture-output` is the CLI switch until the JSON and DAP modes turn capture on themselves. The plain REPL then prints both captured streams on ferros's stderr, so ferros's stdout carries only ferros's lines.
 - **Bounded output queue ([#466](https://github.com/JamalLyons/ferros/issues/466)):** Queued `ControllerEvent::Output` bytes are bounded by `ControllerOptions::max_queued_output_bytes` (default `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`, 1 MiB). Consecutive chunks from the same stream are coalesced (up to 8 KiB), and when new output would exceed the bound, the oldest queued output is dropped while `Controller::dropped_output_bytes()` tracks total dropped bytes. Lifecycle events (`Continued`, `Stopped`, `Exited`, `WaitFailed`) are never dropped or reordered.
 
@@ -315,6 +317,7 @@ Session methods return `DebuggerError`. `From<BackendError>` turns `BackendError
 | `invalid_request` | Missing/invalid envelope or JSON-RPC fields | `-32600` |
 | `unknown_command` | Unknown command or RPC method | `-32601` |
 | `invalid_argument` | `DebuggerError::InvalidArgument`, bad CLI/command args, path parse error | `-32602` |
+| `unsupported_version` | Request `version` other than `1` | `-32602` |
 | `not_attached` | `DebuggerError::NotAttached` | `-32001` |
 | `not_stopped` | `DebuggerError::NotStopped` | `-32002` |
 | `already_attached` | `DebuggerError::AlreadyAttached` | `-32003` |
@@ -433,10 +436,10 @@ Grounded in `values::scope::Variable`, `values::format::ValueFormatter` (`crates
 | `available` | `bool` | `false` when the value could not be read (`Unavailable`). |
 | `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`. |
 | `address` | `string \| null` | Target runtime address (`0x...`) when the location is `ValueLocation::Memory`; `null` otherwise. |
-| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. New: `values::scope::Variable` sorts formal parameters first but drops the tag today, so [#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455) must keep it. |
+| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. `values::scope::Variable` records it as `VariableKind` (#454); value-tree work ([#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455)) must keep it. |
 | `children_handle` | `u64 \| null` | Stop-scoped lazy expansion handle from [#450](https://github.com/JamalLyons/ferros/issues/450); `null` for leaves, invalidated on resume. |
 | `has_children` | `bool` | `true` when expanding `children_handle` yields fields, elements, or pointees. |
-| `older_release_note` | `string \| null` | Present when a stdlib type came from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`). |
+| `older_release_note` | `string \| null` | Meant for a stdlib type that came from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`). Always `null` in v1 as implemented (#454): the note is still appended to `value` (possibly on a nested field), so clients must read it there until value-tree nodes ([#450](https://github.com/JamalLyons/ferros/issues/450)) fill the field. |
 
 ```json
 {
@@ -562,7 +565,7 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 
 - **Requests:**
   - `initialize`: returns the capability table above and emits the `initialized` event once ready for configuration requests.
-  - `launch`: parses `program`, `args`, `cwd`, `env`, `stopOnEntry`; enables stdio capture (`StdioSpec::Path`), launches stopped at entry, and holds release until `configurationDone`.
+  - `launch`: parses `program`, `args`, `cwd`, `env`, `stopOnEntry`; enables stdio capture (`StdioCapture`), launches stopped at entry, and holds release until `configurationDone`.
   - `attach`: attaches by `pid`. The process stops wherever it was (there is no entry point) and stays stopped through configuration; `configurationDone` resumes it. `stopOnEntry` applies to `launch` only.
   - `configurationDone`: finishes startup configuration; resumes if `stopOnEntry` is false, or emits `stopped` (`reason: "entry"`) if `stopOnEntry` is true.
   - `threads`: queries controller thread list and maps `ThreadId::raw()` to DAP `Thread { id: i64, name }`.

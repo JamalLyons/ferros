@@ -540,6 +540,7 @@ impl Session
             if event.is_some() {
                 self.stop_generation = self.stop_generation.wrapping_add(1);
                 self.invalidate_stack_cache();
+                self.value_handles.clear();
             }
             match (&event, self.stale_step) {
                 (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {

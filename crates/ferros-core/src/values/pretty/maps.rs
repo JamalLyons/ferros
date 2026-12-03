@@ -11,6 +11,7 @@ use super::{PrettyPrinter, field, raw_layout, thin_pointer, usize_value, word};
 use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView, unavailable, unsigned};
 use crate::values::path::IndexLiteral;
+use crate::values::tree::Children;
 use crate::values::types::{BaseEncoding, Type, TypeId, TypeKind, TypeTable};
 
 const STD_MAP: &str = "std::collections::hash::map::HashMap<";
@@ -21,6 +22,11 @@ const TREE_MAP: &str = "alloc::collections::btree::map::BTreeMap<";
 const TREE_SET: &str = "alloc::collections::btree::set::BTreeSet<";
 const MAX_CONTROL_BYTES: u64 = 64 * 1024;
 const CONTROL_CHUNK: u64 = 4096;
+// Paging seeks through control bytes, counting occupied buckets without reading entries.
+const MAX_SEEK_CONTROL_BYTES: u64 = 4 * 1024 * 1024;
+const SEEK_CHUNK: u64 = 64 * 1024;
+// Nodes a B-tree page may walk, skipped ones included, before it gives up.
+const MAX_TREE_NODES: u64 = 1 << 18;
 const MAX_LOOKUP_ENTRIES: u64 = 4096;
 // A valid tree with a 64-bit element count cannot have this many levels.
 const MAX_TREE_HEIGHT: u64 = 63;
@@ -107,7 +113,7 @@ impl MapKind
                     let (tree, address, height) = tree_root(view, types, endian)
                         .ok_or_else(|| corrupt("invalid B-tree root or node layout".to_owned()))?
                         .map_err(corrupt)?;
-                    tree.visit_entries(address, height, len.min(MAX_LOOKUP_ENTRIES), formatter, &mut compare)
+                    tree.visit_entries(address, height, 0, len.min(MAX_LOOKUP_ENTRIES), formatter, &mut compare)
                         .map_err(corrupt)?;
                 }
                 len
@@ -179,18 +185,67 @@ impl PrettyPrinter for MapPrinter
             format!("{{{}}}", children.join(", "))
         }
     }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let types = formatter.types();
+        let kind = MapKind::of(&*types.get(value.ty)?)?;
+        let len = map_len(value, kind, types, formatter.endian())?;
+        Children::entries(value, kind, len)
+    }
 }
 
-struct Location
+/// A key or value in target memory.
+pub(in crate::values) struct Location
 {
-    ty: TypeId,
-    address: Address,
+    pub(in crate::values) ty: TypeId,
+    pub(in crate::values) address: Address,
 }
 
-struct Entry
+/// A map entry, or a set's key without a value.
+pub(in crate::values) struct Entry
 {
-    key: Location,
-    value: Option<Location>,
+    pub(in crate::values) key: Location,
+    pub(in crate::values) value: Option<Location>,
+}
+
+const UNRECOGNIZED_MAP: &str = "unrecognized map layout";
+
+/// Entries `start..start + count` of `value`, a map or set of `kind`, in the order the
+/// printer lists them, fewer past its length.
+///
+/// Entries before `start` are counted, not read, so memory is proportional to `count`.
+/// A page beyond the walk's budget (control bytes of a hash table, nodes of a B-tree) is
+/// a traversal-limit error, never a short page.
+pub(in crate::values) fn map_entries(
+    value: ValueView<'_>,
+    kind: MapKind,
+    start: u64,
+    count: u64,
+    formatter: &mut ValueFormatter<'_>,
+) -> Result<Vec<Entry>, String>
+{
+    match kind {
+        MapKind::BTreeMap => tree_page(value, start, count, formatter),
+        MapKind::BTreeSet => {
+            let map = field(value, "map", formatter.types()).ok_or(UNRECOGNIZED_MAP)?;
+            Ok(tree_page(map, start, count, formatter)?
+                .into_iter()
+                .map(|entry| Entry { value: None, ..entry })
+                .collect())
+        }
+        kind => hash_page(value, kind, start, count, formatter),
+    }
+}
+
+/// The number of entries of `value`, a map or set of `kind`.
+fn map_len(value: ValueView<'_>, kind: MapKind, types: &TypeTable, endian: RunTimeEndian) -> Option<u64>
+{
+    match kind {
+        MapKind::BTreeMap => tree_len(value, types, endian),
+        MapKind::BTreeSet => tree_len(field(value, "map", types)?, types, endian),
+        kind => hash_raw(value, kind, types)?.len(types, endian),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -337,8 +392,68 @@ fn hash_preview(value: ValueView<'_>, kind: MapKind, limit: u64, formatter: &mut
     Some((len, result.map(|()| entries)))
 }
 
+/// Entries `start..start + count` of a hash map or set, fewer past its length.
+fn hash_page(
+    value: ValueView<'_>,
+    kind: MapKind,
+    start: u64,
+    count: u64,
+    formatter: &mut ValueFormatter<'_>,
+) -> Result<Vec<Entry>, String>
+{
+    let types = formatter.types();
+    let endian = formatter.endian();
+    let raw = hash_raw(value, kind, types).ok_or(UNRECOGNIZED_MAP)?;
+    let len = raw.len(types, endian).ok_or(UNRECOGNIZED_MAP)?;
+    let count = count.min(len.saturating_sub(start));
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    raw.layout(kind, len, types, endian)
+        .ok_or(UNRECOGNIZED_MAP)??
+        .page(start, count, formatter)
+}
+
 impl HashTable
 {
+    /// The entry in occupied `bucket`.
+    fn entry(&self, bucket: u64) -> Result<Entry, String>
+    {
+        // Occupied buckets run backwards immediately before the control bytes.
+        let distance = (bucket + 1).checked_mul(self.stride).ok_or("hash bucket offset overflows")?;
+        let address = self.control.checked_sub(distance).ok_or("hash bucket address underflows")?;
+        Ok(Entry {
+            key: self.key.at(address)?,
+            value: self.value.map(|slot| slot.at(address)).transpose()?,
+        })
+    }
+
+    /// Pass each occupied bucket among the first `scan_len` to `visitor`, reading control
+    /// bytes `chunk` at a time. True when `visitor` stops the scan.
+    fn scan(
+        &self,
+        scan_len: u64,
+        chunk: u64,
+        formatter: &mut ValueFormatter<'_>,
+        visitor: &mut impl FnMut(u64, &mut ValueFormatter<'_>) -> Result<bool, String>,
+    ) -> Result<bool, String>
+    {
+        let mut offset = 0;
+        while offset < scan_len {
+            let size = (scan_len - offset).min(chunk);
+            let address = self.control.checked_add(offset).ok_or("hash control address overflows")?;
+            let controls = formatter.read_memory(address, size as usize).map_err(|err| err.to_string())?;
+            for (index, tag) in controls.into_iter().enumerate() {
+                if tag & 0x80 == 0 && visitor(offset + index as u64, formatter)? {
+                    return Ok(true);
+                }
+            }
+            offset += size;
+        }
+        Ok(false)
+    }
+
+    /// Visit up to `limit` entries from the start of the table, for a preview or lookup.
     fn visit(
         &self,
         limit: u64,
@@ -350,34 +465,39 @@ impl HashTable
         // Sparse tables can have far more buckets than entries. Limit work even when
         // few occupied buckets appear in the scanned prefix.
         let scan_len = self.buckets.min(MAX_CONTROL_BYTES);
-        let mut offset = 0;
-        while offset < scan_len {
-            let size = (scan_len - offset).min(CONTROL_CHUNK);
-            let address = self.control.checked_add(offset).ok_or("hash control address overflows")?;
-            let controls = formatter.read_memory(address, size as usize).map_err(|err| err.to_string())?;
-            for (index, tag) in controls.into_iter().enumerate() {
-                if tag & 0x80 != 0 {
-                    continue;
-                }
-                // Occupied buckets run backwards immediately before the control bytes.
-                let bucket = offset + index as u64;
-                let distance = (bucket + 1).checked_mul(self.stride).ok_or("hash bucket offset overflows")?;
-                let address = self.control.checked_sub(distance).ok_or("hash bucket address underflows")?;
-                let entry = Entry {
-                    key: self.key.at(address)?,
-                    value: self.value.map(|slot| slot.at(address)).transpose()?,
-                };
-                visited += 1;
-                if visitor(entry, formatter)? || visited == limit {
-                    return Ok(());
-                }
-            }
-            offset += size;
-        }
-        if scan_len == self.buckets {
+        let stopped = self.scan(scan_len, CONTROL_CHUNK, formatter, &mut |bucket, formatter| {
+            visited += 1;
+            Ok(visitor(self.entry(bucket)?, formatter)? || visited == limit)
+        })?;
+        if !stopped && scan_len == self.buckets {
             return Err("hash table has fewer occupied buckets than its count".to_owned());
         }
         Ok(())
+    }
+
+    /// Entries `start..start + count`, all below the table's count. Buckets before
+    /// `start` are counted from their control bytes, not read.
+    fn page(&self, start: u64, count: u64, formatter: &mut ValueFormatter<'_>) -> Result<Vec<Entry>, String>
+    {
+        let mut seen = 0;
+        let mut entries = Vec::new();
+        let scan_len = self.buckets.min(MAX_SEEK_CONTROL_BYTES);
+        let filled = self.scan(scan_len, SEEK_CHUNK, formatter, &mut |bucket, _| {
+            if seen >= start {
+                entries.push(self.entry(bucket)?);
+            }
+            seen += 1;
+            Ok(entries.len() as u64 == count)
+        })?;
+        if filled {
+            Ok(entries)
+        } else if scan_len == self.buckets {
+            Err("hash table has fewer occupied buckets than its count".to_owned())
+        } else {
+            Err(format!(
+                "hash table traversal limit reached ({MAX_SEEK_CONTROL_BYTES} buckets)"
+            ))
+        }
     }
 }
 
@@ -548,7 +668,7 @@ fn tree_preview(value: ValueView<'_>, limit: u64, formatter: &mut ValueFormatter
     let root = tree_root(value, types, endian)?;
     let mut entries = Vec::new();
     let result = root.and_then(|(tree, address, height)| {
-        tree.visit_entries(address, height, len.min(limit), formatter, &mut |entry, _| {
+        tree.visit_entries(address, height, 0, len.min(limit), formatter, &mut |entry, _| {
             entries.push(entry);
             Ok(false)
         })
@@ -556,27 +676,70 @@ fn tree_preview(value: ValueView<'_>, limit: u64, formatter: &mut ValueFormatter
     Some((len, result.map(|()| entries)))
 }
 
+/// Entries `start..start + count` of a B-tree map, fewer past its length.
+fn tree_page(value: ValueView<'_>, start: u64, count: u64, formatter: &mut ValueFormatter<'_>)
+-> Result<Vec<Entry>, String>
+{
+    let types = formatter.types();
+    let endian = formatter.endian();
+    let len = tree_len(value, types, endian).ok_or(UNRECOGNIZED_MAP)?;
+    let count = count.min(len.saturating_sub(start));
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let (tree, address, height) = tree_root(value, types, endian).ok_or(UNRECOGNIZED_MAP)??;
+    let mut entries = Vec::new();
+    tree.visit_entries(address, height, start, count, formatter, &mut |entry, _| {
+        entries.push(entry);
+        Ok(false)
+    })?;
+    Ok(entries)
+}
+
 struct TreeWalk<'a, F>
 {
     seen: HashSet<Address>,
+    /// Entries still to pass over, counted but not read.
+    skip: u64,
     remaining: u64,
+    /// Nodes the walk may still enter.
+    nodes: u64,
     visitor: &'a mut F,
 }
 
 impl Tree
 {
+    /// Visit `limit` entries in key order after skipping `skip`, within [`MAX_TREE_NODES`].
     fn visit_entries(
         &self,
         node: Address,
         height: u64,
+        skip: u64,
         limit: u64,
+        formatter: &mut ValueFormatter<'_>,
+        visitor: &mut impl FnMut(Entry, &mut ValueFormatter<'_>) -> Result<bool, String>,
+    ) -> Result<(), String>
+    {
+        self.walk_entries(node, height, skip, limit, MAX_TREE_NODES, formatter, visitor)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_entries(
+        &self,
+        node: Address,
+        height: u64,
+        skip: u64,
+        limit: u64,
+        nodes: u64,
         formatter: &mut ValueFormatter<'_>,
         visitor: &mut impl FnMut(Entry, &mut ValueFormatter<'_>) -> Result<bool, String>,
     ) -> Result<(), String>
     {
         let mut walk = TreeWalk {
             seen: HashSet::new(),
+            skip,
             remaining: limit,
+            nodes,
             visitor,
         };
         if self.visit(node, height, &mut walk, formatter)? {
@@ -598,9 +761,17 @@ impl Tree
         if node == Address::ZERO || !walk.seen.insert(node) {
             return Err("null or repeated B-tree node".to_owned());
         }
+        if walk.nodes == 0 {
+            return Err(format!("B-tree traversal limit reached ({MAX_TREE_NODES} nodes)"));
+        }
+        walk.nodes -= 1;
         let len = self.len.read_word(node, formatter)?;
         if len == 0 || len > self.keys.count {
             return Err("invalid B-tree node length".to_owned());
+        }
+        if height == 0 && walk.skip >= len {
+            walk.skip -= len;
+            return Ok(false);
         }
         for index in 0..=len {
             if height > 0 {
@@ -611,7 +782,9 @@ impl Tree
                     return Ok(true);
                 }
             }
-            if index < len {
+            if index < len && walk.skip > 0 {
+                walk.skip -= 1;
+            } else if index < len {
                 let entry = Entry {
                     key: self.keys.at(node, index)?,
                     value: Some(self.values.at(node, index)?),
@@ -684,10 +857,118 @@ mod tests
                     )),
                 };
                 let error = tree
-                    .visit_entries(node, 1, 1, formatter, &mut |_, _| panic!("invalid node"))
+                    .visit_entries(node, 1, 0, 1, formatter, &mut |_, _| panic!("invalid node"))
                     .unwrap_err();
                 assert_eq!(error, reason);
             });
         }
+    }
+
+    /// A height-1 tree: a root with one entry over two leaves with one entry each.
+    fn three_entry_tree(test: impl FnOnce(&Tree, Address, &mut ValueFormatter<'_>))
+    {
+        let base = Address::new(0x1000);
+        let mut bytes = vec![0; 0x300];
+        bytes[0] = 1;
+        bytes[2..10].copy_from_slice(&0x1100_u64.to_le_bytes());
+        bytes[10..18].copy_from_slice(&0x1200_u64.to_le_bytes());
+        bytes[0x100] = 1;
+        bytes[0x200] = 1;
+        with_mock_memory(base, bytes, |ty, formatter| {
+            let entries = || Slots {
+                ty,
+                offset: 0,
+                stride: 1,
+                count: 1,
+            };
+            let tree = Tree {
+                len: Slot { ty, offset: 0, size: 2 },
+                keys: entries(),
+                values: entries(),
+                edges: Some((
+                    Slots {
+                        ty,
+                        offset: 2,
+                        stride: 8,
+                        count: 2,
+                    },
+                    Slot { ty, offset: 0, size: 8 },
+                )),
+            };
+            test(&tree, base, formatter);
+        });
+    }
+
+    #[test]
+    fn btree_page_skips_entries_before_start_without_visiting_them()
+    {
+        // Key order: the first leaf, the root, the second leaf.
+        for (skip, key) in [(0, 0x1100), (1, 0x1000), (2, 0x1200)] {
+            three_entry_tree(|tree, root, formatter| {
+                let mut keys = Vec::new();
+                tree.visit_entries(root, 1, skip, 1, formatter, &mut |entry, _| {
+                    keys.push(entry.key.address.value());
+                    Ok(false)
+                })
+                .expect("a page");
+                assert_eq!(keys, vec![key], "skip {skip}");
+            });
+        }
+    }
+
+    #[test]
+    fn btree_walk_stops_at_its_node_budget()
+    {
+        three_entry_tree(|tree, root, formatter| {
+            let error = tree
+                .walk_entries(root, 1, 2, 1, 2, formatter, &mut |_, _| panic!("past the budget"))
+                .unwrap_err();
+            assert!(error.contains("B-tree traversal limit"), "{error}");
+        });
+    }
+
+    fn byte_table(control: Address, buckets: u64, ty: TypeId) -> HashTable
+    {
+        HashTable {
+            control,
+            buckets,
+            stride: 1,
+            key: Slot { ty, offset: 0, size: 1 },
+            value: None,
+        }
+    }
+
+    #[test]
+    fn hash_page_seeks_past_the_buckets_before_start()
+    {
+        let control = Address::new(0x1000);
+        // Occupied buckets 1, 4, 5 and 7.
+        let controls = [0xff, 0x01, 0x80, 0xff, 0x02, 0x03, 0xff, 0x04];
+        with_mock_memory(control, controls, |ty, formatter| {
+            let table = byte_table(control, 8, ty);
+            let keys: Vec<_> = table
+                .page(1, 2, formatter)
+                .expect("a page")
+                .into_iter()
+                .map(|entry| entry.key.address.value())
+                .collect();
+            // Bucket `b`'s entry sits `b + 1` strides before the control bytes.
+            assert_eq!(keys, vec![0x1000 - 5, 0x1000 - 6]);
+            let error = table.page(3, 2, formatter).err().expect("only four occupied");
+            assert_eq!(error, "hash table has fewer occupied buckets than its count");
+        });
+    }
+
+    #[test]
+    fn hash_page_beyond_its_scan_budget_is_an_error_not_a_short_page()
+    {
+        let control = Address::new(0x10_0000);
+        let mut controls = vec![0xff; usize::try_from(MAX_SEEK_CONTROL_BYTES).unwrap()];
+        controls[0] = 0;
+        with_mock_memory(control, controls, |ty, formatter| {
+            let table = byte_table(control, MAX_SEEK_CONTROL_BYTES * 2, ty);
+            let error = table.page(1, 1, formatter).err().expect("past the budget");
+            assert!(error.contains("hash table traversal limit"), "{error}");
+        });
     }
 }

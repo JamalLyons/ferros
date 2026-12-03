@@ -61,7 +61,6 @@ pub mod backend;
 pub mod breakpoints;
 pub mod controller;
 pub mod error;
-pub mod events;
 pub mod objfile;
 pub mod runtime;
 pub mod session;
@@ -74,7 +73,6 @@ pub use backend::{Backend, BackendError, BackendResult, FaultKind, LaunchSpec, R
 pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointRequest, BreakpointState, WatchpointAccess};
 // Re-export commonly used types
 pub use error::{DebuggerError, Result};
-pub use events::{DebuggerEvent, DebuggerEventReceiver, DebuggerEventSender, format_stop_reason};
 pub use session::{
     BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, LogicalBreakpoint, LogicalBreakpointId,
     ProcessOwnership, SIGKILL, Session, SessionState, SourcePosition,
@@ -82,6 +80,6 @@ pub use session::{
 pub use symbols::{SymbolCache, SymbolFrame, Symbolication};
 pub use types::{
     Address, Architecture, BuildId, BuildIdentity, FloatingPointState, FrameId, FrameKind, FrameRegisters, FrameStatus,
-    MemoryRegion, MemoryRegionId, ProcessId, RegisterId, Registers, SourceLocation, StackFrame, StackTrace, StopReason,
-    SymbolLanguage, SymbolName, SymbolSource, ThreadId, VectorRegisterValue,
+    MemoryRegion, MemoryRegionId, ProcessId, RegisterId, Registers, SourceLocation, StackFrame, StackTrace, SymbolLanguage,
+    SymbolName, SymbolSource, ThreadId, VectorRegisterValue,
 };

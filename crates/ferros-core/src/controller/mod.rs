@@ -98,7 +98,7 @@
 //! controller.resume(ResumeMode::Continue).unwrap();
 //! assert!(matches!(
 //!     controller.next_event(None),
-//!     Ok(Some(ControllerEvent::Continued))
+//!     Ok(Some(ControllerEvent::Continued { thread: None }))
 //! ));
 //! assert!(matches!(
 //!     controller.next_event(None),
@@ -423,7 +423,12 @@ pub enum Response
 pub enum ControllerEvent
 {
     /// A resume succeeded: the program runs.
-    Continued,
+    Continued
+    {
+        /// The one thread a step resumed, its peers left suspended; `None` when every
+        /// thread resumed ([`ResumeMode::Continue`]).
+        thread: Option<ThreadId>,
+    },
     /// The program stopped (breakpoint, step, signal, fault, interrupt).
     Stopped(StopEvent),
     /// The program ended ([`StopEvent::is_terminal`]), on its own or by a kill.

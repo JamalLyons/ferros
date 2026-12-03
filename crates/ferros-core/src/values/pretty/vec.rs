@@ -6,6 +6,8 @@ use gimli::RunTimeEndian;
 use super::{BOX_NAME, PrettyPrinter, fat_pointer, field, manually_drop_value, raw_layout, thin_pointer, usize_value};
 use crate::types::Address;
 use crate::values::format::{ValueFormatter, ValueView, unavailable};
+use crate::values::path::Storage;
+use crate::values::tree::Children;
 use crate::values::types::{PointerKind, Type, TypeId, TypeKind, TypeTable};
 
 const VEC_NAME: &str = "alloc::vec::Vec<";
@@ -34,6 +36,21 @@ impl PrettyPrinter for VecPrinter
         };
         format_contents(&layout, "vector", formatter)
     }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let layout = layout(value, formatter.types(), formatter.endian())?;
+        contents_children(&layout, formatter.types())
+    }
+}
+
+/// The elements of a `Vec` whose length is within its capacity.
+pub(super) fn contents_children(layout: &VecLayout, types: &TypeTable) -> Option<Children>
+{
+    if layout.len > layout.capacity {
+        return None;
+    }
+    Children::contiguous(layout.address, layout.len, layout.element, types)
 }
 
 pub(in crate::values) struct VecLayout
@@ -131,6 +148,12 @@ impl PrettyPrinter for SlicePrinter
         };
         format_elements(address, len, element, formatter)
     }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let (address, len, element) = fat_pointer(value, formatter.types(), formatter.endian())?;
+        Children::contiguous(address, len, element, formatter.types())
+    }
 }
 
 pub(super) struct RawSlicePrinter;
@@ -176,6 +199,12 @@ impl PrettyPrinter for IntoIterPrinter
             return raw_layout(value, formatter);
         };
         format_elements(address, len, element, formatter)
+    }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let (address, len, element) = into_iter_layout(value, formatter.types(), formatter.endian())?;
+        Children::contiguous(address, len, element, formatter.types())
     }
 }
 
@@ -227,6 +256,13 @@ impl PrettyPrinter for ArrayIntoIterPrinter
         };
         formatter.format_sequence(Some(element), &[Some(len)], alive.address, Some(alive.bytes))
     }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let (alive, len, element) = array_into_iter_layout(value, formatter.types(), formatter.endian())?;
+        let storage = Storage::Bytes(alive.bytes.to_vec(), alive.address);
+        Children::inline(storage, len, element, formatter.types())
+    }
 }
 
 // Recent versions hold `alive` and `data: [MaybeUninit<T>; N]` in an `inner:
@@ -273,6 +309,12 @@ impl PrettyPrinter for BoxPrinter
             return unavailable("null Box pointer");
         }
         formatter.format_at(pointee, address)
+    }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let (address, pointee) = thin_pointer(value, formatter.types(), formatter.endian())?;
+        Children::pointee(pointee, address)
     }
 }
 

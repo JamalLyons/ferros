@@ -1,0 +1,258 @@
+//! The `stop` object: one stop of the target, built from a `StopEvent`.
+//!
+//! [`Stop::from`] maps the event alone; [`Stop::with_details`] adds what the session
+//! knows about the stop (the hit breakpoint, the pc, the source position), and
+//! [`Stop::with_suppressed`] and [`Stop::with_source_line`] add front-end policy and
+//! the source text.
+
+use ferros_core::StopEvent;
+use ferros_core::controller::StopDetails;
+use serde::{Deserialize, Serialize};
+
+use crate::hex::HexAddress;
+
+/// Why the target stopped (`reason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason
+{
+    /// A software breakpoint trapped.
+    Breakpoint,
+    /// One instruction executed.
+    SingleStep,
+    /// A signal is held for delivery.
+    Signal,
+    /// A hardware fault (bad access, illegal instruction, arithmetic).
+    Fault,
+    /// The target was interrupted on request.
+    Interrupted,
+    /// The process exited.
+    Exited,
+    /// The process was killed by a signal.
+    Killed,
+    /// Any other stop.
+    Other,
+}
+
+impl StopReason
+{
+    /// `true` for [`Exited`](Self::Exited) and [`Killed`](Self::Killed).
+    #[must_use]
+    pub fn is_terminal(self) -> bool
+    {
+        matches!(self, Self::Exited | Self::Killed)
+    }
+}
+
+/// The kind of a fault stop (`fault_kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaultKind
+{
+    /// A bad memory access.
+    MemoryAccess,
+    /// An undefined or illegal instruction.
+    IllegalInstruction,
+    /// An arithmetic fault (for example division by zero).
+    Arithmetic,
+    /// Any other fault.
+    Other,
+}
+
+impl From<ferros_core::FaultKind> for FaultKind
+{
+    fn from(kind: ferros_core::FaultKind) -> Self
+    {
+        match kind {
+            ferros_core::FaultKind::MemoryAccess => Self::MemoryAccess,
+            ferros_core::FaultKind::IllegalInstruction => Self::IllegalInstruction,
+            ferros_core::FaultKind::Arithmetic => Self::Arithmetic,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// A function and source line, each when known (`location` of a `stop`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcePosition
+{
+    /// Function name.
+    pub function: Option<String>,
+    /// Source file path.
+    pub file: Option<String>,
+    /// 1-based line.
+    pub line: Option<u32>,
+}
+
+impl SourcePosition
+{
+    /// `true` when nothing is known.
+    #[must_use]
+    pub fn is_empty(&self) -> bool
+    {
+        self.function.is_none() && self.file.is_none() && self.line.is_none()
+    }
+}
+
+impl From<ferros_core::SourcePosition> for SourcePosition
+{
+    fn from(position: ferros_core::SourcePosition) -> Self
+    {
+        Self {
+            function: position.function,
+            file: position.file,
+            line: position.line,
+        }
+    }
+}
+
+impl From<&ferros_core::SourcePosition> for SourcePosition
+{
+    fn from(position: &ferros_core::SourcePosition) -> Self
+    {
+        Self::from(position.clone())
+    }
+}
+
+/// One stop of the target (`stop`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stop
+{
+    /// Why it stopped.
+    pub reason: StopReason,
+    /// The process ended (`exited` or `killed`).
+    pub terminal: bool,
+    /// The stopping thread, if any.
+    pub thread_id: Option<u64>,
+    /// The pc at the stop: the trap address for a breakpoint, the thread's pc for a step or
+    /// fault when known.
+    pub pc: Option<HexAddress>,
+    /// The logical breakpoint hit, for a breakpoint stop that matched one.
+    pub breakpoint_id: Option<u64>,
+    /// The signal number, for `signal` and `killed`.
+    pub signal: Option<i32>,
+    /// For `signal`: whether continuing suppresses its delivery.
+    pub suppressed: Option<bool>,
+    /// For `fault`: its kind.
+    pub fault_kind: Option<FaultKind>,
+    /// For `exited`: the exit status.
+    pub exit_code: Option<i32>,
+    /// For `fault` and `other`: the raw description.
+    pub detail: Option<String>,
+    /// The function and source line of the pc, when known.
+    pub location: Option<SourcePosition>,
+    /// The source line's text, trailing whitespace trimmed, when readable.
+    pub source_line: Option<String>,
+}
+
+impl Stop
+{
+    /// An empty stop with `reason`; every optional field is `null`.
+    #[must_use]
+    pub fn new(reason: StopReason) -> Self
+    {
+        Self {
+            reason,
+            terminal: reason.is_terminal(),
+            thread_id: None,
+            pc: None,
+            breakpoint_id: None,
+            signal: None,
+            suppressed: None,
+            fault_kind: None,
+            exit_code: None,
+            detail: None,
+            location: None,
+            source_line: None,
+        }
+    }
+
+    /// Add what the session knows about the stop: the hit breakpoint's id, the thread's
+    /// pc (when the event carried none), and the source position (when anything is known).
+    #[must_use]
+    pub fn with_details(mut self, details: &StopDetails) -> Self
+    {
+        if let Some(hit) = &details.breakpoint {
+            self.breakpoint_id = Some(hit.id.raw());
+        }
+        if self.pc.is_none() {
+            self.pc = details.pc.map(HexAddress::from);
+        }
+        if details.position != ferros_core::SourcePosition::default() {
+            self.location = Some(SourcePosition::from(&details.position));
+        }
+        self
+    }
+
+    /// For a `signal` stop, record whether continuing suppresses its delivery. Other
+    /// reasons are left unchanged.
+    #[must_use]
+    pub fn with_suppressed(mut self, suppressed: bool) -> Self
+    {
+        if self.reason == StopReason::Signal {
+            self.suppressed = Some(suppressed);
+        }
+        self
+    }
+
+    /// Set the source line's text, trailing whitespace trimmed.
+    #[must_use]
+    pub fn with_source_line(mut self, text: Option<&str>) -> Self
+    {
+        self.source_line = text.map(|text| text.trim_end().to_owned());
+        self
+    }
+}
+
+impl From<&StopEvent> for Stop
+{
+    fn from(event: &StopEvent) -> Self
+    {
+        let mut stop = match event {
+            StopEvent::Breakpoint { pc, .. } => Self {
+                pc: Some(HexAddress::from(*pc)),
+                ..Self::new(StopReason::Breakpoint)
+            },
+            StopEvent::SingleStep { .. } => Self::new(StopReason::SingleStep),
+            StopEvent::Signal { signal, .. } => Self {
+                signal: Some(*signal),
+                ..Self::new(StopReason::Signal)
+            },
+            StopEvent::Fault { kind, detail, .. } => Self {
+                fault_kind: Some(FaultKind::from(*kind)),
+                detail: Some(detail.clone()),
+                ..Self::new(StopReason::Fault)
+            },
+            StopEvent::Interrupted { .. } => Self::new(StopReason::Interrupted),
+            StopEvent::Exited { code } => Self {
+                exit_code: Some(*code),
+                ..Self::new(StopReason::Exited)
+            },
+            StopEvent::Killed { signal } => Self {
+                signal: Some(*signal),
+                ..Self::new(StopReason::Killed)
+            },
+            StopEvent::Other { reason, .. } => Self {
+                detail: Some(reason.clone()),
+                ..Self::new(StopReason::Other)
+            },
+            // A stop kind added to the engine after contract v1 is reported as `other`
+            // until the contract names it.
+            other => Self {
+                detail: Some(format!("{other:?}")),
+                ..Self::new(StopReason::Other)
+            },
+        };
+        stop.thread_id = event.thread().map(|thread| thread.raw());
+        stop.terminal = event.is_terminal();
+        stop
+    }
+}
+
+impl From<StopEvent> for Stop
+{
+    fn from(event: StopEvent) -> Self
+    {
+        Self::from(&event)
+    }
+}

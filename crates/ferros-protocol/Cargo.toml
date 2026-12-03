@@ -2,7 +2,7 @@
 name = "ferros-protocol"
 version = "0.0.0"
 rust-version.workspace = true
-edition = "2024"  
+edition = "2024"
 description = "Communication layer between Ferros debugger and frontend."
 license = "Apache-2.0"
 repository = "https://github.com/jamallyons/ferros"
@@ -11,6 +11,9 @@ keywords = ["debugger", "rust", "protocol", "communication"]
 categories = ["development-tools"]
 
 [dependencies]
+ferros-core = { path = "../ferros-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 
 [lints]
 workspace = true

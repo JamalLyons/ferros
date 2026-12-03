@@ -66,7 +66,7 @@ ferros/
 │   ├── ferros-tests/    # Integration test suite, harness, and fixture programs
 │   ├── ferros-utils/    # Shared utilities & structured logging
 │   ├── ferros-mir/      # MIR integration & analysis (reserved)
-│   ├── ferros-protocol/ # Communication layer (reserved)
+│   ├── ferros-protocol/ # JSON contract v1 serde types
 │   └── ferros-ui/       # TUI (excluded from workspace while being rebuilt)
 ```
 

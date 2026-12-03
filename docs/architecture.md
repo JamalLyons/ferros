@@ -87,7 +87,7 @@ ferros/
 │   ├── ferros-tests/    # Integration test suite, harness, and fixtures
 │   ├── ferros-utils/    # Shared utilities & structured logging
 │   ├── ferros-mir/      # MIR integration & analysis (reserved)
-│   ├── ferros-protocol/ # Communication & remote protocol (reserved)
+│   ├── ferros-protocol/ # JSON contract v1 serde types
 │   └── ferros-ui/       # Terminal User Interface (parked while being rebuilt)
 ```
 
@@ -146,6 +146,7 @@ ferros-core/src/
 │   ├── exits.rs        # Non-local exits (panic landing pads, longjmp)
 │   ├── frames.rs       # Selected frame: select_frame, reset on stop and resume
 │   ├── variables.rs    # frame_variables, format_variable, format_path
+│   ├── value_tree.rs   # Value-tree nodes and per-stop handles: variable_node, expand_value
 │   └── statics.rs      # statics (globals) and static_variable (print fallback)
 ├── runtime/            # TargetRuntime: exit sources, signal frames, system mutexes (platform-supplied)
 ├── backend/            # Backend trait (mechanism), StopEvent, LaunchSpec, MockBackend
@@ -154,8 +155,7 @@ ferros-core/src/
 ├── symbols/            # Symbol resolution, DWARF parsing, unwinding
 ├── values/             # Variables, locations, types, value formatting, print paths, statics
 ├── types/              # Core type definitions
-├── error.rs            # Error types
-└── events.rs           # Event types
+└── error.rs            # Error types
 
 ferros-macos/src/       # macOS implementation (the only crate with OS code)
 ├── lib.rs
@@ -197,9 +197,7 @@ Session and backend operations return the crate result type. The error types are
 
 #### Stop channel
 
-A stop is synchronous. `Session::wait` returns a [`StopEvent`](../crates/ferros-core/src/backend/types.rs) (`Breakpoint`, `SingleStep`, `Signal`, `Interrupted`, `Exited`, `Killed`, or `Other`). Backends produce that enum. They do not publish `DebuggerEvent`.
-
-`DebuggerEvent` (`TargetStopped`, `TargetResumed`) in [`crates/ferros-core/src/events.rs`](../crates/ferros-core/src/events.rs) is not published by any backend. The parked `ferros-ui` crate is the only caller. It is not the live stop channel.
+A stop is synchronous. `Session::wait` returns a [`StopEvent`](../crates/ferros-core/src/backend/types.rs) (`Breakpoint`, `SingleStep`, `Signal`, `Fault`, `Interrupted`, `Exited`, `Killed`, or `Other`). Backends produce that enum. The [controller](../crates/ferros-core/src/controller/) publishes it to front ends as `Stopped`/`Exited` events, and [`ferros-protocol`](../crates/ferros-protocol/) turns it into JSON contract v1 `stop` objects.
 
 #### Breakpoint Management
 
@@ -298,6 +296,14 @@ registers read through the `Backend`. It never runs target code.
   indexes an image's fixed-address variables (not thread-locals) under qualified names,
   impl statics by their demangled linkage name. Values are read at the loaded address,
   so they follow the image's load slide.
+- **Value tree** ([`values/tree.rs`](../crates/ferros-core/src/values/tree.rs)): a
+  `ValueNode` (name, type name, the `print` summary, children) for a value, with each
+  printer's `PrettyPrinter::children` saying what a std value expands to. Children are
+  listed a page at a time (at most `MAX_PAGE`); map pages count the entries before the
+  page instead of reading them, and a page past a walk's budget is an error, not a short
+  page. [`session/value_tree.rs`](../crates/ferros-core/src/session/value_tree.rs) has
+  `variable_node`, `static_node`, `path_node` and `expand_value`, and the per-stop table
+  of `ValueHandle`s, emptied at each stop and when the process ends.
 
 `Session` ties these together: `frame_variables`, `selected_frame_variables`,
 `format_variable`, `format_variables`, and `format_path` in
@@ -320,7 +326,6 @@ The `types` module defines core types used throughout Ferros:
 - **`Registers`**: CPU register state
 - **`StackFrame`**: Stack frame information
 - **`MemoryRegion`**: Memory region (segment) information
-- **`StopReason`**: Reason why process stopped
 - **`Architecture`**: CPU architecture (ARM64, x86_64, etc.)
 
 **Code Reference**: [`crates/ferros-core/src/types/mod.rs`](../crates/ferros-core/src/types/mod.rs)
@@ -357,7 +362,7 @@ The `App` struct in [`crates/ferros-ui/src/app.rs`](../crates/ferros-ui/src/app.
 - **View modes**: Overview, Registers, Threads, Memory Regions, Output
 - **Table states**: For navigating registers, threads, memory regions
 - **Process output**: Captured stdout/stderr from launched processes
-- **Stop events**: a log of `DebuggerEvent` values. No backend publishes that enum; `Session::wait` is the live stop channel
+- **Stop events**: a log of the removed `DebuggerEvent` values; porting the TUI means consuming controller events instead
 
 **Code Reference**: [`crates/ferros-ui/src/app.rs`](../crates/ferros-ui/src/app.rs)
 
@@ -379,7 +384,7 @@ The TUI event loop in [`crates/ferros-ui/src/tui.rs`](../crates/ferros-ui/src/tu
 
 - **Keyboard input**: User commands (suspend, resume, navigate, quit)
 - **Terminal rendering**: Updates the display on each tick
-- **Background tasks**: Reading process output and forwarding `DebuggerEvent` values, which the current backends do not send
+- **Background tasks**: Reading process output and forwarding the removed `DebuggerEvent` values
 - **Cleanup**: Detaching from process and restoring terminal state
 
 **Key Features**:
@@ -407,12 +412,7 @@ The TUI event loop in [`crates/ferros-ui/src/tui.rs`](../crates/ferros-ui/src/tu
 
 **Location**: [`crates/ferros-protocol/`](../crates/ferros-protocol/)
 
-The `ferros-protocol` crate is currently a placeholder for future remote debugging capabilities. It will define structured messages for communication between the debugger and frontends (TUI, GUI, or remote clients).
-
-**Future Design**:
-- JSON or binary (MessagePack) message format
-- Protocol versioning for backward compatibility
-- Support for remote debugging over network
+The `ferros-protocol` crate holds JSON contract v1: OS-neutral serde types for request, response, event and error envelopes (each tagged `"version": 1`), the `stop` object built from `StopEvent`, the `error` object with stable `snake_case` codes mapped from `DebuggerError`, and the breakpoint, frame, variable and other payloads, with `From` conversions from `ferros-core` and controller types. It depends only on `ferros-core`, `serde` and `serde_json`. Golden JSON unit tests pin every field name. The CLI does not emit these messages yet; the JSON, RPC and DAP front ends are later tasks of epic #362.
 
 **Code Reference**: [`crates/ferros-protocol/src/lib.rs`](../crates/ferros-protocol/src/lib.rs)
 
@@ -603,11 +603,7 @@ The `ferros-mir` crate will integrate with Rust compiler internals to provide:
 
 ### Remote Debugging
 
-The `ferros-protocol` crate will enable:
-- Network-based debugging
-- Language Server Protocol (LSP) integration
-- IDE plugin support
-- Multi-process debugging
+`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages and does no I/O. The front ends that carry them are planned in [`docs/design/interface-layer.md`](design/interface-layer.md) (later tasks of epic #362): a JSON-lines mode and a JSON-RPC mode of the CLI, and a Debug Adapter Protocol (DAP) adapter for IDEs. All three use stdio (`ferros dap` adds an optional `--port` TCP listener for adapter debugging); a TCP transport for JSON-RPC is out of Phase 3 scope.
 
 ### Performance Optimizations
 

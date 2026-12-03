@@ -265,6 +265,8 @@ impl EventData
     /// The event a controller event becomes, or `None` for one with no event form
     /// (a wait failure is reported as an error; a stop event that is not terminal under
     /// [`ControllerEvent::Exited`] is impossible and yields `None`).
+    /// [`ControllerEvent::OutputDropped`] maps to an `output` event on `stderr` with a
+    /// `[ferros: N bytes of program output dropped]` notice.
     #[must_use]
     pub fn from_controller(event: &ControllerEvent) -> Option<Self>
     {
@@ -276,6 +278,10 @@ impl EventData
             ControllerEvent::Stopped(stop) => Some(Self::Stopped(Stop::from(stop))),
             ControllerEvent::Exited(stop) => Exited::from_stop(stop).map(Self::Exited),
             ControllerEvent::Output(output) => Some(Self::Output(Output::from(output))),
+            ControllerEvent::OutputDropped { bytes } => Some(Self::Output(Output {
+                stream: crate::payloads::OutputStream::Stderr,
+                text: format!("[ferros: {bytes} bytes of program output dropped]\n"),
+            })),
             _ => None,
         }
     }

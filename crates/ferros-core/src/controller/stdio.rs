@@ -19,14 +19,16 @@
 //! readers to reach end of file (every writer closed), at most
 //! [`ControllerOptions::output_drain_timeout`](super::ControllerOptions::output_drain_timeout)
 //! ([`OUTPUT_DRAIN_TIMEOUT`] by default): output written right before the exit arrives
-//! before `Exited`. A descendant that keeps a stream open past the timeout delays
-//! nothing; its output still arrives, after `Exited`.
+//! before `Exited` unless it was dropped by the queue bound, in which case a
+//! [`ControllerEvent::OutputDropped`] marker sits where it was. A descendant that keeps
+//! a stream open past the timeout delays nothing; its output still arrives, after `Exited`.
 //!
 //! Before it publishes [`ControllerEvent::Stopped`] the worker settles each stream that
 //! has a [`StreamProbe`], bounded by the same timeout: it waits until the stream holds no
 //! unread byte and no chunk is between a read and its event. The program is suspended
 //! then, so the stream holds a finite amount, and everything written before the stop
-//! arrives before `Stopped`. This is exact, not a pause: a reader thread with a probe
+//! arrives before `Stopped` unless it was dropped by the queue bound, in which case a
+//! [`ControllerEvent::OutputDropped`] marker sits where it was. This is exact, not a pause: a reader thread with a probe
 //! reads only once [`StreamProbe::wait_readable`] says a read will not block, and marks
 //! itself busy (under a lock) from before that read until its event is sent. The worker
 //! checks "not busy and [`StreamProbe::unread`] is zero" under the same lock, so a byte
@@ -39,11 +41,14 @@
 //! Detaching a launched program abandons its readers: nothing it writes afterwards is
 //! published, and a later launch does not wait for its streams.
 //!
-//! The event channel bounds queued [`ControllerEvent::Output`] bytes by
+//! The event channel bounds queued [`ControllerEvent::Output`] memory (approximate total
+//! memory: text bytes plus [`OUTPUT_EVENT_OVERHEAD`](super::OUTPUT_EVENT_OVERHEAD) per
+//! queued `Output` event) by
 //! [`ControllerOptions::max_queued_output_bytes`](super::ControllerOptions::max_queued_output_bytes)
 //! (default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`](super::DEFAULT_MAX_QUEUED_OUTPUT_BYTES)),
 //! coalescing consecutive chunks from the same stream and dropping the oldest queued
-//! output when full so slow or idle front ends cannot grow memory without limit.
+//! output (replaced with [`ControllerEvent::OutputDropped`]) when full so slow or idle
+//! front ends cannot grow memory without limit.
 
 use std::io::{ErrorKind, Read};
 use std::sync::atomic::{AtomicBool, Ordering};

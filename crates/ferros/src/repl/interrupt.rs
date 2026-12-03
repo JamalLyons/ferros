@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ferros_core::controller::{Controller, ControllerEvent, Output};
+use ferros_core::controller::{Controller, ControllerEvent, Output, OutputStream};
 use ferros_core::{Result, StopEvent};
 use ferros_utils::warn;
 
@@ -69,6 +69,10 @@ pub fn wait_for_stop(
             Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(event),
             Some(ControllerEvent::WaitFailed(error)) => return Err(error),
             Some(ControllerEvent::Output(text)) => output(text),
+            Some(ControllerEvent::OutputDropped { bytes }) => output(Output {
+                stream: OutputStream::Stderr,
+                text: format!("[ferros: {bytes} bytes of program output dropped]\n"),
+            }),
             // `Continued` needs nothing here. A new event kind must get its own arm: it is
             // dropped otherwise.
             Some(_) | None => {}

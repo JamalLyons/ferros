@@ -51,13 +51,16 @@
 //! [`ControllerEvent::WaitFailed`] for that run, unless a [`Request::Kill`] ends it first.
 //! A [`Request::Kill`] always publishes its own [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end
 //! that only cares about the next run can [`drain_events`](Controller::drain_events)
-//! before it resumes. Queued [`ControllerEvent::Output`] bytes are bounded by
-//! [`ControllerOptions::max_queued_output_bytes`] (default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`]):
-//! consecutive chunks on the same stream are coalesced, and when new output would exceed
-//! the bound, the oldest queued output is dropped while counting dropped bytes
-//! ([`Controller::dropped_output_bytes`]). Lifecycle events ([`ControllerEvent::Continued`],
-//! [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`], [`ControllerEvent::WaitFailed`])
-//! are never dropped and keep their relative order.
+//! before it resumes. Queued [`ControllerEvent::Output`] memory is bounded by
+//! [`ControllerOptions::max_queued_output_bytes`] (default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`],
+//! approximate total memory counting [`OUTPUT_EVENT_OVERHEAD`] per queued `Output` event
+//! plus its text bytes): consecutive chunks on the same stream are coalesced, and when new
+//! output would exceed the bound, the oldest queued output is dropped and replaced in-place
+//! by a [`ControllerEvent::OutputDropped`] marker (merged with any adjacent marker), while
+//! [`Controller::dropped_output_bytes`] tracks total dropped text bytes. Lifecycle events
+//! ([`ControllerEvent::Continued`], [`ControllerEvent::Stopped`],
+//! [`ControllerEvent::Exited`], [`ControllerEvent::WaitFailed`]) and drop markers are never
+//! dropped and keep their relative order.
 //!
 //! ## Captured output
 //!
@@ -65,7 +68,9 @@
 //! program writes to stdout and stderr as [`ControllerEvent::Output`], on the same
 //! channel. It drains both streams before it publishes that process's
 //! [`ControllerEvent::Exited`], and settles the streams the platform can probe before a
-//! [`ControllerEvent::Stopped`], so output written before a stop or exit comes first;
+//! [`ControllerEvent::Stopped`], so output written before a stop or exit arrives before
+//! it unless it was dropped by the queue bound, in which case a
+//! [`ControllerEvent::OutputDropped`] marker sits where it was;
 //! each wait is bounded by [`ControllerOptions::output_drain_timeout`]. The platform
 //! makes the OS endpoints; [`stdio`] has the details.
 //!
@@ -129,6 +134,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
 
+pub use self::events::OUTPUT_EVENT_OVERHEAD;
 pub use self::inspect::{Evaluation, RenderedValue, StopDetails, ValueOrigin};
 pub use self::stdio::{CaptureEndpoints, CapturedStream, Output, OutputStream, StdioCapture, StreamProbe};
 use crate::backend::{LaunchSpec, LoadedImage, StopEvent};
@@ -140,8 +146,9 @@ use crate::values::path::Path;
 /// Default length of each [`Session::wait`] slice while the program runs.
 pub const DEFAULT_WAIT_SLICE: Duration = Duration::from_millis(50);
 
-/// Default of [`ControllerOptions::max_queued_output_bytes`]: 1 MiB of unread
-/// [`ControllerEvent::Output`] text kept before oldest output is dropped.
+/// Default of [`ControllerOptions::max_queued_output_bytes`]: 1 MiB of approximate
+/// queued [`ControllerEvent::Output`] memory (text plus [`OUTPUT_EVENT_OVERHEAD`] per
+/// event) kept before oldest output is dropped.
 pub const DEFAULT_MAX_QUEUED_OUTPUT_BYTES: usize = 1024 * 1024;
 
 /// How the session got its process, and how [`Request::Relaunch`] starts it again.
@@ -170,12 +177,13 @@ pub struct ControllerOptions
     /// settled before [`ControllerEvent::Stopped`] ([`stdio`] has the rules). Unused
     /// without capture. Default [`OUTPUT_DRAIN_TIMEOUT`](stdio::OUTPUT_DRAIN_TIMEOUT).
     pub output_drain_timeout: Duration,
-    /// Maximum total bytes of unread [`ControllerEvent::Output`] text kept in the event
-    /// queue. When new output would exceed this bound, the oldest queued output is
-    /// dropped; non-output events ([`ControllerEvent::Stopped`],
-    /// [`ControllerEvent::Exited`], [`ControllerEvent::Continued`],
-    /// [`ControllerEvent::WaitFailed`]) are never dropped. Default
-    /// [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`].
+    /// Approximate maximum total memory of unread [`ControllerEvent::Output`] events kept
+    /// in the event queue, counting [`OUTPUT_EVENT_OVERHEAD`] per queued `Output` event
+    /// plus its text bytes. When new output would exceed this bound, the oldest queued
+    /// output is dropped and replaced with [`ControllerEvent::OutputDropped`]; non-output
+    /// events ([`ControllerEvent::Stopped`], [`ControllerEvent::Exited`],
+    /// [`ControllerEvent::Continued`], [`ControllerEvent::WaitFailed`]) and drop markers
+    /// are never dropped. Default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`].
     pub max_queued_output_bytes: usize,
 }
 
@@ -438,8 +446,15 @@ pub enum ControllerEvent
     WaitFailed(DebuggerError),
     /// The launched program wrote to a captured stream ([`Controller::spawn_capturing`]).
     /// Published in the order read, before the [`Exited`](Self::Exited) of its process
-    /// (see [`stdio`]).
+    /// unless dropped by the queue bound (see [`stdio`]).
     Output(Output),
+    /// Queued [`Output`](Self::Output) was dropped at this position in the event stream
+    /// because the queue reached [`ControllerOptions::max_queued_output_bytes`].
+    OutputDropped
+    {
+        /// Number of output text bytes dropped at this point.
+        bytes: u64,
+    },
 }
 
 /// A message to the worker.

@@ -585,6 +585,13 @@ fn events_from_controller_events()
         }))
     );
     assert_eq!(
+        EventData::from_controller(&ControllerEvent::OutputDropped { bytes: 42 }),
+        Some(EventData::Output(Output {
+            stream: OutputStream::Stderr,
+            text: "[ferros: 42 bytes of program output dropped]\n".into(),
+        }))
+    );
+    assert_eq!(
         EventData::from_controller(&ControllerEvent::WaitFailed(DebuggerError::NotAttached)),
         None
     );

@@ -9,11 +9,7 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-ignore = [
-    # chrono is unmaintained. It is a direct dependency of ferros-utils and comes in through
-    # tracing-subscriber. Replacing it is a dependency change, tracked separately.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; replacing it is out of scope for adding the check" },
-]
+ignore = []
 
 [licenses]
 version = 2

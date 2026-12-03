@@ -7,11 +7,12 @@
 use std::io::Read;
 use std::time::Duration;
 
+use ferros_core::backend::StdioSpec;
 use ferros_core::controller::{
     CaptureEndpoints, Controller, ControllerEvent, ControllerOptions, OutputStream, ResumeMode, StdioCapture, Target,
 };
 use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent};
-use ferros_macos::launch::FifoCapture;
+use ferros_macos::launch::PipeCapture;
 use ferros_tests::transcript::{self, normalize};
 use ferros_tests::{fixture, harness};
 
@@ -43,8 +44,8 @@ impl Read for Slow
     }
 }
 
-/// [`FifoCapture`] with [`Slow`] readers.
-struct SlowCapture(FifoCapture);
+/// [`PipeCapture`] with [`Slow`] readers.
+struct SlowCapture(PipeCapture);
 
 impl StdioCapture for SlowCapture
 {
@@ -99,7 +100,7 @@ fn output_events_carry_both_streams_and_precede_the_exit()
         let controller = Controller::spawn_capturing(
             ferros_macos::new_session().expect("session"),
             ControllerOptions::default(),
-            Box::new(SlowCapture(FifoCapture::new())),
+            Box::new(SlowCapture(PipeCapture::new())),
         );
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
@@ -158,7 +159,7 @@ fn output_written_before_a_stop_precedes_stopped()
         let controller = Controller::spawn_capturing(
             ferros_macos::new_session().expect("session"),
             ControllerOptions::default(),
-            Box::new(SlowCapture(FifoCapture::new())),
+            Box::new(SlowCapture(PipeCapture::new())),
         );
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
@@ -208,7 +209,7 @@ fn a_relaunched_program_is_captured_again()
         let controller = Controller::spawn_capturing(
             ferros_macos::new_session().expect("session"),
             ControllerOptions::default(),
-            Box::new(FifoCapture::new()),
+            Box::new(PipeCapture::new()),
         );
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
@@ -302,4 +303,65 @@ fn capture_output_conflicts_with_terminal()
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("cannot be used with"), "{stderr}");
     assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+/// A captured stream's probe blocks while idle (no timer) and wakes on data and on EOF.
+#[test]
+fn probe_blocks_while_idle_and_wakes_on_data_and_eof()
+{
+    use std::io::Write as _;
+    use std::sync::{Arc, mpsc};
+
+    let mut endpoints = PipeCapture::new().open().expect("open");
+    let StdioSpec::Path(path) = &endpoints.stdout.spec else {
+        panic!("a path spec: {:?}", endpoints.stdout.spec);
+    };
+    let mut writer = std::fs::OpenOptions::new().write(true).open(path).expect("writer");
+    let probe: Arc<dyn ferros_core::controller::StreamProbe> = Arc::from(endpoints.stdout.probe.take().expect("probe"));
+    assert_eq!(probe.unread().expect("unread"), 0);
+
+    // Waiting on an idle stream stays blocked past the old 10 ms poll slice.
+    let (tx, rx) = mpsc::channel();
+    let probe_thread = Arc::clone(&probe);
+    let waiter = std::thread::spawn(move || {
+        let result = probe_thread.wait_readable();
+        let _ = tx.send(result);
+    });
+    assert!(
+        matches!(
+            rx.recv_timeout(Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ),
+        "wait_readable returned while stream was idle"
+    );
+
+    // Writing wakes the probe and reports unread bytes.
+    writer.write_all(b"x").expect("write");
+    rx.recv_timeout(TIMEOUT).expect("wake on data").expect("wait_readable");
+    waiter.join().expect("join");
+    assert_eq!(probe.unread().expect("unread after write"), 1);
+
+    let mut byte = [0_u8; 1];
+    endpoints.stdout.reader.read_exact(&mut byte).expect("read");
+    assert_eq!(byte, *b"x");
+    assert_eq!(probe.unread().expect("unread after read"), 0);
+
+    // Waiting on an idle stream again stays blocked until all writers close (EOF).
+    let (tx, rx) = mpsc::channel();
+    let probe_thread = Arc::clone(&probe);
+    let waiter = std::thread::spawn(move || {
+        let result = probe_thread.wait_readable();
+        let _ = tx.send(result);
+    });
+    assert!(
+        matches!(
+            rx.recv_timeout(Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ),
+        "wait_readable returned before EOF"
+    );
+    drop(writer);
+    drop(endpoints.launch_guard);
+    rx.recv_timeout(TIMEOUT).expect("wake on EOF").expect("wait_readable");
+    waiter.join().expect("join");
 }

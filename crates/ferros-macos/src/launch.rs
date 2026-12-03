@@ -20,7 +20,7 @@
 use std::ffi::{CString, OsString};
 use std::io::{Error, ErrorKind};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use ferros_core::backend::{Environment, LaunchSpec, ProcessGroup, StdioSpec};
@@ -400,22 +400,28 @@ pub fn process_group(pid: ferros_core::ProcessId) -> std::io::Result<ferros_core
         .map_err(|_| Error::last_os_error())
 }
 
-/// Captures a launched program's stdout and stderr through two FIFOs
+/// Captures a launched program's stdout and stderr through two anonymous pipes
 /// ([`ferros_core::controller::StdioCapture`]).
 ///
-/// Each launch gets a fresh private directory (mode 0700) under the temporary directory
-/// holding two FIFOs. The debugger opens the read end of each, and a write end it keeps
-/// until the launch returned, so a reader cannot see end of file before the program has
-/// opened its own end. The program's descriptors are opened by `posix_spawn` from the
-/// paths ([`StdioSpec::Path`]); once it returned, the paths are removed and only the
-/// open descriptors remain. Every descriptor the debugger opens is close-on-exec, so no
-/// program inherits a writer that would hold a reader open.
+/// Each launch opens two OS pipes (`std::io::pipe`), whose descriptors are close-on-exec.
+/// The debugger keeps the write ends alive in `launch_guard` until `posix_spawn` returns
+/// so a reader cannot see end of file before the child opens them. The child's
+/// descriptors are opened by `posix_spawn` via `/dev/fd/<fd>` ([`StdioSpec::Path`]) before
+/// `exec` closes the parent's close-on-exec descriptors; dropping `launch_guard` then
+/// leaves the child as the sole writer.
+///
+/// Unlike macOS named FIFOs—where `poll` and `kqueue` `EVFILT_READ` can miss wakeups
+/// while a writer is blocked in a large write—anonymous pipes wake `poll` reliably, so no
+/// polling timer is needed (0 Hz idle wakeup rate).
 #[derive(Debug, Default)]
-pub struct FifoCapture;
+pub struct PipeCapture;
 
-impl FifoCapture
+/// Previous name of [`PipeCapture`], kept as an alias.
+pub type FifoCapture = PipeCapture;
+
+impl PipeCapture
 {
-    /// A capture that makes FIFOs at each launch.
+    /// A capture that makes pipes at each launch.
     #[must_use]
     pub fn new() -> Self
     {
@@ -423,94 +429,19 @@ impl FifoCapture
     }
 }
 
-/// What a [`FifoCapture`] launch holds until the program has its ends: the write ends
-/// and the directory, removed on drop.
-struct FifoLaunch
-{
-    _writers: [std::fs::File; 2],
-    directory: std::path::PathBuf,
-}
-
-impl Drop for FifoLaunch
-{
-    fn drop(&mut self)
-    {
-        if let Err(error) = std::fs::remove_dir_all(&self.directory) {
-            tracing::warn!("removing {}: {error}", self.directory.display());
-        }
-    }
-}
-
-/// A fresh private directory under the temporary directory (`mkdtemp`).
-fn private_directory() -> std::io::Result<std::path::PathBuf>
-{
-    let template = std::env::temp_dir().join("ferros-stdio-XXXXXX");
-    let mut template = template.into_os_string().into_vec();
-    template.push(0);
-    // SAFETY: `template` is a NUL-terminated buffer that mkdtemp rewrites in place.
-    let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
-    if made.is_null() {
-        return Err(Error::last_os_error());
-    }
-    template.pop();
-    Ok(std::path::PathBuf::from(OsString::from_vec(template)))
-}
-
-/// Make a FIFO at `path` (owner read and write only).
-fn make_fifo(path: &Path) -> std::io::Result<()>
-{
-    let path = CString::new(path.as_os_str().as_bytes()).map_err(Error::other)?;
-    // SAFETY: `path` is NUL-terminated and outlives the call.
-    if unsafe { libc::mkfifo(path.as_ptr(), 0o600) } == 0 {
-        Ok(())
-    } else {
-        Err(Error::last_os_error())
-    }
-}
-
-/// Open the FIFO at `path`: its read end (blocking, without waiting for a writer), then
-/// a write end. Both are close-on-exec (as every `std::fs` open is).
-fn open_fifo(path: &Path) -> std::io::Result<(std::fs::File, std::fs::File)>
-{
-    use std::os::fd::AsRawFd as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    // Without O_NONBLOCK, opening the read end waits for a writer.
-    let reader = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)?;
-    let fd = reader.as_raw_fd();
-    // SAFETY: `fd` is the open descriptor of `reader`; fcntl reads and sets its flags.
-    unsafe {
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) < 0 {
-            return Err(Error::last_os_error());
-        }
-    }
-    let writer = std::fs::OpenOptions::new().write(true).open(path)?;
-    Ok((reader, writer))
-}
-
-/// The [`StreamProbe`](ferros_core::controller::StreamProbe) of a FIFO: a duplicate of
-/// its read descriptor, asked with `ioctl(FIONREAD)` and `poll`. It never reads.
+/// The [`StreamProbe`](ferros_core::controller::StreamProbe) of a pipe: a duplicate of
+/// its read descriptor, asked with `ioctl(FIONREAD)` and a blocking `poll`. It never
+/// reads.
 ///
-/// `poll` (and kqueue) on a FIFO can miss the wakeup for bytes that arrive while it
-/// waits, notably while the writer is blocked in a write larger than the buffer; the
-/// check made when `poll` is called is reliable. So [`wait_readable`] polls in slices of
-/// [`FIFO_POLL_SLICE_MS`] and checks `FIONREAD` between them: a lost wakeup costs at most
-/// one slice. Measured on macOS 27 (`FIONREAD` reported 8192 unread while a blocking
-/// `poll` timed out).
+/// [`wait_readable`] blocks in `poll` with an infinite timeout (`-1`), so an idle stream
+/// has a 0 Hz wakeup rate (waking only on `POLLIN`, `POLLHUP`, or `EINTR`).
 ///
 /// [`wait_readable`]: ferros_core::controller::StreamProbe::wait_readable
-struct FifoProbe(std::os::fd::OwnedFd);
+struct PipeProbe(std::os::fd::OwnedFd);
 
-/// Longest single `poll` of [`FifoProbe::wait_readable`](ferros_core::controller::StreamProbe::wait_readable).
-const FIFO_POLL_SLICE_MS: c_int = 10;
-
-impl FifoProbe
+impl PipeProbe
 {
-    fn of(reader: &std::fs::File) -> std::io::Result<Self>
+    fn of(reader: &std::io::PipeReader) -> std::io::Result<Self>
     {
         use std::os::fd::AsFd as _;
 
@@ -519,7 +450,7 @@ impl FifoProbe
     }
 }
 
-impl ferros_core::controller::StreamProbe for FifoProbe
+impl ferros_core::controller::StreamProbe for PipeProbe
 {
     fn unread(&self) -> std::io::Result<usize>
     {
@@ -544,15 +475,11 @@ impl ferros_core::controller::StreamProbe for FifoProbe
             revents: 0,
         };
         loop {
-            if self.unread()? > 0 {
-                return Ok(());
-            }
             entry.revents = 0;
             // SAFETY: `entry` is one valid pollfd for the descriptor the probe owns.
-            match unsafe { libc::poll(&raw mut entry, 1, FIFO_POLL_SLICE_MS) } {
+            match unsafe { libc::poll(&raw mut entry, 1, -1) } {
                 // Readable, hung up (every writer closed) or an error: a read returns.
                 ready if ready > 0 => return Ok(()),
-                // The slice ended: look again (a wakeup may have been lost).
                 0 => {}
                 _ => {
                     let error = Error::last_os_error();
@@ -565,73 +492,55 @@ impl ferros_core::controller::StreamProbe for FifoProbe
     }
 }
 
-impl ferros_core::controller::StdioCapture for FifoCapture
+impl ferros_core::controller::StdioCapture for PipeCapture
 {
     fn open(&mut self) -> std::io::Result<ferros_core::controller::CaptureEndpoints>
     {
+        use std::os::fd::AsRawFd as _;
+
         use ferros_core::controller::{CaptureEndpoints, CapturedStream};
 
-        let directory = private_directory()?;
-        let stdout_path = directory.join("stdout");
-        let stderr_path = directory.join("stderr");
-        let opened = make_fifo(&stdout_path)
-            .and_then(|()| make_fifo(&stderr_path))
-            .and_then(|()| Ok((open_fifo(&stdout_path)?, open_fifo(&stderr_path)?)));
-        let ((stdout, stdout_writer), (stderr, stderr_writer)) = match opened {
-            Ok(opened) => opened,
-            Err(error) => {
-                let _ = std::fs::remove_dir_all(&directory);
-                return Err(error);
-            }
-        };
-        let probes = FifoProbe::of(&stdout).and_then(|out| Ok((out, FifoProbe::of(&stderr)?)));
-        let (stdout_probe, stderr_probe) = match probes {
-            Ok(probes) => probes,
-            Err(error) => {
-                let _ = std::fs::remove_dir_all(&directory);
-                return Err(error);
-            }
-        };
+        let (stdout_reader, stdout_writer) = std::io::pipe()?;
+        let (stderr_reader, stderr_writer) = std::io::pipe()?;
+        let stdout_probe = PipeProbe::of(&stdout_reader)?;
+        let stderr_probe = PipeProbe::of(&stderr_reader)?;
+        let stdout_spec = StdioSpec::Path(PathBuf::from(format!("/dev/fd/{}", stdout_writer.as_raw_fd())));
+        let stderr_spec = StdioSpec::Path(PathBuf::from(format!("/dev/fd/{}", stderr_writer.as_raw_fd())));
         Ok(CaptureEndpoints {
             stdout: CapturedStream {
-                spec: StdioSpec::Path(stdout_path),
-                reader: Box::new(stdout),
+                spec: stdout_spec,
+                reader: Box::new(stdout_reader),
                 probe: Some(Box::new(stdout_probe)),
             },
             stderr: CapturedStream {
-                spec: StdioSpec::Path(stderr_path),
-                reader: Box::new(stderr),
+                spec: stderr_spec,
+                reader: Box::new(stderr_reader),
                 probe: Some(Box::new(stderr_probe)),
             },
-            launch_guard: Box::new(FifoLaunch {
-                _writers: [stdout_writer, stderr_writer],
-                directory,
-            }),
+            launch_guard: Box::new([stdout_writer, stderr_writer]),
         })
     }
 }
 
 #[cfg(test)]
-mod fifo_tests
+mod pipe_tests
 {
     use std::io::{Read as _, Write as _};
 
     use ferros_core::backend::StdioSpec;
     use ferros_core::controller::StdioCapture as _;
 
-    use super::FifoCapture;
+    use super::PipeCapture;
 
     #[test]
-    fn a_fifo_reader_sees_what_is_written_then_end_of_file()
+    fn a_pipe_reader_sees_what_is_written_then_end_of_file()
     {
-        let mut endpoints = FifoCapture::new().open().expect("open");
+        let mut endpoints = PipeCapture::new().open().expect("open");
         let StdioSpec::Path(path) = &endpoints.stdout.spec else {
             panic!("a path spec: {:?}", endpoints.stdout.spec);
         };
-        let directory = path.parent().expect("directory").to_path_buf();
         let mut program_end = std::fs::OpenOptions::new().write(true).open(path).expect("writer");
         drop(endpoints.launch_guard);
-        assert!(!directory.exists(), "the FIFO directory outlived the launch");
         program_end.write_all(b"hello").expect("write");
         drop(program_end);
         let mut text = String::new();

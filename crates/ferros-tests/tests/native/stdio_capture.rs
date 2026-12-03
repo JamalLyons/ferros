@@ -23,14 +23,14 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const TAIL_BYTES: usize = 200_000;
 
 /// A reader that reads at most [`SLOW_READ`] bytes at a time and sleeps
-/// [`SLOW_PAUSE`] before each read, so bytes are still in the FIFO when the program
+/// [`SLOW_PAUSE`] before each read, so bytes are still in the pipe when the program
 /// exits.
 struct Slow(Box<dyn Read + Send>);
 
 /// Most bytes one [`Slow`] read returns.
 const SLOW_READ: usize = 4096;
 
-/// Pause before each [`Slow`] read. A full FIFO (64 KiB) then takes about 160 ms to
+/// Pause before each [`Slow`] read. A full pipe (64 KiB) then takes about 160 ms to
 /// drain, well inside the controller's one-second drain timeout.
 const SLOW_PAUSE: Duration = Duration::from_millis(10);
 
@@ -88,7 +88,7 @@ impl Collected
 /// A capturing controller publishes the fixture's stdout and stderr as output events with
 /// the right stream and text, and the last bytes, written just before `exit`, arrive
 /// before `Exited`. Nothing follows `Exited`. The readers are throttled ([`Slow`]), so
-/// the FIFO still holds the tail when the exit is seen: without the drain, `Exited` would
+/// the pipe still holds the tail when the exit is seen: without the drain, `Exited` would
 /// come first.
 #[test]
 fn output_events_carry_both_streams_and_precede_the_exit()
@@ -147,8 +147,8 @@ fn output_events_carry_both_streams_and_precede_the_exit()
 const BURST_BYTES: usize = 200_000;
 
 /// Everything the program wrote before a breakpoint is published before `Stopped`, and
-/// nothing of it after. The burst is larger than the FIFO and the readers are throttled
-/// ([`Slow`]), so when the breakpoint is hit the FIFO still holds most of a buffer: only
+/// nothing of it after. The burst is larger than the pipe buffer and the readers are throttled
+/// ([`Slow`]), so when the breakpoint is hit the pipe still holds most of a buffer: only
 /// the settle before `Stopped` makes it arrive first.
 #[test]
 fn output_written_before_a_stop_precedes_stopped()
@@ -306,13 +306,23 @@ fn capture_output_conflicts_with_terminal()
 }
 
 /// A captured stream's probe blocks while idle (no timer) and wakes on data and on EOF.
+/// The wakeup counter proves no timer: `poll` returns at most once over ~100 ms idle,
+/// where a 10 ms poll slice would return about ten times.
+///
+/// This test launches no fixture and skips `harness::run`: it exercises only the capture
+/// pipes and their probe, writing to the program end itself.
 #[test]
 fn probe_blocks_while_idle_and_wakes_on_data_and_eof()
 {
     use std::io::Write as _;
     use std::sync::{Arc, mpsc};
 
-    let mut endpoints = PipeCapture::new().open().expect("open");
+    /// Idle time each wait is watched for.
+    const IDLE: Duration = Duration::from_millis(100);
+
+    let mut capture = PipeCapture::new();
+    let wakeups = capture.wakeups();
+    let mut endpoints = capture.open().expect("open");
     let StdioSpec::Path(path) = &endpoints.stdout.spec else {
         panic!("a path spec: {:?}", endpoints.stdout.spec);
     };
@@ -328,12 +338,10 @@ fn probe_blocks_while_idle_and_wakes_on_data_and_eof()
         let _ = tx.send(result);
     });
     assert!(
-        matches!(
-            rx.recv_timeout(Duration::from_millis(50)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ),
+        matches!(rx.recv_timeout(IDLE), Err(mpsc::RecvTimeoutError::Timeout)),
         "wait_readable returned while stream was idle"
     );
+    assert!(wakeups.count() <= 1, "{} poll wakeups while idle", wakeups.count());
 
     // Writing wakes the probe and reports unread bytes.
     writer.write_all(b"x").expect("write");
@@ -353,15 +361,78 @@ fn probe_blocks_while_idle_and_wakes_on_data_and_eof()
         let result = probe_thread.wait_readable();
         let _ = tx.send(result);
     });
+    let before = wakeups.count();
     assert!(
-        matches!(
-            rx.recv_timeout(Duration::from_millis(50)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ),
+        matches!(rx.recv_timeout(IDLE), Err(mpsc::RecvTimeoutError::Timeout)),
         "wait_readable returned before EOF"
+    );
+    assert!(
+        wakeups.count() - before <= 1,
+        "{} poll wakeups while idle",
+        wakeups.count() - before
     );
     drop(writer);
     drop(endpoints.launch_guard);
     rx.recv_timeout(TIMEOUT).expect("wake on EOF").expect("wait_readable");
     waiter.join().expect("join");
+}
+
+/// A launch passes the program only stdin, stdout and stderr: a debugger descriptor that
+/// is not close-on-exec (as a `std::io::pipe` end is on macOS until its second, separate
+/// `fcntl`, which another thread's launch can race) does not reach the program. Here the
+/// test clears close-on-exec on a pipe's write end, launches, stops the program at a
+/// breakpoint so it is alive, and drops its own write end: the reader sees end of file
+/// only if the program did not inherit a copy.
+#[test]
+fn a_launched_program_inherits_no_debugger_descriptor()
+{
+    use std::os::fd::AsFd as _;
+    use std::sync::mpsc;
+
+    use nix::fcntl::{F_GETFD, F_SETFD, FdFlag, fcntl};
+
+    harness::run(|t| {
+        let fixture = fixture!("stdio_streams");
+        let tag = t.tag();
+        let (mut reader, writer) = std::io::pipe().expect("pipe");
+        fcntl(writer.as_fd(), F_SETFD(FdFlag::empty())).expect("clear close-on-exec");
+        assert_eq!(fcntl(writer.as_fd(), F_GETFD).expect("flags"), 0);
+
+        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        controller
+            .start(Target::Launch(
+                LaunchSpec::new(fixture.path())
+                    .arg(tag.as_str())
+                    .stdout(StdioSpec::Null)
+                    .stderr(StdioSpec::Null),
+            ))
+            .expect("launch");
+        controller
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "stdio_streams.rs".into(),
+                line: fixture.marker_line("after_first_lines"),
+            })
+            .expect("breakpoint");
+        controller.resume(ResumeMode::Continue).expect("resume");
+        let stop = Collected::default().until_stop(&controller);
+        assert!(
+            matches!(stop, ControllerEvent::Stopped(StopEvent::Breakpoint { .. })),
+            "{stop:?}"
+        );
+
+        drop(writer);
+        let (tx, rx) = mpsc::channel();
+        let read_thread = std::thread::spawn(move || {
+            let mut rest = Vec::new();
+            let _ = tx.send(reader.read_to_end(&mut rest).map(|_| rest));
+        });
+        let eof = rx.recv_timeout(Duration::from_secs(2));
+        // Kill the program first: it holds the leaked write end, if any.
+        let _ = controller.kill();
+        let rest = eof
+            .expect("no end of file: the stopped program inherited the pipe's write end")
+            .expect("read");
+        assert!(rest.is_empty(), "{rest:?}");
+        read_thread.join().expect("join");
+    });
 }

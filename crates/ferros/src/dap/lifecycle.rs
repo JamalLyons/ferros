@@ -43,15 +43,17 @@ pub(super) fn handler(command: &str) -> Option<Handler>
 }
 
 /// The capabilities `initialize` reports: the table in `docs/design/interface-layer.md`.
-/// Requests later tasks implement (function breakpoints, hover evaluation) are announced
-/// now so the table is stated once.
+/// Only requests this server handles are announced: a client sends what a capability
+/// promises during configuration and may abort startup when it fails.
+/// `supportsFunctionBreakpoints` turns `true` with `setFunctionBreakpoints` (#459) and
+/// `supportsEvaluateForHovers` with `evaluate` (#460).
 pub(super) fn capabilities() -> Capabilities
 {
     Capabilities {
         supports_configuration_done_request: true,
-        supports_function_breakpoints: true,
+        supports_function_breakpoints: false,
         supports_terminate_request: true,
-        supports_evaluate_for_hovers: true,
+        supports_evaluate_for_hovers: false,
         ..Capabilities::default()
     }
 }
@@ -157,19 +159,26 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
         stop_on_entry,
         configured: false,
     });
-    server.terminated = false;
-    if server.configuration_done {
-        begin(server)?;
+    if server.configuration_done
+        && let Err(error) = begin(server)
+    {
+        // Release the process (dropping the controller kills a launched one) so the
+        // client can launch or attach again.
+        server.debuggee = None;
+        return Err(error);
     }
+    server.terminated = false;
     Ok(None)
 }
 
+/// Run the program, or report its entry stop. A failure leaves startup where it was, so
+/// the client can send `configurationDone` again.
 fn configuration_done(server: &mut Server, _request: &Request) -> Reply
 {
-    server.configuration_done = true;
     if server.debuggee.is_some() {
         begin(server)?;
     }
+    server.configuration_done = true;
     Ok(None)
 }
 
@@ -180,7 +189,7 @@ fn begin(server: &mut Server) -> Result<(), String>
     let Some(debuggee) = &mut server.debuggee else {
         return Ok(());
     };
-    if std::mem::replace(&mut debuggee.configured, true) {
+    if debuggee.configured {
         return Ok(());
     }
     // The threads now, before the program runs: `continued` names the focus thread and
@@ -193,6 +202,7 @@ fn begin(server: &mut Server) -> Result<(), String>
             .resume(ResumeMode::Continue)
             .map_err(|error| error.to_string())?;
     }
+    debuggee.configured = true;
     server.threads = threads;
     server.focus_thread = selected;
     if stop_on_entry {
@@ -218,46 +228,76 @@ fn threads(server: &mut Server, _request: &Request) -> Reply
 }
 
 /// End the session: kill the debuggee when `terminateDebuggee` says so (by default a
-/// launched one), otherwise detach it so it keeps running.
+/// launched one), otherwise detach it so it keeps running. Every event the controller
+/// published up to the kill or detach (the program's last output, its exit) is written,
+/// then `terminated`, then the response: a client ends the session at the response and
+/// may not read what follows it.
 fn disconnect(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: DisconnectArguments = arguments(request)?;
     server.finished = true;
-    let Some(debuggee) = server.debuggee.take() else {
+    let Some(debuggee) = &server.debuggee else {
         return Ok(None);
     };
-    let controller = &debuggee.controller;
-    let status = controller.status().map_err(|error| error.to_string())?;
-    if status.pid.is_none() {
-        return Ok(None);
+    let launched = debuggee.launched;
+    let status = debuggee.controller.status().map_err(|error| error.to_string())?;
+    if status.pid.is_some() {
+        if arguments.terminate_debuggee.unwrap_or(launched) {
+            controller(server)?.kill().map_err(|error| error.to_string())?;
+        } else {
+            if status.running || status.state == SessionState::Running {
+                stop_for_detach(server)?;
+            }
+            let controller = controller(server)?;
+            if controller.status().map_err(|error| error.to_string())?.pid.is_some() {
+                controller.detach().map_err(|error| error.to_string())?;
+            }
+        }
     }
-    if arguments.terminate_debuggee.unwrap_or(debuggee.launched) {
-        controller.kill().map_err(|error| error.to_string())?;
-        return Ok(None);
-    }
-    if status.running || status.state == SessionState::Running {
-        stop_for_detach(controller)?;
-    }
-    if controller.status().map_err(|error| error.to_string())?.pid.is_some() {
-        controller.detach().map_err(|error| error.to_string())?;
-    }
+    server
+        .forward_events()
+        .and_then(|()| server.terminate_session())
+        .map_err(|error| format!("cannot write the session's last events: {error}"))?;
+    server.debuggee = None;
     Ok(None)
 }
 
-/// Interrupt the running program and wait for its stop (or its end), so it can be
-/// detached.
-fn stop_for_detach(controller: &Controller) -> Result<(), String>
+/// The debuggee's controller.
+fn controller(server: &Server) -> Result<&Controller, String>
 {
-    controller.interrupt().map_err(|error| error.to_string())?;
+    server
+        .debuggee
+        .as_ref()
+        .map(|debuggee| &debuggee.controller)
+        .ok_or_else(|| "there is no process".to_owned())
+}
+
+/// Interrupt the running program and wait for its stop (or its end), so it can be
+/// detached. Events published meanwhile (output, an exit) are forwarded to the client;
+/// the stop the interrupt causes is not.
+fn stop_for_detach(server: &mut Server) -> Result<(), String>
+{
+    controller(server)?.interrupt().map_err(|error| error.to_string())?;
     let deadline = Instant::now() + DETACH_STOP_TIMEOUT;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err("the program did not stop to be detached".to_owned());
         }
-        let event = controller.next_event(Some(remaining)).map_err(|error| error.to_string())?;
-        if matches!(event, Some(ControllerEvent::Stopped(_) | ControllerEvent::Exited(_))) {
-            return Ok(());
+        let event = controller(server)?
+            .next_event(Some(remaining))
+            .map_err(|error| error.to_string())?;
+        let Some(event) = event else {
+            continue;
+        };
+        match event {
+            // Our own interrupt: the client is leaving and sees no stop.
+            ControllerEvent::Stopped(_) => return Ok(()),
+            ControllerEvent::Exited(_) => {
+                server.forward(event).map_err(|error| error.to_string())?;
+                return Ok(());
+            }
+            other => server.forward(other).map_err(|error| error.to_string())?,
         }
     }
 }

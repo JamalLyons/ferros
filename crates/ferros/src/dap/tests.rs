@@ -4,8 +4,8 @@ use std::io::{self, Cursor, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ferros_core::backend::mock::{MockBackend, MockCall, MockStop, arm64_registers};
-use ferros_core::backend::{ImageRole, LoadedImage, StdioSpec};
+use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockStop, arm64_registers};
+use ferros_core::backend::{BackendError, ImageRole, LoadedImage, StdioSpec};
 use ferros_core::controller::{CaptureEndpoints, CapturedStream, StdioCapture};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::BuildIdentity;
@@ -210,7 +210,9 @@ fn initialize_reports_capabilities_then_initialized()
     assert_eq!(initialize["request_seq"], 1);
     assert_eq!(initialize["body"]["supportsConfigurationDoneRequest"], true);
     assert_eq!(initialize["body"]["supportsTerminateRequest"], true);
-    assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], true);
+    // Not handled until #459 and #460: announcing them would make clients send them.
+    assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], false);
+    assert_eq!(initialize["body"]["supportsEvaluateForHovers"], false);
     assert_eq!(initialize["body"]["supportsSingleThreadExecutionRequests"], false);
     assert_eq!(initialize["body"]["exceptionBreakpointFilters"], json!([]));
     assert_eq!(messages[1]["event"], "initialized", "{messages:#?}");
@@ -316,6 +318,62 @@ fn stop_on_entry_reports_the_entry_and_threads()
     // `disconnect` kills the launched program by default; a kill has no exit code.
     assert!(mock.calls().iter().any(|call| matches!(call, MockCall::Kill)));
     assert!(events(&messages, "exited").is_empty(), "{messages:#?}");
+    // The kill ends the session: `terminated` is written, before the response.
+    assert_eq!(events(&messages, "terminated").len(), 1, "{messages:#?}");
+    assert!(
+        position(&messages, |m| m["event"] == "terminated") < position(&messages, |m| m["command"] == "disconnect"),
+        "{messages:#?}"
+    );
+}
+
+#[test]
+fn disconnect_writes_the_output_and_exit_it_causes_before_its_response()
+{
+    let mock = mock();
+    let messages = serve(
+        engine(&mock, Some(b"last words\n")),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("disconnect", json!({"terminateDebuggee": true})),
+        ]),
+    );
+    assert_eq!(response(&messages, "disconnect")["success"], true);
+    let output = events(&messages, "output");
+    assert_eq!(output.len(), 1, "{messages:#?}");
+    assert_eq!(output[0]["body"]["output"], "last words\n");
+    let output_at = position(&messages, |m| m["event"] == "output");
+    let terminated = position(&messages, |m| m["event"] == "terminated");
+    let disconnect = position(&messages, |m| m["command"] == "disconnect");
+    assert!(output_at < terminated && terminated < disconnect, "{messages:#?}");
+}
+
+#[test]
+fn a_failed_configuration_done_can_be_retried()
+{
+    let mock = mock();
+    mock.fail_next(MockCallKind::Resume, BackendError::InvalidState("refused".into()));
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let messages = serve_paced(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog"})),
+            ("configurationDone", Value::Null),
+            ("configurationDone", Value::Null),
+        ]),
+        "\"terminated\"",
+        Vec::new(),
+    );
+    let done: Vec<_> = messages
+        .iter()
+        .filter(|m| m["type"] == "response" && m["command"] == "configurationDone")
+        .collect();
+    assert_eq!(done[0]["success"], false, "{messages:#?}");
+    assert_eq!(done[1]["success"], true, "{messages:#?}");
+    let resumes = mock.calls().iter().filter(|call| matches!(call, MockCall::Resume(_))).count();
+    assert_eq!(resumes, 2, "{messages:#?}");
+    assert_eq!(events(&messages, "exited")[0]["body"]["exitCode"], 0);
 }
 
 #[test]

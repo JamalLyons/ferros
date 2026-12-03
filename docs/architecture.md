@@ -604,7 +604,7 @@ The `ferros-mir` crate will integrate with Rust compiler internals to provide:
 
 ### Remote Debugging
 
-`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages (and the DAP messages) and does no I/O. `ferros dap` (stdio, or one TCP client with `--port`) is implemented; the other front ends are planned in [`docs/design/interface-layer.md`](design/interface-layer.md) (later tasks of epic #362): a JSON-lines mode and a JSON-RPC mode of the CLI, and a Debug Adapter Protocol (DAP) adapter for IDEs. All three use stdio (`ferros dap` adds an optional `--port` TCP listener for adapter debugging); a TCP transport for JSON-RPC is out of Phase 3 scope.
+`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages (and the DAP messages) and does no I/O. The Debug Adapter Protocol (DAP) server `ferros dap` is implemented over stdio, with an optional `--port` TCP listener (one client) for adapter debugging; its session lifecycle is in, and breakpoints, execution control, stacks and variables are later tasks of epic #362. A JSON-lines mode and a JSON-RPC mode of the CLI are planned in [`docs/design/interface-layer.md`](design/interface-layer.md); both use stdio, and a TCP transport for JSON-RPC is out of Phase 3 scope.
 
 ### Performance Optimizations
 

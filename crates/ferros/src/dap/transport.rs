@@ -5,18 +5,22 @@
 //! [`write_frame`] writes one. Header lines other than `Content-Length` are ignored, as
 //! the specification allows; header names are case-insensitive.
 
-use std::io::{self, BufRead, ErrorKind, Write};
+use std::io::{self, BufRead, ErrorKind, Read, Write};
 
 /// The largest payload accepted (64 MiB): a corrupt header must not allocate without
 /// bound.
 const MAX_PAYLOAD: usize = 64 << 20;
+
+/// The longest header line accepted (8 KiB, line ending included): a stream without
+/// newlines must not grow the line buffer without bound.
+const MAX_HEADER_LINE: u64 = 8 << 10;
 
 /// Read one frame's payload. `Ok(None)` when the stream ends cleanly between frames.
 ///
 /// # Errors
 ///
 /// The read error, or [`ErrorKind::InvalidData`] for a header without a valid
-/// `Content-Length`, or [`ErrorKind::UnexpectedEof`] when the stream ends inside a frame.
+/// `Content-Length` or with a line longer than 8 KiB, or [`ErrorKind::UnexpectedEof`] when the stream ends inside a frame.
 pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>>
 {
     let mut length = None;
@@ -24,7 +28,7 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>>
     let mut started = false;
     loop {
         line.clear();
-        if reader.read_until(b'\n', &mut line)? == 0 {
+        if reader.by_ref().take(MAX_HEADER_LINE).read_until(b'\n', &mut line)? == 0 {
             return if started {
                 Err(io::Error::new(ErrorKind::UnexpectedEof, "stream ended inside a DAP header"))
             } else {
@@ -32,6 +36,9 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>>
             };
         }
         started = true;
+        if !line.ends_with(b"\n") && line.len() as u64 >= MAX_HEADER_LINE {
+            return Err(invalid(format!("a DAP header line exceeds {MAX_HEADER_LINE} bytes")));
+        }
         let text = std::str::from_utf8(&line)
             .map_err(|_| invalid("a DAP header line is not UTF-8"))?
             .trim_end_matches(['\r', '\n']);
@@ -172,5 +179,16 @@ mod tests
         assert_eq!(kind(b"Content-Length: 99999999999\r\n\r\n"), ErrorKind::InvalidData);
         assert_eq!(kind(b"Content-Length: 5\r\n\r\n{}"), ErrorKind::UnexpectedEof);
         assert_eq!(kind(b"Content-Length: 5\r\n"), ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn rejects_an_overlong_header_line()
+    {
+        let long = vec![b'x'; 9 << 10];
+        let error = read_frame(&mut Cursor::new(long)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+        let mut padded = format!("X-Pad: {}\r\n", "y".repeat(8000)).into_bytes();
+        padded.extend(framed("{}"));
+        assert_eq!(read_frame(&mut Cursor::new(padded)).unwrap().unwrap(), b"{}");
     }
 }

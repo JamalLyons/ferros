@@ -107,3 +107,35 @@ fn stop_on_entry_threads_unknown_request_and_terminate()
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }
+
+/// `disconnect` with `terminateDebuggee` (an IDE's Stop button) on a running program:
+/// the output it printed reaches the client, then `terminated`, then the response.
+#[test]
+fn disconnect_terminating_a_running_program_reports_terminated()
+{
+    run(|t| {
+        let tag = t.tag();
+        let hot_loop = fixture!("hot_loop");
+        let mut dap = DapClient::start();
+
+        assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+        let launch = dap.request("launch", json!({"program": hot_loop.path(), "args": ["1", tag.as_str()]}));
+        assert_eq!(launch["success"], true, "{launch}");
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+        dap.wait_event("continued");
+
+        let seq = dap.send("disconnect", json!({"terminateDebuggee": true}));
+        let disconnect = dap.wait_response(seq);
+        assert_eq!(disconnect["success"], true, "{disconnect}");
+
+        let received = dap.received();
+        let at = |predicate: &dyn Fn(&Value) -> bool| received.iter().position(predicate);
+        let output =
+            at(&|m| m["event"] == "output" && m["body"]["output"].as_str().is_some_and(|o| o.starts_with("calls=")));
+        let terminated = at(&|m| m["event"] == "terminated");
+        let response = at(&|m| m["type"] == "response" && m["request_seq"] == seq);
+        assert!(output.is_some(), "the program's output was lost: {received:#?}");
+        assert!(terminated.is_some(), "no terminated event: {received:#?}");
+        assert!(output < terminated && terminated < response, "{received:#?}");
+    });
+}

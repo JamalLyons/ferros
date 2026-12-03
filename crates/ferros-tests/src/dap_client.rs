@@ -9,6 +9,14 @@
 //! the debuggee if the test fails. Dropping the client closes its stdin (the server then
 //! releases the debuggee and exits), and kills `ferros` if it does not exit in time.
 //!
+//! The harness deadline does not reach `ferros dap` itself: when [`harness::run`] times
+//! out it abandons the test thread without unwinding it, so this client is not dropped
+//! and `ferros dap` keeps running until its stdin closes with the test process (nextest
+//! runs each test in its own process). The tagged debuggee is still killed. The harness
+//! tracks only fixtures, so the server is not registered with it.
+//!
+//! [`harness::run`]: crate::harness::run
+//!
 //! ```ignore
 //! let _ = transcript::ferros_bin(); // build outside the deadline
 //! harness::run(|t| {

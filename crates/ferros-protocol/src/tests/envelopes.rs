@@ -408,7 +408,7 @@ fn every_response_type()
 fn every_event_type()
 {
     use super::payloads::{PENDING_JSON, pending_breakpoint};
-    use crate::payloads::{BreakpointEvent, BreakpointEventReason, ExitReason, Exited};
+    use crate::payloads::{BreakpointEvent, BreakpointEventReason, ExitReason, Exited, OutputDropped};
 
     let started = || Started {
         pid: 3,
@@ -458,6 +458,11 @@ fn every_event_type()
             r#"{"stream":"stderr","text":"oops\n"}"#.into(),
         ),
         (
+            EventData::OutputDropped(OutputDropped { bytes: 42 }),
+            "output_dropped",
+            r#"{"bytes":42}"#.into(),
+        ),
+        (
             EventData::Breakpoint(BreakpointEvent {
                 reason: BreakpointEventReason::New,
                 breakpoint: pending_breakpoint(),
@@ -467,7 +472,7 @@ fn every_event_type()
         ),
     ];
     let tags: std::collections::HashSet<_> = cases.iter().map(|case| case.1).collect();
-    assert_eq!(tags.len(), 7, "one case per EventData variant");
+    assert_eq!(tags.len(), 8, "one case per EventData variant");
     for (data, event, json) in cases {
         golden(
             &Event::new(data),

@@ -740,3 +740,59 @@ fn every_command_returns_its_structured_payload()
     assert_eq!(seen, all, "every registered command is exercised");
     assert!(out.is_empty(), "commands print nothing themselves: {}", String::from_utf8_lossy(&out));
 }
+
+#[test]
+fn wait_for_stop_prints_output_dropped_notice()
+{
+    use ferros_core::backend::StdioSpec;
+    use ferros_core::controller::{
+        CaptureEndpoints, CapturedStream, Controller, ControllerOptions, OUTPUT_EVENT_OVERHEAD, ResumeMode, StdioCapture,
+    };
+
+    struct CursorCapture;
+    impl StdioCapture for CursorCapture
+    {
+        fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+        {
+            Ok(CaptureEndpoints {
+                stdout: CapturedStream {
+                    spec: StdioSpec::Path("/dev/null".into()),
+                    reader: Box::new(Cursor::new(b"0123456789abcdefTAIL".to_vec())),
+                    probe: None,
+                },
+                stderr: CapturedStream {
+                    spec: StdioSpec::Path("/dev/null".into()),
+                    reader: Box::new(Cursor::new(Vec::<u8>::new())),
+                    probe: None,
+                },
+                launch_guard: Box::new(()),
+            })
+        }
+    }
+
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let controller = Controller::spawn_capturing(
+        session(&mock),
+        ControllerOptions {
+            max_queued_output_bytes: OUTPUT_EVENT_OVERHEAD + 4,
+            ..ControllerOptions::default()
+        },
+        Box::new(CursorCapture),
+    );
+    controller.start(Target::Launch(LaunchSpec::new("/bin/prog"))).expect("start");
+    controller.resume(ResumeMode::Continue).expect("resume");
+
+    let flag = AtomicBool::new(false);
+    let mut err = Vec::new();
+    let event = super::interrupt::wait_for_stop(&controller, &flag, &NoJobControl, &mut |output| {
+        super::print_output(&output, &mut err);
+    })
+    .expect("wait");
+    assert_eq!(event, StopEvent::Exited { code: 0 });
+    let printed = String::from_utf8(err).expect("utf8");
+    assert!(
+        printed.contains("[ferros: 16 bytes of program output dropped]\n"),
+        "expected drop notice on stderr, got {printed:?}"
+    );
+}

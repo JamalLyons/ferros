@@ -111,6 +111,7 @@ The main function in [`crates/ferros/src/main.rs`](../crates/ferros/src/main.rs)
 
 - **`launch [--batch FILE] [--command CMD]... <program> [-- args...]`**: launch a process stopped at entry and open a session on it
 - **`attach [--batch FILE] [--command CMD]... <pid>`**: attach to a running process and open a session on it
+- **`dap [--port PORT]`**: serve the Debug Adapter Protocol on stdio (or one TCP client on `127.0.0.1:PORT`) for an editor; the program comes from the client's `launch` or `attach` request. [`crates/ferros/src/dap/`](../crates/ferros/src/dap/): `transport.rs` frames messages, `mod.rs` dispatches requests to per-area handler modules and turns controller events into DAP events, `lifecycle.rs` serves `initialize`, `launch`, `attach`, `configurationDone`, `threads`, `disconnect` and `terminate`
 - **`find-logs`**: print the path to the Ferros log directory
 
 The session reads commands interactively (rustyline), from a pipe (with a `(ferros) ` prompt per line) or from the batch list. Commands are registered in [`crates/ferros/src/repl/commands/mod.rs`](../crates/ferros/src/repl/commands/mod.rs), one module per area; see [`crates/ferros/README.md`](../crates/ferros/README.md) for the list.
@@ -412,7 +413,7 @@ The TUI event loop in [`crates/ferros-ui/src/tui.rs`](../crates/ferros-ui/src/tu
 
 **Location**: [`crates/ferros-protocol/`](../crates/ferros-protocol/)
 
-The `ferros-protocol` crate holds JSON contract v1: OS-neutral serde types for request, response, event and error envelopes (each tagged `"version": 1`), the `stop` object built from `StopEvent`, the `error` object with stable `snake_case` codes mapped from `DebuggerError`, and the breakpoint, frame, variable and other payloads, with `From` conversions from `ferros-core` and controller types. It depends only on `ferros-core`, `serde` and `serde_json`. Golden JSON unit tests pin every field name. The CLI does not emit these messages yet; the JSON, RPC and DAP front ends are later tasks of epic #362.
+The `ferros-protocol` crate holds JSON contract v1: OS-neutral serde types for request, response, event and error envelopes (each tagged `"version": 1`), the `stop` object built from `StopEvent`, the `error` object with stable `snake_case` codes mapped from `DebuggerError`, and the breakpoint, frame, variable and other payloads, with `From` conversions from `ferros-core` and controller types. It depends only on `ferros-core`, `serde` and `serde_json`. Golden JSON unit tests pin every field name. The CLI does not emit these messages yet; the JSON and RPC front ends are later tasks of epic #362. Its `dap` module holds the hand-written Debug Adapter Protocol types that `ferros dap` speaks (a separate protocol with its own framing and camelCase field names).
 
 **Code Reference**: [`crates/ferros-protocol/src/lib.rs`](../crates/ferros-protocol/src/lib.rs)
 
@@ -603,7 +604,7 @@ The `ferros-mir` crate will integrate with Rust compiler internals to provide:
 
 ### Remote Debugging
 
-`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages and does no I/O. The front ends that carry them are planned in [`docs/design/interface-layer.md`](design/interface-layer.md) (later tasks of epic #362): a JSON-lines mode and a JSON-RPC mode of the CLI, and a Debug Adapter Protocol (DAP) adapter for IDEs. All three use stdio (`ferros dap` adds an optional `--port` TCP listener for adapter debugging); a TCP transport for JSON-RPC is out of Phase 3 scope.
+`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages (and the DAP messages) and does no I/O. The Debug Adapter Protocol (DAP) server `ferros dap` is implemented over stdio, with an optional `--port` TCP listener (one client) for adapter debugging; its session lifecycle is in, and breakpoints, execution control, stacks and variables are later tasks of epic #362. A JSON-lines mode and a JSON-RPC mode of the CLI are planned in [`docs/design/interface-layer.md`](design/interface-layer.md); both use stdio, and a TCP transport for JSON-RPC is out of Phase 3 scope.
 
 ### Performance Optimizations
 

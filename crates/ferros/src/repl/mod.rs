@@ -142,8 +142,13 @@ impl Debugger
     fn print_queued_output(&self, err: &mut dyn Write)
     {
         for event in self.controller.drain_events() {
-            if let ControllerEvent::Output(output) = event {
-                print_output(&output, err);
+            match event {
+                ControllerEvent::Output(output) => print_output(&output, err),
+                ControllerEvent::OutputDropped { bytes } => {
+                    let _ = writeln!(err, "[ferros: {bytes} bytes of program output dropped]");
+                    let _ = err.flush();
+                }
+                _ => {}
             }
         }
     }

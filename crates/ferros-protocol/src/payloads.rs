@@ -162,6 +162,15 @@ impl From<&controller::Output> for Output
     }
 }
 
+/// Program output dropped to keep the controller queue within its memory bound
+/// (`output_dropped` event).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputDropped
+{
+    /// Number of UTF-8 text bytes dropped at this point in the stream.
+    pub bytes: u64,
+}
+
 /// Why a `breakpoint` event was sent (`reason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

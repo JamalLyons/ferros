@@ -19,14 +19,16 @@
 //! readers to reach end of file (every writer closed), at most
 //! [`ControllerOptions::output_drain_timeout`](super::ControllerOptions::output_drain_timeout)
 //! ([`OUTPUT_DRAIN_TIMEOUT`] by default): output written right before the exit arrives
-//! before `Exited`. A descendant that keeps a stream open past the timeout delays
-//! nothing; its output still arrives, after `Exited`.
+//! before `Exited` unless it was dropped by the queue bound, in which case a
+//! [`ControllerEvent::OutputDropped`] marker sits where it was. A descendant that keeps
+//! a stream open past the timeout delays nothing; its output still arrives, after `Exited`.
 //!
 //! Before it publishes [`ControllerEvent::Stopped`] the worker settles each stream that
 //! has a [`StreamProbe`], bounded by the same timeout: it waits until the stream holds no
 //! unread byte and no chunk is between a read and its event. The program is suspended
 //! then, so the stream holds a finite amount, and everything written before the stop
-//! arrives before `Stopped`. This is exact, not a pause: a reader thread with a probe
+//! arrives before `Stopped` unless it was dropped by the queue bound, in which case a
+//! [`ControllerEvent::OutputDropped`] marker sits where it was. This is exact, not a pause: a reader thread with a probe
 //! reads only once [`StreamProbe::wait_readable`] says a read will not block, and marks
 //! itself busy (under a lock) from before that read until its event is sent. The worker
 //! checks "not busy and [`StreamProbe::unread`] is zero" under the same lock, so a byte
@@ -39,16 +41,23 @@
 //! Detaching a launched program abandons its readers: nothing it writes afterwards is
 //! published, and a later launch does not wait for its streams.
 //!
-//! The event channel is unbounded: a program that writes faster than the front end
-//! reads grows the queue without limit (a bound is issue #466).
+//! The event channel bounds queued [`ControllerEvent::Output`] memory (approximate total
+//! memory: text bytes plus [`OUTPUT_EVENT_OVERHEAD`](super::OUTPUT_EVENT_OVERHEAD) per
+//! queued `Output` event) by
+//! [`ControllerOptions::max_queued_output_bytes`](super::ControllerOptions::max_queued_output_bytes)
+//! (default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`](super::DEFAULT_MAX_QUEUED_OUTPUT_BYTES)),
+//! coalescing consecutive chunks from the same stream and dropping the oldest queued
+//! output (replaced with [`ControllerEvent::OutputDropped`]) when full so slow or idle
+//! front ends cannot grow memory without limit.
 
 use std::io::{ErrorKind, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::ControllerEvent;
+use super::events::EventSender;
 use crate::backend::StdioSpec;
 
 /// Default of [`ControllerOptions::output_drain_timeout`](super::ControllerOptions::output_drain_timeout):
@@ -57,7 +66,7 @@ use crate::backend::StdioSpec;
 pub const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Bytes read at once by a reader thread; one [`Output`] event carries at most this many.
-const CHUNK: usize = 8192;
+pub(super) const CHUNK: usize = 8192;
 
 /// Which of the program's streams produced an [`Output`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -261,10 +270,7 @@ impl Gate
 impl Readers
 {
     /// Start a reader thread for each stream; they publish on `publish`.
-    pub(super) fn spawn(
-        streams: [(OutputStream, CapturedStream); 2],
-        publish: &Sender<ControllerEvent>,
-    ) -> std::io::Result<Self>
+    pub(super) fn spawn(streams: [(OutputStream, CapturedStream); 2], publish: &EventSender) -> std::io::Result<Self>
     {
         let (done, finished) = mpsc::channel();
         let abandoned = Arc::new(AtomicBool::new(false));
@@ -287,7 +293,7 @@ impl Readers
                 .name(format!("ferros-{}", stream.as_str()))
                 .spawn(move || {
                     pump(stream, reader, thread_gate.as_deref(), |output| {
-                        !abandoned.load(Ordering::SeqCst) && publish.send(ControllerEvent::Output(output)).is_ok()
+                        !abandoned.load(Ordering::SeqCst) && publish.send(ControllerEvent::Output(output))
                     });
                     if let Some(gate) = thread_gate {
                         gate.update(|state| state.done = true);

@@ -41,9 +41,20 @@ ferros launch --stdin input.txt <program>
 # Give the program the terminal while it runs, to type its input.
 ferros launch --terminal <program>
 
+# Serve the Debug Adapter Protocol for an editor (stdio; --port PORT serves one TCP
+# client on 127.0.0.1 instead, for debugging the adapter).
+ferros dap
+
 # Print the directory that holds the log files.
 ferros find-logs
 ```
+
+`ferros dap` reads `Content-Length` framed DAP messages on stdin and writes them on stdout. The
+program comes from the client's `launch` (`program`, `args`, `cwd`, `env`, `stopOnEntry`) or
+`attach` (`pid`) request. A launched program's stdout and stderr reach the client as `output`
+events and its stdin is the null device. The server supports `initialize`, `launch`, `attach`,
+`configurationDone`, `threads`, `disconnect` and `terminate`, and answers any other request with
+`success: false` and a message. The code is in [`src/dap/`](src/dap/).
 
 `launch` and `attach` take the same options:
 

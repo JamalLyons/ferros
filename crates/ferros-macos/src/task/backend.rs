@@ -547,6 +547,9 @@ impl Backend for MacOSBackend
             BackendState::NoProcess => Err(self.invalid_state("interrupt")),
             BackendState::Stopped => Ok(()),
             BackendState::Running => {
+                if self.pending_interrupt {
+                    return Ok(());
+                }
                 {
                     let mut shared = lock_shared(&self.exception_state);
                     // An exception stop is already queued for `wait`, or a signal was
@@ -568,12 +571,14 @@ impl Backend for MacOSBackend
                         shared.interrupt_suspend = true;
                         drop(shared);
                         exception::wake_loop(self.exception_port);
+                        self.pending_interrupt = true;
                         return Ok(());
                     }
                     if let Some(tx) = &self.events_tx {
                         let _ = tx.send(Ok(StopEvent::Interrupted { thread: None }));
                     }
                 }
+                self.pending_interrupt = true;
                 Ok(())
             }
         }

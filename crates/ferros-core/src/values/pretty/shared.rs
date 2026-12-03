@@ -7,6 +7,7 @@ use super::{PrettyPrinter, fat_pointer, field, raw_layout, strings, thin_pointer
 use crate::types::Address;
 use crate::values::format::{ValueFormatter, ValueView, unavailable};
 use crate::values::location::Unavailable;
+use crate::values::tree::{Children, children_of};
 use crate::values::types::{BaseEncoding, Member, Type, TypeId, TypeKind, TypeTable};
 
 const RC_NAME: &str = "alloc::rc::Rc<";
@@ -124,6 +125,26 @@ impl PrettyPrinter for SharedPrinter
             SharedKind::Arc => "Arc",
         };
         format!("{name}(strong: {strong}, weak: {weak}) {pointee}")
+    }
+
+    // The payload of a live `Rc` or `Arc`; a `Weak` stays a leaf, as `print` does not
+    // follow it implicitly.
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let types = formatter.types();
+        let (_, is_weak, _) = SharedKind::from_name(types.get(value.ty)?.name.as_deref()?)?;
+        if is_weak {
+            return None;
+        }
+        let target = formatter.with_reader(|types, endian, read| follow_shared(value, types, endian, read))?;
+        let SharedTarget::Live { address, pointee } = target.ok()? else {
+            return None;
+        };
+        match pointee {
+            Pointee::Sized(ty) => Children::pointee(ty, address),
+            Pointee::Slice(element, len) => Children::contiguous(address, len, element, formatter.types()),
+            Pointee::Str(_) | Pointee::ByteStr(..) => None,
+        }
     }
 }
 
@@ -400,6 +421,12 @@ impl PrettyPrinter for CellPrinter
             return raw_layout(value, formatter);
         };
         format!("{} ({state})", formatter.format(child))
+    }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let child = cell_value(value, formatter.types())?;
+        children_of(child, formatter)
     }
 }
 

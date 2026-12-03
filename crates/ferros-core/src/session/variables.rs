@@ -7,11 +7,12 @@ use super::Session;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::BinaryImage;
 use crate::types::{Address, ThreadId};
-use crate::values::format::{FormatOptions, ValueFormatter, ValueView, format_raw};
+use crate::values::format::{FormatOptions, ValueFormatter, format_raw};
 use crate::values::location::{Unavailable, ValueLocation};
-use crate::values::path::{Path, PathError, Place, Storage, evaluate};
+use crate::values::path::{Path, PathError, Place, Storage};
 use crate::values::pretty::{LockPrinter, PRINTERS, PrettyPrinter};
 use crate::values::scope::{Variable, frame_variables};
+use crate::values::tree;
 use crate::values::types::{DieOffset, TypeId};
 
 impl Session
@@ -108,7 +109,7 @@ impl Session
             .collect()
     }
 
-    fn format_variable_with_images(
+    pub(super) fn format_variable_with_images(
         &mut self,
         variable: &Variable,
         options: FormatOptions,
@@ -166,26 +167,8 @@ impl Session
         if path.is_variable() {
             return Ok(self.format_variable(root, options));
         }
-        let unknown = || PathError::root(path, "type unknown");
-        let image = self.symbols.image_by_id(root.image_id).ok_or_else(unknown)?;
-        let types = image.types().map_err(|_| unknown())?;
-        let ty = root
-            .type_offset
-            .and_then(|offset| types.type_at(DieOffset(offset.0 as u64)))
-            .ok_or_else(unknown)?;
-        let address = memory_address(root);
-        // Only an over-limit root falls back to its address: any other failure keeps its
-        // own reason instead of surfacing as a later segment's read error.
-        let storage = match (&root.value.bytes, address) {
-            (Ok(bytes), _) => Storage::Bytes(bytes.clone(), address),
-            (Err(Unavailable::TooLarge), Some(address)) => Storage::Memory(address),
-            (Err(reason), _) => return Err(PathError::root(path, reason.to_string())),
-        };
-        let root_place = Place { ty, storage };
-        let place = {
-            let mut read = |address, len| self.read_memory(address, len);
-            evaluate(path, root_place, types, image.endian(), &mut read)?
-        };
+        let (image, place) = self.evaluate_path(root, path)?;
+        let types = image.types().map_err(|_| PathError::root(path, "type unknown"))?;
         let name = types.get(place.ty).and_then(|ty| ty.name.clone());
         let text = self.format_storage(&image, place.ty, &place.storage, options, &OnceCell::new());
         Ok((name, text))
@@ -200,9 +183,26 @@ impl Session
         images_current: &OnceCell<bool>,
     ) -> String
     {
-        let Ok(types) = image.types() else {
-            return format_raw(Err(&Unavailable::SizeUnknown));
+        let place = Place {
+            ty,
+            storage: storage.clone(),
         };
+        self.with_formatter(image, options, images_current, |formatter| tree::summary(&place, formatter))
+            .unwrap_or_else(|| format_raw(Err(&Unavailable::SizeUnknown)))
+    }
+
+    /// Run `f` with a formatter for `image`'s types that reads the stopped target, names
+    /// function pointers and asks the platform runtime about locks. `None` when the
+    /// image's types cannot be read.
+    pub(super) fn with_formatter<R>(
+        &mut self,
+        image: &Arc<BinaryImage>,
+        options: FormatOptions,
+        images_current: &OnceCell<bool>,
+        f: impl FnOnce(&mut ValueFormatter<'_>) -> R,
+    ) -> Option<R>
+    {
+        let types = image.types().ok()?;
         // Lock printers ask the platform runtime about system mutexes.
         let runtime = Arc::clone(&self.runtime);
         let locks = LockPrinter::with_runtime(runtime.as_ref());
@@ -247,18 +247,11 @@ impl Session
             .with_image_lookup(&mut image_lookup)
             .with_function_symbols(&mut function_symbol)
             .with_printers(&printers);
-        match storage {
-            Storage::Bytes(bytes, address) => formatter.format(ValueView {
-                ty,
-                bytes,
-                address: *address,
-            }),
-            Storage::Memory(address) => formatter.format_at(ty, *address),
-        }
+        Some(f(&mut formatter))
     }
 }
 
-fn memory_address(variable: &Variable) -> Option<Address>
+pub(super) fn memory_address(variable: &Variable) -> Option<Address>
 {
     match variable.value.location {
         Some(ValueLocation::Memory(address)) => Some(address),

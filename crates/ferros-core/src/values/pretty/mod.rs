@@ -12,13 +12,14 @@ mod vec;
 
 use gimli::RunTimeEndian;
 
-pub(super) use self::collections::{CollectionKind, heap_layout, list_layout, ring_layout};
+pub(super) use self::collections::{CollectionKind, List, Ring, heap_layout, list_layout, ring_layout};
 pub(super) use self::enums::{variant_for_tag, variant_payload};
-pub(super) use self::maps::MapKind;
+pub(super) use self::maps::{MapKind, map_entries};
 pub(super) use self::shared::{Pointee as SharedPointee, SharedTarget, follow_shared};
 pub(crate) use self::sync::LockPrinter;
 pub(super) use self::vec::layout as vec_layout;
 use super::format::{ValueFormatter, ValueView, format_raw, unsigned};
+use super::tree::Children;
 use super::types::{BaseEncoding, Type, TypeId, TypeKind, TypeTable};
 use crate::types::Address;
 #[cfg(doc)]
@@ -49,6 +50,14 @@ pub trait PrettyPrinter: Sync
     fn reads_std_layout(&self, _ty: &Type) -> bool
     {
         false
+    }
+
+    /// What the value expands to in a value tree (see [`tree`](crate::values::tree)), or
+    /// `None` for a leaf. Called only for a value [`format`](Self::format) would render.
+    /// Defaults to `None`; only built-in printers can construct [`Children`].
+    fn children(&self, _value: ValueView<'_>, _formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        None
     }
 }
 

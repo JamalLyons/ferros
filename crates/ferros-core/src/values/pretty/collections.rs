@@ -8,6 +8,7 @@ use super::vec::VecLayout;
 use super::{PrettyPrinter, field, raw_layout, usize_value, vec, vec_layout, word};
 use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView, unavailable};
+use crate::values::tree::Children;
 use crate::values::types::{Type, TypeId, TypeKind, TypeTable};
 
 const VEC_DEQUE_NAME: &str = "alloc::collections::vec_deque::VecDeque<";
@@ -65,6 +66,21 @@ impl PrettyPrinter for CollectionPrinter
             None => None,
         };
         text.unwrap_or_else(|| raw_layout(value, formatter))
+    }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let types = formatter.types();
+        let endian = formatter.endian();
+        match types.get(value.ty).as_deref().and_then(CollectionKind::of)? {
+            CollectionKind::VecDeque => {
+                let ring = ring_layout(value, types, endian)?;
+                ring.check().ok()?;
+                Children::ring(ring)
+            }
+            CollectionKind::LinkedList => Children::list(list_layout(value, types, endian)?),
+            CollectionKind::BinaryHeap => vec::contents_children(&heap_layout(value, types, endian)?, types),
+        }
     }
 }
 
@@ -369,6 +385,31 @@ impl List
             return Err(corrupt("LinkedList links disagree with its length".to_owned()));
         }
         Ok(address)
+    }
+
+    /// The addresses of elements `start..start + count`, fewer past the list's length.
+    pub(in crate::values) fn element_addresses(
+        &self,
+        start: u64,
+        count: u64,
+        formatter: &mut ValueFormatter<'_>,
+    ) -> Result<Vec<Address>, String>
+    {
+        let end = start.saturating_add(count).min(self.len);
+        if end > MAX_LIST_NODES {
+            return Err(format!("LinkedList traversal limit reached ({MAX_LIST_NODES} nodes)"));
+        }
+        let mut walk = self.walk();
+        let mut addresses = Vec::new();
+        for index in 0..end {
+            let address = walk
+                .next(formatter)
+                .map_err(|reason| format!("corrupt LinkedList layout: {reason}"))?;
+            if index >= start {
+                addresses.push(address);
+            }
+        }
+        Ok(addresses)
     }
 
     fn format(&self, formatter: &mut ValueFormatter<'_>) -> String

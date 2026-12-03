@@ -1,4 +1,18 @@
 //! Individually gated workers for native stepping and retained-signal tests.
+//!
+//! `past_header`'s marker follows 4096 statements (`build.rs` writes them). That puts
+//! the instruction at least 16 KiB into the function, so it is not on the Mach-O
+//! header's page whichever page `__text` starts on. A breakpoint there splits the text
+//! mapping (#486). `step_site` itself can sit in the header's page, and a trap there
+//! then never leaves that region.
+
+/// Kept alive by `main` taking its address. Nothing calls it.
+#[inline(never)]
+fn past_header()
+{
+    include!(concat!(env!("OUT_DIR"), "/past_header_pad.rs"));
+    std::hint::black_box(()); // BREAK: past_header
+}
 
 #[inline(never)]
 fn step_site(slot: usize) -> usize
@@ -15,6 +29,7 @@ fn main()
 
     use ferros_macos::diagnostics;
 
+    std::hint::black_box(past_header as fn());
     let mut args = std::env::args().skip(1);
     let directory = std::path::PathBuf::from(args.next().expect("control directory"));
     let (mut reader, writer) = if args.any(|arg| arg == "--block-in-read") {
@@ -75,5 +90,6 @@ fn main()
 #[cfg(not(target_os = "macos"))]
 fn main()
 {
+    std::hint::black_box(past_header as fn());
     std::hint::black_box(step_site(0));
 }

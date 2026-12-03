@@ -652,8 +652,9 @@ fn breakpoint_at_the_current_pc_is_stepped_over()
 
 /// A breakpoint write splits the image's text mapping into several regions. A cold
 /// marker lookup after that write still finds a marker outside the region at the image's
-/// header (#486). `step_races`'s `step_site` lies past the header's page, so a trap there
-/// leaves it in a separate region.
+/// header (#486). `past_header`'s marker is thousands of statements into that function,
+/// so it is not on the header's page. `step_site` can be, and a trap there never leaves
+/// that region.
 #[test]
 fn marker_lookup_after_a_breakpoint_write_scans_every_text_region()
 {
@@ -671,7 +672,12 @@ fn marker_lookup_after_a_breakpoint_write_scans_every_text_region()
             .find(|image| image.path == fixture.path())
             .expect("the main executable image")
             .load_address;
-        let site = scan_marker_address(&mut d, &fixture, "step_site");
+        let site = scan_marker_address(&mut d, &fixture, "past_header");
+        let offset = site.value() - load_address.value();
+        assert!(
+            offset >= 0x4000,
+            "past_header is {offset:#x} into the image, still on the header's page"
+        );
         add(&mut d, site);
         let regions = d.memory_regions().expect("memory_regions");
         let header_region = regions
@@ -682,6 +688,6 @@ fn marker_lookup_after_a_breakpoint_write_scans_every_text_region()
             !header_region.contains(site),
             "the write left {site} in the header's region {header_region:?}, so this proves nothing"
         );
-        assert_eq!(scan_marker_address(&mut d, &fixture, "step_site"), site);
+        assert_eq!(scan_marker_address(&mut d, &fixture, "past_header"), site);
     });
 }

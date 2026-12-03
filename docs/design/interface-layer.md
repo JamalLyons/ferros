@@ -85,6 +85,8 @@ Policy that previously lived in `crates/ferros/src/repl/mod.rs` moves into the c
 
 `crates/ferros-core/src/events.rs` (`DebuggerEvent`, `DebuggerEventSender`, `DebuggerEventReceiver`, `event_channel`, `format_stop_reason`) and `StopReason` in `crates/ferros-core/src/types/process.rs` are unused by any backend (only parked `ferros-ui` referenced them). `Session::wait` returning `StopEvent` (`crates/ferros-core/src/backend/types.rs`) is the live stop channel. Task [#454](https://github.com/JamalLyons/ferros/issues/454) removes those unused types; controller events and `ferros-protocol` replace them.
 
+As implemented ([#454](https://github.com/JamalLyons/ferros/issues/454)): `events.rs` and `StopReason` are deleted, and `ferros-core` no longer exports them. `ferros-protocol` holds the contract v1 serde types below, with `From` conversions from `StopEvent`, `DebuggerError`, `LogicalBreakpoint`, `StackFrame`, the controller's `RenderedValue`, `Status` and `ControllerEvent`. `ControllerEvent::WaitFailed` has no event form; a front end reports it as an `error`.
+
 ---
 
 ## Breakpoint Edits While Running

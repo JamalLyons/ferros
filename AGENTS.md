@@ -13,7 +13,8 @@ Cargo workspace members under `crates/`, one purpose each:
 - `ferros-macos`: macOS `Backend` and all Mach-O knowledge. The only crate allowed to use `unsafe`.
 - `ferros-tests`: fixture binaries, integration harness, tests that debug real processes.
 - `ferros-utils`: shared logging (`tracing`).
-- `ferros-mir`, `ferros-protocol`: empty members, reserved for a future compiler-IR crate and protocol crate.
+- `ferros-protocol`: JSON contract v1 serde types (envelopes, `stop`, `error` codes, payloads) built from `ferros-core` types. Depends only on `ferros-core`, `serde`, `serde_json`.
+- `ferros-mir`: empty member, reserved for a future compiler-IR crate.
 - `ferros-ui`: parked TUI. Excluded from the workspace (root `Cargo.toml` `exclude`); does not build against the current engine.
 
 There is no `ferros-linux` or `ferros-windows` crate.
@@ -40,7 +41,6 @@ Read before changing engine behavior; module docs carry the contracts. Paths und
 | `session::exits` | `ferros-core/src/session/exits.rs` | Non-local exits (panic landing pads, `longjmp`) so step-out sees a frame leave. Images and entry symbols come from the session's `TargetRuntime`. |
 | `TargetRuntime` | `ferros-core/src/runtime/` | Platform runtime knowledge: non-local exit sources, signal-trampoline saved state, system mutex lock state. Set with `Session::with_runtime`; without one nothing is trapped. `mock.rs`: `MockRuntime` (`test-util`). `ferros_macos::MacOSRuntime` implements it (libunwind, `__longjmp`, xnu `_sigtramp` frame, `pthread_mutex_t`). |
 | Stop channel | `Session::wait` → `StopEvent` (`ferros-core/src/backend/types.rs`) | The event a backend actually returns. |
-| `DebuggerEvent` | `ferros-core/src/events.rs` | Published by no backend. Only parked `ferros-ui` uses it. |
 | `MacOSBackend` | `ferros-macos/src/task/` | Mach task ports, exception messages, `posix_spawn`. `mod.rs`: the struct and inherent API; `backend.rs`: the `Backend` impl and `Drop`; `handler.rs`, `thread_actions.rs`, `ptrace.rs`, `state.rs`: its helpers. `Backend::images` is `src/images.rs` (the dyld image list, not only the main executable). |
 | Test harness | `ferros-tests` | `harness::run`, `fixture!`, `tests/`. See that crate's README. |
 

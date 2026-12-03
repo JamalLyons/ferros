@@ -23,7 +23,7 @@ Open first: `src/session/mod.rs` (state-machine table), then `src/backend/mod.rs
 - `arch/`: instruction-set knowledge. `arm64.rs`, `arm64_frame.rs` (prologue/epilogue analysis for `unwind.rs`), `x86_64.rs` (placeholder).
 - `breakpoints/`: breakpoint and watchpoint bookkeeping; `builder.rs`.
 - `types/`: `Address`, build identity, process/thread, registers, stack frames, symbols.
-- `error.rs`: `DebuggerError`. `events.rs`: `DebuggerEvent` (only parked `ferros-ui` uses it).
+- `error.rs`: `DebuggerError`.
 
 ## Fast loop
 ```sh

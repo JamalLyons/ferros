@@ -17,7 +17,7 @@ Our architecture includes:
 - `crates/ferros-tests`: Integration test suite, test harness, and fixture binaries.
 - `crates/ferros-utils`: Shared utilities, structured logging (`tracing`).
 - `crates/ferros-mir`: MIR-level interpretation and analysis (reserved for future compiler integration).
-- `crates/ferros-protocol`: Communication protocol and remote debugging (reserved for future protocol support).
+- `crates/ferros-protocol`: JSON contract v1 serde types (envelopes, stop, error codes, payloads) for machine front ends.
 - `crates/ferros-ui`: Terminal User Interface (currently parked and excluded from workspace while being rebuilt).
 
 ---
@@ -81,7 +81,7 @@ ferros/
  │   ├─ ferros-core/      # Portable debugging engine (Session, policy, arch, symbols; no OS code)
  │   ├─ ferros-macos/     # macOS implementation (Mach APIs, exception ports, task_for_pid)
  │   ├─ ferros-mir/       # MIR integration & analysis (reserved for future compiler integration)
- │   ├─ ferros-protocol/  # Communication & remote debugging protocol (reserved)
+ │   ├─ ferros-protocol/  # JSON contract v1 serde types
  │   ├─ ferros-tests/     # Integration test suite, harness, and fixture programs
  │   ├─ ferros-ui/        # Terminal User Interface (parked while being rebuilt)
  │   └─ ferros-utils/     # Shared logging (tracing) and utility helpers

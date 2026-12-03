@@ -436,10 +436,10 @@ Grounded in `values::scope::Variable`, `values::format::ValueFormatter` (`crates
 | `available` | `bool` | `false` when the value could not be read (`Unavailable`). |
 | `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`. |
 | `address` | `string \| null` | Target runtime address (`0x...`) when the location is `ValueLocation::Memory`; `null` otherwise. |
-| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. New: `values::scope::Variable` sorts formal parameters first but drops the tag today, so [#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455) must keep it. |
+| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. `values::scope::Variable` records it as `VariableKind` (#454); value-tree work ([#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455)) must keep it. |
 | `children_handle` | `u64 \| null` | Stop-scoped lazy expansion handle from [#450](https://github.com/JamalLyons/ferros/issues/450); `null` for leaves, invalidated on resume. |
 | `has_children` | `bool` | `true` when expanding `children_handle` yields fields, elements, or pointees. |
-| `older_release_note` | `string \| null` | Present when a stdlib type came from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`). |
+| `older_release_note` | `string \| null` | Meant for a stdlib type that came from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`). Always `null` in v1 as implemented (#454): the note is still appended to `value` (possibly on a nested field), so clients must read it there until value-tree nodes ([#450](https://github.com/JamalLyons/ferros/issues/450)) fill the field. |
 
 ```json
 {

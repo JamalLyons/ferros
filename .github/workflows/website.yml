@@ -1,0 +1,74 @@
+name: Website
+
+# Builds website/ on every pull request that touches it, and deploys it to
+# GitHub Pages on pushes to trunk. Pages source must be "GitHub Actions"
+# (repository Settings → Pages). The custom domain is set there, not in a
+# CNAME file: Actions deploys ignore one.
+
+on:
+  push:
+    branches: [trunk]
+    paths:
+      - 'website/**'
+      - 'docs/walkthrough.md'
+      - '.github/workflows/website.yml'
+  pull_request:
+    paths:
+      - 'website/**'
+      - 'docs/walkthrough.md'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time. A newer push queues behind a running deploy instead
+# of cancelling it, so a half-published site is never left live.
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: website/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: website/.nvmrc
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+      - name: Install
+        working-directory: website
+        run: pnpm install --frozen-lockfile
+      - name: Generated docs match the repository
+        working-directory: website
+        run: pnpm check
+      - name: Build
+        working-directory: website
+        run: pnpm build
+        env:
+          ASTRO_TELEMETRY_DISABLED: '1'
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: website/dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/trunk'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

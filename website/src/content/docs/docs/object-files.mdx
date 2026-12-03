@@ -1,0 +1,74 @@
+---
+title: Object files and DWARF
+description: The ObjectFormat boundary from ADR 0001, how Mach-O and dSYM bundles are read, and where DWARF is consumed.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+A debugger has to answer container questions about every image in the target: where its code is mapped, which build it is, where its symbol table and unwind tables are, and where its debug information lives. The answers depend on the object-file format. Ferros keeps that knowledge out of the portable engine.
+
+## The decision
+
+[ADR 0001](https://github.com/JamalLyons/ferros/blob/trunk/docs/adr/0001-object-file-boundary.md), accepted on 2026-11-22, sets the rule:
+
+- `ferros-core` defines a **format-neutral** image trait, `ObjectFormat`, and holds the DWARF layer.
+- All Mach-O knowledge (header magic scanning, `LC_SYMTAB`, compact unwind, `LC_UUID`, dSYM discovery) lives only in `ferros-macos`, as `ferros_macos::macho::MachOFormat`.
+- A future Linux crate implements ELF and knows nothing about Mach-O. A future Windows crate implements PE/COFF and knows neither. Neither leaks into `ferros-core` or into the other platform crate.
+- Container parsing is not part of `Backend`. Process control and file parsing stay separate.
+
+`ferros-core` no longer depends on the `object` crate. `just check-boundary` rejects object-file parser dependencies and Mach-O terms in core sources, comments included.
+
+### Options the ADR rejected
+
+| Option | Why not |
+| --- | --- |
+| Keep Mach-O parsing in core and add ELF beside it | Makes the portable crate the place that knows every container. |
+| A format trait in core with the Mach-O implementor also in core | Still puts one platform's format code in core, against the owner rule. |
+| Push all parsing into `Backend` | Moves policy into the mechanism trait, and forces `MockBackend` to invent symbol names and unwind rows. |
+
+## What ObjectFormat answers
+
+The session is given one `ObjectFormat` and asks it:
+
+- how an image's file addresses map to runtime addresses (segment layout and load slide),
+- which build an image is (`BuildIdentity`, wide enough for a 16-byte UUID or a longer ELF build-id),
+- where its symbol table is, and how to read names from it,
+- whether memory no loader lists holds an image,
+- what debug and unwind information its file on disk holds,
+- per-function unwind hints, such as Apple's compact unwind table.
+
+The format never sees a `Backend`. It reads target memory through a narrow `TargetMemory` adapter that the session supplies. The session keeps the policy: which images to ask about, what to cache, and when a failed read is retried.
+
+### Same build or new build
+
+When an image reappears, the session reuses its cached debug information only while the build identity matches. Two different known ids mean a new build. An unknown id is no evidence either way, which covers a macOS UUID read that fails at one stop and succeeds at the next. An absent id never matches.
+
+## Mach-O on macOS
+
+`MachOFormat` reads Mach-O executables and dylibs, including slices of universal binaries. It finds debug information in this order:
+
+1. DWARF embedded in the executable,
+2. an adjacent `<executable>.dSYM` bundle with a matching UUID and architecture,
+3. a validated entry in Ferros's UUID-keyed cache,
+4. running `dsymutil` on the image's debug map.
+
+Generated DWARF is validated before it is published to the cache, with a 30-second deadline per tool run. The cache is `$XDG_CACHE_HOME/ferros/debuginfo`, or `$HOME/.cache/ferros/debuginfo`, falling back to the temporary directory.
+
+<Aside type="tip" title="Ship a dSYM next to the binary">
+Set `split-debuginfo = "packed"` in your Cargo profile. Cargo then writes the dSYM bundle next to the executable, and Ferros finds it without running `dsymutil`. The [walkthrough](/docs/walkthrough/) does this.
+</Aside>
+
+`dsymutil` needs the debug-map object files from an unpacked build to still exist. Ferros does not parse them itself.
+
+### Images
+
+The image list comes from the backend, which reads dyld's image array in the stopped target. Before dyld has filled that array, at the first suspended stop of a launch, the backend locates only the main executable's mapped header, so breakpoints can be planted before any code runs. Images present only in the system shared cache are enumerated and named from their symbol tables without loading debug information.
+
+## DWARF in the engine
+
+Once the format hands over the section bytes and the slide, DWARF is format-neutral. `ferros-core` consumes it with [gimli](https://docs.rs/gimli/) and demangles Rust names with `rustc-demangle`:
+
+- **line tables** map `file:line` to addresses and back, for breakpoints and stepping,
+- **function indexes** map names to entry and post-prologue addresses,
+- **call frame information** (`.eh_frame`, `.eh_frame_hdr`, `.debug_frame`) drives [unwinding](/docs/unwinding/),
+- **debug info entries** give scopes, variable locations, and types for [values](/docs/values/).

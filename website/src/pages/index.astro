@@ -1,0 +1,187 @@
+---
+import { Image } from 'astro:assets';
+import logo from '../assets/ferros-logo.png';
+import '../styles/landing.css';
+
+const title = 'Ferros: a debugger for Rust, written in Rust';
+const description =
+  'A from-scratch Rust debugger for macOS on Apple Silicon. No LLDB, GDB, or debugserver underneath.';
+const repo = 'https://github.com/JamalLyons/ferros';
+
+// The stack, bottom to top. Each layer is code in this repository except the kernel.
+const layers = [
+  { name: 'ferros', what: 'CLI and REPL: launch, attach, break, step, print' },
+  { name: 'ferros-core', what: 'Portable engine. Breakpoints, stepping, DWARF, unwinding, values. No unsafe.' },
+  { name: 'ferros-macos', what: 'Mach exception ports, Mach-O, dyld image list' },
+  { name: 'XNU', what: 'The kernel. Ferros talks to it directly.', kernel: true },
+];
+
+// Real output, from the `locals` step in docs/walkthrough.md.
+const locals = [
+  ['seed', 'u64', '40'],
+  ['result', 'u64', '41'],
+  ['point', 'Point', 'Point { x: 3, y: -4 }'],
+  ['pair', '(u64, &str)', '(40, "two")'],
+  ['numbers', 'Vec<i32>', '[10, 20, 30] (len: 3, capacity: 3)'],
+  ['ages', 'HashMap<&str, i32>', '{"ada": 36}'],
+  ['boxed', 'Box<i32>', '-1'],
+];
+
+const roadmap = [
+  { phase: 'Engine and CLI', state: 'done', issue: 26 },
+  { phase: 'Reliable stops and stacks', state: 'done', issue: 210 },
+  { phase: 'Value inspection', state: 'done', issue: 380 },
+  { phase: 'Debug Adapter Protocol', state: 'next', issue: 362 },
+  { phase: 'Async tasks', state: 'planned', issue: 41 },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#14171b" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="canonical" href="https://ferros.jamallyons.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Ferros" />
+    <meta property="og:url" content="https://ferros.jamallyons.com/" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content="https://ferros.jamallyons.com/Ferros_Logo_v3.png" />
+    <meta property="og:image:width" content="1254" />
+    <meta property="og:image:height" content="1254" />
+    <meta property="og:image:alt" content="The Ferros logo: a brushed-steel crab with a copper ring" />
+    <!-- The share image is square, so the small card shows it whole instead of cropping it. -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:site" content="@ferros_rs" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="bar">
+      <a class="brand" href="/">
+        <Image src={logo} alt="" width={28} height={28} densities={[1, 2]} loading="eager" />
+        <span>Ferros</span>
+      </a>
+      <nav aria-label="Primary">
+        <a href="/docs/">Docs</a>
+        <a href="/docs/walkthrough/">Walkthrough</a>
+        <a href={repo}>GitHub</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="hero-text">
+          <h1>Ferros</h1>
+          <p class="pitch">A debugger for Rust, written in Rust, from the syscall up.</p>
+          <p class="sub">
+            No LLDB. No GDB. No debugserver. Every layer above the kernel is Rust you can read.
+          </p>
+          <div class="actions">
+            <a class="btn primary" href="/docs/">Get started</a>
+            <a class="btn" href={repo}>Source on GitHub</a>
+          </div>
+          <p class="status">Early development. Runs on macOS, Apple Silicon.</p>
+        </div>
+        <div class="hero-mark" aria-hidden="true">
+          <div class="halo"></div>
+          <Image
+            src={logo}
+            alt=""
+            width={1040}
+            height={1040}
+            widths={[320, 480, 640, 1040]}
+            sizes="(max-width: 860px) 18rem, 32rem"
+            priority
+          />
+        </div>
+      </section>
+
+      <section class="stack" aria-labelledby="stack-h">
+        <h2 id="stack-h">The whole stack, in one repo</h2>
+        <ol class="layers">
+          {
+            layers.map((l, i) => (
+              <li class:list={['layer', { kernel: l.kernel }]} style={`--i:${layers.length - 1 - i}`}>
+                <code>{l.name}</code>
+                <span>{l.what}</span>
+              </li>
+            ))
+          }
+        </ol>
+        <p class="aside">
+          The engine has no OS code in it, and CI checks that. Linux and Windows backends are planned.{' '}
+          <a href="/docs/architecture/">How it fits together</a>
+        </p>
+      </section>
+
+      <section class="stop" aria-labelledby="stop-h">
+        <div class="stop-text">
+          <h2 id="stop-h">Stop anywhere. Read everything.</h2>
+          <p>
+            Break on a function or a line, step over, into and out, then read the frame. Structs, tuples,{' '}
+            <code>Vec</code>, <code>HashMap</code>, <code>Box</code>, <code>Rc</code>{' '}and statics print as
+            Rust, not as raw memory.
+          </p>
+          <a class="more" href="/docs/walkthrough/">Follow the walkthrough</a>
+        </div>
+        <figure class="term">
+          <div class="term-bar" aria-hidden="true"><span></span><span></span><span></span><b>ferros_walkthrough</b></div>
+          <pre tabindex="0" aria-label="Debugger session"><code><span class="prompt">(ferros)</span> up
+<span class="dim">#1 ... * in ferros_walkthrough::main at .../src/main.rs:17</span>
+<span class="prompt">(ferros)</span> locals
+{locals.map(([n, t, v]) => (
+  <><span class="name">{n}</span>: <span class="type">{t}</span> = <span class="val">{v}</span>{'\n'}</>
+))}<span class="prompt">(ferros)</span> print ages["ada"]
+<span class="name">ages["ada"]</span>: <span class="type">i32</span> = <span class="val">36</span></code></pre>
+          <figcaption>Output from the walkthrough. Types shortened to fit.</figcaption>
+        </figure>
+      </section>
+
+      <section class="road" aria-labelledby="road-h">
+        <h2 id="road-h">Where it is going</h2>
+        <ol class="track">
+          {
+            roadmap.map((r) => (
+              <li class={r.state}>
+                <a href={`${repo}/issues/${r.issue}`}>
+                  <span class="dot" />
+                  <span class="label">{r.phase}</span>
+                  <span class="state">{r.state === 'done' ? 'Shipped' : r.state === 'next' ? 'Next' : 'Planned'}</span>
+                </a>
+              </li>
+            ))
+          }
+        </ol>
+        <p class="aside">Further out: MIR debugging, borrow visualization.{' '}<a href="/docs/roadmap/">Full roadmap</a></p>
+      </section>
+
+      <section class="build" aria-labelledby="build-h">
+        <h2 id="build-h">Build it</h2>
+        <pre class="cmd" tabindex="0" aria-label="Build commands"><code><span class="prompt">$</span> git clone {repo}
+<span class="prompt">$</span> cd ferros
+<span class="prompt">$</span> cargo run -p ferros -- launch ./your-program</code></pre>
+        <p>
+          Not on crates.io yet. Debugging another process needs a signed binary;{' '}
+          <a href="/docs/signing/">signing takes one command</a>.
+        </p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p>Ferros, from <em>ferrum</em>: the same element as rust. Apache-2.0.</p>
+      <nav aria-label="Footer">
+        <a href="/docs/">Docs</a>
+        <a href={repo}>GitHub</a>
+        <a href="https://x.com/ferros_rs" aria-label="Ferros on X">X</a>
+      </nav>
+    </footer>
+  </body>
+</html>

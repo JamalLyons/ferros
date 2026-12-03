@@ -1,0 +1,133 @@
+---
+title: Processes and sessions
+description: Launch or attach, run and relaunch, interrupt, kill, detach, and drive a session from a script or a pipe.
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+A Ferros session debugs one process. You get it by launching a program or by attaching to one that is already running.
+
+## Launch
+
+```sh
+ferros launch <program> [-- args...]
+```
+
+The program starts suspended at its entry, before any of its code runs, and the session opens. Arguments for the program go after `--`:
+
+```sh
+ferros launch ./prog -- --flag value
+```
+
+Set breakpoints, then `run` (alias `r`) or `continue` (alias `c`) to start it.
+
+## Attach
+
+```sh
+ferros attach <pid>
+```
+
+Ferros stops the running process and opens a session on it. An attached process keeps its own stdin, and `run` cannot restart it.
+
+## Run, relaunch, and kill
+
+| Command | What it does |
+| --- | --- |
+| `run` | Resume a just-launched program from its entry stop and wait for the next stop. After the program exited or was killed, launch it again with the same arguments, stopped at entry. |
+| `continue` | Resume every thread and wait for the next stop. |
+| `kill` | Terminate the program with `SIGKILL`. Its breakpoints are forgotten; `run` launches it again. |
+| `status` | Print `status: stopped (pid <pid>, thread <tid>)` and the last stop, `status: exited` and how it ended, or `status: no process`. |
+| `quit` | End the session (aliases `q`, `exit`). |
+
+On relaunch, `file:line` and function breakpoints are resolved again. Address breakpoints are deleted, since addresses change between runs.
+
+### Stops
+
+`continue` prints the stop that ended it as one stable first line:
+
+```text
+stopped: breakpoint 1 at 0x100000f2c (thread 8963)
+stopped: step at 0x100000f30 (thread 8963)
+stopped: signal 11 (thread 8963)
+stopped: interrupted
+process exited with status 0
+process killed by signal 9
+```
+
+A breakpoint or step stop with source information adds the function, the `file:line`, and the source line after it.
+
+### Signals
+
+A signal the program stopped for is passed on to it by the next `continue`, except `SIGINT` and `SIGTSTP`, which are suppressed.
+
+## Interrupting
+
+**Ctrl-C** never ends `ferros`. While the program runs (`continue`, `run`, `stepi`), it interrupts the program and returns to the prompt with `stopped: interrupted`. At an interactive prompt it discards the line.
+
+A launched program runs in its own background process group, so terminal Ctrl-C reaches only Ferros. A real `SIGINT` sent straight to the program, such as `kill -INT <pid>`, is still reported as `stopped: signal 2`.
+
+**Ctrl-Z** while the program runs interrupts it, prints the stop, and then suspends Ferros as a shell job. The program stays stopped. After `fg`, nothing resumes until you continue.
+
+The `interrupt` command exists for completeness. Commands only run while the program is stopped, so at the prompt it does nothing; Ctrl-C is how you interrupt a running program.
+
+## Ending the session
+
+At `quit` or the end of input:
+
+- a **launched** program is killed (`killed process <pid>`),
+- an **attached** process is detached (`detached from process <pid>`) and keeps running. Its breakpoint traps are removed first.
+
+## How commands are read
+
+Ferros reads commands in one of three modes, chosen at startup:
+
+<Tabs>
+<TabItem label="Interactive">
+Stdin is a terminal and neither `--batch` nor `--command` is given. Line editing and history come from rustyline. History is saved to `$FERROS_HISTORY` when that is set and not empty, otherwise `~/.ferros_history`.
+
+```sh
+ferros launch ./prog
+```
+</TabItem>
+<TabItem label="Piped">
+Stdin is not a terminal. Ferros prints the prompt `(ferros) ` before reading each line and echoes the line, so a driving program can wait for the prompt before sending the next command.
+
+```sh
+printf 'break main.rs:9\ncontinue\nbt\n' | ferros launch ./prog
+```
+</TabItem>
+<TabItem label="Batch">
+The `--batch` file's lines, then each `--command`, run in order. Stdin is not read for commands. Each command is printed as `(ferros) <command>` before its output. The session ends after the last command.
+
+```sh
+ferros launch --batch script.ferros --command registers ./prog -- arg1 arg2
+```
+</TabItem>
+</Tabs>
+
+In every mode, empty lines and lines starting with `#` are skipped. A failing command prints `error: <message>` on stderr and the next command still runs. `ferros` exits with status 1 if any command failed, 0 otherwise. This makes batch files usable in scripts and CI.
+
+## The program's input and output
+
+The debuggee shares Ferros's stdout and stderr by default: its output appears between the lines Ferros prints. Its stdin depends on the mode:
+
+| Mode | Program's stdin |
+| --- | --- |
+| Interactive | The terminal, in a background process group. With `--terminal`, in the foreground while it runs. |
+| Piped | `/dev/null`. The commands on the pipe are for Ferros only. |
+| Batch | Ferros's stdin, which Ferros does not read in this mode. |
+| Any mode with `--stdin <FILE>` | FILE. |
+
+Three `launch` flags change this:
+
+- **`--stdin <FILE>`** feeds FILE to the program. The file must exist. `run` reopens it from the start on each relaunch.
+- **`--terminal`** makes the program's process group the terminal's foreground group while it runs, so prompts and full-screen programs can read typed input and change terminal settings. Ferros takes the terminal back at each stop. Ferros must be the terminal's foreground job with the terminal on stdin. It has no effect on `attach`.
+- **`--capture-output`** captures the program's stdout and stderr and prints them on Ferros's stderr, in order with its own output, so Ferros's stdout carries only Ferros's lines. It cannot be combined with `--terminal`.
+
+<Aside type="caution" title="Terminal reads in the default mode">
+A background program that reads the terminal stops with `SIGTTIN` (`stopped: signal 21`). One that changes terminal settings, as password prompts do, stops with `SIGTTOU` (`stopped: signal 22`). `continue` passes the signal back, so it stops again at the same point. Use `--stdin` to supply input, or `--terminal` to type it.
+</Aside>
+
+### Keys in terminal mode
+
+With `--terminal`, the keys follow the terminal foreground. While the program runs, Ctrl-C reaches it as `SIGINT` (`stopped: signal 2`) and Ctrl-Z as `SIGTSTP` (`stopped: signal 18`); Ferros itself is not suspended. `continue` suppresses both held signals. Use the default mode when Ctrl-C should be reported as `stopped: interrupted`.

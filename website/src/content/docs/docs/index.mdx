@@ -1,0 +1,61 @@
+---
+title: Introduction
+description: What Ferros is, what works today, and how it differs from LLDB, GDB, CodeLLDB, and debugserver.
+---
+
+import { Aside, LinkCard, CardGrid } from '@astrojs/starlight/components';
+
+Ferros is a debugger for Rust programs, written in Rust. It runs on macOS on Apple Silicon (arm64). It does not wrap LLDB or GDB: the macOS backend talks to Mach exception ports itself, reads Mach-O and dSYM bundles, consumes DWARF with [gimli](https://docs.rs/gimli/), unwinds the stack, and plants its own software breakpoints. The command-line front end is `ferros`.
+
+These pages track the `trunk` branch. Ferros has no tagged release yet, so there is one set of docs.
+
+<Aside type="caution" title="Early and pre-1.0">
+Ferros is not published to crates.io. You build it from source. macOS arm64 is the only platform with a backend. Linux and Windows are planned, and neither has a crate yet.
+</Aside>
+
+## What works today
+
+Every item below is exercised by an automated test in [`crates/ferros-tests`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests) or by the REPL tests in `crates/ferros`. The [roadmap](/docs/roadmap/) names the test files.
+
+- **Process control.** Launch a program suspended at its entry, attach to a running process by pid, resume, interrupt, detach, and kill. Signals the program stops for are passed on or suppressed.
+- **Stops.** The Mach exception loop reports breakpoints, single steps, signals, faults, interrupts, and exits to the engine without polling.
+- **Breakpoints.** Software breakpoints by `file:line`, by Rust function path, or by address, with hit counts, enable and disable. One breakpoint can cover several locations (generic instantiations, inlined copies).
+- **Stepping.** `next`, `step`, `finish`, and `stepi`, with every other thread held suspended.
+- **Backtraces.** Symbolicated call stacks with demangled names, source lines, and inlined frames, from compact unwind and DWARF call frame information.
+- **Values.** Frame selection (`frame`, `up`, `down`), `locals`, `print <path>` into fields, elements, map values, and pointees, and `globals` for statics. Standard library types such as `Vec`, `HashMap`, `Rc`, and `Option` are pretty-printed.
+
+## What it does not do yet
+
+- No expression evaluation: there is no `expr` command, and `print` does not call functions or apply operators.
+- No watchpoints and no hardware breakpoints. Debug-register helpers exist inside `ferros-macos`, but they are not on the engine and no test covers them.
+- No x86-64 macOS, Linux, or Windows support.
+- No ownership, lifetime, or MIR awareness. Those are the project's goals, not current behavior. The `ferros-mir` crate is empty.
+- No async-aware debugging. That is Phase 4 on the [roadmap](/docs/roadmap/).
+- The terminal UI (`ferros-ui`) is parked and does not build against the current engine. The CLI is the only front end.
+
+## How Ferros differs from other debuggers
+
+Rust developers on macOS usually debug with LLDB, either directly or through an editor extension. Ferros takes a different route.
+
+| Tool | What it is built on |
+| --- | --- |
+| **LLDB and GDB** | Mature C and C++ debuggers. Rust support arrives through language plugins and pretty-printer scripts layered on that model. |
+| **CodeLLDB** | An editor extension that drives LLDB. The runtime underneath is still LLDB. |
+| **debugserver** | The helper process LLDB uses on macOS to control a target. |
+| **Ferros** | Its own engine and its own macOS backend. Mach exception ports, Mach-O, dyld's image list, DWARF line tables, unwinding, and value formatting are code in this repository. |
+
+Ferros does not use debugserver or LLDB at any layer. The trade-off is maturity: LLDB and GDB support many platforms, languages, and years of edge cases, while Ferros covers one platform and a growing subset of debugger features.
+
+Two design choices shape the code:
+
+- **A portable engine.** `ferros-core` holds breakpoints, stepping, symbolication, unwinding, and value formatting. It forbids `unsafe`, depends on no operating-system crate, and knows no object-file format. CI enforces that boundary. All macOS and Mach-O code lives in `ferros-macos`. See [Architecture](/docs/architecture/).
+- **Rust-specific value formatting.** Pretty-printers for enums, strings, collections, maps, smart pointers, cells, and trait objects are part of the engine, not external scripts. See [Inspecting values](/docs/values/).
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard title="Install and build" href="/docs/installation/" description="Requirements, building from source, and a first session." />
+  <LinkCard title="Walkthrough" href="/docs/walkthrough/" description="A complete session on a small program, step by step." />
+  <LinkCard title="Command reference" href="/docs/cli/" description="Every REPL command, alias, and CLI flag." />
+  <LinkCard title="Architecture" href="/docs/architecture/" description="How the CLI, engine, and macOS backend fit together." />
+</CardGrid>

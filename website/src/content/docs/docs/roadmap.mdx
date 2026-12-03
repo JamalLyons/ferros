@@ -1,0 +1,54 @@
+---
+title: Roadmap
+description: Phases shipped and ahead, what the tests verify today, and what is explicitly not done.
+---
+
+The checklist is [`ROADMAP.md`](https://github.com/JamalLyons/ferros/blob/trunk/ROADMAP.md), last updated 2026-11-30. Items there are ticked only once a test exercises them. This page summarizes its status and order.
+
+## Phases
+
+Sequencing is recorded in [#41](https://github.com/JamalLyons/ferros/issues/41).
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 ([#26](https://github.com/JamalLyons/ferros/issues/26)) | Process control, exceptions, breakpoints, stepping, unwinding, symbols, CLI | Done, closed 2026-11-24 |
+| 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) | 46 sub-issues, all closed | Done, closed 2026-11-26 |
+| 2 ([#380](https://github.com/JamalLyons/ferros/issues/380)) | Inspecting values: `frame`, `locals`, `print`, `globals`, the type layer, pretty-printers | Shipped |
+| 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)) | Session controller, JSON CLI, Debug Adapter Protocol server | Next |
+| 4 | Async debugging | Planned; depends on Phase 2 |
+
+The owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is unblocked and runs independently of Phase 2.
+
+Phase 3's design is [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md). The controller and the `ferros-protocol` types exist; the JSON and DAP front ends that use them do not yet.
+
+## Verified by tests today
+
+| Area | Covered by |
+| --- | --- |
+| Process control: launch suspended, attach by pid, resume, detach, timed wait, exit detection, signal pass-through, interrupt, kill | `tests/native/lifecycle/`, `tests/native/smoke.rs` |
+| Mach exception loop: simultaneous stops, port lifecycle, restoring ports on detach | `tests/exceptions.rs` |
+| Software breakpoints: hit counts, enable and disable, trap hiding, step-over on resume, cleanup on detach | `tests/native/breakpoints.rs` |
+| Source breakpoints by `file:line` and function | `tests/native/source_breakpoints.rs` |
+| Hardware single-step and per-thread stepping | `tests/native/single_step/` |
+| Source step over, into, and out | `tests/native/stepping.rs` |
+| Unwinding: compact unwind, DWARF CFI, prologue and epilogue analysis, signal frames, inlined frames | `tests/native/backtrace.rs`, `tests/unwind_eh_frame.rs` |
+| Symbols, DWARF, dSYM loading, loader-reported images, universal slices | `tests/native/symbols.rs`, `debuginfo.rs`, `images.rs`, `universal_images.rs` |
+| REPL in interactive, piped, and batch modes | `tests/native/cli.rs`, `tests/native/repl_pty.rs`, `crates/ferros/src/repl/tests.rs` |
+| Frames, locals, `print` paths, statics, types, pretty-printers, the release window | `tests/native/frames.rs`, `values*.rs`, `types.rs` |
+| Platform boundary | `scripts/check-boundary.sh`, `tests/platform_boundary.rs` |
+
+## Not done
+
+- **Hardware breakpoints and watchpoints.** Debug-register helpers exist in `ferros-macos`; they are not on `Backend` or `Session` and are untested.
+- **Expression evaluation.** No `expr`, function calls, operators, or MIR.
+- **x86-64 macOS, Linux, Windows.** The x86-64 register code is carried and unverified. No Linux or Windows crate.
+- **Vector and floating-point registers.** Read and written by the arm64 backend, but untested and not shown by `registers`.
+- **Configuration and scripting.** No `.ferrosrc`, user aliases, or script hooks.
+- **Cargo integration.** No `ferros run` or `ferros test` wrappers.
+- **Remote targets and record/replay.**
+- **Session transcripts.** History is saved; a shareable transcript of command outcomes is not.
+- **The terminal UI.** `ferros-ui` is parked and excluded from the workspace while it is rebuilt.
+
+## Further out
+
+MIR integration, borrow visualization, async-aware stepping over Tokio and async-std tasks, and breakpoints that do not patch code. Today a breakpoint is a software `BRK`, `ferros-mir` is empty, and the engine does not track borrows.

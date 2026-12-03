@@ -1,0 +1,94 @@
+---
+title: Breakpoints
+description: Set breakpoints by source line, function, or address, and manage them across runs.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+A breakpoint stops the program when a thread reaches an address. Ferros sets software breakpoints: it saves the original instruction, writes an arm64 `BRK` trap in its place, and restores the original bytes when the breakpoint is removed or the session ends.
+
+## Setting a breakpoint
+
+`break` (alias `b`) takes one of three location forms:
+
+```text
+break <file>:<line>
+break <function>
+break *<address>
+```
+
+### Source line
+
+```text
+(ferros) break main.rs:9
+```
+
+`<file>` is a full path or its last components, such as `main.rs` or `src/main.rs`. If the line has no code, Ferros uses the next line that has code and says which line it chose. A trailing `:<column>` is accepted and ignored.
+
+### Function
+
+```text
+(ferros) break parse
+(ferros) break my_crate::parse
+(ferros) break Counter::bump
+```
+
+The name is a Rust function path. The breakpoint goes after the function's prologue, so arguments are already in place when it stops. A short name can match functions in other crates. A fully qualified path such as `my_crate::main` picks one.
+
+### Address
+
+```text
+(ferros) break *0x100000f2c
+```
+
+The address is a runtime address, written as `0x`-prefixed hex or decimal. It includes the image's load slide; `images` lists each image's load address.
+
+## One breakpoint, several locations
+
+A function or line can compile to more than one address: a generic function has one copy per instantiation, and inlined code is copied into each caller. One breakpoint covers all of them. It stops at each location and is listed, disabled, and deleted as one.
+
+`break` prints either a single location or a count followed by one line per location:
+
+```text
+breakpoint <id> at <address>: <function> at <file>:<line>
+breakpoint <id>: <n> locations
+```
+
+## Listing and managing breakpoints
+
+| Command | What it does |
+| --- | --- |
+| `breakpoints` | List every breakpoint as `<id> <requested location> <enabled\|disabled> hits=<count>`. A breakpoint with several locations adds one line per location. An unresolved one shows `pending: <reason>`. |
+| `disable <id>` | Stop trapping at every location of the breakpoint, but keep it in the list. |
+| `enable <id>` | Re-arm every location of a disabled breakpoint. |
+| `delete <id>` (alias `d`) | Remove the breakpoint and all its locations, restoring the original instructions. |
+
+`info-breakpoints` is an alias of `breakpoints`. Enabling an enabled breakpoint, or disabling a disabled one, does nothing.
+
+## What a stop looks like
+
+When a thread hits a breakpoint, every thread stops and Ferros prints the stop, then the function, the `file:line`, and the source line when debug information has them:
+
+```text
+stopped: breakpoint 1 at 0x100000f2c (thread 8963)
+```
+
+Addresses and thread ids differ between runs.
+
+## Breakpoints across runs
+
+Source breakpoints (`file:line` and function) survive a relaunch. After the program exits or is killed, `run` launches it again stopped at entry and resolves every source breakpoint again against the new process. Address breakpoints are deleted when the process ends, because addresses change between runs.
+
+A source breakpoint that cannot be resolved stays in the list as pending, with the reason.
+
+## Memory reads hide traps
+
+While a breakpoint is enabled, the program's code contains a trap instruction. `memory` and every other read Ferros makes show the original bytes instead, so a hexdump or the unwinder's instruction decoding never sees the trap.
+
+## Continuing past a breakpoint
+
+When you resume from a breakpoint, Ferros steps the stopped thread over it: it restores the original instruction, executes that one instruction with hardware single-step while every other thread stays suspended, writes the trap back, and then resumes normally. You do not need to disable a breakpoint to get past it.
+
+<Aside type="note" title="Not supported">
+There are no conditional breakpoints, no hardware breakpoints, and no watchpoints. Hardware breakpoints and watchpoints are on the [roadmap](/docs/roadmap/).
+</Aside>

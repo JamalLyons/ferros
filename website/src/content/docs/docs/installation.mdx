@@ -1,0 +1,90 @@
+---
+title: Install and build
+description: Requirements, building Ferros from source, and running a first session on macOS arm64.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+Ferros is not published to crates.io. Build it from a clone of the repository.
+
+## Requirements
+
+- **macOS on Apple Silicon.** This is the platform CI and development use, and the only one with a backend.
+- **Rust 1.100.0**, Edition 2024. [`rust-toolchain.toml`](https://github.com/JamalLyons/ferros/blob/trunk/rust-toolchain.toml) selects it automatically when you run `cargo` in the repository.
+- **Xcode command-line tools**, for `codesign` and so a program can be signed and spawned.
+- **Developer Mode** enabled. Check it with `DevToolsSecurity -status`.
+
+Contributors also need [`just`](https://github.com/casey/just), [`cargo-nextest`](https://nexte.st), and a nightly toolchain with `rustfmt`. The list is in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md).
+
+## Build
+
+<Steps>
+
+1. Clone the repository.
+
+   ```sh
+   git clone https://github.com/JamalLyons/ferros.git
+   cd ferros
+   ```
+
+2. Build the CLI.
+
+   ```sh
+   cargo build -p ferros
+   ```
+
+   The binary is `target/debug/ferros`. `just build` builds the whole workspace.
+
+3. Give it the debugger entitlement. `cargo run` does this for you through the repository's runner. A binary you start directly needs one command:
+
+   ```sh
+   just sign-debugger target/debug/ferros
+   ```
+
+   [Signing and permissions](/docs/signing/) explains why, and what to do when macOS refuses.
+
+</Steps>
+
+## A first session
+
+The repository ships small fixture programs for its tests. `nested_calls` has a three-level call chain, which makes it a quick target:
+
+```sh
+cargo build -p ferros-tests --bin ferros-fixture-nested_calls
+cargo run -p ferros -- launch \
+  --command 'break level_a' --command continue --command bt \
+  --command next --command step --command finish --command quit \
+  target/debug/ferros-fixture-nested_calls
+```
+
+Each `--command` runs in order, then the session ends. `break level_a` sets a breakpoint after the function's prologue, `continue` runs to it, and `bt` prints the stack. `next` steps over calls, `step` enters a callee after its prologue, and `finish` returns to the caller. `quit` kills the launched program.
+
+To type commands yourself, leave out `--command`:
+
+```sh
+cargo run -p ferros -- launch target/debug/ferros-fixture-nested_calls
+```
+
+The session opens at the `(ferros)` prompt with the program stopped at its entry. `help` lists every command.
+
+<Aside type="tip">
+The [walkthrough](/docs/walkthrough/) builds a standalone program outside the repository and runs a full session, including `locals`, `print`, and `globals`.
+</Aside>
+
+## Logs
+
+Ferros never logs to the terminal. Logs go to a file, `~/.ferros/YYYY-MM-DD-ferros.log` when `HOME` is set. `ferros find-logs` prints the directory. `--log-level` (`error`, `warn`, `info`, `debug`, `trace`) and `--log-format` (`pretty`, `json`) configure the file, and override `RUST_LOG` and `FERROS_LOG_FORMAT`.
+
+## Running the test suites
+
+Contributors run five checks before committing. `just check` runs all five and writes nothing:
+
+```sh
+just fmt-check         # nightly rustfmt
+just lint              # clippy, warnings denied
+just test              # unit tests (nextest) and doctests
+just test-integration  # launches real fixture processes
+just check-boundary    # the ferros-core platform and format boundary
+```
+
+`just test-integration` debugs real processes. The Cargo runner signs each test binary, so `sudo` is not needed and must not be used. After an interrupted run, `just kill-fixtures` stops this checkout's leftover fixture processes.

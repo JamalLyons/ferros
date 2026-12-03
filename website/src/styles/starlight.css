@@ -1,0 +1,588 @@
+/*
+ * Ferros docs theme. Machined steel with a copper ring: graphite surfaces, hairline steel
+ * rules, copper only for links, the current page, and focus. Brand tokens are shared with
+ * the landing page (src/styles/landing.css); keep the two in step.
+ */
+@import '@fontsource-variable/schibsted-grotesk';
+@import '@fontsource-variable/martian-mono/wdth.css';
+
+/* Brand tokens: dark (default). */
+:root {
+  --ferros-bg: #14171b;
+  --ferros-surface: #1c2026;
+  --ferros-raised: #242a31;
+  --ferros-rule: #353d47;
+  --ferros-ink: #e7eaee;
+  --ferros-dim: #9aa4b0;
+  --ferros-faint: #6b7581;
+  --ferros-copper: #d0773a;
+  --ferros-copper-bright: #ec9a5a;
+  --ferros-copper-deep: #8a4318;
+
+  --ferros-body: #c9d0d8;
+  --ferros-link: var(--ferros-copper-bright);
+  --ferros-code-bg: #181b20;
+  --ferros-code-bar: #1c2026;
+  --ferros-active-bg: rgba(208, 119, 58, 0.1);
+  --ferros-focus: var(--ferros-copper-bright);
+}
+
+/* Brand tokens: light. */
+:root[data-theme='light'] {
+  --ferros-bg: #f3f4f6;
+  --ferros-surface: #ffffff;
+  --ferros-raised: #e9ecf0;
+  --ferros-rule: #d5dae0;
+  --ferros-ink: #15191e;
+  --ferros-dim: #4f5966;
+  --ferros-faint: #7b8591;
+  --ferros-copper: #a4521c;
+  --ferros-copper-bright: #a4521c;
+  --ferros-copper-deep: #7a3a12;
+
+  --ferros-body: #2a3139;
+  --ferros-link: var(--ferros-copper);
+  --ferros-code-bg: #ffffff;
+  --ferros-code-bar: #f7f8fa;
+  --ferros-active-bg: rgba(164, 82, 28, 0.08);
+  --ferros-focus: var(--ferros-copper);
+}
+
+/* Starlight palette mapped onto the brand tokens. */
+:root {
+  --sl-font: 'Schibsted Grotesk Variable', 'Schibsted Grotesk', system-ui, sans-serif;
+  --sl-font-mono: 'Martian Mono Variable', 'Martian Mono', ui-monospace, monospace;
+
+  --sl-color-accent-low: #3a2414;
+  --sl-color-accent: var(--ferros-copper);
+  --sl-color-accent-high: var(--ferros-copper-bright);
+
+  --sl-color-white: var(--ferros-ink);
+  --sl-color-gray-1: #d6dbe1;
+  --sl-color-gray-2: var(--ferros-body);
+  --sl-color-gray-3: var(--ferros-dim);
+  --sl-color-gray-4: var(--ferros-faint);
+  --sl-color-gray-5: var(--ferros-rule);
+  --sl-color-gray-6: var(--ferros-surface);
+  --sl-color-black: var(--ferros-bg);
+
+  --sl-color-text: var(--ferros-body);
+  --sl-color-text-accent: var(--ferros-link);
+  --sl-color-bg: var(--ferros-bg);
+  --sl-color-bg-nav: var(--ferros-bg);
+  --sl-color-bg-sidebar: var(--ferros-bg);
+  --sl-color-bg-inline-code: var(--ferros-surface);
+  --sl-color-hairline-light: var(--ferros-rule);
+  --sl-color-hairline: var(--ferros-rule);
+  --sl-color-hairline-shade: var(--ferros-rule);
+  --sl-color-backdrop-overlay: rgba(10, 12, 15, 0.7);
+
+  --sl-text-h1: 2rem;
+  --sl-text-h2: 1.4375rem;
+  --sl-text-h3: 1.1875rem;
+  --sl-text-h4: 1.0625rem;
+  --sl-text-h5: 1rem;
+  --sl-line-height: 1.7;
+  --sl-line-height-headings: 1.25;
+  --sl-text-code-sm: 0.8125rem;
+
+  --sl-content-width: 44rem;
+  --sl-sidebar-width: 17rem;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #f1e2d6;
+  --sl-color-accent-high: var(--ferros-copper-deep);
+  --sl-color-gray-1: #1f252c;
+  --sl-color-gray-6: #e9ecf0;
+  --sl-color-gray-7: #eef0f3;
+  --sl-color-text-invert: #ffffff;
+  --sl-color-bg-nav: var(--ferros-surface);
+  --sl-color-bg-sidebar: var(--ferros-bg);
+  --sl-color-bg-inline-code: var(--ferros-raised);
+  --sl-color-backdrop-overlay: rgba(21, 25, 30, 0.35);
+}
+
+@media (min-width: 50em) {
+  :root {
+    --sl-text-h1: 2.375rem;
+    --sl-text-h2: 1.5625rem;
+    --sl-text-h3: 1.25rem;
+    --sl-text-h4: 1.0625rem;
+  }
+}
+
+body {
+  background: var(--ferros-bg);
+  color: var(--ferros-body);
+  font-feature-settings: 'ss01', 'tnum' 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: rgba(208, 119, 58, 0.3);
+  color: var(--ferros-ink);
+}
+
+/* Focus: one visible copper ring everywhere. */
+:focus-visible {
+  outline: 2px solid var(--ferros-focus);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* ---------- Header ---------- */
+
+.header {
+  border-bottom: 1px solid var(--ferros-rule);
+}
+
+/* Starlight nests a second div.header inside header.header; only the outer one gets the rule. */
+.header .header {
+  border-bottom: 0;
+}
+
+.site-title {
+  gap: 0.6rem;
+  color: var(--ferros-ink);
+  font-size: 1.125rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.site-title img {
+  height: 1.875rem;
+  width: 1.875rem;
+  object-fit: contain;
+  border-radius: 0;
+}
+
+/* ---------- Sidebar ---------- */
+
+.sidebar-pane {
+  border-inline-end: 1px solid var(--ferros-rule);
+}
+
+#starlight__sidebar .top-level > li + li {
+  margin-top: 1.25rem;
+}
+
+#starlight__sidebar .large {
+  color: var(--ferros-ink);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+#starlight__sidebar summary {
+  padding-block: 0.25rem 0.35rem;
+}
+
+#starlight__sidebar ul ul li {
+  margin-inline-start: 0.5rem;
+  border-inline-start: 1px solid var(--ferros-rule);
+  padding-inline-start: 0;
+}
+
+#starlight__sidebar a {
+  position: relative;
+  border-radius: 0 4px 4px 0;
+  color: var(--ferros-dim);
+  font-size: 0.875rem;
+  padding: 0.3rem 0.75rem;
+  margin-inline-start: -1px;
+  border-inline-start: 1px solid transparent;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+#starlight__sidebar a:hover {
+  color: var(--ferros-ink);
+  background: transparent;
+}
+
+#starlight__sidebar a[aria-current='page'],
+#starlight__sidebar a[aria-current='page']:hover,
+#starlight__sidebar a[aria-current='page']:focus {
+  color: var(--ferros-ink);
+  font-weight: 600;
+  background: var(--ferros-active-bg);
+  border-inline-start: 2px solid var(--ferros-copper);
+}
+
+/* ---------- Content ---------- */
+
+.content-panel {
+  border-top-color: var(--ferros-rule);
+}
+
+.content-panel + .content-panel {
+  border-top: 1px solid var(--ferros-rule);
+}
+
+h1#_top {
+  color: var(--ferros-ink);
+  font-weight: 650;
+  letter-spacing: -0.022em;
+  line-height: 1.15;
+}
+
+.sl-markdown-content {
+  font-size: 1rem;
+}
+
+.sl-markdown-content :is(h2, h3, h4, h5):not(:where(.not-content *)) {
+  color: var(--ferros-ink);
+  font-weight: 620;
+  letter-spacing: -0.012em;
+}
+
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+  margin-top: 2.75rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--ferros-rule);
+}
+
+.sl-markdown-content .sl-heading-wrapper.level-h3 {
+  margin-top: 2rem;
+}
+
+.sl-markdown-content :is(h2, h3) + *:not(:where(.not-content *)) {
+  margin-top: 0.75rem;
+}
+
+.sl-markdown-content strong {
+  color: var(--ferros-ink);
+  font-weight: 620;
+}
+
+/* Links: copper, underlined with a quiet offset rule. */
+.sl-markdown-content a:not(:where(.not-content *)) {
+  color: var(--ferros-link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ferros-link) 40%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  transition: text-decoration-color 120ms ease;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+  text-decoration-color: var(--ferros-link);
+}
+
+/* Inline code. */
+.sl-markdown-content :not(pre) > code:not(:where(.not-content *)) {
+  font-size: 0.82em;
+  font-stretch: 87.5%;
+  padding: 0.12em 0.36em;
+  border: 1px solid var(--ferros-rule);
+  border-radius: 4px;
+  background: var(--sl-color-bg-inline-code);
+  color: var(--ferros-ink);
+  overflow-wrap: break-word;
+}
+
+.sl-markdown-content a code:not(:where(.not-content *)) {
+  color: inherit;
+}
+
+/* Tables: hairline rules, no fills. */
+.sl-markdown-content table:not(:where(.not-content *)) {
+  font-size: 0.9rem;
+  line-height: 1.55;
+  border-top: 1px solid var(--ferros-rule);
+}
+
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+  border-bottom: 1px solid var(--ferros-rule);
+  padding: 0.6rem 0.9rem;
+}
+
+.sl-markdown-content :is(th:first-child, td:first-child):not(:where(.not-content *)) {
+  padding-inline-start: 0;
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+  color: var(--ferros-dim);
+  font-weight: 600;
+  font-size: 0.8125rem;
+  background: transparent;
+}
+
+/* Code in cells never breaks mid-token; a column too narrow for a token
+   widens the table, which then scrolls inside its own box. */
+.sl-markdown-content td code:not(:where(.not-content *)) {
+  overflow-wrap: normal;
+}
+
+/* Space-free tokens in cells (`--log-level`, `ferros-macos`); see src/components/MarkdownContent.astro. */
+.sl-markdown-content td code.nowrap:not(:where(.not-content *)) {
+  white-space: nowrap;
+}
+
+.sl-markdown-content :is(th:last-child, td:last-child):not(:where(.not-content *)) {
+  padding-inline-end: 0;
+}
+
+@media (max-width: 49.99em) {
+  .sl-markdown-content table:not(:where(.not-content *)) {
+    font-size: 0.875rem;
+  }
+
+  .sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+    padding: 0.55rem 0.6rem;
+  }
+}
+
+@media (min-width: 50em) {
+  .sl-markdown-content td:first-child code:not(:where(.not-content *)) {
+    white-space: nowrap;
+  }
+}
+
+.sl-markdown-content hr:not(:where(.not-content *)) {
+  border-top: 1px solid var(--ferros-rule);
+}
+
+/* Code blocks: Martian Mono, slightly condensed so lines fit. */
+.expressive-code pre,
+.expressive-code code {
+  font-stretch: 87.5%;
+}
+
+.expressive-code {
+  margin-block: 1.25rem;
+}
+
+/* ---------- Asides: flat, a hairline frame and a 2px edge. ---------- */
+
+.starlight-aside {
+  border: 1px solid var(--ferros-rule);
+  border-inline-start: 2px solid var(--sl-color-asides-border);
+  border-radius: 0 6px 6px 0;
+  background: var(--ferros-surface);
+  color: var(--ferros-body);
+  padding: 0.9rem 1.1rem;
+}
+
+.starlight-aside__title {
+  font-size: 0.9375rem;
+  font-weight: 620;
+}
+
+.starlight-aside--note {
+  --sl-color-asides-border: #7d8996;
+  --sl-color-asides-text-accent: var(--ferros-ink);
+}
+
+.starlight-aside--tip {
+  --sl-color-asides-border: var(--ferros-copper);
+  --sl-color-asides-text-accent: var(--ferros-copper-bright);
+}
+
+.starlight-aside--caution {
+  --sl-color-asides-border: #c9a23a;
+  --sl-color-asides-text-accent: #e2bd5a;
+}
+
+.starlight-aside--danger {
+  --sl-color-asides-border: #c8524a;
+  --sl-color-asides-text-accent: #ea7a70;
+}
+
+:root[data-theme='light'] .starlight-aside--note {
+  --sl-color-asides-border: #6b7581;
+}
+
+:root[data-theme='light'] .starlight-aside--caution {
+  --sl-color-asides-border: #b0861c;
+  --sl-color-asides-text-accent: #7a5a0a;
+}
+
+:root[data-theme='light'] .starlight-aside--danger {
+  --sl-color-asides-border: #b23a32;
+  --sl-color-asides-text-accent: #8e2a23;
+}
+
+.starlight-aside__content a {
+  color: var(--sl-color-asides-text-accent);
+}
+
+/* ---------- Cards and link cards ---------- */
+
+.sl-link-card {
+  border: 1px solid var(--ferros-rule);
+  border-radius: 6px;
+  background: var(--ferros-surface);
+  box-shadow: none;
+  transition: border-color 120ms ease;
+}
+
+.sl-link-card:hover {
+  background: var(--ferros-surface);
+  border-color: var(--ferros-copper);
+}
+
+.sl-markdown-content .sl-link-card a {
+  color: var(--ferros-ink);
+  text-decoration: none;
+}
+
+.sl-link-card .title {
+  color: var(--ferros-ink);
+  font-weight: 620;
+  font-size: 1rem;
+}
+
+.sl-link-card .description {
+  color: var(--ferros-dim);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.sl-link-card svg {
+  color: var(--ferros-faint);
+}
+
+.sl-link-card:hover svg {
+  color: var(--ferros-copper);
+}
+
+/* Steps: steel numerals on a hairline. */
+.sl-steps > li::before {
+  background: var(--ferros-surface);
+  border: 1px solid var(--ferros-rule);
+  color: var(--ferros-ink);
+  font-weight: 600;
+  font-size: 0.8125rem;
+}
+
+.sl-steps > li::after {
+  background: var(--ferros-rule);
+  width: 1px;
+}
+
+/* Tabs. */
+starlight-tabs [role='tablist'] {
+  border-bottom: 1px solid var(--ferros-rule);
+}
+
+starlight-tabs [role='tab'] {
+  color: var(--ferros-dim);
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+
+starlight-tabs [role='tab'][aria-selected='true'] {
+  color: var(--ferros-ink);
+  border-color: var(--ferros-copper);
+}
+
+/* File tree. */
+starlight-file-tree {
+  border: 1px solid var(--ferros-rule);
+  border-radius: 6px;
+  background: var(--ferros-surface);
+}
+
+starlight-file-tree .highlight {
+  color: var(--ferros-copper-bright);
+}
+
+/* ---------- Right rail and footer ---------- */
+
+.right-sidebar {
+  border-inline-start: 1px solid var(--ferros-rule);
+}
+
+starlight-toc h2,
+mobile-starlight-toc .toggle {
+  color: var(--ferros-ink);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+starlight-toc a {
+  color: var(--ferros-dim);
+  font-size: 0.8125rem;
+}
+
+starlight-toc a:hover {
+  color: var(--ferros-ink);
+}
+
+starlight-toc a[aria-current='true'],
+starlight-toc a[aria-current='true']:hover,
+starlight-toc a[aria-current='true']:focus {
+  color: var(--ferros-copper-bright);
+}
+
+.pagination-links a {
+  border: 1px solid var(--ferros-rule);
+  border-radius: 6px;
+  box-shadow: none;
+  background: var(--ferros-bg);
+}
+
+.pagination-links a:hover {
+  border-color: var(--ferros-copper);
+}
+
+.pagination-links .link-title {
+  color: var(--ferros-ink);
+  font-size: 1.0625rem;
+  font-weight: 620;
+}
+
+/* Search trigger and selects. */
+site-search button[data-open-modal] {
+  border: 1px solid var(--ferros-rule);
+  border-radius: 6px;
+  background: var(--ferros-surface);
+  color: var(--ferros-dim);
+}
+
+/* Phones: the search icon and the menu toggle are one pair of 2.25rem steel squares. */
+@media (max-width: 49.99em) {
+  site-search button[data-open-modal] {
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    font-size: 1.125rem;
+  }
+
+  :root {
+    --sl-menu-button-size: 2.25rem;
+  }
+
+  .sl-menu-button,
+  :root[data-theme='light'] .sl-menu-button {
+    border: 1px solid var(--ferros-rule);
+    border-radius: 6px;
+    background: var(--ferros-surface);
+    color: var(--ferros-ink);
+    box-shadow: none;
+  }
+
+  .sl-menu-button:has(~ :popover-open),
+  :root[data-theme='light'] .sl-menu-button:has(~ :popover-open) {
+    border-color: var(--ferros-copper);
+    background: var(--ferros-raised);
+  }
+}
+
+site-search button[data-open-modal]:hover {
+  border-color: var(--ferros-faint);
+  color: var(--ferros-ink);
+}
+
+starlight-theme-select select {
+  color: var(--ferros-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

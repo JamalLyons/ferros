@@ -87,7 +87,7 @@ ferros/
  │   └─ ferros-utils/     # Shared logging (tracing) and utility helpers
  ├─ docs/                 # architecture.md, docs/adr/ (decisions), docs/reviews/ (historical)
  ├─ scripts/              # CI test runner and platform boundary checker
- ├─ website/              # Ferros landing page and simulation
+ ├─ website/              # Landing page and docs site (Astro + Starlight)
  ├─ Cargo.toml            # Workspace manifest
  ├─ JustFile              # Development task runner recipes
  ├─ rust-toolchain.toml   # Pinned Rust 1.100.0 toolchain
@@ -108,6 +108,18 @@ You can contribute in many ways:
 - 🧩 **Refactor:** Improve code structure, readability, or performance.
 
 Check [ROADMAP.md](./ROADMAP.md) for ideas on what to work on.
+
+---
+
+## Website and docs site
+
+The landing page (`/`) and the docs (`/docs`) live in [`website/`](./website/). They are not part of the Cargo workspace. Contributor documents stay in this repository: `docs/walkthrough.md` is copied into the site by `website/scripts/sync-docs.mjs`, and the architecture, roadmap, CLI, and signing pages summarize the files they link to. How to run the site, how it deploys to GitHub Pages, and how docs versions will work once releases are tagged is in [`website/README.md`](./website/README.md).
+
+```bash
+just website-dev
+just website-build
+just website-check
+```
 
 ---
 

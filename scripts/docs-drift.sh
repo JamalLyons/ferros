@@ -32,6 +32,9 @@ find . \
   -path './vendor' -prune -o \
   -path './.git' -prune -o \
   -path './website/node_modules' -prune -o \
+  -path './website/dist' -prune -o \
+  -path './website/.astro' -prune -o \
+  -path './website/.wrangler' -prune -o \
   -type f \( -name '*.md' -o -name 'JustFile' -o -name 'justfile' \) -print |
   sed 's#^\./##' |
   sort |
@@ -74,7 +77,10 @@ find . \
   -path './docs/reviews' -prune -o \
   -path './.agents' -prune -o \
   -path './website/node_modules' -prune -o \
-  -type f \( -name '*.md' -o -name '*.rs' -o -name '*.html' -o -name 'JustFile' \) -print |
+  -path './website/dist' -prune -o \
+  -path './website/.astro' -prune -o \
+  -path './website/.wrangler' -prune -o \
+  -type f \( -name '*.md' -o -name '*.mdx' -o -name '*.astro' -o -name '*.rs' -o -name '*.html' -o -name 'JustFile' \) -print |
   while IFS= read -r path; do
     # -H keeps the path when grep is given one file. A hit is a lead, not a verdict.
     grep -n -H -E -e "$pattern" "$path" || true
@@ -85,10 +91,14 @@ echo "== issue numbers cited by current docs =="
 # Markdown only. Rust comments cite the issue that added a line; those are not
 # documentation claims, and a bare "#0" also matches assembly immediates.
 cited=$(
-  find README.md ROADMAP.md AGENTS.md CONTRIBUTING.md docs crates \
+  find README.md ROADMAP.md AGENTS.md CONTRIBUTING.md docs crates website \
     -path 'docs/reviews' -prune -o \
     -path 'crates/ferros-tests/*-validation.md' -prune -o \
     -path '.agents' -prune -o \
+    -path 'website/node_modules' -prune -o \
+    -path 'website/dist' -prune -o \
+    -path 'website/.astro' -prune -o \
+    -path 'website/.wrangler' -prune -o \
     -name '*.md' -type f -print 2>/dev/null |
     while IFS= read -r path; do
       # Issue links and bare "#123" (two or more digits). A single digit is an

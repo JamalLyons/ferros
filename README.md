@@ -108,6 +108,7 @@ example and run a full session, interactively or through a batch file.
 - **[Architecture](./docs/architecture.md)** — Deep dive into Ferros' design and structure
 - **[Roadmap](./ROADMAP.md)** — Development milestones and planned features
 - **[Contributing](./CONTRIBUTING.md)** — Guidelines for contributing to Ferros
+- **[Website](./website/README.md)** — Landing page and the docs site in `website/`
 
 ---
 

@@ -1,0 +1,14 @@
+---
+/*
+ * Starlight's MarkdownContent, plus one markup tweak: inline code in a table cell that holds no
+ * space (`--log-level`, `ferros-macos`) gets class="nowrap", so phones never break it at a hyphen.
+ * A table too narrow for such a token scrolls inside its own box (see starlight.css).
+ */
+import Default from '@astrojs/starlight/components/MarkdownContent.astro';
+
+const html = (await Astro.slots.render('default')).replace(/<td\b[^>]*>[\s\S]*?<\/td>/g, (cell) =>
+  cell.replace(/<code dir="auto">([^<\s]+)<\/code>/g, '<code dir="auto" class="nowrap">$1</code>'),
+);
+---
+
+<Default><Fragment set:html={html} /></Default>

@@ -1,0 +1,591 @@
+//! Conversions from `ferros-core` types into protocol objects.
+
+use std::path::PathBuf;
+
+use ferros_core::backend::{ImageRole as CoreImageRole, LoadedImage};
+use ferros_core::controller::{self, ControllerEvent, Released, RenderedValue, StopDetails, ValueOrigin};
+use ferros_core::{
+    Address, Architecture, BackendError, BreakpointHit, BuildId, BuildIdentity, DebuggerError, FaultKind as CoreFaultKind,
+    FrameId, FrameKind as CoreFrameKind, FrameStatus as CoreFrameStatus, LogicalBreakpoint, LogicalBreakpointId, Registers,
+    SessionState, SourceLocation, SourcePosition as CoreSourcePosition, StackFrame, StopEvent,
+    SymbolLanguage as CoreLanguage, SymbolName, ThreadId,
+};
+
+use super::golden;
+use crate::breakpoint::{Breakpoint, BreakpointLocation};
+use crate::envelope::EventData;
+use crate::error::{ErrorCode, ErrorDetail, ErrorObject};
+use crate::frame::{Frame, FrameKind, SymbolLanguage, SymbolSource};
+use crate::hex::{HexAddress, HexFrameId};
+use crate::payloads::{
+    BuildIdInfo, Continued, ExitReason, Exited, Image, ImageRole, Locals, Memory, Output, OutputStream, Print, Quit,
+    QuitAction, RegisterSet, Started, State, StaticEntry, Status, ThreadsList,
+};
+use crate::stop::{FaultKind, SourcePosition, Stop, StopReason};
+use crate::variable::{Variable, VariableScope};
+
+const THREAD: ThreadId = ThreadId(259);
+
+fn position() -> CoreSourcePosition
+{
+    CoreSourcePosition {
+        function: Some("demo::compute".into()),
+        file: Some("/src/main.rs".into()),
+        line: Some(42),
+    }
+}
+
+#[test]
+fn stop_from_every_stop_event()
+{
+    let cases = [
+        (
+            StopEvent::Breakpoint {
+                thread: THREAD,
+                pc: Address::new(0x1000),
+            },
+            StopReason::Breakpoint,
+        ),
+        (StopEvent::SingleStep { thread: THREAD }, StopReason::SingleStep),
+        (
+            StopEvent::Signal {
+                thread: THREAD,
+                signal: 2,
+            },
+            StopReason::Signal,
+        ),
+        (
+            StopEvent::Fault {
+                thread: THREAD,
+                kind: CoreFaultKind::IllegalInstruction,
+                detail: "udf".into(),
+            },
+            StopReason::Fault,
+        ),
+        (StopEvent::Interrupted { thread: None }, StopReason::Interrupted),
+        (StopEvent::Exited { code: 3 }, StopReason::Exited),
+        (StopEvent::Killed { signal: 9 }, StopReason::Killed),
+        (
+            StopEvent::Other {
+                thread: Some(THREAD),
+                reason: "odd".into(),
+            },
+            StopReason::Other,
+        ),
+    ];
+    for (event, reason) in cases {
+        let stop = Stop::from(&event);
+        assert_eq!(stop.reason, reason);
+        assert_eq!(stop.terminal, event.is_terminal());
+        assert_eq!(stop.thread_id, event.thread().map(|thread| thread.raw()));
+    }
+
+    let breakpoint = Stop::from(StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: Address::new(0x1000),
+    });
+    assert_eq!(breakpoint.pc, Some(HexAddress(0x1000)));
+    let signal = Stop::from(StopEvent::Signal {
+        thread: THREAD,
+        signal: 2,
+    });
+    assert_eq!(signal.signal, Some(2));
+    let fault = Stop::from(StopEvent::Fault {
+        thread: THREAD,
+        kind: CoreFaultKind::Arithmetic,
+        detail: "div".into(),
+    });
+    assert_eq!(
+        (fault.fault_kind, fault.detail.as_deref()),
+        (Some(FaultKind::Arithmetic), Some("div"))
+    );
+    assert_eq!(Stop::from(StopEvent::Exited { code: 3 }).exit_code, Some(3));
+    assert_eq!(Stop::from(StopEvent::Killed { signal: 9 }).signal, Some(9));
+    let other = Stop::from(StopEvent::Other {
+        thread: None,
+        reason: "odd".into(),
+    });
+    assert_eq!(other.detail.as_deref(), Some("odd"));
+}
+
+#[test]
+fn stop_with_details_and_policy()
+{
+    let event = StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: Address::new(0x1_0000_3e20),
+    };
+    let details = StopDetails {
+        breakpoint: Some(BreakpointHit {
+            id: LogicalBreakpointId::from_raw(1),
+            thread: THREAD,
+            site: ferros_core::BreakpointSite {
+                address: Address::new(0x1_0000_3e20),
+                position: position(),
+            },
+        }),
+        pc: None,
+        position: position(),
+    };
+    let stop = Stop::from(&event)
+        .with_details(&details)
+        .with_source_line(Some("let sum = a + b;   "))
+        .with_suppressed(true);
+    golden(
+        &stop,
+        r#"{"reason":"breakpoint","terminal":false,"thread_id":259,"pc":"0x100003e20","breakpoint_id":1,"signal":null,"suppressed":null,"fault_kind":null,"exit_code":null,"detail":null,"location":{"function":"demo::compute","file":"/src/main.rs","line":42},"source_line":"let sum = a + b;"}"#,
+    );
+
+    // A step takes its pc from the details; empty details add no location.
+    let single_step = Stop::from(StopEvent::SingleStep { thread: THREAD }).with_details(&StopDetails {
+        pc: Some(Address::new(0x20)),
+        ..StopDetails::default()
+    });
+    assert_eq!((single_step.pc, single_step.location), (Some(HexAddress(0x20)), None));
+
+    let signal = Stop::from(StopEvent::Signal {
+        thread: THREAD,
+        signal: 2,
+    })
+    .with_suppressed(false);
+    assert_eq!(signal.suppressed, Some(false));
+    assert_eq!(SourcePosition::from(position()).line, Some(42));
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "one row per `DebuggerError` variant")]
+fn error_from_debugger_error()
+{
+    let cases: Vec<(DebuggerError, ErrorCode, ErrorDetail)> = vec![
+        (
+            DebuggerError::ProcessNotFound(5),
+            ErrorCode::ProcessNotFound,
+            ErrorDetail {
+                pid: Some(5),
+                ..ErrorDetail::default()
+            },
+        ),
+        (
+            DebuggerError::PermissionDenied("no".into()),
+            ErrorCode::PermissionDenied,
+            ErrorDetail::default(),
+        ),
+        (
+            DebuggerError::InvalidArgument("x".into()),
+            ErrorCode::InvalidArgument,
+            ErrorDetail::default(),
+        ),
+        (
+            DebuggerError::NoDebugInfo {
+                path: PathBuf::from("/bin/a"),
+                detail: "none".into(),
+            },
+            ErrorCode::NoDebugInfo,
+            ErrorDetail {
+                path: Some("/bin/a".into()),
+                ..ErrorDetail::default()
+            },
+        ),
+        (
+            DebuggerError::ImageMapping {
+                path: PathBuf::from("/bin/b"),
+                detail: "x".into(),
+            },
+            ErrorCode::ImageMapping,
+            ErrorDetail {
+                path: Some("/bin/b".into()),
+                ..ErrorDetail::default()
+            },
+        ),
+        (
+            DebuggerError::SymbolLoad {
+                path: PathBuf::from("/bin/c"),
+                source: Box::new(DebuggerError::NotAttached),
+            },
+            ErrorCode::SymbolLoad,
+            ErrorDetail {
+                path: Some("/bin/c".into()),
+                ..ErrorDetail::default()
+            },
+        ),
+        (DebuggerError::NotAttached, ErrorCode::NotAttached, ErrorDetail::default()),
+        (DebuggerError::NotStopped, ErrorCode::NotStopped, ErrorDetail::default()),
+        (
+            DebuggerError::NoBreakpoint(0x10),
+            ErrorCode::BreakpointNotFound,
+            ErrorDetail::default(),
+        ),
+        (
+            DebuggerError::BreakpointIdNotFound(99),
+            ErrorCode::BreakpointNotFound,
+            ErrorDetail {
+                breakpoint_id: Some(99),
+                ..ErrorDetail::default()
+            },
+        ),
+        (
+            DebuggerError::ResourceExhausted("hw".into()),
+            ErrorCode::ResourceExhausted,
+            ErrorDetail::default(),
+        ),
+        (
+            DebuggerError::Os {
+                code: 5,
+                message: "eio".into(),
+            },
+            ErrorCode::OsError,
+            ErrorDetail {
+                os_code: Some(5),
+                ..ErrorDetail::default()
+            },
+        ),
+        (
+            DebuggerError::Io(std::io::Error::other("io")),
+            ErrorCode::IoError,
+            ErrorDetail::default(),
+        ),
+        (
+            DebuggerError::AlreadyAttached,
+            ErrorCode::AlreadyAttached,
+            ErrorDetail::default(),
+        ),
+        (DebuggerError::NotRunning, ErrorCode::NotRunning, ErrorDetail::default()),
+        (
+            DebuggerError::ThreadNotFound(7),
+            ErrorCode::ThreadNotFound,
+            ErrorDetail {
+                thread_id: Some(7),
+                ..ErrorDetail::default()
+            },
+        ),
+        (
+            DebuggerError::NoThreadSelected,
+            ErrorCode::NoThreadSelected,
+            ErrorDetail::default(),
+        ),
+        (
+            DebuggerError::SourceLookup(ferros_core::symbols::SourceLookupError::InvalidLine { line: 0 }),
+            ErrorCode::SourceLookup,
+            ErrorDetail::default(),
+        ),
+        (
+            DebuggerError::Backend(BackendError::StopPending),
+            ErrorCode::StopPending,
+            ErrorDetail::default(),
+        ),
+    ];
+    for (error, code, detail) in cases {
+        let object = ErrorObject::from(&error);
+        assert_eq!(object.code, code, "{error:?}");
+        assert_eq!(object.message, error.to_string());
+        assert_eq!(object.detail.as_deref().cloned().unwrap_or_default(), detail, "{error:?}");
+    }
+}
+
+#[test]
+fn error_from_backend_error()
+{
+    let cases = [
+        (BackendError::NotFound("t".into()), ErrorCode::NotFound),
+        (BackendError::PermissionDenied("p".into()), ErrorCode::PermissionDenied),
+        (BackendError::InvalidState("s".into()), ErrorCode::InvalidState),
+        (BackendError::StopPending, ErrorCode::StopPending),
+        (BackendError::Unsupported("u".into()), ErrorCode::BackendUnsupported),
+        (BackendError::DetachCleanup("d".into()), ErrorCode::CleanupFailed),
+        (BackendError::KillCleanup("k".into()), ErrorCode::CleanupFailed),
+        (
+            BackendError::Os {
+                code: -3,
+                message: "m".into(),
+            },
+            ErrorCode::OsError,
+        ),
+    ];
+    for (error, code) in cases {
+        let message = error.to_string();
+        let wrapped = ErrorObject::from(DebuggerError::Backend(error.clone()));
+        let direct = ErrorObject::from(error);
+        assert_eq!(direct.code, code);
+        assert_eq!(direct.message, message);
+        assert_eq!(wrapped, direct);
+    }
+    let os = ErrorObject::from(BackendError::Os {
+        code: -3,
+        message: "m".into(),
+    });
+    assert_eq!(os.detail.unwrap().os_code, Some(-3));
+}
+
+#[test]
+fn breakpoint_from_logical_breakpoint()
+{
+    let logical = LogicalBreakpoint {
+        id: LogicalBreakpointId::from_raw(2),
+        location: ferros_core::BreakpointLocation::Function("demo::compute".into()),
+        enabled: true,
+        hit_count: 1,
+        sites: vec![ferros_core::BreakpointSite {
+            address: Address::new(0x1_0000_3e10),
+            position: position(),
+        }],
+        pending: None,
+    };
+    golden(
+        &Breakpoint::from(&logical),
+        r#"{"id":2,"location":{"kind":"function","function":"demo::compute"},"enabled":true,"hit_count":1,"pending":null,"sites":[{"address":"0x100003e10","function":"demo::compute","file":"/src/main.rs","line":42}]}"#,
+    );
+    for location in [
+        ferros_core::BreakpointLocation::Line {
+            file: "a.rs".into(),
+            line: 3,
+        },
+        ferros_core::BreakpointLocation::Function("f".into()),
+        ferros_core::BreakpointLocation::Address(Address::new(0x40)),
+    ] {
+        let wire = BreakpointLocation::from(&location);
+        assert_eq!(ferros_core::BreakpointLocation::from(&wire), location);
+    }
+}
+
+#[test]
+fn frame_from_stack_frame()
+{
+    let physical_id = FrameId::new(THREAD, 0, 0, Address::new(0x1000), Address::new(0x2000));
+    let frame = StackFrame {
+        id: FrameId::new(THREAD, 0, 1, Address::new(0x1000), Address::new(0x2000)),
+        thread: THREAD,
+        index: 0,
+        kind: CoreFrameKind::Inlined {
+            physical: physical_id,
+            depth: 1,
+        },
+        pc: Address::new(0x1000),
+        sp: Address::new(0x2000),
+        fp: Address::new(0x2010),
+        return_address: None,
+        symbol: Some(SymbolName::from_debug_info(
+            "_ZN4demo7compute".into(),
+            Some("demo::compute".into()),
+            CoreLanguage::Rust,
+        )),
+        location: Some(SourceLocation {
+            file: "/src/main.rs".into(),
+            line: Some(42),
+            column: None,
+        }),
+        parameters: Vec::new(),
+        status: CoreFrameStatus::InstructionAnalysis,
+    };
+    let wire = Frame::new(&frame, true);
+    assert_eq!(wire.id, HexFrameId(frame.id.as_u128()));
+    assert_eq!(wire.kind, FrameKind::Inlined);
+    assert_eq!(wire.physical_frame_id, Some(HexFrameId(physical_id.as_u128())));
+    assert_eq!(wire.inline_depth, Some(1));
+    assert_eq!(wire.function.as_deref(), Some("demo::compute"));
+    assert_eq!(wire.symbol_source, Some(SymbolSource::DebugInfo));
+    assert_eq!(wire.language, Some(SymbolLanguage::Rust));
+    assert_eq!(wire.location.as_ref().map(|location| location.line), Some(Some(42)));
+    assert!(wire.selected);
+    let json = serde_json::to_value(&wire).unwrap();
+    assert_eq!(json["status"], "instruction_analysis");
+    assert_eq!(json["id"], format!("{:#x}", frame.id.as_u128()));
+
+    let bare = StackFrame {
+        kind: CoreFrameKind::Physical,
+        symbol: None,
+        location: None,
+        ..frame
+    };
+    let wire = Frame::new(&bare, false);
+    assert_eq!((wire.physical_frame_id, wire.inline_depth, wire.function), (None, None, None));
+    assert_eq!((wire.symbol_source, wire.language), (None, None));
+}
+
+#[test]
+fn variables_from_rendered_values()
+{
+    let local = RenderedValue {
+        name: "n".into(),
+        type_name: Some("i32".into()),
+        text: "7".into(),
+        origin: ValueOrigin::Local { address: None },
+    };
+    golden(
+        &Variable::from(&local),
+        r#"{"name":"n","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":null,"scope":"local","children_handle":null,"has_children":false,"older_release_note":null}"#,
+    );
+    let in_memory = RenderedValue {
+        origin: ValueOrigin::Local {
+            address: Some(Address::new(0x16f_dff0)),
+        },
+        ..local.clone()
+    };
+    golden(
+        &Variable::from(&in_memory),
+        r#"{"name":"n","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":"0x16fdff0","scope":"local","children_handle":null,"has_children":false,"older_release_note":null}"#,
+    );
+    let argument = RenderedValue {
+        name: "count".into(),
+        origin: ValueOrigin::Argument {
+            address: Some(Address::new(0x16f_dfe8)),
+        },
+        ..local.clone()
+    };
+    golden(
+        &Variable::from(&argument),
+        r#"{"name":"count","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":"0x16fdfe8","scope":"argument","children_handle":null,"has_children":false,"older_release_note":null}"#,
+    );
+    let missing = RenderedValue {
+        text: "<unavailable: optimized out>".into(),
+        ..local.clone()
+    };
+    let variable = Variable::from(&missing);
+    assert!(!variable.available);
+    assert_eq!(variable.unavailable_reason.as_deref(), Some("optimized out"));
+
+    let stat = RenderedValue {
+        name: "demo::COUNT".into(),
+        type_name: Some("u64".into()),
+        text: "3".into(),
+        origin: ValueOrigin::Static {
+            address: Some(Address::new(0x1_0000_8000)),
+        },
+    };
+    let print = Print::new("COUNT", &stat);
+    assert!(print.is_static);
+    assert_eq!(print.static_name.as_deref(), Some("demo::COUNT"));
+    assert_eq!(print.variable.scope, Some(VariableScope::Static));
+    assert!(!Print::new("n", &local).is_static);
+    let entry = StaticEntry::new(0x8000, &stat);
+    assert_eq!(
+        (entry.file_address, entry.address),
+        (HexAddress(0x8000), Some(HexAddress(0x1_0000_8000)))
+    );
+    assert_eq!(Locals::new(2, &[local]).variables.len(), 1);
+}
+
+#[test]
+fn payloads_from_core()
+{
+    let mut registers = Registers::new().with_arch(Architecture::Arm64);
+    registers.general = (0..31).collect();
+    registers.pc = Address::new(0x1000);
+    registers.status = 0x6000_0000;
+    let set = RegisterSet::new(THREAD, &registers);
+    assert_eq!(set.architecture, "arm64");
+    assert_eq!(set.status_name, "cpsr");
+    assert_eq!(set.lr, Some(HexAddress(30)));
+    assert_eq!(set.general.len(), 29);
+    assert_eq!(set.general[28].name, "x28");
+
+    let mut other = Registers::new().with_arch(Architecture::X86_64);
+    other.general = vec![1, 2];
+    let set = RegisterSet::new(THREAD, &other);
+    assert_eq!((set.status_name.as_str(), set.lr), ("flags", None));
+    assert_eq!(set.general[1].name, "r1");
+
+    golden(
+        &Memory::new(Address::new(0x10), &[0, 0xab, 0x7]),
+        r#"{"address":"0x10","length":3,"hex":"00ab07"}"#,
+    );
+
+    let threads = ThreadsList::new(&[ThreadId(5), ThreadId(6)], Some(ThreadId(6)));
+    assert_eq!(threads.selected_thread, Some(6));
+    assert!(!threads.threads[0].selected && threads.threads[1].selected);
+    assert_eq!(threads.threads[1].index, 1);
+
+    let image = LoadedImage {
+        path: PathBuf::from("/bin/demo"),
+        load_address: Address::new(0x1_0000_0000),
+        build_id: BuildIdentity::Known(BuildId::from([0x11; 16])),
+        role: CoreImageRole::MainExecutable,
+    };
+    let wire = Image::from(&image);
+    assert_eq!(wire.role, ImageRole::MainExecutable);
+    assert_eq!(wire.build_id, BuildIdInfo::Known { value: "11".repeat(16) });
+    assert_eq!(BuildIdInfo::from(BuildIdentity::Absent), BuildIdInfo::Absent);
+
+    assert_eq!(
+        Quit::from(Some(Released::Detached(ferros_core::ProcessId(4)))),
+        Quit {
+            action: QuitAction::Detached,
+            pid: Some(4),
+        }
+    );
+    assert_eq!(Quit::from(None).action, QuitAction::None);
+
+    let pending = LogicalBreakpoint {
+        id: LogicalBreakpointId::from_raw(1),
+        location: ferros_core::BreakpointLocation::Function("f".into()),
+        enabled: true,
+        hit_count: 0,
+        sites: Vec::new(),
+        pending: Some("no process".into()),
+    };
+    let started = Started::new(ferros_core::ProcessId(10), &[pending]);
+    assert_eq!((started.pid, started.pending_breakpoints.len()), (10, 1));
+
+    let mut status = controller::Status {
+        state: SessionState::Stopped,
+        pid: Some(ferros_core::ProcessId(10)),
+        ownership: None,
+        target: None,
+        at_entry: true,
+        running: false,
+        last_stop: Some(StopEvent::Interrupted { thread: Some(THREAD) }),
+        selected_thread: Some(THREAD),
+        selected_frame: 0,
+    };
+    let wire = Status::from(&status);
+    assert_eq!(wire.state, State::Stopped);
+    assert_eq!((wire.pid, wire.selected_thread, wire.at_entry), (Some(10), Some(259), true));
+    assert_eq!(wire.last_stop.map(|stop| stop.reason), Some(StopReason::Interrupted));
+    // A resume whose stop is not published yet reads as running.
+    status.running = true;
+    assert_eq!(Status::from(&status).state, State::Running);
+
+    assert_eq!(
+        Exited::from_stop(&StopEvent::Killed { signal: 9 }).unwrap().reason,
+        ExitReason::Killed
+    );
+    assert_eq!(Exited::from_stop(&StopEvent::SingleStep { thread: THREAD }), None);
+}
+
+#[test]
+fn events_from_controller_events()
+{
+    assert_eq!(
+        EventData::from_controller(&ControllerEvent::Continued { thread: None }),
+        Some(EventData::Continued(Continued::all()))
+    );
+    assert_eq!(
+        EventData::from_controller(&ControllerEvent::Continued { thread: Some(THREAD) }),
+        Some(EventData::Continued(Continued::thread(THREAD)))
+    );
+    assert_eq!(
+        EventData::from_controller(&ControllerEvent::Stopped(StopEvent::SingleStep { thread: THREAD })),
+        Some(EventData::Stopped(Stop::from(StopEvent::SingleStep { thread: THREAD })))
+    );
+    assert_eq!(
+        EventData::from_controller(&ControllerEvent::Exited(StopEvent::Exited { code: 0 })),
+        Some(EventData::Exited(Exited {
+            reason: ExitReason::Exited,
+            exit_code: Some(0),
+            signal: None,
+        }))
+    );
+    assert_eq!(
+        EventData::from_controller(&ControllerEvent::Output(controller::Output {
+            stream: controller::OutputStream::Stderr,
+            text: "x".into(),
+        })),
+        Some(EventData::Output(Output {
+            stream: OutputStream::Stderr,
+            text: "x".into(),
+        }))
+    );
+    assert_eq!(
+        EventData::from_controller(&ControllerEvent::WaitFailed(DebuggerError::NotAttached)),
+        None
+    );
+}

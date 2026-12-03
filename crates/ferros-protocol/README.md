@@ -1,19 +1,30 @@
 # ferros-protocol
 
-Communication layer between the Ferros debugger core and frontend clients.
+Serde types for JSON contract v1 between the Ferros engine and machine front ends
+(`--json` JSON-lines, the `ferros rpc` JSON-RPC loop, and the types the DAP server builds on).
+The contract is specified in [`docs/design/interface-layer.md`](../../docs/design/interface-layer.md)
+("JSON Contract v1").
 
-## Status
+## Contents
 
-`ferros-protocol` is currently an empty workspace member reserved for future protocol and remote debugging support. No code has been implemented in this crate yet.
+- `envelope`: `Request` (input line), `Response`, `Event`, `ErrorEnvelope`, and `Message`
+  (any output line, told apart by `kind`). Every envelope carries `"version": 1`.
+- `stop`: the `stop` object, built from `ferros_core::StopEvent` and enriched with the
+  controller's `StopDetails`.
+- `error`: the `error` object (`code`, `message`, `detail`) and `ErrorCode`, the stable
+  `snake_case` codes with their JSON-RPC numbers, mapped from `DebuggerError` / `BackendError`.
+- `breakpoint`, `frame`, `variable`: the other core objects, built from `LogicalBreakpoint`,
+  `StackFrame` and the controller's `RenderedValue`.
+- `payloads`: every other response and event payload (`status`, `registers`, `threads_list`,
+  `continued`, `exited`, `output`, ...).
+- `hex`: addresses and frame ids as `0x`-prefixed lowercase hex, never padded.
 
-## Planned Scope
+The crate depends only on `ferros-core`, `serde` and `serde_json`, and holds no OS or
+object-file knowledge. Golden JSON unit tests (`src/tests/`) pin every field name; a change
+that breaks one is a contract change and needs a `version` bump.
 
-When implemented, `ferros-protocol` will define structured communication schemas between the `ferros-core` debugging engine and external clients (CLI, TUI, IDEs, remote daemons):
-
-- Structured event and command serialization (JSON and binary formats)
-- Debug Adapter Protocol (DAP) compatibility for VS Code and other editors
-- Remote debugging over TCP or Unix domain sockets
-- Multi-client and daemon session management
+Not here yet: DAP message types (#460 and siblings) and the CLI wiring that emits these
+messages.
 
 ## License
 

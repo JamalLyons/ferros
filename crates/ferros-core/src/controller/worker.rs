@@ -253,8 +253,8 @@ impl Worker
             Request::Interrupt => {
                 if self.running {
                     // The stop already coming from an outstanding interrupt is this
-                    // request's stop too. Issuing another would queue a second one on
-                    // a backend whose interrupt is not idempotent.
+                    // request's stop too. `Backend::interrupt` is idempotent until the
+                    // next stop; this guard is defensive against a backend that breaks it.
                     if !self.interrupt_outstanding {
                         self.session.interrupt()?;
                         self.interrupt_outstanding = true;
@@ -462,6 +462,12 @@ impl Worker
     fn resume(&mut self, mode: ResumeMode) -> Result<()>
     {
         let session = &mut self.session;
+        // A source step runs the selected thread alone; it fails without one.
+        let thread = match mode {
+            ResumeMode::Continue => None,
+            ResumeMode::StepInstruction(thread) => Some(thread),
+            ResumeMode::StepOver | ResumeMode::StepInto | ResumeMode::StepOut => session.selected_thread(),
+        };
         match mode {
             ResumeMode::Continue => {
                 let suppressed = matches!(
@@ -482,7 +488,7 @@ impl Worker
         self.at_entry = false;
         self.running = true;
         self.resume_mode = Some(mode);
-        let _ = self.publish.send(ControllerEvent::Continued);
+        let _ = self.publish.send(ControllerEvent::Continued { thread });
         Ok(())
     }
 

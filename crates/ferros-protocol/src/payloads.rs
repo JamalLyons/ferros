@@ -1,0 +1,738 @@
+//! Every response and event payload besides the core objects ([`Stop`], [`Breakpoint`],
+//! [`Frame`], [`Variable`], [`ErrorObject`](crate::ErrorObject)).
+//!
+//! Each payload is the `data` of a `response` (named by its `type`) or of an `event`
+//! (named by its `event`). Constructors take the `ferros-core` and controller types the
+//! front ends already hold.
+
+use ferros_core::backend::LoadedImage;
+use ferros_core::controller::{self, Released, RenderedValue};
+use ferros_core::{
+    Architecture, BuildIdentity, LogicalBreakpointId, ProcessId, Registers, SessionState, StopEvent, ThreadId,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::breakpoint::Breakpoint;
+use crate::frame::Frame;
+use crate::hex::HexAddress;
+use crate::stop::Stop;
+use crate::variable::Variable;
+
+/// A process the session started or attached to (`launched` / `attached`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Started
+{
+    /// The process id.
+    pub pid: u32,
+    /// Breakpoints carried over and not yet resolved in the new process.
+    pub pending_breakpoints: Vec<Breakpoint>,
+}
+
+impl Started
+{
+    /// The process `pid` and the breakpoints still pending in it.
+    #[must_use]
+    pub fn new(pid: ProcessId, pending_breakpoints: &[ferros_core::LogicalBreakpoint]) -> Self
+    {
+        Self {
+            pid: pid.0,
+            pending_breakpoints: pending_breakpoints.iter().map(Breakpoint::from).collect(),
+        }
+    }
+}
+
+/// The target resumed (`continued` event).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Continued
+{
+    /// Every thread resumed.
+    pub all_threads: bool,
+    /// The one thread resumed, when not all were.
+    pub thread_id: Option<u64>,
+}
+
+impl Continued
+{
+    /// Every thread resumed.
+    #[must_use]
+    pub fn all() -> Self
+    {
+        Self {
+            all_threads: true,
+            thread_id: None,
+        }
+    }
+
+    /// Only `thread` resumed.
+    #[must_use]
+    pub fn thread(thread: ThreadId) -> Self
+    {
+        Self {
+            all_threads: false,
+            thread_id: Some(thread.raw()),
+        }
+    }
+}
+
+/// How a process ended (`reason` of `exited`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExitReason
+{
+    /// It exited with a status.
+    Exited,
+    /// It was killed by a signal.
+    Killed,
+}
+
+/// The process ended (`exited` event).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Exited
+{
+    /// How it ended.
+    pub reason: ExitReason,
+    /// Its exit status, for `exited`.
+    pub exit_code: Option<i32>,
+    /// The killing signal, for `killed`.
+    pub signal: Option<i32>,
+}
+
+impl Exited
+{
+    /// The exit `event` describes, or `None` when it is not terminal.
+    #[must_use]
+    pub fn from_stop(event: &StopEvent) -> Option<Self>
+    {
+        match *event {
+            StopEvent::Exited { code } => Some(Self {
+                reason: ExitReason::Exited,
+                exit_code: Some(code),
+                signal: None,
+            }),
+            StopEvent::Killed { signal } => Some(Self {
+                reason: ExitReason::Killed,
+                exit_code: None,
+                signal: Some(signal),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Which program stream produced output (`stream`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputStream
+{
+    /// Standard output.
+    Stdout,
+    /// Standard error.
+    Stderr,
+}
+
+impl From<controller::OutputStream> for OutputStream
+{
+    fn from(stream: controller::OutputStream) -> Self
+    {
+        match stream {
+            controller::OutputStream::Stdout => Self::Stdout,
+            controller::OutputStream::Stderr => Self::Stderr,
+        }
+    }
+}
+
+/// Text the program wrote to a captured stream (`output` event).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Output
+{
+    /// The stream.
+    pub stream: OutputStream,
+    /// The chunk, decoded as lossy UTF-8.
+    pub text: String,
+}
+
+impl From<&controller::Output> for Output
+{
+    fn from(output: &controller::Output) -> Self
+    {
+        Self {
+            stream: OutputStream::from(output.stream),
+            text: output.text.clone(),
+        }
+    }
+}
+
+/// Why a `breakpoint` event was sent (`reason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BreakpointEventReason
+{
+    /// A breakpoint was added.
+    New,
+    /// A breakpoint's sites, pending state or enabled state changed.
+    Changed,
+    /// A breakpoint was removed.
+    Removed,
+}
+
+/// A breakpoint changed outside a request's own response (`breakpoint` event).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BreakpointEvent
+{
+    /// What happened to it.
+    pub reason: BreakpointEventReason,
+    /// The breakpoint, as it is now (as it was, for `removed`).
+    pub breakpoint: Breakpoint,
+}
+
+/// The session's state (`state` of `status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State
+{
+    /// No process yet, or the last one was detached.
+    NotStarted,
+    /// Every thread is stopped.
+    Stopped,
+    /// The process runs.
+    Running,
+    /// The process ended.
+    Exited,
+}
+
+impl From<SessionState> for State
+{
+    fn from(state: SessionState) -> Self
+    {
+        match state {
+            SessionState::NotStarted => Self::NotStarted,
+            SessionState::Stopped => Self::Stopped,
+            SessionState::Running => Self::Running,
+            SessionState::Exited => Self::Exited,
+        }
+    }
+}
+
+/// A snapshot of the session (`status`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status
+{
+    /// The session's state.
+    pub state: State,
+    /// The process, if any.
+    pub pid: Option<u32>,
+    /// The selected thread.
+    pub selected_thread: Option<u64>,
+    /// The process is at its initial stop and has never run.
+    pub at_entry: bool,
+    /// The last stop, if any.
+    pub last_stop: Option<Stop>,
+}
+
+impl From<&controller::Status> for Status
+{
+    fn from(status: &controller::Status) -> Self
+    {
+        // A resume whose stop is not published yet reads as running, whatever the
+        // session's own state says.
+        let state = if status.running {
+            State::Running
+        } else {
+            State::from(status.state)
+        };
+        Self {
+            state,
+            pid: status.pid.map(|pid| pid.0),
+            selected_thread: status.selected_thread.map(|thread| thread.raw()),
+            at_entry: status.at_entry,
+            last_stop: status.last_stop.as_ref().map(Stop::from),
+        }
+    }
+}
+
+/// What ending the session did to the process (`action` of `quit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuitAction
+{
+    /// The launched process was killed.
+    Killed,
+    /// The attached process was detached and keeps running.
+    Detached,
+    /// There was no process to release.
+    None,
+}
+
+/// The session ended (`quit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quit
+{
+    /// What happened to the process.
+    pub action: QuitAction,
+    /// The process, if there was one.
+    pub pid: Option<u32>,
+}
+
+impl From<Option<Released>> for Quit
+{
+    fn from(released: Option<Released>) -> Self
+    {
+        match released {
+            Some(Released::Killed(pid)) => Self {
+                action: QuitAction::Killed,
+                pid: Some(pid.0),
+            },
+            Some(Released::Detached(pid)) => Self {
+                action: QuitAction::Detached,
+                pid: Some(pid.0),
+            },
+            None => Self {
+                action: QuitAction::None,
+                pid: None,
+            },
+        }
+    }
+}
+
+/// A breakpoint was removed (`breakpoint_deleted`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BreakpointDeleted
+{
+    /// Its id.
+    pub id: u64,
+}
+
+impl From<LogicalBreakpointId> for BreakpointDeleted
+{
+    fn from(id: LogicalBreakpointId) -> Self
+    {
+        Self { id: id.raw() }
+    }
+}
+
+/// A breakpoint was enabled or disabled (`breakpoint_toggled`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BreakpointToggled
+{
+    /// Its id.
+    pub id: u64,
+    /// Whether it is enabled now.
+    pub enabled: bool,
+}
+
+/// Every breakpoint, in id order (`breakpoints_list`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BreakpointsList
+{
+    /// The breakpoints.
+    pub breakpoints: Vec<Breakpoint>,
+}
+
+impl From<&[ferros_core::LogicalBreakpoint]> for BreakpointsList
+{
+    fn from(breakpoints: &[ferros_core::LogicalBreakpoint]) -> Self
+    {
+        Self {
+            breakpoints: breakpoints.iter().map(Breakpoint::from).collect(),
+        }
+    }
+}
+
+/// One named register value (`general[]` of `registers`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterValue
+{
+    /// Register name (`x0`, `r3`, ...).
+    pub name: String,
+    /// Its value.
+    pub value: HexAddress,
+}
+
+/// A thread's registers (`registers`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterSet
+{
+    /// The thread.
+    pub thread_id: u64,
+    /// The architecture (`arm64`, `x86_64`, or another name).
+    pub architecture: String,
+    /// Program counter.
+    pub pc: HexAddress,
+    /// Stack pointer.
+    pub sp: HexAddress,
+    /// Frame pointer.
+    pub fp: HexAddress,
+    /// Link register, on arm64.
+    pub lr: Option<HexAddress>,
+    /// The status register's name: `cpsr` on arm64, `flags` otherwise.
+    pub status_name: String,
+    /// The status register.
+    pub status: HexAddress,
+    /// The general registers: `x0`..`x28` on arm64, `r0`.. otherwise.
+    pub general: Vec<RegisterValue>,
+}
+
+impl RegisterSet
+{
+    /// The registers of `thread`, named the way the REPL's `registers` command names them.
+    #[must_use]
+    pub fn new(thread: ThreadId, registers: &Registers) -> Self
+    {
+        let named = |prefix: &str, values: &[u64]| {
+            values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| RegisterValue {
+                    name: format!("{prefix}{index}"),
+                    value: HexAddress(*value),
+                })
+                .collect()
+        };
+        let architecture = registers.architecture();
+        let (lr, status_name, general) = if architecture == Architecture::Arm64 {
+            let general = &registers.general[..registers.general.len().min(29)];
+            (
+                registers.general.get(30).copied().map(HexAddress),
+                "cpsr",
+                named("x", general),
+            )
+        } else {
+            (None, "flags", named("r", &registers.general))
+        };
+        Self {
+            thread_id: thread.raw(),
+            architecture: architecture.to_string(),
+            pc: HexAddress::from(registers.pc),
+            sp: HexAddress::from(registers.sp),
+            fp: HexAddress::from(registers.fp),
+            lr,
+            status_name: status_name.to_owned(),
+            status: HexAddress(registers.status),
+            general,
+        }
+    }
+}
+
+/// Bytes read from the target (`memory`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Memory
+{
+    /// The first byte's address.
+    pub address: HexAddress,
+    /// The number of bytes.
+    pub length: usize,
+    /// The bytes as a lowercase hex string, two digits each.
+    pub hex: String,
+}
+
+impl Memory
+{
+    /// `bytes` read at `address`.
+    #[must_use]
+    pub fn new(address: ferros_core::Address, bytes: &[u8]) -> Self
+    {
+        use std::fmt::Write as _;
+        let mut hex = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            let _ = write!(hex, "{byte:02x}");
+        }
+        Self {
+            address: HexAddress::from(address),
+            length: bytes.len(),
+            hex,
+        }
+    }
+}
+
+/// One thread of the process (`threads[]` of `threads_list`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadEntry
+{
+    /// 0-based index in the backend's order (what `thread <index>` selects).
+    pub index: usize,
+    /// The thread id.
+    pub thread_id: u64,
+    /// Whether it is selected.
+    pub selected: bool,
+}
+
+/// The threads of the process (`threads_list`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadsList
+{
+    /// The selected thread.
+    pub selected_thread: Option<u64>,
+    /// Every thread, in the backend's order.
+    pub threads: Vec<ThreadEntry>,
+}
+
+impl ThreadsList
+{
+    /// `threads` in the backend's order, with `selected` marked.
+    #[must_use]
+    pub fn new(threads: &[ThreadId], selected: Option<ThreadId>) -> Self
+    {
+        Self {
+            selected_thread: selected.map(|thread| thread.raw()),
+            threads: threads
+                .iter()
+                .enumerate()
+                .map(|(index, thread)| ThreadEntry {
+                    index,
+                    thread_id: thread.raw(),
+                    selected: Some(*thread) == selected,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The selected thread (`thread_selected`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadSelected
+{
+    /// Its index, when it is in the thread list.
+    pub index: Option<usize>,
+    /// Its id, when one is selected.
+    pub thread_id: Option<u64>,
+}
+
+/// A thread's frames (`backtrace`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backtrace
+{
+    /// The thread.
+    pub thread_id: u64,
+    /// Its logical frames, innermost first.
+    pub frames: Vec<Frame>,
+}
+
+/// The selected frame (`frame_selected`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameSelected
+{
+    /// The frame.
+    pub frame: Frame,
+}
+
+/// What an image is to the process (`role`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageRole
+{
+    /// The program the process runs.
+    MainExecutable,
+    /// Any other image.
+    Library,
+}
+
+impl From<ferros_core::backend::ImageRole> for ImageRole
+{
+    fn from(role: ferros_core::backend::ImageRole) -> Self
+    {
+        match role {
+            ferros_core::backend::ImageRole::MainExecutable => Self::MainExecutable,
+            ferros_core::backend::ImageRole::Library => Self::Library,
+        }
+    }
+}
+
+/// An image's build identity (`build_id`), tagged by `kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BuildIdInfo
+{
+    /// The id, as lowercase hex.
+    Known
+    {
+        /// The id's bytes in hex.
+        value: String,
+    },
+    /// The backend could not read it this time.
+    Unknown,
+    /// The image records none.
+    Absent,
+}
+
+impl From<BuildIdentity> for BuildIdInfo
+{
+    fn from(identity: BuildIdentity) -> Self
+    {
+        match identity {
+            BuildIdentity::Known(id) => Self::Known { value: id.to_string() },
+            BuildIdentity::Unknown => Self::Unknown,
+            BuildIdentity::Absent => Self::Absent,
+        }
+    }
+}
+
+/// One loaded image (`images[]` of `images_list`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Image
+{
+    /// The image file's path.
+    pub path: String,
+    /// Where it is loaded.
+    pub load_address: HexAddress,
+    /// What it is to the process.
+    pub role: ImageRole,
+    /// Its build identity.
+    pub build_id: BuildIdInfo,
+}
+
+impl From<&LoadedImage> for Image
+{
+    fn from(image: &LoadedImage) -> Self
+    {
+        Self {
+            path: image.path.display().to_string(),
+            load_address: HexAddress::from(image.load_address),
+            role: ImageRole::from(image.role),
+            build_id: BuildIdInfo::from(image.build_id),
+        }
+    }
+}
+
+/// The loaded images (`images_list`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagesList
+{
+    /// The images.
+    pub images: Vec<Image>,
+}
+
+impl From<&[LoadedImage]> for ImagesList
+{
+    fn from(images: &[LoadedImage]) -> Self
+    {
+        Self {
+            images: images.iter().map(Image::from).collect(),
+        }
+    }
+}
+
+/// One command's help (`commands[]` of `help`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelpEntry
+{
+    /// Canonical name.
+    pub name: String,
+    /// Its aliases.
+    pub aliases: Vec<String>,
+    /// One-line summary.
+    pub summary: String,
+    /// Detailed help, when one command was asked for.
+    pub help: Option<String>,
+}
+
+/// Command help (`help`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Help
+{
+    /// Every command, or the one asked for.
+    pub commands: Vec<HelpEntry>,
+}
+
+/// The selected frame's arguments and locals (`locals`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Locals
+{
+    /// The frame's index.
+    pub frame_index: usize,
+    /// Its variables.
+    pub variables: Vec<Variable>,
+}
+
+impl Locals
+{
+    /// The rendered `values` of frame `frame_index`.
+    #[must_use]
+    pub fn new(frame_index: usize, values: &[RenderedValue]) -> Self
+    {
+        Self {
+            frame_index,
+            variables: values.iter().map(Variable::from).collect(),
+        }
+    }
+}
+
+/// An evaluated print path (`print`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Print
+{
+    /// The path as given.
+    pub path: String,
+    /// Whether its root is a static.
+    pub is_static: bool,
+    /// The static's qualified name, when it is one.
+    pub static_name: Option<String>,
+    /// The value.
+    pub variable: Variable,
+}
+
+impl Print
+{
+    /// The value `path` evaluated to.
+    #[must_use]
+    pub fn new(path: impl Into<String>, value: &RenderedValue) -> Self
+    {
+        let is_static = matches!(value.origin, controller::ValueOrigin::Static { .. });
+        Self {
+            path: path.into(),
+            is_static,
+            static_name: is_static.then(|| value.name.clone()),
+            variable: Variable::from(value),
+        }
+    }
+}
+
+/// One static of the main executable (`statics[]` of `globals`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaticEntry
+{
+    /// Its address in the image file.
+    pub file_address: HexAddress,
+    /// Its runtime address, when a mapped segment holds it.
+    pub address: Option<HexAddress>,
+    /// Its value.
+    pub variable: Variable,
+}
+
+impl StaticEntry
+{
+    /// The static at `file_address` with its rendered value.
+    #[must_use]
+    pub fn new(file_address: u64, value: &RenderedValue) -> Self
+    {
+        let variable = Variable::from(value);
+        Self {
+            file_address: HexAddress(file_address),
+            address: variable.address,
+            variable,
+        }
+    }
+}
+
+/// Statics of the main executable (`globals`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Globals
+{
+    /// The substring filter, if one was given.
+    pub filter: Option<String>,
+    /// The matching statics.
+    pub statics: Vec<StaticEntry>,
+}
+
+/// A page of a value's children (`value_children`, answering `expand_value`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueChildren
+{
+    /// The handle expanded.
+    pub handle: u64,
+    /// Index of the first child in this page.
+    pub start: usize,
+    /// The total number of children, when known.
+    pub total: Option<usize>,
+    /// The children.
+    pub children: Vec<Variable>,
+}

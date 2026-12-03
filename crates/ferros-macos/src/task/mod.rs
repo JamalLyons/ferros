@@ -440,6 +440,8 @@ pub struct MacOSBackend
     events_rx: Option<mpsc::Receiver<LoopEvent>>,
     /// An event taken off the channel by `resume` while checking for pending events.
     peeked: Option<LoopEvent>,
+    /// Whether `interrupt` has already suspended the target and queued a stop for `wait`.
+    pending_interrupt: bool,
     /// Cached memory pages for repeated reads; cleared whenever the target may run.
     memory_cache: MemoryCache,
     /// Mapped `LC_UUID` values by load address. Headers stay valid while the image stays
@@ -545,6 +547,7 @@ impl MacOSBackend
             events_tx: None,
             events_rx: None,
             peeked: None,
+            pending_interrupt: false,
             memory_cache: MemoryCache::new(),
             mapped_uuids: images::MappedUuidCache::default(),
             suspended_threads: Vec::new(),

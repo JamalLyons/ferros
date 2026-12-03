@@ -14,8 +14,8 @@ use crate::breakpoint::Breakpoint;
 use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Continued, Exited, FrameSelected,
-    Globals, Help, ImagesList, Locals, Memory, Output, Print, Quit, RegisterSet, Started, Status, ThreadSelected,
-    ThreadsList, ValueChildren,
+    Globals, Help, ImagesList, Locals, Memory, Output, OutputDropped, Print, Quit, RegisterSet, Started, Status,
+    ThreadSelected, ThreadsList, ValueChildren,
 };
 use crate::stop::Stop;
 
@@ -256,6 +256,8 @@ pub enum EventData
     Exited(Exited),
     /// The program wrote to a captured stream.
     Output(Output),
+    /// Program output was dropped because the controller queue hit its memory bound.
+    OutputDropped(OutputDropped),
     /// A breakpoint changed outside a request's own response.
     Breakpoint(BreakpointEvent),
 }
@@ -265,8 +267,6 @@ impl EventData
     /// The event a controller event becomes, or `None` for one with no event form
     /// (a wait failure is reported as an error; a stop event that is not terminal under
     /// [`ControllerEvent::Exited`] is impossible and yields `None`).
-    /// [`ControllerEvent::OutputDropped`] maps to an `output` event on `stderr` with a
-    /// `[ferros: N bytes of program output dropped]` notice.
     #[must_use]
     pub fn from_controller(event: &ControllerEvent) -> Option<Self>
     {
@@ -278,10 +278,7 @@ impl EventData
             ControllerEvent::Stopped(stop) => Some(Self::Stopped(Stop::from(stop))),
             ControllerEvent::Exited(stop) => Exited::from_stop(stop).map(Self::Exited),
             ControllerEvent::Output(output) => Some(Self::Output(Output::from(output))),
-            ControllerEvent::OutputDropped { bytes } => Some(Self::Output(Output {
-                stream: crate::payloads::OutputStream::Stderr,
-                text: format!("[ferros: {bytes} bytes of program output dropped]\n"),
-            })),
+            ControllerEvent::OutputDropped { bytes } => Some(Self::OutputDropped(OutputDropped { bytes: *bytes })),
             _ => None,
         }
     }

@@ -18,8 +18,8 @@ use crate::error::{ErrorCode, ErrorDetail, ErrorObject};
 use crate::frame::{Frame, FrameKind, SymbolLanguage, SymbolSource};
 use crate::hex::{HexAddress, HexFrameId};
 use crate::payloads::{
-    BuildIdInfo, Continued, ExitReason, Exited, Image, ImageRole, Locals, Memory, Output, OutputStream, Print, Quit,
-    QuitAction, RegisterSet, Started, State, StaticEntry, Status, ThreadsList,
+    BuildIdInfo, Continued, ExitReason, Exited, Image, ImageRole, Locals, Memory, Output, OutputDropped, OutputStream,
+    Print, Quit, QuitAction, RegisterSet, Started, State, StaticEntry, Status, ThreadsList,
 };
 use crate::stop::{FaultKind, SourcePosition, Stop, StopReason};
 use crate::variable::{Variable, VariableScope};
@@ -586,10 +586,7 @@ fn events_from_controller_events()
     );
     assert_eq!(
         EventData::from_controller(&ControllerEvent::OutputDropped { bytes: 42 }),
-        Some(EventData::Output(Output {
-            stream: OutputStream::Stderr,
-            text: "[ferros: 42 bytes of program output dropped]\n".into(),
-        }))
+        Some(EventData::OutputDropped(OutputDropped { bytes: 42 }))
     );
     assert_eq!(
         EventData::from_controller(&ControllerEvent::WaitFailed(DebuggerError::NotAttached)),

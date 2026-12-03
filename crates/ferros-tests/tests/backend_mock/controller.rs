@@ -1336,3 +1336,66 @@ fn bounded_output_alternating_tiny_chunks_stay_within_memory_bound()
     assert!(controller.dropped_output_bytes() > 0);
     assert_eq!(queued_text_bytes as u64 + controller.dropped_output_bytes(), 50);
 }
+
+/// Evicting many alternating tiny chunks merges adjacent `OutputDropped` markers so the
+/// queue holds a small bounded number of markers whose `bytes` sum equals
+/// `dropped_output_bytes()`.
+#[test]
+fn bounded_output_merges_adjacent_drop_markers()
+{
+    let mock = mock();
+    let exit_stop = StopEvent::Exited { code: 0 };
+    mock.script(MockStop::new(exit_stop));
+
+    let cap = 512;
+    let stdout = ProbedPipe::default();
+    let stderr = ProbedPipe::default();
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(
+        session,
+        ControllerOptions {
+            wait_slice: Duration::from_millis(5),
+            max_queued_output_bytes: cap,
+            ..ControllerOptions::default()
+        },
+        Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
+    );
+    controller.start(launch()).expect("launch");
+    stdout.change(|state| state.released = true);
+    stderr.change(|state| state.released = true);
+
+    controller.resume(ResumeMode::Continue).expect("resume");
+    for _ in 0..25 {
+        stdout.write(b"o");
+        stdout.wait_empty();
+        stderr.write(b"e");
+        stderr.wait_empty();
+    }
+    stdout.close();
+    stderr.close();
+    wait_until_idle(&controller);
+
+    let events = controller.drain_events();
+    let mut dropped_sum = 0u64;
+    let mut markers_in_segment = 0usize;
+    let mut max_markers_in_segment = 0usize;
+    for event in &events {
+        match event {
+            ControllerEvent::OutputDropped { bytes } => {
+                dropped_sum += *bytes;
+                markers_in_segment += 1;
+                max_markers_in_segment = max_markers_in_segment.max(markers_in_segment);
+            }
+            ControllerEvent::Output(_) => {}
+            _ => {
+                markers_in_segment = 0;
+            }
+        }
+    }
+    assert!(dropped_sum > 0, "expected evictions, got {events:?}");
+    assert_eq!(dropped_sum, controller.dropped_output_bytes());
+    assert!(
+        max_markers_in_segment <= 2,
+        "expected merged OutputDropped markers (<= 2 between lifecycle events), got {max_markers_in_segment} in {events:?}"
+    );
+}

@@ -25,6 +25,7 @@
 mod toolchain_dir;
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{env, fs};
@@ -114,6 +115,17 @@ fn main()
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
+    // `past_header`'s marker is this many statements into the function, so it cannot
+    // land on the Mach-O header's page wherever the linker starts `__text` (#486).
+    let pad = out_dir.join("past_header_pad.rs");
+    // A block, so `include!` can sit in expression position. The marker in
+    // `step_races.rs` is the next statement, after these have been emitted.
+    let mut body = String::from("{\n");
+    for n in 0..4096 {
+        writeln!(body, "std::hint::black_box({n}u16);").expect("pad");
+    }
+    body.push_str("}\n");
+    fs::write(&pad, body).unwrap_or_else(|err| panic!("write {}: {err}", pad.display()));
     if os == "macos" {
         build_packed_fixture(&out_dir);
     }

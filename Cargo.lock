@@ -323,8 +323,11 @@ dependencies = [
  "ctrlc",
  "ferros-core",
  "ferros-macos",
+ "ferros-protocol",
  "ferros-utils",
  "rustyline",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

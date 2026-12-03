@@ -1,0 +1,176 @@
+//! DAP base-protocol framing: `Content-Length: <bytes>\r\n\r\n<UTF-8 JSON>`.
+//!
+//! [`read_frame`] reads one message's payload from a buffered byte stream, however the
+//! bytes arrive (a frame split over many reads, or several frames in one read).
+//! [`write_frame`] writes one. Header lines other than `Content-Length` are ignored, as
+//! the specification allows; header names are case-insensitive.
+
+use std::io::{self, BufRead, ErrorKind, Write};
+
+/// The largest payload accepted (64 MiB): a corrupt header must not allocate without
+/// bound.
+const MAX_PAYLOAD: usize = 64 << 20;
+
+/// Read one frame's payload. `Ok(None)` when the stream ends cleanly between frames.
+///
+/// # Errors
+///
+/// The read error, or [`ErrorKind::InvalidData`] for a header without a valid
+/// `Content-Length`, or [`ErrorKind::UnexpectedEof`] when the stream ends inside a frame.
+pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>>
+{
+    let mut length = None;
+    let mut line = Vec::new();
+    let mut started = false;
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return if started {
+                Err(io::Error::new(ErrorKind::UnexpectedEof, "stream ended inside a DAP header"))
+            } else {
+                Ok(None)
+            };
+        }
+        started = true;
+        let text = std::str::from_utf8(&line)
+            .map_err(|_| invalid("a DAP header line is not UTF-8"))?
+            .trim_end_matches(['\r', '\n']);
+        if text.is_empty() {
+            break;
+        }
+        let Some((name, value)) = text.split_once(':') else {
+            return Err(invalid(format!("malformed DAP header line {text:?}")));
+        };
+        if name.trim().eq_ignore_ascii_case("content-length") {
+            let value: usize = value
+                .trim()
+                .parse()
+                .map_err(|_| invalid(format!("invalid Content-Length {:?}", value.trim())))?;
+            if value > MAX_PAYLOAD {
+                return Err(invalid(format!("Content-Length {value} exceeds {MAX_PAYLOAD}")));
+            }
+            length = Some(value);
+        }
+    }
+    let length = length.ok_or_else(|| invalid("DAP header without Content-Length"))?;
+    let mut payload = vec![0; length];
+    reader.read_exact(&mut payload).map_err(|error| {
+        if error.kind() == ErrorKind::UnexpectedEof {
+            io::Error::new(ErrorKind::UnexpectedEof, "stream ended inside a DAP message")
+        } else {
+            error
+        }
+    })?;
+    Ok(Some(payload))
+}
+
+/// Write `payload` as one frame and flush it.
+///
+/// # Errors
+///
+/// The write error.
+pub fn write_frame(writer: &mut impl Write, payload: &[u8]) -> io::Result<()>
+{
+    write!(writer, "Content-Length: {}\r\n\r\n", payload.len())?;
+    writer.write_all(payload)?;
+    writer.flush()
+}
+
+fn invalid(message: impl Into<String>) -> io::Error
+{
+    io::Error::new(ErrorKind::InvalidData, message.into())
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::io::{BufReader, Cursor, Read};
+
+    use super::*;
+
+    fn framed(payload: &str) -> Vec<u8>
+    {
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, payload.as_bytes()).unwrap();
+        bytes
+    }
+
+    /// A reader that hands out at most `step` bytes per read, so a frame arrives split.
+    struct Trickle
+    {
+        bytes: Cursor<Vec<u8>>,
+        step: usize,
+    }
+
+    impl Read for Trickle
+    {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize>
+        {
+            let len = buf.len().min(self.step);
+            self.bytes.read(&mut buf[..len])
+        }
+    }
+
+    #[test]
+    fn writes_the_content_length_of_the_utf8_bytes()
+    {
+        assert_eq!(framed("{\"a\":\"é\"}"), b"Content-Length: 10\r\n\r\n{\"a\":\"\xc3\xa9\"}");
+    }
+
+    #[test]
+    fn reads_concatenated_frames_one_at_a_time()
+    {
+        let mut bytes = framed(r#"{"seq":1}"#);
+        bytes.extend(framed(r#"{"seq":2}"#));
+        bytes.extend(framed("{}"));
+        let mut reader = Cursor::new(bytes);
+        assert_eq!(read_frame(&mut reader).unwrap().unwrap(), br#"{"seq":1}"#);
+        assert_eq!(read_frame(&mut reader).unwrap().unwrap(), br#"{"seq":2}"#);
+        assert_eq!(read_frame(&mut reader).unwrap().unwrap(), b"{}");
+        assert_eq!(read_frame(&mut reader).unwrap(), None);
+    }
+
+    #[test]
+    fn reads_frames_split_across_reads()
+    {
+        let mut bytes = framed(r#"{"seq":1,"command":"initialize"}"#);
+        bytes.extend(framed(r#"{"seq":2}"#));
+        for step in [1, 2, 7, 23] {
+            let mut reader = BufReader::with_capacity(
+                4,
+                Trickle {
+                    bytes: Cursor::new(bytes.clone()),
+                    step,
+                },
+            );
+            assert_eq!(
+                read_frame(&mut reader).unwrap().unwrap(),
+                br#"{"seq":1,"command":"initialize"}"#,
+                "step {step}"
+            );
+            assert_eq!(read_frame(&mut reader).unwrap().unwrap(), br#"{"seq":2}"#, "step {step}");
+            assert_eq!(read_frame(&mut reader).unwrap(), None, "step {step}");
+        }
+    }
+
+    #[test]
+    fn ignores_other_headers_and_header_case()
+    {
+        let bytes = b"content-type: application/json\r\nCONTENT-LENGTH:  2\r\n\r\n{}".to_vec();
+        assert_eq!(read_frame(&mut Cursor::new(bytes)).unwrap().unwrap(), b"{}");
+        let bare_newlines = b"Content-Length: 2\n\n{}".to_vec();
+        assert_eq!(read_frame(&mut Cursor::new(bare_newlines)).unwrap().unwrap(), b"{}");
+    }
+
+    #[test]
+    fn rejects_bad_headers_and_truncated_frames()
+    {
+        let kind = |bytes: &[u8]| read_frame(&mut Cursor::new(bytes.to_vec())).unwrap_err().kind();
+        assert_eq!(kind(b"\r\n{}"), ErrorKind::InvalidData);
+        assert_eq!(kind(b"Content-Length: two\r\n\r\n{}"), ErrorKind::InvalidData);
+        assert_eq!(kind(b"no colon\r\n\r\n"), ErrorKind::InvalidData);
+        assert_eq!(kind(b"Content-Length: 99999999999\r\n\r\n"), ErrorKind::InvalidData);
+        assert_eq!(kind(b"Content-Length: 5\r\n\r\n{}"), ErrorKind::UnexpectedEof);
+        assert_eq!(kind(b"Content-Length: 5\r\n"), ErrorKind::UnexpectedEof);
+    }
+}

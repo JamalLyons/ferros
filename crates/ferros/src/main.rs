@@ -1,3 +1,4 @@
+mod dap;
 mod platform;
 mod repl;
 
@@ -59,6 +60,18 @@ enum Commands
         script: Script,
         /// Process ID (PID) to attach to
         pid: u32,
+    },
+    /// Serve the Debug Adapter Protocol for an editor or IDE
+    ///
+    /// Reads DAP messages (`Content-Length` framed JSON) on stdin and writes them on
+    /// stdout; the program to debug comes from the client's `launch` or `attach` request,
+    /// and its output is sent to the client as `output` events.
+    Dap
+    {
+        /// Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging
+        /// the adapter; 0 picks a free port, printed on stderr)
+        #[arg(long, value_name = "PORT")]
+        port: Option<u16>,
     },
     /// Print the directory that holds the Ferros log files
     FindLogs,
@@ -153,6 +166,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 
     let (script, mut target, stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
+        Commands::Dap { port } => return run_dap(logging, level, format, port),
         Commands::Launch {
             script,
             streams,
@@ -224,6 +238,27 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// Run `ferros dap` with file logging (stdout carries only DAP messages).
+fn run_dap(
+    logging: &mut Option<ferros_utils::LoggingSession>,
+    level: Option<LogLevel>,
+    format: LogFormat,
+    port: Option<u16>,
+) -> ExitCode
+{
+    match start_file_logging(level, format) {
+        Ok(session) => *logging = Some(session),
+        Err(error) => eprintln!("warning: logging is disabled: {error}"),
+    }
+    match dap::run(port) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: ferros dap: {error}");
+            ExitCode::FAILURE
+        }
     }
 }
 

@@ -1,0 +1,388 @@
+//! The DAP server against the scripted `MockBackend`: requests in, framed messages out.
+
+use std::io::{self, Cursor, Write};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use ferros_core::backend::mock::{MockBackend, MockCall, MockStop, arm64_registers};
+use ferros_core::backend::{ImageRole, LoadedImage, StdioSpec};
+use ferros_core::controller::{CaptureEndpoints, CapturedStream, StdioCapture};
+use ferros_core::objfile::mock::MockObjectFormat;
+use ferros_core::types::BuildIdentity;
+use ferros_core::{Address, ProcessId, Session, StopEvent, ThreadId};
+use serde_json::{Value, json};
+
+use super::transport::{read_frame, write_frame};
+use super::{Engine, Server};
+
+const THREAD: ThreadId = ThreadId(7);
+const CODE: u64 = 0x1_0000;
+
+fn mock() -> MockBackend
+{
+    let mut registers = arm64_registers();
+    registers.pc = Address::new(CODE);
+    MockBackend::new()
+        .with_pid(ProcessId(42))
+        .with_thread(THREAD, registers)
+        .with_region(Address::new(CODE), "r-x", vec![0u8; 64])
+        .with_image(LoadedImage {
+            path: "/bin/prog".into(),
+            load_address: Address::new(CODE),
+            build_id: BuildIdentity::Unknown,
+            role: ImageRole::MainExecutable,
+        })
+}
+
+/// Captured output held in memory: the "program" wrote `stdout` before it ran.
+struct MemoryCapture
+{
+    stdout: &'static [u8],
+}
+
+impl StdioCapture for MemoryCapture
+{
+    fn open(&mut self) -> io::Result<CaptureEndpoints>
+    {
+        Ok(CaptureEndpoints {
+            stdout: CapturedStream {
+                spec: StdioSpec::Path("/capture/stdout".into()),
+                reader: Box::new(Cursor::new(self.stdout)),
+                probe: None,
+            },
+            stderr: CapturedStream {
+                spec: StdioSpec::Path("/capture/stderr".into()),
+                reader: Box::new(Cursor::new(&b""[..])),
+                probe: None,
+            },
+            launch_guard: Box::new(()),
+        })
+    }
+}
+
+fn engine(mock: &MockBackend, stdout: Option<&'static [u8]>) -> Engine
+{
+    let mock = mock.clone();
+    Box::new(move || {
+        let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        let capture = stdout.map(|stdout| Box::new(MemoryCapture { stdout }) as Box<dyn StdioCapture>);
+        Ok((session, capture))
+    })
+}
+
+/// A `Write` whose bytes the test reads back after the server finished.
+#[derive(Clone, Default)]
+struct Shared(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Shared
+{
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize>
+    {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()>
+    {
+        Ok(())
+    }
+}
+
+/// Frames the requests `(command, arguments)`, numbered from 1.
+fn requests(requests: Vec<(&str, Value)>) -> Vec<u8>
+{
+    let mut bytes = Vec::new();
+    for (index, (command, arguments)) in requests.into_iter().enumerate() {
+        let mut request = json!({"seq": index + 1, "type": "request", "command": command});
+        if !arguments.is_null() {
+            request["arguments"] = arguments;
+        }
+        write_frame(&mut bytes, &serde_json::to_vec(&request).unwrap()).unwrap();
+    }
+    bytes
+}
+
+/// Runs a server over `input` and returns every message it wrote.
+fn serve(engine: Engine, input: Vec<u8>) -> Vec<Value>
+{
+    let output = Shared::default();
+    Server::new(Box::new(output.clone()), engine)
+        .serve(Cursor::new(input))
+        .expect("serve");
+    frames(&output)
+}
+
+/// A reader that hands out `first`, then waits until the server's output contains
+/// `marker` before it hands out `then` (requests that depend on an event).
+struct Paced
+{
+    current: Cursor<Vec<u8>>,
+    then: Option<Vec<u8>>,
+    marker: &'static str,
+    output: Shared,
+}
+
+impl io::Read for Paced
+{
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize>
+    {
+        loop {
+            let read = self.current.read(buf)?;
+            if read > 0 {
+                return Ok(read);
+            }
+            let Some(then) = self.then.take() else {
+                return Ok(0);
+            };
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !String::from_utf8_lossy(&self.output.0.lock().unwrap_or_else(PoisonError::into_inner))
+                .contains(self.marker)
+            {
+                assert!(Instant::now() < deadline, "the server never wrote {}", self.marker);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.current = Cursor::new(then);
+        }
+    }
+}
+
+/// Serves `first`, then `then` once the output contains `marker`.
+fn serve_paced(engine: Engine, first: Vec<u8>, marker: &'static str, then: Vec<u8>) -> Vec<Value>
+{
+    let output = Shared::default();
+    let reader = Paced {
+        current: Cursor::new(first),
+        then: Some(then),
+        marker,
+        output: output.clone(),
+    };
+    Server::new(Box::new(output.clone()), engine)
+        .serve(io::BufReader::new(reader))
+        .expect("serve");
+    frames(&output)
+}
+
+/// Every message written to `output`.
+fn frames(output: &Shared) -> Vec<Value>
+{
+    let bytes = output.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let mut reader = Cursor::new(bytes);
+    let mut messages = Vec::new();
+    while let Some(payload) = read_frame(&mut reader).expect("a frame") {
+        messages.push(serde_json::from_slice(&payload).expect("JSON"));
+    }
+    messages
+}
+
+fn response<'a>(messages: &'a [Value], command: &str) -> &'a Value
+{
+    messages
+        .iter()
+        .find(|message| message["type"] == "response" && message["command"] == command)
+        .unwrap_or_else(|| panic!("no {command} response in {messages:#?}"))
+}
+
+fn events<'a>(messages: &'a [Value], name: &str) -> Vec<&'a Value>
+{
+    messages
+        .iter()
+        .filter(|message| message["type"] == "event" && message["event"] == name)
+        .collect()
+}
+
+fn position(messages: &[Value], predicate: impl Fn(&Value) -> bool) -> usize
+{
+    messages
+        .iter()
+        .position(predicate)
+        .unwrap_or_else(|| panic!("message not found in {messages:#?}"))
+}
+
+#[test]
+fn initialize_reports_capabilities_then_initialized()
+{
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![("initialize", json!({"adapterID": "ferros"}))]),
+    );
+    let initialize = response(&messages, "initialize");
+    assert_eq!(initialize["success"], true);
+    assert_eq!(initialize["request_seq"], 1);
+    assert_eq!(initialize["body"]["supportsConfigurationDoneRequest"], true);
+    assert_eq!(initialize["body"]["supportsTerminateRequest"], true);
+    assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], true);
+    assert_eq!(initialize["body"]["supportsSingleThreadExecutionRequests"], false);
+    assert_eq!(initialize["body"]["exceptionBreakpointFilters"], json!([]));
+    assert_eq!(messages[1]["event"], "initialized", "{messages:#?}");
+    let seqs: Vec<_> = messages.iter().map(|message| message["seq"].as_i64().unwrap()).collect();
+    assert_eq!(seqs, [1, 2]);
+}
+
+#[test]
+fn unknown_and_malformed_requests_fail_with_a_message()
+{
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![
+            ("frobnicate", Value::Null),
+            ("launch", json!({"args": []})),
+            ("terminate", Value::Null),
+        ]),
+    );
+    let unknown = response(&messages, "frobnicate");
+    assert_eq!(unknown["success"], false);
+    assert_eq!(unknown["message"], "unsupported request: frobnicate");
+    let launch = response(&messages, "launch");
+    assert_eq!(launch["success"], false);
+    assert!(launch["message"].as_str().unwrap().contains("program"), "{launch}");
+    assert_eq!(response(&messages, "terminate")["success"], false);
+}
+
+#[test]
+fn launch_runs_at_configuration_done_and_reports_output_then_exit()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 3 }));
+    let messages = serve_paced(
+        engine(&mock, Some(b"hello from the mock\n")),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "args": ["a"], "env": {"X": "1"}})),
+            ("configurationDone", Value::Null),
+        ]),
+        "\"terminated\"",
+        requests(vec![("disconnect", Value::Null)]).into_iter().collect(),
+    );
+    assert_eq!(response(&messages, "launch")["success"], true);
+    assert_eq!(response(&messages, "configurationDone")["success"], true);
+
+    let launch = mock
+        .calls()
+        .into_iter()
+        .find_map(|call| match call {
+            MockCall::Launch(spec) => Some(spec),
+            _ => None,
+        })
+        .expect("a launch");
+    assert_eq!(launch.args, ["a"]);
+    assert_eq!(launch.env.vars, [("X".to_owned(), "1".to_owned())]);
+    assert_eq!(launch.stdin, StdioSpec::Null);
+    assert_eq!(launch.stdout, StdioSpec::Path("/capture/stdout".into()));
+
+    let output = events(&messages, "output");
+    assert_eq!(output.len(), 1, "{messages:#?}");
+    assert_eq!(
+        output[0]["body"],
+        json!({"category": "stdout", "output": "hello from the mock\n"})
+    );
+    assert_eq!(events(&messages, "continued")[0]["body"]["allThreadsContinued"], true);
+    assert_eq!(events(&messages, "exited")[0]["body"], json!({"exitCode": 3}));
+
+    assert_eq!(events(&messages, "continued")[0]["body"]["threadId"], 7);
+    // The in-memory capture holds its bytes from the launch on, so only the order against
+    // the exit is fixed here; the native test checks a real program's output.
+    let output_at = position(&messages, |m| m["event"] == "output");
+    let exited = position(&messages, |m| m["event"] == "exited");
+    let terminated = position(&messages, |m| m["event"] == "terminated");
+    assert!(output_at < exited && exited < terminated, "{messages:#?}");
+    assert_eq!(events(&messages, "terminated").len(), 1);
+}
+
+#[test]
+fn stop_on_entry_reports_the_entry_and_threads()
+{
+    let mock = mock();
+    let messages = serve(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            ("threads", Value::Null),
+            ("disconnect", Value::Null),
+        ]),
+    );
+    let stopped = events(&messages, "stopped");
+    assert_eq!(
+        stopped[0]["body"],
+        json!({"reason": "entry", "threadId": 7, "allThreadsStopped": true})
+    );
+    assert!(position(&messages, |m| m["command"] == "configurationDone") < position(&messages, |m| m["event"] == "stopped"));
+    assert_eq!(
+        response(&messages, "threads")["body"],
+        json!({"threads": [{"id": 7, "name": "thread 7"}]})
+    );
+    assert!(events(&messages, "continued").is_empty(), "{messages:#?}");
+    // `disconnect` kills the launched program by default; a kill has no exit code.
+    assert!(mock.calls().iter().any(|call| matches!(call, MockCall::Kill)));
+    assert!(events(&messages, "exited").is_empty(), "{messages:#?}");
+}
+
+#[test]
+fn configuration_done_before_launch_still_starts_the_program()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let messages = serve_paced(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("configurationDone", Value::Null),
+            ("launch", json!({"program": "/bin/prog"})),
+        ]),
+        "\"terminated\"",
+        Vec::new(),
+    );
+    assert_eq!(response(&messages, "launch")["success"], true);
+    assert_eq!(events(&messages, "exited")[0]["body"]["exitCode"], 0);
+}
+
+#[test]
+fn a_breakpoint_stop_is_reported_and_terminate_kills()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 11,
+    }));
+    let messages = serve_paced(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog"})),
+            ("configurationDone", Value::Null),
+        ]),
+        "\"stopped\"",
+        requests(vec![("terminate", Value::Null), ("threads", Value::Null)]),
+    );
+    let stopped = events(&messages, "stopped");
+    assert_eq!(
+        stopped[0]["body"],
+        json!({"reason": "exception", "threadId": 7, "allThreadsStopped": true, "text": "signal 11"})
+    );
+    assert_eq!(response(&messages, "terminate")["success"], true);
+    assert!(mock.calls().iter().any(|call| matches!(call, MockCall::Kill)));
+    assert_eq!(events(&messages, "terminated").len(), 1, "{messages:#?}");
+}
+
+#[test]
+fn disconnect_detaches_an_attached_process()
+{
+    let mock = mock();
+    let messages = serve(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("attach", json!({"pid": 42})),
+            ("threads", Value::Null),
+            ("disconnect", json!({"terminateDebuggee": false})),
+        ]),
+    );
+    assert_eq!(response(&messages, "attach")["success"], true);
+    assert_eq!(response(&messages, "threads")["body"]["threads"][0]["id"], 7);
+    assert_eq!(response(&messages, "disconnect")["success"], true);
+    let calls = mock.calls();
+    assert!(calls.iter().any(|call| matches!(call, MockCall::Attach(ProcessId(42)))));
+    assert!(calls.iter().any(|call| matches!(call, MockCall::Detach)));
+    assert!(!calls.iter().any(|call| matches!(call, MockCall::Kill)));
+}

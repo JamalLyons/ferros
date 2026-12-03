@@ -15,8 +15,11 @@ categories = ["development-tools"]
 clap = { version = "4.5.51", features = ["derive"] }
 
 ferros-core = { path = "../ferros-core" }
+ferros-protocol = { path = "../ferros-protocol" }
 ferros-utils = { path = "../ferros-utils" }
 rustyline = "17"
+serde = "1.0"
+serde_json = "1.0"
 ctrlc = "3.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]

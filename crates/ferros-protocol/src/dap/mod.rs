@@ -1,0 +1,34 @@
+//! Debug Adapter Protocol (DAP) types for `ferros dap`, written by hand (no external DAP
+//! crate; owner decision 2 of `docs/design/interface-layer.md`).
+//!
+//! DAP is a separate protocol from JSON contract v1: messages are framed with a
+//! `Content-Length` header (the framing lives in the `ferros` binary), carry a `seq`
+//! number, and use DAP's own camelCase field names. These types cover what the server
+//! speaks today; later tasks add the argument and body types of their requests next to
+//! these.
+//!
+//! - [`message`]: the three message kinds ([`ProtocolMessage`]: [`Request`], [`Response`],
+//!   [`Event`]).
+//! - [`requests`]: arguments of the requests the server handles, and [`Capabilities`].
+//! - [`events`]: event bodies, including the `StopEvent` to `stopped` mapping.
+//!
+//! Only fields the server reads or writes are modelled. Unknown fields in a client's
+//! arguments are ignored, as DAP requires (clients send their own launch configuration
+//! keys, such as `type`, `request` and `name`).
+
+pub mod events;
+pub mod message;
+pub mod requests;
+
+#[cfg(test)]
+mod tests;
+
+pub use events::{
+    ContinuedEventBody, ExitedEventBody, OutputCategory, OutputEventBody, StoppedEventBody, StoppedReason, Thread,
+    ThreadsResponseBody,
+};
+pub use message::{Event, ProtocolMessage, Request, Response};
+pub use requests::{
+    AttachArguments, Capabilities, DisconnectArguments, ExceptionBreakpointsFilter, InitializeArguments, LaunchArguments,
+    TerminateArguments,
+};

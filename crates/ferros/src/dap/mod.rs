@@ -1,0 +1,411 @@
+//! `ferros dap`: a Debug Adapter Protocol server over stdio (or one TCP connection with
+//! `--port`, for debugging the adapter itself).
+//!
+//! The protocol types are hand-written in `ferros_protocol::dap`; [`transport`] frames
+//! them. The engine handle is the same [`Controller`] the REPL uses, spawned with stdio
+//! capture so the program's output becomes `output` events instead of corrupting the
+//! protocol stream on our stdout.
+//!
+//! ## Threads
+//!
+//! One reader thread reads frames from the client and passes them over a channel. The
+//! server thread owns the [`Controller`] and the writer: it serves each request, then
+//! forwards the controller's events, polling them every [`EVENT_POLL`] while no request
+//! arrives. Every message is written from that one thread, so `seq` numbers are in
+//! order and a response is written before the events its request caused.
+//!
+//! ## Dispatch
+//!
+//! [`Server::dispatch`] looks a request's `command` up in each handler module in turn
+//! ([`lifecycle::handler`] here); a module answers `Some(handler)` for the commands it
+//! owns. Breakpoints and execution control (#459) and stack and variables (#460) add a
+//! module each and one line to [`find_handler`]. A command no module owns gets a failed
+//! response naming it.
+//!
+//! A handler returns the response body or a failure message. Events it causes that must
+//! follow its response (`initialized` after `initialize`, `stopped` after
+//! `configurationDone`) are queued with [`Server::queue_event`] and written after the
+//! response.
+
+mod lifecycle;
+#[cfg(test)]
+mod tests;
+pub mod transport;
+
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, TcpListener};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
+
+use ferros_core::controller::{Controller, ControllerEvent, StdioCapture};
+use ferros_core::{Session, StopEvent, ThreadId};
+use ferros_protocol::dap::events::thread_id;
+use ferros_protocol::dap::{
+    ContinuedEventBody, Event, ExitedEventBody, OutputCategory, OutputEventBody, ProtocolMessage, Request, Response,
+    StoppedEventBody,
+};
+use ferros_utils::{debug, info, warn};
+use serde::Serialize;
+use serde_json::Value;
+
+/// How often the server checks for controller events while no request arrives.
+const EVENT_POLL: Duration = Duration::from_millis(10);
+
+/// Makes the engine for one `launch` or `attach`: a fresh [`Session`] and, where the
+/// platform supports it, the capture of a launched program's stdout and stderr.
+pub type Engine = Box<dyn FnMut() -> io::Result<(Session, Option<Box<dyn StdioCapture>>)>>;
+
+/// The production engine: the platform's session and stdio capture.
+fn platform_engine() -> Engine
+{
+    Box::new(|| {
+        let session = crate::platform::create_session().map_err(io::Error::other)?;
+        let capture = crate::platform::stdio_capture()?;
+        Ok((session, Some(capture)))
+    })
+}
+
+/// Run `ferros dap` to the end of the client's session: over stdin and stdout, or over
+/// the first TCP connection to `127.0.0.1:<port>` (the address is printed on stderr;
+/// port 0 picks a free one).
+///
+/// # Errors
+///
+/// A transport error (an unreadable frame, a closed output), or the listener's error.
+pub fn run(port: Option<u16>) -> io::Result<()>
+{
+    match port {
+        None => {
+            let server = Server::new(Box::new(io::stdout()), platform_engine());
+            server.serve(BufReader::new(io::stdin()))
+        }
+        Some(port) => {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+            eprintln!("ferros dap: listening on {}", listener.local_addr()?);
+            let (stream, peer) = listener.accept()?;
+            info!("dap client connected from {peer}");
+            let reader = BufReader::new(stream.try_clone()?);
+            Server::new(Box::new(stream), platform_engine()).serve(reader)
+        }
+    }
+}
+
+/// What a handler answers: the response body, or why the request failed.
+type Reply = Result<Option<Value>, String>;
+
+/// A request handler.
+type Handler = fn(&mut Server, &Request) -> Reply;
+
+/// The handler of `command`, from the first module that owns it.
+fn find_handler(command: &str) -> Option<Handler>
+{
+    lifecycle::handler(command)
+}
+
+/// What the reader thread passes on.
+enum Input
+{
+    /// One frame's payload.
+    Frame(Vec<u8>),
+    /// The client closed the stream.
+    End,
+    /// The stream failed or a header was malformed.
+    Failed(io::Error),
+}
+
+/// The process the client asked for and how far its startup has got.
+struct Debuggee
+{
+    controller: Controller,
+    /// Launched (`true`) or attached (`false`).
+    launched: bool,
+    /// `stopOnEntry` of the launch: report the entry stop at `configurationDone`
+    /// instead of running.
+    stop_on_entry: bool,
+    /// `configurationDone` has started it (or reported its entry stop).
+    configured: bool,
+}
+
+/// The DAP server: one client session.
+pub struct Server
+{
+    writer: Box<dyn Write>,
+    engine: Engine,
+    /// The `seq` of the next message written.
+    seq: i64,
+    debuggee: Option<Debuggee>,
+    /// `configurationDone` arrived before `launch` or `attach`.
+    configuration_done: bool,
+    /// The thread the client last saw stop, named by `continued` events of a
+    /// whole-process resume.
+    focus_thread: Option<ThreadId>,
+    /// The threads of the last stop, answered to `threads` while the program runs.
+    threads: Vec<ThreadId>,
+    /// `terminated` was sent.
+    terminated: bool,
+    /// The client disconnected; the server stops after this response.
+    finished: bool,
+    /// Events to write after the current response.
+    queued: Vec<Event>,
+}
+
+impl Server
+{
+    /// A server writing its messages to `writer` and making engines with `engine`.
+    #[must_use]
+    pub fn new(writer: Box<dyn Write>, engine: Engine) -> Self
+    {
+        Self {
+            writer,
+            engine,
+            seq: 1,
+            debuggee: None,
+            configuration_done: false,
+            focus_thread: None,
+            threads: Vec::new(),
+            terminated: false,
+            finished: false,
+            queued: Vec::new(),
+        }
+    }
+
+    /// Serve requests read from `reader` until the client disconnects or closes the
+    /// stream. The debuggee is released on the way out (a launched one is killed).
+    ///
+    /// # Errors
+    ///
+    /// The transport error that ended the session.
+    pub fn serve(mut self, reader: impl BufRead + Send + 'static) -> io::Result<()>
+    {
+        let inputs = spawn_reader(reader);
+        let result = self.serve_inputs(&inputs);
+        if let Some(debuggee) = self.debuggee.take()
+            && let Err(error) = debuggee.controller.release()
+        {
+            warn!("dap: releasing the debuggee failed: {error}");
+        }
+        result
+    }
+
+    fn serve_inputs(&mut self, inputs: &Receiver<Input>) -> io::Result<()>
+    {
+        while !self.finished {
+            match inputs.recv_timeout(EVENT_POLL) {
+                Ok(Input::Frame(payload)) => self.handle_frame(&payload)?,
+                Ok(Input::End) | Err(RecvTimeoutError::Disconnected) => {
+                    info!("dap: the client closed the stream");
+                    return Ok(());
+                }
+                Ok(Input::Failed(error)) => return Err(error),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if !self.finished {
+                self.forward_events()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Serve one frame. A payload that is not a request is answered on the console
+    /// (there is no request to fail).
+    fn handle_frame(&mut self, payload: &[u8]) -> io::Result<()>
+    {
+        match ProtocolMessage::from_bytes(payload) {
+            Ok(ProtocolMessage::Request(request)) => self.dispatch(&request),
+            Ok(other) => {
+                debug!("dap: ignoring a client message that is not a request: {other:?}");
+                Ok(())
+            }
+            Err(error) => self.console(&format!("ferros dap: unreadable message: {error}\n")),
+        }
+    }
+
+    /// Answer `request` with its handler, then write the events it queued.
+    fn dispatch(&mut self, request: &Request) -> io::Result<()>
+    {
+        debug!("dap request {} ({})", request.command, request.seq);
+        let reply = match find_handler(&request.command) {
+            Some(handler) => handler(self, request),
+            None => Err(format!("unsupported request: {}", request.command)),
+        };
+        let seq = self.next_seq();
+        let response = match reply {
+            Ok(body) => Response::success(seq, request, body),
+            Err(message) => {
+                self.queued.clear();
+                Response::failure(seq, request, message)
+            }
+        };
+        self.write(&ProtocolMessage::Response(response))?;
+        for event in std::mem::take(&mut self.queued) {
+            self.write(&ProtocolMessage::Event(event))?;
+        }
+        Ok(())
+    }
+
+    /// Queue event `name` with `body`, written after the current response.
+    fn queue_event(&mut self, name: &str, body: Option<impl Serialize>)
+    {
+        let event = Event {
+            seq: 0,
+            event: name.to_owned(),
+            body: body.map(to_value),
+        };
+        self.queued.push(event);
+    }
+
+    /// Write event `name` with `body` now.
+    fn send_event(&mut self, name: &str, body: Option<impl Serialize>) -> io::Result<()>
+    {
+        let event = Event {
+            seq: 0,
+            event: name.to_owned(),
+            body: body.map(to_value),
+        };
+        self.write(&ProtocolMessage::Event(event))
+    }
+
+    /// Write `text` to the client's debug console.
+    fn console(&mut self, text: &str) -> io::Result<()>
+    {
+        self.send_event(
+            "output",
+            Some(OutputEventBody {
+                category: OutputCategory::Console,
+                output: text.to_owned(),
+            }),
+        )
+    }
+
+    /// Write `message`, numbering it.
+    fn write(&mut self, message: &ProtocolMessage) -> io::Result<()>
+    {
+        let mut message = message.clone();
+        match &mut message {
+            ProtocolMessage::Event(event) => event.seq = self.next_seq(),
+            ProtocolMessage::Response(_) | ProtocolMessage::Request(_) => {}
+        }
+        transport::write_frame(&mut self.writer, &message.to_bytes())
+    }
+
+    fn next_seq(&mut self) -> i64
+    {
+        let seq = self.seq;
+        self.seq += 1;
+        seq
+    }
+
+    /// Forward every event the controller published since the last call.
+    fn forward_events(&mut self) -> io::Result<()>
+    {
+        let Some(debuggee) = &self.debuggee else {
+            return Ok(());
+        };
+        for event in debuggee.controller.drain_events() {
+            self.forward(event)?;
+        }
+        Ok(())
+    }
+
+    /// Turn one controller event into DAP events.
+    fn forward(&mut self, event: ControllerEvent) -> io::Result<()>
+    {
+        match event {
+            ControllerEvent::Output(output) => self.send_event("output", Some(OutputEventBody::from(&output))),
+            ControllerEvent::Continued { thread } => {
+                let body = ContinuedEventBody {
+                    thread_id: thread.or(self.focus_thread).map_or(0, thread_id),
+                    all_threads_continued: thread.is_none(),
+                };
+                self.send_event("continued", Some(body))
+            }
+            ControllerEvent::Stopped(stop) => self.stopped(&stop),
+            ControllerEvent::Exited(stop) => self.exited(&stop),
+            ControllerEvent::WaitFailed(error) => {
+                self.console(&format!("ferros dap: waiting for the program failed: {error}\n"))
+            }
+            other => {
+                debug!("dap: no DAP event for {other:?}");
+                Ok(())
+            }
+        }
+    }
+
+    /// Report a non-terminal stop, remembering its thread and the thread list.
+    fn stopped(&mut self, stop: &StopEvent) -> io::Result<()>
+    {
+        if let Some(thread) = stop.thread() {
+            self.focus_thread = Some(thread);
+        }
+        if let Some(debuggee) = &self.debuggee
+            && let Ok((threads, selected)) = debuggee.controller.threads()
+        {
+            self.threads = threads;
+            self.focus_thread = self.focus_thread.or(selected);
+        }
+        match StoppedEventBody::from_stop(stop) {
+            Some(body) => self.send_event("stopped", Some(body)),
+            None => self.exited(stop),
+        }
+    }
+
+    /// Report the end of the process: `exited` with its code (a kill has none), then
+    /// `terminated`, once.
+    fn exited(&mut self, stop: &StopEvent) -> io::Result<()>
+    {
+        self.threads.clear();
+        if let StopEvent::Exited { code } = stop {
+            self.send_event(
+                "exited",
+                Some(ExitedEventBody {
+                    exit_code: i64::from(*code),
+                }),
+            )?;
+        }
+        self.terminate_session()
+    }
+
+    /// Send `terminated` unless it was sent already.
+    fn terminate_session(&mut self) -> io::Result<()>
+    {
+        if self.terminated {
+            return Ok(());
+        }
+        self.terminated = true;
+        self.send_event("terminated", None::<Value>)
+    }
+}
+
+/// Read frames from `reader` on a thread of their own.
+fn spawn_reader(mut reader: impl BufRead + Send + 'static) -> Receiver<Input>
+{
+    let (send, receive) = mpsc::channel();
+    let spawned = thread::Builder::new().name("ferros-dap-reader".into()).spawn(move || {
+        loop {
+            let input = match transport::read_frame(&mut reader) {
+                Ok(Some(payload)) => Input::Frame(payload),
+                Ok(None) => Input::End,
+                Err(error) => Input::Failed(error),
+            };
+            let last = !matches!(input, Input::Frame(_));
+            if send.send(input).is_err() || last {
+                return;
+            }
+        }
+    });
+    if let Err(error) = spawned {
+        // The receiver reports the disconnect, which ends the session.
+        warn!("dap: cannot start the reader thread: {error}");
+    }
+    receive
+}
+
+/// `value` as JSON.
+///
+/// # Panics
+/// Never: the DAP body types serialize to JSON.
+fn to_value(value: impl Serialize) -> Value
+{
+    serde_json::to_value(value).expect("DAP bodies always serialize")
+}

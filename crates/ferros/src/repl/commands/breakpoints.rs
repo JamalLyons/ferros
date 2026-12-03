@@ -1,10 +1,10 @@
 //! Breakpoints: `break`, `delete`, `enable`, `disable`, `breakpoints`.
 
-use std::fmt::Write as _;
+use ferros_core::{BreakpointLocation, LogicalBreakpointId};
+use ferros_protocol::payloads::{BreakpointDeleted, BreakpointToggled, BreakpointsList};
+use ferros_protocol::{Breakpoint, ResponseData};
 
-use ferros_core::{BreakpointLocation, LogicalBreakpointId, SourcePosition};
-
-use super::{CommandError, CommandResult, Flow, ReplCommand, no_args, parse_address, parse_number};
+use super::{CommandError, CommandResult, ReplCommand, no_args, parse_address, parse_number};
 use crate::repl::Ctx;
 
 /// Parse the argument of `break`: `*<address>` (or a bare number), `<file>:<line>`,
@@ -17,7 +17,7 @@ pub fn parse_location(text: &str) -> Result<BreakpointLocation, CommandError>
 {
     let text = text.trim();
     if text.is_empty() {
-        return Err(CommandError::new("usage: break <file:line | function | *address>"));
+        return Err(CommandError::invalid("usage: break <file:line | function | *address>"));
     }
     if text.starts_with('*') {
         return parse_address(text).map(BreakpointLocation::Address);
@@ -27,7 +27,7 @@ pub fn parse_location(text: &str) -> Result<BreakpointLocation, CommandError>
         let (file, line) = split_line(file).unwrap_or((file, line));
         let line = line
             .parse::<u32>()
-            .map_err(|_| CommandError::new(format!("invalid line '{line}'")))?;
+            .map_err(|_| CommandError::invalid(format!("invalid line '{line}'")))?;
         return Ok(BreakpointLocation::Line {
             file: file.to_owned(),
             line,
@@ -48,40 +48,10 @@ fn split_line(text: &str) -> Option<(&str, &str)>
         .then_some((file, line))
 }
 
-/// `<function> at <file>:<line>`, or the parts of it that are known; empty when none is.
-pub fn describe_position(position: &SourcePosition) -> String
-{
-    let mut text = String::new();
-    if let Some(function) = &position.function {
-        text.push_str(function);
-    }
-    if let Some(file) = &position.file {
-        if !text.is_empty() {
-            text.push_str(" at ");
-        }
-        text.push_str(file);
-        if let Some(line) = position.line {
-            let _ = write!(text, ":{line}");
-        }
-    }
-    text
-}
-
-/// One line for a site: `<address>` followed by `: <position>` when that is known.
-fn site_line(address: ferros_core::Address, position: &SourcePosition) -> String
-{
-    let described = describe_position(position);
-    if described.is_empty() {
-        format!("{:#x}", address.value())
-    } else {
-        format!("{:#x}: {described}", address.value())
-    }
-}
-
 fn parse_id(command: &str, args: &str) -> Result<LogicalBreakpointId, CommandError>
 {
     if args.is_empty() {
-        return Err(CommandError::new(format!("usage: {command} <id>")));
+        return Err(CommandError::invalid(format!("usage: {command} <id>")));
     }
     Ok(LogicalBreakpointId::from_raw(parse_number(args)?))
 }
@@ -116,33 +86,8 @@ impl ReplCommand for Break
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let location = parse_location(args)?;
-        let breakpoint = ctx.controller().set_breakpoint(location.clone())?;
-        let id = breakpoint.id;
-        if let Some(reason) = &breakpoint.pending {
-            writeln!(ctx.out, "breakpoint {} at {location} (pending: {reason})", id.raw())?;
-            return Ok(Flow::Continue);
-        }
-        let note = match (&location, breakpoint.sites.first().and_then(|site| site.position.line)) {
-            (BreakpointLocation::Line { line, .. }, Some(used)) if used != *line => {
-                format!(" (line {line} has no code)")
-            }
-            _ => String::new(),
-        };
-        match breakpoint.sites.as_slice() {
-            [site] => writeln!(
-                ctx.out,
-                "breakpoint {} at {}{note}",
-                id.raw(),
-                site_line(site.address, &site.position)
-            )?,
-            sites => {
-                writeln!(ctx.out, "breakpoint {}: {} locations{note}", id.raw(), sites.len())?;
-                for site in sites {
-                    writeln!(ctx.out, "  {}", site_line(site.address, &site.position))?;
-                }
-            }
-        }
-        Ok(Flow::Continue)
+        let breakpoint = ctx.controller().set_breakpoint(location)?;
+        Ok(ResponseData::Breakpoint(Breakpoint::from(&breakpoint)))
     }
 }
 
@@ -171,8 +116,7 @@ impl ReplCommand for Delete
     {
         let id = parse_id("delete", args)?;
         ctx.controller().delete_breakpoint(id)?;
-        writeln!(ctx.out, "deleted breakpoint {}", id.raw())?;
-        Ok(Flow::Continue)
+        Ok(ResponseData::BreakpointDeleted(BreakpointDeleted::from(id)))
     }
 }
 
@@ -201,8 +145,10 @@ impl ReplCommand for Enable
     {
         let id = parse_id("enable", args)?;
         ctx.controller().enable_breakpoint(id)?;
-        writeln!(ctx.out, "enabled breakpoint {}", id.raw())?;
-        Ok(Flow::Continue)
+        Ok(ResponseData::BreakpointToggled(BreakpointToggled {
+            id: id.raw(),
+            enabled: true,
+        }))
     }
 }
 
@@ -231,8 +177,10 @@ impl ReplCommand for Disable
     {
         let id = parse_id("disable", args)?;
         ctx.controller().disable_breakpoint(id)?;
-        writeln!(ctx.out, "disabled breakpoint {}", id.raw())?;
-        Ok(Flow::Continue)
+        Ok(ResponseData::BreakpointToggled(BreakpointToggled {
+            id: id.raw(),
+            enabled: false,
+        }))
     }
 }
 
@@ -262,26 +210,7 @@ impl ReplCommand for Breakpoints
     {
         no_args("breakpoints", args)?;
         let breakpoints = ctx.controller().breakpoints()?;
-        if breakpoints.is_empty() {
-            writeln!(ctx.out, "no breakpoints")?;
-        }
-        for breakpoint in breakpoints {
-            let state = if breakpoint.enabled { "enabled" } else { "disabled" };
-            let head = format!("{} {}", breakpoint.id.raw(), breakpoint.location);
-            writeln!(ctx.out, "{head} {state} hits={}", breakpoint.hit_count)?;
-            if let Some(reason) = &breakpoint.pending {
-                writeln!(ctx.out, "  pending: {reason}")?;
-                continue;
-            }
-            // A single address location is already its own description.
-            if matches!(breakpoint.location, BreakpointLocation::Address(_)) && breakpoint.sites.len() == 1 {
-                continue;
-            }
-            for site in &breakpoint.sites {
-                writeln!(ctx.out, "  {}", site_line(site.address, &site.position))?;
-            }
-        }
-        Ok(Flow::Continue)
+        Ok(ResponseData::BreakpointsList(BreakpointsList::from(breakpoints.as_slice())))
     }
 }
 
@@ -362,22 +291,5 @@ mod tests
         );
         assert_eq!(parse_location("4096"), Ok(BreakpointLocation::Address(Address::new(4096))));
         assert!(parse_location("2024/x.rs").is_err(), "no line: not a function, not an address");
-    }
-
-    #[test]
-    fn positions_describe_what_is_known()
-    {
-        let full = SourcePosition {
-            function: Some("app::main".into()),
-            file: Some("/w/src/main.rs".into()),
-            line: Some(3),
-        };
-        assert_eq!(describe_position(&full), "app::main at /w/src/main.rs:3");
-        let name_only = SourcePosition {
-            function: Some("app::main".into()),
-            ..SourcePosition::default()
-        };
-        assert_eq!(describe_position(&name_only), "app::main");
-        assert_eq!(describe_position(&SourcePosition::default()), "");
     }
 }

@@ -1,15 +1,22 @@
-//! Text formatting shared by the commands.
+//! The plain-text renderer: every command's [`ResponseData`] payload as the lines the
+//! REPL prints.
 //!
-//! Every line is plain text without colour or timestamps, so batch output is
-//! deterministic and greppable. Addresses print as `0x` followed by lowercase hex
-//! without padding, except in the hexdump, whose row addresses are padded to 16 digits.
+//! Commands only execute and return their payload ([`commands`](super::commands)); [`Text`]
+//! turns it into text. Every line is plain text without colour or timestamps, so batch
+//! output is deterministic and greppable. Addresses print as `0x` followed by lowercase
+//! hex without padding, except in the register list, the backtrace, `globals` and the
+//! hexdump, which pad to 16 digits.
 
 use std::fmt::Write as _;
 
-use ferros_core::controller::StopDetails;
-use ferros_core::{Address, Architecture, Registers, SourcePosition, StopEvent};
-
-use super::commands::describe_position;
+use ferros_protocol::payloads::{
+    Backtrace, BreakpointToggled, Globals, Help, ImagesList, Locals, Memory, Print, Quit, QuitAction, RegisterSet,
+    Started, State, Status, ThreadSelected, ThreadsList,
+};
+use ferros_protocol::{
+    Breakpoint, BreakpointLocation, BreakpointSite, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
+    StopReason,
+};
 
 /// Bytes shown by `memory` when no length is given.
 pub const DEFAULT_MEMORY_LEN: usize = 64;
@@ -17,76 +24,310 @@ pub const DEFAULT_MEMORY_LEN: usize = 64;
 /// Bytes per hexdump row.
 pub const HEXDUMP_ROW: usize = 16;
 
-/// The lines describing `event`, from what the session knows about it (`details`, from
-/// `Controller::stop_details`).
+/// Renders command payloads as the REPL's plain text.
+#[derive(Debug, Clone, Copy)]
+pub struct Text<'a>
+{
+    /// Signals the program gets when it uses the terminal from its background process
+    /// group; a stop for one adds a hint on how to relaunch.
+    pub background_io: &'a [i32],
+}
+
+impl Text<'_>
+{
+    /// The text `command` (its canonical name) printed for `data`, given the `args` it
+    /// ran with. Every line ends with a newline; a payload with nothing to say is empty.
+    #[must_use]
+    pub fn render(&self, command: &str, args: &str, data: &ResponseData) -> String
+    {
+        let mut text = String::new();
+        match data {
+            ResponseData::Stop(stop) => self.stop_lines(&mut text, stop),
+            ResponseData::Launched(started) => relaunched(&mut text, started),
+            // `interrupt` at the prompt answers with the state it found.
+            ResponseData::Status(_) if command == "interrupt" => text.push_str("the process is already stopped\n"),
+            ResponseData::Status(status) => self.status(&mut text, status),
+            ResponseData::Quit(quit) => text.push_str(&released(quit).map(|line| line + "\n").unwrap_or_default()),
+            ResponseData::Breakpoint(breakpoint) => added(&mut text, breakpoint),
+            ResponseData::BreakpointDeleted(deleted) => line(&mut text, format_args!("deleted breakpoint {}", deleted.id)),
+            ResponseData::BreakpointToggled(BreakpointToggled { id, enabled }) => {
+                let verb = if *enabled { "enabled" } else { "disabled" };
+                line(&mut text, format_args!("{verb} breakpoint {id}"));
+            }
+            ResponseData::BreakpointsList(list) => breakpoints(&mut text, &list.breakpoints),
+            ResponseData::Registers(registers) => text.push_str(&format_registers(registers)),
+            ResponseData::Memory(memory) => text.push_str(&hexdump_memory(memory)),
+            ResponseData::ThreadsList(list) => threads(&mut text, list),
+            ResponseData::ThreadSelected(selected) => thread(&mut text, args.is_empty(), selected),
+            ResponseData::Backtrace(Backtrace { frames, .. }) => {
+                for frame in frames {
+                    line(&mut text, format_args!("{}", format_frame(frame)));
+                }
+            }
+            ResponseData::FrameSelected(selected) => line(&mut text, format_args!("{}", format_frame(&selected.frame))),
+            ResponseData::ImagesList(list) => images(&mut text, list),
+            ResponseData::Help(help) => self::help(&mut text, help),
+            ResponseData::Locals(locals) => self::locals(&mut text, locals),
+            ResponseData::Print(print) => self::print(&mut text, print),
+            ResponseData::Globals(globals) => self::globals(&mut text, globals),
+            ResponseData::ValueChildren(page) => {
+                for child in &page.children {
+                    variable_line(&mut text, &child.name, child.type_name.as_deref(), &child.value);
+                }
+            }
+        }
+        text
+    }
+
+    /// The lines of a stop, then a hint when it is a signal for using the terminal from
+    /// the background.
+    fn stop_lines(&self, text: &mut String, stop: &Stop)
+    {
+        line(text, format_args!("{}", describe_stop(stop)));
+        if stop.reason == StopReason::Signal && stop.signal.is_some_and(|signal| self.background_io.contains(&signal)) {
+            text.push_str(
+                "  the program used the terminal from its background process group; relaunch with `--stdin FILE`, or with \
+                 `--terminal` to type its input\n",
+            );
+        }
+    }
+
+    /// `status: <state>`, then the last stop indented.
+    #[allow(clippy::unused_self)]
+    fn status(&self, text: &mut String, status: &Status)
+    {
+        let (head, detail) = match status.state {
+            State::Stopped => {
+                let pid = status.pid.unwrap_or(0);
+                let head = match status.selected_thread {
+                    Some(thread) => format!("status: stopped (pid {pid}, thread {thread})"),
+                    None => format!("status: stopped (pid {pid})"),
+                };
+                let detail = match &status.last_stop {
+                    Some(stop) => describe_stop(stop),
+                    None if status.at_entry => "at entry".to_owned(),
+                    None => "no stop event".to_owned(),
+                };
+                (head, Some(detail))
+            }
+            State::Running => ("status: running".to_owned(), None),
+            State::Exited => ("status: exited".to_owned(), status.last_stop.as_ref().map(describe_stop)),
+            State::NotStarted => ("status: no process".to_owned(), None),
+        };
+        line(text, format_args!("{head}"));
+        if let Some(detail) = detail {
+            line(text, format_args!("  {detail}"));
+        }
+    }
+}
+
+/// Append `args` and a newline.
+fn line(text: &mut String, args: std::fmt::Arguments<'_>)
+{
+    let _ = text.write_fmt(args);
+    text.push('\n');
+}
+
+/// The line for a released process: `killed process <pid>` or `detached from process
+/// <pid>`; `None` when there was none.
+#[must_use]
+pub fn released(quit: &Quit) -> Option<String>
+{
+    let pid = quit.pid?;
+    match quit.action {
+        QuitAction::Killed => Some(format!("killed process {pid}")),
+        QuitAction::Detached => Some(format!("detached from process {pid}")),
+        QuitAction::None => None,
+    }
+}
+
+/// `run` after an exit: the new process, then each breakpoint left pending in it.
+fn relaunched(text: &mut String, started: &Started)
+{
+    line(
+        text,
+        format_args!(
+            "launched process {} (stopped at entry; address breakpoints were cleared)",
+            started.pid
+        ),
+    );
+    // A breakpoint that did not resolve in the new process would never stop it.
+    for breakpoint in &started.pending_breakpoints {
+        if let Some(reason) = &breakpoint.pending {
+            let location = requested(&breakpoint.location);
+            line(text, format_args!("breakpoint {} at {location} is pending: {reason}", breakpoint.id));
+        }
+    }
+}
+
+/// The location as the user wrote it: `<file>:<line>`, `<function>` or `*<address>`.
+fn requested(location: &BreakpointLocation) -> String
+{
+    ferros_core::BreakpointLocation::from(location).to_string()
+}
+
+/// `break`: the new breakpoint and its sites, or why it is pending.
+fn added(text: &mut String, breakpoint: &Breakpoint)
+{
+    let id = breakpoint.id;
+    if let Some(reason) = &breakpoint.pending {
+        let location = requested(&breakpoint.location);
+        line(text, format_args!("breakpoint {id} at {location} (pending: {reason})"));
+        return;
+    }
+    let note = match (&breakpoint.location, breakpoint.sites.first().and_then(|site| site.line)) {
+        (BreakpointLocation::Line { line, .. }, Some(used)) if used != *line => format!(" (line {line} has no code)"),
+        _ => String::new(),
+    };
+    match breakpoint.sites.as_slice() {
+        [site] => line(text, format_args!("breakpoint {id} at {}{note}", site_line(site))),
+        sites => {
+            line(text, format_args!("breakpoint {id}: {} locations{note}", sites.len()));
+            for site in sites {
+                line(text, format_args!("  {}", site_line(site)));
+            }
+        }
+    }
+}
+
+/// `breakpoints`: one line per breakpoint, then its sites or why it is pending.
+fn breakpoints(text: &mut String, breakpoints: &[Breakpoint])
+{
+    if breakpoints.is_empty() {
+        text.push_str("no breakpoints\n");
+    }
+    for breakpoint in breakpoints {
+        let state = if breakpoint.enabled { "enabled" } else { "disabled" };
+        let head = format!("{} {}", breakpoint.id, requested(&breakpoint.location));
+        line(text, format_args!("{head} {state} hits={}", breakpoint.hit_count));
+        if let Some(reason) = &breakpoint.pending {
+            line(text, format_args!("  pending: {reason}"));
+            continue;
+        }
+        // A single address location is already its own description.
+        if matches!(breakpoint.location, BreakpointLocation::Address { .. }) && breakpoint.sites.len() == 1 {
+            continue;
+        }
+        for site in &breakpoint.sites {
+            line(text, format_args!("  {}", site_line(site)));
+        }
+    }
+}
+
+/// One line for a site: `<address>` followed by `: <position>` when that is known.
+fn site_line(site: &BreakpointSite) -> String
+{
+    let position = SourcePosition {
+        function: site.function.clone(),
+        file: site.file.clone(),
+        line: site.line,
+    };
+    let described = describe_position(&position);
+    if described.is_empty() {
+        site.address.to_string()
+    } else {
+        format!("{}: {described}", site.address)
+    }
+}
+
+/// `<function> at <file>:<line>`, or the parts of it that are known; empty when none is.
+#[must_use]
+pub fn describe_position(position: &SourcePosition) -> String
+{
+    let mut text = String::new();
+    if let Some(function) = &position.function {
+        text.push_str(function);
+    }
+    if let Some(file) = &position.file {
+        if !text.is_empty() {
+            text.push_str(" at ");
+        }
+        text.push_str(file);
+        if let Some(line) = position.line {
+            let _ = write!(text, ":{line}");
+        }
+    }
+    text
+}
+
+/// The lines describing `stop`.
 ///
 /// A breakpoint stop names the logical breakpoint, then, when known, the function and
 /// `file:line` of the stop on a second line and that source line's text on a third (when
 /// the file is readable). A single-step stop (`stepi`, `next`, `step`, `finish`) shows the
 /// stepped thread's pc and adds the same function, `file:line` and source text when known.
-/// Every lookup is best effort.
-pub fn describe_stop(event: &StopEvent, details: &StopDetails) -> String
+#[must_use]
+pub fn describe_stop(stop: &Stop) -> String
 {
-    match event {
-        StopEvent::Breakpoint { thread, pc } => {
-            let head = match &details.breakpoint {
-                Some(hit) => format!(
-                    "stopped: breakpoint {} at {:#x} (thread {})",
-                    hit.id.raw(),
-                    pc.value(),
-                    thread.raw()
-                ),
-                None => format!("stopped: trap at {:#x} (thread {})", pc.value(), thread.raw()),
+    let on_thread = |head: String| match stop.thread_id {
+        Some(thread) => format!("{head} (thread {thread})"),
+        None => head,
+    };
+    match stop.reason {
+        StopReason::Breakpoint => {
+            let pc = stop.pc.unwrap_or(HexAddress(0));
+            let head = match stop.breakpoint_id {
+                Some(id) => on_thread(format!("stopped: breakpoint {id} at {pc}")),
+                None => on_thread(format!("stopped: trap at {pc}")),
             };
-            with_position(head, &details.position)
+            with_position(head, stop)
         }
-        StopEvent::SingleStep { thread } => match details.pc {
-            // After a source-level step, show where it landed, as a breakpoint stop does.
-            Some(pc) => with_position(
-                format!("stopped: step at {:#x} (thread {})", pc.value(), thread.raw()),
-                &details.position,
-            ),
-            None => format!("stopped: step (thread {})", thread.raw()),
+        // After a source-level step, show where it landed, as a breakpoint stop does.
+        StopReason::SingleStep => match stop.pc {
+            Some(pc) => with_position(on_thread(format!("stopped: step at {pc}")), stop),
+            None => on_thread("stopped: step".to_owned()),
         },
-        StopEvent::Signal { thread, signal } => format!("stopped: signal {signal} (thread {})", thread.raw()),
-        StopEvent::Fault { thread, kind, .. } => match details.pc {
-            Some(pc) => format!("stopped: {kind} at {:#x} (thread {})", pc.value(), thread.raw()),
-            None => format!("stopped: {kind} (thread {})", thread.raw()),
-        },
-        StopEvent::Interrupted { thread } => match thread {
-            Some(thread) => format!("stopped: interrupted (thread {})", thread.raw()),
-            None => "stopped: interrupted".to_owned(),
-        },
-        StopEvent::Exited { code } => format!("process exited with status {code}"),
-        StopEvent::Killed { signal } => format!("process killed by signal {signal}"),
-        StopEvent::Other { thread, reason } => match thread {
-            Some(thread) => format!("stopped: {reason} (thread {})", thread.raw()),
-            None => format!("stopped: {reason}"),
-        },
-        other => format!("stopped: {other:?}"),
+        StopReason::Signal => on_thread(format!("stopped: signal {}", stop.signal.unwrap_or(0))),
+        StopReason::Fault => {
+            let kind = fault_name(stop.fault_kind);
+            match stop.pc {
+                Some(pc) => on_thread(format!("stopped: {kind} at {pc}")),
+                None => on_thread(format!("stopped: {kind}")),
+            }
+        }
+        StopReason::Interrupted => on_thread("stopped: interrupted".to_owned()),
+        StopReason::Exited => format!("process exited with status {}", stop.exit_code.unwrap_or(0)),
+        StopReason::Killed => format!("process killed by signal {}", stop.signal.unwrap_or(0)),
+        StopReason::Other => on_thread(format!("stopped: {}", stop.detail.as_deref().unwrap_or("unknown"))),
     }
 }
 
-/// `head`, then `position` and its source line on their own lines when known.
-fn with_position(mut text: String, position: &SourcePosition) -> String
+/// A fault kind as `ferros_core::FaultKind` displays it.
+fn fault_name(kind: Option<ferros_protocol::FaultKind>) -> &'static str
 {
+    use ferros_protocol::FaultKind;
+    match kind {
+        Some(FaultKind::MemoryAccess) => "memory access fault",
+        Some(FaultKind::IllegalInstruction) => "illegal instruction",
+        Some(FaultKind::Arithmetic) => "arithmetic fault",
+        Some(FaultKind::Other) | None => "fault",
+    }
+}
+
+/// `head`, then the stop's position and its source line on their own lines when known.
+fn with_position(mut text: String, stop: &Stop) -> String
+{
+    let Some(position) = &stop.location else {
+        return text;
+    };
     let described = describe_position(position);
     if !described.is_empty() {
         let _ = write!(text, "\n  {described}");
     }
-    if let Some(source) = source_line(position) {
-        let _ = write!(text, "\n  {source}");
+    if let (Some(line), Some(source)) = (position.line, &stop.source_line) {
+        let _ = write!(text, "\n  {line}  {source}");
     }
     text
 }
 
-/// `<line>  <text>` for the source line of `position`, when its file is an absolute path
-/// that can be read and has that line. Trailing whitespace is dropped.
+/// The text of the source line of `position`, trailing whitespace dropped, when its file
+/// is an absolute path that can be read and has that line.
 ///
 /// A relative path in debug info (std's `library/...`, a relative compilation directory)
 /// is relative to the build, not to ferros's current directory, so reading it here could
-/// print a line of an unrelated file; no source text is shown for it.
-pub fn source_line(position: &SourcePosition) -> Option<String>
+/// show a line of an unrelated file; no source text is read for it.
+#[must_use]
+pub fn source_text(position: &ferros_core::SourcePosition) -> Option<String>
 {
     let (file, line) = (position.file.as_ref()?, position.line?);
     if !std::path::Path::new(file).is_absolute() {
@@ -94,36 +335,42 @@ pub fn source_line(position: &SourcePosition) -> Option<String>
     }
     let text = std::fs::read_to_string(file).ok()?;
     let source = text.lines().nth(usize::try_from(line).ok()?.checked_sub(1)?)?;
-    Some(format!("{line}  {}", source.trim_end()))
+    Some(source.trim_end().to_owned())
 }
 
-/// The registers of one thread, one per line: `pc`, `sp`, `fp`, `lr` and `cpsr`, then
-/// the general registers `x0`..`x28` (arm64; other architectures print `r0`.. for each
-/// general register).
-pub fn format_registers(registers: &Registers) -> String
+/// The registers of one thread, one per line: `pc`, `sp`, `fp`, `lr` (arm64), the status
+/// register (`cpsr` or `flags`), then the general registers (`x0`..`x28` on arm64, `r0`..
+/// otherwise).
+#[must_use]
+pub fn format_registers(registers: &RegisterSet) -> String
 {
     let mut text = String::new();
-    let mut line = |name: &str, value: u64| {
-        let _ = writeln!(text, "{name:<4} {value:#018x}");
+    let mut line = |name: &str, value: HexAddress| {
+        let _ = writeln!(text, "{name:<4} {:#018x}", value.0);
     };
-    line("pc", registers.pc.value());
-    line("sp", registers.sp.value());
-    line("fp", registers.fp.value());
-    if registers.architecture() == Architecture::Arm64 {
-        if let Some(&lr) = registers.general.get(30) {
-            line("lr", lr);
-        }
-        line("cpsr", registers.status);
-        for (index, value) in registers.general.iter().take(29).enumerate() {
-            line(&format!("x{index}"), *value);
-        }
-    } else {
-        line("flags", registers.status);
-        for (index, value) in registers.general.iter().enumerate() {
-            line(&format!("r{index}"), *value);
-        }
+    line("pc", registers.pc);
+    line("sp", registers.sp);
+    line("fp", registers.fp);
+    if let Some(lr) = registers.lr {
+        line("lr", lr);
+    }
+    line(&registers.status_name, registers.status);
+    for register in &registers.general {
+        line(&register.name, register.value);
     }
     text
+}
+
+/// The hexdump of the bytes of `memory`.
+fn hexdump_memory(memory: &Memory) -> String
+{
+    let bytes: Vec<u8> = memory
+        .hex
+        .as_bytes()
+        .chunks(2)
+        .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect();
+    hexdump(memory.address.0, &bytes)
 }
 
 /// A hexdump of `bytes` read at `start`: 16 bytes per row, the row address, the bytes
@@ -132,11 +379,12 @@ pub fn format_registers(registers: &Registers) -> String
 /// ```text
 /// 0x0000000000001000  48 65 6c 6c 6f 00 01 02 03 04 05 06 07 08 09 0a  |Hello...........|
 /// ```
-pub fn hexdump(start: Address, bytes: &[u8]) -> String
+#[must_use]
+pub fn hexdump(start: u64, bytes: &[u8]) -> String
 {
     let mut text = String::new();
     for (row, chunk) in bytes.chunks(HEXDUMP_ROW).enumerate() {
-        let address = start.value().wrapping_add((row * HEXDUMP_ROW) as u64);
+        let address = start.wrapping_add((row * HEXDUMP_ROW) as u64);
         let _ = write!(text, "{address:#018x} ");
         for column in 0..HEXDUMP_ROW {
             match chunk.get(column) {
@@ -159,14 +407,138 @@ pub fn hexdump(start: Address, bytes: &[u8]) -> String
     text
 }
 
+/// `threads`: `<marker> <index> thread <tid>`, the marker `*` for the selected thread.
+fn threads(text: &mut String, list: &ThreadsList)
+{
+    for thread in &list.threads {
+        let marker = if thread.selected { '*' } else { ' ' };
+        line(text, format_args!("{marker} {} thread {}", thread.index, thread.thread_id));
+    }
+}
+
+/// `thread`: the selected thread (`shown`, without an index), or the one just selected.
+fn thread(text: &mut String, shown: bool, selected: &ThreadSelected)
+{
+    match (selected.index, selected.thread_id) {
+        (Some(index), Some(thread)) if shown => line(text, format_args!("thread {index} (thread {thread})")),
+        (Some(index), Some(thread)) => line(text, format_args!("selected thread {index} (thread {thread})")),
+        _ => text.push_str("no thread is selected\n"),
+    }
+}
+
+/// `#<index> <pc>[ *] in <function> at <file>:<line>[ [inlined]]`.
+///
+/// `*` after the address marks the selected frame.
+#[must_use]
+pub fn format_frame(frame: &Frame) -> String
+{
+    // Built in pieces: one `format!` with the name as well trips `large_stack_arrays`.
+    let mut line = format!("#{} {:#018x}", frame.index, frame.pc.0);
+    if frame.selected {
+        line.push_str(" *");
+    }
+    line.push_str(" in ");
+    line.push_str(frame.function.as_deref().unwrap_or("??"));
+    if let Some(location) = &frame.location {
+        line.push_str(" at ");
+        line.push_str(&location.file);
+        if let Some(number) = location.line {
+            line.push(':');
+            line.push_str(&number.to_string());
+        }
+    }
+    if frame.kind == FrameKind::Inlined {
+        line.push_str(" [inlined]");
+    }
+    line
+}
+
+/// `images`: `<load address> <path>`.
+fn images(text: &mut String, list: &ImagesList)
+{
+    for image in &list.images {
+        line(text, format_args!("{} {}", image.load_address, image.path));
+    }
+}
+
+/// `help`: one command's details, or every command with its summary.
+fn help(text: &mut String, help: &Help)
+{
+    if let [entry] = help.commands.as_slice()
+        && let Some(details) = &entry.help
+    {
+        line(text, format_args!("{details}"));
+        return;
+    }
+    let width = help.commands.iter().map(|entry| entry.name.len()).max().unwrap_or(0);
+    for entry in &help.commands {
+        line(text, format_args!("{:<width$}  {}", entry.name, entry.summary));
+    }
+}
+
+/// `<name>: <type> = <value>`, `?` for an unknown type.
+fn variable_line(text: &mut String, name: &str, type_name: Option<&str>, value: &str)
+{
+    line(text, format_args!("{name}: {} = {value}", type_name.unwrap_or("?")));
+}
+
+/// `locals`: one line per variable.
+fn locals(text: &mut String, locals: &Locals)
+{
+    if locals.variables.is_empty() {
+        text.push_str("No variables in scope.\n");
+    }
+    for variable in &locals.variables {
+        variable_line(text, &variable.name, variable.type_name.as_deref(), &variable.value);
+    }
+}
+
+/// `print`: `<path>: <type> = <value>`, naming the static the root resolved to.
+fn print(text: &mut String, print: &Print)
+{
+    let variable = &print.variable;
+    // Name the static the root resolved to, so a short name that matched a static of
+    // another module or crate shows which one.
+    let name = match &print.static_name {
+        Some(name) => format!("{} (static {name})", print.path),
+        None => print.path.clone(),
+    };
+    variable_line(text, &name, variable.type_name.as_deref(), &variable.value);
+}
+
+/// `globals`: `<name>: <type> = <value> @ <address>`, the address padded to 16 digits.
+fn globals(text: &mut String, globals: &Globals)
+{
+    if globals.statics.is_empty() {
+        match &globals.filter {
+            Some(filter) => line(text, format_args!("No statics matching '{filter}'.")),
+            None => text.push_str("No statics.\n"),
+        }
+    }
+    for found in &globals.statics {
+        let variable = &found.variable;
+        // Written in pieces: one `format!` with every argument trips `large_stack_arrays`.
+        let _ = write!(text, "{}: {}", variable.name, variable.type_name.as_deref().unwrap_or("?"));
+        let _ = write!(text, " = {}", variable.value);
+        if let Some(address) = found.address {
+            let _ = write!(text, " @ {:#018x}", address.0);
+        }
+        text.push('\n');
+    }
+}
+
 #[cfg(test)]
 mod tests
 {
+    use ferros_core::{
+        Address, Architecture, FrameId, SourceLocation, StackFrame, SymbolLanguage, SymbolName, ThreadId,
+    };
+
     use super::*;
 
-    fn position(file: String, line: u32) -> SourcePosition
+    fn position(file: String, line: u32) -> ferros_core::SourcePosition
     {
-        SourcePosition {
+        ferros_core::SourcePosition {
             function: None,
             file: Some(file),
             line: Some(line),
@@ -180,11 +552,11 @@ mod tests
     {
         let manifest = env!("CARGO_MANIFEST_DIR");
         let absolute = format!("{manifest}/Cargo.toml");
-        assert_eq!(source_line(&position(absolute, 1)).as_deref(), Some("1  [package]"));
+        assert_eq!(source_text(&position(absolute, 1)).as_deref(), Some("[package]"));
         // The test runs in the crate directory, where this relative path exists.
         assert!(std::path::Path::new("Cargo.toml").exists());
-        assert_eq!(source_line(&position("Cargo.toml".into(), 1)), None);
-        assert_eq!(source_line(&position("library/core/src/num/mod.rs".into(), 1)), None);
+        assert_eq!(source_text(&position("Cargo.toml".into(), 1)), None);
+        assert_eq!(source_text(&position("library/core/src/num/mod.rs".into(), 1)), None);
     }
 
     #[test]
@@ -192,7 +564,7 @@ mod tests
     {
         let mut bytes = b"Hello".to_vec();
         bytes.extend(0u8..14);
-        let text = hexdump(Address::new(0x1000), &bytes);
+        let text = hexdump(0x1000, &bytes);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines,
@@ -201,24 +573,119 @@ mod tests
                 "0x0000000000001010  0b 0c 0d                                         |...|",
             ]
         );
+        // The `memory` payload carries the same bytes as hex.
+        let memory = Memory::new(Address::new(0x1000), &bytes);
+        assert_eq!(hexdump_memory(&memory), text);
     }
 
     #[test]
     fn hexdump_of_nothing_is_empty()
     {
-        assert_eq!(hexdump(Address::new(0x10), &[]), "");
+        assert_eq!(hexdump(0x10, &[]), "");
     }
 
     #[test]
     fn registers_list_arm64_names()
     {
-        let mut registers = Registers::new().with_arch(Architecture::Arm64);
+        let mut registers = ferros_core::Registers::new().with_arch(Architecture::Arm64);
         registers.general = (0..31).collect();
         registers.pc = Address::new(0x1234);
-        let text = format_registers(&registers);
+        let text = format_registers(&RegisterSet::new(ThreadId(1), &registers));
         assert!(text.starts_with("pc   0x0000000000001234\n"), "{text}");
-        assert!(text.contains("\nlr   0x000000000000001e\n"), "{text}");
+        assert!(text.contains("\nlr   0x000000000000001e\ncpsr "), "{text}");
         assert!(text.contains("\nx28  0x000000000000001c\n"), "{text}");
         assert!(!text.contains("x29"), "{text}");
+    }
+
+    #[test]
+    fn positions_describe_what_is_known()
+    {
+        let full = SourcePosition {
+            function: Some("app::main".into()),
+            file: Some("/w/src/main.rs".into()),
+            line: Some(3),
+        };
+        assert_eq!(describe_position(&full), "app::main at /w/src/main.rs:3");
+        let name_only = SourcePosition {
+            function: Some("app::main".into()),
+            ..SourcePosition::default()
+        };
+        assert_eq!(describe_position(&name_only), "app::main");
+        assert_eq!(describe_position(&SourcePosition::default()), "");
+    }
+
+    fn frame(kind: ferros_core::FrameKind, name: Option<&str>, line: Option<u32>) -> StackFrame
+    {
+        let thread = ThreadId::from(1);
+        StackFrame {
+            id: FrameId::new(thread, 0, 0, Address::new(0x1000), Address::new(0x2000)),
+            thread,
+            index: 3,
+            kind,
+            pc: Address::new(0x1000),
+            sp: Address::new(0x2000),
+            fp: Address::ZERO,
+            return_address: None,
+            symbol: name.map(|name| SymbolName::from_debug_info(name.to_owned(), None, SymbolLanguage::Rust)),
+            location: line.map(|line| SourceLocation {
+                file: "src/main.rs".to_owned(),
+                line: Some(line),
+                column: None,
+            }),
+            parameters: Vec::new(),
+            status: ferros_core::FrameStatus::Complete,
+        }
+    }
+
+    fn show(frame: &StackFrame, selected: bool) -> String
+    {
+        format_frame(&Frame::new(frame, selected))
+    }
+
+    #[test]
+    fn frames_format_with_location_and_inlined_marker()
+    {
+        use ferros_core::FrameKind as Kind;
+        let main = frame(Kind::Physical, Some("app::main"), Some(7));
+        assert_eq!(show(&main, false), "#3 0x0000000000001000 in app::main at src/main.rs:7");
+        assert_eq!(show(&main, true), "#3 0x0000000000001000 * in app::main at src/main.rs:7");
+        let physical = FrameId::new(ThreadId::from(1), 0, 0, Address::new(0x1000), Address::new(0x2000));
+        assert_eq!(
+            show(&frame(Kind::Inlined { physical, depth: 0 }, Some("app::f"), Some(2)), false),
+            "#3 0x0000000000001000 in app::f at src/main.rs:2 [inlined]"
+        );
+        assert_eq!(show(&frame(Kind::Physical, None, None), false), "#3 0x0000000000001000 in ??");
+        // A name from the symbol table only has no location to print.
+        assert_eq!(
+            show(&frame(Kind::Physical, Some("_pthread_start"), None), false),
+            "#3 0x0000000000001000 in _pthread_start"
+        );
+    }
+
+    /// A breakpoint stop names the breakpoint, then its position and source line; a
+    /// background-terminal signal adds the relaunch hint.
+    #[test]
+    fn stops_render_as_before()
+    {
+        let mut stop = Stop::new(StopReason::Breakpoint);
+        stop.thread_id = Some(7);
+        stop.pc = Some(HexAddress(0x10));
+        stop.breakpoint_id = Some(2);
+        stop.location = Some(SourcePosition {
+            function: Some("app::main".into()),
+            file: Some("/w/main.rs".into()),
+            line: Some(4),
+        });
+        stop.source_line = Some("let x = 1;".into());
+        assert_eq!(
+            describe_stop(&stop),
+            "stopped: breakpoint 2 at 0x10 (thread 7)\n  app::main at /w/main.rs:4\n  4  let x = 1;"
+        );
+        let text = Text { background_io: &[22] };
+        let mut signal = Stop::new(StopReason::Signal);
+        signal.thread_id = Some(7);
+        signal.signal = Some(22);
+        let rendered = text.render("continue", "", &ResponseData::Stop(signal));
+        assert!(rendered.starts_with("stopped: signal 22 (thread 7)\n  the program used the terminal"), "{rendered}");
     }
 }

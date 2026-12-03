@@ -1,10 +1,11 @@
 //! Process control: `run`, `continue`, `interrupt`, `kill`, `status`, `quit`.
 
 use ferros_core::SessionState;
+use ferros_protocol::ResponseData;
+use ferros_protocol::payloads::Started;
 
-use super::{CommandError, CommandResult, Flow, ReplCommand, no_args};
-use crate::repl::output::describe_stop;
-use crate::repl::{Ctx, Target};
+use super::{CommandError, CommandResult, ReplCommand, no_args};
+use crate::repl::{Ctx, Target, release};
 
 /// `run`: start the program, or restart it after it exited.
 pub struct Run;
@@ -37,25 +38,23 @@ impl ReplCommand for Run
         match status.state {
             SessionState::Stopped if status.at_entry => {}
             SessionState::Stopped | SessionState::Running => {
-                return Err(CommandError::new("the program has already started (use 'continue')"));
+                return Err(CommandError::invalid("the program has already started (use 'continue')"));
             }
             SessionState::NotStarted | SessionState::Exited => {
                 if !matches!(status.target, Some(Target::Launch(_))) {
-                    return Err(CommandError::new("an attached process cannot be restarted"));
+                    return Err(CommandError::invalid("an attached process cannot be restarted"));
                 }
                 let pid = ctx.controller().relaunch()?;
-                writeln!(ctx.out, "launched process {} (stopped at entry; address breakpoints were cleared)", pid.0)?;
-                // A breakpoint that did not resolve in the new process would never stop it.
-                for breakpoint in ctx.controller().breakpoints()? {
-                    if let Some(reason) = &breakpoint.pending {
-                        writeln!(ctx.out, "breakpoint {} at {} is pending: {reason}", breakpoint.id.raw(), breakpoint.location)?;
-                    }
-                }
-                return Ok(Flow::Continue);
+                let pending: Vec<_> = ctx
+                    .controller()
+                    .breakpoints()?
+                    .into_iter()
+                    .filter(|breakpoint| breakpoint.pending.is_some())
+                    .collect();
+                return Ok(ResponseData::Launched(Started::new(pid, &pending)));
             }
         }
-        ctx.resume_and_wait(None)?;
-        Ok(Flow::Continue)
+        Ok(ResponseData::Stop(ctx.resume_and_wait(None)?))
     }
 }
 
@@ -87,8 +86,7 @@ impl ReplCommand for Continue
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("continue", args)?;
-        ctx.resume_and_wait(None)?;
-        Ok(Flow::Continue)
+        Ok(ResponseData::Stop(ctx.resume_and_wait(None)?))
     }
 }
 
@@ -117,8 +115,8 @@ impl ReplCommand for Interrupt
     {
         no_args("interrupt", args)?;
         ctx.controller().interrupt()?;
-        writeln!(ctx.out, "the process is already stopped")?;
-        Ok(Flow::Continue)
+        // Commands run only while the program is stopped, so the answer is its state.
+        Ok(ResponseData::Status(ctx.status_data()?))
     }
 }
 
@@ -149,8 +147,7 @@ impl ReplCommand for Kill
         let event = ctx.controller().kill()?;
         // The kill drained the program's captured output; it precedes the banner.
         ctx.debugger.print_queued_output(ctx.err);
-        ctx.print_stop(&event)?;
-        Ok(Flow::Continue)
+        Ok(ResponseData::Stop(ctx.stop(&event)?))
     }
 }
 
@@ -178,36 +175,7 @@ impl ReplCommand for Status
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("status", args)?;
-        let status = ctx.status()?;
-        let details = |ctx: &Ctx<'_>, event: &ferros_core::StopEvent| -> Result<String, CommandError> {
-            Ok(describe_stop(event, &ctx.controller().stop_details(event.clone())?))
-        };
-        let (head, detail) = match status.state {
-            SessionState::Stopped => {
-                let pid = status.pid.map_or(0, |pid| pid.0);
-                let head = match status.selected_thread {
-                    Some(thread) => format!("status: stopped (pid {pid}, thread {})", thread.raw()),
-                    None => format!("status: stopped (pid {pid})"),
-                };
-                let detail = match &status.last_stop {
-                    Some(event) => details(ctx, event)?,
-                    None if status.at_entry => "at entry".to_owned(),
-                    None => "no stop event".to_owned(),
-                };
-                (head, Some(detail))
-            }
-            SessionState::Running => ("status: running".to_owned(), None),
-            SessionState::Exited => (
-                "status: exited".to_owned(),
-                status.last_stop.as_ref().map(|event| details(ctx, event)).transpose()?,
-            ),
-            SessionState::NotStarted => ("status: no process".to_owned(), None),
-        };
-        writeln!(ctx.out, "{head}")?;
-        if let Some(detail) = detail {
-            writeln!(ctx.out, "  {detail}")?;
-        }
-        Ok(Flow::Continue)
+        Ok(ResponseData::Status(ctx.status_data()?))
     }
 }
 
@@ -232,9 +200,10 @@ impl ReplCommand for Quit
          detached and keeps running. The end of input does the same."
     }
 
-    fn run(&self, _ctx: &mut Ctx<'_>, args: &str) -> CommandResult
+    fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("quit", args)?;
-        Ok(Flow::Quit)
+        ctx.quit = true;
+        Ok(ResponseData::Quit(release(ctx.debugger, ctx.err)?))
     }
 }

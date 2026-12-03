@@ -6,9 +6,9 @@
 //! A command only executes: it returns a [`ResponseData`] payload of JSON contract v1
 //! (`ferros-protocol`) or a [`CommandError`] carrying a stable [`ErrorCode`]. It prints
 //! nothing itself; the loop renders the payload as text with
-//! [`output::Text`](super::output::Text) (and the `--json` front end serializes it). The
-//! only output a command writes directly is the program's captured output, which is not
-//! the command's own.
+//! [`output::Text`](super::output::Text), and a JSON front end can serialize the same
+//! payload. The only output a command writes directly is the program's captured output,
+//! which is not the command's own.
 //!
 //! To add a command, implement [`ReplCommand`] in a new file of this directory (or an
 //! existing one), add one line to the `registry!` invocation at the bottom of this
@@ -20,30 +20,6 @@ use ferros_core::{Address, DebuggerError};
 use ferros_protocol::{ErrorCode, ErrorObject, ResponseData};
 
 use super::Ctx;
-
-/// What the loop does after a command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Flow
-{
-    /// Read the next command.
-    Continue,
-    /// Stop reading commands and end the session.
-    Quit,
-}
-
-impl Flow
-{
-    /// The flow after a command answered with `data`: [`Quit`](Self::Quit) after `quit`.
-    #[must_use]
-    pub fn after(data: &ResponseData) -> Self
-    {
-        if matches!(data, ResponseData::Quit(_)) {
-            Self::Quit
-        } else {
-            Self::Continue
-        }
-    }
-}
 
 /// Why a command failed: a protocol [`ErrorObject`]. The REPL prints its message as
 /// `error: <message>` on stderr.
@@ -62,20 +38,6 @@ impl CommandError
     pub fn invalid(message: impl Into<String>) -> Self
     {
         Self::new(ErrorCode::InvalidArgument, message)
-    }
-
-    /// The stable code of the error.
-    #[must_use]
-    pub fn code(&self) -> ErrorCode
-    {
-        self.0.code
-    }
-
-    /// The human-readable message.
-    #[must_use]
-    pub fn message(&self) -> &str
-    {
-        &self.0.message
     }
 }
 
@@ -103,7 +65,8 @@ impl From<std::io::Error> for CommandError
     }
 }
 
-/// Result of running one command: its response payload.
+/// Result of running one command: its response payload. A [`ResponseData::Quit`] ends
+/// the loop, which then releases the process and fills in what that did.
 pub type CommandResult = Result<ResponseData, CommandError>;
 
 /// One REPL command.
@@ -175,8 +138,6 @@ macro_rules! registry {
         pub static COMMANDS: &[&dyn ReplCommand] = &[$($(&$module::$command),*),*];
     };
 }
-
-pub use self::breakpoints::describe_position;
 
 registry! {
     process: [Run, Continue, Interrupt, Kill, Status, Quit],

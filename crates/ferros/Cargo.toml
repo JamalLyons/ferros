@@ -15,6 +15,7 @@ categories = ["development-tools"]
 clap = { version = "4.5.51", features = ["derive"] }
 
 ferros-core = { path = "../ferros-core" }
+ferros-protocol = { path = "../ferros-protocol" }
 ferros-utils = { path = "../ferros-utils" }
 rustyline = "17"
 ctrlc = "3.4"
@@ -29,5 +30,7 @@ workspace = true
 # feature, so the binary itself is never built with the mock.
 [dev-dependencies]
 ferros-core = { path = "../ferros-core", features = ["test-util"] }
+# DWARF for the mock image the payload unit test inspects.
+gimli = { version = "=0.32.3", default-features = false, features = ["write"] }
 # Cargo builds the CLI integration tests' binary with this feature enabled.
 ferros-utils = { path = "../ferros-utils", features = ["test-log-write-delay"] }

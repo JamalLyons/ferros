@@ -1,8 +1,9 @@
 //! Source and instruction stepping.
 
 use ferros_core::controller::ResumeMode;
+use ferros_protocol::{ErrorCode, ResponseData};
 
-use super::{CommandError, CommandResult, Flow, ReplCommand, no_args};
+use super::{CommandError, CommandResult, ReplCommand, no_args};
 use crate::repl::Ctx;
 
 /// `stepi`: execute one instruction of the selected thread.
@@ -33,9 +34,8 @@ impl ReplCommand for StepInstruction
         let thread = ctx
             .status()?
             .selected_thread
-            .ok_or_else(|| CommandError::new("no thread is selected"))?;
-        ctx.resume_and_wait(Some(thread))?;
-        Ok(Flow::Continue)
+            .ok_or_else(|| CommandError::new(ErrorCode::NoThreadSelected, "no thread is selected"))?;
+        Ok(ResponseData::Stop(ctx.resume_and_wait(Some(thread))?))
     }
 }
 
@@ -55,8 +55,7 @@ macro_rules! source_command {
             fn help(&self) -> &'static str { $help }
             fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
                 no_args(self.names()[0], args)?;
-                ctx.run_program(ResumeMode::$method)?;
-                Ok(Flow::Continue)
+                Ok(ResponseData::Stop(ctx.run_program(ResumeMode::$method)?))
             }
         }
     };

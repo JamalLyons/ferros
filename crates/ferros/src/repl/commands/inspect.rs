@@ -1,8 +1,11 @@
 //! State inspection: `registers`, `memory`.
 
-use super::{CommandError, CommandResult, Flow, ReplCommand, no_args, parse_address, parse_number};
+use ferros_protocol::payloads::{Memory as MemoryData, RegisterSet};
+use ferros_protocol::ResponseData;
+
+use super::{CommandError, CommandResult, ReplCommand, no_args, parse_address, parse_number};
 use crate::repl::Ctx;
-use crate::repl::output::{DEFAULT_MEMORY_LEN, format_registers, hexdump};
+use crate::repl::output::DEFAULT_MEMORY_LEN;
 
 /// Largest `memory` read, so a typo cannot ask for gigabytes.
 const MAX_MEMORY_LEN: u64 = 1 << 20;
@@ -32,8 +35,9 @@ impl ReplCommand for Registers
     {
         no_args("registers", args)?;
         let registers = ctx.controller().registers()?;
-        write!(ctx.out, "{}", format_registers(&registers))?;
-        Ok(Flow::Continue)
+        // The registers read are the selected thread's, so one is selected.
+        let thread = ctx.status()?.selected_thread.map_or(0, |thread| thread.raw());
+        Ok(ResponseData::Registers(RegisterSet::new(ferros_core::ThreadId(thread), &registers)))
     }
 }
 
@@ -62,20 +66,19 @@ impl ReplCommand for Memory
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let mut words = args.split_whitespace();
-        let address = parse_address(words.next().ok_or_else(|| CommandError::new("usage: memory <address> [len]"))?)?;
+        let address = parse_address(words.next().ok_or_else(|| CommandError::invalid("usage: memory <address> [len]"))?)?;
         let len = match words.next() {
             Some(text) => parse_number(text)?,
             None => DEFAULT_MEMORY_LEN as u64,
         };
         if words.next().is_some() {
-            return Err(CommandError::new("usage: memory <address> [len]"));
+            return Err(CommandError::invalid("usage: memory <address> [len]"));
         }
         if len == 0 || len > MAX_MEMORY_LEN {
-            return Err(CommandError::new(format!("length must be between 1 and {MAX_MEMORY_LEN}")));
+            return Err(CommandError::invalid(format!("length must be between 1 and {MAX_MEMORY_LEN}")));
         }
-        let len = usize::try_from(len).map_err(|_| CommandError::new("length too large"))?;
+        let len = usize::try_from(len).map_err(|_| CommandError::invalid("length too large"))?;
         let bytes = ctx.controller().read_memory(address, len)?;
-        write!(ctx.out, "{}", hexdump(address, &bytes))?;
-        Ok(Flow::Continue)
+        Ok(ResponseData::Memory(MemoryData::new(address, &bytes)))
     }
 }

@@ -1,9 +1,11 @@
 //! Inspect the values visible in the selected frame.
 
-use ferros_core::controller::{Evaluation, ValueOrigin};
+use ferros_core::controller::Evaluation;
 use ferros_core::values::path::Path;
+use ferros_protocol::payloads::{Locals as LocalsData, Print as PrintData};
+use ferros_protocol::ResponseData;
 
-use super::{CommandError, CommandResult, Flow, ReplCommand, no_args};
+use super::{CommandError, CommandResult, ReplCommand, no_args};
 use crate::repl::Ctx;
 
 /// `locals`: show the selected frame's variables.
@@ -30,14 +32,8 @@ impl ReplCommand for Locals
     {
         no_args("locals", args)?;
         let variables = ctx.controller().locals()?;
-        if variables.is_empty() {
-            writeln!(ctx.out, "No variables in scope.")?;
-        }
-        for variable in &variables {
-            let ty = variable.type_name.as_deref().unwrap_or("?");
-            writeln!(ctx.out, "{}: {ty} = {}", variable.name, variable.text)?;
-        }
-        Ok(Flow::Continue)
+        let frame = ctx.status()?.selected_frame;
+        Ok(ResponseData::Locals(LocalsData::new(frame, &variables)))
     }
 }
 
@@ -79,28 +75,19 @@ impl ReplCommand for Print
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         if args.is_empty() {
-            return Err(CommandError::new("usage: print <path>"));
+            return Err(CommandError::invalid("usage: print <path>"));
         }
-        let path = Path::parse(args).map_err(|error| CommandError::new(format!("invalid path '{args}': {error}")))?;
+        let path = Path::parse(args).map_err(|error| CommandError::invalid(format!("invalid path '{args}': {error}")))?;
         let value = match ctx.controller().evaluate(path.clone())? {
             Evaluation::Value(value) => value,
             Evaluation::NotFound => {
-                return Err(CommandError::new(format!(
+                return Err(CommandError::invalid(format!(
                     "no variable or static named '{}' in the selected frame",
                     path.root()
                 )));
             }
-            Evaluation::Invalid(error) => return Err(CommandError::new(format!("cannot evaluate '{path}': {error}"))),
+            Evaluation::Invalid(error) => return Err(CommandError::invalid(format!("cannot evaluate '{path}': {error}"))),
         };
-        let (ty, text) = (value.type_name.as_deref().unwrap_or("?"), &value.text);
-        // Name the static the root resolved to, so a short name that matched a static of
-        // another module or crate shows which one.
-        if matches!(value.origin, ValueOrigin::Static { .. }) {
-            write!(ctx.out, "{path} (static {}): ", value.name)?;
-        } else {
-            write!(ctx.out, "{path}: ")?;
-        }
-        writeln!(ctx.out, "{ty} = {text}")?;
-        Ok(Flow::Continue)
+        Ok(ResponseData::Print(PrintData::new(path.to_string(), &value)))
     }
 }

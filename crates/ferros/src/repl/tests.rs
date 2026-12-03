@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use ferros_core::backend::LoadedImage;
 use ferros_core::backend::mock::{MockBackend, MockCallKind, MockState, MockStop, arm64_registers};
-use ferros_core::objfile::mock::MockObjectFormat;
+use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat, MockObjectImage};
 use ferros_core::{Address, LaunchSpec, ProcessId, Session, StopEvent, ThreadId};
 
 use super::commands::{find, parse_address, parse_number};
@@ -538,4 +538,205 @@ fn history_path_prefers_ferros_history_then_home()
         Some(PathBuf::from("/home/u/.ferros_history"))
     );
     assert_eq!(history_path(None, None), None);
+}
+
+/// A session whose main executable has DWARF: a function `function` over `PC`, a `u8`
+/// local `x` in `x0` (7), and a static `app::LIMIT` (42). Returns the backend and the
+/// image file, removed on drop.
+fn dwarf_session() -> (Session, MockBackend, RemoveOnDrop)
+{
+    use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, DwarfUnit, EndianVec, Expression, Sections};
+    use gimli::{Encoding, Format, LittleEndian};
+
+    let mut dwarf = DwarfUnit::new(Encoding {
+        format: Format::Dwarf32,
+        version: 4,
+        address_size: 8,
+    });
+    let unit = &mut dwarf.unit;
+    let root = unit.root();
+    unit.get_mut(root)
+        .set(gimli::DW_AT_language, Attr::Language(gimli::DW_LANG_Rust));
+    unit.get_mut(root)
+        .set(gimli::DW_AT_low_pc, Attr::Address(DwarfAddress::Constant(IMAGE + 0x100)));
+    unit.get_mut(root).set(gimli::DW_AT_high_pc, Attr::Udata(0x30));
+    let function = unit.add(root, gimli::DW_TAG_subprogram);
+    unit.get_mut(function).set(gimli::DW_AT_name, Attr::String(b"function".to_vec()));
+    unit.get_mut(function)
+        .set(gimli::DW_AT_low_pc, Attr::Address(DwarfAddress::Constant(IMAGE + 0x100)));
+    unit.get_mut(function).set(gimli::DW_AT_high_pc, Attr::Udata(0x20));
+    let byte = unit.add(root, gimli::DW_TAG_base_type);
+    unit.get_mut(byte).set(gimli::DW_AT_name, Attr::String(b"u8".to_vec()));
+    unit.get_mut(byte).set(gimli::DW_AT_byte_size, Attr::Udata(1));
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let variable = |unit: &mut gimli::write::Unit, parent, name: &[u8], location: Expression| {
+        let id = unit.add(parent, gimli::DW_TAG_variable);
+        unit.get_mut(id).set(gimli::DW_AT_name, Attr::String(name.to_vec()));
+        unit.get_mut(id).set(gimli::DW_AT_type, Attr::UnitRef(byte));
+        unit.get_mut(id).set(gimli::DW_AT_location, Attr::Exprloc(location));
+    };
+    let mut register = Expression::new();
+    register.op_reg(gimli::Register(0));
+    variable(unit, function, b"x", register);
+    let krate = unit.add(root, gimli::DW_TAG_namespace);
+    unit.get_mut(krate).set(gimli::DW_AT_name, Attr::String(b"app".to_vec()));
+    let mut fixed = Expression::new();
+    fixed.op_addr(DwarfAddress::Constant(LIMIT));
+    variable(unit, krate, b"LIMIT", fixed);
+    let mut sections = Sections::new(EndianVec::new(LittleEndian));
+    dwarf.write(&mut sections).expect("write DWARF");
+
+    let mut file = MockObjectFile::new(IMAGE, IMAGE_SIZE);
+    for &id in ferros_core::objfile::DWARF_SECTIONS {
+        if let Some(data) = sections.get(id).filter(|data| !data.slice().is_empty()) {
+            file = file.with_dwarf(id, data.slice());
+        }
+    }
+    let path = std::env::temp_dir().join(format!("ferros-repl-payloads-{}.mock", std::process::id()));
+    std::fs::write(&path, file.to_bytes()).expect("write mock image");
+    let cleanup = RemoveOnDrop(path.clone());
+
+    let mut bytes = MockObjectImage::new(0..1, 0, 0).with_mapping(IMAGE, IMAGE_SIZE).header_bytes();
+    bytes.resize(usize::try_from(IMAGE_SIZE).expect("size"), 0);
+    bytes[usize::try_from(LIMIT - IMAGE).expect("offset")] = 42;
+    let mut registers = arm64_registers();
+    registers.pc = Address::new(PC);
+    registers.general[0] = 7;
+    // One frame record: the caller's frame pointer (none) and its return address.
+    registers.fp = Address::new(STACK);
+    registers.sp = Address::new(STACK);
+    let mut stack = vec![0u8; 64];
+    stack[8..16].copy_from_slice(&(PC + 0xc).to_le_bytes());
+    let mock = MockBackend::new()
+        .with_pid(ProcessId(42))
+        .with_thread(THREAD, registers)
+        .with_region(Address::new(IMAGE), "r-x", bytes)
+        .with_region(Address::new(STACK), "rw-", stack)
+        .with_image(LoadedImage {
+            path,
+            load_address: Address::new(IMAGE),
+            build_id: ferros_core::types::BuildIdentity::Unknown,
+            role: ferros_core::backend::ImageRole::MainExecutable,
+        });
+    (session(&mock), mock, cleanup)
+}
+
+const IMAGE: u64 = 0x1_0000_0000;
+const IMAGE_SIZE: u64 = 0x1000;
+const PC: u64 = IMAGE + 0x108;
+const LIMIT: u64 = IMAGE + 0x300;
+const STACK: u64 = 0x8000;
+
+/// Removes a file when dropped.
+struct RemoveOnDrop(std::path::PathBuf);
+
+impl Drop for RemoveOnDrop
+{
+    fn drop(&mut self)
+    {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Issue #455: every command in the registry answers with its own protocol payload type,
+/// and fails with a typed error code.
+#[test]
+fn every_command_returns_its_structured_payload()
+{
+    use ferros_protocol::{ErrorCode, ResponseData as Data, StopReason};
+
+    let (session, mock, _image) = dwarf_session();
+    let (mut debugger, _) =
+        Debugger::start(session, Target::Launch(LaunchSpec::new("/bin/prog")), TEST_TERMINAL_SIGNALS, None)
+            .expect("start");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let flag = AtomicBool::new(false);
+    let mut jobs = NoJobControl;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut run = |line: &str| {
+        let mut ctx = super::Ctx {
+            debugger: &mut debugger,
+            out: &mut out,
+            err: &mut err,
+            interrupt: &flag,
+            jobs: &mut jobs,
+            suspend: None,
+            quit: false,
+        };
+        let ran = super::run_line(&mut ctx, line).expect("a command");
+        if let Some(command) = ran.command {
+            seen.insert(command);
+        }
+        ran.result
+    };
+    let ok = |result: Result<Data, super::commands::CommandError>| result.expect("command succeeds");
+    let stop = |data: Data| match data {
+        Data::Stop(stop) => stop,
+        other => panic!("expected a stop, got {other:?}"),
+    };
+
+    assert!(matches!(ok(run("help")), Data::Help(help) if help.commands.len() == super::commands::COMMANDS.len()));
+    assert!(matches!(ok(run("help break")), Data::Help(help) if help.commands[0].help.is_some()));
+    assert!(matches!(ok(run("status")), Data::Status(status) if status.at_entry && status.pid == Some(42)));
+    assert!(matches!(ok(run("interrupt")), Data::Status(_)));
+    assert!(matches!(ok(run("registers")), Data::Registers(registers) if registers.pc.0 == PC && registers.thread_id == 7));
+    assert!(matches!(ok(run(&format!("memory {LIMIT:#x} 2"))), Data::Memory(memory) if memory.hex == "2a00"));
+    assert!(matches!(ok(run("threads")), Data::ThreadsList(list) if list.threads.len() == 1));
+    assert!(matches!(ok(run("thread")), Data::ThreadSelected(selected) if selected.thread_id == Some(7)));
+    assert!(matches!(ok(run("thread 0")), Data::ThreadSelected(selected) if selected.index == Some(0)));
+    assert!(matches!(ok(run("backtrace")), Data::Backtrace(trace) if trace.frames[0].function.as_deref() == Some("function")));
+    assert!(matches!(ok(run("frame")), Data::FrameSelected(selected) if selected.frame.index == 0));
+    assert!(matches!(ok(run("frame 0")), Data::FrameSelected(_)));
+    assert!(matches!(ok(run("up")), Data::FrameSelected(selected) if selected.frame.index == 1));
+    assert!(matches!(ok(run("down")), Data::FrameSelected(selected) if selected.frame.index == 0));
+    assert_eq!(run("down").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
+    assert!(matches!(ok(run("images")), Data::ImagesList(list) if list.images.len() == 1));
+    assert!(matches!(ok(run("locals")), Data::Locals(locals) if locals.variables[0].value == "7"));
+    assert!(matches!(ok(run("print x")), Data::Print(print) if !print.is_static && print.variable.value == "7"));
+    assert!(matches!(
+        ok(run("print LIMIT")),
+        Data::Print(print) if print.static_name.as_deref() == Some("app::LIMIT")
+    ));
+    assert!(matches!(
+        ok(run("globals")),
+        Data::Globals(globals) if globals.statics[0].file_address.0 == LIMIT && globals.statics[0].variable.value == "42"
+    ));
+
+    let site = IMAGE + 0x110;
+    assert!(matches!(ok(run(&format!("break *{site:#x}"))), Data::Breakpoint(breakpoint) if breakpoint.id == 1));
+    assert!(matches!(ok(run("disable 1")), Data::BreakpointToggled(toggled) if !toggled.enabled));
+    assert!(matches!(ok(run("enable 1")), Data::BreakpointToggled(toggled) if toggled.enabled));
+    assert!(matches!(ok(run("breakpoints")), Data::BreakpointsList(list) if list.breakpoints.len() == 1));
+    assert!(matches!(ok(run("delete 1")), Data::BreakpointDeleted(deleted) if deleted.id == 1));
+    assert_eq!(run("delete 1").map_err(|error| error.0.code), Err(ErrorCode::BreakpointNotFound));
+    assert_eq!(run("frobnicate").map_err(|error| error.0.code), Err(ErrorCode::UnknownCommand));
+
+    mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }).set_pc(THREAD, Address::new(PC + 4)));
+    assert_eq!(stop(ok(run("stepi"))).reason, StopReason::SingleStep);
+    for command in ["next", "step", "finish"] {
+        mock.script(MockStop::new(StopEvent::Signal {
+            thread: THREAD,
+            signal: 15,
+        }));
+        assert_eq!(stop(ok(run(command))).signal, Some(15), "{command}");
+    }
+    // `run` from the entry stop resumes; this program is no longer at entry.
+    assert_eq!(run("run").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 2,
+    }));
+    let interrupted = stop(ok(run("continue")));
+    assert_eq!((interrupted.signal, interrupted.suppressed), (Some(2), Some(true)));
+    assert_eq!(stop(ok(run("kill"))).reason, StopReason::Killed);
+    assert!(matches!(ok(run("run")), Data::Launched(started) if started.pid == 42));
+    assert!(matches!(
+        ok(run("quit")),
+        Data::Quit(quit) if quit.action == ferros_protocol::payloads::QuitAction::Killed
+    ));
+
+    let all: std::collections::BTreeSet<_> = super::commands::COMMANDS.iter().map(|command| command.names()[0]).collect();
+    assert_eq!(seen, all, "every registered command is exercised");
+    assert!(out.is_empty(), "commands print nothing themselves: {}", String::from_utf8_lossy(&out));
 }

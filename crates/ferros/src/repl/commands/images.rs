@@ -1,6 +1,9 @@
 //! Loaded images: `images`.
 
-use super::{CommandResult, Flow, ReplCommand, no_args};
+use ferros_protocol::ResponseData;
+use ferros_protocol::payloads::ImagesList;
+
+use super::{CommandResult, ReplCommand, no_args};
 use crate::repl::Ctx;
 
 /// `images`: the main executable and libraries with their load addresses.
@@ -28,9 +31,7 @@ impl ReplCommand for Images
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("images", args)?;
-        for image in ctx.controller().images()? {
-            writeln!(ctx.out, "{:#x} {}", image.load_address.value(), image.path.display())?;
-        }
-        Ok(Flow::Continue)
+        let images = ctx.controller().images()?;
+        Ok(ResponseData::ImagesList(ImagesList::from(images.as_slice())))
     }
 }

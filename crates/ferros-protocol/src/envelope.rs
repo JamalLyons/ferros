@@ -269,7 +269,10 @@ impl EventData
     pub fn from_controller(event: &ControllerEvent) -> Option<Self>
     {
         match event {
-            ControllerEvent::Continued => Some(Self::Continued(Continued::all())),
+            ControllerEvent::Continued { thread } => Some(Self::Continued(match thread {
+                Some(thread) => Continued::thread(*thread),
+                None => Continued::all(),
+            })),
             ControllerEvent::Stopped(stop) => Some(Self::Stopped(Stop::from(stop))),
             ControllerEvent::Exited(stop) => Exited::from_stop(stop).map(Self::Exited),
             ControllerEvent::Output(output) => Some(Self::Output(Output::from(output))),

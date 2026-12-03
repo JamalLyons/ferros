@@ -496,7 +496,7 @@ fn controller_interrupt_from_another_thread_stops_the_running_debuggee()
         controller.resume(ResumeMode::Continue).expect("resume");
         assert!(matches!(
             controller.next_event(Some(Duration::from_secs(5))),
-            Ok(Some(ControllerEvent::Continued))
+            Ok(Some(ControllerEvent::Continued { .. }))
         ));
         // Still running: no stop within a few wait slices.
         assert!(

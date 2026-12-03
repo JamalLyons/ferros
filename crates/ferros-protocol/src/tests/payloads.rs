@@ -12,7 +12,7 @@ use crate::payloads::{
 };
 use crate::stop::{Stop, StopReason};
 
-fn pending_breakpoint() -> Breakpoint
+pub(super) fn pending_breakpoint() -> Breakpoint
 {
     Breakpoint {
         id: 1,
@@ -27,7 +27,7 @@ fn pending_breakpoint() -> Breakpoint
     }
 }
 
-const PENDING_JSON: &str = r#"{"id":1,"location":{"kind":"line","file":"src/main.rs","line":4},"enabled":true,"hit_count":0,"pending":"no process","sites":[]}"#;
+pub(super) const PENDING_JSON: &str = r#"{"id":1,"location":{"kind":"line","file":"src/main.rs","line":4},"enabled":true,"hit_count":0,"pending":"no process","sites":[]}"#;
 
 #[test]
 fn started()

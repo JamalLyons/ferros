@@ -35,7 +35,7 @@ fn breakpoint_set_while_running_stops_there_without_an_extra_stop()
         assert!(
             matches!(
                 controller.next_event(Some(STOP_TIMEOUT)).expect("controller alive"),
-                Some(ControllerEvent::Continued)
+                Some(ControllerEvent::Continued { .. })
             ),
             "the resume publishes Continued"
         );

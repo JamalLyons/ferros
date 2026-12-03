@@ -37,7 +37,7 @@
 use gimli::{AttributeValue, DebugInfoOffset, DebuggingInformationEntry, Operation, Reader as _, constants};
 
 use super::location::{Unavailable, ValueLocation, VariableValue, value_size};
-use super::scope::Variable;
+use super::scope::{Variable, VariableKind};
 use super::types::DieOffset;
 use crate::error::Result as DebuggerResult;
 use crate::symbols::lines::SkippedDebugInfo;
@@ -256,6 +256,7 @@ pub(crate) fn read_static(
     };
     let variable = Variable {
         name: entry.name.clone(),
+        kind: VariableKind::Static,
         type_name: ty.as_ref().and_then(|ty| ty.name.clone()),
         image_id: image.id(),
         die_offset: DebugInfoOffset(entry.die),

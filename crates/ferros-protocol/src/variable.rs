@@ -1,10 +1,9 @@
 //! The `variable` object: a named value rendered as text.
 //!
 //! [`Variable::from`] builds one from the controller's
-//! [`RenderedValue`]. Fields the controller does not report yet (`scope` for
-//! argument/local, the lazy `children_handle`, `older_release_note`) stay `null` until
-//! the value-tree work fills them; they are in the contract already so adding them later
-//! does not change `version`.
+//! [`RenderedValue`]. Fields the controller does not report yet (the lazy
+//! `children_handle`, `older_release_note`) stay `null` until the value-tree work fills
+//! them; they are in the contract already so adding them later does not change `version`.
 
 use ferros_core::controller::{RenderedValue, ValueOrigin};
 use serde::{Deserialize, Serialize};
@@ -47,6 +46,10 @@ pub struct Variable
     /// `true` when expanding `children_handle` yields children.
     pub has_children: bool,
     /// Set when a standard-library type came from an unsupported older compiler release.
+    ///
+    /// Always `null` for now: the controller renders the note only inside `value` (as
+    /// `<Rust X std layout: ...>` after the raw fields, possibly on a nested field) and
+    /// does not report it separately. The value-tree work fills it per node.
     pub older_release_note: Option<String>,
 }
 
@@ -62,7 +65,8 @@ impl From<&RenderedValue> for Variable
     {
         let reason = unavailable_reason(&value.text).map(str::to_owned);
         let (scope, address) = match &value.origin {
-            ValueOrigin::Local => (VariableScope::Local, None),
+            ValueOrigin::Argument { address } => (VariableScope::Argument, address.map(HexAddress::from)),
+            ValueOrigin::Local { address } => (VariableScope::Local, address.map(HexAddress::from)),
             ValueOrigin::Static { address } => (VariableScope::Static, address.map(HexAddress::from)),
         };
         Self {

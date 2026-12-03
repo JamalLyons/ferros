@@ -196,7 +196,7 @@ Session and backend operations return the crate result type. The error types are
 
 #### Stop channel
 
-A stop is synchronous. `Session::wait` returns a [`StopEvent`](../crates/ferros-core/src/backend/types.rs) (`Breakpoint`, `SingleStep`, `Signal`, `Interrupted`, `Exited`, `Killed`, or `Other`). Backends produce that enum. The [controller](../crates/ferros-core/src/controller/) publishes it to front ends as `Stopped`/`Exited` events, and [`ferros-protocol`](../crates/ferros-protocol/) turns it into JSON contract v1 `stop` objects.
+A stop is synchronous. `Session::wait` returns a [`StopEvent`](../crates/ferros-core/src/backend/types.rs) (`Breakpoint`, `SingleStep`, `Signal`, `Fault`, `Interrupted`, `Exited`, `Killed`, or `Other`). Backends produce that enum. The [controller](../crates/ferros-core/src/controller/) publishes it to front ends as `Stopped`/`Exited` events, and [`ferros-protocol`](../crates/ferros-protocol/) turns it into JSON contract v1 `stop` objects.
 
 #### Breakpoint Management
 
@@ -594,11 +594,7 @@ The `ferros-mir` crate will integrate with Rust compiler internals to provide:
 
 ### Remote Debugging
 
-The `ferros-protocol` crate will enable:
-- Network-based debugging
-- Language Server Protocol (LSP) integration
-- IDE plugin support
-- Multi-process debugging
+`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages and does no I/O. The front ends that carry them are planned in [`docs/design/interface-layer.md`](design/interface-layer.md) (later tasks of epic #362): a JSON-lines mode and a JSON-RPC mode of the CLI, and a Debug Adapter Protocol (DAP) adapter for IDEs. All three use stdio (`ferros dap` adds an optional `--port` TCP listener for adapter debugging); a TCP transport for JSON-RPC is out of Phase 3 scope.
 
 ### Performance Optimizations
 

@@ -317,6 +317,7 @@ Session methods return `DebuggerError`. `From<BackendError>` turns `BackendError
 | `invalid_request` | Missing/invalid envelope or JSON-RPC fields | `-32600` |
 | `unknown_command` | Unknown command or RPC method | `-32601` |
 | `invalid_argument` | `DebuggerError::InvalidArgument`, bad CLI/command args, path parse error | `-32602` |
+| `unsupported_version` | Request `version` other than `1` | `-32602` |
 | `not_attached` | `DebuggerError::NotAttached` | `-32001` |
 | `not_stopped` | `DebuggerError::NotStopped` | `-32002` |
 | `already_attached` | `DebuggerError::AlreadyAttached` | `-32003` |

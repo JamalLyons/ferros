@@ -408,11 +408,32 @@ fn variables_from_rendered_values()
         name: "n".into(),
         type_name: Some("i32".into()),
         text: "7".into(),
-        origin: ValueOrigin::Local,
+        origin: ValueOrigin::Local { address: None },
     };
     golden(
         &Variable::from(&local),
         r#"{"name":"n","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":null,"scope":"local","children_handle":null,"has_children":false,"older_release_note":null}"#,
+    );
+    let in_memory = RenderedValue {
+        origin: ValueOrigin::Local {
+            address: Some(Address::new(0x16f_dff0)),
+        },
+        ..local.clone()
+    };
+    golden(
+        &Variable::from(&in_memory),
+        r#"{"name":"n","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":"0x16fdff0","scope":"local","children_handle":null,"has_children":false,"older_release_note":null}"#,
+    );
+    let argument = RenderedValue {
+        name: "count".into(),
+        origin: ValueOrigin::Argument {
+            address: Some(Address::new(0x16f_dfe8)),
+        },
+        ..local.clone()
+    };
+    golden(
+        &Variable::from(&argument),
+        r#"{"name":"count","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":"0x16fdfe8","scope":"argument","children_handle":null,"has_children":false,"older_release_note":null}"#,
     );
     let missing = RenderedValue {
         text: "<unavailable: optimized out>".into(),
@@ -534,8 +555,12 @@ fn payloads_from_core()
 fn events_from_controller_events()
 {
     assert_eq!(
-        EventData::from_controller(&ControllerEvent::Continued),
+        EventData::from_controller(&ControllerEvent::Continued { thread: None }),
         Some(EventData::Continued(Continued::all()))
+    );
+    assert_eq!(
+        EventData::from_controller(&ControllerEvent::Continued { thread: Some(THREAD) }),
+        Some(EventData::Continued(Continued::thread(THREAD)))
     );
     assert_eq!(
         EventData::from_controller(&ControllerEvent::Stopped(StopEvent::SingleStep { thread: THREAD })),

@@ -110,6 +110,7 @@ impl MacOSBackend
         self.child_cleanup = launch::ChildCleanup::default();
         self.traced = false;
         self.state = BackendState::NoProcess;
+        self.pending_interrupt = false;
         self.memory_cache.clear();
         self.mapped_uuids.clear();
         *lock_shared(&self.exception_state) = ExceptionSharedState::new();

@@ -253,8 +253,8 @@ impl Worker
             Request::Interrupt => {
                 if self.running {
                     // The stop already coming from an outstanding interrupt is this
-                    // request's stop too. Issuing another would queue a second one on
-                    // a backend whose interrupt is not idempotent.
+                    // request's stop too. `Backend::interrupt` is idempotent until the
+                    // next stop; this guard is defensive against a backend that breaks it.
                     if !self.interrupt_outstanding {
                         self.session.interrupt()?;
                         self.interrupt_outstanding = true;

@@ -823,8 +823,8 @@ impl MockBackend
     /// [`StopEvent::Interrupted`], delivered by later `wait` calls one at a time.
     ///
     /// The default interrupt is one flag: a second call before `wait` does not queue
-    /// another stop. This opts into a backend whose interrupt is not idempotent before
-    /// `wait`. A scripted stop marked with [`script_wins_over_interrupt`](Self::script_wins_over_interrupt)
+    /// another stop. This opts into a non-conforming backend whose interrupt is not
+    /// idempotent before `wait`, to test callers that guard against one. A scripted stop marked with [`script_wins_over_interrupt`](Self::script_wins_over_interrupt)
     /// still wins over one queued interrupt.
     pub fn queue_each_interrupt(&self)
     {

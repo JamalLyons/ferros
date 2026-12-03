@@ -56,6 +56,7 @@ impl MacOSBackend
     /// complete).
     pub(super) fn deliver(&mut self, event: StopEvent) -> StopEvent
     {
+        self.pending_interrupt = false;
         self.memory_cache.clear();
         if !event.is_terminal() {
             self.undo_thread_actions();

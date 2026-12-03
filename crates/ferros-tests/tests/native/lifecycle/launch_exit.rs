@@ -76,6 +76,25 @@ fn interrupt_then_continue_makes_progress()
 }
 
 #[test]
+fn interrupt_twice_before_wait_produces_one_stop()
+{
+    harness::run(|t| {
+        let mut d = t.launch_with_args(&fixture!("loop_counter"), &["50"]);
+        d.resume().expect("resume");
+        d.interrupt().expect("first interrupt");
+        d.interrupt().expect("second interrupt");
+        assert!(matches!(
+            d.wait(Some(TIMEOUT)).expect("wait"),
+            Some(StopEvent::Interrupted { .. })
+        ));
+        assert_eq!(d.wait(Some(Duration::ZERO)).expect("no second stop"), None);
+        d.resume().expect("continue");
+        assert!(d.wait_for_stdout("final count: 50", TIMEOUT), "no progress after continue");
+        assert_eq!(d.wait(Some(TIMEOUT)).expect("exit"), Some(StopEvent::Exited { code: 0 }));
+    });
+}
+
+#[test]
 fn running_wait_honours_its_timeout()
 {
     harness::run(|t| {

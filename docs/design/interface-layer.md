@@ -540,9 +540,9 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 | Capability | Value | Notes |
 |---|---|---|
 | `supportsConfigurationDoneRequest` | `true` | Client finishes initial breakpoints before execution begins. |
-| `supportsFunctionBreakpoints` | `true` | Maps to `BreakpointLocation::Function`. |
+| `supportsFunctionBreakpoints` | `true` | Maps to `BreakpointLocation::Function`. Reported `false` until `setFunctionBreakpoints` lands ([#459](https://github.com/JamalLyons/ferros/issues/459)). |
 | `supportsTerminateRequest` | `true` | Maps to `kill` (`SIGKILL`). Not a graceful shutdown. |
-| `supportsEvaluateForHovers` | `true` | Evaluates `values::path` expressions in a frame. |
+| `supportsEvaluateForHovers` | `true` | Evaluates `values::path` expressions in a frame. Reported `false` until `evaluate` lands ([#460](https://github.com/JamalLyons/ferros/issues/460)). |
 | `supportsSingleThreadExecutionRequests` | `false` | `continue` resumes all threads; `next`/`stepIn`/`stepOut` step the requested thread while suspending peers. |
 | `supportsConditionalBreakpoints` | `false` | Not in Phase 3. |
 | `supportsHitConditionalBreakpoints` | `false` | Not in Phase 3. |
@@ -564,12 +564,12 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 #### 1. Transport, Lifecycle, Threads, and Events ([#458](https://github.com/JamalLyons/ferros/issues/458))
 
 - **Requests:**
-  - `initialize`: returns the capability table above and emits the `initialized` event once ready for configuration requests.
+  - `initialize`: returns the capability table above (each capability whose request a later task adds stays `false` until that task) and emits the `initialized` event once ready for configuration requests.
   - `launch`: parses `program`, `args`, `cwd`, `env`, `stopOnEntry`; enables stdio capture (`StdioCapture`), launches stopped at entry, and holds release until `configurationDone`.
   - `attach`: attaches by `pid`. The process stops wherever it was (there is no entry point) and stays stopped through configuration; `configurationDone` resumes it. `stopOnEntry` applies to `launch` only.
   - `configurationDone`: finishes startup configuration; resumes if `stopOnEntry` is false, or emits `stopped` (`reason: "entry"`) if `stopOnEntry` is true.
   - `threads`: queries controller thread list and maps `ThreadId::raw()` to DAP `Thread { id: i64, name }`.
-  - `disconnect`: ends debug session (kills launched target if `terminateDebuggee` is true/default, detaches attached target).
+  - `disconnect`: ends debug session (kills launched target if `terminateDebuggee` is true/default, detaches attached target). The program's remaining `output`, its `exited` and `terminated` are written before the response.
   - `terminate`: kills the launched target with `SIGKILL` (same as `kill`; there is no graceful shutdown in Phase 3).
   - Any unsupported request returns a DAP response with `success: false` and a clear error `message`.
 - **Events:**

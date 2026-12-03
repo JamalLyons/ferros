@@ -2,6 +2,8 @@
 
 pub mod arm64;
 pub mod control;
+#[cfg(target_os = "macos")]
+pub mod dap_client;
 
 pub mod fixture;
 #[cfg(target_os = "macos")]

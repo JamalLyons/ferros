@@ -12,6 +12,7 @@ mod backtrace;
 mod breakpoints;
 mod cli;
 mod code_writes;
+mod dap;
 mod debuginfo;
 mod error_codes;
 mod exit_watcher;

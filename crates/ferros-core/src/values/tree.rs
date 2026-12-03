@@ -1,0 +1,555 @@
+//! Values as trees: a node per value, with a summary and children loaded on demand.
+//!
+//! A [`ValueNode`] has a name, a type name, the summary [`ValueFormatter`] renders for the
+//! value (the text `print` shows), and, when the value has parts, [`ValueChildren`]: a
+//! [`ValueHandle`], what kind of children it opens, and how many. A front end expands the
+//! handle a page at a time (`start`, `count`) through `Session::expand_value`; nothing is
+//! read for children until then.
+//!
+//! What a value expands to:
+//!
+//! - A struct, tuple or union: its fields ([`ChildKind::Fields`]). Tuple and tuple-struct
+//!   fields are named `0`, `1`, ...
+//! - A Rust enum: the fields of its active variant only, read from the discriminant as
+//!   the enum printer does.
+//! - An array, slice, `Vec`, `VecDeque`, `LinkedList`, `BinaryHeap` or the slice an `Rc`
+//!   or `Arc` holds: its elements in logical order, named `[0]`, `[1]`, ...
+//!   ([`ChildKind::Elements`]).
+//! - A `HashMap` or `BTreeMap`: one child per entry, named by the key's summary, whose
+//!   value is the entry's value. A `HashSet` or `BTreeSet`: its keys, named `[0]`, `[1]`,
+//!   ... ([`ChildKind::Entries`]). Hash tables list entries in bucket order.
+//! - A reference, a raw pointer to a sized type, a `Box`, or a live `Rc` or `Arc`: one
+//!   child named `*`, the pointee ([`ChildKind::Pointee`]). A raw pointer's pointee is read
+//!   only when expanded, since it may dangle.
+//! - `Cell`, `RefCell`, `UnsafeCell`, `Pin` and standard library newtypes: the children of
+//!   the value they wrap.
+//!
+//! Anything else is a leaf: scalars, strings, trait objects, function pointers, null or
+//! dangling pointers, empty containers, locks and atomics, and values whose layout is not
+//! recognized.
+//!
+//! A handle names a value in the stop it was made in. It is invalid once the target
+//! resumes; expanding it after that is an error.
+
+use super::format::{ValueFormatter, ValueView, unsigned};
+use super::location::value_size;
+use super::path::{Place, Storage};
+use super::pretty::{List, MapKind, Ring, map_entries};
+use super::types::{Member, PointerKind, TypeId, TypeKind, TypeTable};
+use crate::types::Address;
+
+/// One value in a tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueNode
+{
+    /// The variable's name or path, a field name, `[n]` for an element, a map key's
+    /// summary, or `*` for a pointee.
+    pub name: String,
+    /// The value's type name, when known.
+    pub type_name: Option<String>,
+    /// The value's text, as the `print` formatter renders it with the same options.
+    pub summary: String,
+    /// The value's children, or `None` for a leaf.
+    pub children: Option<ValueChildren>,
+}
+
+/// The children of a [`ValueNode`], to expand with `Session::expand_value`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValueChildren
+{
+    /// Names the value for expansion in the stop it was read in.
+    pub handle: ValueHandle,
+    /// What the children are.
+    pub kind: ChildKind,
+    /// How many children there are. Pages past the end are empty.
+    pub count: u64,
+}
+
+/// What a value's children are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChildKind
+{
+    /// Named fields of a struct, tuple, union or the active enum variant.
+    Fields,
+    /// Elements of an array, slice or sequence, named `[n]`.
+    Elements,
+    /// Entries of a map, named by their keys, or the keys of a set, named `[n]`.
+    Entries,
+    /// The one value a pointer or owning pointer points to, named `*`.
+    Pointee,
+}
+
+/// The most children one expansion returns.
+pub const MAX_PAGE: usize = 4096;
+
+/// A cheap name for a value whose children can be expanded, valid until the target
+/// resumes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ValueHandle
+{
+    pub(crate) generation: u64,
+    pub(crate) index: u32,
+}
+
+/// What a value expands to, as a printer describes it. Built-in printers construct it;
+/// a printer outside this crate returns `None` from
+/// [`PrettyPrinter::children`](super::pretty::PrettyPrinter::children).
+pub struct Children
+{
+    inner: Inner,
+}
+
+enum Inner
+{
+    Fields(Vec<Child>),
+    Elements
+    {
+        len: u64,
+        element: TypeId,
+        layout: Elements,
+    },
+    Entries
+    {
+        len: u64,
+        kind: MapKind,
+        ty: TypeId,
+        bytes: Vec<u8>,
+    },
+    Pointee(Place),
+}
+
+enum Elements
+{
+    /// In target memory, `stride` bytes apart from `data`.
+    Contiguous
+    {
+        data: Address,
+        stride: u64,
+    },
+    /// Inside a value already read, `stride` bytes apart from its start.
+    Inline
+    {
+        storage: Storage,
+        stride: u64,
+    },
+    Ring(Ring),
+    List(List),
+}
+
+/// A named child value.
+pub(crate) struct Child
+{
+    pub(crate) name: String,
+    pub(crate) place: Place,
+}
+
+impl Children
+{
+    /// Named fields; `None` when there are none.
+    pub(in crate::values) fn fields(fields: Vec<Child>) -> Option<Self>
+    {
+        (!fields.is_empty()).then_some(Self {
+            inner: Inner::Fields(fields),
+        })
+    }
+
+    /// `len` elements of `element` in target memory from `data`.
+    pub(in crate::values) fn contiguous(data: Address, len: u64, element: TypeId, types: &TypeTable) -> Option<Self>
+    {
+        if data == Address::ZERO {
+            return None;
+        }
+        let stride = types.get(element)?.size?;
+        Self::elements(len, element, Elements::Contiguous { data, stride })
+    }
+
+    /// `len` elements of `element` inside `storage`.
+    pub(in crate::values) fn inline(storage: Storage, len: u64, element: TypeId, types: &TypeTable) -> Option<Self>
+    {
+        let stride = types.get(element)?.size?;
+        Self::elements(len, element, Elements::Inline { storage, stride })
+    }
+
+    /// The elements of a `VecDeque` whose header passed [`Ring::check`].
+    pub(in crate::values) fn ring(ring: Ring) -> Option<Self>
+    {
+        Self::elements(ring.len, ring.element, Elements::Ring(ring))
+    }
+
+    /// The elements of a `LinkedList`.
+    pub(in crate::values) fn list(list: List) -> Option<Self>
+    {
+        Self::elements(list.len, list.element, Elements::List(list))
+    }
+
+    fn elements(len: u64, element: TypeId, layout: Elements) -> Option<Self>
+    {
+        (len > 0).then_some(Self {
+            inner: Inner::Elements { len, element, layout },
+        })
+    }
+
+    /// The `len` entries of the map or set `value` of `kind`.
+    pub(in crate::values) fn entries(value: ValueView<'_>, kind: MapKind, len: u64) -> Option<Self>
+    {
+        (len > 0).then(|| Self {
+            inner: Inner::Entries {
+                len,
+                kind,
+                ty: value.ty,
+                bytes: value.bytes.to_vec(),
+            },
+        })
+    }
+
+    /// The value at `address`.
+    pub(in crate::values) fn pointee(ty: TypeId, address: Address) -> Option<Self>
+    {
+        (address != Address::ZERO).then_some(Self {
+            inner: Inner::Pointee(Place {
+                ty,
+                storage: Storage::Memory(address),
+            }),
+        })
+    }
+
+    pub(crate) fn kind(&self) -> ChildKind
+    {
+        match self.inner {
+            Inner::Fields(_) => ChildKind::Fields,
+            Inner::Elements { .. } => ChildKind::Elements,
+            Inner::Entries { .. } => ChildKind::Entries,
+            Inner::Pointee(_) => ChildKind::Pointee,
+        }
+    }
+
+    pub(crate) fn count(&self) -> u64
+    {
+        match &self.inner {
+            Inner::Fields(fields) => fields.len() as u64,
+            Inner::Elements { len, .. } | Inner::Entries { len, .. } => *len,
+            Inner::Pointee(_) => 1,
+        }
+    }
+}
+
+/// A value read for a tree node, before the session names its children with a handle.
+pub(crate) struct Described
+{
+    pub(crate) name: String,
+    pub(crate) type_name: Option<String>,
+    pub(crate) summary: String,
+    /// The value to expand, what it expands to and how many children it has.
+    pub(crate) children: Option<(Place, ChildKind, u64)>,
+}
+
+/// Read `place` for a node named `name`: its type name, summary and what it expands to.
+pub(crate) fn describe(name: String, place: Place, formatter: &mut ValueFormatter<'_>) -> Described
+{
+    let type_name = formatter.types().get(place.ty).and_then(|ty| ty.name.clone());
+    let summary = summary(&place, formatter);
+    let children = children(&place, formatter).map(|children| (children.kind(), children.count()));
+    Described {
+        name,
+        type_name,
+        summary,
+        children: children.map(|(kind, count)| (place, kind, count)),
+    }
+}
+
+/// The formatter's text for `place`, as `print` renders it.
+pub(crate) fn summary(place: &Place, formatter: &mut ValueFormatter<'_>) -> String
+{
+    match &place.storage {
+        Storage::Bytes(bytes, address) => formatter.format(ValueView {
+            ty: place.ty,
+            bytes,
+            address: *address,
+        }),
+        Storage::Memory(address) => formatter.format_at(place.ty, *address),
+    }
+}
+
+/// What `place` expands to, or `None` for a leaf.
+pub(crate) fn children(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+{
+    let children = match formatter.active_printer(place.ty) {
+        Some((ty, printer)) => {
+            let bytes = load(place, formatter)?;
+            let view = ValueView {
+                ty,
+                bytes: &bytes,
+                address: address(place),
+            };
+            printer.children(view, formatter)?
+        }
+        None => generic(place, formatter)?,
+    };
+    (children.count() > 0).then_some(children)
+}
+
+/// Children `start..start + count`, fewer at the end and at most [`MAX_PAGE`].
+///
+/// # Errors
+///
+/// Why the children cannot be listed: a sequence or map whose links or table cannot be
+/// read.
+pub(crate) fn page(
+    children: Children,
+    start: u64,
+    count: usize,
+    formatter: &mut ValueFormatter<'_>,
+) -> Result<Vec<Child>, String>
+{
+    let total = children.count();
+    let end = start.saturating_add(count.min(MAX_PAGE) as u64).min(total);
+    if start >= end {
+        return Ok(Vec::new());
+    }
+    let count = end - start;
+    match children.inner {
+        Inner::Fields(fields) => Ok(fields
+            .into_iter()
+            .skip(usize::try_from(start).unwrap_or(usize::MAX))
+            .take(usize::try_from(count).unwrap_or(usize::MAX))
+            .collect()),
+        Inner::Pointee(place) => Ok(vec![Child {
+            name: "*".to_owned(),
+            place,
+        }]),
+        Inner::Elements { element, layout, .. } => {
+            let element_place = |index: u64, storage: Storage| Child {
+                name: format!("[{index}]"),
+                place: Place { ty: element, storage },
+            };
+            let memory = |index, address| element_place(index, Storage::Memory(address));
+            match layout {
+                Elements::Contiguous { data, stride } => (start..end)
+                    .map(|index| {
+                        index
+                            .checked_mul(stride)
+                            .and_then(|offset| data.checked_add(offset))
+                            .map(|address| memory(index, address))
+                            .ok_or_else(|| "element address overflows".to_owned())
+                    })
+                    .collect(),
+                Elements::Inline { storage, stride } => (start..end)
+                    .map(|index| {
+                        index
+                            .checked_mul(stride)
+                            .and_then(|offset| storage_child(&storage, offset, stride))
+                            .map(|storage| element_place(index, storage))
+                            .ok_or_else(|| "element bytes missing".to_owned())
+                    })
+                    .collect(),
+                Elements::Ring(ring) => (start..end)
+                    .map(|index| ring.element_address(index).map(|address| memory(index, address)))
+                    .collect(),
+                Elements::List(list) => Ok(list
+                    .element_addresses(start, count, formatter)?
+                    .into_iter()
+                    .zip(start..)
+                    .map(|(address, index)| memory(index, address))
+                    .collect()),
+            }
+        }
+        Inner::Entries { kind, ty, bytes, .. } => {
+            let view = ValueView {
+                ty,
+                bytes: &bytes,
+                address: None,
+            };
+            let entries = map_entries(view, kind, start, count, formatter)?;
+            Ok(entries
+                .into_iter()
+                .zip(start..)
+                .map(|(entry, index)| {
+                    let key = Place {
+                        ty: entry.key.ty,
+                        storage: Storage::Memory(entry.key.address),
+                    };
+                    match entry.value {
+                        Some(value) => Child {
+                            name: summary(&key, formatter),
+                            place: Place {
+                                ty: value.ty,
+                                storage: Storage::Memory(value.address),
+                            },
+                        },
+                        None => Child {
+                            name: format!("[{index}]"),
+                            place: key,
+                        },
+                    }
+                })
+                .collect())
+        }
+    }
+}
+
+/// The children of a value no printer handles: fields, array elements or a pointee.
+fn generic(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+{
+    let types = formatter.types();
+    let id = types.strip_aliases(place.ty);
+    let ty = types.get(id)?;
+    match &ty.kind {
+        TypeKind::Struct(fields) | TypeKind::Tuple(fields) | TypeKind::Union(fields) if !ty.declaration => {
+            Children::fields(self::fields(place, &fields.members, 0, types))
+        }
+        TypeKind::Array(array) => {
+            let (Some(element), [Some(len)]) = (array.element, array.lengths.as_slice()) else {
+                return None;
+            };
+            match &place.storage {
+                Storage::Memory(address) => Children::contiguous(*address, *len, element, types),
+                storage @ Storage::Bytes(..) => Children::inline(storage.clone(), *len, element, types),
+            }
+        }
+        TypeKind::Pointer(pointer) => {
+            if !matches!(pointer.kind, PointerKind::Reference { .. } | PointerKind::Raw { .. }) {
+                return None;
+            }
+            let pointee = pointer.pointee?;
+            // A pointee without a size is opaque or unsized, and a function is code.
+            let target = types.get(types.strip_aliases(pointee))?;
+            if target.size.is_none() || matches!(target.kind, TypeKind::Function(_)) {
+                return None;
+            }
+            let endian = formatter.endian();
+            let bytes = load(place, formatter)?;
+            let raw = (bytes.len() <= 8).then(|| unsigned(&bytes, endian)).flatten()?;
+            Children::pointee(pointee, Address::new(u64::try_from(raw).ok()?))
+        }
+        _ => None,
+    }
+}
+
+/// The members of `place` with a known layout, whose offsets are from `base` bytes into
+/// it. Tuple and tuple-struct fields (`__0`) are named by their index.
+pub(in crate::values) fn fields(place: &Place, members: &[Member], base: u64, types: &TypeTable) -> Vec<Child>
+{
+    members
+        .iter()
+        .filter_map(|member| {
+            if member.bit_size.is_some() {
+                return None;
+            }
+            let ty = member.ty?;
+            let offset = member.offset?.checked_add(base)?;
+            let size = types.get(ty)?.size?;
+            let storage = storage_child(&place.storage, offset, size)?;
+            Some(Child {
+                name: field_name(member),
+                place: Place { ty, storage },
+            })
+        })
+        .collect()
+}
+
+fn field_name(member: &Member) -> String
+{
+    let Some(name) = member.name.as_deref() else {
+        return "?".to_owned();
+    };
+    match name.strip_prefix("__") {
+        Some(index) if !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) => index.to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
+/// A place holding `view`'s bytes.
+pub(in crate::values) fn place_of(view: ValueView<'_>) -> Place
+{
+    Place {
+        ty: view.ty,
+        storage: Storage::Bytes(view.bytes.to_vec(), view.address),
+    }
+}
+
+/// The children of `view`, a value a wrapper holds, as the wrapper's own.
+pub(in crate::values) fn children_of(view: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+{
+    children(&place_of(view), formatter)
+}
+
+fn address(place: &Place) -> Option<Address>
+{
+    match &place.storage {
+        Storage::Bytes(_, address) => *address,
+        Storage::Memory(address) => Some(*address),
+    }
+}
+
+/// `size` bytes `offset` bytes into `storage`.
+fn storage_child(storage: &Storage, offset: u64, size: u64) -> Option<Storage>
+{
+    Some(match storage {
+        Storage::Memory(address) => Storage::Memory(address.checked_add(offset)?),
+        Storage::Bytes(bytes, address) => {
+            let start = usize::try_from(offset).ok()?;
+            let end = usize::try_from(offset.checked_add(size)?).ok()?;
+            let address = match address {
+                Some(address) => Some(address.checked_add(offset)?),
+                None => None,
+            };
+            Storage::Bytes(bytes.get(start..end)?.to_vec(), address)
+        }
+    })
+}
+
+/// The whole value's bytes.
+fn load(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<Vec<u8>>
+{
+    match &place.storage {
+        Storage::Bytes(bytes, _) => Some(bytes.clone()),
+        Storage::Memory(address) => {
+            let size = value_size(formatter.types().get(place.ty)?.size).ok()?;
+            formatter.read_memory(*address, size).ok()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    fn member(name: Option<&str>) -> Member
+    {
+        Member {
+            name: name.map(str::to_owned),
+            ty: None,
+            offset: None,
+            bit_offset: None,
+            bit_size: None,
+            artificial: false,
+        }
+    }
+
+    #[test]
+    fn tuple_fields_are_named_by_index()
+    {
+        assert_eq!(field_name(&member(Some("__0"))), "0");
+        assert_eq!(field_name(&member(Some("__12"))), "12");
+        assert_eq!(field_name(&member(Some("__x"))), "__x");
+        assert_eq!(field_name(&member(Some("__"))), "__");
+        assert_eq!(field_name(&member(Some("name"))), "name");
+        assert_eq!(field_name(&member(None)), "?");
+    }
+
+    #[test]
+    fn storage_children_slice_bytes_and_offset_addresses()
+    {
+        let bytes = Storage::Bytes(vec![1, 2, 3, 4], Some(Address::new(0x100)));
+        assert_eq!(
+            storage_child(&bytes, 1, 2),
+            Some(Storage::Bytes(vec![2, 3], Some(Address::new(0x101))))
+        );
+        assert_eq!(storage_child(&bytes, 3, 2), None);
+        assert_eq!(
+            storage_child(&Storage::Memory(Address::new(0x100)), 8, 4),
+            Some(Storage::Memory(Address::new(0x108)))
+        );
+    }
+}

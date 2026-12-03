@@ -87,6 +87,7 @@ mod statics;
 mod stepping;
 #[cfg(test)]
 mod tests;
+mod value_tree;
 mod variables;
 
 use std::collections::HashMap;
@@ -190,6 +191,8 @@ pub struct Session
     /// Unwound stack traces for the current stop, keyed by thread. Cleared whenever
     /// execution resumes, target registers or memory are written, or images change.
     stack_cache: HashMap<ThreadId, stack::CachedStack>,
+    /// What the value-tree handles of the current stop name (see `value_tree`).
+    value_handles: value_tree::Handles,
 }
 
 /// How the session got its process, which decides what dropping the session does.
@@ -371,6 +374,7 @@ impl Session
             entry_names: stack::EntryNames::default(),
             stop_generation: 0,
             stack_cache: HashMap::new(),
+            value_handles: value_tree::Handles::default(),
         }
     }
 
@@ -551,6 +555,8 @@ impl Session
         self.breakpoints.drain();
         self.forget_logical_sites();
         self.invalidate_stack_cache();
+        // Handles hold images and value bytes; none outlive the process.
+        self.value_handles.clear();
     }
 
     fn selected_or_error(&self) -> Result<ThreadId>

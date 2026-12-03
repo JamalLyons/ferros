@@ -24,6 +24,7 @@ use super::{
 use crate::runtime::{LockState, TargetRuntime};
 use crate::types::Address;
 use crate::values::format::{ValueFormatter, ValueView, unavailable, unsigned};
+use crate::values::tree::{Children, children_of};
 use crate::values::types::{BaseEncoding, Member, Type, TypeId, TypeKind, TypeTable};
 
 const UNSAFE_CELL_NAME: &str = "core::cell::UnsafeCell<";
@@ -189,6 +190,12 @@ impl PrettyPrinter for UnsafeCellPrinter
             None => raw_layout(value, formatter),
         }
     }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let inner = unsafe_cell_value(value, formatter.types())?;
+        children_of(inner, formatter)
+    }
 }
 
 pub(super) struct AtomicPrinter;
@@ -248,6 +255,12 @@ impl PrettyPrinter for PinPrinter
             Some(pointer) => formatter.format(pointer),
             None => raw_layout(value, formatter),
         }
+    }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let pointer = field(value, "pointer", formatter.types())?;
+        children_of(pointer, formatter)
     }
 }
 

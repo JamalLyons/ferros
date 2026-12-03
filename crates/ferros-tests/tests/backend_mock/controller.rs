@@ -1057,11 +1057,11 @@ fn unread_output_is_bounded_and_never_drops_or_reorders_stops()
         6,
         "expected 3 Continued + 2 Stopped + 1 Exited, got {lifecycle:?}"
     );
-    assert!(matches!(&lifecycle[0], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[0], ControllerEvent::Continued { .. }));
     assert!(matches!(&lifecycle[1], ControllerEvent::Stopped(stop) if stop == &first_stop));
-    assert!(matches!(&lifecycle[2], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[2], ControllerEvent::Continued { .. }));
     assert!(matches!(&lifecycle[3], ControllerEvent::Stopped(stop) if stop == &second_stop));
-    assert!(matches!(&lifecycle[4], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[4], ControllerEvent::Continued { .. }));
     assert!(matches!(&lifecycle[5], ControllerEvent::Exited(stop) if stop == &exit_stop));
 }
 
@@ -1119,8 +1119,8 @@ fn bounded_output_keeps_newest_tail_and_valid_utf8_across_stops()
         (first.len() + second.len()) as u64
     );
     assert_eq!(lifecycle.len(), 4, "got {lifecycle:?}");
-    assert!(matches!(&lifecycle[0], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[0], ControllerEvent::Continued { .. }));
     assert!(matches!(&lifecycle[1], ControllerEvent::Stopped(stop) if stop == &stop_event));
-    assert!(matches!(&lifecycle[2], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[2], ControllerEvent::Continued { .. }));
     assert!(matches!(&lifecycle[3], ControllerEvent::Exited(stop) if stop == &exit_event));
 }

@@ -512,9 +512,7 @@ site-search button[data-open-modal]:hover {
   color: var(--ferros-ink);
 }
 
-starlight-theme-select select,
-starlight-version-select select,
-.version-select select {
+starlight-theme-select select {
   color: var(--ferros-dim);
 }
 

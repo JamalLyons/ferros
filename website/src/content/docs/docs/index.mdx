@@ -7,7 +7,7 @@ import { Aside, LinkCard, CardGrid } from '@astrojs/starlight/components';
 
 Ferros is a debugger for Rust programs, written in Rust. It runs on macOS on Apple Silicon (arm64). It does not wrap LLDB or GDB: the macOS backend talks to Mach exception ports itself, reads Mach-O and dSYM bundles, consumes DWARF with [gimli](https://docs.rs/gimli/), unwinds the stack, and plants its own software breakpoints. The command-line front end is `ferros`.
 
-These pages are the **Latest** documentation. They track the `trunk` branch. The version menu also lists `2026-12-03`, a snapshot taken when this site was added. That snapshot is not a release.
+These pages track the `trunk` branch. Ferros has no tagged release yet, so there is one set of docs.
 
 <Aside type="caution" title="Early and pre-1.0">
 Ferros is not published to crates.io. You build it from source. macOS arm64 is the only platform with a backend. Linux and Windows are planned, and neither has a crate yet.

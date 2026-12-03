@@ -1,12 +1,10 @@
 import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
-import starlightVersions from 'starlight-versions';
 
 // One Astro project. `src/pages/index.astro` is the marketing page at `/`.
 // Starlight pages live in `src/content/docs/docs/`, so their URLs start at `/docs/`.
-// `latest` is that directory (whatever trunk deploys). Archived copies are sibling
-// folders created by starlight-versions; see README.md.
+// The docs track trunk. There is no version menu until the first tagged release; see README.md.
 export default defineConfig({
   site: 'https://ferros.jamallyons.com',
   trailingSlash: 'always',
@@ -27,12 +25,6 @@ export default defineConfig({
       editLink: {
         baseUrl: 'https://github.com/JamalLyons/ferros/edit/trunk/website/',
       },
-      plugins: [
-        starlightVersions({
-          current: { label: 'Latest' },
-          versions: [{ slug: '2026-12-03', label: '2026-12-03' }],
-        }),
-      ],
       sidebar: [
         {
           label: 'Start',

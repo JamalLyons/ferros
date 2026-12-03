@@ -22,8 +22,7 @@
     "@astrojs/starlight": "^0.43.2",
     "@fontsource-variable/martian-mono": "5.3.0",
     "@fontsource-variable/schibsted-grotesk": "5.3.0",
-    "astro": "^7.4.14",
-    "starlight-versions": "^0.10.2"
+    "astro": "^7.4.14"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

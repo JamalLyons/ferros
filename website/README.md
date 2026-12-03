@@ -25,42 +25,22 @@ From `website/`:
 
 ```
 website/
-  astro.config.mjs          # Starlight, starlight-versions, sitemap
+  astro.config.mjs          # Starlight, sitemap
   wrangler.jsonc            # Worker name `ferros`, static assets from dist/
   src/pages/index.astro     # Landing page. Not a Starlight page.
-  src/content/docs/docs/    # Latest docs. URLs are /docs/...
-  src/content/docs/<slug>/  # Archived docs snapshot. Created by the plugin.
+  src/content/docs/docs/    # Docs. URLs are /docs/...
   scripts/sync-docs.mjs     # Copies docs/walkthrough.md into the site
 ```
 
-Latest is whatever is deployed from `trunk`, aside from the archived snapshot directories. There is no separate "latest" folder.
+The docs are whatever is deployed from `trunk`.
 
 Canonical docs stay in the repository. The walkthrough page is generated from `docs/walkthrough.md`. Architecture, the roadmap, the CLI, and signing are written for the site and link back to `docs/architecture.md`, `ROADMAP.md`, `crates/ferros/README.md`, and `CONTRIBUTING.md`. Edit those files when the facts change, then update the site page that summarizes them. For the walkthrough, edit the repository file and run `pnpm sync-docs`.
 
 ## Versions
 
-`starlight-versions` (HiDeoo) adds the version menu. The current label is **Latest**. Ferros is pre-1.0, so there is no release version. `2026-12-03` is a snapshot of the docs from when this site was added, so the menu has a real archived copy. It is not a release and its pages are not a second product version. Its getting-started page says it is that snapshot. The plugin copies Latest verbatim, so recreating the directory would need that sentence updated again. Delete the directory and its config entry once a real release snapshot replaces it, if you do not want it in the menu.
+There is no version menu. Ferros has no tagged release (every crate is `0.0.0`), so the docs track `trunk` and nothing else.
 
-### Snapshot a version at release time
-
-Do this when a release is cut, from a commit that matches the release. Do not invent a slug for a release that has not been tagged.
-
-1. In `website/astro.config.mjs`, add the new version at the top of `versions`:
-
-   ```js
-   versions: [
-     { slug: '0.1', label: '0.1' },
-     { slug: '2026-12-03', label: '2026-12-03' },
-   ],
-   ```
-
-   The slug is the URL prefix (`/0.1/docs/...`). One new slug per run. The plugin refuses two new directories at once.
-
-2. From `website/`, run `pnpm dev` and stop it after it logs `Created new version '0.1'.` The same copy runs on `pnpm build`. The plugin writes `src/content/docs/0.1/` (pages, and the sidebar it archived). It does not modify Latest.
-
-3. Commit the new directory and the config change. Latest (`src/content/docs/docs/`) keeps tracking `trunk`. The archived directory stays as it was at the snapshot.
-
-4. Push to `trunk`. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) deploys the Worker. To publish the snapshot without waiting for that, run `pnpm run deploy` locally.
+Releases will use semver (`0.1.0`, `0.2.0`, ...), not calendar versions. When the first release is tagged, add [`starlight-versions`](https://github.com/HiDeoo/starlight-versions) and archive the docs at that commit with a numbered slug such as `0.1` (label `v0.1`). Do not archive a snapshot for a commit that is not a release.
 
 ## Deploy
 

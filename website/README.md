@@ -13,7 +13,7 @@ From `website/`:
 | `pnpm dev` | Sync the walkthrough, then Astro dev server |
 | `pnpm build` | Sync the walkthrough, then static build into `dist/` |
 | `pnpm preview` | Serve `dist/` locally |
-| `pnpm deploy` | Build, then `wrangler deploy` |
+| `pnpm run deploy` | Build, then `wrangler deploy`. Optional local deploy |
 | `pnpm check` | Fail if the walkthrough page drifted from `docs/walkthrough.md` |
 | `pnpm sync-docs` | Regenerate the walkthrough page |
 
@@ -60,24 +60,39 @@ Do this when a release is cut, from a commit that matches the release. Do not in
 
 3. Commit the new directory and the config change. Latest (`src/content/docs/docs/`) keeps tracking `trunk`. The archived directory stays as it was at the snapshot.
 
-4. Deploy. A push to `trunk` runs the workflow below when the Cloudflare secrets exist, or run `pnpm deploy` locally.
+4. Push to `trunk`. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) deploys the Worker. To publish the snapshot without waiting for that, run `pnpm run deploy` locally.
 
 ## Deploy
 
-The Worker already exists. `wrangler.jsonc` sets `name` to `ferros` and `account_id` to the production account. There is no Worker script and no SSR adapter. `pnpm deploy` builds `dist/` and uploads it with `wrangler deploy`.
+Pushes to `trunk` deploy through Cloudflare Workers Builds, which is already connected to this repository for the `ferros` Worker. There is no GitHub Actions deploy job. `.github/workflows/website.yml` only checks that the site builds.
 
-You need a Cloudflare API token that can edit this Worker, and the account id. Wrangler reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the environment. This repo does not contain the token.
+`wrangler.jsonc` names the Worker `ferros` and serves `./dist`, which is the Astro output. There is no Worker script and no SSR adapter. Workers Builds does not read a `build.command` from that file, so the dashboard build command is what compiles the site.
+
+Confirm these settings under Workers & Pages → `ferros` → Settings → Build. They are stored in Workers Builds, not in the repo:
+
+| Setting | Value |
+| --- | --- |
+| Production branch | `trunk`. The dashboard default is `main`. |
+| Root directory | `website` |
+| Build command | `pnpm build` |
+| Deploy command | `npx wrangler deploy` |
+| Node.js | `22`, from `website/.nvmrc`. The build image defaults to Node 24. `NODE_VERSION=22` under Build variables and secrets is the same pin. |
+| pnpm | `10.33.4`, from `packageManager` in `website/package.json`. The `pnpm-lock.yaml` selects pnpm for the install Workers Builds runs before the build command. |
+
+Leave the deploy command as `npx wrangler deploy`. `pnpm run deploy` also runs `astro build`, and Workers Builds would compile the site twice. The install step is automatic; the build command does not need `pnpm install`.
+
+Build watch paths default to the whole repository. Keep that, or include both `website/*` and `docs/walkthrough.md`. The walkthrough page is generated from `docs/walkthrough.md`, which sits outside `website/`.
+
+### Manual deploy
+
+`pnpm deploy` is pnpm's workspace command, so the script is `pnpm run deploy`. It builds `dist/` and runs `wrangler deploy`. Wrangler uses the Cloudflare credentials on the machine. This repo does not store them.
 
 ```bash
 cd website
-export CLOUDFLARE_API_TOKEN=...
-export CLOUDFLARE_ACCOUNT_ID=05bf3277d1ecd07960d2c8049a0ad5c5
-pnpm deploy
+pnpm run deploy
 ```
 
-`pnpm exec wrangler deploy --dry-run` reads `dist/` and prints the asset upload without contacting the API. A real deploy needs the token.
-
-GitHub Actions (`.github/workflows/website.yml`) builds the site on pull requests that touch it, and on every push to `trunk`. The trunk job deploys only when both `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set as repository secrets. If either is missing, the job logs that and exits successfully.
+`pnpm exec wrangler deploy --dry-run` reads `dist/` and prints the asset upload without contacting the API.
 
 ### Cut over ferros.jamallyons.com
 

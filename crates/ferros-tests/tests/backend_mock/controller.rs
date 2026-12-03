@@ -369,6 +369,7 @@ fn a_request_from_inside_a_task_fails_instead_of_deadlocking()
 /// Issue #465: every typed inspection request of the controller, served from a stopped
 /// mock process with synthetic DWARF (a local, a static, a breakpoint and its hit).
 #[test]
+#[allow(clippy::too_many_lines, reason = "one walk through every typed inspection request")]
 fn each_typed_inspection_request_is_served()
 {
     use ferros_core::controller::{Evaluation, ValueOrigin};
@@ -432,8 +433,6 @@ fn each_typed_inspection_request_is_served()
     let globals = controller.globals(None).expect("globals");
     assert_eq!(globals.len(), 1);
     assert_eq!((globals[0].name.as_str(), globals[0].text.as_str()), ("app::LIMIT", "42"));
-    // Issue #455: a static reports its file address too (the image is not slid, so it
-    // equals the runtime address), which the `globals` payload carries.
     let static_origin = ValueOrigin::Static {
         address: Some(limit),
         file_address: limit.value(),

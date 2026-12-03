@@ -561,7 +561,8 @@ fn dwarf_session() -> (Session, MockBackend, RemoveOnDrop)
         .set(gimli::DW_AT_low_pc, Attr::Address(DwarfAddress::Constant(IMAGE + 0x100)));
     unit.get_mut(root).set(gimli::DW_AT_high_pc, Attr::Udata(0x30));
     let function = unit.add(root, gimli::DW_TAG_subprogram);
-    unit.get_mut(function).set(gimli::DW_AT_name, Attr::String(b"function".to_vec()));
+    unit.get_mut(function)
+        .set(gimli::DW_AT_name, Attr::String(b"function".to_vec()));
     unit.get_mut(function)
         .set(gimli::DW_AT_low_pc, Attr::Address(DwarfAddress::Constant(IMAGE + 0x100)));
     unit.get_mut(function).set(gimli::DW_AT_high_pc, Attr::Udata(0x20));
@@ -597,7 +598,9 @@ fn dwarf_session() -> (Session, MockBackend, RemoveOnDrop)
     std::fs::write(&path, file.to_bytes()).expect("write mock image");
     let cleanup = RemoveOnDrop(path.clone());
 
-    let mut bytes = MockObjectImage::new(0..1, 0, 0).with_mapping(IMAGE, IMAGE_SIZE).header_bytes();
+    let mut bytes = MockObjectImage::new(0..1, 0, 0)
+        .with_mapping(IMAGE, IMAGE_SIZE)
+        .header_bytes();
     bytes.resize(usize::try_from(IMAGE_SIZE).expect("size"), 0);
     bytes[usize::try_from(LIMIT - IMAGE).expect("offset")] = 42;
     let mut registers = arm64_registers();
@@ -642,14 +645,19 @@ impl Drop for RemoveOnDrop
 /// Issue #455: every command in the registry answers with its own protocol payload type,
 /// and fails with a typed error code.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one walk through every command of the registry")]
 fn every_command_returns_its_structured_payload()
 {
     use ferros_protocol::{ErrorCode, ResponseData as Data, StopReason};
 
     let (session, mock, _image) = dwarf_session();
-    let (mut debugger, _) =
-        Debugger::start(session, Target::Launch(LaunchSpec::new("/bin/prog")), TEST_TERMINAL_SIGNALS, None)
-            .expect("start");
+    let (mut debugger, _) = Debugger::start(
+        session,
+        Target::Launch(LaunchSpec::new("/bin/prog")),
+        TEST_TERMINAL_SIGNALS,
+        None,
+    )
+    .expect("start");
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let flag = AtomicBool::new(false);
     let mut jobs = NoJobControl;
@@ -685,7 +693,9 @@ fn every_command_returns_its_structured_payload()
     assert!(matches!(ok(run("threads")), Data::ThreadsList(list) if list.threads.len() == 1));
     assert!(matches!(ok(run("thread")), Data::ThreadSelected(selected) if selected.thread_id == Some(7)));
     assert!(matches!(ok(run("thread 0")), Data::ThreadSelected(selected) if selected.index == Some(0)));
-    assert!(matches!(ok(run("backtrace")), Data::Backtrace(trace) if trace.frames[0].function.as_deref() == Some("function")));
+    assert!(
+        matches!(ok(run("backtrace")), Data::Backtrace(trace) if trace.frames[0].function.as_deref() == Some("function"))
+    );
     assert!(matches!(ok(run("frame")), Data::FrameSelected(selected) if selected.frame.index == 0));
     assert!(matches!(ok(run("frame 0")), Data::FrameSelected(_)));
     assert!(matches!(ok(run("up")), Data::FrameSelected(selected) if selected.frame.index == 1));
@@ -709,8 +719,14 @@ fn every_command_returns_its_structured_payload()
     assert!(matches!(ok(run("enable 1")), Data::BreakpointToggled(toggled) if toggled.enabled));
     assert!(matches!(ok(run("breakpoints")), Data::BreakpointsList(list) if list.breakpoints.len() == 1));
     assert!(matches!(ok(run("delete 1")), Data::BreakpointDeleted(deleted) if deleted.id == 1));
-    assert_eq!(run("delete 1").map_err(|error| error.0.code), Err(ErrorCode::BreakpointNotFound));
-    assert_eq!(run("frobnicate").map_err(|error| error.0.code), Err(ErrorCode::UnknownCommand));
+    assert_eq!(
+        run("delete 1").map_err(|error| error.0.code),
+        Err(ErrorCode::BreakpointNotFound)
+    );
+    assert_eq!(
+        run("frobnicate").map_err(|error| error.0.code),
+        Err(ErrorCode::UnknownCommand)
+    );
 
     mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }).set_pc(THREAD, Address::new(PC + 4)));
     assert_eq!(stop(ok(run("stepi"))).reason, StopReason::SingleStep);
@@ -738,7 +754,11 @@ fn every_command_returns_its_structured_payload()
 
     let all: std::collections::BTreeSet<_> = super::commands::COMMANDS.iter().map(|command| command.names()[0]).collect();
     assert_eq!(seen, all, "every registered command is exercised");
-    assert!(out.is_empty(), "commands print nothing themselves: {}", String::from_utf8_lossy(&out));
+    assert!(
+        out.is_empty(),
+        "commands print nothing themselves: {}",
+        String::from_utf8_lossy(&out)
+    );
 }
 
 #[test]

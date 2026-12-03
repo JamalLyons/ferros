@@ -10,8 +10,8 @@
 use std::fmt::Write as _;
 
 use ferros_protocol::payloads::{
-    Backtrace, BreakpointToggled, Globals, Help, ImagesList, Locals, Memory, Print, Quit, QuitAction, RegisterSet,
-    Started, State, Status, ThreadSelected, ThreadsList,
+    Backtrace, BreakpointToggled, Globals, Help, ImagesList, Locals, Memory, Print, Quit, QuitAction, RegisterSet, Started,
+    State, Status, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
     Breakpoint, BreakpointLocation, BreakpointSite, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
@@ -47,7 +47,11 @@ impl Text<'_>
             // `interrupt` at the prompt answers with the state it found.
             ResponseData::Status(_) if command == "interrupt" => text.push_str("the process is already stopped\n"),
             ResponseData::Status(status) => self.status(&mut text, status),
-            ResponseData::Quit(quit) => text.push_str(&released(quit).map(|line| line + "\n").unwrap_or_default()),
+            ResponseData::Quit(quit) => {
+                if let Some(released) = released(quit) {
+                    line(&mut text, format_args!("{released}"));
+                }
+            }
             ResponseData::Breakpoint(breakpoint) => added(&mut text, breakpoint),
             ResponseData::BreakpointDeleted(deleted) => line(&mut text, format_args!("deleted breakpoint {}", deleted.id)),
             ResponseData::BreakpointToggled(BreakpointToggled { id, enabled }) => {
@@ -155,7 +159,10 @@ fn relaunched(text: &mut String, started: &Started)
     for breakpoint in &started.pending_breakpoints {
         if let Some(reason) = &breakpoint.pending {
             let location = requested(&breakpoint.location);
-            line(text, format_args!("breakpoint {} at {location} is pending: {reason}", breakpoint.id));
+            line(
+                text,
+                format_args!("breakpoint {} at {location} is pending: {reason}", breakpoint.id),
+            );
         }
     }
 }
@@ -530,9 +537,7 @@ fn globals(text: &mut String, globals: &Globals)
 #[cfg(test)]
 mod tests
 {
-    use ferros_core::{
-        Address, Architecture, FrameId, SourceLocation, StackFrame, SymbolLanguage, SymbolName, ThreadId,
-    };
+    use ferros_core::{Address, Architecture, FrameId, SourceLocation, StackFrame, SymbolLanguage, SymbolName, ThreadId};
 
     use super::*;
 
@@ -686,6 +691,9 @@ mod tests
         signal.thread_id = Some(7);
         signal.signal = Some(22);
         let rendered = text.render("continue", "", &ResponseData::Stop(signal));
-        assert!(rendered.starts_with("stopped: signal 22 (thread 7)\n  the program used the terminal"), "{rendered}");
+        assert!(
+            rendered.starts_with("stopped: signal 22 (thread 7)\n  the program used the terminal"),
+            "{rendered}"
+        );
     }
 }

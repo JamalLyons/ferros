@@ -153,7 +153,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `interrupt` | — | *(none)* | `stop` or `status` | In JSON/RPC while running, interrupts and yields `stop`; when already stopped, returns `status` (plain REPL prints `the process is already stopped`). |
 | `kill` | — | *(none)* | `stop` | Sends `SIGKILL` and returns the terminal `StopEvent` `Session::kill` returns: usually `reason: "killed"`, but an already-queued `exited` is returned unchanged. `BackendError::KillCleanup` returns `cleanup_failed`. |
 | `status` | — | *(none)* | `status` | Reports `state` (`not_started` \| `stopped` \| `running` \| `exited`), `pid`, `selected_thread`, `at_entry`, and `last_stop`. |
-| `quit` | `q`, `exit` | *(none)* | `quit` | Ends the session loop (`Flow::Quit`); teardown kills launched or detaches attached target. |
+| `quit` | `q`, `exit` | *(none)* | `quit` | Releases the target (kills launched, detaches attached) and returns what that did; the session loop then ends, even when the release failed. |
 | `next` | `n` | *(none)* | `stop` | Source-line step over calls on selected thread; other threads stay suspended. |
 | `step` | `s` | *(none)* | `stop` | Source-line step into calls with line info; skips calls without line info. |
 | `finish` | — | *(none)* | `stop` | Step out to caller of selected thread's current frame (including non-local exits). |

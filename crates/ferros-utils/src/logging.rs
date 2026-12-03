@@ -49,12 +49,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 use std::{env, io};
 
-use chrono::Utc;
 use tracing::Level;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_log::AsLog as _;
-use tracing_subscriber::fmt::time::ChronoUtc;
+use tracing_subscriber::fmt::time::SystemTime;
 use tracing_subscriber::fmt::writer::MakeWriter;
 use tracing_subscriber::fmt::{self};
 use tracing_subscriber::layer::SubscriberExt;
@@ -242,7 +241,32 @@ fn open_log_directory() -> Result<PathBuf, LoggingError>
 /// `YYYY-MM-DD-<stem>.log` for today (UTC).
 fn dated_file_name(stem: &str) -> String
 {
-    format!("{}-{stem}.log", Utc::now().format("%Y-%m-%d"))
+    let since_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let (year, month, day) = civil_date(since_epoch.as_secs() / 86_400);
+    format!("{year:04}-{month:02}-{day:02}-{stem}.log")
+}
+
+/// The proleptic Gregorian `(year, month, day)` of `days` days after 1970-01-01.
+///
+/// Howard Hinnant's `civil_from_days`, restricted to dates on or after the epoch.
+fn civil_date(days: u64) -> (u64, u64, u64)
+{
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let day_of_era = z % 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    (year, month, day)
 }
 
 /// Open `file` (appending, created if missing) with the given rotation.
@@ -444,7 +468,7 @@ fn init_logging_internal(format: LogFormat, default_level: Level) -> Result<(), 
                 .with_thread_names(true)
                 .with_file(true)
                 .with_line_number(true)
-                .with_timer(ChronoUtc::rfc_3339())
+                .with_timer(SystemTime)
                 .with_ansi(true)
                 .with_writer(io::stdout)
                 .with_filter(env_filter.clone());
@@ -458,7 +482,7 @@ fn init_logging_internal(format: LogFormat, default_level: Level) -> Result<(), 
                     .with_thread_names(true)
                     .with_file(true)
                     .with_line_number(true)
-                    .with_timer(ChronoUtc::rfc_3339())
+                    .with_timer(SystemTime)
                     .with_ansi(false) // No ANSI in files
                     .with_filter(env_filter);
 
@@ -476,7 +500,7 @@ fn init_logging_internal(format: LogFormat, default_level: Level) -> Result<(), 
                 .with_thread_names(true)
                 .with_file(true)
                 .with_line_number(true)
-                .with_timer(ChronoUtc::rfc_3339())
+                .with_timer(SystemTime)
                 .with_current_span(true)
                 .with_span_list(true)
                 .with_writer(io::stdout)
@@ -492,7 +516,7 @@ fn init_logging_internal(format: LogFormat, default_level: Level) -> Result<(), 
                     .with_thread_names(true)
                     .with_file(true)
                     .with_line_number(true)
-                    .with_timer(ChronoUtc::rfc_3339())
+                    .with_timer(SystemTime)
                     .with_current_span(true)
                     .with_span_list(true)
                     .with_filter(env_filter);
@@ -560,7 +584,7 @@ where
                 .with_thread_names(true)
                 .with_file(true)
                 .with_line_number(true)
-                .with_timer(ChronoUtc::rfc_3339())
+                .with_timer(SystemTime)
                 .with_ansi(false) // No ANSI in files
                 .with_filter(env_filter);
 
@@ -575,7 +599,7 @@ where
                 .with_thread_names(true)
                 .with_file(true)
                 .with_line_number(true)
-                .with_timer(ChronoUtc::rfc_3339())
+                .with_timer(SystemTime)
                 .with_current_span(true)
                 .with_span_list(true)
                 .with_filter(env_filter);
@@ -610,6 +634,29 @@ pub enum LoggingError
 mod tests
 {
     use super::*;
+
+    #[test]
+    fn civil_date_matches_known_dates()
+    {
+        assert_eq!(civil_date(0), (1970, 1, 1));
+        assert_eq!(civil_date(59), (1970, 3, 1));
+        assert_eq!(civil_date(11_016), (2000, 2, 29));
+        assert_eq!(civil_date(11_017), (2000, 3, 1));
+        assert_eq!(civil_date(19_782), (2024, 2, 29));
+        assert_eq!(civil_date(20_453), (2025, 12, 31));
+        assert_eq!(civil_date(20_454), (2026, 1, 1));
+    }
+
+    #[test]
+    fn dated_file_name_has_an_iso_date_prefix()
+    {
+        let name = dated_file_name("ferros");
+        let (date, rest) = name.split_at(10);
+        assert_eq!(rest, "-ferros.log");
+        let bytes = date.as_bytes();
+        assert_eq!((bytes[4], bytes[7]), (b'-', b'-'));
+        assert!(date.chars().filter(|c| *c != '-').all(|c| c.is_ascii_digit()));
+    }
 
     #[test]
     fn test_log_format_from_str()

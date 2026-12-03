@@ -1,5 +1,6 @@
 //! Values reached by `print <path>`: fields, tuple fields, indexes and dereferences,
-//! through smart pointers, cells and containers.
+//! through smart pointers, cells and containers. `value_tree` holds values the value-tree
+//! test expands.
 #![expect(dead_code, reason = "the debugger reads these fields; the program does not")]
 
 use std::borrow::Cow;
@@ -30,6 +31,14 @@ struct Named
 }
 
 struct Wrapper(u8, Inner);
+
+struct Inventory
+{
+    label: &'static str,
+    items: Vec<u32>,
+    counts: HashMap<u8, Inner>,
+    big: Vec<u64>,
+}
 
 enum Shape
 {
@@ -165,6 +174,26 @@ fn main()
     black_box((&empty_weak, &rc_raw, &rc_raw_slice));
     black_box((&text, &cow_borrowed, &cow_owned));
     collections();
+    value_tree();
+}
+
+#[inline(never)]
+fn value_tree()
+{
+    let inventory = Inventory {
+        label: "stock",
+        items: vec![1, 2, 3],
+        // One entry, so the hash table's bucket order is the only order.
+        counts: HashMap::from([(7, Inner { x: 70, y: 71 })]),
+        big: (0..1000).collect(),
+    };
+    let circle = Shape::Circle { r: 1.5 };
+    let square = Shape::Square(9, Inner { x: 90, y: 91 });
+    let empty = Shape::Empty;
+    let shared = Rc::new(Inner { x: 3, y: 4 });
+
+    black_box(&inventory); // BREAK: value_tree
+    black_box((&circle, &square, &empty, &shared));
 }
 
 /// A slice that outlives `main`'s raw pointer to it.

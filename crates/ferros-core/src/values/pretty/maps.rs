@@ -11,6 +11,7 @@ use super::{PrettyPrinter, field, raw_layout, thin_pointer, usize_value, word};
 use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView, unavailable, unsigned};
 use crate::values::path::IndexLiteral;
+use crate::values::tree::Children;
 use crate::values::types::{BaseEncoding, Type, TypeId, TypeKind, TypeTable};
 
 const STD_MAP: &str = "std::collections::hash::map::HashMap<";
@@ -179,18 +180,65 @@ impl PrettyPrinter for MapPrinter
             format!("{{{}}}", children.join(", "))
         }
     }
+
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let types = formatter.types();
+        let kind = MapKind::of(&*types.get(value.ty)?)?;
+        let len = map_len(value, kind, types, formatter.endian())?;
+        Children::entries(value, kind, len)
+    }
 }
 
-struct Location
+/// A key or value in target memory.
+pub(in crate::values) struct Location
 {
-    ty: TypeId,
-    address: Address,
+    pub(in crate::values) ty: TypeId,
+    pub(in crate::values) address: Address,
 }
 
-struct Entry
+/// A map entry, or a set's key without a value.
+pub(in crate::values) struct Entry
 {
-    key: Location,
-    value: Option<Location>,
+    pub(in crate::values) key: Location,
+    pub(in crate::values) value: Option<Location>,
+}
+
+/// Entries `start..start + count` of `value`, a map or set of `kind`, in the order the
+/// printer lists them.
+pub(in crate::values) fn map_entries(
+    value: ValueView<'_>,
+    kind: MapKind,
+    start: u64,
+    count: u64,
+    formatter: &mut ValueFormatter<'_>,
+) -> Result<Vec<Entry>, String>
+{
+    let limit = start.saturating_add(count);
+    let preview = match kind {
+        MapKind::BTreeMap => tree_preview(value, limit, formatter),
+        MapKind::BTreeSet => field(value, "map", formatter.types()).and_then(|map| {
+            let (len, entries) = tree_preview(map, limit, formatter)?;
+            let keys = entries.map(|entries| entries.into_iter().map(|entry| Entry { value: None, ..entry }).collect());
+            Some((len, keys))
+        }),
+        kind => hash_preview(value, kind, limit, formatter),
+    };
+    let (_, entries) = preview.ok_or("unrecognized map layout")?;
+    Ok(entries?
+        .into_iter()
+        .skip(usize::try_from(start).unwrap_or(usize::MAX))
+        .collect())
+}
+
+/// The number of entries of `value`, a map or set of `kind`.
+fn map_len(value: ValueView<'_>, kind: MapKind, types: &TypeTable, endian: RunTimeEndian) -> Option<u64>
+{
+    match kind {
+        MapKind::BTreeMap => tree_len(value, types, endian),
+        MapKind::BTreeSet => tree_len(field(value, "map", types)?, types, endian),
+        kind => hash_raw(value, kind, types)?.len(types, endian),
+    }
 }
 
 #[derive(Clone, Copy)]

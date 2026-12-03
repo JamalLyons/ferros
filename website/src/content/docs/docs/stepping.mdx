@@ -1,0 +1,65 @@
+---
+title: Stepping
+description: Source-line step over, into, and out, single-instruction steps, and how other threads behave while you step.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Ferros has four stepping commands. Three work in source lines and one works in machine instructions. All of them act on the selected thread.
+
+| Command | Alias | What it does |
+| --- | --- | --- |
+| `next` | `n` | Advance one source line, stepping over calls. |
+| `step` | `s` | Advance one source line, entering a call that has line information. Stops after the callee's prologue. Calls without line information are stepped over. |
+| `finish` | | Run until the current frame returns to its caller. |
+| `stepi` | `si` | Execute one machine instruction. |
+
+## Step over: `next`
+
+`next` runs until the thread reaches a different source line in the current function. A call on the current line runs to completion without stopping inside it, unless something else stops the program first.
+
+## Step into: `step`
+
+`step` enters a call when the callee has line information, and stops after the callee's prologue, at its first line. A call into code without line information, such as a system library, is stepped over.
+
+## Step out: `finish`
+
+`finish` runs until the selected thread's current frame returns, and stops in the caller at the instruction after the call. It tells recursive frames apart by their stack pointer, so `finish` inside a recursive function returns one level, even when every level has the same return address.
+
+A frame can also be left without returning: a panic caught further out unwinds through it, and `longjmp` jumps past it. Ferros traps those exits too, using the platform's knowledge of the system unwinder and `longjmp`, so `finish` stops where the thread lands instead of running on.
+
+## One instruction: `stepi`
+
+`stepi` executes a single instruction of the selected thread with the CPU's hardware single-step and prints:
+
+```text
+stopped: step at <pc> (thread <tid>)
+```
+
+or another stop, if one happened first.
+
+## Other threads stay suspended
+
+Every stepping command holds every other thread suspended for the whole step, including while `next` runs over a call or `finish` runs back to the caller. Only the selected thread moves.
+
+This keeps stops predictable, with one consequence: a call that waits on another thread can block, because that thread is not running. A `next` on a line that never ends, such as `loop {}`, also keeps stepping. Press **Ctrl-C** to interrupt either.
+
+`continue` and `run` resume every thread.
+
+## What ends a step
+
+A step ends early when something else happens first:
+
+- a user breakpoint is hit,
+- a signal or another exception arrives,
+- the process exits, which is reported as an exit.
+
+The stop that ended it is printed instead of a step stop.
+
+## Choosing the thread
+
+`threads` lists the threads with an index, and `*` marks the selected one. `thread <index>` selects another. `stepi`, `registers`, and the source steps use the selected thread. Every stop selects the thread that stopped.
+
+<Aside type="tip">
+Each stepping command also resets the selected frame to frame 0. Use `frame`, `up`, or `down` after the step to look at callers. See [Inspecting values](/docs/values/).
+</Aside>

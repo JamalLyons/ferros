@@ -1,0 +1,147 @@
+---
+title: Inspecting values
+description: Select frames, list locals, read values by path with print, list statics with globals, and read registers and memory.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+When the program is stopped, Ferros reads the selected frame's variables from DWARF debug information and target memory, and formats them by their Rust type. It never runs code in the target to do this.
+
+## Frames
+
+`backtrace` (alias `bt`) prints the selected thread's stack, innermost first:
+
+```text
+#<index> <pc> in <function> at <file>:<line>
+```
+
+The selected frame has `*` after its address. A caller's pc is its return address, and its line is the call site. Functions inlined into a frame are listed before it and marked `[inlined]`. A frame without debug information is named from its image's symbol table and printed with no location. A frame with neither prints `??`. `backtrace <n>` prints at most `n` frames (the default is 256).
+
+| Command | What it does |
+| --- | --- |
+| `frame` | Print the selected frame, in the same form as its `backtrace` line. |
+| `frame <n>` | Select frame `n` and print it. Frame 0 is the innermost; inlined frames count, as in `backtrace`. |
+| `up [n]` | Select the frame `n` callers out (default 1) and print it. |
+| `down [n]` | Select the frame `n` calls in (default 1) and print it. |
+
+Moving past the oldest or newest frame is an error and leaves the selection unchanged. Every stop, resume, step, and `thread` selects frame 0 again.
+
+`locals`, `print`, and `globals` read relative to the selected frame.
+
+## Locals
+
+`locals` lists the arguments and local variables visible at the selected frame's pc, one per line:
+
+```text
+<name>: <type> = <value>
+```
+
+From the [walkthrough](/docs/walkthrough/), in `main`:
+
+```text
+seed: u64 = 40
+point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 }
+pair: (u64, &str) = (40, "two")
+numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3)
+boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1
+```
+
+An inlined frame sees only its inlined function's variables. A variable in a nested block appears only while the pc is inside that block.
+
+## print
+
+`print <path>` shows the type and value of one variable, or of a value reached from it.
+
+| Path | Selects |
+| --- | --- |
+| `name` | The variable. |
+| `name.field` | A field of a struct, or of an enum's active variant. |
+| `name.0` | A tuple or tuple-struct field. |
+| `name[n]` | An element of an array, slice, `Vec`, `VecDeque`, `LinkedList` (link order), or `BinaryHeap` (storage order), or a byte of a `String` or `str`. |
+| `name[key]` | A `HashMap` or `BTreeMap` value by key. |
+| `*name` | The value a reference, `Box`, raw pointer, `Rc`, `Arc`, live `Weak`, `Pin`, `Cell`, `RefCell`, or `Cow` points to or holds. |
+| `(path)` | Grouping, as in `(*name).field`. |
+
+```text
+(ferros) print point.x
+point.x: i32 = 3
+(ferros) print numbers[1]
+numbers[1]: i32 = 20
+(ferros) print ages["ada"]
+ages["ada"]: i32 = 36
+(ferros) print *boxed
+*boxed: i32 = -1
+```
+
+### Index and key syntax
+
+- An index `n` can be written as a Rust integer literal: `1_000`, `0x10`, `0o7`, or `0b1`.
+- A map key is an integer (including a negative signed key), `true`, `false`, a `char` such as `'c'`, or a quoted string `"text"` for `&str` and `String` keys.
+- Quoted keys accept the escapes `\n`, `\r`, `\t`, `\0`, `\\`, `\'`, and `\"`.
+
+Map lookup reads target memory and limits how many entries it scans.
+
+### Looking through pointers
+
+Field access and indexing look through references, `Box`, `Rc`, `Arc`, `Pin`, cells, and `Cow` automatically: `.field` on an `Rc` of a struct reaches the struct's field without a `*`. Raw pointers and `Weak` need an explicit `*`.
+
+### Statics
+
+If no local has the name, `print` looks for a static of the main executable, by its qualified name (`crate::module::NAME`) or a trailing part of it (`module::NAME`, `NAME`). The output names the static:
+
+```text
+GREETING (static ferros_walkthrough::GREETING): &str = "hello"
+```
+
+A name that several statics share is an error that lists each with its address. A static inside an impl method is named after its impl, as `globals` lists it, for example `<crate::Type>::f::NAME`.
+
+<Aside type="note" title="Not supported">
+Function calls and operators are not supported in `print`. There is no `expr` command.
+</Aside>
+
+## globals
+
+`globals [filter]` lists the main executable's statics, sorted by qualified name:
+
+```text
+<name>: <type> = <value> @ <address>
+```
+
+The address is the static's runtime address in the loaded image. With a filter, only statics whose qualified name contains it are listed, such as a crate or module name. Thread-locals are not listed. `print <name>` shows one static.
+
+## How values are formatted
+
+Ferros renders each value from its DWARF type, with Rust-specific pretty-printers for:
+
+- enums, including niche-encoded ones such as `Option` and `Result`, shown as their active variant,
+- strings, C strings, and OS strings,
+- slices, `Vec`, and other collections,
+- `HashMap` and `BTreeMap`,
+- `Rc`, `Arc`, and `Weak`,
+- cells, locks, and atomics,
+- standard library newtypes,
+- trait objects, resolved through the vtable to the concrete type.
+
+Output is bounded: nesting stops at depth 8 and collections show 16 elements by default.
+
+Printers that read private standard library layouts support Rust releases from about one year back to the newest stable. A value from code compiled by an older `rustc` shows its raw fields and a note naming that release, rather than a pretty form that could be wrong.
+
+### Unavailable values
+
+A value Ferros cannot read prints a reason instead:
+
+```text
+<unavailable: optimized out>
+```
+
+Other reasons include an unrecovered register or frame address, an unsupported DWARF location expression, and a value larger than the 1 MiB read limit. Optimized builds often keep variables in registers for only part of a function, so values come and go as you step.
+
+## Registers and memory
+
+| Command | What it does |
+| --- | --- |
+| `registers` (alias `regs`) | Print `pc`, `sp`, `fp`, `lr`, `cpsr`, and `x0` to `x28` of the selected thread, one per line as `<name> <value>`. |
+| `memory <address> [len]` (alias `x`) | Hexdump `len` bytes (default 64) at the address, 16 per row with ASCII text. Numbers are `0x` hex or decimal, and the address may start with `*`. |
+| `images` | List each loaded image as `<load address> <path>`. The load address includes the ASLR slide. |
+
+`memory` shows the original bytes under enabled breakpoints, not the trap instructions.

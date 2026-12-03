@@ -1,0 +1,68 @@
+---
+title: Unwinding
+description: How Ferros walks an arm64 stack from compact unwind, DWARF CFI, prologue analysis, and the frame-pointer chain.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+A backtrace starts from the stopped thread's registers and recovers each caller's registers in turn. Ferros does this in `ferros-core` ([`symbols/unwind.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/symbols/unwind.rs)), on arm64. A frame is either derived from unwind information or not produced: there is no stack-scanning heuristic.
+
+## Sources, in order
+
+An image's `ObjectFormat` can supply a per-function unwind table (unwind hints) besides the image's call frame information. On macOS that table is Apple's compact unwind. On an arm64 Rust binary it has an entry for every function, and most entries point at a DWARF FDE in `eh_frame`.
+
+For each frame, the unwinder looks up the hint for the function containing the lookup address and uses:
+
+1. **CFI hint.** The FDE at the hinted offset in `eh_frame`, evaluated directly with no search. These rows describe the prologue exactly. If the FDE cannot be evaluated, the frame-pointer chain.
+2. **Leaf hint.** A frameless leaf function. In the innermost frame, the caller is the link register and its `sp` is `sp` plus the leaf's stack size. A frameless leaf makes no calls, so it can never be a caller frame.
+3. **Frame-record hint.** The frame-pointer chain: the record at `fp` holds the caller's `fp` and return address.
+4. **No hint.** `.eh_frame_hdr` lookup, else a scan of `eh_frame`, then `.debug_frame`; then the link register on a function's first instruction; then the frame-pointer chain.
+
+Images whose files could not be loaded, such as system libraries mapped only from the shared cache, have none of this and use the frame-pointer chain.
+
+## Prologues and epilogues
+
+A hint cannot describe a function before its frame record is built or after the epilogue tears it down. For the innermost frame in those windows, Ferros decodes the instructions around the pc:
+
+- **Epilogue.** From the pc forward to the `ret`, it executes the instructions that move `sp` or reload registers. The registers at the `ret` are the caller's.
+- **Prologue.** Otherwise, from the function's start up to the pc, it adds up what the code allocated and where it stored `x29`, `x30`, and `x19` to `x28`.
+- If neither is understood (a branch on the way, an undecoded instruction), the hint's rule applies unchanged.
+
+It recognizes `stp`, `ldp`, `str`, and `ldr` through `sp`, `sub` and `add` on `sp`, the `x29` setup forms, and pointer-authentication hints such as `pacibsp`. The memory it reads hides enabled breakpoints, so a stop at a breakpoint inside a prologue still decodes the real instructions.
+
+## Caller frames
+
+A caller frame's pc is its return address, the instruction after the call. Its function, source line, and unwind row are looked up at the call instruction (`pc - 4` on arm64), so the reported line is the call site and a call that ends a function still finds that function.
+
+Every recovered return address has its pointer-authentication bits stripped. The link register is used only for the innermost frame; a caller frame never trusts it.
+
+## Signal handler frames
+
+A kernel delivers a signal by saving the interrupted registers on the stack, or on an alternate signal stack, and starting a trampoline that calls the handler. Following the trampoline's frame record would skip the interrupted function.
+
+Before any other rule, the unwinder asks the session's `TargetRuntime` whether a caller frame is a signal trampoline. On macOS, `MacOSRuntime` recognizes xnu's `_sigtramp` frame and returns where the saved state is. The interrupted frame then gets every register restored from it and is treated like an innermost frame: its pc is the interrupted instruction, not a return address.
+
+<Aside type="note">
+`ferros-core` names no system library and no signal-frame layout. Those come from the platform's `TargetRuntime`, so the unwinder itself stays portable.
+</Aside>
+
+## Inlined frames
+
+DWARF records inlined subroutines. After recovering a physical frame, Ferros adds a logical frame for each function inlined at that pc. `backtrace` lists them before their physical frame and marks them `[inlined]`. Inlined frames share their physical frame's registers, and they count in `frame <n>`.
+
+## When the walk ends
+
+The walk stops cleanly, without an error, when:
+
+- the return address is zero,
+- no unwind source applies,
+- the frame-pointer chain ends or is not strictly increasing,
+- the stack pointer would move down (except into a frame that a signal on an alternate stack interrupted),
+- memory cannot be read,
+- the next pc is not in executable memory.
+
+That is how the thread's base, its entry point or the loader's entry on the main thread, ends a trace.
+
+## Tests
+
+The unwinder is covered by real-process backtraces in `tests/native/backtrace.rs`, and by `tests/unwind_eh_frame.rs`, which builds a synthetic image in `MockObjectFormat` with fake memory and runs on any OS.

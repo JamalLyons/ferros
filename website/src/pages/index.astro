@@ -1,9 +1,37 @@
 ---
 import '../styles/landing.css';
 
-const title = 'Ferros — A debugger for Rust, written in Rust';
+const title = 'Ferros: a debugger for Rust, written in Rust';
 const description =
-  'A from-scratch debugger for macOS Apple Silicon, written in Rust. No LLDB, GDB, or debugserver underneath: Mach exception ports, Mach-O, DWARF line tables, unwinding, breakpoints, stepping, and a CLI.';
+  'A from-scratch Rust debugger for macOS on Apple Silicon. No LLDB, GDB, or debugserver underneath.';
+const repo = 'https://github.com/JamalLyons/ferros';
+
+// The stack, bottom to top. Each layer is code in this repository except the kernel.
+const layers = [
+  { name: 'ferros', what: 'CLI and REPL: launch, attach, break, step, print' },
+  { name: 'ferros-core', what: 'Portable engine. Breakpoints, stepping, DWARF, unwinding, values. No unsafe.' },
+  { name: 'ferros-macos', what: 'Mach exception ports, Mach-O, dyld image list' },
+  { name: 'XNU', what: 'The kernel. Ferros talks to it directly.', kernel: true },
+];
+
+// Real output, from the `locals` step in docs/walkthrough.md.
+const locals = [
+  ['seed', 'u64', '40'],
+  ['result', 'u64', '41'],
+  ['point', 'Point', 'Point { x: 3, y: -4 }'],
+  ['pair', '(u64, &str)', '(40, "two")'],
+  ['numbers', 'Vec<i32>', '[10, 20, 30] (len: 3, capacity: 3)'],
+  ['ages', 'HashMap<&str, i32>', '{"ada": 36}'],
+  ['boxed', 'Box<i32>', '-1'],
+];
+
+const roadmap = [
+  { phase: 'Engine and CLI', state: 'done', issue: 26 },
+  { phase: 'Reliable stops and stacks', state: 'done', issue: 210 },
+  { phase: 'Value inspection', state: 'done', issue: 380 },
+  { phase: 'Debug Adapter Protocol', state: 'next', issue: 362 },
+  { phase: 'Async tasks', state: 'planned', issue: 41 },
+];
 ---
 
 <!doctype html>
@@ -13,7 +41,7 @@ const description =
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#0d0d0d" />
+    <meta name="theme-color" content="#14171b" />
     <link rel="icon" type="image/png" href="/Ferros_Logo_v3.png" />
     <link rel="canonical" href="https://ferros.jamallyons.com/" />
     <meta property="og:type" content="website" />
@@ -22,380 +50,121 @@ const description =
     <meta property="og:description" content={description} />
     <meta property="og:image" content="https://ferros.jamallyons.com/Ferros_Logo_v3.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content={title} />
-    <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content="https://ferros.jamallyons.com/Ferros_Logo_v3.png" />
     <meta name="twitter:site" content="@ferros_rs" />
   </head>
   <body>
-    <a class="skip" href="#different">Skip to content</a>
-    <header class="site-header">
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="bar">
       <a class="brand" href="/">
-        <img src="/Ferros_Logo_v3.png" alt="" width="32" height="32" />
-        Ferros
+        <img src="/Ferros_Logo_v3.png" alt="" width="28" height="28" />
+        <span>Ferros</span>
       </a>
-      <nav class="nav" aria-label="Primary">
+      <nav aria-label="Primary">
         <a href="/docs/">Docs</a>
-        <a href="#roadmap">Roadmap</a>
-        <a href="https://github.com/JamalLyons/ferros">GitHub</a>
+        <a href="/docs/walkthrough/">Walkthrough</a>
+        <a href={repo}>GitHub</a>
       </nav>
     </header>
 
-    <main>
-      <section class="hero" id="hero">
-        <svg class="ring" viewBox="0 0 400 400" aria-hidden="true">
-          <circle cx="200" cy="200" r="180" fill="none" stroke="#d3752b" stroke-width="1.5" stroke-dasharray="4 8" />
-          <circle cx="200" cy="200" r="150" fill="none" stroke="#d3752b" stroke-width="1" stroke-dasharray="2 6" />
-        </svg>
-        <div class="hero-copy">
-          <img class="logo" src="/Ferros_Logo_v3.png" alt="Ferros logo" width="160" height="160" />
+    <main id="main">
+      <section class="hero">
+        <div class="hero-text">
           <h1>Ferros</h1>
-          <p class="pitch">
-            <strong>A debugger for Rust, written in Rust, from the syscall up.</strong>
-            No LLDB, no GDB, no debugserver underneath. On Apple Silicon, Ferros handles Mach exceptions
-            itself, reads Mach-O and DWARF line tables, unwinds the stack, and sets breakpoints and steps
-            from a CLI.
+          <p class="pitch">A debugger for Rust, written in Rust, from the syscall up.</p>
+          <p class="sub">
+            No LLDB. No GDB. No debugserver. Every layer above the kernel is Rust you can read.
           </p>
-          <p class="eyebrow">Early development · macOS Apple Silicon today · Linux and Windows planned</p>
           <div class="actions">
-            <a class="button" href="/docs/">Read the docs</a>
-            <a class="button ghost" href="https://github.com/JamalLyons/ferros">View on GitHub</a>
+            <a class="btn primary" href="/docs/">Get started</a>
+            <a class="btn" href={repo}>Source on GitHub</a>
           </div>
+          <p class="status">Early development. Runs on macOS, Apple Silicon.</p>
+        </div>
+        <div class="hero-mark" aria-hidden="true">
+          <div class="halo"></div>
+          <img src="/Ferros_Logo_v3.png" alt="" width="520" height="520" />
         </div>
       </section>
 
-      <section id="different">
-        <div class="wrap">
-          <p class="kicker center">01</p>
-          <h2 class="center">No LLDB underneath</h2>
-          <p class="lede">
-            Every layer above the kernel is Rust you can read. DWARF line tables and unwind sections are
-            consumed with gimli. Mach-O is read with the object crate inside
-            <span>ferros-macos</span>. Names are demangled with rustc-demangle.
+      <section class="stack" aria-labelledby="stack-h">
+        <h2 id="stack-h">The whole stack, in one repo</h2>
+        <ol class="layers">
+          {
+            layers.map((l, i) => (
+              <li class:list={['layer', { kernel: l.kernel }]} style={`--i:${layers.length - 1 - i}`}>
+                <code>{l.name}</code>
+                <span>{l.what}</span>
+              </li>
+            ))
+          }
+        </ol>
+        <p class="aside">
+          The engine has no OS code in it, and CI checks that. Linux and Windows backends are planned.{' '}
+          <a href="/docs/architecture/">How it fits together</a>
+        </p>
+      </section>
+
+      <section class="stop" aria-labelledby="stop-h">
+        <div class="stop-text">
+          <h2 id="stop-h">Stop anywhere. Read everything.</h2>
+          <p>
+            Break on a function or a line, step over, into and out, then read the frame. Structs, tuples,{' '}
+            <code>Vec</code>, <code>HashMap</code>, <code>Box</code>, <code>Rc</code>{' '}and statics print as
+            Rust, not as raw memory.
           </p>
-          <div class="cards">
-            <article class="card">
-              <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <circle cx="12" cy="12" r="8" stroke-dasharray="2 2"></circle>
-                <circle cx="12" cy="12" r="3"></circle>
-              </svg>
-              <h3>Mach exception ports</h3>
-              <p>
-                The macOS backend takes the task's exception ports and reports breakpoints, signals, and
-                exits to the session. Verified by tests/exceptions.rs.
-              </p>
-            </article>
-            <article class="card">
-              <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <rect x="3" y="5" width="6" height="4"></rect>
-                <rect x="12" y="5" width="6" height="4"></rect>
-                <rect x="7" y="12" width="6" height="4"></rect>
-              </svg>
-              <h3>Mach-O and dyld</h3>
-              <p>
-                Mach-O, universal binaries, and dSYM bundles, plus dyld's image list and the symbol tables
-                of mapped shared-cache libraries.
-              </p>
-            </article>
-            <article class="card">
-              <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <path d="M4 16c2-6 4-6 6 0s4 6 6 0 4-6 4 0"></path>
-                <path d="M4 10h16"></path>
-              </svg>
-              <h3>DWARF and unwinding</h3>
-              <p>
-                Line tables, demangled names, compact unwind, and DWARF CFI, including inlined frames and
-                signal frames.
-              </p>
-            </article>
-            <article class="card">
-              <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <path d="M4 7h16v10H4z"></path>
-                <path d="M7 11h6"></path>
-              </svg>
-              <h3>Session and REPL</h3>
-              <p>
-                Software breakpoints, hardware single-step, and source step over, into, and out, driven from
-                a line-oriented CLI. The engine forbids unsafe code.
-              </p>
-            </article>
-          </div>
+          <a class="more" href="/docs/walkthrough/">Follow the walkthrough</a>
         </div>
+        <figure class="term">
+          <div class="term-bar"><span></span><span></span><span></span></div>
+          <pre><code><span class="prompt">(ferros)</span> up
+<span class="dim">#1 ... * in ferros_walkthrough::main at src/main.rs:17</span>
+<span class="prompt">(ferros)</span> locals
+{locals.map(([n, t, v]) => (
+  <><span class="name">{n}</span>: <span class="type">{t}</span> = <span class="val">{v}</span>{'\n'}</>
+))}<span class="prompt">(ferros)</span> print ages["ada"]
+<span class="name">ages["ada"]</span>: <span class="type">i32</span> = <span class="val">36</span></code></pre>
+          <figcaption>Output from the walkthrough. Types shortened to fit.</figcaption>
+        </figure>
       </section>
 
-      <section id="session">
-        <div class="wrap">
-          <p class="kicker center">02</p>
-          <h2 class="center">From launch to backtrace</h2>
-          <p class="lede">
-            The frame below is reserved for a recording of a real session: launch, a breakpoint,
-            next and step, then a symbolicated backtrace.
-          </p>
-          <div class="terminal">
-            <div class="chrome">
-              <span class="dot r"></span>
-              <span class="dot y"></span>
-              <span class="dot g"></span>
-              <span>ferros launch</span>
-            </div>
-            <!--
-              Demo GIF slot (#364). Keep this terminal frame.
-              The GIF is a real `ferros launch` session and waits on the owner walkthrough (#40).
-              Do not fill this slot with a synthetic session, a typed animation, or a generated GIF.
-            -->
-            <div class="slot" id="demo-slot">
-              <p>Recorded session goes here.</p>
-              <p>launch, then a breakpoint, then next / step, then a symbolicated backtrace.</p>
-              <p>
-                Tracked in
-                <a href="https://github.com/JamalLyons/ferros/issues/364">issue #364</a>.
-                It waits on the owner walkthrough
-                <a href="https://github.com/JamalLyons/ferros/issues/40">#40</a>.
-              </p>
-            </div>
-          </div>
-        </div>
+      <section class="road" aria-labelledby="road-h">
+        <h2 id="road-h">Where it is going</h2>
+        <ol class="track">
+          {
+            roadmap.map((r) => (
+              <li class={r.state}>
+                <a href={`${repo}/issues/${r.issue}`}>
+                  <span class="dot" />
+                  <span class="label">{r.phase}</span>
+                  <span class="state">{r.state === 'done' ? 'Shipped' : r.state === 'next' ? 'Next' : 'Planned'}</span>
+                </a>
+              </li>
+            ))
+          }
+        </ol>
+        <p class="aside">Further out: MIR debugging, borrow visualization.{' '}<a href="/docs/roadmap/">Full roadmap</a></p>
       </section>
 
-      <section id="comparison">
-        <div class="wrap">
-          <p class="kicker center">03</p>
-          <h2 class="center">Built on a different stack</h2>
-          <div class="split">
-            <div class="panel">
-              <h3>What the others are built on</h3>
-              <div class="item">
-                <h4>LLDB and GDB</h4>
-                <p>C and C++ debuggers, mature after decades. Rust values arrive through pretty-printers on that model.</p>
-              </div>
-              <div class="item">
-                <h4>CodeLLDB</h4>
-                <p>A Rust extension that drives LLDB, so the runtime under it is still LLDB.</p>
-              </div>
-              <div class="item">
-                <h4>debugserver</h4>
-                <p>The helper LLDB uses on macOS. Ferros talks to Mach exception ports on its own.</p>
-              </div>
-            </div>
-            <div class="panel ours">
-              <h3>What Ferros Brings</h3>
-              <div class="item">
-                <h4>Rust above the kernel</h4>
-                <p>Mach exception ports, Mach-O, dyld's image list, DWARF line tables, and unwinding live in this repo.</p>
-              </div>
-              <div class="item">
-                <h4>One portable engine</h4>
-                <p>ferros-core forbids unsafe and has no OS dependency. CI checks that boundary. macOS stays in ferros-macos.</p>
-              </div>
-              <div class="item">
-                <h4>Early, on Apple Silicon</h4>
-                <p>
-                  macOS arm64 is the verified target. Frames, locals, print, and globals are in the CLI.
-                  Linux and Windows are each planned as their own backend crate.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section id="features">
-        <div class="wrap">
-          <p class="kicker center">04</p>
-          <h2 class="center">Works today</h2>
-          <p class="lede">
-            Each of these is exercised by an integration test on macOS arm64. Async tasks, MIR, borrow
-            visualization, and breakpoints that do not patch code are on the roadmap below.
-          </p>
-          <div class="banners">
-            <article class="banner">
-              <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <circle cx="12" cy="12" r="8"></circle>
-                <circle cx="12" cy="12" r="3" fill="currentColor"></circle>
-              </svg>
-              <div>
-                <h3>Mach exception handling</h3>
-                <p>Launch suspended or attach by PID. Stops for breakpoints, signals, and exits come from a Mach exception-port loop.</p>
-              </div>
-            </article>
-            <article class="banner">
-              <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <path d="M5 12h14M13 6l6 6-6 6"></path>
-              </svg>
-              <div>
-                <h3>Breakpoints and stepping</h3>
-                <p>Software breakpoints by address, file:line, or function. Source step over, into, and out, plus one instruction, with other threads held.</p>
-              </div>
-            </article>
-            <article class="banner">
-              <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <path d="M6 18V6l6 4 6-4v12"></path>
-              </svg>
-              <div>
-                <h3>DWARF line tables and unwinding</h3>
-                <p>Demangled names, line tables, compact unwind, and DWARF CFI. Backtraces include inlined frames.</p>
-              </div>
-            </article>
-            <article class="banner">
-              <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <rect x="4" y="5" width="16" height="12"></rect>
-                <path d="M8 15h8"></path>
-              </svg>
-              <div>
-                <h3>CLI and REPL</h3>
-                <p>ferros launch and ferros attach, interactive, piped, or batch. Backtrace, registers, memory, threads, and images.</p>
-              </div>
-            </article>
-            <article class="banner">
-              <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                <path d="M8 7h8M8 12h8M8 17h5"></path>
-              </svg>
-              <div>
-                <h3>Values</h3>
-                <p>frame, up, and down select a frame. locals, print, and globals read arguments, fields, elements, and statics.</p>
-              </div>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section id="architecture">
-        <div class="wrap">
-          <p class="kicker center">05</p>
-          <h2 class="center">Architecture</h2>
-          <p class="lede">
-            The running debugger is the CLI, a portable engine, and the macOS backend.
-            ferros-core forbids unsafe and has no OS dependency.
-            ferros-mir is empty, ferros-ui is parked, and ferros-protocol holds JSON contract types the CLI does not emit yet.
-            The REPL accepts --batch and a pipe today.
-            <a href="/docs/architecture/">Architecture guide</a>
-            ·
-            <a href="https://github.com/JamalLyons/ferros/blob/trunk/docs/adr/0001-object-file-boundary.md">ADR 0001</a>
-          </p>
-          <div class="flow">
-            <div class="crate"><strong>ferros</strong><span>CLI and REPL</span></div>
-            <span class="arrow" aria-hidden="true">→</span>
-            <div class="crate"><strong>ferros-core</strong><span>Portable engine</span></div>
-            <span class="arrow" aria-hidden="true">→</span>
-            <div class="crate"><strong>ferros-macos</strong><span>Mach and Mach-O</span></div>
-            <span class="arrow" aria-hidden="true">→</span>
-            <div class="crate"><strong>XNU / Mach</strong><span>Kernel boundary</span></div>
-            <div class="crate"><strong>ferros-protocol</strong><span>JSON types, no I/O</span></div>
-            <div class="crate"><strong>ferros-utils</strong><span>Logging</span></div>
-          </div>
-        </div>
-      </section>
-
-      <section id="mission">
-        <div class="wrap">
-          <div class="mission">
-            <p class="kicker">06</p>
-            <h2>A debugger you can read, from the syscall up.</h2>
-            <p>
-              Ferros is a from-scratch debugger for macOS arm64. The engine stops, breaks, steps, prints a
-              symbolicated backtrace, and reads values in the selected frame, and the platform stays in one crate.
-              The longer aim is a Rust-native view of ownership and MIR. The REPL takes a batch file or a pipe today.
-              A protocol that hands stops to agents and editors is planned.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section id="cta">
-        <div class="wrap">
-          <div class="cta">
-            <h2>Build it on an Apple Silicon Mac.</h2>
-            <p>
-              Ferros is in early development and is not on crates.io. Clone the repo and build from source. Debugging
-              another process needs an ad-hoc signature with the debugger entitlement in
-              crates/ferros-macos/ferros.entitlements.
-            </p>
-            <div class="actions">
-              <a class="button" href="https://github.com/JamalLyons/ferros">View on GitHub</a>
-              <a class="button ghost" href="/docs/signing/">Signing</a>
-            </div>
-            <p class="note">
-              <a href="/docs/walkthrough/">Walkthrough</a>
-              ·
-              <a href="/docs/architecture/">Architecture</a>
-              ·
-              <a href="/docs/roadmap/">Roadmap</a>
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section id="roadmap">
-        <div class="wrap">
-          <p class="kicker center">07</p>
-          <h2 class="center">On the roadmap</h2>
-          <p class="lede">
-            Phase 1 and Phase 1.5 are done, and value inspection has shipped. Next is a Debug Adapter
-            Protocol server, then async tasks, in the order recorded in
-            <a href="/docs/roadmap/">the roadmap</a>
-            and
-            <a href="https://github.com/JamalLyons/ferros/issues/41">#41</a>.
-            Linux and Windows backends are planned, one crate each. MIR debugging, borrow visualization, and
-            zero-cost breakpoints are marked Planned on the cards below. A breakpoint today is a software BRK.
-          </p>
-          <div class="milestones">
-            <article class="milestone">
-              <h3>Phase 1</h3>
-              <p>Engine and CLI. Breakpoints, stepping, DWARF, unwinding, and the REPL.</p>
-              <span class="pill done">Done · <a href="https://github.com/JamalLyons/ferros/issues/26">#26</a></span>
-            </article>
-            <article class="milestone">
-              <h3>Phase 1.5</h3>
-              <p>Reliable stops, stacks, and images.</p>
-              <span class="pill done">Done · <a href="https://github.com/JamalLyons/ferros/issues/210">#210</a></span>
-            </article>
-            <article class="milestone">
-              <h3>Phase 2</h3>
-              <p>Value inspection. Frames, locals, print, and globals.</p>
-              <span class="pill done">Shipped · <a href="https://github.com/JamalLyons/ferros/issues/380">#380</a></span>
-            </article>
-            <article class="milestone">
-              <h3>Phase 3</h3>
-              <p>Session controller, a JSON CLI, and a Debug Adapter Protocol server.</p>
-              <span class="pill next">Next · <a href="https://github.com/JamalLyons/ferros/issues/362">#362</a></span>
-            </article>
-            <article class="milestone">
-              <h3>Phase 4</h3>
-              <p>Async task inspection. It depends on value inspection, which has shipped.</p>
-              <span class="pill">Planned · <a href="https://github.com/JamalLyons/ferros/issues/41">#41</a></span>
-            </article>
-            <article class="milestone">
-              <h3>MIR debugging</h3>
-              <p>Correlate a stop with Rust MIR. ferros-mir is an empty crate.</p>
-              <span class="pill">Planned</span>
-            </article>
-            <article class="milestone">
-              <h3>Borrow visualization</h3>
-              <p>Moves, borrows, and drops. The engine does not track them yet.</p>
-              <span class="pill">Planned</span>
-            </article>
-            <article class="milestone">
-              <h3>Zero-cost breakpoints</h3>
-              <p>Today's breakpoints are software BRK instructions.</p>
-              <span class="pill">Planned</span>
-            </article>
-          </div>
-        </div>
+      <section class="build" aria-labelledby="build-h">
+        <h2 id="build-h">Build it</h2>
+        <pre class="cmd"><code><span class="prompt">$</span> git clone {repo}
+<span class="prompt">$</span> cd ferros
+<span class="prompt">$</span> cargo run -p ferros -- launch ./your-program</code></pre>
+        <p>
+          Not on crates.io yet. Debugging another process needs a signed binary;{' '}
+          <a href="/docs/signing/">signing takes one command</a>.
+        </p>
       </section>
     </main>
 
-    <footer class="site-footer">
-      <div class="wrap">
-        <p>Ferros, from <span>ferrum</span>. Built from the same element as Rust.</p>
-        <p>Licensed under Apache License, Version 2.0</p>
-        <p class="note">
-          <a href="https://github.com/JamalLyons/ferros">GitHub</a>
-          ·
-          <a href="https://x.com/ferros_rs">X</a>
-          ·
-          <a href="/docs/">Docs</a>
-        </p>
-      </div>
+    <footer class="foot">
+      <p>Ferros, from <em>ferrum</em>: the same element as rust. Apache-2.0.</p>
+      <nav aria-label="Footer">
+        <a href="/docs/">Docs</a>
+        <a href={repo}>GitHub</a>
+        <a href="https://x.com/ferros_rs">X</a>
+      </nav>
     </footer>
   </body>
 </html>

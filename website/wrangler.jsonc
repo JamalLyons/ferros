@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Static site for the existing Cloudflare Worker `ferros` (production).
+  // No Worker script: Astro emits HTML, and Workers static assets serve it.
+  "name": "ferros",
+  "account_id": "05bf3277d1ecd07960d2c8049a0ad5c5",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

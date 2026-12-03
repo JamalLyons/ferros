@@ -1,0 +1,40 @@
+@import '@fontsource-variable/inter';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+
+:root {
+  --sl-font: 'Inter Variable', Inter, sans-serif;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --sl-color-accent-low: #3a2414;
+  --sl-color-accent: #e08a3c;
+  --sl-color-accent-high: #f6d7b8;
+  --sl-color-white: #f6f1ea;
+  --sl-color-gray-1: #ece6dc;
+  --sl-color-gray-2: #c9c0b4;
+  --sl-color-gray-3: #9a9084;
+  --sl-color-gray-4: #544c44;
+  --sl-color-gray-5: #2c2824;
+  --sl-color-gray-6: #1c1916;
+  --sl-color-black: #100e0c;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #f3ddc8;
+  --sl-color-accent: #9a4e12;
+  --sl-color-accent-high: #4a260c;
+  --sl-color-white: #1a1612;
+  --sl-color-gray-1: #2a241e;
+  --sl-color-gray-2: #4a4038;
+  --sl-color-gray-3: #6e6258;
+  --sl-color-gray-4: #c4b8aa;
+  --sl-color-gray-5: #e7dfd4;
+  --sl-color-gray-6: #f4efe8;
+  --sl-color-black: #fbf7f2;
+}
+
+header.header img {
+  height: 2rem;
+  width: 2rem;
+  object-fit: cover;
+  border-radius: 50%;
+}

@@ -1,0 +1,44 @@
+{
+  "sidebar": [
+    {
+      "label": "Start",
+      "items": [
+        {
+          "label": "Getting started",
+          "slug": "docs"
+        },
+        {
+          "label": "Signing and permissions",
+          "slug": "docs/signing"
+        },
+        {
+          "label": "Walkthrough",
+          "slug": "docs/walkthrough"
+        }
+      ]
+    },
+    {
+      "label": "Using Ferros",
+      "items": [
+        {
+          "label": "Command line",
+          "slug": "docs/cli"
+        }
+      ]
+    },
+    {
+      "label": "Reference",
+      "items": [
+        {
+          "label": "Architecture",
+          "slug": "docs/architecture"
+        },
+        {
+          "label": "Roadmap",
+          "slug": "docs/roadmap"
+        }
+      ]
+    }
+  ],
+  "excluded": []
+}

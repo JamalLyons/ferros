@@ -138,6 +138,11 @@ body {
   border-bottom: 1px solid var(--ferros-rule);
 }
 
+/* Starlight nests a second div.header inside header.header; only the outer one gets the rule. */
+.header .header {
+  border-bottom: 0;
+}
+
 .site-title {
   gap: 0.6rem;
   color: var(--ferros-ink);
@@ -304,6 +309,31 @@ h1#_top {
   background: transparent;
 }
 
+/* Code in cells never breaks mid-token; a column too narrow for a token
+   widens the table, which then scrolls inside its own box. */
+.sl-markdown-content td code:not(:where(.not-content *)) {
+  overflow-wrap: normal;
+}
+
+/* Space-free tokens in cells (`--log-level`, `ferros-macos`); see src/components/MarkdownContent.astro. */
+.sl-markdown-content td code.nowrap:not(:where(.not-content *)) {
+  white-space: nowrap;
+}
+
+.sl-markdown-content :is(th:last-child, td:last-child):not(:where(.not-content *)) {
+  padding-inline-end: 0;
+}
+
+@media (max-width: 49.99em) {
+  .sl-markdown-content table:not(:where(.not-content *)) {
+    font-size: 0.875rem;
+  }
+
+  .sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+    padding: 0.55rem 0.6rem;
+  }
+}
+
 @media (min-width: 50em) {
   .sl-markdown-content td:first-child code:not(:where(.not-content *)) {
     white-space: nowrap;
@@ -391,6 +421,11 @@ h1#_top {
 .sl-link-card:hover {
   background: var(--ferros-surface);
   border-color: var(--ferros-copper);
+}
+
+.sl-markdown-content .sl-link-card a {
+  color: var(--ferros-ink);
+  text-decoration: none;
 }
 
 .sl-link-card .title {
@@ -505,6 +540,36 @@ site-search button[data-open-modal] {
   border-radius: 6px;
   background: var(--ferros-surface);
   color: var(--ferros-dim);
+}
+
+/* Phones: the search icon and the menu toggle are one pair of 2.25rem steel squares. */
+@media (max-width: 49.99em) {
+  site-search button[data-open-modal] {
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    font-size: 1.125rem;
+  }
+
+  :root {
+    --sl-menu-button-size: 2.25rem;
+  }
+
+  .sl-menu-button,
+  :root[data-theme='light'] .sl-menu-button {
+    border: 1px solid var(--ferros-rule);
+    border-radius: 6px;
+    background: var(--ferros-surface);
+    color: var(--ferros-ink);
+    box-shadow: none;
+  }
+
+  .sl-menu-button:has(~ :popover-open),
+  :root[data-theme='light'] .sl-menu-button:has(~ :popover-open) {
+    border-color: var(--ferros-copper);
+    background: var(--ferros-raised);
+  }
 }
 
 site-search button[data-open-modal]:hover {

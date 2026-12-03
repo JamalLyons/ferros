@@ -13,11 +13,14 @@ export default defineConfig({
       title: 'Ferros',
       description: 'A debugger for Rust, written in Rust, from the syscall up.',
       logo: {
-        src: './src/assets/ferros-logo.png',
+        src: './src/assets/ferros-logo-128.png',
         alt: '',
       },
-      favicon: '/Ferros_Logo_v3.png',
+      favicon: '/favicon-48.png',
       customCss: ['./src/styles/starlight.css'],
+      components: {
+        MarkdownContent: './src/components/MarkdownContent.astro',
+      },
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/JamalLyons/ferros' },
         { icon: 'x.com', label: 'X', href: 'https://x.com/ferros_rs' },
@@ -92,7 +95,7 @@ export default defineConfig({
             editorTabBarBorderBottomColor: 'var(--ferros-rule)',
             terminalBackground: 'var(--ferros-code-bg)',
             terminalTitlebarBackground: 'var(--ferros-code-bar)',
-            terminalTitlebarForeground: 'var(--ferros-faint)',
+            terminalTitlebarForeground: 'var(--ferros-dim)',
             terminalTitlebarBorderBottomColor: 'var(--ferros-rule)',
             terminalTitlebarDotsForeground: 'var(--ferros-rule)',
             terminalTitlebarDotsOpacity: '1',

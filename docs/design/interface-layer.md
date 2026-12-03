@@ -85,6 +85,8 @@ Policy that previously lived in `crates/ferros/src/repl/mod.rs` moves into the c
 
 `crates/ferros-core/src/events.rs` (`DebuggerEvent`, `DebuggerEventSender`, `DebuggerEventReceiver`, `event_channel`, `format_stop_reason`) and `StopReason` in `crates/ferros-core/src/types/process.rs` are unused by any backend (only parked `ferros-ui` referenced them). `Session::wait` returning `StopEvent` (`crates/ferros-core/src/backend/types.rs`) is the live stop channel. Task [#454](https://github.com/JamalLyons/ferros/issues/454) removes those unused types; controller events and `ferros-protocol` replace them.
 
+As implemented ([#454](https://github.com/JamalLyons/ferros/issues/454)): `events.rs` and `StopReason` are deleted, and `ferros-core` no longer exports them. `ferros-protocol` holds the contract v1 serde types below, with `From` conversions from `StopEvent`, `DebuggerError`, `LogicalBreakpoint`, `StackFrame`, the controller's `RenderedValue`, `Status` and `ControllerEvent`. `ControllerEvent::WaitFailed` has no event form; a front end reports it as an `error`.
+
 ---
 
 ## Breakpoint Edits While Running
@@ -315,6 +317,7 @@ Session methods return `DebuggerError`. `From<BackendError>` turns `BackendError
 | `invalid_request` | Missing/invalid envelope or JSON-RPC fields | `-32600` |
 | `unknown_command` | Unknown command or RPC method | `-32601` |
 | `invalid_argument` | `DebuggerError::InvalidArgument`, bad CLI/command args, path parse error | `-32602` |
+| `unsupported_version` | Request `version` other than `1` | `-32602` |
 | `not_attached` | `DebuggerError::NotAttached` | `-32001` |
 | `not_stopped` | `DebuggerError::NotStopped` | `-32002` |
 | `already_attached` | `DebuggerError::AlreadyAttached` | `-32003` |
@@ -433,10 +436,10 @@ Grounded in `values::scope::Variable`, `values::format::ValueFormatter` (`crates
 | `available` | `bool` | `false` when the value could not be read (`Unavailable`). |
 | `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`. |
 | `address` | `string \| null` | Target runtime address (`0x...`) when the location is `ValueLocation::Memory`; `null` otherwise. |
-| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. New: `values::scope::Variable` sorts formal parameters first but drops the tag today, so [#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455) must keep it. |
+| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. `values::scope::Variable` records it as `VariableKind` (#454); value-tree work ([#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455)) must keep it. |
 | `children_handle` | `u64 \| null` | Stop-scoped lazy expansion handle from [#450](https://github.com/JamalLyons/ferros/issues/450); `null` for leaves, invalidated on resume. |
 | `has_children` | `bool` | `true` when expanding `children_handle` yields fields, elements, or pointees. |
-| `older_release_note` | `string \| null` | Present when a stdlib type came from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`). |
+| `older_release_note` | `string \| null` | Meant for a stdlib type that came from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`). Always `null` in v1 as implemented (#454): the note is still appended to `value` (possibly on a nested field), so clients must read it there until value-tree nodes ([#450](https://github.com/JamalLyons/ferros/issues/450)) fill the field. |
 
 ```json
 {

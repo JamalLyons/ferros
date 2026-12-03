@@ -10,14 +10,26 @@ use crate::error::{DebuggerError, Result};
 use crate::session::{BreakpointHit, BreakpointLocation, LogicalBreakpoint, Session, SourcePosition};
 use crate::types::Address;
 use crate::values::format::FormatOptions;
+use crate::values::location::ValueLocation;
 use crate::values::path::{Path, PathError};
+use crate::values::scope::{Variable, VariableKind};
 
 /// Where a [`RenderedValue`] lives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValueOrigin
 {
-    /// An argument or local of the selected frame.
-    Local,
+    /// A formal parameter of the selected frame's function.
+    Argument
+    {
+        /// The value's runtime address, when it lives in contiguous memory.
+        address: Option<Address>,
+    },
+    /// A local of the selected frame.
+    Local
+    {
+        /// The value's runtime address, when it lives in contiguous memory.
+        address: Option<Address>,
+    },
     /// A static of the main executable, at this runtime address when a mapped segment
     /// holds it.
     Static
@@ -38,8 +50,24 @@ pub struct RenderedValue
     pub type_name: Option<String>,
     /// The value's text.
     pub text: String,
-    /// A local or a static.
+    /// An argument, a local or a static.
     pub origin: ValueOrigin,
+}
+
+impl ValueOrigin
+{
+    /// The origin of `variable`, an argument or local of the selected frame.
+    fn frame(variable: &Variable) -> Self
+    {
+        let address = match variable.value.location {
+            Some(ValueLocation::Memory(address)) => Some(address),
+            _ => None,
+        };
+        match variable.kind {
+            VariableKind::Argument => Self::Argument { address },
+            VariableKind::Local | VariableKind::Static => Self::Local { address },
+        }
+    }
 }
 
 /// The answer to [`Request::Evaluate`](super::Request::Evaluate).
@@ -91,10 +119,10 @@ pub(super) fn locals(session: &mut Session) -> Result<Vec<RenderedValue>>
         .into_iter()
         .zip(rendered)
         .map(|(variable, (type_name, text))| RenderedValue {
+            origin: ValueOrigin::frame(&variable),
             name: variable.name,
             type_name,
             text,
-            origin: ValueOrigin::Local,
         })
         .collect())
 }
@@ -126,7 +154,8 @@ pub(super) fn evaluate(session: &mut Session, path: &Path) -> Result<Evaluation>
     // Outer scopes precede inner scopes, so the last declaration wins when shadowed.
     // A local shadows a static of the same name, as in Rust.
     let (variable, origin) = if let Some(variable) = variables.into_iter().rfind(|variable| variable.name == root) {
-        (variable, ValueOrigin::Local)
+        let origin = ValueOrigin::frame(&variable);
+        (variable, origin)
     } else {
         let Some(found) = session.static_variable(root)? else {
             return Ok(Evaluation::NotFound);

@@ -1,0 +1,34 @@
+# cargo-mutants configuration (https://mutants.rs/). Run it with `just mutants [BASE]`,
+# which mutates only the lines a branch changed since BASE (default `trunk`).
+#
+# On demand only, not a CI gate: every mutant rebuilds the workspace and re-runs the
+# signed real-process integration tests.
+#
+# cargo-mutants copies the tree into a scratch directory and builds there. The copy keeps
+# .cargo/config.toml, whose runner path (scripts/cargo-test-runner.sh) resolves against
+# the copy's root, so test binaries built in the copy are signed with the debugger
+# entitlement as usual. `just mutants` gives the copy its own TMPDIR and afterwards kills
+# any fixture process still running from it.
+
+# Run tests with cargo-nextest (config: .config/nextest.toml), as `just test` does.
+test_tool = "nextest"
+
+# A change in ferros-core is caught by ferros-tests, a different package, so run every
+# test in the workspace, not only the mutated package's.
+test_workspace = true
+
+# Never mutate the test crate (fixtures and harness) or the empty reserved crates.
+# ferros-ui is excluded from the workspace and is never built.
+exclude_globs = [
+    "crates/ferros-tests/**",
+    "crates/ferros-mir/**",
+    "crates/ferros-protocol/**",
+]
+
+# Copying target/ reuses the existing build, so the first build in the copy is
+# incremental instead of a full rebuild.
+copy_target = true
+
+# A mutant that makes a test hang (an infinite loop, a missed stop) is killed after
+# this many seconds and reported as a timeout. A full test run takes about 50 s.
+minimum_test_timeout = 240

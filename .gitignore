@@ -10,3 +10,7 @@
 
 # Claude Code personal settings
 /.claude/settings.local.json
+
+# cargo-mutants output (`just mutants`)
+mutants.out/
+mutants.out.old/

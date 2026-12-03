@@ -914,3 +914,144 @@ fn the_configured_drain_timeout_bounds_the_exit_drain()
         "Exited after {waited:?}: the configured {drain:?} was not used"
     );
 }
+
+/// Wait until the controller's `running` flag clears without reading from its event queue.
+fn wait_until_idle(controller: &Controller)
+{
+    let deadline = std::time::Instant::now() + EVENT_TIMEOUT;
+    while controller.status().expect("status").running {
+        assert!(std::time::Instant::now() < deadline, "controller stayed running");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// With an unread event receiver, a chatty target keeps queued output bytes bounded by
+/// `DEFAULT_MAX_QUEUED_OUTPUT_BYTES` and never drops or reorders `Stopped`/`Exited`
+/// events (issue #466).
+#[test]
+fn unread_output_is_bounded_and_never_drops_or_reorders_stops()
+{
+    let mock = mock();
+    let first_stop = StopEvent::Signal {
+        signal: 5,
+        thread: THREAD,
+    };
+    let second_stop = StopEvent::SingleStep { thread: THREAD };
+    let exit_stop = StopEvent::Exited { code: 0 };
+    mock.script(MockStop::new(first_stop.clone()));
+    mock.script(MockStop::new(second_stop.clone()));
+    mock.script(MockStop::new(exit_stop.clone()));
+
+    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_core::controller::stdio::OUTPUT_DRAIN_TIMEOUT);
+    controller.start(launch()).expect("launch");
+
+    let chunk = vec![b'a'; 700 * 1024];
+    stdout.write(&chunk);
+    controller.resume(ResumeMode::Continue).expect("resume 1");
+    wait_until_idle(&controller);
+
+    stdout.write(&chunk);
+    controller.resume(ResumeMode::StepInstruction(THREAD)).expect("resume 2");
+    wait_until_idle(&controller);
+
+    stdout.write(&chunk);
+    stdout.close();
+    stderr.close();
+    controller.resume(ResumeMode::Continue).expect("resume 3");
+    wait_until_idle(&controller);
+
+    let total_written = (chunk.len() * 3) as u64;
+    let events = controller.drain_events();
+    let queued_bytes: usize = events
+        .iter()
+        .filter_map(|event| match event {
+            ControllerEvent::Output(output) => Some(output.text.len()),
+            _ => None,
+        })
+        .sum();
+    assert!(
+        queued_bytes <= ferros_core::controller::DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
+        "queued output {queued_bytes} exceeded default bound {}",
+        ferros_core::controller::DEFAULT_MAX_QUEUED_OUTPUT_BYTES
+    );
+    assert!(queued_bytes > 0, "expected some recent output to remain queued");
+    let dropped = controller.dropped_output_bytes();
+    assert!(dropped > 0, "expected excess unread output to be dropped");
+    assert_eq!(queued_bytes as u64 + dropped, total_written);
+
+    let lifecycle: Vec<_> = events
+        .into_iter()
+        .filter(|event| !matches!(event, ControllerEvent::Output(_)))
+        .collect();
+    assert_eq!(
+        lifecycle.len(),
+        6,
+        "expected 3 Continued + 2 Stopped + 1 Exited, got {lifecycle:?}"
+    );
+    assert!(matches!(&lifecycle[0], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[1], ControllerEvent::Stopped(stop) if stop == &first_stop));
+    assert!(matches!(&lifecycle[2], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[3], ControllerEvent::Stopped(stop) if stop == &second_stop));
+    assert!(matches!(&lifecycle[4], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[5], ControllerEvent::Exited(stop) if stop == &exit_stop));
+}
+
+/// A small `max_queued_output_bytes` bound drops oldest output (including trimming a
+/// single oversized chunk at a UTF-8 boundary) while preserving the newest tail and all
+/// lifecycle events.
+#[test]
+fn bounded_output_keeps_newest_tail_and_valid_utf8_across_stops()
+{
+    let mock = mock();
+    let stop_event = StopEvent::Interrupted { thread: None };
+    let exit_event = StopEvent::Exited { code: 0 };
+    mock.script(MockStop::new(stop_event.clone()));
+    mock.script(MockStop::new(exit_event.clone()));
+
+    let stdout = ProbedPipe::default();
+    let stderr = ProbedPipe::default();
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(
+        session,
+        ControllerOptions {
+            wait_slice: Duration::from_millis(5),
+            max_queued_output_bytes: 16,
+            ..ControllerOptions::default()
+        },
+        Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
+    );
+    controller.start(launch()).expect("launch");
+
+    let first = "0123456789abcdef";
+    let second = "🦀🦀🦀🦀TAIL";
+    stdout.write(first.as_bytes());
+    controller.resume(ResumeMode::Continue).expect("resume 1");
+    wait_until_idle(&controller);
+
+    stdout.write(second.as_bytes());
+    stdout.close();
+    stderr.close();
+    controller.resume(ResumeMode::Continue).expect("resume 2");
+    wait_until_idle(&controller);
+
+    let events = controller.drain_events();
+    let mut collected = String::new();
+    let mut lifecycle = Vec::new();
+    for event in events {
+        match event {
+            ControllerEvent::Output(output) => collected.push_str(&output.text),
+            other => lifecycle.push(other),
+        }
+    }
+    assert!(collected.len() <= 16, "queued {} bytes > 16: {collected:?}", collected.len());
+    assert!(collected.ends_with("TAIL"), "expected newest tail, got {collected:?}");
+    assert_eq!(
+        collected.len() as u64 + controller.dropped_output_bytes(),
+        (first.len() + second.len()) as u64
+    );
+    assert_eq!(lifecycle.len(), 4, "got {lifecycle:?}");
+    assert!(matches!(&lifecycle[0], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[1], ControllerEvent::Stopped(stop) if stop == &stop_event));
+    assert!(matches!(&lifecycle[2], ControllerEvent::Continued));
+    assert!(matches!(&lifecycle[3], ControllerEvent::Exited(stop) if stop == &exit_event));
+}

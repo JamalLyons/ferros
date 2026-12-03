@@ -51,7 +51,13 @@
 //! [`ControllerEvent::WaitFailed`] for that run, unless a [`Request::Kill`] ends it first.
 //! A [`Request::Kill`] always publishes its own [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end
 //! that only cares about the next run can [`drain_events`](Controller::drain_events)
-//! before it resumes. The event channel is unbounded (a bound is issue #466).
+//! before it resumes. Queued [`ControllerEvent::Output`] bytes are bounded by
+//! [`ControllerOptions::max_queued_output_bytes`] (default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`]):
+//! consecutive chunks on the same stream are coalesced, and when new output would exceed
+//! the bound, the oldest queued output is dropped while counting dropped bytes
+//! ([`Controller::dropped_output_bytes`]). Lifecycle events ([`ControllerEvent::Continued`],
+//! [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`], [`ControllerEvent::WaitFailed`])
+//! are never dropped and keep their relative order.
 //!
 //! ## Captured output
 //!
@@ -104,20 +110,22 @@
 //!
 //! In source order:
 //!
-//! - `breakpoints`, `inspect`, `stdio`, `worker`: the worker's helpers.
-//! - `DEFAULT_WAIT_SLICE`, `Target`, `ControllerOptions`, `ResumeMode`, `Released`,
-//!   `Status`, `SessionTask`, `Request`, `Response`, `ControllerEvent`.
+//! - `breakpoints`, `events`, `inspect`, `stdio`, `worker`: the worker's helpers.
+//! - `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`, `Target`, `ControllerOptions`,
+//!   `ResumeMode`, `Released`, `Status`, `SessionTask`, `Request`, `Response`,
+//!   `ControllerEvent`.
 //! - `Message`, `disconnected`, `unexpected`, `call`: the request channel.
 //! - `Controller` and its `Drop`.
 //! - `interrupt`, `Interrupter`, `Requester` (`request`, `submit`).
 
 mod breakpoints;
+mod events;
 pub mod inspect;
 pub mod stdio;
 mod worker;
 
 use std::fmt;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
 
@@ -131,6 +139,10 @@ use crate::values::path::Path;
 
 /// Default length of each [`Session::wait`] slice while the program runs.
 pub const DEFAULT_WAIT_SLICE: Duration = Duration::from_millis(50);
+
+/// Default of [`ControllerOptions::max_queued_output_bytes`]: 1 MiB of unread
+/// [`ControllerEvent::Output`] text kept before oldest output is dropped.
+pub const DEFAULT_MAX_QUEUED_OUTPUT_BYTES: usize = 1024 * 1024;
 
 /// How the session got its process, and how [`Request::Relaunch`] starts it again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,6 +170,13 @@ pub struct ControllerOptions
     /// settled before [`ControllerEvent::Stopped`] ([`stdio`] has the rules). Unused
     /// without capture. Default [`OUTPUT_DRAIN_TIMEOUT`](stdio::OUTPUT_DRAIN_TIMEOUT).
     pub output_drain_timeout: Duration,
+    /// Maximum total bytes of unread [`ControllerEvent::Output`] text kept in the event
+    /// queue. When new output would exceed this bound, the oldest queued output is
+    /// dropped; non-output events ([`ControllerEvent::Stopped`],
+    /// [`ControllerEvent::Exited`], [`ControllerEvent::Continued`],
+    /// [`ControllerEvent::WaitFailed`]) are never dropped. Default
+    /// [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`].
+    pub max_queued_output_bytes: usize,
 }
 
 impl Default for ControllerOptions
@@ -168,6 +187,7 @@ impl Default for ControllerOptions
             suppress_on_continue: Vec::new(),
             wait_slice: DEFAULT_WAIT_SLICE,
             output_drain_timeout: stdio::OUTPUT_DRAIN_TIMEOUT,
+            max_queued_output_bytes: DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
         }
     }
 }
@@ -464,7 +484,7 @@ pub struct Controller
 {
     requests: Sender<Message>,
     worker_id: OsThreadId,
-    events: Receiver<ControllerEvent>,
+    events: events::EventReceiver,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -506,7 +526,7 @@ impl Controller
     fn spawn_with(session: Session, options: ControllerOptions, capture: Option<Box<dyn StdioCapture>>) -> Self
     {
         let (requests, inbox) = mpsc::channel();
-        let (publish, events) = mpsc::channel();
+        let (publish, events) = events::channel(options.max_queued_output_bytes);
         let worker = std::thread::Builder::new()
             .name("ferros-controller".to_owned())
             .spawn(move || worker::Worker::new(session, options, inbox, publish, capture).run())
@@ -908,7 +928,7 @@ impl Controller
     pub fn next_event(&self, timeout: Option<Duration>) -> Result<Option<ControllerEvent>>
     {
         match timeout {
-            None => self.events.recv().map(Some).map_err(|_| disconnected()),
+            None => self.events.recv().map(Some).ok_or_else(disconnected),
             Some(timeout) => match self.events.recv_timeout(timeout) {
                 Ok(event) => Ok(Some(event)),
                 Err(RecvTimeoutError::Timeout) => Ok(None),
@@ -920,13 +940,15 @@ impl Controller
     /// Every event published and not read yet, oldest first.
     pub fn drain_events(&self) -> Vec<ControllerEvent>
     {
-        let mut events = Vec::new();
-        loop {
-            match self.events.try_recv() {
-                Ok(event) => events.push(event),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => return events,
-            }
-        }
+        self.events.drain()
+    }
+
+    /// Total bytes of [`ControllerEvent::Output`] text dropped so far because the
+    /// event queue reached [`ControllerOptions::max_queued_output_bytes`].
+    #[must_use]
+    pub fn dropped_output_bytes(&self) -> u64
+    {
+        self.events.dropped_output_bytes()
     }
 }
 

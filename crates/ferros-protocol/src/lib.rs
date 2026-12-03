@@ -17,6 +17,8 @@
 //! - [`breakpoint`], [`frame`], [`variable`]: the other core object shapes.
 //! - [`payloads`]: every other response and event payload.
 //! - [`hex`]: address and frame-id encoding (`0x`-prefixed lowercase hex, never padded).
+//! - [`dap`]: the Debug Adapter Protocol messages of `ferros dap`, a separate protocol
+//!   with its own framing and field names (not contract v1).
 //!
 //! ## Versioning
 //!
@@ -31,6 +33,7 @@
 #![allow(clippy::large_stack_arrays)]
 
 pub mod breakpoint;
+pub mod dap;
 pub mod envelope;
 pub mod error;
 pub mod frame;

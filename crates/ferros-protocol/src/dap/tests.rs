@@ -1,0 +1,200 @@
+//! Golden JSON tests of the DAP types: field names are DAP's camelCase spelling.
+
+use ferros_core::controller::{Output, OutputStream};
+use ferros_core::{Address, FaultKind, StopEvent, ThreadId};
+use serde_json::json;
+
+use super::events::{core_thread, thread_id};
+use super::*;
+use crate::tests::golden;
+
+#[test]
+fn request_reads_with_and_without_arguments()
+{
+    let message = ProtocolMessage::from_bytes(
+        br#"{"seq":1,"type":"request","command":"initialize","arguments":{"adapterID":"ferros"}}"#,
+    )
+    .unwrap();
+    let ProtocolMessage::Request(request) = message else {
+        panic!("a request: {message:?}");
+    };
+    assert_eq!(request.seq, 1);
+    assert_eq!(request.command, "initialize");
+    let arguments: InitializeArguments = serde_json::from_value(request.arguments.unwrap()).unwrap();
+    assert_eq!(arguments.adapter_id, "ferros");
+    assert!(arguments.lines_start_at1 && arguments.columns_start_at1);
+
+    golden(
+        &ProtocolMessage::Request(Request {
+            seq: 2,
+            command: "threads".into(),
+            arguments: None,
+        }),
+        r#"{"type":"request","seq":2,"command":"threads"}"#,
+    );
+}
+
+#[test]
+fn responses_carry_request_seq_and_command()
+{
+    let request = Request {
+        seq: 7,
+        command: "frobnicate".into(),
+        arguments: None,
+    };
+    golden(
+        &ProtocolMessage::Response(Response::failure(3, &request, "unsupported request: frobnicate")),
+        r#"{"type":"response","seq":3,"request_seq":7,"success":false,"command":"frobnicate","message":"unsupported request: frobnicate"}"#,
+    );
+    golden(
+        &ProtocolMessage::Response(Response::success(4, &request, Some(json!({"threads": []})))),
+        r#"{"type":"response","seq":4,"request_seq":7,"success":true,"command":"frobnicate","body":{"threads":[]}}"#,
+    );
+}
+
+#[test]
+fn event_envelope()
+{
+    golden(
+        &ProtocolMessage::Event(Event {
+            seq: 5,
+            event: "initialized".into(),
+            body: None,
+        }),
+        r#"{"type":"event","seq":5,"event":"initialized"}"#,
+    );
+}
+
+#[test]
+fn launch_arguments_ignore_client_keys_and_default_the_rest()
+{
+    let arguments: LaunchArguments = serde_json::from_value(json!({
+        "type": "ferros",
+        "request": "launch",
+        "name": "Debug hello",
+        "program": "/bin/hello",
+    }))
+    .unwrap();
+    assert_eq!(arguments.program, "/bin/hello");
+    assert!(arguments.args.is_empty() && arguments.env.is_empty() && arguments.cwd.is_none());
+    assert!(!arguments.stop_on_entry);
+
+    let full: LaunchArguments = serde_json::from_value(json!({
+        "program": "/bin/hello",
+        "args": ["a", "b"],
+        "cwd": "/tmp",
+        "env": {"KEEP": "1", "DROP": null},
+        "stopOnEntry": true,
+    }))
+    .unwrap();
+    assert_eq!(full.args, ["a", "b"]);
+    assert_eq!(full.cwd.as_deref(), Some("/tmp"));
+    assert_eq!(full.env.get("KEEP"), Some(&Some("1".to_owned())));
+    assert_eq!(full.env.get("DROP"), Some(&None));
+    assert!(full.stop_on_entry);
+}
+
+#[test]
+fn disconnect_arguments()
+{
+    let arguments: DisconnectArguments = serde_json::from_value(json!({"terminateDebuggee": false})).unwrap();
+    assert_eq!(arguments.terminate_debuggee, Some(false));
+    assert_eq!(
+        serde_json::from_value::<DisconnectArguments>(json!({})).unwrap(),
+        DisconnectArguments::default()
+    );
+}
+
+#[test]
+fn capabilities_state_every_flag()
+{
+    let capabilities = Capabilities {
+        supports_configuration_done_request: true,
+        supports_terminate_request: true,
+        ..Capabilities::default()
+    };
+    let json = serde_json::to_value(&capabilities).unwrap();
+    assert_eq!(json["supportsConfigurationDoneRequest"], true);
+    assert_eq!(json["supportsTerminateRequest"], true);
+    assert_eq!(json["supportsStepBack"], false);
+    assert_eq!(json["supportsSingleThreadExecutionRequests"], false);
+    assert_eq!(json["exceptionBreakpointFilters"], json!([]));
+    assert_eq!(json.as_object().unwrap().len(), 19, "{json}");
+}
+
+#[test]
+fn stopped_bodies_follow_the_design_mapping()
+{
+    let thread = ThreadId(259);
+    let body = |event: StopEvent| StoppedEventBody::from_stop(&event).expect("a stopped body");
+
+    golden(
+        &body(StopEvent::Breakpoint {
+            thread,
+            pc: Address::new(0x1000),
+        }),
+        r#"{"reason":"breakpoint","threadId":259,"allThreadsStopped":true}"#,
+    );
+    assert_eq!(body(StopEvent::SingleStep { thread }).reason, StoppedReason::Step);
+    golden(
+        &body(StopEvent::Signal { thread, signal: 11 }),
+        r#"{"reason":"exception","threadId":259,"allThreadsStopped":true,"text":"signal 11"}"#,
+    );
+    let fault = body(StopEvent::Fault {
+        thread,
+        kind: FaultKind::MemoryAccess,
+        detail: "address 0x0".into(),
+    });
+    assert_eq!(fault.reason, StoppedReason::Exception);
+    assert_eq!(fault.text.as_deref(), Some("memory access fault: address 0x0"));
+    golden(
+        &body(StopEvent::Interrupted { thread: None }),
+        r#"{"reason":"pause","allThreadsStopped":true}"#,
+    );
+    let other = body(StopEvent::Other {
+        thread: Some(thread),
+        reason: "odd".into(),
+    });
+    assert_eq!((other.reason, other.text.as_deref()), (StoppedReason::Pause, Some("odd")));
+
+    assert_eq!(StoppedEventBody::from_stop(&StopEvent::Exited { code: 0 }), None);
+    assert_eq!(StoppedEventBody::from_stop(&StopEvent::Killed { signal: 9 }), None);
+    golden(
+        &StoppedEventBody::entry(Some(thread)),
+        r#"{"reason":"entry","threadId":259,"allThreadsStopped":true}"#,
+    );
+}
+
+#[test]
+fn continued_exited_and_output_bodies()
+{
+    golden(
+        &ContinuedEventBody {
+            thread_id: 259,
+            all_threads_continued: true,
+        },
+        r#"{"threadId":259,"allThreadsContinued":true}"#,
+    );
+    golden(&ExitedEventBody { exit_code: 3 }, r#"{"exitCode":3}"#);
+    golden(
+        &OutputEventBody::from(&Output {
+            stream: OutputStream::Stderr,
+            text: "oops\n".into(),
+        }),
+        r#"{"category":"stderr","output":"oops\n"}"#,
+    );
+}
+
+#[test]
+fn thread_ids_round_trip_every_u64()
+{
+    for raw in [0, 259, u64::MAX] {
+        assert_eq!(core_thread(thread_id(ThreadId(raw))), ThreadId(raw));
+    }
+    golden(
+        &ThreadsResponseBody {
+            threads: vec![Thread::from(ThreadId(259))],
+        },
+        r#"{"threads":[{"id":259,"name":"thread 259"}]}"#,
+    );
+}

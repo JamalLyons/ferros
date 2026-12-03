@@ -136,6 +136,7 @@ Disk: `just storage` reports worktree and `target/` usage; `just storage clean -
 Shared agent skills come from the `vendor/agent-skills` submodule ([Agent-Skills](https://github.com/JamalLyons/Agent-Skills)); `.claude/skills/<name>` are relative symlinks into it.
 After cloning, run `git submodule update --init`. Cargo and CI do not need it.
 Update the pin with `git submodule update --remote vendor/agent-skills`, then commit the new pointer. A new upstream skill needs a matching `.claude/skills/<name>` symlink.
+`just skills-sync` (run by the Claude Code `SessionStart` hook in `.claude/settings.json`) moves the primary checkout's submodule to the latest `origin/trunk` and runs its `install.sh --replace-links`, which links every skill into `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/config/skills` for any agent. It never changes the committed pin, so the primary checkout shows `M vendor/agent-skills` while it is ahead; do not commit that by accident. Agents without the hook still read the global links from the last sync.
 
 Repo-local skills are not part of that submodule. They live in `.agents/skills/<name>/SKILL.md` (provider-neutral; Codex reads this directory). `.claude/skills/<name>` and `.cursor/skills/<name>` are relative symlinks to that directory for the local skill, so Claude Code and Cursor load the same file. Invoke a skill by its `name`.
 

@@ -164,6 +164,49 @@ test-values WHICH="pinned":
     # Keep Cargo's shared target cache. Each test binary embeds its own fixture build path.
     FERROS_FIXTURE_TOOLCHAIN="$toolchain" cargo nextest run -p ferros-tests --test native "$filter"
 
+# Move the primary checkout's vendor/agent-skills submodule to the latest origin/trunk and run
+# its install.sh, which links every skill into the global skill directories (Claude Code,
+# ~/.agents for Codex and others, Antigravity). Always uses the primary checkout (the one
+# holding .git), never a linked worktree, so removing a worktree leaves the links valid.
+# Does not change the committed pin. Refuses to move a submodule with local changes or commits
+# not on origin/trunk. Fetches every run; skips the checkout and install.sh when origin/trunk
+# has not moved since the last install. Runs from the SessionStart hook in .claude/settings.json.
+skills-sync:
+    #!/usr/bin/env sh
+    set -eu
+    common=$(git rev-parse --path-format=absolute --git-common-dir)
+    primary=$(dirname "$common")
+    sub="$primary/vendor/agent-skills"
+    if [ "$(git -C "$primary" rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
+        echo "skills-sync: primary checkout $primary has no working tree" >&2
+        exit 1
+    fi
+    # Initialize only once: `submodule update` on an initialized submodule would check out the
+    # older pinned commit before the fetch below moves it forward again.
+    if [ ! -e "$sub/.git" ]; then
+        git -C "$primary" submodule update --init --quiet -- vendor/agent-skills
+    fi
+    if [ -n "$(git -C "$sub" status --porcelain)" ]; then
+        echo "skills-sync: $sub has local changes; not updating" >&2
+        exit 1
+    fi
+    git -C "$sub" fetch --quiet origin trunk
+    if ! git -C "$sub" merge-base --is-ancestor HEAD FETCH_HEAD; then
+        echo "skills-sync: $sub HEAD has commits not on origin/trunk; not moving" >&2
+        exit 1
+    fi
+    # Skip the checkout and install.sh when origin/trunk has not moved since the last install.
+    new=$(git -C "$sub" rev-parse FETCH_HEAD)
+    stamp="$common/skills-sync.installed"
+    if [ "$(git -C "$sub" rev-parse HEAD)" = "$new" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$new" ]; then
+        echo "skills-sync: up to date at $(git -C "$sub" rev-parse --short HEAD)"
+        exit 0
+    fi
+    git -C "$sub" checkout --quiet --detach "$new"
+    echo "skills-sync: $sub at $(git -C "$sub" rev-parse --short HEAD) (origin/trunk)"
+    bash "$sub/install.sh" --replace-links
+    echo "$new" > "$stamp"
+
 # Kill fixture processes leaked by this worktree only (other worktrees keep theirs)
 kill-fixtures:
     @sh scripts/kill-worktree-fixtures.sh

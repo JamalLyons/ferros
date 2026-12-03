@@ -323,10 +323,13 @@ fn probe_blocks_while_idle_and_wakes_on_data_and_eof()
     let mut capture = PipeCapture::new();
     let wakeups = capture.wakeups();
     let mut endpoints = capture.open().expect("open");
-    let StdioSpec::Path(path) = &endpoints.stdout.spec else {
-        panic!("a path spec: {:?}", endpoints.stdout.spec);
+    let StdioSpec::Descriptor(fd) = endpoints.stdout.spec else {
+        panic!("a descriptor spec: {:?}", endpoints.stdout.spec);
     };
-    let mut writer = std::fs::OpenOptions::new().write(true).open(path).expect("writer");
+    let mut writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(format!("/dev/fd/{fd}"))
+        .expect("writer");
     let probe: Arc<dyn ferros_core::controller::StreamProbe> = Arc::from(endpoints.stdout.probe.take().expect("probe"));
     assert_eq!(probe.unread().expect("unread"), 0);
 

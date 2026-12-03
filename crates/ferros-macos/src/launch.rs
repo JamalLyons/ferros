@@ -11,6 +11,7 @@
 //! - **posix_spawn()**: Launch a new process
 //! - **posix_spawnattr_setflags()**: Set spawn attributes (START_SUSPENDED)
 //! - **posix_spawn_file_actions_addopen()**: Connect stdin/stdout/stderr to a path or `/dev/null`
+//! - **posix_spawn_file_actions_adddup2()**: Duplicate a captured pipe descriptor onto stdout/stderr
 //! - **posix_spawn_file_actions_addinherit_np()**: Keep an inherited stdin/stdout/stderr open
 //! - **posix_spawn_file_actions_addchdir_np()**: Set the working directory
 //!
@@ -35,7 +36,7 @@
 use std::ffi::{CString, OsString};
 use std::io::{Error, ErrorKind};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr;
 
 use ferros_core::backend::{Environment, LaunchSpec, ProcessGroup, StdioSpec};
@@ -122,9 +123,11 @@ impl LaunchManager
     ///
     /// `Inherit` keeps the debugger's descriptor with `addinherit_np` when it is open
     /// (under `POSIX_SPAWN_CLOEXEC_DEFAULT` it would otherwise be closed), and adds
-    /// nothing when it is closed, so the child sees it closed too. `Null` opens `/dev/null`. `Path` opens the path, for
-    /// writing (created if missing, appended to) on stdout and stderr and for reading on
-    /// stdin.
+    /// nothing when it is closed, so the child sees it closed too. `Descriptor`
+    /// duplicates an open debugger descriptor onto `fd` with `adddup2` (which clears
+    /// close-on-exec on `fd` when the source differs from `fd`). `Null` opens
+    /// `/dev/null`. `Path` opens the path, for writing (created if missing, appended to)
+    /// on stdout and stderr and for reading on stdin.
     fn add_stdio(actions: &mut FileActions, fd: c_int, spec: &StdioSpec, name: &str) -> Result<()>
     {
         let path: &Path = match spec {
@@ -137,6 +140,15 @@ impl LaunchManager
                 let result = unsafe { ffi::posix_spawn_file_actions_addinherit_np(&mut actions.0, fd) };
                 if result != 0 {
                     return Err(spawn_error(&format!("inherit {name}"), result));
+                }
+                return Ok(());
+            }
+            StdioSpec::Descriptor(source_fd) => {
+                // SAFETY: `actions` is initialized. `adddup2` clears FD_CLOEXEC on `fd`
+                // whenever `source_fd != fd`.
+                let result = unsafe { libc::posix_spawn_file_actions_adddup2(&mut actions.0, *source_fd, fd) };
+                if result != 0 {
+                    return Err(spawn_error(&format!("duplicate {name}"), result));
                 }
                 return Ok(());
             }
@@ -435,13 +447,15 @@ pub fn process_group(pid: ferros_core::ProcessId) -> std::io::Result<ferros_core
 /// Each launch opens two OS pipes (`std::io::pipe`). Their descriptors become
 /// close-on-exec only in a second step after `pipe()`; the launch's
 /// `POSIX_SPAWN_CLOEXEC_DEFAULT` (module docs, "Descriptor inheritance") keeps a
-/// concurrent launch on another thread from inheriting them in that window. The write
-/// ends are moved above descriptor 2 so the two `/dev/fd/<fd>` opens never name a
-/// standard descriptor the debugger had closed. The debugger keeps the write ends alive in `launch_guard` until `posix_spawn` returns
-/// so a reader cannot see end of file before the child opens them. The child's
-/// descriptors are opened by `posix_spawn` via `/dev/fd/<fd>` ([`StdioSpec::Path`]) before
-/// `exec` closes every other inherited descriptor; dropping `launch_guard` then
-/// leaves the child as the sole writer.
+/// concurrent launch on another thread from inheriting them in that window. Both read
+/// and write ends (and the probe duplicates) are moved above descriptor 2 so a closed
+/// standard descriptor in the debugger stays closed (and is not inherited by `Inherit`)
+/// and so `adddup2` in the child always has `source_fd != target_fd`. The debugger keeps
+/// the write ends alive in `launch_guard` until `posix_spawn` returns so a reader cannot
+/// see end of file before the child duplicates them. The child's descriptors are
+/// connected by `posix_spawn` via `adddup2` ([`StdioSpec::Descriptor`]) before `exec`
+/// closes every other inherited descriptor; dropping `launch_guard` then leaves the child
+/// as the sole writer.
 ///
 /// Unlike macOS named FIFOs—where `poll` and `kqueue` `EVFILT_READ` can miss wakeups
 /// while a writer is blocked in a large write—anonymous pipes wake `poll` reliably, so no
@@ -489,13 +503,18 @@ impl PipeProbe
 {
     fn of(reader: &std::io::PipeReader, wakeups: std::sync::Arc<std::sync::atomic::AtomicU64>) -> std::io::Result<Self>
     {
-        use std::os::fd::AsFd as _;
+        use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 
-        // `try_clone_to_owned` duplicates close-on-exec (F_DUPFD_CLOEXEC).
-        Ok(Self {
-            fd: reader.as_fd().try_clone_to_owned()?,
-            wakeups,
-        })
+        // Keep the probe's duplicate above 2 so a closed standard descriptor in the
+        // debugger stays closed and is not inherited by a launched child.
+        // SAFETY: F_DUPFD_CLOEXEC duplicates an open descriptor we own; the result is new.
+        let fd = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
+        if fd < 0 {
+            return Err(Error::last_os_error());
+        }
+        // SAFETY: `fd` is a freshly duplicated descriptor that nothing else owns.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        Ok(Self { fd, wakeups })
     }
 }
 
@@ -515,22 +534,28 @@ impl ProbeWakeups
     }
 }
 
-/// Move a pipe write end to a descriptor above 2 (close-on-exec), so its `/dev/fd/<fd>`
-/// open in the child cannot name, and be clobbered by, a standard descriptor.
-fn above_stdio(writer: std::io::PipeWriter) -> std::io::Result<std::io::PipeWriter>
+/// Move a pipe descriptor above 2 (close-on-exec), closing the low original if moved.
+///
+/// Keeping pipe ends above 2 prevents `Inherit` stdin/stdout/stderr from seeing a
+/// newly allocated pipe end at a closed standard descriptor, and guarantees `adddup2`
+/// in the child always has `source_fd != target_fd`.
+fn above_stdio<T>(stream: T) -> std::io::Result<T>
+where
+    T: std::os::fd::AsRawFd + From<std::os::fd::OwnedFd>,
 {
-    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+    use std::os::fd::{FromRawFd as _, OwnedFd};
 
-    if writer.as_raw_fd() > libc::STDERR_FILENO {
-        return Ok(writer);
+    if stream.as_raw_fd() > libc::STDERR_FILENO {
+        return Ok(stream);
     }
     // SAFETY: F_DUPFD_CLOEXEC duplicates an open descriptor we own; the result is new.
-    let fd = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
+    let fd = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
     if fd < 0 {
         return Err(Error::last_os_error());
     }
+    // Dropping `stream` closes the low original descriptor.
     // SAFETY: `fd` is a freshly duplicated descriptor that nothing else owns.
-    Ok(std::io::PipeWriter::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+    Ok(T::from(unsafe { OwnedFd::from_raw_fd(fd) }))
 }
 
 impl ferros_core::controller::StreamProbe for PipeProbe
@@ -585,12 +610,14 @@ impl ferros_core::controller::StdioCapture for PipeCapture
 
         let (stdout_reader, stdout_writer) = std::io::pipe()?;
         let (stderr_reader, stderr_writer) = std::io::pipe()?;
+        let stdout_reader = above_stdio(stdout_reader)?;
         let stdout_writer = above_stdio(stdout_writer)?;
+        let stderr_reader = above_stdio(stderr_reader)?;
         let stderr_writer = above_stdio(stderr_writer)?;
         let stdout_probe = PipeProbe::of(&stdout_reader, self.wakeups.0.clone())?;
         let stderr_probe = PipeProbe::of(&stderr_reader, self.wakeups.0.clone())?;
-        let stdout_spec = StdioSpec::Path(PathBuf::from(format!("/dev/fd/{}", stdout_writer.as_raw_fd())));
-        let stderr_spec = StdioSpec::Path(PathBuf::from(format!("/dev/fd/{}", stderr_writer.as_raw_fd())));
+        let stdout_spec = StdioSpec::Descriptor(stdout_writer.as_raw_fd());
+        let stderr_spec = StdioSpec::Descriptor(stderr_writer.as_raw_fd());
         Ok(CaptureEndpoints {
             stdout: CapturedStream {
                 spec: stdout_spec,
@@ -621,10 +648,13 @@ mod pipe_tests
     fn a_pipe_reader_sees_what_is_written_then_end_of_file()
     {
         let mut endpoints = PipeCapture::new().open().expect("open");
-        let StdioSpec::Path(path) = &endpoints.stdout.spec else {
-            panic!("a path spec: {:?}", endpoints.stdout.spec);
+        let StdioSpec::Descriptor(fd) = endpoints.stdout.spec else {
+            panic!("a descriptor spec: {:?}", endpoints.stdout.spec);
         };
-        let mut program_end = std::fs::OpenOptions::new().write(true).open(path).expect("writer");
+        let mut program_end = std::fs::OpenOptions::new()
+            .write(true)
+            .open(format!("/dev/fd/{fd}"))
+            .expect("writer");
         drop(endpoints.launch_guard);
         program_end.write_all(b"hello").expect("write");
         drop(program_end);
@@ -635,6 +665,84 @@ mod pipe_tests
         let mut nothing = Vec::new();
         endpoints.stderr.reader.read_to_end(&mut nothing).expect("read stderr");
         assert!(nothing.is_empty());
+    }
+
+    #[test]
+    fn closed_stdio_fds_stay_closed_and_captured_streams_survive_exec()
+    {
+        use ferros_core::backend::LaunchSpec;
+
+        struct RestoreStdio([Option<libc::c_int>; 3]);
+        impl Drop for RestoreStdio
+        {
+            fn drop(&mut self)
+            {
+                for (target, saved) in self.0.iter().enumerate() {
+                    if let Some(fd) = saved {
+                        // SAFETY: `fd` is a valid duplicate of the original standard fd.
+                        unsafe {
+                            let _ = libc::dup2(*fd, target as libc::c_int);
+                            let _ = libc::close(*fd);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut saved = [None; 3];
+        for (target, slot) in saved.iter_mut().enumerate() {
+            // SAFETY: F_DUPFD_CLOEXEC duplicates an open descriptor; EBADF if already closed.
+            let dup = unsafe { libc::fcntl(target as libc::c_int, libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
+            if dup >= 0 {
+                *slot = Some(dup);
+            }
+            // SAFETY: closing standard fds for the duration of this test.
+            unsafe {
+                let _ = libc::close(target as libc::c_int);
+            }
+        }
+        let _restore = RestoreStdio(saved);
+
+        let mut endpoints = PipeCapture::new().open().expect("open");
+
+        // All three standard descriptors must remain closed after opening pipes and probes.
+        for fd in 0..=2 {
+            // SAFETY: F_GETFD only queries the descriptor table.
+            assert!(
+                unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0,
+                "fd {fd} was unexpectedly occupied after PipeCapture::open"
+            );
+        }
+        assert!(matches!(endpoints.stdout.spec, StdioSpec::Descriptor(fd) if fd > 2));
+        assert!(matches!(endpoints.stderr.spec, StdioSpec::Descriptor(fd) if fd > 2));
+
+        let spec = LaunchSpec::new("/bin/sh")
+            .arg("-c")
+            .arg("read line <&0 2>/dev/null; echo \"stdin:$?\"; echo out; echo err >&2")
+            .stdin(StdioSpec::Inherit)
+            .stdout(endpoints.stdout.spec)
+            .stderr(endpoints.stderr.spec);
+        let pid = super::LaunchManager::launch(&spec).expect("launch");
+        drop(endpoints.launch_guard);
+
+        // SAFETY: `pid` is a suspended child we just spawned; SIGCONT resumes it.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+        let mut status: libc::c_int = 0;
+        // SAFETY: `pid` is our direct child.
+        let waited = unsafe { libc::waitpid(pid, &raw mut status, 0) };
+        assert_eq!(waited, pid);
+        assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0, "status={status}");
+
+        let mut out = String::new();
+        endpoints.stdout.reader.read_to_string(&mut out).expect("read stdout");
+        let mut err = String::new();
+        endpoints.stderr.reader.read_to_string(&mut err).expect("read stderr");
+
+        assert!(
+            out.starts_with("stdin:") && !out.starts_with("stdin:0\n") && out.ends_with("\nout\n"),
+            "unexpected stdout: {out:?}"
+        );
+        assert_eq!(err, "err\n");
     }
 }
 

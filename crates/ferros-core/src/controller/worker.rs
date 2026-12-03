@@ -3,9 +3,10 @@
 use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-util"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Instant;
 
+use super::events::EventSender;
 use super::stdio::{OutputStream, Readers, StdioCapture};
 use super::{ControllerEvent, ControllerOptions, Message, Released, Request, Response, ResumeMode, Status, Target, inspect};
 use crate::backend::StopEvent;
@@ -22,7 +23,7 @@ pub(super) struct Worker
     session: Session,
     options: ControllerOptions,
     inbox: Receiver<Message>,
-    publish: Sender<ControllerEvent>,
+    publish: EventSender,
     target: Option<Target>,
     at_entry: bool,
     /// A resume succeeded and its stop has not been published.
@@ -63,7 +64,7 @@ impl Worker
         session: Session,
         options: ControllerOptions,
         inbox: Receiver<Message>,
-        publish: Sender<ControllerEvent>,
+        publish: EventSender,
         capture: Option<Box<dyn StdioCapture>>,
     ) -> Self
     {

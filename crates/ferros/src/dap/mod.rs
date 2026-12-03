@@ -325,6 +325,9 @@ impl Server
             ControllerEvent::WaitFailed(error) => {
                 self.console(&format!("ferros dap: waiting for the program failed: {error}\n"))
             }
+            ControllerEvent::OutputDropped { bytes } => {
+                self.console(&format!("[ferros: {bytes} bytes of program output dropped]\n"))
+            }
             other => {
                 debug!("dap: no DAP event for {other:?}");
                 Ok(())

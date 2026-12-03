@@ -13,12 +13,26 @@ use crate::symbols::frames::{DwarfFrames, die_error};
 use crate::symbols::{ImageId, OwnedReader};
 use crate::types::{Address, FrameKind, FrameRegisters};
 
-/// A local variable or argument visible in a stopped logical stack frame.
+/// What declares a [`Variable`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VariableKind
+{
+    /// A formal parameter of the frame's function.
+    Argument,
+    /// A local variable of the frame.
+    Local,
+    /// A static of the program.
+    Static,
+}
+
+/// A local variable or argument visible in a stopped logical stack frame, or a static.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Variable
 {
     /// Source-level name.
     pub name: String,
+    /// Whether it is an argument, a local or a static.
+    pub kind: VariableKind,
     /// The type's DWARF name, when available.
     pub type_name: Option<String>,
     /// The image whose debug information contains these DIEs.
@@ -219,6 +233,11 @@ impl FrameScope
             entry.tag(),
             Variable {
                 name,
+                kind: if entry.tag() == gimli::DW_TAG_formal_parameter {
+                    VariableKind::Argument
+                } else {
+                    VariableKind::Local
+                },
                 image_id: self.image_id,
                 die_offset,
                 type_name: ty.name,

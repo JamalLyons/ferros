@@ -77,7 +77,7 @@ impl Collected
                     OutputStream::Stdout => self.stdout.push_str(&output.text),
                     OutputStream::Stderr => self.stderr.push_str(&output.text),
                 },
-                Some(ControllerEvent::Continued) => {}
+                Some(ControllerEvent::Continued { .. }) => {}
                 Some(event) => return event,
                 None => panic!("no stop within {TIMEOUT:?}"),
             }

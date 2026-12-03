@@ -462,6 +462,12 @@ impl Worker
     fn resume(&mut self, mode: ResumeMode) -> Result<()>
     {
         let session = &mut self.session;
+        // A source step runs the selected thread alone; it fails without one.
+        let thread = match mode {
+            ResumeMode::Continue => None,
+            ResumeMode::StepInstruction(thread) => Some(thread),
+            ResumeMode::StepOver | ResumeMode::StepInto | ResumeMode::StepOut => session.selected_thread(),
+        };
         match mode {
             ResumeMode::Continue => {
                 let suppressed = matches!(
@@ -482,7 +488,7 @@ impl Worker
         self.at_entry = false;
         self.running = true;
         self.resume_mode = Some(mode);
-        let _ = self.publish.send(ControllerEvent::Continued);
+        let _ = self.publish.send(ControllerEvent::Continued { thread });
         Ok(())
     }
 

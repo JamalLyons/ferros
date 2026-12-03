@@ -191,9 +191,12 @@ fn value_tree()
     let square = Shape::Square(9, Inner { x: 90, y: 91 });
     let empty = Shape::Empty;
     let shared = Rc::new(Inner { x: 3, y: 4 });
+    // More buckets (131072) than a preview scans, so late pages lie past that prefix.
+    let big_hash: HashMap<u32, u32> = (0..70_000).map(|n| (n, n + 1)).collect();
+    let big_tree: BTreeMap<u32, u32> = (0..100_000).map(|n| (n, n + 1)).collect();
 
     black_box(&inventory); // BREAK: value_tree
-    black_box((&circle, &square, &empty, &shared));
+    black_box((&circle, &square, &empty, &shared, &big_hash, &big_tree));
 }
 
 /// A slice that outlives `main`'s raw pointer to it.

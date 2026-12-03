@@ -4,7 +4,8 @@
 //! The session keeps what each [`ValueHandle`] names (the image, the value's place and the
 //! format options) in a table for the current stop, which a stop the backend reports
 //! (`stop_generation`) ends. A handle from an earlier stop, or one used while the target
-//! runs, is an error. The table is emptied when the first node of a new stop is made.
+//! runs, is an error. The table is emptied when the backend reports a stop and when the
+//! process ends (`clear_process`).
 //! A variable's handle keeps the bytes its node was made from; values behind it are read
 //! when expanded.
 
@@ -28,6 +29,15 @@ pub(super) struct Handles
 {
     generation: u64,
     entries: Vec<HandleEntry>,
+}
+
+impl Handles
+{
+    /// Drop every entry, releasing the images and bytes they hold.
+    pub(super) fn clear(&mut self)
+    {
+        self.entries = Vec::new();
+    }
 }
 
 struct HandleEntry
@@ -70,7 +80,7 @@ impl Session
             storage: Storage::Bytes(bytes.clone(), memory_address(variable)),
         };
         let Some(mut described) = self.with_formatter(&image, options, &images_current, |formatter| {
-            tree::describe(variable.name.clone(), place, None, formatter)
+            tree::describe(variable.name.clone(), place, formatter)
         }) else {
             return leaf(self);
         };
@@ -119,7 +129,7 @@ impl Session
         let name = path.to_string();
         let described = self
             .with_formatter(&image, options, &OnceCell::new(), |formatter| {
-                tree::describe(name.clone(), place, None, formatter)
+                tree::describe(name.clone(), place, formatter)
             })
             .unwrap_or_else(|| Described {
                 name,
@@ -159,7 +169,7 @@ impl Session
                 let page = tree::page(children, start, count, formatter)?;
                 Ok(page
                     .into_iter()
-                    .map(|child| tree::describe(child.name, child.place, None, formatter))
+                    .map(|child| tree::describe(child.name, child.place, formatter))
                     .collect::<Vec<_>>())
             })
             .unwrap_or_else(|| Ok(Vec::new()))

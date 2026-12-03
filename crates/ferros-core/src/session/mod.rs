@@ -555,6 +555,8 @@ impl Session
         self.breakpoints.drain();
         self.forget_logical_sites();
         self.invalidate_stack_cache();
+        // Handles hold images and value bytes; none outlive the process.
+        self.value_handles.clear();
     }
 
     fn selected_or_error(&self) -> Result<ThreadId>

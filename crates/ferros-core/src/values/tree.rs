@@ -244,12 +244,10 @@ pub(crate) struct Described
 }
 
 /// Read `place` for a node named `name`: its type name, summary and what it expands to.
-/// `summary` replaces the formatter's text when given.
-pub(crate) fn describe(name: String, place: Place, summary: Option<String>, formatter: &mut ValueFormatter<'_>)
--> Described
+pub(crate) fn describe(name: String, place: Place, formatter: &mut ValueFormatter<'_>) -> Described
 {
     let type_name = formatter.types().get(place.ty).and_then(|ty| ty.name.clone());
-    let summary = summary.unwrap_or_else(|| self::summary(&place, formatter));
+    let summary = summary(&place, formatter);
     let children = children(&place, formatter).map(|children| (children.kind(), children.count()));
     Described {
         name,

@@ -179,3 +179,44 @@ fn pointers_and_paths_expand_and_handles_end_at_resume()
         assert!(matches!(error, DebuggerError::InvalidArgument(_)), "got {error:?}");
     });
 }
+
+#[test]
+fn large_map_pages_reach_every_entry_and_late_tree_pages()
+{
+    harness::run(|t| {
+        let (mut d, variables) = stop_at_value_tree(t);
+        let options = FormatOptions::default();
+
+        // A page past the buckets a preview scans still holds entries, not an empty page.
+        let big_hash = d.variable_node(variable(&variables, "big_hash"), options).expect("big_hash");
+        let entries = children(&big_hash);
+        assert_eq!((entries.kind, entries.count), (ChildKind::Entries, 70_000));
+        let late = d.expand_value(entries.handle, 60_000, 10).expect("a late hash page");
+        assert_eq!(late.len(), 10, "{late:?}");
+        let mut keys = Vec::new();
+        let mut start = 0;
+        while start < 70_000 {
+            let page = d.expand_value(entries.handle, start, 4096).expect("a hash page");
+            assert!(!page.is_empty(), "empty page at {start}");
+            for node in &page {
+                let key: u32 = node.name.parse().expect("u32 key");
+                assert_eq!(node.summary, (key + 1).to_string());
+                keys.push(key);
+            }
+            start += page.len() as u64;
+        }
+        keys.sort_unstable();
+        assert_eq!(keys, (0..70_000).collect::<Vec<_>>(), "each entry exactly once");
+
+        let big_tree = d.variable_node(variable(&variables, "big_tree"), options).expect("big_tree");
+        let entries = children(&big_tree);
+        assert_eq!((entries.kind, entries.count), (ChildKind::Entries, 100_000));
+        let late = d.expand_value(entries.handle, 99_997, 10).expect("a late tree page");
+        assert_eq!(
+            summaries(&late),
+            vec![("99997", "99998"), ("99998", "99999"), ("99999", "100000")]
+        );
+        let middle = d.expand_value(entries.handle, 50_000, 2).expect("a middle tree page");
+        assert_eq!(summaries(&middle), vec![("50000", "50001"), ("50001", "50002")]);
+    });
+}

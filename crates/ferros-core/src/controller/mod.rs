@@ -130,7 +130,7 @@ pub mod stdio;
 mod worker;
 
 use std::fmt;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
 
@@ -1070,7 +1070,7 @@ impl Requester
     /// shut down or the call was made on the worker thread.
     #[cfg(any(test, feature = "test-util"))]
     #[must_use]
-    pub fn submit(&self, request: Request) -> Receiver<Result<Response>>
+    pub fn submit(&self, request: Request) -> mpsc::Receiver<Result<Response>>
     {
         let (reply, answer) = mpsc::channel();
         if std::thread::current().id() == self.worker_id {

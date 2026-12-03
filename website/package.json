@@ -14,8 +14,7 @@
     "prebuild": "node scripts/sync-docs.mjs",
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
-    "preview": "astro preview",
-    "deploy": "ASTRO_TELEMETRY_DISABLED=1 astro build && WRANGLER_SEND_METRICS=false wrangler deploy"
+    "preview": "astro preview"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.7",
@@ -25,8 +24,7 @@
     "astro": "^7.4.14"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
-    "wrangler": "^4.170.0"
+    "typescript": "^7.0.2"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

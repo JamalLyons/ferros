@@ -1,6 +1,5 @@
 node_modules
 dist
 .astro
-.wrangler
 *.log
 .DS_Store

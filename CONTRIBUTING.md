@@ -113,7 +113,7 @@ Check [ROADMAP.md](./ROADMAP.md) for ideas on what to work on.
 
 ## Website and docs site
 
-The landing page (`/`) and the docs (`/docs`) live in [`website/`](./website/). They are not part of the Cargo workspace. Contributor documents stay in this repository: `docs/walkthrough.md` is copied into the site by `website/scripts/sync-docs.mjs`, and the architecture, roadmap, CLI, and signing pages summarize the files they link to. How to run the site, deploy it to the `ferros` Cloudflare Worker, and how docs versions will work once releases are tagged is in [`website/README.md`](./website/README.md).
+The landing page (`/`) and the docs (`/docs`) live in [`website/`](./website/). They are not part of the Cargo workspace. Contributor documents stay in this repository: `docs/walkthrough.md` is copied into the site by `website/scripts/sync-docs.mjs`, and the architecture, roadmap, CLI, and signing pages summarize the files they link to. How to run the site, how it deploys to GitHub Pages, and how docs versions will work once releases are tagged is in [`website/README.md`](./website/README.md).
 
 ```bash
 just website-dev

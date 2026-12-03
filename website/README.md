@@ -1,6 +1,6 @@
 # Ferros website
 
-The public site for Ferros: a custom landing page at `/` and Starlight docs at `/docs`. One Astro project, built to static HTML and deployed as [Workers static assets](https://developers.cloudflare.com/workers/static-assets/) on the existing Cloudflare Worker named `ferros`.
+The public site for Ferros: a custom landing page at `/` and Starlight docs at `/docs`. One Astro project, built to static HTML and deployed to [GitHub Pages](https://docs.github.com/en/pages) at `ferros.jamallyons.com`.
 
 This directory replaces the old Vite landing page. It stays outside the Cargo workspace. pnpm is the package manager (`pnpm-lock.yaml`); the repo already used it for the previous site.
 
@@ -13,20 +13,18 @@ From `website/`:
 | `pnpm dev` | Sync the walkthrough, then Astro dev server |
 | `pnpm build` | Sync the walkthrough, then static build into `dist/` |
 | `pnpm preview` | Serve `dist/` locally |
-| `pnpm run deploy` | Build, then `wrangler deploy`. Optional local deploy |
 | `pnpm check` | Fail if the walkthrough page drifted from `docs/walkthrough.md` |
 | `pnpm sync-docs` | Regenerate the walkthrough page |
 
 `just website-dev`, `just website-build`, `just website-preview`, and `just website-check` run the same commands from the repository root. pnpm has to be on `PATH`.
 
-`pnpm exec wrangler dev` (after a build) serves the Worker asset bundle the way Cloudflare will. `pnpm preview` is the plain static server.
+`pnpm preview` serves the built `dist/` the way GitHub Pages will. Check a change there before pushing: pull requests get a build check but no preview deployment.
 
 ## Layout
 
 ```
 website/
   astro.config.mjs          # Starlight, sitemap
-  wrangler.jsonc            # Worker name `ferros`, static assets from dist/
   src/pages/index.astro     # Landing page. Not a Starlight page.
   src/content/docs/docs/    # Docs. URLs are /docs/...
   scripts/sync-docs.mjs     # Copies docs/walkthrough.md into the site
@@ -44,40 +42,28 @@ Releases will use semver (`0.1.0`, `0.2.0`, ...), not calendar versions. When th
 
 ## Deploy
 
-Pushes to `trunk` deploy through Cloudflare Workers Builds, which is already connected to this repository for the `ferros` Worker. There is no GitHub Actions deploy job. `.github/workflows/website.yml` only checks that the site builds.
+`.github/workflows/website.yml` builds the site and deploys it to GitHub Pages. It uses the Pages artifact flow (`actions/upload-pages-artifact` and `actions/deploy-pages`), not a `gh-pages` branch.
 
-`wrangler.jsonc` names the Worker `ferros` and serves `./dist`, which is the Astro output. There is no Worker script and no SSR adapter. Workers Builds does not read a `build.command` from that file, so the dashboard build command is what compiles the site.
+- **Pull requests** that touch `website/`, `docs/walkthrough.md` or the workflow run `pnpm check` and `pnpm build`. Nothing is deployed.
+- **Pushes to `trunk`** with those paths build the site, upload `dist/` as the Pages artifact, and deploy it to the `github-pages` environment. Deploys run one at a time; a newer push waits for the running one.
+- **Run workflow** on the Actions tab (`workflow_dispatch`) redeploys `trunk` by hand.
 
-Confirm these settings under Workers & Pages → `ferros` → Settings → Build. They are stored in Workers Builds, not in the repo:
+Node comes from `website/.nvmrc` (26) and pnpm from `packageManager` in `package.json`. Nothing deploys from a local machine, and no tokens are stored: the deploy job uses the workflow's OIDC token (`id-token: write`, `pages: write`).
 
-| Setting | Value |
-| --- | --- |
-| Production branch | `trunk`. The dashboard default is `main`. |
-| Root directory | `website` |
-| Build command | `pnpm build` |
-| Deploy command | `npx wrangler deploy` |
-| Node.js | `26`, from `website/.nvmrc`. That overrides the build image default, which is currently 24. `NODE_VERSION=26` under Build variables and secrets is the same pin. |
-| pnpm | `10.33.4`, from `packageManager` in `website/package.json`. The `pnpm-lock.yaml` selects pnpm for the install Workers Builds runs before the build command. |
+The site is served from the domain root, so `astro.config.mjs` sets `site` and no `base`. Do not add a `base` while the custom domain is in place; every link assumes `/`.
 
-Leave the deploy command as `npx wrangler deploy`. `pnpm run deploy` also runs `astro build`, and Workers Builds would compile the site twice. The install step is automatic; the build command does not need `pnpm install`.
+### One-time setup
 
-Build watch paths default to the whole repository. Keep that, or include both `website/*` and `docs/walkthrough.md`. The walkthrough page is generated from `docs/walkthrough.md`, which sits outside `website/`.
+In the repository settings, after this workflow is on `trunk`:
 
-### Manual deploy
+1. **Settings → Pages → Build and deployment → Source:** choose **GitHub Actions**.
+2. **DNS:** add `ferros CNAME jamallyons.github.io` at the DNS provider for `jamallyons.com`.
+3. **Settings → Pages → Custom domain:** enter `ferros.jamallyons.com` and save. GitHub checks the DNS record and issues a certificate. When it is ready, tick **Enforce HTTPS**. Set the domain here, not with a `CNAME` file: Actions deploys ignore that file.
+4. Optional, recommended: verify `jamallyons.com` under your account's **Settings → Pages**, so no other account can claim the subdomain.
 
-`pnpm deploy` is pnpm's workspace command, so the script is `pnpm run deploy`. It builds `dist/` and runs `wrangler deploy`. Wrangler uses the Cloudflare credentials on the machine. This repo does not store them.
+### Retire the old hosts
 
-```bash
-cd website
-pnpm run deploy
-```
+Do this after the first Pages deploy serves the site:
 
-`pnpm exec wrangler deploy --dry-run` reads `dist/` and prints the asset upload without contacting the API.
-
-### Cut over ferros.jamallyons.com
-
-The live site is still the Vercel project `ferros` (root directory `website`). Vercel preview checks on pull requests come from that GitHub app. This change does not remove the Vercel project. After the Worker deploy looks right:
-
-1. In the Cloudflare dashboard, attach `ferros.jamallyons.com` to the `ferros` Worker (Workers & Pages → ferros → Settings → Domains & Routes), or add a route once you have the zone id. Workers.dev (`ferros.<subdomain>.workers.dev`) is available as soon as `wrangler deploy` succeeds.
-2. Point the domain's DNS at Cloudflare if it is not already, and remove the domain from the Vercel project so Vercel stops answering it.
-3. Disconnect or pause the Vercel project when you no longer want preview deployments of `website/`. Until then, Vercel will also try to build this Astro app, because the project root is still `website/`.
+1. **Vercel:** remove `ferros.jamallyons.com` from the `ferros` project, then disconnect or delete the project so it stops building pull requests.
+2. **Cloudflare:** disconnect Workers Builds from this repository (Workers & Pages → `ferros` → Settings → Build), or delete the `ferros` Worker, so pushes stop triggering a Cloudflare build.

@@ -148,7 +148,8 @@ fn symbol_address(fixture: &Fixture, name: &str) -> u64
 /// Address of the first instruction of the line marked `marker` in `fixture`'s source.
 ///
 /// The session has no `file:line` breakpoints, so this symbolicates (with the fixture's
-/// dSYM) every instruction of the main executable's text region and picks the lowest address attributed to that
+/// dSYM) every instruction of the main executable's executable regions (a breakpoint
+/// write splits its text mapping into several) and picks the lowest address attributed to that
 /// line (by any frame, so a call site of an inlined function counts). The offset from
 /// the image's load address is cached, because later launches only differ by the slide.
 ///
@@ -171,13 +172,45 @@ pub fn marker_address(d: &mut Session, fixture: &Fixture, marker: &str) -> Addre
         return Address::from(load_address + offset);
     }
 
+    let address = scan_marker_address(d, fixture, marker);
+    offsets
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key, address.value() - load_address);
+    address
+}
+
+/// [`marker_address`] without its offset cache: always scans the image's executable
+/// regions, so a test can look a marker up cold after a breakpoint write.
+///
+/// # Panics
+/// As [`marker_address`].
+pub fn scan_marker_address(d: &mut Session, fixture: &Fixture, marker: &str) -> Address
+{
+    let images = d.images().expect("images");
+    let main = images
+        .iter()
+        .find(|image| image.path == fixture.path())
+        .expect("the main executable image");
+    let load_address = main.load_address.value();
     let line = fixture.marker_line(marker);
     let source_name = format!("{}.rs", fixture.name());
-    let regions = d.memory_regions().expect("memory_regions");
-    let text = regions
-        .iter()
-        .find(|region| region.contains(main.load_address) && region.is_executable())
-        .unwrap_or_else(|| panic!("no executable region holds the image at {}", main.load_address));
+    // A breakpoint write splits the text mapping into several regions, so scan every
+    // executable region inside the image's segments, not only the one at its header.
+    let mapping = file_mapping(fixture.path(), load_address)
+        .unwrap_or_else(|err| panic!("segment layout of {}: {err}", fixture.path().display()));
+    let mut text: Vec<_> = d
+        .memory_regions()
+        .expect("memory_regions")
+        .into_iter()
+        .filter(|region| region.is_executable() && mapping.contains(region.start))
+        .collect();
+    assert!(
+        !text.is_empty(),
+        "no executable region holds the image at {}",
+        main.load_address
+    );
+    text.sort_by_key(|region| region.start);
     // The executable supplies the runtime layout; its matching dSYM is discovered.
     let mut symbols = SymbolCache::new(MachOFormat::shared());
     symbols
@@ -187,20 +220,19 @@ pub fn marker_address(d: &mut Session, fixture: &Fixture, marker: &str) -> Addre
         })
         .unwrap_or_else(|err| panic!("load the fixture's symbols: {err}"));
 
-    let found = (text.start.value()..text.end.value()).step_by(4).find(|&address| {
-        symbols.symbolicate(Address::from(address)).is_some_and(|symbolication| {
-            symbolication.frames.iter().any(|frame| {
-                frame
-                    .location
-                    .as_ref()
-                    .is_some_and(|location| location.line == Some(line) && location.file.ends_with(&source_name))
+    let found = text
+        .iter()
+        .flat_map(|region| (region.start.value()..region.end.value()).step_by(4))
+        .find(|&address| {
+            symbols.symbolicate(Address::from(address)).is_some_and(|symbolication| {
+                symbolication.frames.iter().any(|frame| {
+                    frame
+                        .location
+                        .as_ref()
+                        .is_some_and(|location| location.line == Some(line) && location.file.ends_with(&source_name))
+                })
             })
-        })
-    });
+        });
     let address = found.unwrap_or_else(|| panic!("no instruction for {source_name}:{line} (marker {marker})"));
-    offsets
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key, address - load_address);
     Address::from(address)
 }

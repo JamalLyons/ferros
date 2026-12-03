@@ -174,6 +174,10 @@ pub enum StdioSpec
     /// Open the file, pipe or pty at this path for the stream.
     Path(PathBuf),
     /// Duplicate an already-open descriptor from the debugger onto the stream.
+    ///
+    /// The number's meaning is defined by the platform backend that launches the
+    /// program. The spec does not own the descriptor: whoever builds it keeps it open
+    /// until the launch returns.
     Descriptor(i32),
 }
 

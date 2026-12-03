@@ -667,8 +667,38 @@ mod pipe_tests
         assert!(nothing.is_empty());
     }
 
+    /// Set in the child process that runs [`closed_stdio_body`].
+    const CLOSED_STDIO_CHILD: &str = "FERROS_CLOSED_STDIO_CHILD";
+
+    /// Closing fds 0-2 is process-wide state: under plain `cargo test` it would race the
+    /// other tests of this binary on their threads. So the test re-runs itself, alone and
+    /// single-threaded, in a child process, and only that child closes them.
     #[test]
     fn closed_stdio_fds_stay_closed_and_captured_streams_survive_exec()
+    {
+        if std::env::var_os(CLOSED_STDIO_CHILD).is_some() {
+            closed_stdio_body();
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "launch::pipe_tests::closed_stdio_fds_stay_closed_and_captured_streams_survive_exec",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .env(CLOSED_STDIO_CHILD, "1")
+            .output()
+            .expect("run the test in a child process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child run failed: {}\nstdout:\n{stdout}\nstderr:\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn closed_stdio_body()
     {
         use ferros_core::backend::LaunchSpec;
 

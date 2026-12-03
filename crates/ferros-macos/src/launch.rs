@@ -11,7 +11,23 @@
 //! - **posix_spawn()**: Launch a new process
 //! - **posix_spawnattr_setflags()**: Set spawn attributes (START_SUSPENDED)
 //! - **posix_spawn_file_actions_addopen()**: Connect stdin/stdout/stderr to a path or `/dev/null`
+//! - **posix_spawn_file_actions_adddup2()**: Duplicate a captured pipe descriptor onto stdout/stderr
+//! - **posix_spawn_file_actions_addinherit_np()**: Keep an inherited stdin/stdout/stderr open
 //! - **posix_spawn_file_actions_addchdir_np()**: Set the working directory
+//!
+//! ## Descriptor inheritance
+//!
+//! Every launch sets `POSIX_SPAWN_CLOEXEC_DEFAULT`: the child gets only descriptors 0, 1
+//! and 2, each either opened by a file action (a path or `/dev/null`) or kept with
+//! `addinherit_np` when it is inherited and open in the debugger. Every other debugger
+//! descriptor is closed at exec, whether or not it is close-on-exec.
+//!
+//! This matters because `std::io::pipe()` (output capture) and other library calls on
+//! macOS create a descriptor and set close-on-exec in a second, non-atomic step. Without
+//! the flag, a launch on one thread in that window would leak another thread's pipe
+//! write end into its child, and that pipe's reader would never see end of file. The
+//! flag makes the child's descriptor set independent of every other thread, so no
+//! process-wide lock around descriptor creation and spawn is needed.
 //!
 //! ## References
 //!
@@ -105,13 +121,37 @@ impl LaunchManager
 
     /// Add the file action that connects `fd` as described by `spec`.
     ///
-    /// `Inherit` adds nothing. `Null` opens `/dev/null`. `Path` opens the path, for
-    /// writing (created if missing, appended to) on stdout and stderr and for reading on
-    /// stdin.
+    /// `Inherit` keeps the debugger's descriptor with `addinherit_np` when it is open
+    /// (under `POSIX_SPAWN_CLOEXEC_DEFAULT` it would otherwise be closed), and adds
+    /// nothing when it is closed, so the child sees it closed too. `Descriptor`
+    /// duplicates an open debugger descriptor onto `fd` with `adddup2` (which clears
+    /// close-on-exec on `fd` when the source differs from `fd`). `Null` opens
+    /// `/dev/null`. `Path` opens the path, for writing (created if missing, appended to)
+    /// on stdout and stderr and for reading on stdin.
     fn add_stdio(actions: &mut FileActions, fd: c_int, spec: &StdioSpec, name: &str) -> Result<()>
     {
         let path: &Path = match spec {
-            StdioSpec::Inherit => return Ok(()),
+            StdioSpec::Inherit => {
+                // SAFETY: F_GETFD only queries the descriptor table.
+                if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+                    return Ok(());
+                }
+                // SAFETY: `actions` is initialized.
+                let result = unsafe { ffi::posix_spawn_file_actions_addinherit_np(&mut actions.0, fd) };
+                if result != 0 {
+                    return Err(spawn_error(&format!("inherit {name}"), result));
+                }
+                return Ok(());
+            }
+            StdioSpec::Descriptor(source_fd) => {
+                // SAFETY: `actions` is initialized. `adddup2` clears FD_CLOEXEC on `fd`
+                // whenever `source_fd != fd`.
+                let result = unsafe { libc::posix_spawn_file_actions_adddup2(&mut actions.0, *source_fd, fd) };
+                if result != 0 {
+                    return Err(spawn_error(&format!("duplicate {name}"), result));
+                }
+                return Ok(());
+            }
             StdioSpec::Null => Path::new("/dev/null"),
             StdioSpec::Path(path) => path,
         };
@@ -194,7 +234,8 @@ impl LaunchManager
             }
 
             debug!("Setting POSIX_SPAWN_START_SUSPENDED flag");
-            let mut flags = ffi::spawn_flags::POSIX_SPAWN_START_SUSPENDED;
+            // CLOEXEC_DEFAULT: the child gets only fds 0-2 (see "Descriptor inheritance").
+            let mut flags = ffi::spawn_flags::POSIX_SPAWN_START_SUSPENDED | ffi::spawn_flags::POSIX_SPAWN_CLOEXEC_DEFAULT;
             if spec.process_group == Some(ProcessGroup::New) {
                 // SAFETY: `attr` was initialized above; group 0 makes the child its own group leader.
                 let result = ffi::posix_spawnattr_setpgroup(&mut attr.0, 0);
@@ -400,126 +441,124 @@ pub fn process_group(pid: ferros_core::ProcessId) -> std::io::Result<ferros_core
         .map_err(|_| Error::last_os_error())
 }
 
-/// Captures a launched program's stdout and stderr through two FIFOs
+/// Captures a launched program's stdout and stderr through two anonymous pipes
 /// ([`ferros_core::controller::StdioCapture`]).
 ///
-/// Each launch gets a fresh private directory (mode 0700) under the temporary directory
-/// holding two FIFOs. The debugger opens the read end of each, and a write end it keeps
-/// until the launch returned, so a reader cannot see end of file before the program has
-/// opened its own end. The program's descriptors are opened by `posix_spawn` from the
-/// paths ([`StdioSpec::Path`]); once it returned, the paths are removed and only the
-/// open descriptors remain. Every descriptor the debugger opens is close-on-exec, so no
-/// program inherits a writer that would hold a reader open.
+/// Each launch opens two OS pipes (`std::io::pipe`). Their descriptors become
+/// close-on-exec only in a second step after `pipe()`; the launch's
+/// `POSIX_SPAWN_CLOEXEC_DEFAULT` (module docs, "Descriptor inheritance") keeps a
+/// concurrent launch on another thread from inheriting them in that window. Both read
+/// and write ends (and the probe duplicates) are moved above descriptor 2 so a closed
+/// standard descriptor in the debugger stays closed (and is not inherited by `Inherit`)
+/// and so `adddup2` in the child always has `source_fd != target_fd`. The debugger keeps
+/// the write ends alive in `launch_guard` until `posix_spawn` returns so a reader cannot
+/// see end of file before the child duplicates them. The child's descriptors are
+/// connected by `posix_spawn` via `adddup2` ([`StdioSpec::Descriptor`]) before `exec`
+/// closes every other inherited descriptor; dropping `launch_guard` then leaves the child
+/// as the sole writer.
+///
+/// Unlike macOS named FIFOs—where `poll` and `kqueue` `EVFILT_READ` can miss wakeups
+/// while a writer is blocked in a large write—anonymous pipes wake `poll` reliably, so no
+/// polling timer is needed (0 Hz idle wakeup rate).
 #[derive(Debug, Default)]
-pub struct FifoCapture;
-
-impl FifoCapture
+pub struct PipeCapture
 {
-    /// A capture that makes FIFOs at each launch.
+    wakeups: ProbeWakeups,
+}
+
+impl PipeCapture
+{
+    /// A capture that makes pipes at each launch.
     #[must_use]
     pub fn new() -> Self
     {
-        Self
+        Self::default()
     }
-}
 
-/// What a [`FifoCapture`] launch holds until the program has its ends: the write ends
-/// and the directory, removed on drop.
-struct FifoLaunch
-{
-    _writers: [std::fs::File; 2],
-    directory: std::path::PathBuf,
-}
-
-impl Drop for FifoLaunch
-{
-    fn drop(&mut self)
+    /// The counter of this capture's probe wakeups. Test support.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn wakeups(&self) -> ProbeWakeups
     {
-        if let Err(error) = std::fs::remove_dir_all(&self.directory) {
-            tracing::warn!("removing {}: {error}", self.directory.display());
-        }
+        self.wakeups.clone()
     }
 }
 
-/// A fresh private directory under the temporary directory (`mkdtemp`).
-fn private_directory() -> std::io::Result<std::path::PathBuf>
-{
-    let template = std::env::temp_dir().join("ferros-stdio-XXXXXX");
-    let mut template = template.into_os_string().into_vec();
-    template.push(0);
-    // SAFETY: `template` is a NUL-terminated buffer that mkdtemp rewrites in place.
-    let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
-    if made.is_null() {
-        return Err(Error::last_os_error());
-    }
-    template.pop();
-    Ok(std::path::PathBuf::from(OsString::from_vec(template)))
-}
-
-/// Make a FIFO at `path` (owner read and write only).
-fn make_fifo(path: &Path) -> std::io::Result<()>
-{
-    let path = CString::new(path.as_os_str().as_bytes()).map_err(Error::other)?;
-    // SAFETY: `path` is NUL-terminated and outlives the call.
-    if unsafe { libc::mkfifo(path.as_ptr(), 0o600) } == 0 {
-        Ok(())
-    } else {
-        Err(Error::last_os_error())
-    }
-}
-
-/// Open the FIFO at `path`: its read end (blocking, without waiting for a writer), then
-/// a write end. Both are close-on-exec (as every `std::fs` open is).
-fn open_fifo(path: &Path) -> std::io::Result<(std::fs::File, std::fs::File)>
-{
-    use std::os::fd::AsRawFd as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    // Without O_NONBLOCK, opening the read end waits for a writer.
-    let reader = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)?;
-    let fd = reader.as_raw_fd();
-    // SAFETY: `fd` is the open descriptor of `reader`; fcntl reads and sets its flags.
-    unsafe {
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) < 0 {
-            return Err(Error::last_os_error());
-        }
-    }
-    let writer = std::fs::OpenOptions::new().write(true).open(path)?;
-    Ok((reader, writer))
-}
-
-/// The [`StreamProbe`](ferros_core::controller::StreamProbe) of a FIFO: a duplicate of
-/// its read descriptor, asked with `ioctl(FIONREAD)` and `poll`. It never reads.
+/// The [`StreamProbe`](ferros_core::controller::StreamProbe) of a pipe: a duplicate of
+/// its read descriptor, asked with `ioctl(FIONREAD)` and a blocking `poll`. It never
+/// reads.
 ///
-/// `poll` (and kqueue) on a FIFO can miss the wakeup for bytes that arrive while it
-/// waits, notably while the writer is blocked in a write larger than the buffer; the
-/// check made when `poll` is called is reliable. So [`wait_readable`] polls in slices of
-/// [`FIFO_POLL_SLICE_MS`] and checks `FIONREAD` between them: a lost wakeup costs at most
-/// one slice. Measured on macOS 27 (`FIONREAD` reported 8192 unread while a blocking
-/// `poll` timed out).
+/// [`wait_readable`] blocks in `poll` with an infinite timeout (`-1`), so an idle stream
+/// has a 0 Hz wakeup rate (waking only on `POLLIN`, `POLLHUP`, or `EINTR`).
 ///
 /// [`wait_readable`]: ferros_core::controller::StreamProbe::wait_readable
-struct FifoProbe(std::os::fd::OwnedFd);
-
-/// Longest single `poll` of [`FifoProbe::wait_readable`](ferros_core::controller::StreamProbe::wait_readable).
-const FIFO_POLL_SLICE_MS: c_int = 10;
-
-impl FifoProbe
+struct PipeProbe
 {
-    fn of(reader: &std::fs::File) -> std::io::Result<Self>
-    {
-        use std::os::fd::AsFd as _;
+    fd: std::os::fd::OwnedFd,
+    /// How many times `poll` has returned in [`wait_readable`](ferros_core::controller::StreamProbe::wait_readable).
+    wakeups: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
 
-        // `try_clone_to_owned` duplicates close-on-exec (F_DUPFD_CLOEXEC).
-        Ok(Self(reader.as_fd().try_clone_to_owned()?))
+impl PipeProbe
+{
+    fn of(reader: &std::io::PipeReader, wakeups: std::sync::Arc<std::sync::atomic::AtomicU64>) -> std::io::Result<Self>
+    {
+        use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+
+        // Keep the probe's duplicate above 2 so a closed standard descriptor in the
+        // debugger stays closed and is not inherited by a launched child.
+        // SAFETY: F_DUPFD_CLOEXEC duplicates an open descriptor we own; the result is new.
+        let fd = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
+        if fd < 0 {
+            return Err(Error::last_os_error());
+        }
+        // SAFETY: `fd` is a freshly duplicated descriptor that nothing else owns.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        Ok(Self { fd, wakeups })
     }
 }
 
-impl ferros_core::controller::StreamProbe for FifoProbe
+/// Counts how often a [`PipeCapture`] stream's probe returned from `poll`, to show that an
+/// idle stream does not wake on a timer. Test support, not a stable interface.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct ProbeWakeups(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl ProbeWakeups
+{
+    /// Returns from `poll` so far, across both streams of every capture opened with it.
+    #[must_use]
+    pub fn count(&self) -> u64
+    {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// Move a pipe descriptor above 2 (close-on-exec), closing the low original if moved.
+///
+/// Keeping pipe ends above 2 prevents `Inherit` stdin/stdout/stderr from seeing a
+/// newly allocated pipe end at a closed standard descriptor, and guarantees `adddup2`
+/// in the child always has `source_fd != target_fd`.
+fn above_stdio<T>(stream: T) -> std::io::Result<T>
+where
+    T: std::os::fd::AsRawFd + From<std::os::fd::OwnedFd>,
+{
+    use std::os::fd::{FromRawFd as _, OwnedFd};
+
+    if stream.as_raw_fd() > libc::STDERR_FILENO {
+        return Ok(stream);
+    }
+    // SAFETY: F_DUPFD_CLOEXEC duplicates an open descriptor we own; the result is new.
+    let fd = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
+    if fd < 0 {
+        return Err(Error::last_os_error());
+    }
+    // Dropping `stream` closes the low original descriptor.
+    // SAFETY: `fd` is a freshly duplicated descriptor that nothing else owns.
+    Ok(T::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+impl ferros_core::controller::StreamProbe for PipeProbe
 {
     fn unread(&self) -> std::io::Result<usize>
     {
@@ -528,7 +567,7 @@ impl ferros_core::controller::StreamProbe for FifoProbe
         let mut unread: c_int = 0;
         // SAFETY: the descriptor is open for the probe's lifetime; FIONREAD stores an
         // int through the pointer, which points at `unread`.
-        if unsafe { libc::ioctl(self.0.as_raw_fd(), libc::FIONREAD, &raw mut unread) } < 0 {
+        if unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::FIONREAD, &raw mut unread) } < 0 {
             return Err(Error::last_os_error());
         }
         Ok(usize::try_from(unread).unwrap_or(0))
@@ -539,99 +578,84 @@ impl ferros_core::controller::StreamProbe for FifoProbe
         use std::os::fd::AsRawFd as _;
 
         let mut entry = libc::pollfd {
-            fd: self.0.as_raw_fd(),
+            fd: self.fd.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
         loop {
-            if self.unread()? > 0 {
-                return Ok(());
-            }
             entry.revents = 0;
             // SAFETY: `entry` is one valid pollfd for the descriptor the probe owns.
-            match unsafe { libc::poll(&raw mut entry, 1, FIFO_POLL_SLICE_MS) } {
+            let ready = unsafe { libc::poll(&raw mut entry, 1, -1) };
+            let error = Error::last_os_error();
+            self.wakeups.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // With an infinite timeout `poll` never returns 0.
+            if ready > 0 {
                 // Readable, hung up (every writer closed) or an error: a read returns.
-                ready if ready > 0 => return Ok(()),
-                // The slice ended: look again (a wakeup may have been lost).
-                0 => {}
-                _ => {
-                    let error = Error::last_os_error();
-                    if error.kind() != ErrorKind::Interrupted {
-                        return Err(error);
-                    }
-                }
+                return Ok(());
+            }
+            if error.kind() != ErrorKind::Interrupted {
+                return Err(error);
             }
         }
     }
 }
 
-impl ferros_core::controller::StdioCapture for FifoCapture
+impl ferros_core::controller::StdioCapture for PipeCapture
 {
     fn open(&mut self) -> std::io::Result<ferros_core::controller::CaptureEndpoints>
     {
+        use std::os::fd::AsRawFd as _;
+
         use ferros_core::controller::{CaptureEndpoints, CapturedStream};
 
-        let directory = private_directory()?;
-        let stdout_path = directory.join("stdout");
-        let stderr_path = directory.join("stderr");
-        let opened = make_fifo(&stdout_path)
-            .and_then(|()| make_fifo(&stderr_path))
-            .and_then(|()| Ok((open_fifo(&stdout_path)?, open_fifo(&stderr_path)?)));
-        let ((stdout, stdout_writer), (stderr, stderr_writer)) = match opened {
-            Ok(opened) => opened,
-            Err(error) => {
-                let _ = std::fs::remove_dir_all(&directory);
-                return Err(error);
-            }
-        };
-        let probes = FifoProbe::of(&stdout).and_then(|out| Ok((out, FifoProbe::of(&stderr)?)));
-        let (stdout_probe, stderr_probe) = match probes {
-            Ok(probes) => probes,
-            Err(error) => {
-                let _ = std::fs::remove_dir_all(&directory);
-                return Err(error);
-            }
-        };
+        let (stdout_reader, stdout_writer) = std::io::pipe()?;
+        let (stderr_reader, stderr_writer) = std::io::pipe()?;
+        let stdout_reader = above_stdio(stdout_reader)?;
+        let stdout_writer = above_stdio(stdout_writer)?;
+        let stderr_reader = above_stdio(stderr_reader)?;
+        let stderr_writer = above_stdio(stderr_writer)?;
+        let stdout_probe = PipeProbe::of(&stdout_reader, self.wakeups.0.clone())?;
+        let stderr_probe = PipeProbe::of(&stderr_reader, self.wakeups.0.clone())?;
+        let stdout_spec = StdioSpec::Descriptor(stdout_writer.as_raw_fd());
+        let stderr_spec = StdioSpec::Descriptor(stderr_writer.as_raw_fd());
         Ok(CaptureEndpoints {
             stdout: CapturedStream {
-                spec: StdioSpec::Path(stdout_path),
-                reader: Box::new(stdout),
+                spec: stdout_spec,
+                reader: Box::new(stdout_reader),
                 probe: Some(Box::new(stdout_probe)),
             },
             stderr: CapturedStream {
-                spec: StdioSpec::Path(stderr_path),
-                reader: Box::new(stderr),
+                spec: stderr_spec,
+                reader: Box::new(stderr_reader),
                 probe: Some(Box::new(stderr_probe)),
             },
-            launch_guard: Box::new(FifoLaunch {
-                _writers: [stdout_writer, stderr_writer],
-                directory,
-            }),
+            launch_guard: Box::new([stdout_writer, stderr_writer]),
         })
     }
 }
 
 #[cfg(test)]
-mod fifo_tests
+mod pipe_tests
 {
     use std::io::{Read as _, Write as _};
 
     use ferros_core::backend::StdioSpec;
     use ferros_core::controller::StdioCapture as _;
 
-    use super::FifoCapture;
+    use super::PipeCapture;
 
     #[test]
-    fn a_fifo_reader_sees_what_is_written_then_end_of_file()
+    fn a_pipe_reader_sees_what_is_written_then_end_of_file()
     {
-        let mut endpoints = FifoCapture::new().open().expect("open");
-        let StdioSpec::Path(path) = &endpoints.stdout.spec else {
-            panic!("a path spec: {:?}", endpoints.stdout.spec);
+        let mut endpoints = PipeCapture::new().open().expect("open");
+        let StdioSpec::Descriptor(fd) = endpoints.stdout.spec else {
+            panic!("a descriptor spec: {:?}", endpoints.stdout.spec);
         };
-        let directory = path.parent().expect("directory").to_path_buf();
-        let mut program_end = std::fs::OpenOptions::new().write(true).open(path).expect("writer");
+        let mut program_end = std::fs::OpenOptions::new()
+            .write(true)
+            .open(format!("/dev/fd/{fd}"))
+            .expect("writer");
         drop(endpoints.launch_guard);
-        assert!(!directory.exists(), "the FIFO directory outlived the launch");
         program_end.write_all(b"hello").expect("write");
         drop(program_end);
         let mut text = String::new();
@@ -641,6 +665,114 @@ mod fifo_tests
         let mut nothing = Vec::new();
         endpoints.stderr.reader.read_to_end(&mut nothing).expect("read stderr");
         assert!(nothing.is_empty());
+    }
+
+    /// Set in the child process that runs [`closed_stdio_body`].
+    const CLOSED_STDIO_CHILD: &str = "FERROS_CLOSED_STDIO_CHILD";
+
+    /// Closing fds 0-2 is process-wide state: under plain `cargo test` it would race the
+    /// other tests of this binary on their threads. So the test re-runs itself, alone and
+    /// single-threaded, in a child process, and only that child closes them.
+    #[test]
+    fn closed_stdio_fds_stay_closed_and_captured_streams_survive_exec()
+    {
+        if std::env::var_os(CLOSED_STDIO_CHILD).is_some() {
+            closed_stdio_body();
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "launch::pipe_tests::closed_stdio_fds_stay_closed_and_captured_streams_survive_exec",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .env(CLOSED_STDIO_CHILD, "1")
+            .output()
+            .expect("run the test in a child process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child run failed: {}\nstdout:\n{stdout}\nstderr:\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn closed_stdio_body()
+    {
+        use ferros_core::backend::LaunchSpec;
+
+        struct RestoreStdio([Option<libc::c_int>; 3]);
+        impl Drop for RestoreStdio
+        {
+            fn drop(&mut self)
+            {
+                for (target, saved) in self.0.iter().enumerate() {
+                    if let Some(fd) = saved {
+                        // SAFETY: `fd` is a valid duplicate of the original standard fd.
+                        unsafe {
+                            let _ = libc::dup2(*fd, target as libc::c_int);
+                            let _ = libc::close(*fd);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut saved = [None; 3];
+        for (target, slot) in saved.iter_mut().enumerate() {
+            // SAFETY: F_DUPFD_CLOEXEC duplicates an open descriptor; EBADF if already closed.
+            let dup = unsafe { libc::fcntl(target as libc::c_int, libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
+            if dup >= 0 {
+                *slot = Some(dup);
+            }
+            // SAFETY: closing standard fds for the duration of this test.
+            unsafe {
+                let _ = libc::close(target as libc::c_int);
+            }
+        }
+        let _restore = RestoreStdio(saved);
+
+        let mut endpoints = PipeCapture::new().open().expect("open");
+
+        // All three standard descriptors must remain closed after opening pipes and probes.
+        for fd in 0..=2 {
+            // SAFETY: F_GETFD only queries the descriptor table.
+            assert!(
+                unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0,
+                "fd {fd} was unexpectedly occupied after PipeCapture::open"
+            );
+        }
+        assert!(matches!(endpoints.stdout.spec, StdioSpec::Descriptor(fd) if fd > 2));
+        assert!(matches!(endpoints.stderr.spec, StdioSpec::Descriptor(fd) if fd > 2));
+
+        let spec = LaunchSpec::new("/bin/sh")
+            .arg("-c")
+            .arg("read line <&0 2>/dev/null; echo \"stdin:$?\"; echo out; echo err >&2")
+            .stdin(StdioSpec::Inherit)
+            .stdout(endpoints.stdout.spec)
+            .stderr(endpoints.stderr.spec);
+        let pid = super::LaunchManager::launch(&spec).expect("launch");
+        drop(endpoints.launch_guard);
+
+        // SAFETY: `pid` is a suspended child we just spawned; SIGCONT resumes it.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+        let mut status: libc::c_int = 0;
+        // SAFETY: `pid` is our direct child.
+        let waited = unsafe { libc::waitpid(pid, &raw mut status, 0) };
+        assert_eq!(waited, pid);
+        assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0, "status={status}");
+
+        let mut out = String::new();
+        endpoints.stdout.reader.read_to_string(&mut out).expect("read stdout");
+        let mut err = String::new();
+        endpoints.stderr.reader.read_to_string(&mut err).expect("read stderr");
+
+        assert!(
+            out.starts_with("stdin:") && !out.starts_with("stdin:0\n") && out.ends_with("\nout\n"),
+            "unexpected stdout: {out:?}"
+        );
+        assert_eq!(err, "err\n");
     }
 }
 

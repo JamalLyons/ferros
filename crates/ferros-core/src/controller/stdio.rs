@@ -4,7 +4,7 @@
 //! program write there. It spawns the controller with a [`StdioCapture`]
 //! ([`Controller::spawn_capturing`](super::Controller::spawn_capturing)); each launch
 //! then asks it for two [`CapturedStream`]s. The platform layer makes the OS endpoints
-//! (FIFOs, a pty) and hands this crate only a [`StdioSpec`] for the program and a plain
+//! (pipes, a pty) and hands this crate only a [`StdioSpec`] for the program and a plain
 //! [`std::io::Read`] for the debugger, so no OS handle type appears here.
 //!
 //! One reader thread per stream forwards each chunk it reads as an [`Output`] event on
@@ -139,8 +139,8 @@ pub struct CaptureEndpoints
     /// The program's stderr.
     pub stderr: CapturedStream,
     /// Kept alive until the launch returned, then dropped: whatever the platform must
-    /// hold while the program opens its ends (a writer that keeps a FIFO from reporting
-    /// end of file early, a directory to remove).
+    /// hold while the program opens its ends (for example the pipe write ends, which keep
+    /// a reader from seeing end of file before the program has opened them).
     pub launch_guard: Box<dyn Send>,
 }
 

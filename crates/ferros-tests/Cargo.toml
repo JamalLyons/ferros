@@ -41,6 +41,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # TIOCSCTTY) behind a safe API, since this crate forbids `unsafe`.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 portable-pty = "0.9.0"
+# `tests/native/stdio_capture.rs` clears close-on-exec on a pipe end (safe `fcntl`), to
+# prove a launch does not leak a debugger descriptor into the program.
+nix = { version = "0.30.1", default-features = false, features = ["fs"] }
 
 # Fixture programs. `test = false`: they have no unit tests, so cargo should not build
 # and run an empty test harness for each one.

@@ -36,6 +36,8 @@ pub enum ValueOrigin
     {
         /// The static's runtime address in the loaded image.
         address: Option<Address>,
+        /// The static's link-time address in the image file, from the debug information.
+        file_address: u64,
     },
 }
 
@@ -139,7 +141,10 @@ pub(super) fn globals(session: &mut Session, filter: Option<&str>) -> Result<Vec
                 name: found.variable.name,
                 type_name,
                 text,
-                origin: ValueOrigin::Static { address: found.address },
+                origin: ValueOrigin::Static {
+                    address: found.address,
+                    file_address: found.file_address,
+                },
             }
         })
         .collect())
@@ -160,7 +165,11 @@ pub(super) fn evaluate(session: &mut Session, path: &Path) -> Result<Evaluation>
         let Some(found) = session.static_variable(root)? else {
             return Ok(Evaluation::NotFound);
         };
-        (found.variable, ValueOrigin::Static { address: found.address })
+        let origin = ValueOrigin::Static {
+            address: found.address,
+            file_address: found.file_address,
+        };
+        (found.variable, origin)
     };
     Ok(match session.format_path(&variable, path, FormatOptions::default()) {
         Ok((type_name, text)) => Evaluation::Value(RenderedValue {

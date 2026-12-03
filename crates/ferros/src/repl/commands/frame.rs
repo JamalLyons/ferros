@@ -1,9 +1,10 @@
 //! Frame selection: `frame`, `up`, `down`.
 
-use ferros_core::DebuggerError;
+use ferros_core::{DebuggerError, StackFrame};
+use ferros_protocol::payloads::FrameSelected;
+use ferros_protocol::{ErrorCode, Frame as FrameObject, ResponseData};
 
-use super::stack::format_frame;
-use super::{CommandError, CommandResult, Flow, ReplCommand, parse_number};
+use super::{CommandError, CommandResult, ReplCommand, parse_number};
 use crate::repl::Ctx;
 
 /// `frame [n]`: print the selected frame, or select frame `n`.
@@ -40,9 +41,7 @@ impl ReplCommand for Frame
             return print_selected(ctx);
         }
         let index = parse_index(args)?;
-        let frame = ctx.controller().select_frame(index)?;
-        writeln!(ctx.out, "{}", format_frame(&frame, true))?;
-        Ok(Flow::Continue)
+        Ok(selected(&ctx.controller().select_frame(index)?))
     }
 }
 
@@ -114,12 +113,18 @@ fn move_frame(ctx: &mut Ctx<'_>, direction: Direction, count: usize) -> CommandR
             None => return end_of_stack_if_stopped(ctx, "already at the newest frame"),
         },
     };
-    let frame = match ctx.controller().select_frame(target) {
-        Ok(frame) => frame,
-        Err(error) => return Err(end_of_stack(error, direction)),
-    };
-    writeln!(ctx.out, "{}", format_frame(&frame, true))?;
-    Ok(Flow::Continue)
+    match ctx.controller().select_frame(target) {
+        Ok(frame) => Ok(selected(&frame)),
+        Err(error) => Err(end_of_stack(error, direction)),
+    }
+}
+
+/// The `frame_selected` payload for `frame`, the selected frame.
+fn selected(frame: &StackFrame) -> ferros_protocol::ResponseData
+{
+    ResponseData::FrameSelected(FrameSelected {
+        frame: FrameObject::new(frame, true),
+    })
 }
 
 /// `at_end` only when a stopped process really is at that end of the stack. A missing
@@ -127,7 +132,7 @@ fn move_frame(ctx: &mut Ctx<'_>, direction: Direction, count: usize) -> CommandR
 fn end_of_stack_if_stopped(ctx: &mut Ctx<'_>, at_end: &str) -> CommandResult
 {
     ctx.controller().selected_frame()?;
-    Err(CommandError::new(at_end))
+    Err(CommandError::invalid(at_end))
 }
 
 fn end_of_stack(error: DebuggerError, direction: Direction) -> CommandError
@@ -137,21 +142,19 @@ fn end_of_stack(error: DebuggerError, direction: Direction) -> CommandError
         Direction::Down => "already at the newest frame",
     };
     match error {
-        DebuggerError::InvalidArgument(message) if message.starts_with("no frame ") => CommandError::new(at_end),
+        DebuggerError::InvalidArgument(message) if message.starts_with("no frame ") => CommandError::invalid(at_end),
         other => other.into(),
     }
 }
 
 fn print_selected(ctx: &mut Ctx<'_>) -> CommandResult
 {
-    let frame = ctx.controller().selected_frame()?;
-    writeln!(ctx.out, "{}", format_frame(&frame, true))?;
-    Ok(Flow::Continue)
+    Ok(selected(&ctx.controller().selected_frame()?))
 }
 
 fn parse_index(args: &str) -> Result<usize, CommandError>
 {
-    usize::try_from(parse_number(args)?).map_err(|_| CommandError::new("the frame index is too large"))
+    usize::try_from(parse_number(args)?).map_err(|_| CommandError::new(ErrorCode::InvalidArgument, "the frame index is too large"))
 }
 
 fn parse_steps(args: &str) -> Result<usize, CommandError>
@@ -162,5 +165,5 @@ fn parse_steps(args: &str) -> Result<usize, CommandError>
     usize::try_from(parse_number(args)?)
         .ok()
         .filter(|&count| count > 0)
-        .ok_or_else(|| CommandError::new("the frame count must be at least 1"))
+        .ok_or_else(|| CommandError::invalid("the frame count must be at least 1"))
 }

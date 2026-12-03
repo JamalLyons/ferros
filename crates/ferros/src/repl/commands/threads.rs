@@ -1,6 +1,9 @@
 //! Threads: `threads`, `thread <n>`.
 
-use super::{CommandError, CommandResult, Flow, ReplCommand, no_args, parse_number};
+use ferros_protocol::ResponseData;
+use ferros_protocol::payloads::{ThreadSelected, ThreadsList};
+
+use super::{CommandError, CommandResult, ReplCommand, no_args, parse_number};
 use crate::repl::Ctx;
 
 /// `threads`: list the threads.
@@ -28,11 +31,7 @@ impl ReplCommand for Threads
     {
         no_args("threads", args)?;
         let (threads, selected) = ctx.controller().threads()?;
-        for (index, thread) in threads.iter().enumerate() {
-            let marker = if Some(*thread) == selected { '*' } else { ' ' };
-            writeln!(ctx.out, "{marker} {index} thread {}", thread.raw())?;
-        }
-        Ok(Flow::Continue)
+        Ok(ResponseData::ThreadsList(ThreadsList::new(&threads, selected)))
     }
 }
 
@@ -61,19 +60,21 @@ impl ReplCommand for Thread
     {
         let (threads, selected) = ctx.controller().threads()?;
         if args.is_empty() {
-            match selected.and_then(|thread| threads.iter().position(|t| *t == thread).map(|i| (i, thread))) {
-                Some((index, thread)) => writeln!(ctx.out, "thread {index} (thread {})", thread.raw())?,
-                None => writeln!(ctx.out, "no thread is selected")?,
-            }
-            return Ok(Flow::Continue);
+            let index = selected.and_then(|thread| threads.iter().position(|t| *t == thread));
+            return Ok(ResponseData::ThreadSelected(ThreadSelected {
+                index,
+                thread_id: selected.filter(|_| index.is_some()).map(|thread| thread.raw()),
+            }));
         }
-        let index = parse_number(args)?;
-        let thread = usize::try_from(index)
+        let number = parse_number(args)?;
+        let (index, thread) = usize::try_from(number)
             .ok()
-            .and_then(|index| threads.get(index).copied())
-            .ok_or_else(|| CommandError::new(format!("no thread with index {index} (the process has {})", threads.len())))?;
+            .and_then(|index| threads.get(index).map(|thread| (index, *thread)))
+            .ok_or_else(|| CommandError::invalid(format!("no thread with index {number} (the process has {})", threads.len())))?;
         ctx.controller().select_thread(thread)?;
-        writeln!(ctx.out, "selected thread {index} (thread {})", thread.raw())?;
-        Ok(Flow::Continue)
+        Ok(ResponseData::ThreadSelected(ThreadSelected {
+            index: Some(index),
+            thread_id: Some(thread.raw()),
+        }))
     }
 }

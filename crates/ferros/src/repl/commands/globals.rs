@@ -1,8 +1,10 @@
 //! Statics of the main executable: `globals`.
 
 use ferros_core::controller::ValueOrigin;
+use ferros_protocol::ResponseData;
+use ferros_protocol::payloads::{Globals as GlobalsData, StaticEntry};
 
-use super::{CommandResult, Flow, ReplCommand};
+use super::{CommandResult, ReplCommand};
 use crate::repl::Ctx;
 
 /// `globals [filter]`: list the main executable's statics with their values.
@@ -31,23 +33,19 @@ impl ReplCommand for Globals
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        let filter = (!args.is_empty()).then_some(args);
-        let statics = ctx.controller().globals(filter.map(str::to_owned))?;
-        if statics.is_empty() {
-            match filter {
-                Some(filter) => writeln!(ctx.out, "No statics matching '{filter}'.")?,
-                None => writeln!(ctx.out, "No statics.")?,
-            }
-        }
-        for found in &statics {
-            // Written in pieces: one `writeln!` with every argument trips `large_stack_arrays`.
-            write!(ctx.out, "{}: {}", found.name, found.type_name.as_deref().unwrap_or("?"))?;
-            write!(ctx.out, " = {}", found.text)?;
-            if let ValueOrigin::Static { address: Some(address) } = found.origin {
-                write!(ctx.out, " @ {address}")?;
-            }
-            writeln!(ctx.out)?;
-        }
-        Ok(Flow::Continue)
+        let filter = (!args.is_empty()).then(|| args.to_owned());
+        let statics = ctx
+            .controller()
+            .globals(filter.clone())?
+            .iter()
+            .map(|found| {
+                let file_address = match found.origin {
+                    ValueOrigin::Static { file_address, .. } => file_address,
+                    ValueOrigin::Argument { .. } | ValueOrigin::Local { .. } => 0,
+                };
+                StaticEntry::new(file_address, found)
+            })
+            .collect();
+        Ok(ResponseData::Globals(GlobalsData { filter, statics }))
     }
 }

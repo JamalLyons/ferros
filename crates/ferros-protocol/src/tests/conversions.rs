@@ -449,6 +449,7 @@ fn variables_from_rendered_values()
         text: "3".into(),
         origin: ValueOrigin::Static {
             address: Some(Address::new(0x1_0000_8000)),
+            file_address: 0x8000,
         },
     };
     let print = Print::new("COUNT", &stat);

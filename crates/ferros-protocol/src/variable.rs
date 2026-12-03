@@ -67,7 +67,7 @@ impl From<&RenderedValue> for Variable
         let (scope, address) = match &value.origin {
             ValueOrigin::Argument { address } => (VariableScope::Argument, address.map(HexAddress::from)),
             ValueOrigin::Local { address } => (VariableScope::Local, address.map(HexAddress::from)),
-            ValueOrigin::Static { address } => (VariableScope::Static, address.map(HexAddress::from)),
+            ValueOrigin::Static { address, .. } => (VariableScope::Static, address.map(HexAddress::from)),
         };
         Self {
             name: value.name.clone(),

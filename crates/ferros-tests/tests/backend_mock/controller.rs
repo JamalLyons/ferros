@@ -369,6 +369,7 @@ fn a_request_from_inside_a_task_fails_instead_of_deadlocking()
 /// Issue #465: every typed inspection request of the controller, served from a stopped
 /// mock process with synthetic DWARF (a local, a static, a breakpoint and its hit).
 #[test]
+#[allow(clippy::too_many_lines, reason = "one walk through every typed inspection request")]
 fn each_typed_inspection_request_is_served()
 {
     use ferros_core::controller::{Evaluation, ValueOrigin};
@@ -432,7 +433,11 @@ fn each_typed_inspection_request_is_served()
     let globals = controller.globals(None).expect("globals");
     assert_eq!(globals.len(), 1);
     assert_eq!((globals[0].name.as_str(), globals[0].text.as_str()), ("app::LIMIT", "42"));
-    assert_eq!(globals[0].origin, ValueOrigin::Static { address: Some(limit) });
+    let static_origin = ValueOrigin::Static {
+        address: Some(limit),
+        file_address: limit.value(),
+    };
+    assert_eq!(globals[0].origin, static_origin);
     assert_eq!(controller.globals(Some("nothing".to_owned())).expect("globals"), Vec::new());
     let evaluate = |text: &str| controller.evaluate(Path::parse(text).expect("path")).expect("evaluate");
     let local = ValueOrigin::Local { address: None };
@@ -440,7 +445,7 @@ fn each_typed_inspection_request_is_served()
     assert!(matches!(
         evaluate("LIMIT"),
         Evaluation::Value(value) if value.name == "app::LIMIT" && value.text == "42"
-            && value.origin == ValueOrigin::Static { address: Some(limit) }
+            && value.origin == static_origin
     ));
     assert_eq!(evaluate("missing"), Evaluation::NotFound);
     assert!(matches!(evaluate("x.field"), Evaluation::Invalid(_)));

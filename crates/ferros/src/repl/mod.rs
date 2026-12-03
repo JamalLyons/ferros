@@ -37,14 +37,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferros_core::backend::ProcessGroup;
 pub use ferros_core::controller::Target;
-use ferros_core::controller::{
-    Controller, ControllerEvent, ControllerOptions, Output, Released, ResumeMode, Status, StdioCapture,
-};
+use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture};
 use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent, ThreadId};
+use ferros_protocol::payloads::Quit;
+use ferros_protocol::{ErrorCode, ResponseData, Stop};
 use ferros_utils::warn;
 
-use self::commands::{CommandError, Flow};
+use self::commands::CommandError;
 use self::jobs::JobControl;
+use self::output::Text;
 
 /// The prompt printed before each command.
 pub const PROMPT: &str = "(ferros) ";
@@ -116,19 +117,24 @@ impl Debugger
 
     /// Release the process: kill it if it was launched, detach if attached.
     ///
-    /// Returns the line to print, if there was a process.
+    /// Returns what that did, as the `quit` payload.
     ///
     /// # Errors
     ///
     /// The kill or detach error of the session.
-    pub fn finish(&mut self) -> ferros_core::Result<Option<String>>
+    pub fn finish(&mut self) -> ferros_core::Result<Quit>
     {
         // A running attached process is interrupted and released when the controller is
         // dropped; the loop never leaves one running.
-        Ok(self.controller.release()?.map(|released| match released {
-            Released::Killed(pid) => format!("killed process {}", pid.0),
-            Released::Detached(pid) => format!("detached from process {}", pid.0),
-        }))
+        Ok(Quit::from(self.controller.release()?))
+    }
+
+    /// The plain-text renderer for this platform's signals.
+    fn text(&self) -> Text<'static>
+    {
+        Text {
+            background_io: self.terminal_signals.background_io,
+        }
     }
 
     /// Write the captured output already published (late bytes after a stop, the output
@@ -168,6 +174,13 @@ pub struct Ctx<'a>
     pub interrupt: &'a AtomicBool,
     /// Ctrl-Z and the terminal foreground while the program runs.
     pub jobs: &'a mut dyn JobControl,
+    /// What job control said when the program stopped: `Ok(true)` when Ctrl-Z stopped it,
+    /// so ferros stops itself once the command's stop is printed. An error is reported
+    /// after the stop too.
+    pub suspend: Option<io::Result<bool>>,
+    /// Set by `quit` once it starts releasing the process: the loop ends after this
+    /// command, even when the release failed.
+    pub quit: bool,
 }
 
 impl Ctx<'_>
@@ -188,7 +201,21 @@ impl Ctx<'_>
         Ok(self.debugger.controller.status()?)
     }
 
-    /// Resume the stopped process (or step `step`), wait for the next stop and print it.
+    /// The `status` payload: the controller's snapshot with its last stop described as
+    /// [`stop`](Self::stop) describes it.
+    ///
+    /// # Errors
+    ///
+    /// The controller thread has stopped.
+    pub fn status_data(&self) -> Result<ferros_protocol::payloads::Status, CommandError>
+    {
+        let status = self.status()?;
+        let mut data = ferros_protocol::payloads::Status::from(&status);
+        data.last_stop = status.last_stop.as_ref().map(|event| self.stop(event)).transpose()?;
+        Ok(data)
+    }
+
+    /// Resume the stopped process (or step `step`) and wait for the next stop.
     ///
     /// A held `SIGINT` or `SIGTSTP` is not passed back to the program, any other held
     /// signal is (the controller's `suppress_on_continue`). A fault holds no signal, so
@@ -199,23 +226,23 @@ impl Ctx<'_>
     /// # Errors
     ///
     /// The session's resume, step or wait error.
-    pub fn resume_and_wait(&mut self, step: Option<ThreadId>) -> Result<StopEvent, CommandError>
+    pub fn resume_and_wait(&mut self, step: Option<ThreadId>) -> Result<Stop, CommandError>
     {
         self.run_program(step.map_or(ResumeMode::Continue, ResumeMode::StepInstruction))
     }
 
-    /// Let the program run with `mode` (a resume or a step), wait for the next stop and
-    /// print it.
+    /// Let the program run with `mode` (a resume or a step) and wait for the next stop.
     ///
     /// A pending Ctrl-C from before the start is forgotten; one pressed while the process
-    /// runs interrupts it. Ctrl-Z while it runs interrupts it too, and once the stop is
-    /// printed ferros stops itself; after `fg` the program is still stopped. With
-    /// `launch --terminal` the program holds the terminal foreground until it stops.
+    /// runs interrupts it. Ctrl-Z while it runs interrupts it too and sets
+    /// [`suspend`](Self::suspend): once the stop is printed the loop stops ferros; after
+    /// `fg` the program is still stopped. With `launch --terminal` the program holds the
+    /// terminal foreground until it stops.
     ///
     /// # Errors
     ///
     /// The error of the resume or of the wait, or a job control error.
-    pub fn run_program(&mut self, mode: ResumeMode) -> Result<StopEvent, CommandError>
+    pub fn run_program(&mut self, mode: ResumeMode) -> Result<Stop, CommandError>
     {
         self.out.flush()?;
         self.interrupt.store(false, Ordering::SeqCst);
@@ -234,13 +261,9 @@ impl Ctx<'_>
         });
         let suspend = self.jobs.program_stopped();
         let event = waited?;
-        self.print_stop(&event)?;
-        if suspend.map_err(|error| job_error(&error))? {
-            writeln!(self.out, "ferros suspended; after 'fg' the program is still stopped")?;
-            self.out.flush()?;
-            self.jobs.suspend().map_err(|error| job_error(&error))?;
-        }
-        Ok(event)
+        let stop = self.stop(&event)?;
+        self.suspend = Some(suspend);
+        Ok(stop)
     }
 
     /// The program's own process group: a launched program in a new group leads it.
@@ -257,33 +280,31 @@ impl Ctx<'_>
         })
     }
 
-    /// Print one line describing `event`.
+    /// The `stop` object for `event`, with what the session knows about it (the hit
+    /// breakpoint, the pc, the source position and its text) and whether continuing
+    /// passes its signal on.
     ///
     /// # Errors
     ///
-    /// An output error.
-    pub fn print_stop(&mut self, event: &StopEvent) -> Result<(), CommandError>
+    /// The controller thread has stopped.
+    pub fn stop(&self, event: &StopEvent) -> Result<Stop, CommandError>
     {
         let details = self.debugger.controller.stop_details(event.clone())?;
-        let line = output::describe_stop(event, &details);
-        writeln!(self.out, "{line}")?;
-        if let StopEvent::Signal { signal, .. } = event
-            && self.debugger.terminal_signals.background_io.contains(signal)
-        {
-            writeln!(
-                self.out,
-                "  the program used the terminal from its background process group; relaunch with `--stdin FILE`, or with \
-                 `--terminal` to type its input"
-            )?;
-        }
-        Ok(())
+        let suppressed = match event {
+            StopEvent::Signal { signal, .. } => self.debugger.terminal_signals.suppress_on_continue.contains(signal),
+            _ => false,
+        };
+        Ok(Stop::from(event)
+            .with_details(&details)
+            .with_suppressed(suppressed)
+            .with_source_line(output::source_text(&details.position).as_deref()))
     }
 }
 
 /// A job control failure as a command error.
 fn job_error(error: &io::Error) -> CommandError
 {
-    CommandError::new(format!("job control: {error}"))
+    CommandError::new(ErrorCode::OsError, format!("job control: {error}"))
 }
 
 /// Where commands come from. See the [module documentation](self).
@@ -387,18 +408,67 @@ fn is_skipped(line: &str) -> bool
     line.is_empty() || line.starts_with('#')
 }
 
+/// One command line, run.
+pub struct Ran<'a>
+{
+    /// The canonical name of the command, when the line named one.
+    pub command: Option<&'static str>,
+    /// The arguments after the name, trimmed.
+    pub args: &'a str,
+    /// What the command answered.
+    pub result: Result<ResponseData, CommandError>,
+}
+
 /// Run one command line. Returns `None` for a line that is skipped.
-fn run_line(ctx: &mut Ctx<'_>, line: &str) -> Option<Result<Flow, CommandError>>
+pub fn run_line<'a>(ctx: &mut Ctx<'_>, line: &'a str) -> Option<Ran<'a>>
 {
     if is_skipped(line) {
         return None;
     }
     let line = line.trim();
     let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let args = args.trim();
     Some(match commands::find(name) {
-        Some(command) => command.run(ctx, args.trim()),
-        None => Err(CommandError::new(format!("unknown command '{name}' (try 'help')"))),
+        Some(command) => Ran {
+            command: Some(command.names()[0]),
+            args,
+            result: command.run(ctx, args),
+        },
+        None => Ran {
+            command: None,
+            args,
+            result: Err(CommandError::new(
+                ErrorCode::UnknownCommand,
+                format!("unknown command '{name}' (try 'help')"),
+            )),
+        },
     })
+}
+
+/// Release the process ([`Debugger::finish`]), then write the program output that came
+/// before (the output a kill drained) to `err`.
+///
+/// # Errors
+///
+/// The kill or detach error, as `releasing the process: <error>`.
+pub fn release(debugger: &mut Debugger, err: &mut dyn Write) -> Result<Quit, CommandError>
+{
+    let finished = debugger.finish();
+    debugger.print_queued_output(err);
+    finished.map_err(|error| {
+        let mut error = CommandError::from(error);
+        error.0.message = format!("releasing the process: {}", error.0.message);
+        error
+    })
+}
+
+/// After a command's text is printed: when Ctrl-Z stopped the program, say so and stop
+/// ferros.
+fn suspend_after(out: &mut dyn Write, jobs: &mut dyn JobControl) -> Result<(), CommandError>
+{
+    writeln!(out, "ferros suspended; after 'fg' the program is still stopped")?;
+    out.flush()?;
+    jobs.suspend().map_err(|error| job_error(&error))
 }
 
 /// Read and run commands until `quit` or the end of input, then release the process.
@@ -414,6 +484,8 @@ pub fn run<R: BufRead>(
 ) -> bool
 {
     let mut ok = true;
+    let mut quit = false;
+    let text = debugger.text();
     loop {
         let line = match input.next_line(out) {
             Ok(Some(line)) => line,
@@ -430,30 +502,47 @@ pub fn run<R: BufRead>(
             err,
             interrupt,
             jobs: &mut *jobs,
+            suspend: None,
+            quit: false,
         };
-        let result = run_line(&mut ctx, &line);
+        let ran = run_line(&mut ctx, &line);
+        let suspend = ctx.suspend.take();
+        quit = ctx.quit;
+        let Some(ran) = ran else { continue };
+        let mut result = ran.result;
+        if let (Ok(data), Some(command)) = (&result, ran.command)
+            && let Err(error) = out.write_all(text.render(command, ran.args, data).as_bytes())
+        {
+            result = Err(error.into());
+        }
+        let suspended = match suspend {
+            Some(Ok(true)) => suspend_after(out, jobs),
+            Some(Err(error)) => Err(job_error(&error)),
+            Some(Ok(false)) | None => Ok(()),
+        };
+        if let Err(error) = suspended {
+            result = Err(error);
+        }
         let _ = out.flush();
-        match result {
-            None | Some(Ok(Flow::Continue)) => {}
-            Some(Ok(Flow::Quit)) => break,
-            Some(Err(error)) => {
-                ok = false;
-                let _ = writeln!(err, "error: {error}");
-                let _ = err.flush();
-            }
+        if let Err(error) = result {
+            ok = false;
+            let _ = writeln!(err, "error: {error}");
+            let _ = err.flush();
+        }
+        if quit {
+            break;
         }
     }
     input.finish();
-    let finished = debugger.finish();
-    debugger.print_queued_output(err);
-    match finished {
-        Ok(Some(line)) => {
-            let _ = writeln!(out, "{line}");
-        }
-        Ok(None) => {}
-        Err(error) => {
-            ok = false;
-            let _ = writeln!(err, "error: releasing the process: {error}");
+    if !quit {
+        match release(debugger, err) {
+            Ok(data) => {
+                let _ = out.write_all(text.render("quit", "", &ResponseData::Quit(data)).as_bytes());
+            }
+            Err(error) => {
+                ok = false;
+                let _ = writeln!(err, "error: {error}");
+            }
         }
     }
     let _ = out.flush();

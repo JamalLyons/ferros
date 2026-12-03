@@ -325,6 +325,7 @@ dependencies = [
  "ferros-macos",
  "ferros-protocol",
  "ferros-utils",
+ "gimli",
  "rustyline",
  "serde",
  "serde_json",

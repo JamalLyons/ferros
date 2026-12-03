@@ -169,8 +169,8 @@ test-values WHICH="pinned":
 # ~/.agents for Codex and others, Antigravity). Always uses the primary checkout (the one
 # holding .git), never a linked worktree, so removing a worktree leaves the links valid.
 # Does not change the committed pin. Refuses to move a submodule with local changes or commits
-# not on origin/trunk. Only fetches when origin/trunk has not moved since the last install.
-# Runs from the SessionStart hook in .claude/settings.json.
+# not on origin/trunk. Fetches every run; skips the checkout and install.sh when origin/trunk
+# has not moved since the last install. Runs from the SessionStart hook in .claude/settings.json.
 skills-sync:
     #!/usr/bin/env sh
     set -eu

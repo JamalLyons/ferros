@@ -649,3 +649,39 @@ fn breakpoint_at_the_current_pc_is_stepped_over()
         );
     });
 }
+
+/// A breakpoint write splits the image's text mapping into several regions. A cold
+/// marker lookup after that write still finds a marker outside the region at the image's
+/// header (#486). `step_races`'s `step_site` lies past the header's page, so a trap there
+/// leaves it in a separate region.
+#[test]
+fn marker_lookup_after_a_breakpoint_write_scans_every_text_region()
+{
+    use ferros_tests::control::ControlDir;
+    use ferros_tests::symbols::scan_marker_address;
+
+    harness::run(|t| {
+        let control = ControlDir::new();
+        let fixture = fixture!("step_races");
+        let mut d = t.launch_with_args(&fixture, &[control.path().to_str().expect("path")]);
+        let load_address = d
+            .images()
+            .expect("images")
+            .into_iter()
+            .find(|image| image.path == fixture.path())
+            .expect("the main executable image")
+            .load_address;
+        let site = scan_marker_address(&mut d, &fixture, "step_site");
+        add(&mut d, site);
+        let regions = d.memory_regions().expect("memory_regions");
+        let header_region = regions
+            .iter()
+            .find(|region| region.contains(load_address))
+            .expect("a region at the image header");
+        assert!(
+            !header_region.contains(site),
+            "the write left {site} in the header's region {header_region:?}, so this proves nothing"
+        );
+        assert_eq!(scan_marker_address(&mut d, &fixture, "step_site"), site);
+    });
+}

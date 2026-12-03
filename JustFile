@@ -207,6 +207,43 @@ skills-sync:
     bash "$sub/install.sh" --replace-links
     echo "$new" > "$stamp"
 
+# Confirms a new test fails without its change: each surviving ("MISSED") mutant is a changed
+# line no test notices. On demand, not CI: every mutant rebuilds and re-runs the integration
+# tests. Config: .cargo/mutants.toml. Report: mutants.out/ (gitignored). Extra arguments go to
+# cargo-mutants, for example `just mutants trunk --list` or `just mutants trunk --jobs 2`.
+# Mutation-test the lines this branch changed since BASE (needs `brew install cargo-mutants`)
+[positional-arguments]
+mutants BASE="trunk" *ARGS:
+    #!/usr/bin/env sh
+    set -eu
+    base="$1"
+    [ "$#" -gt 0 ] && shift
+    command -v cargo-mutants >/dev/null 2>&1 || { echo "cargo-mutants not found: brew install cargo-mutants" >&2; exit 1; }
+    work=$(mktemp -d "${TMPDIR:-/tmp}/ferros-mutants.XXXXXXXX")
+    work=$(CDPATH='' cd -- "$work" && pwd -P)
+    # Kill fixtures a mutant leaked from the scratch copy (cargo-mutants builds under
+    # $work, so their executables start with that path), then remove the copy.
+    cleanup() {
+        ps -axo pid=,command= | awk -v prefix="$work/" '
+            index($2, prefix) == 1 && index($2, "/ferros-fixture-") > 0 { print $1, $2 }
+        ' | while read -r pid exe; do
+            kill -9 "$pid" 2>/dev/null && echo "killed leaked fixture $pid $exe"
+        done
+        rm -rf -- "$work"
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT TERM
+    git diff "$base...HEAD" > "$work/branch.diff"
+    if [ ! -s "$work/branch.diff" ]; then
+        echo "mutants: no changes between $base and HEAD"
+        exit 0
+    fi
+    status=0
+    TMPDIR="$work" cargo mutants --in-diff "$work/branch.diff" "$@" || status=$?
+    # cargo-mutants exits 2 when a mutant was missed, 3 on a timeout, 4 when the
+    # unmutated tree already fails its tests.
+    exit "$status"
+
 # Kill fixture processes leaked by this worktree only (other worktrees keep theirs)
 kill-fixtures:
     @sh scripts/kill-worktree-fixtures.sh

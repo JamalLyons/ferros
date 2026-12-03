@@ -76,7 +76,7 @@ Confirm these settings under Workers & Pages → `ferros` → Settings → Build
 | Root directory | `website` |
 | Build command | `pnpm build` |
 | Deploy command | `npx wrangler deploy` |
-| Node.js | `22`, from `website/.nvmrc`. The build image defaults to Node 24. `NODE_VERSION=22` under Build variables and secrets is the same pin. |
+| Node.js | `26`, from `website/.nvmrc`. That overrides the build image default, which is currently 24. `NODE_VERSION=26` under Build variables and secrets is the same pin. |
 | pnpm | `10.33.4`, from `packageManager` in `website/package.json`. The `pnpm-lock.yaml` selects pnpm for the install Workers Builds runs before the build command. |
 
 Leave the deploy command as `npx wrangler deploy`. `pnpm run deploy` also runs `astro build`, and Workers Builds would compile the site twice. The install step is automatic; the build command does not need `pnpm install`.

@@ -296,7 +296,8 @@ pub trait Backend: Send
     /// The stop is reported by a later [`wait`](Self::wait) as
     /// [`StopEvent::Interrupted`], or as another event if one raced it. The event names a
     /// thread only if the OS attributes the stop to one. Returns `Ok(())`
-    /// without doing anything if the target is already stopped.
+    /// without doing anything if the target is already stopped, or if an interrupt is
+    /// already pending until the next [`wait`](Self::wait) returns a stop.
     ///
     /// # Preconditions
     ///

@@ -196,9 +196,11 @@ fn batch_file_runs_with_json_without_prompts()
     });
 }
 
-/// `--json` without `--batch` or `--command` fails with an explicit `invalid_argument` error.
+/// `--json` without `--batch` or `--command` reads requests from stdin (issue #457): with
+/// stdin at its end at once, it writes the `launched` event, releases the program and
+/// exits 0 with nothing else on stdout. (Before #457 this was an `invalid_argument` error.)
 #[test]
-fn json_without_batch_or_command_fails_with_error_envelope()
+fn json_without_batch_or_command_reads_requests_until_the_end_of_input()
 {
     run(|t| {
         let tag = t.tag();
@@ -211,15 +213,15 @@ fn json_without_batch_or_command_fails_with_error_envelope()
             .stderr(Stdio::piped())
             .output()
             .expect("run ferros");
-        assert!(!output.status.success(), "expected non-zero exit");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "status {}: {stdout}", output.status);
         assert_eq!(stderr, "", "stderr: {stderr}");
         let messages = parse_messages(&stdout);
         assert_eq!(messages.len(), 1, "{messages:#?}");
         match &messages[0] {
-            Message::Error(err) => assert_eq!(err.error.code, ErrorCode::InvalidArgument),
-            other => panic!("expected error envelope, got {other:?}"),
+            Message::Event(event) => assert!(matches!(event.data, EventData::Launched(_)), "{event:?}"),
+            other => panic!("expected the launched event, got {other:?}"),
         }
     });
 }

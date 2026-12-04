@@ -12,6 +12,7 @@ mod backtrace;
 mod breakpoints;
 mod cli;
 mod cli_json;
+mod cli_rpc;
 mod code_writes;
 mod dap;
 mod dap_breakpoints;

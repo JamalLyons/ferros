@@ -116,7 +116,7 @@ The debuggee shares Ferros's stdout and stderr by default: its output appears be
 | Interactive | The terminal, in a background process group. With `--terminal`, in the foreground while it runs. |
 | Piped | `/dev/null`. The commands on the pipe are for Ferros only. |
 | Batch | Ferros's stdin, which Ferros does not read in this mode. |
-| Batch or command with `--json` | `/dev/null`. |
+| `--json` (batch or interactive), `ferros rpc` | `/dev/null`. |
 | Any mode with `--stdin <FILE>` | FILE. |
 
 Three `launch` flags change this:

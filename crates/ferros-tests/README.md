@@ -91,7 +91,10 @@ integration tests to verify debugger functionality against real processes.
 
 ## Fixtures
 
-The crate defines twenty-two fixture binaries:
+The crate defines thirty-eight fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
+`values_packed`, which `build.rs` compiles with `rustc` (see the value fixtures at the end).
+`fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture
+table lists every `fixtures/*.rs`; update this list with it.
 
 - `ferros-fixture-hello`: Prints a greeting line and exits normally with status 0.
 - `ferros-fixture-exit_code`: Exits immediately with non-zero exit status 7.
@@ -159,9 +162,13 @@ The crate defines twenty-two fixture binaries:
 - `ferros-fixture-threads`: Spawns two named worker threads synchronized with a barrier. An optional
   first argument keeps the process running that many milliseconds after both workers exit; a second
   sets the worker sleep duration (default 50 milliseconds).
-- `ferros-fixture-spawn_thread`: Starts one worker before a breakpoint location and another afterward.
-  `pause=<milliseconds>` delays the second thread so a test can attach first. The second thread
-  is a normal pthread and must stay stopped while the default resume action is `Suspend`.
+- `ferros-fixture-spawn_thread`: Starts one worker before a breakpoint location (`spawn_later`)
+  and two afterward (`spawn_later`, then `spawn_second`). The later threads are normal pthreads
+  and must stay stopped while the default resume action is `Suspend`. Ungated, it sleeps
+  (1.5 s before `spawn_second`, 2 s in each worker); `pause=<milliseconds>` adds a delay before
+  `spawn_later` so a test can attach first. `gate=<dir>` replaces every delay with file gates
+  (`ready`/`spawn`, `second-ready`/`spawn-second`, `second-spawned`/`exit`; see the fixture's
+  module docs). Thread-policy tests launch it gated through `ControlDir::gate_arg`; `debuginfo`'s `loaded_image_maps_after_its_file_is_removed` still uses `pause=`.
 - `ferros-fixture-hot_loop`: Threads (first argument, default 8, main included) that call `spin_site`
   in a tight loop with no sleep, keeping it hot in every core's instruction cache (`one-line`: main only, in a loop on one source line, marker `spin_line`). It prints the
   address of the counter `spin_site` increments (`calls=<address>`) before spinning.
@@ -180,6 +187,20 @@ The crate defines twenty-two fixture binaries:
 - `ferros-fixture-read_line`: Reads one line from stdin (marker `read_stdin`) and prints `read: <line>`,
   or `read: <eof>` at end of file. Used by `tests/native/cli.rs` to check which stdin `ferros launch` gives
   the program (issue #95).
+- `ferros-fixture-stdio_burst`: Writes more than a pipe holds to stdout and a line to stderr,
+  then stops at marker `after_burst`, for output capture while stopped.
+- `ferros-fixture-stdio_streams`: Writes to stdout and stderr, stops at marker
+  `after_first_lines`, then writes a burst and exits with status 3, for output that arrives
+  just before exit.
+- Value fixtures, one per value-formatter area, each read by the `tests/native/values_*.rs`
+  module of the same name (and `types.rs` for `values_types`): `values_basic` (scalars,
+  structs, references; also links `fixtures/c/values_registers.c`), `values_collections`,
+  `values_dyn`, `values_enums`, `values_ffi_strings`, `values_maps`, `values_misc`,
+  `values_newtypes`, `values_paths`, `values_shared`, `values_statics`, `values_std`,
+  `values_sync` and `values_types`. `just test-values` builds them with another toolchain
+  (`FERROS_FIXTURE_TOOLCHAIN`; see "Debuggee toolchains"). `values_packed` is built by
+  `build.rs` with `-Csplit-debuginfo=packed` and several codegen units (#415), always with
+  the pinned toolchain.
 
 ## Inspecting fixture DWARF
 
@@ -384,9 +405,10 @@ fn resume_runs_hello()
   drop. `Session::read_memory` hides traps, so raw bytes are read through
   `session.backend_mut().read_memory`.
 - `tests/native/cli.rs` runs the real `ferros` binary (issue #36). `ferros_tests::transcript` builds it once
-  per test process with `$CARGO build --package=ferros --message-format=json`, copies it next to
-  itself and ad-hoc signs the copy with the debugger entitlement (set `FERROS_BIN` to use a signed
-  binary instead). `transcript::launch_batch(&tag, &fixture, &args, &commands)` runs it with
+  per test process with `$CARGO build --package=ferros --message-format=json` and returns an
+  ad-hoc signed copy (debugger entitlement) next to it, named after the binary's size and
+  mtime, so only the first test process after a build signs it. Set `FERROS_BIN` to use a
+  signed binary instead and skip cargo; `just test-integration` builds and signs one and sets it. `transcript::launch_batch(&tag, &fixture, &args, &commands)` runs it with
   `--command`s and returns stdout, stderr and the exit status; `transcript::Interactive` drives it
   over pipes with `send(cmd)`, which returns the output up to the next `(ferros) ` prompt.
   `transcript::launch_batch_with` and `Interactive::launch_with_options` add `launch` options such

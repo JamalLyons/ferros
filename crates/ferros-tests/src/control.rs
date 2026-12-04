@@ -26,6 +26,28 @@ impl ControlDir
         Self(crate::scratch::create_dir("ferros-step"))
     }
 
+    /// Create an empty directory with every gate in `gates` already open, for a fixture
+    /// that should pass those gates without waiting for the test.
+    ///
+    /// # Panics
+    /// Panics if creating the directory or a gate fails.
+    #[must_use]
+    pub fn with_open(gates: &[&str]) -> Self
+    {
+        let control = Self::new();
+        for gate in gates {
+            control.release(gate);
+        }
+        control
+    }
+
+    /// The `gate=<directory>` argument of fixtures that take their gates that way.
+    #[must_use]
+    pub fn gate_arg(&self) -> String
+    {
+        format!("gate={}", self.0.display())
+    }
+
     /// Path passed to the fixture.
     #[must_use]
     pub fn path(&self) -> &Path

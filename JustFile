@@ -132,9 +132,31 @@ test:
 # with the debugger entitlement first, so no sudo is needed. cargo-nextest runs each
 # test in its own process and fails a test that leaks a child holding its output
 # (leak-timeout in .config/nextest.toml). Its doctests are all `ignore`.
+# On macOS the recipe builds `ferros` and signs one copy first and passes it as
+# FERROS_BIN, so the tests that drive the CLI do not each run cargo and codesign
+# (`ferros_tests::transcript::ferros_bin`). A FERROS_BIN already set is used as is.
 test-integration:
-    @echo "Running integration tests..."
-    @cargo nextest run -p ferros-tests
+    #!/usr/bin/env sh
+    set -eu
+    echo "Running integration tests..."
+    if [ "$(uname -s)" = Darwin ] && [ -z "${FERROS_BIN:-}" ]; then
+        # Ask cargo for the path, so a custom target dir or build target still works.
+        exe=$(cargo build --quiet --package=ferros --bin=ferros --message-format=json \
+            | sed -n 's/.*"kind":\["bin"\].*"executable":"\([^"]*\)".*/\1/p' | tail -n 1)
+        [ -n "$exe" ] || { echo "test-integration: cargo reported no ferros executable" >&2; exit 1; }
+        signed="${exe}-integration-signed"
+        staging="${signed}.$$.tmp"
+        trap 'rm -f -- "$staging"' EXIT
+        cp -- "$exe" "$staging"
+        if ! out=$(codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - "$staging" 2>&1); then
+            printf 'test-integration: codesign failed:\n%s\n' "$out" >&2
+            exit 1
+        fi
+        mv -f -- "$staging" "$signed"
+        FERROS_BIN="$(cd "$(dirname -- "$signed")" && pwd)/$(basename -- "$signed")"
+        export FERROS_BIN
+    fi
+    cargo nextest run -p ferros-tests
 
 # Debuggee releases the value formatters are tested against. The window runs from
 # `fixture_oldest` (`OLDEST_SUPPORTED` in crates/ferros-core/src/values/release.rs) to the

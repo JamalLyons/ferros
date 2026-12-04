@@ -19,7 +19,7 @@ fn thread_created_before_pthread_is_published_stays_at_the_trap()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let images = backend(&mut d).images().expect("images");
         assert!(
             images
@@ -56,6 +56,7 @@ fn thread_created_before_pthread_is_published_stays_at_the_trap()
             .expect("dyld ran without creating a thread");
         let pc = pc_of(&mut d, newborn);
         assert_eq!(raw_instruction_at(&d, pc), BRK, "new thread is not held on a trap at {pc}");
+        let_spawn_thread_finish(&control);
         backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
         assert!(
             d.wait_for_stdout("workers finished", STOP_TIMEOUT),
@@ -71,12 +72,14 @@ fn breakpoint_on_pthread_entry_is_reported()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let (creator, _suspended, newborn) = hold_new_thread(&mut d, &fixture);
         let pc = pc_of(&mut d, newborn);
         backend(&mut d)
             .write_memory(pc, &TRAP)
             .expect("mark the entry as an engine breakpoint");
+        // Only now may the creator go on to start the second worker.
+        control.release("spawn-second");
         backend(&mut d)
             .resume(&ResumeRequest::all(ThreadAction::Suspend).with_thread(creator, ThreadAction::Continue))
             .expect("resume creator");
@@ -129,7 +132,7 @@ fn session_breakpoint_on_thread_start_survives_a_step_over()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let spawn_later = function_address(&mut d, &fixture, "spawn_later");
         d.add_breakpoint(BreakpointRequest::Software { address: spawn_later })
             .expect("break on spawn_later");
@@ -171,7 +174,7 @@ fn armed_birth_trap_is_hidden_from_reads_and_breakpoints()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let (_creator, _suspended, newborn) = hold_new_thread(&mut d, &fixture);
         let pc = pc_of(&mut d, newborn);
         assert_eq!(
@@ -183,6 +186,7 @@ fn armed_birth_trap_is_hidden_from_reads_and_breakpoints()
             .add_breakpoint(BreakpointRequest::Software { address: pc })
             .expect("break on the held entry");
         d.remove_breakpoint(id).expect("remove the breakpoint");
+        let_spawn_thread_finish(&control);
         backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
         assert!(
             d.wait_for_stdout("workers finished", STOP_TIMEOUT),
@@ -241,7 +245,7 @@ fn breakpoint_on_main_is_reported_while_the_entry_trap_is_armed()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let entry = executable_entry(&mut d, &fixture);
         let main = backend(&mut d).threads().expect("threads")[0];
         // A step from the launch stop arms the executable entry trap, which stays in
@@ -270,6 +274,7 @@ fn breakpoint_on_main_is_reported_while_the_entry_trap_is_armed()
             backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),
             Some(StopEvent::Interrupted { .. })
         ));
+        let_spawn_thread_finish(&control);
         backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
         assert!(
             d.wait_for_stdout("workers finished", STOP_TIMEOUT),
@@ -286,9 +291,10 @@ fn continue_after_a_step_from_launch_holds_no_thread()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let main = backend(&mut d).threads().expect("threads")[0];
         assert_eq!(step(&mut d, main), StopEvent::SingleStep { thread: main });
+        let_spawn_thread_finish(&control);
         backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
         assert!(
             d.wait_for_stdout("workers finished", STOP_TIMEOUT),
@@ -341,7 +347,7 @@ fn user_step_of_birth_entry_keeps_the_creator_stopped()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, None, &["spawn", "spawn-second"]);
         let (creator, _suspended, newborn) = stop_before_second_spawn(&mut d, &fixture);
         let creator_pc = pc_of(&mut d, creator);
         backend(&mut d)
@@ -370,7 +376,7 @@ fn failed_birth_suspend_does_not_let_the_new_thread_run()
         let fixture = fixture!("spawn_thread");
         let debugger = MacOSBackend::new().expect("backend");
         let faults = debugger.reply_fault_injector();
-        let mut d = t.launch_with_backend(&fixture, &[], debugger);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, Some(debugger), &["spawn"]);
         let (creator, _suspended) = stop_before_second_thread(&mut d, &fixture);
         faults.fail_next_birth_suspend();
         backend(&mut d)
@@ -385,6 +391,7 @@ fn failed_birth_suspend_does_not_let_the_new_thread_run()
             Some(StopEvent::Interrupted { .. })
         ));
         assert!(!d.stdout().contains("new worker ran"), "the newborn ran: {}", d.stdout());
+        let_spawn_thread_finish(&control);
         backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
         assert!(
             d.wait_for_stdout("workers finished", STOP_TIMEOUT),
@@ -402,12 +409,13 @@ fn failed_birth_resume_can_still_continue()
         let fixture = fixture!("spawn_thread");
         let debugger = MacOSBackend::new().expect("backend");
         let faults = debugger.reply_fault_injector();
-        let mut d = t.launch_with_backend(&fixture, &[], debugger);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, Some(debugger), &["spawn"]);
         let (creator, _suspended) = stop_before_second_thread(&mut d, &fixture);
         faults.fail_next_task_resume();
         let failed =
             backend(&mut d).resume(&ResumeRequest::all(ThreadAction::Suspend).with_thread(creator, ThreadAction::Continue));
         assert!(failed.is_err(), "the injected task_resume failure was ignored: {failed:?}");
+        let_spawn_thread_finish(&control);
         backend(&mut d)
             .resume(&ResumeRequest::continue_all())
             .expect("continue after the failure");
@@ -432,12 +440,13 @@ struct AttachedHold
 /// Attach to `spawn_thread` while it waits at its gate, run it to `spawn_later`, and
 /// resume only the creator under default `Suspend`. Waits until Mach shows the newborn
 /// suspended, interrupts, and requires an `Interrupted` stop with the newborn on its
-/// trapped entry and the other threads where they were. Then allows the second birth.
+/// trapped entry and the other threads where they were. Then allows the second birth and
+/// the fixture's exit, so a released process finishes on its own.
 fn attach_and_hold_newborn(t: &harness::TestContext) -> AttachedHold
 {
     let fixture = fixture!("spawn_thread");
     let control = ControlDir::new();
-    let gate = format!("gate={}", control.path().display());
+    let gate = control.gate_arg();
     let target = t.spawn(&fixture, &[&gate]);
     control.wait("ready");
     let pid = target.pid();
@@ -500,6 +509,7 @@ fn attach_and_hold_newborn(t: &harness::TestContext) -> AttachedHold
         "the newborn is not held on a birth trap at {pc}"
     );
     control.release("spawn-second");
+    control.release("exit");
     AttachedHold {
         target,
         session,
@@ -613,7 +623,7 @@ fn kill_releases_a_held_new_thread()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let pid = d.pid();
         let _held = hold_new_thread(&mut d, &fixture);
         backend(&mut d).kill().expect("kill");

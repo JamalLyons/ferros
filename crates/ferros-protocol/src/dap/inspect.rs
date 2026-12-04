@@ -65,7 +65,9 @@ pub struct StackTraceResponseBody
 {
     /// The frames asked for, innermost first.
     pub stack_frames: Vec<StackFrame>,
-    /// How many frames the thread has.
+    /// How many frames the thread has, when the unwind finished short of the
+    /// adapter's frame cap. Omitted when the unwind filled that cap, so a client
+    /// keeps requesting frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_frames: Option<i64>,
 }

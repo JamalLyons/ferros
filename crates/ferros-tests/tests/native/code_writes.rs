@@ -18,6 +18,7 @@ use ferros_core::{Address, Backend, BackendError, ResumeRequest, StopEvent, Thre
 use ferros_macos::exception::ReplyFaultInjector;
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::arm64::TRAP;
+use ferros_tests::control::ControlDir;
 use ferros_tests::harness::{self, Debuggee};
 use ferros_tests::symbols::function_address;
 use ferros_tests::{Fixture, fixture};
@@ -367,6 +368,28 @@ fn raw_word(d: &Debuggee, address: Address) -> Vec<u8>
     diagnostics::raw_memory(d.pid(), address, 4).unwrap_or_else(|err| panic!("read the raw bytes at {address}: {err}"))
 }
 
+/// Launch `spawn_thread` gated, with only `spawn` open: the creator reaches `spawn_later`
+/// at once and then waits for the test instead of a fixed delay (see the fixture). Keep
+/// the directory for the whole test and pass it to [`let_spawn_thread_finish`].
+fn launch_spawn_thread(t: &harness::TestContext, fixture: &Fixture, backend: Option<MacOSBackend>)
+-> (Debuggee, ControlDir)
+{
+    let control = ControlDir::with_open(&["spawn"]);
+    let gate = control.gate_arg();
+    let d = match backend {
+        Some(backend) => t.launch_with_backend(fixture, &[&gate], backend),
+        None => t.launch_with_args(fixture, &[&gate]),
+    };
+    (d, control)
+}
+
+/// Open the remaining `spawn_thread` gates, so it starts its second worker and exits.
+fn let_spawn_thread_finish(control: &ControlDir)
+{
+    control.release("spawn-second");
+    control.release("exit");
+}
+
 /// Stop the creator of `spawn_thread` at `spawn_later`, then run only it until its
 /// newborn is enumerated and held on a birth trap. Returns the thread and trap address,
 /// with the target stopped.
@@ -421,7 +444,7 @@ fn assert_entry_write_leaves_thread_unchanged(fault: diagnostics::BirthEntryWrit
 {
     harness::run(move |t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, None);
         let (thread, entry) = hold_a_newborn(&mut d, &fixture);
         let before = backend(&mut d).read_registers(thread).expect("read the newborn registers");
         assert_eq!(before.pc, entry);
@@ -489,7 +512,7 @@ fn failed_birth_entry_rollback_preserves_the_neon_error_category()
 
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, None);
         let (thread, _) = hold_a_newborn(&mut d, &fixture);
         let port = u32::try_from(thread.raw()).expect("Mach thread port");
 
@@ -523,7 +546,7 @@ fn wait_preserves_the_continuing_birth_entry_error_category()
 
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, None);
         let (thread, entry) = hold_a_newborn(&mut d, &fixture);
         let newborn = backend(&mut d).read_registers(thread).expect("read the newborn registers");
         let original_entry = backend(&mut d).read_memory(entry, TRAP.len()).expect("read the entry");
@@ -569,6 +592,7 @@ fn wait_preserves_the_continuing_birth_entry_error_category()
         backend(&mut d)
             .write_registers(thread, &newborn)
             .expect("restore the newborn registers");
+        let_spawn_thread_finish(&control);
         backend(&mut d)
             .resume(&ResumeRequest::continue_all())
             .expect("continue after restoring the entry");
@@ -595,7 +619,7 @@ fn failed_overlapping_birth_write_keeps_the_saved_instruction()
         let backend_handle = MacOSBackend::new().expect("backend");
         let fail_store = backend_handle.memory_store_fault_injector();
         let fail_store_again = backend_handle.memory_store_fault_injector();
-        let mut d = t.launch_with_backend(&fixture, &[], backend_handle);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, Some(backend_handle));
 
         let (_, site) = hold_a_newborn(&mut d, &fixture);
         let saved = backend(&mut d).read_memory(site, 4).expect("read the entry");
@@ -670,6 +694,7 @@ fn failed_overlapping_birth_write_keeps_the_saved_instruction()
         assert_eq!(raw_word(&d, site), TRAP, "disarm did not keep the engine breakpoint");
         backend(&mut d).write_memory(site, &saved).expect("restore the entry");
         assert_eq!(raw_word(&d, site), saved, "the entry was not restored");
+        let_spawn_thread_finish(&control);
         backend(&mut d).resume(&ResumeRequest::continue_all()).expect("finish");
         assert!(
             d.wait_for_stdout("workers finished", STOP_TIMEOUT),
@@ -686,7 +711,7 @@ fn retried_non_breakpoint_write_releases_client_ownership_of_a_birth_trap()
         let fixture = fixture!("spawn_thread");
         let backend_handle = MacOSBackend::new().expect("backend");
         let fail_store = backend_handle.memory_store_fault_injector();
-        let mut d = t.launch_with_backend(&fixture, &[], backend_handle);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, Some(backend_handle));
 
         let (_, entry) = hold_a_newborn(&mut d, &fixture);
         let original = backend(&mut d).read_memory(entry, TRAP.len()).expect("read the entry");
@@ -711,6 +736,7 @@ fn retried_non_breakpoint_write_releases_client_ownership_of_a_birth_trap()
         );
         assert_eq!(raw_word(&d, entry), TRAP, "the birth trap must stay armed until resume");
 
+        let_spawn_thread_finish(&control);
         backend(&mut d)
             .resume(&ResumeRequest::continue_all())
             .expect("continue and disarm the birth trap");

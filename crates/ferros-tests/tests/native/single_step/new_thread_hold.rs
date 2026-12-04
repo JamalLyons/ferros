@@ -17,10 +17,11 @@ fn new_threads_can_run_after_suspend_snapshot()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         // `hold_new_thread` checks that the existing threads stayed suspended and the
         // newborn is on a trap.
         let _ = hold_new_thread(&mut d, &fixture);
+        let_spawn_thread_finish(&control);
         backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
         assert!(
             d.wait_for_stdout("workers finished", STOP_TIMEOUT),
@@ -43,7 +44,7 @@ fn held_new_thread_runs_original_instruction_under_suspend()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let (_creator, suspended, newborn) = hold_new_thread(&mut d, &fixture);
         backend(&mut d)
             .resume(&ResumeRequest::all(ThreadAction::Suspend).with_thread(newborn, ThreadAction::Continue))
@@ -74,7 +75,7 @@ fn single_step_of_held_new_thread_executes_pthread_prologue()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let (_creator, suspended, newborn) = hold_new_thread(&mut d, &fixture);
         let pc = pc_of(&mut d, newborn);
         let event = step(&mut d, newborn);
@@ -104,7 +105,7 @@ fn new_thread_created_during_step_stays_at_the_trap()
 {
     harness::run(|t| {
         let fixture = fixture!("spawn_thread");
-        let mut d = t.launch(&fixture);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let (creator, suspended) = stop_before_second_thread(&mut d, &fixture);
         let (stepped, stepped_pc) = suspended[0];
         let held: Vec<_> = suspended.iter().copied().filter(|(id, _)| *id != stepped).collect();
@@ -140,7 +141,8 @@ fn new_thread_created_during_step_stays_at_the_trap()
             .expect("the new thread was not enumerated");
         let pc = pc_of(&mut d, newborn);
         assert_eq!(raw_instruction_at(&d, pc), BRK);
-        // The stepped thread was blocked in its sleep, so the step should not have landed.
+        // The stepped thread is blocked in the kernel until the fixture's `exit` gate, so
+        // the step should not have landed.
         assert_eq!(pc_of(&mut d, stepped), stepped_pc, "the stepped sleeper moved");
     });
 }
@@ -366,7 +368,7 @@ fn failed_exception_suspend_keeps_a_birth_step_off()
         let fixture = fixture!("spawn_thread");
         let debugger = MacOSBackend::new().expect("backend");
         let faults = debugger.reply_fault_injector();
-        let mut d = t.launch_with_backend(&fixture, &[], debugger);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, Some(debugger), &["spawn", "spawn-second"]);
         let (creator, suspended, newborn) = stop_before_second_spawn(&mut d, &fixture);
         faults.fail_next_exception_suspend();
         backend(&mut d)
@@ -436,7 +438,7 @@ fn second_thread_created_during_birth_step_off_stays_at_the_trap()
         let fixture = fixture!("spawn_thread");
         let debugger = MacOSBackend::new().expect("backend");
         let faults = debugger.reply_fault_injector();
-        let mut d = t.launch_with_backend(&fixture, &[], debugger);
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, Some(debugger), &["spawn", "spawn-second"]);
         let (creator, suspended, newborn) = stop_before_second_spawn(&mut d, &fixture);
         faults.hold_next_birth_step_off();
         let _release = ReleaseHold(&faults);

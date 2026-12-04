@@ -3,9 +3,13 @@
 //! The `ferros` executable belongs to another package, so `CARGO_BIN_EXE_ferros` does not
 //! exist here. [`ferros_bin`] builds it once per test process with
 //! `$CARGO build -p ferros --message-format=json`, takes the executable path from cargo's
-//! `compiler-artifact` message, copies it next to itself and ad-hoc signs the copy with
-//! the debugger entitlement (`crates/ferros-macos/ferros.entitlements`). Set `FERROS_BIN`
-//! to use an already signed binary instead.
+//! `compiler-artifact` message, and returns an ad-hoc signed copy (debugger entitlement,
+//! `crates/ferros-macos/ferros.entitlements`) next to it. The copy is named after the size
+//! and modification time of the executable and the entitlements file, so the first test process after a
+//! build makes it and every later one (nextest runs one per test) reuses it.
+//!
+//! Set `FERROS_BIN` to use an already signed binary and skip cargo altogether; `just
+//! test-integration` does, building and signing once before nextest starts.
 //!
 //! The first call can take longer than the [`harness::run`](crate::harness::run) deadline
 //! on a cold build, so call [`ferros_bin`] before entering the harness.
@@ -35,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::Fixture;
 use crate::harness::Tag;
@@ -51,8 +55,9 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Path of a `ferros` binary signed with the debugger entitlement.
 ///
-/// `FERROS_BIN`, when set, is returned as is. Otherwise the binary is built and signed on
-/// the first call (see the [module documentation](self)); later calls return the same path.
+/// `FERROS_BIN`, when set, is returned as is. Otherwise the binary is built on the first
+/// call and a signed copy made or reused (see the [module documentation](self)); later
+/// calls return the same path.
 ///
 /// # Panics
 ///
@@ -130,16 +135,30 @@ fn json_string_field(line: &str, field: &str) -> Option<String>
     }
 }
 
-/// Copy `exe` to a sibling `ferros-tests-signed` and ad-hoc sign the copy with the
-/// debugger entitlement. The copy is signed under a per-process name and renamed into
-/// place, so concurrent test processes never run a half-written file.
+/// Prefix of the signed copies [`sign_copy`] keeps next to the `ferros` executable.
+const SIGNED_PREFIX: &str = "ferros-tests-signed-";
+
+/// How old a signed copy of an earlier build must be before [`sign_copy`] removes it, so a
+/// test process that resolved it just before a rebuild can still run it.
+const STALE_COPY_AGE: Duration = Duration::from_mins(10);
+
+/// A signed copy of `exe` with the debugger entitlement, named after the size and
+/// modification time of `exe` and of the entitlements file (not the inode: every cargo
+/// command links `target/debug/ferros` again from the same unchanged artifact). An existing copy
+/// of that name is reused; otherwise `exe` is copied and signed under a per-process name
+/// and renamed into place, so concurrent test processes never run a half-written file and
+/// a name, once present, is always a complete signed copy. Copies of earlier builds older
+/// than [`STALE_COPY_AGE`] are removed.
 fn sign_copy(exe: &Path) -> PathBuf
 {
     let entitlements = repo_root().join("crates/ferros-macos/ferros.entitlements");
-    let target = exe.with_file_name("ferros-tests-signed");
-    let staging = exe.with_file_name(format!("ferros-tests-signed.{}.tmp", std::process::id()));
-    std::fs::copy(exe, &staging)
-        .unwrap_or_else(|err| panic!("ferros-tests: copy {} to {}: {err}", exe.display(), staging.display()));
+    let (name, staging) = stage_copy(exe, &entitlements);
+    let target = exe.with_file_name(&name);
+    let Some(staging) = staging else {
+        // Refresh the copy's age so `remove_stale_copies` in another process keeps it.
+        let _ = std::fs::File::open(&target).and_then(|file| file.set_modified(SystemTime::now()));
+        return target;
+    };
     let output = Command::new("codesign")
         .arg("--entitlements")
         .arg(&entitlements)
@@ -159,7 +178,78 @@ fn sign_copy(exe: &Path) -> PathBuf
     }
     std::fs::rename(&staging, &target)
         .unwrap_or_else(|err| panic!("ferros-tests: rename {} to {}: {err}", staging.display(), target.display()));
+    remove_stale_copies(exe, &name);
     target
+}
+
+/// The signed copy's file name for `exe`, and a fresh unsigned staging copy of `exe` when
+/// that signed copy does not exist yet (`None` when it does).
+///
+/// Another test process's `cargo build` can replace `exe` while this one reads it: the
+/// uplifted file is briefly missing. A missing file is retried for a few seconds, as
+/// `staging.rs` does for fixtures; any other error panics.
+fn stage_copy(exe: &Path, entitlements: &Path) -> (String, Option<PathBuf>)
+{
+    let mut attempts = 0;
+    loop {
+        let result = identity_key(&[exe, entitlements]).and_then(|key| {
+            let name = format!("{SIGNED_PREFIX}{key:016x}");
+            if exe.with_file_name(&name).is_file() {
+                return Ok((name, None));
+            }
+            let staging = exe.with_file_name(format!("{name}.{}.tmp", std::process::id()));
+            std::fs::copy(exe, &staging)?;
+            Ok((name, Some(staging)))
+        });
+        match result {
+            Ok(staged) => return staged,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && attempts < 50 => {
+                attempts += 1;
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(err) => panic!("ferros-tests: copy {} for signing: {err}", exe.display()),
+        }
+    }
+}
+
+/// A hash of the size and modification time of every path in `paths`: a rebuild or an
+/// edit changes it.
+fn identity_key(paths: &[&Path]) -> std::io::Result<u64>
+{
+    use std::hash::{Hash, Hasher};
+    use std::os::unix::fs::MetadataExt;
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for path in paths {
+        let meta = std::fs::metadata(path)?;
+        (meta.size(), meta.mtime(), meta.mtime_nsec()).hash(&mut hasher);
+    }
+    Ok(hasher.finish())
+}
+
+/// Remove signed copies (and abandoned staging files) of earlier builds next to `exe`, other
+/// than `keep`, once they are older than [`STALE_COPY_AGE`]. Best effort.
+fn remove_stale_copies(exe: &Path, keep: &str)
+{
+    let Some(directory) = exe.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(directory) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // `ferros-tests-signed` is the single copy earlier versions of this module kept.
+        if !(name.starts_with(SIGNED_PREFIX) || name == "ferros-tests-signed") || name == keep {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > STALE_COPY_AGE);
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The `ferros launch` arguments for `fixture`: `options` (such as `--command`), then the

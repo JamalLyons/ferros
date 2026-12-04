@@ -80,7 +80,7 @@ use std::time::{Duration, Instant};
 
 use ferros_core::arch::{Arch, Arm64, UndefinedReturnAddress};
 use ferros_core::backend::{
-    Backend, BackendError, BackendResult, LaunchSpec, LoadedImage, ResumeRequest, StopEvent, ThreadAction,
+    Backend, BackendError, BackendResult, DetachMode, LaunchSpec, LoadedImage, ResumeRequest, StopEvent, ThreadAction,
 };
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
@@ -365,7 +365,8 @@ fn write_registers_to_port(architecture: Architecture, thread: thread_act_t, reg
 /// 1. Create: `MacOSBackend::new()`
 /// 2. `launch(spec)` or `attach(pid)`: the target is *Stopped*
 /// 3. `resume`, `wait`, registers, memory, ...
-/// 4. `detach()` (the target keeps running) or `kill()`
+/// 4. `detach(DetachMode::Resume)` (the target keeps running),
+///    `detach(DetachMode::LeaveSuspended)` (the target stays job-control stopped) or `kill()`
 ///
 /// Dropping a backend that still has a process kills it if the backend launched it,
 /// and detaches from an attached process unless the session asks to keep it stopped.

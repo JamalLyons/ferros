@@ -571,6 +571,7 @@ Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` ho
 | `supportsWriteMemoryRequest` | `false` | Deferred past Phase 3. |
 | `supportsSteppingGranularity` | `false` | Line-level DAP stepping in Phase 3 (`stepi` in CLI/JSON). |
 | `supportsExceptionInfoRequest` | `false` | Deferred past Phase 3. |
+| `supportSuspendDebuggee` | `true` | `disconnect` with `suspendDebuggee` detaches an attached process and leaves it job-control stopped ([#531](https://github.com/JamalLyons/ferros/issues/531)); refused for a launched process that is not terminated. |
 
 There is no adapter capability for paging `variables`: `supportsVariablePaging` is a client capability sent in `initialize`. The adapter always honours `start` and `count`, and an omitted or zero `count` returns every child, as the spec requires. Values with children, and the Statics scope, report their child count in `indexedVariables` or `namedVariables` so a client can page.
 | `exceptionBreakpointFilters` | `[]` | No exception breakpoint filters in Phase 3. |
@@ -585,7 +586,7 @@ There is no adapter capability for paging `variables`: `supportsVariablePaging` 
   - `attach`: attaches by `pid`. The process stops wherever it was (there is no entry point) and stays stopped through configuration; `configurationDone` resumes it. `stopOnEntry` applies to `launch` only.
   - `configurationDone`: finishes startup configuration; resumes if `stopOnEntry` is false, or emits `stopped` (`reason: "entry"`) if `stopOnEntry` is true.
   - `threads`: queries controller thread list and maps `ThreadId::raw()` to DAP `Thread { id: i64, name }`.
-  - `disconnect`: ends debug session (kills launched target if `terminateDebuggee` is true/default, detaches attached target). The program's remaining `output`, its `exited` and `terminated` are written before the response.
+  - `disconnect`: ends debug session (kills launched target if `terminateDebuggee` is true/default, detaches attached target; with `suspendDebuggee` the detached target stays stopped, state `T`, until something sends it `SIGCONT`. `suspendDebuggee` on a launched target that is not terminated fails and leaves the session as it was). The program's remaining `output`, its `exited` and `terminated` are written before the response.
   - `terminate`: kills the launched target with `SIGKILL` (same as `kill`; there is no graceful shutdown in Phase 3).
   - Any unsupported request returns a DAP response with `success: false` and a clear error `message`.
 - **Events:**

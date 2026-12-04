@@ -66,7 +66,7 @@ impl Backend for MacOSBackend
             // Before tracing succeeds no SIGSTOP was sent; afterwards undo tracing
             // before restoring ports, so no signal can strand the target.
             if self.traced {
-                let _ = self.detach_target();
+                let _ = self.detach_target(DetachMode::Resume);
             } else {
                 let _ = self.stop_exception_handler(true);
                 self.release_suspends();
@@ -79,8 +79,10 @@ impl Backend for MacOSBackend
 
     /// Restore the target's exception ports, shut down the exception handler (replying to
     /// held and queued exceptions), balance the task suspend count with `task_resume`, and
-    /// release the ports. The target keeps running.
-    fn detach(&mut self) -> BackendResult<()>
+    /// release the ports. With [`DetachMode::Resume`] the target keeps running; with
+    /// [`DetachMode::LeaveSuspended`] detach's private SIGSTOP is left in effect, so the
+    /// target stays job-control stopped (state `T`) until something continues it.
+    fn detach(&mut self, mode: DetachMode) -> BackendResult<()>
     {
         use tracing::info;
 
@@ -92,7 +94,7 @@ impl Backend for MacOSBackend
 
         let pid = self.pid.0;
         info!("Detaching from process {}", pid);
-        self.detach_target()?;
+        self.detach_target(mode)?;
         info!("Successfully detached from process {}", pid);
         Ok(())
     }
@@ -701,7 +703,7 @@ impl Drop for MacOSBackend
             self.exit_watcher = None;
             let _ = self.stop_exception_handler(false);
             self.release_ports();
-        } else if let Err(err) = self.detach_target() {
+        } else if let Err(err) = self.detach_target(DetachMode::Resume) {
             tracing::error!("backend drop could not detach: {err}");
         }
     }

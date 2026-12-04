@@ -260,7 +260,7 @@ impl Drop for Session
                 match self.state {
                     SessionState::Stopped => match self.restore_all_traps() {
                         Ok(()) => {
-                            let _ = self.backend.detach();
+                            let _ = self.backend.detach(crate::backend::DetachMode::Resume);
                         }
                         Err(err) => {
                             tracing::warn!("keeping attached target stopped after trap restoration failed: {err}");

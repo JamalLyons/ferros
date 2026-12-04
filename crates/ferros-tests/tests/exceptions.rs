@@ -469,7 +469,7 @@ fn failed_exception_suspend_during_detach_fails_detach_promptly()
         ferros_core::Backend::attach(&mut backend, pid).expect("attach");
         backend.reply_fault_injector().fail_next_exception_suspend();
         let began = std::time::Instant::now();
-        let result = ferros_core::Backend::detach(&mut backend);
+        let result = ferros_core::Backend::detach(&mut backend, ferros_core::DetachMode::Resume);
         let took = began.elapsed();
         let err = result.expect_err("detach reported success although its task_suspend failed");
         assert!(err.to_string().contains("task_suspend"), "detach error: {err}");
@@ -1415,7 +1415,7 @@ fn exception_queued_just_before_detach_teardown_is_answered()
         let faults = backend.reply_fault_injector();
         ferros_core::Backend::attach(&mut backend, pid).expect("attach");
         faults.queue_exception_before_next_teardown();
-        ferros_core::Backend::detach(&mut backend).expect("detach");
+        ferros_core::Backend::detach(&mut backend, ferros_core::DetachMode::Resume).expect("detach");
         assert!(
             faults.exception_was_queued_before_teardown(),
             "the hook did not queue a real exception before teardown"

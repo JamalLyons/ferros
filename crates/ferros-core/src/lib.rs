@@ -69,7 +69,9 @@ pub mod types;
 pub mod values;
 
 pub use arch::Arch;
-pub use backend::{Backend, BackendError, BackendResult, FaultKind, LaunchSpec, ResumeRequest, StopEvent, ThreadAction};
+pub use backend::{
+    Backend, BackendError, BackendResult, DetachMode, FaultKind, LaunchSpec, ResumeRequest, StopEvent, ThreadAction,
+};
 pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointRequest, BreakpointState, WatchpointAccess};
 // Re-export commonly used types
 pub use error::{DebuggerError, Result};

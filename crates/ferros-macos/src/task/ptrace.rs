@@ -436,8 +436,14 @@ impl MacOSBackend
     /// would leak the handler thread, its port and the task rights and leave the target
     /// suspended. In that case `PT_DETACH` is still attempted. Failures from tracing
     /// and handler restoration are returned together as `DetachCleanup` afterwards.
-    pub(super) fn detach_target(&mut self) -> BackendResult<()>
+    ///
+    /// `mode` decides what happens to the private SIGSTOP once tracing has ended: with
+    /// [`DetachMode::Resume`] a `SIGCONT` undoes it; with [`DetachMode::LeaveSuspended`]
+    /// it stays in effect and detach waits until it has (see
+    /// [`confirm_left_stopped`](Self::confirm_left_stopped)).
+    pub(super) fn detach_target(&mut self, mode: DetachMode) -> BackendResult<()>
     {
+        let leave_stopped = mode == DetachMode::LeaveSuspended;
         // Before the private SIGSTOP: the kernel could otherwise pick a thread that is
         // still `thread_suspend`ed to take it, and the detach would time out. Restore
         // birth-trap instructions first, so a newborn resumes on its original `stp`
@@ -486,14 +492,16 @@ impl MacOSBackend
         let hide_stop = stop_fault.as_ref().is_some_and(|fault| fault.before_continue.is_some());
         // Test hook: send the SIGCONT of a timed-out wait before the private SIGSTOP is
         // even answered, so the stop is certain to land after it.
-        let expire_wait = stop_fault.is_some() && !hide_stop && private_stop_sent && !self.traced;
+        let expire_wait = !leave_stopped && stop_fault.is_some() && !hide_stop && private_stop_sent && !self.traced;
         if expire_wait {
             self.send_detach_sigcont();
         }
         let restored = self.stop_exception_handler(true);
         self.release_suspends();
         let mut stop_unconfirmed = Ok(());
-        if private_stop_sent && !self.traced {
+        if leave_stopped && !self.traced {
+            stop_unconfirmed = self.confirm_left_stopped(private_stop_sent);
+        } else if private_stop_sent && !self.traced {
             // The handler answered the private SIGSTOP exception after PT_DETACH, so the
             // kernel takes the SIGSTOP as an ordinary job-control stop (state `T`) once the
             // thread processes the reply. Wait (bounded) until it has, so the SIGCONT
@@ -550,6 +558,35 @@ impl MacOSBackend
             Ok(())
         } else {
             Err(BackendError::DetachCleanup(failures.join("; ")))
+        }
+    }
+
+    /// Leave the released process job-control stopped ([`DetachMode::LeaveSuspended`]).
+    ///
+    /// Called after PT_DETACH, the reply to the private SIGSTOP and the balancing of every
+    /// backend `task_suspend`. The answered private SIGSTOP becomes an ordinary stop
+    /// (state `T`, with the kernel's own task hold), which nothing here continues. If the
+    /// handshake failed before that SIGSTOP was raised, the untraced process is stopped
+    /// with a plain `SIGSTOP` now. Waits (bounded) until the stop has taken effect, so the
+    /// caller sees the process stopped once detach returns; reports it otherwise.
+    pub(super) fn confirm_left_stopped(&self, private_stop_sent: bool) -> BackendResult<()>
+    {
+        let pid = self.pid.0 as libc::pid_t;
+        // SAFETY: plain kill(2) on the pid this backend still holds (not yet released).
+        if !private_stop_sent && unsafe { libc::kill(pid, libc::SIGSTOP) } != 0 {
+            return Err(backend_error(DebuggerError::Io(std::io::Error::last_os_error())));
+        }
+        let bound = DETACH_STOP_TIMEOUT.saturating_add(DETACH_STOP_RECHECK);
+        if wait_until(bound, || crate::lifecycle::job_control_stop_has_taken_effect(pid, self.task)) {
+            Ok(())
+        } else {
+            Err(BackendError::Os {
+                code: -1,
+                message: format!(
+                    "detach did not see process {} stop within {bound:?}; it may still be running",
+                    self.pid.0
+                ),
+            })
         }
     }
 

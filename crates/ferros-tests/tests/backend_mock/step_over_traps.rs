@@ -79,9 +79,9 @@ impl Backend for DelayedStep
         self.0.attach(pid)
     }
 
-    fn detach(&mut self) -> BackendResult<()>
+    fn detach(&mut self, mode: ferros_core::DetachMode) -> BackendResult<()>
     {
-        self.0.detach()
+        self.0.detach(mode)
     }
 
     fn hold_attached_on_drop(&mut self)

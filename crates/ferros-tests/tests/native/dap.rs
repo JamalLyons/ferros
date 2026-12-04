@@ -139,3 +139,61 @@ fn disconnect_terminating_a_running_program_reports_terminated()
         assert!(output < terminated && terminated < response, "{received:#?}");
     });
 }
+
+/// #531: `disconnect` with `suspendDebuggee` on an attached, running program stops it,
+/// detaches and leaves it stopped: state `T`, no progress past its opened exit gate.
+/// `SIGCONT` then lets it run to a clean exit.
+#[test]
+fn disconnect_with_suspend_debuggee_leaves_an_attached_program_stopped()
+{
+    use std::time::{Duration, Instant};
+
+    use crate::lifecycle::{TIMEOUT, process_state, signal};
+
+    run(|t| {
+        let (_, gate) = t.scratch_file("ferros-dap-suspend", ".gate");
+        let gate_path = gate.to_str().expect("UTF-8 gate path").to_owned();
+        let mut target = t.spawn(&fixture!("loop_counter"), &["0", "--exit-gate", &gate_path]);
+        let pid = target.pid().0;
+        let mut dap = DapClient::start();
+
+        let initialize = dap.request("initialize", json!({"adapterID": "ferros"}));
+        assert_eq!(initialize["body"]["supportSuspendDebuggee"], true, "{initialize}");
+        let attach = dap.request("attach", json!({"pid": pid}));
+        assert_eq!(attach["success"], true, "{attach}");
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+        dap.wait_event("continued");
+
+        let disconnect = dap.request("disconnect", json!({"suspendDebuggee": true}));
+        assert_eq!(disconnect["success"], true, "{disconnect}");
+        drop(dap);
+
+        std::fs::write(&gate, b"exit\n").expect("open exit gate");
+        for sample in 0..6 {
+            if sample != 0 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let state = process_state(pid);
+            assert!(
+                state.starts_with('T'),
+                "the detached program is not stopped (state {state:?})"
+            );
+        }
+        assert_eq!(target.try_wait().expect("check target status"), None, "the program ran on");
+
+        signal(pid, "-CONT");
+        let deadline = Instant::now() + TIMEOUT;
+        let status = loop {
+            if let Some(status) = target.try_wait().expect("check target status") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "SIGCONT did not resume it: state {}",
+                process_state(pid)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(status.success(), "the resumed program exited with {status}");
+    });
+}

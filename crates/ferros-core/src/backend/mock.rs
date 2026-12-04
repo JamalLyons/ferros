@@ -83,7 +83,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{Backend, BackendError, BackendResult, LaunchSpec, LoadedImage, ResumeRequest, StopEvent, ThreadAction};
+use super::{
+    Backend, BackendError, BackendResult, DetachMode, LaunchSpec, LoadedImage, ResumeRequest, StopEvent, ThreadAction,
+};
 use crate::arch::{Arch, Arm64};
 use crate::types::{Address, Architecture, MemoryRegion, MemoryRegionId, ProcessId, Registers, ThreadId};
 
@@ -154,8 +156,8 @@ pub enum MockCall
     Launch(LaunchSpec),
     /// [`Backend::attach`].
     Attach(ProcessId),
-    /// [`Backend::detach`].
-    Detach,
+    /// [`Backend::detach`] with its mode.
+    Detach(DetachMode),
     /// [`Backend::hold_attached_on_drop`].
     HoldAttachedOnDrop,
     /// [`Backend::kill`].
@@ -209,7 +211,7 @@ impl MockCall
         match self {
             Self::Launch(_) => MockCallKind::Launch,
             Self::Attach(_) => MockCallKind::Attach,
-            Self::Detach => MockCallKind::Detach,
+            Self::Detach(_) => MockCallKind::Detach,
             Self::HoldAttachedOnDrop => MockCallKind::HoldAttachedOnDrop,
             Self::Kill => MockCallKind::Kill,
             Self::Wait(_) => MockCallKind::Wait,
@@ -1040,10 +1042,12 @@ impl Backend for MockBackend
         Ok(())
     }
 
-    fn detach(&mut self) -> BackendResult<()>
+    /// Both modes end the in-memory process the same way; the mode is recorded in
+    /// [`MockCall::Detach`] for tests to check.
+    fn detach(&mut self, mode: DetachMode) -> BackendResult<()>
     {
         let mut inner = self.lock();
-        if let Err(err) = inner.begin(MockCall::Detach) {
+        if let Err(err) = inner.begin(MockCall::Detach(mode)) {
             if matches!(err, BackendError::DetachCleanup(_)) && inner.state == MockState::Stopped {
                 inner.end_process();
             }
@@ -1466,7 +1470,7 @@ mod tests
         let a = Address::new(CODE);
 
         // NoProcess.
-        assert!(is_invalid_state(&mock.detach()));
+        assert!(is_invalid_state(&mock.detach(DetachMode::Resume)));
         assert!(is_invalid_state(&mock.kill()));
         assert!(is_invalid_state(&mock.wait(Some(Duration::ZERO))));
         assert!(is_invalid_state(&mock.resume(&ResumeRequest::continue_all())));
@@ -1503,7 +1507,7 @@ mod tests
         assert!(is_invalid_state(&mock.launch(&spec())));
         assert!(is_invalid_state(&mock.attach(ProcessId(7))));
         assert!(is_invalid_state(&mock.resume(&ResumeRequest::continue_all())));
-        assert!(is_invalid_state(&mock.detach()));
+        assert!(is_invalid_state(&mock.detach(DetachMode::Resume)));
         assert!(is_invalid_state(&mock.threads()));
         assert!(is_invalid_state(&mock.read_registers(T1)));
         assert!(is_invalid_state(&mock.write_registers(T1, &arm64_registers())));
@@ -1522,7 +1526,7 @@ mod tests
         let mut mock = process();
         mock.attach(ProcessId(99)).expect("attach");
         assert_eq!(mock.state(), MockState::Stopped);
-        mock.detach().expect("detach");
+        mock.detach(DetachMode::Resume).expect("detach");
         assert_eq!(mock.state(), MockState::NoProcess);
         assert_eq!(mock.launch(&spec()), Ok(ProcessId(99)));
         mock.kill().expect("kill while stopped");
@@ -1963,7 +1967,7 @@ mod tests
         mock.resume(&ResumeRequest::continue_all()).expect("resume");
         mock.wait(None).expect("first event");
         assert_eq!(mock.pending_len(), 1);
-        mock.detach().expect("detach");
+        mock.detach(DetachMode::Resume).expect("detach");
         assert_eq!(mock.state(), MockState::NoProcess);
         assert_eq!(mock.pending_len(), 0);
 

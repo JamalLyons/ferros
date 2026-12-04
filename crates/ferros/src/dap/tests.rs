@@ -213,6 +213,7 @@ fn initialize_reports_capabilities_then_initialized()
     assert_eq!(initialize["body"]["supportsTerminateRequest"], true);
     assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], true);
     assert_eq!(initialize["body"]["supportsEvaluateForHovers"], true);
+    assert_eq!(initialize["body"]["supportSuspendDebuggee"], true);
     assert_eq!(initialize["body"]["supportsSingleThreadExecutionRequests"], false);
     assert_eq!(initialize["body"]["exceptionBreakpointFilters"], json!([]));
     assert_eq!(messages[1]["event"], "initialized", "{messages:#?}");
@@ -441,8 +442,69 @@ fn disconnect_detaches_an_attached_process()
     assert_eq!(response(&messages, "disconnect")["success"], true);
     let calls = mock.calls();
     assert!(calls.iter().any(|call| matches!(call, MockCall::Attach(ProcessId(42)))));
-    assert!(calls.iter().any(|call| matches!(call, MockCall::Detach)));
+    assert!(
+        calls
+            .iter()
+            .any(|call| matches!(call, MockCall::Detach(ferros_core::DetachMode::Resume)))
+    );
     assert!(!calls.iter().any(|call| matches!(call, MockCall::Kill)));
+}
+
+/// `suspendDebuggee` detaches an attached process leaving it stopped (#531).
+#[test]
+fn disconnect_with_suspend_debuggee_leaves_an_attached_process_stopped()
+{
+    let mock = mock();
+    let messages = serve(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("attach", json!({"pid": 42})),
+            ("disconnect", json!({"suspendDebuggee": true})),
+        ]),
+    );
+    assert_eq!(response(&messages, "disconnect")["success"], true, "{messages:#?}");
+    let detaches: Vec<_> = mock
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::Detach(mode) => Some(mode),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(detaches, [ferros_core::DetachMode::LeaveSuspended]);
+    assert_eq!(events(&messages, "terminated").len(), 1, "{messages:#?}");
+}
+
+/// `suspendDebuggee` on a launched program that is not terminated fails without
+/// touching it, so the client can still end the session; with `terminateDebuggee` the
+/// program is killed and `suspendDebuggee` does not apply (#531).
+#[test]
+fn disconnect_refuses_to_leave_a_launched_process_suspended()
+{
+    let mock = mock();
+    let messages = serve(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("disconnect", json!({"terminateDebuggee": false, "suspendDebuggee": true})),
+            ("threads", Value::Null),
+            ("disconnect", json!({"terminateDebuggee": true, "suspendDebuggee": true})),
+        ]),
+    );
+    let disconnects: Vec<_> = messages.iter().filter(|m| m["command"] == "disconnect").collect();
+    assert_eq!(disconnects.len(), 2, "{messages:#?}");
+    assert_eq!(disconnects[0]["success"], false, "{messages:#?}");
+    assert!(
+        disconnects[0]["message"].as_str().is_some_and(|m| m.contains("attached")),
+        "{messages:#?}"
+    );
+    assert_eq!(response(&messages, "threads")["success"], true, "{messages:#?}");
+    assert_eq!(disconnects[1]["success"], true, "{messages:#?}");
+    let calls = mock.calls();
+    assert!(!calls.iter().any(|call| matches!(call, MockCall::Detach(_))), "{calls:?}");
+    assert!(calls.iter().any(|call| matches!(call, MockCall::Kill)), "{calls:?}");
 }
 
 /// Before `launch` breakpoints are kept unverified with their client ids; conditions are

@@ -178,7 +178,10 @@ fn external_kill_while_stopped_is_a_pending_terminal_event()
                 d.backend_mut().resume(&ResumeRequest::continue_all()),
                 Err(BackendError::InvalidState(_))
             ));
-            assert!(matches!(d.backend_mut().detach(), Err(BackendError::NotFound(_))));
+            assert!(matches!(
+                d.backend_mut().detach(ferros_core::DetachMode::Resume),
+                Err(BackendError::NotFound(_))
+            ));
             assert_eq!(
                 d.wait(Some(TIMEOUT)).expect("terminal event"),
                 Some(StopEvent::Killed { signal: 9 })
@@ -207,7 +210,7 @@ fn backend_drop_is_an_ownership_safety_net()
         assert!(!harness::process_is_gone(target.pid().0));
         let mut again = MacOSBackend::new().expect("backend");
         again.attach(target.pid()).expect("reattach after backend drop");
-        again.detach().expect("detach");
+        again.detach(ferros_core::DetachMode::Resume).expect("detach");
     });
 }
 

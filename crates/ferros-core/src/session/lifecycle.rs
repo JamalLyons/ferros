@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::{ProcessOwnership, SIGKILL, Session, SessionState};
-use crate::backend::{BackendError, LaunchSpec, ResumeRequest, StopEvent, ThreadAction};
+use crate::backend::{BackendError, DetachMode, LaunchSpec, ResumeRequest, StopEvent, ThreadAction};
 use crate::error::{DebuggerError, Result};
 use crate::types::ProcessId;
 
@@ -98,7 +98,23 @@ impl Session
     /// a failed attempt, a later successful detach still re-enables, for the next run,
     /// the logical breakpoints that were enabled before the first attempt, unless they
     /// were disabled explicitly in between.
+    ///
+    /// Same as [`detach_with`](Self::detach_with) and [`DetachMode::Resume`].
     pub fn detach(&mut self) -> Result<()>
+    {
+        self.detach_with(DetachMode::Resume)
+    }
+
+    /// Remove every inserted trap, then release the process as `mode` says: running
+    /// ([`DetachMode::Resume`], as [`detach`](Self::detach)) or stopped
+    /// ([`DetachMode::LeaveSuspended`], see [`Backend::detach`](crate::backend::Backend::detach)
+    /// for how a backend stops it). Everything else, errors included, is as for
+    /// [`detach`](Self::detach).
+    ///
+    /// # Errors
+    ///
+    /// As for [`detach`](Self::detach).
+    pub fn detach_with(&mut self, mode: DetachMode) -> Result<()>
     {
         self.require_stopped()?;
         // Restoring traps disables their logical owners while the process is still
@@ -112,7 +128,7 @@ impl Session
         }
         self.detach_intent = Some(enabled.clone());
         self.restore_all_traps()?;
-        let detached = match self.backend.detach() {
+        let detached = match self.backend.detach(mode) {
             Err(err @ BackendError::DetachCleanup(_)) => Err(err),
             Err(err) => return Err(err.into()),
             Ok(()) => Ok(()),

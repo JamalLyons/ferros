@@ -481,7 +481,7 @@ Every initializer installs the tracing subscriber first and the `log` bridge sec
 3. **Create session**: `create_session()` pairs the platform backend with its object format (`Session::new`)
 4. **Launch process**: `session.launch()` spawns process in suspended state
 5. **Run commands**: the REPL drives the session (`continue`, `break`, `registers`, ...) until `quit` or the end of input
-6. **End**: a launched process is killed with `session.kill()`; an attached one is released with `session.detach()`
+6. **End**: a launched process is killed with `session.kill()`; an attached one is released with `session.detach()` (running) or `session.detach_with(DetachMode::LeaveSuspended)` (stopped)
 
 ### Attaching to a Process
 

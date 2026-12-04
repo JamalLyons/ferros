@@ -67,7 +67,10 @@ fn detach_restores_every_trap()
     assert_eq!(session.selected_thread(), None);
     assert!(session.breakpoints().is_empty());
     assert_eq!(mock.state(), MockState::NoProcess);
-    assert_eq!(mock.calls().last(), Some(&MockCall::Detach));
+    assert_eq!(
+        mock.calls().last(),
+        Some(&MockCall::Detach(crate::backend::DetachMode::Resume))
+    );
 
     // A new process can be debugged afterwards.
     session.launch(&spec()).expect("relaunch");
@@ -93,7 +96,7 @@ fn detach_keeps_the_process_when_a_restore_fails()
     ));
     assert_eq!(session.state(), SessionState::Stopped);
     assert_eq!(mock.state(), MockState::Stopped);
-    assert!(!mock.calls().contains(&MockCall::Detach));
+    assert!(!mock.calls().contains(&MockCall::Detach(crate::backend::DetachMode::Resume)));
     assert!(session.breakpoint_info(id).expect("still there").enabled);
     assert_eq!(peek(&mock, BP), TRAP.to_vec());
 }

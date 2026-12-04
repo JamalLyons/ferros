@@ -2,7 +2,7 @@
 
 > **Status:** Not yet manually smoke-tested (tracked in [#462](https://github.com/JamalLyons/ferros/issues/462)).
 
-In Zed's `.zed/debug.json`, `adapter` must be a string naming a registered adapter (an object does not deserialize, and Zed never spawns an arbitrary command from `.zed/debug.json`). Until a dedicated Ferros Zed extension exists, use one of the two workarounds below by borrowing a registered adapter name such as `"CodeLLDB"`.
+In Zed's `.zed/debug.json`, `adapter` must be a string naming a registered adapter (an object does not deserialize, and Zed never spawns an arbitrary command from `.zed/debug.json`). Until a dedicated Ferros Zed extension exists, the workaround below borrows the registered `"CodeLLDB"` adapter and points its binary at `ferros`. Connecting to `ferros dap --port` with `tcp_connection` does not work with CodeLLDB: Zed's CodeLLDB adapter ignores `tcp_connection` and always spawns its binary on stdio.
 
 ## 1. Build and Sign `ferros`
 
@@ -13,49 +13,9 @@ cargo build -p ferros
 just sign-debugger target/debug/ferros
 ```
 
-## 2. Option A: Connect over TCP (`tcp_connection`)
+## 2. Override the CodeLLDB Binary in `settings.json`
 
-Start `ferros dap` yourself on `127.0.0.1`:
-
-```sh
-/abs/path/to/ferros dap --port 5678
-```
-
-Then configure `.zed/debug.json` to connect to that socket (borrowing `"CodeLLDB"` as the registered `adapter` name; `timeout` in milliseconds is optional):
-
-```json
-[
-  {
-    "label": "Ferros: Launch",
-    "adapter": "CodeLLDB",
-    "request": "launch",
-    "program": "$ZED_WORKTREE_ROOT/target/debug/my_app",
-    "args": [],
-    "cwd": "$ZED_WORKTREE_ROOT",
-    "stopOnEntry": false,
-    "tcp_connection": {
-      "host": "127.0.0.1",
-      "port": 5678,
-      "timeout": 2000
-    }
-  },
-  {
-    "label": "Ferros: Attach",
-    "adapter": "CodeLLDB",
-    "request": "attach",
-    "pid": 12345,
-    "tcp_connection": {
-      "host": "127.0.0.1",
-      "port": 5678,
-      "timeout": 2000
-    }
-  }
-]
-```
-
-## 3. Option B: Override an Adapter Binary in `settings.json`
-
-Alternatively, point Zed's `dap.CodeLLDB` setting at your signed `ferros` binary in `~/.config/zed/settings.json` (this borrows `"CodeLLDB"` and overrides its binary for Zed until a Ferros extension exists):
+Point Zed's `dap.CodeLLDB` setting at your signed `ferros` binary in `~/.config/zed/settings.json` (this borrows `"CodeLLDB"` and overrides its binary for Zed until a Ferros extension exists):
 
 ```json
 {
@@ -89,6 +49,10 @@ Then use `"adapter": "CodeLLDB"` in `.zed/debug.json`:
   }
 ]
 ```
+
+`args` replaces the arguments Zed would pass to CodeLLDB, so Zed runs `/abs/path/to/ferros dap` on stdio. This setting applies to every CodeLLDB scenario in Zed, so remove it to debug with CodeLLDB again.
+
+Zed's CodeLLDB adapter still edits the request before sending it: it adds `name` from the label, may fill in `cwd` with the worktree root, and adds `sourceLanguages` for programs under `target/debug` or `target/release`. Ferros ignores keys it does not know and reads `program`, `args`, `cwd` and `stopOnEntry` on `launch`, and `pid` on `attach`.
 
 ### Notes
 

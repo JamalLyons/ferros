@@ -543,7 +543,7 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 | `supportsConfigurationDoneRequest` | `true` | Client finishes initial breakpoints before execution begins. |
 | `supportsFunctionBreakpoints` | `true` | Maps to `BreakpointLocation::Function`. |
 | `supportsTerminateRequest` | `true` | Maps to `kill` (`SIGKILL`). Not a graceful shutdown. |
-| `supportsEvaluateForHovers` | `true` | Evaluates `values::path` expressions in a frame. Reported `false` until `evaluate` lands ([#460](https://github.com/JamalLyons/ferros/issues/460)). |
+| `supportsEvaluateForHovers` | `true` | Evaluates `values::path` expressions in a frame ([#460](https://github.com/JamalLyons/ferros/issues/460)). |
 | `supportsSingleThreadExecutionRequests` | `false` | `continue` resumes all threads; `next`/`stepIn`/`stepOut` step the requested thread while suspending peers. |
 | `supportsConditionalBreakpoints` | `false` | Not in Phase 3. |
 | `supportsHitConditionalBreakpoints` | `false` | Not in Phase 3. |
@@ -625,6 +625,15 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#450](https:/
     3. **Registers** (`presentationHint: "registers"`, `expensive: false`): registers for that frame. Frame 0 uses named `Registers`; deeper frames have only `FrameRegisters`, an array indexed by DWARF register number, so #460 adds a per-architecture DWARF-number-to-name table for this scope.
   - `variables`: expands a `variablesReference` handle (scope root or lazy value-tree node from [#450](https://github.com/JamalLyons/ferros/issues/450)), honoring `start` and `count` paging for collections (`Vec`, slices, maps, structs, enums) and returning child `Variable` entries with `name`, `value`, `type`, and nested `variablesReference` (`0` for leaves).
   - `evaluate`: parses `arguments.expression` with `values::path::Path` in the context of `arguments.frameId` (locals first, then static fallback, identical to `print <path>`), returning `result`, `type`, and an expandable `variablesReference` if the resulting value has children. Supports `"hover"`, `"watch"`, and `"repl"` contexts without mutating target state.
+
+As implemented ([#460](https://github.com/JamalLyons/ferros/issues/460)):
+
+- `crates/ferros/src/dap/handles.rs` holds the stop-scoped table. Ids come from one counter that is never reset, so an id is never reused; the table is cleared when a process starts, when `continue` or a step resumes, and on every `continued`, `stopped` and end of the process the server forwards. A stale id fails with a message starting `stale_handle:`.
+- The handlers (`crates/ferros/src/dap/inspect.rs`) use typed controller requests that name a thread and frame explicitly, so the session's selected thread and frame are never changed: `StackTrace`, `ThreadRegisters`, `FrameRegisters`, `FrameNodes`, `StaticNodes`, `ExpandValue` and `EvaluateNode` (`ferros-core/src/controller/`).
+- `stackTrace` unwinds at most 256 frames (the `backtrace` default) and reports `totalFrames`. A frame without a symbol is named `??`.
+- The Registers scope of frame 0 lists the thread's registers in the order and with the names of the `registers` command (`pc`, `sp`, `fp`, `lr`, `cpsr`, `x0`..`x28`). A caller frame lists the registers its unwind recovered (`pc`, `sp`, `fp`, `lr`, then `x0`..`x28`), named from their AArch64 DWARF numbers.
+- A value with children reports its count as `indexedVariables` (elements, map entries) or `namedVariables` (fields, a pointee); `variables` honours `filter`, `start` and `count` (at most `values::tree::MAX_PAGE` per page).
+- `evaluate` without a `frameId` uses the selected thread and frame.
 
 ---
 

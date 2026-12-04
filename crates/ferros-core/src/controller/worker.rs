@@ -301,6 +301,24 @@ impl Worker
             Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref()).map(Response::Values),
             Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path).map(Response::Evaluation),
             Request::StopDetails(event) => Ok(Response::StopDetails(inspect::stop_details(&mut self.session, &event))),
+            Request::StackTrace { thread, limit } => self
+                .session
+                .stack_trace_with_registers_for(thread, limit)
+                .map(Response::StackTrace),
+            Request::ThreadRegisters(thread) => self.session.read_registers_for(thread).map(Response::Registers),
+            Request::FrameRegisters { thread, index } => {
+                self.session.frame_registers_for(thread, index).map(Response::FrameRegisters)
+            }
+            Request::FrameNodes { thread, index } => {
+                inspect::frame_nodes(&mut self.session, thread, index).map(Response::ValueNodes)
+            }
+            Request::StaticNodes => inspect::static_nodes(&mut self.session).map(Response::ValueNodes),
+            Request::ExpandValue { handle, start, count } => {
+                self.session.expand_value(handle, start, count).map(Response::ValueNodes)
+            }
+            Request::EvaluateNode { thread, index, path } => {
+                inspect::evaluate_node(&mut self.session, thread, index, &path).map(Response::NodeEvaluation)
+            }
             #[cfg(any(test, feature = "test-util"))]
             Request::WithSession(task) => self.run_task(task),
         }

@@ -211,8 +211,7 @@ fn initialize_reports_capabilities_then_initialized()
     assert_eq!(initialize["body"]["supportsConfigurationDoneRequest"], true);
     assert_eq!(initialize["body"]["supportsTerminateRequest"], true);
     assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], true);
-    // Not handled until #460: announcing it would make clients send it.
-    assert_eq!(initialize["body"]["supportsEvaluateForHovers"], false);
+    assert_eq!(initialize["body"]["supportsEvaluateForHovers"], true);
     assert_eq!(initialize["body"]["supportsSingleThreadExecutionRequests"], false);
     assert_eq!(initialize["body"]["exceptionBreakpointFilters"], json!([]));
     assert_eq!(messages[1]["event"], "initialized", "{messages:#?}");
@@ -595,4 +594,73 @@ fn breakpoints_set_while_running_interrupt_once()
         .filter(|call| matches!(call, MockCall::Interrupt))
         .count();
     assert_eq!(interrupts, 1, "{calls:#?}");
+}
+
+#[test]
+fn stack_scopes_and_registers_use_stop_scoped_handles()
+{
+    // Ids are handed out from 1 in order: the frame is 1, its scopes 2, 3 and 4.
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            ("stackTrace", json!({"threadId": 7, "levels": 1})),
+            ("scopes", json!({"frameId": 1})),
+            ("variables", json!({"variablesReference": 4, "count": 2})),
+            ("scopes", json!({"frameId": 99})),
+            ("variables", json!({"variablesReference": 99})),
+            ("evaluate", json!({"expression": "a b"})),
+            ("disconnect", Value::Null),
+        ]),
+    );
+    let trace = response(&messages, "stackTrace");
+    assert_eq!(trace["success"], true, "{trace}");
+    let frame = &trace["body"]["stackFrames"][0];
+    assert_eq!(frame["id"], 1, "{frame}");
+    assert_eq!(frame["name"], "??", "the mock has no symbols: {frame}");
+    assert_eq!(frame["presentationHint"], "subtle", "{frame}");
+    assert_eq!(frame["instructionPointerReference"], format!("{CODE:#018x}"), "{frame}");
+    assert_eq!(frame["line"], 0, "{frame}");
+
+    let scopes = response(&messages, "scopes");
+    assert_eq!(
+        scopes["body"]["scopes"],
+        json!([
+            {"name": "Locals", "presentationHint": "locals", "variablesReference": 2, "expensive": false},
+            {"name": "Statics", "variablesReference": 3, "expensive": true},
+            {"name": "Registers", "presentationHint": "registers", "variablesReference": 4, "expensive": false},
+        ])
+    );
+    let registers = response(&messages, "variables");
+    assert_eq!(
+        registers["body"]["variables"][0],
+        json!({"name": "pc", "value": format!("{CODE:#018x}"), "variablesReference": 0}),
+        "{registers}"
+    );
+    assert_eq!(
+        registers["body"]["variables"].as_array().map(Vec::len),
+        Some(2),
+        "count pages: {registers}"
+    );
+
+    let failed: Vec<&Value> = messages
+        .iter()
+        .filter(|m| m["type"] == "response" && m["success"] == false)
+        .collect();
+    assert_eq!(failed.len(), 3, "{failed:#?}");
+    assert!(
+        failed[0]["message"].as_str().unwrap().starts_with("stale_handle"),
+        "{failed:#?}"
+    );
+    assert!(
+        failed[1]["message"].as_str().unwrap().starts_with("stale_handle"),
+        "{failed:#?}"
+    );
+    assert_eq!(failed[2]["command"], "evaluate", "{failed:#?}");
+    assert!(
+        failed[2]["message"].as_str().unwrap().starts_with("invalid path"),
+        "{failed:#?}"
+    );
 }

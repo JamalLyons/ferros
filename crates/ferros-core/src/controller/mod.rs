@@ -136,13 +136,14 @@ use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;
-pub use self::inspect::{Evaluation, RenderedValue, StopDetails, ValueOrigin};
+pub use self::inspect::{Evaluation, NodeEvaluation, RenderedValue, StopDetails, ValueOrigin};
 pub use self::stdio::{CaptureEndpoints, CapturedStream, Output, OutputStream, StdioCapture, StreamProbe};
 use crate::backend::{LaunchSpec, LoadedImage, StopEvent};
 use crate::error::{DebuggerError, Result};
 use crate::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, Session, SessionState};
-use crate::types::{Address, ProcessId, Registers, StackFrame, ThreadId};
+use crate::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
 use crate::values::path::Path;
+use crate::values::tree::{ValueHandle, ValueNode};
 
 /// Default length of each [`Session::wait`] slice while the program runs.
 pub const DEFAULT_WAIT_SLICE: Duration = Duration::from_millis(50);
@@ -394,6 +395,64 @@ pub enum Request
     /// What the session knows about a stop: the breakpoint hit, the pc and its source
     /// position. Answered with [`Response::StopDetails`].
     StopDetails(StopEvent),
+    /// At most `limit` frames of `thread`, with their registers
+    /// ([`Session::stack_trace_with_registers_for`]). The selection is unchanged.
+    /// Answered with [`Response::StackTrace`].
+    StackTrace
+    {
+        /// The thread to unwind.
+        thread: ThreadId,
+        /// Most frames returned.
+        limit: usize,
+    },
+    /// `thread`'s registers ([`Session::read_registers_for`]). Answered with
+    /// [`Response::Registers`].
+    ThreadRegisters(ThreadId),
+    /// The registers known for frame `index` of `thread`
+    /// ([`Session::frame_registers_for`]). Answered with [`Response::FrameRegisters`].
+    FrameRegisters
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// Value-tree nodes for the arguments and locals of frame `index` of `thread`
+    /// ([`Session::frame_variables_for`], [`Session::variable_node`]). Answered with
+    /// [`Response::ValueNodes`].
+    FrameNodes
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// Value-tree nodes for every static of the main executable ([`Session::statics`]).
+    /// Answered with [`Response::ValueNodes`].
+    StaticNodes,
+    /// Children `start..start + count` of a value-tree node ([`Session::expand_value`]).
+    /// Answered with [`Response::ValueNodes`].
+    ExpandValue
+    {
+        /// The node's children handle, from the current stop.
+        handle: ValueHandle,
+        /// First child.
+        start: u64,
+        /// Most children.
+        count: usize,
+    },
+    /// Evaluate a path to a value-tree node from a local of frame `index` of `thread`
+    /// or, when none has its root's name, a static ([`Session::path_node`]). Answered
+    /// with [`Response::NodeEvaluation`].
+    EvaluateNode
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+        /// The path.
+        path: Path,
+    },
     /// Run a task with the session ([`SessionTask`] lists what a task must not do).
     /// Answered with [`Response::Done`] after it ran. Only with the `test-util` feature.
     #[cfg(any(test, feature = "test-util"))]
@@ -452,6 +511,14 @@ pub enum Response
     Evaluation(Evaluation),
     /// What the session knows about a stop.
     StopDetails(StopDetails),
+    /// A thread's frames and their registers.
+    StackTrace(StackTrace),
+    /// The registers of one frame, or `None` past the end of the stack.
+    FrameRegisters(Option<FrameRegisters>),
+    /// Value-tree nodes.
+    ValueNodes(Vec<ValueNode>),
+    /// The node a path evaluated to.
+    NodeEvaluation(NodeEvaluation),
     /// The request was carried out.
     Done,
 }
@@ -935,6 +1002,96 @@ impl Controller
     {
         match self.request(Request::StopDetails(event))? {
             Response::StopDetails(details) => Ok(details),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// At most `limit` frames of `thread` with their registers ([`Request::StackTrace`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn stack_trace_for(&self, thread: ThreadId, limit: usize) -> Result<StackTrace>
+    {
+        match self.request(Request::StackTrace { thread, limit })? {
+            Response::StackTrace(trace) => Ok(trace),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// `thread`'s registers ([`Request::ThreadRegisters`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn thread_registers(&self, thread: ThreadId) -> Result<Registers>
+    {
+        match self.request(Request::ThreadRegisters(thread))? {
+            Response::Registers(registers) => Ok(registers),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The registers known for frame `index` of `thread` ([`Request::FrameRegisters`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn frame_registers(&self, thread: ThreadId, index: usize) -> Result<Option<FrameRegisters>>
+    {
+        match self.request(Request::FrameRegisters { thread, index })? {
+            Response::FrameRegisters(registers) => Ok(registers),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Value-tree nodes for frame `index` of `thread` ([`Request::FrameNodes`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn frame_nodes(&self, thread: ThreadId, index: usize) -> Result<Vec<ValueNode>>
+    {
+        self.nodes(Request::FrameNodes { thread, index })
+    }
+
+    /// Value-tree nodes for the main executable's statics ([`Request::StaticNodes`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn static_nodes(&self) -> Result<Vec<ValueNode>>
+    {
+        self.nodes(Request::StaticNodes)
+    }
+
+    /// Children `start..start + count` of a node ([`Request::ExpandValue`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, such as a handle from an earlier stop.
+    pub fn expand_value(&self, handle: ValueHandle, start: u64, count: usize) -> Result<Vec<ValueNode>>
+    {
+        self.nodes(Request::ExpandValue { handle, start, count })
+    }
+
+    /// Evaluate `path` to a node in frame `index` of `thread` ([`Request::EvaluateNode`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error reading the frame's variables or the statics.
+    pub fn evaluate_node(&self, thread: ThreadId, index: usize, path: Path) -> Result<NodeEvaluation>
+    {
+        match self.request(Request::EvaluateNode { thread, index, path })? {
+            Response::NodeEvaluation(evaluation) => Ok(evaluation),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    fn nodes(&self, request: Request) -> Result<Vec<ValueNode>>
+    {
+        match self.request(request)? {
+            Response::ValueNodes(nodes) => Ok(nodes),
             other => Err(unexpected(&other)),
         }
     }

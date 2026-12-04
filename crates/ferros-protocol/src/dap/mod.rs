@@ -13,6 +13,8 @@
 //! - [`events`]: event bodies, including the `StopEvent` to `stopped` mapping.
 //! - [`breakpoints`]: breakpoint and execution-control arguments, their response bodies
 //!   and the `breakpoint` event body.
+//! - [`inspect`]: `stackTrace`, `scopes`, `variables` and `evaluate` arguments and
+//!   response bodies.
 //!
 //! Only fields the server reads or writes are modelled. Unknown fields in a client's
 //! arguments are ignored, as DAP requires (clients send their own launch configuration
@@ -20,6 +22,7 @@
 
 pub mod breakpoints;
 pub mod events;
+pub mod inspect;
 pub mod message;
 pub mod requests;
 
@@ -34,6 +37,11 @@ pub use breakpoints::{
 pub use events::{
     ContinuedEventBody, ExitedEventBody, OutputCategory, OutputEventBody, StoppedEventBody, StoppedReason, Thread,
     ThreadsResponseBody,
+};
+pub use inspect::{
+    EvaluateArguments, EvaluateResponseBody, Scope, ScopesArguments, ScopesResponseBody, StackFrame,
+    StackFramePresentationHint, StackTraceArguments, StackTraceResponseBody, Variable, VariablesArguments, VariablesFilter,
+    VariablesResponseBody,
 };
 pub use message::{Event, ProtocolMessage, Request, Response};
 pub use requests::{

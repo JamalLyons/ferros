@@ -17,10 +17,16 @@
 //! ## Dispatch
 //!
 //! [`Server::dispatch`] looks a request's `command` up in each handler module in turn
-//! ([`lifecycle::handler`], [`breakpoints::handler`], [`execution::handler`]); a module
-//! answers `Some(handler)` for the commands it owns. Stack and variables (#460) add a
-//! module and one line to [`find_handler`]. A command no module owns gets a failed
-//! response naming it.
+//! ([`lifecycle::handler`], [`breakpoints::handler`], [`execution::handler`],
+//! [`inspect::handler`]); a module answers `Some(handler)` for the commands it owns. A
+//! command no module owns gets a failed response naming it.
+//!
+//! ## Handles
+//!
+//! `frameId`s and `variablesReference`s are stop-scoped ([`handles`]): the server forgets
+//! them when a process starts, on every resume it asks for, and on every `continued`,
+//! `stopped` and end of the process it forwards, so an id from an earlier stop fails
+//! with `stale_handle` instead of answering with the current stop's data.
 //!
 //! A handler returns the response body or a failure message. Events it causes that must
 //! follow its response (`initialized` after `initialize`, `stopped` after
@@ -29,6 +35,8 @@
 
 mod breakpoints;
 mod execution;
+mod handles;
+mod inspect;
 mod lifecycle;
 #[cfg(test)]
 mod tests;
@@ -105,6 +113,7 @@ fn find_handler(command: &str) -> Option<Handler>
     lifecycle::handler(command)
         .or_else(|| breakpoints::handler(command))
         .or_else(|| execution::handler(command))
+        .or_else(|| inspect::handler(command))
 }
 
 /// What the reader thread passes on.
@@ -154,6 +163,8 @@ pub struct Server
     queued: Vec<Event>,
     /// The client's breakpoints, kept across launches.
     breakpoints: breakpoints::Table,
+    /// The frame ids and variable references of the current stop.
+    handles: handles::Handles,
 }
 
 impl Server
@@ -174,6 +185,7 @@ impl Server
             finished: false,
             queued: Vec::new(),
             breakpoints: breakpoints::Table::default(),
+            handles: handles::Handles::default(),
         }
     }
 
@@ -318,6 +330,12 @@ impl Server
     /// Turn one controller event into DAP events.
     fn forward(&mut self, event: ControllerEvent) -> io::Result<()>
     {
+        if matches!(
+            event,
+            ControllerEvent::Continued { .. } | ControllerEvent::Stopped(_) | ControllerEvent::Exited(_)
+        ) {
+            self.handles.invalidate();
+        }
         match event {
             ControllerEvent::Output(output) => self.send_event("output", Some(OutputEventBody::from(&output))),
             ControllerEvent::Continued { thread } => {

@@ -2,8 +2,8 @@
 //! `setBreakpoints`, `setFunctionBreakpoints`, `continue`, `next`, `stepIn`, `stepOut`,
 //! `pause`, and the `stopped` reasons they lead to.
 //!
-//! `stackTrace` is #460, so a stop's position is read from the `stopped` event's
-//! `description`: the function and `file:line` the REPL prints for the same stop.
+//! A stop's position is read from the `stopped` event's `description` (the function and
+//! `file:line` the REPL prints for the same stop); `dap_inspect` covers `stackTrace`.
 #![cfg(target_os = "macos")]
 
 use std::time::{Duration, Instant};

@@ -24,6 +24,10 @@
 //! instead: the controller would hold it until the step stops, and the server thread
 //! would wait for that reply.
 //!
+//! A deletion that fails leaves its entry and its trap. The response still lists only
+//! the breakpoints asked for, so each such entry is announced with a `breakpoint` event
+//! (`reason: "new"`) under its DAP id, and the failure is written to the Debug Console.
+//!
 //! Conditions, hit conditions and log messages are not supported (their capabilities are
 //! `false`): such a breakpoint is reported unverified and never set, since trapping
 //! unconditionally would stop where the client asked not to.
@@ -31,8 +35,9 @@
 use ferros_core::controller::Controller;
 use ferros_core::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId};
 use ferros_protocol::dap::{
-    Breakpoint, BreakpointEventBody, BreakpointEventReason, Request, SetBreakpointsArguments, SetBreakpointsResponseBody,
-    SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments, Source,
+    Breakpoint, BreakpointEventBody, BreakpointEventReason, OutputCategory, OutputEventBody, Request,
+    SetBreakpointsArguments, SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments,
+    Source,
 };
 
 use super::lifecycle::arguments;
@@ -134,7 +139,7 @@ impl Table
         controller: Option<&Controller>,
         same_kind: impl Fn(&Key) -> bool,
         wanted: &[(Key, Option<&'static str>)],
-    ) -> Result<Vec<Breakpoint>, String>
+    ) -> Result<Edited, String>
     {
         let plan = plan(&self.entries, controller.is_some(), &same_kind, wanted);
         let (deleted, added) = match controller {
@@ -152,16 +157,19 @@ impl Table
 
         // An entry whose deletion failed stays, so its trap keeps its DAP id. The
         // other deletions and the additions have already been applied.
+        let mut notes = Vec::new();
         let mut undeleted = Vec::new();
         let mut deleted = deleted.into_iter();
         for &index in &plan.delete {
             let entry = &self.entries[index];
             if entry.logical.is_some()
-                && let Some(Some(_)) = deleted.next()
+                && let Some(Some(error)) = deleted.next()
             {
+                notes.push(format!("cannot remove breakpoint {}: {error}; it stays set", entry.id));
                 undeleted.push(index);
             }
         }
+        let undeleted_ids: Vec<i64> = undeleted.iter().map(|&index| self.entries[index].id).collect();
 
         // A replaced entry's DAP id passes to the new entry for the same location.
         let mut free_ids: Vec<(Key, i64)> = plan
@@ -218,29 +226,100 @@ impl Table
         let first_new = self.entries.len();
         self.entries.extend(new_entries);
 
-        let current = match controller {
-            Some(controller) => controller.breakpoints().map_err(|error| error.to_string())?,
-            None => Vec::new(),
-        };
-        let mut reported = Vec::with_capacity(plan.slots.len());
-        for slot in plan.slots {
-            let position = match slot {
-                Slot::Kept(index) => positions[index],
-                Slot::New(index) => first_new + index,
-            };
-            let entry = &mut self.entries[position];
-            if let Some(logical) = entry
-                .logical
-                .and_then(|id| current.iter().find(|breakpoint| breakpoint.id == id))
-            {
-                entry.reported = resolved(entry.id, &entry.key, logical);
-            }
-            reported.push(entry.reported.clone());
-        }
+        let current = read_back(controller, &mut notes);
         // Each requested breakpoint, as it stands (`verified` and `message`). A
         // failed removal is not a failed request: the table and the debuggee already
         // reflect the deletions that succeeded and the breakpoints the client asked for.
-        Ok(reported)
+        let reported = plan
+            .slots
+            .into_iter()
+            .map(|slot| {
+                let position = match slot {
+                    Slot::Kept(index) => positions[index],
+                    Slot::New(index) => first_new + index,
+                };
+                self.entries[position].refresh(&current)
+            })
+            .collect();
+        // The entries left behind are reported apart, so the client learns their ids.
+        let kept = self
+            .entries
+            .iter_mut()
+            .filter(|entry| undeleted_ids.contains(&entry.id))
+            .map(|entry| entry.refresh(&current))
+            .collect();
+        Ok(Edited { reported, kept, notes })
+    }
+}
+
+/// The controller's breakpoints after an edit. The edit is applied, so a failed read
+/// falls back to what the edit reported (an empty list here), noted in `notes`, rather
+/// than failing a request whose changes took effect.
+fn read_back(controller: Option<&Controller>, notes: &mut Vec<String>) -> Vec<LogicalBreakpoint>
+{
+    match controller.map(Controller::breakpoints) {
+        Some(Ok(current)) => current,
+        Some(Err(error)) => {
+            notes.push(format!("cannot read the breakpoints after the edit: {error}"));
+            Vec::new()
+        }
+        None => Vec::new(),
+    }
+}
+
+impl Entry
+{
+    /// Update the report from `current` (the controller's breakpoints), if its logical
+    /// breakpoint is there, and return it.
+    fn refresh(&mut self, current: &[LogicalBreakpoint]) -> Breakpoint
+    {
+        if let Some(logical) = self
+            .logical
+            .and_then(|id| current.iter().find(|breakpoint| breakpoint.id == id))
+        {
+            self.reported = resolved(self.id, &self.key, logical);
+        }
+        self.reported.clone()
+    }
+}
+
+/// What [`Table::replace`] did.
+#[derive(Debug)]
+struct Edited
+{
+    /// Each requested breakpoint, in the order asked: the response body.
+    reported: Vec<Breakpoint>,
+    /// Breakpoints the client dropped whose removal failed: their traps stay, so each is
+    /// announced with a `breakpoint` event (`reason: "new"`) under its DAP id.
+    kept: Vec<Breakpoint>,
+    /// Debug Console lines: each failed removal, a failed read after the edit.
+    notes: Vec<String>,
+}
+
+/// Queue what `edited` must tell the client besides the response, and return the
+/// response body.
+fn report(server: &mut Server, edited: Edited) -> SetBreakpointsResponseBody
+{
+    for note in edited.notes {
+        server.queue_event(
+            "output",
+            Some(OutputEventBody {
+                category: OutputCategory::Console,
+                output: format!("ferros dap: {note}\n"),
+            }),
+        );
+    }
+    for breakpoint in edited.kept {
+        server.queue_event(
+            "breakpoint",
+            Some(BreakpointEventBody {
+                reason: BreakpointEventReason::New,
+                breakpoint,
+            }),
+        );
+    }
+    SetBreakpointsResponseBody {
+        breakpoints: edited.reported,
     }
 }
 
@@ -419,12 +498,12 @@ fn set_breakpoints(server: &mut Server, request: &Request) -> Reply
     }
     server.edit_during_step("setBreakpoints")?;
     let controller = server.debuggee.as_ref().map(|debuggee| &debuggee.controller);
-    let breakpoints = server.breakpoints.replace(
+    let edited = server.breakpoints.replace(
         controller,
         |key| matches!(key, Key::Line { path: same, .. } if *same == path),
         &wanted,
     )?;
-    Ok(Some(to_value(SetBreakpointsResponseBody { breakpoints })))
+    Ok(Some(to_value(report(server, edited))))
 }
 
 fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
@@ -440,10 +519,10 @@ fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
         .collect();
     server.edit_during_step("setFunctionBreakpoints")?;
     let controller = server.debuggee.as_ref().map(|debuggee| &debuggee.controller);
-    let breakpoints = server
+    let edited = server
         .breakpoints
         .replace(controller, |key| matches!(key, Key::Function(_)), &wanted)?;
-    Ok(Some(to_value(SetBreakpointsResponseBody { breakpoints })))
+    Ok(Some(to_value(report(server, edited))))
 }
 
 /// No exception filters are offered: an empty list (editors send it at every startup) is

@@ -991,6 +991,38 @@ impl Drop for RemoveFile
     }
 }
 
+/// The client dropped line 4 (id 1), but its trap stays: `after` (the messages of the
+/// edit) tells it so, and tells it the id, so a later stop's `hitBreakpointIds` names a
+/// breakpoint it knows.
+fn assert_failed_removal_announced(after: &[Value])
+{
+    let console: Vec<&str> = events(after, "output")
+        .iter()
+        .filter_map(|event| event["body"]["output"].as_str())
+        .collect();
+    assert!(
+        console
+            .iter()
+            .any(|line| line.contains("cannot remove breakpoint 1") && line.contains("restore failed")),
+        "the failed removal is written to the Debug Console: {after:#?}"
+    );
+    let announced = events(after, "breakpoint");
+    assert_eq!(announced.len(), 1, "{after:#?}");
+    assert_eq!(
+        announced[0]["body"],
+        json!({
+            "reason": "new",
+            "breakpoint": {
+                "id": 1,
+                "verified": true,
+                "source": {"name": "main.rs", "path": "/src/main.rs"},
+                "line": 4
+            }
+        }),
+        "the trap left at line 4 is announced under its id"
+    );
+}
+
 /// One deletion fails and another succeeds. The response still lists each requested
 /// breakpoint as it stands, because the table and the debuggee have already changed.
 #[test]
@@ -1068,6 +1100,7 @@ fn a_partial_delete_reports_the_breakpoints_that_remain()
         }]),
         "{updated}"
     );
+    assert_failed_removal_announced(&messages[planted_messages.len()..]);
     let trap = ferros_core::arch::Arm64::TRAP_INSTRUCTION.to_vec();
     assert_eq!(
         mock.peek_memory(Address::new(LINE_4), 4).expect("line 4"),
@@ -1160,4 +1193,54 @@ fn stack_trace_omits_total_frames_when_the_unwind_fills_the_cap()
         traces[1]
     );
     assert!(traces[1]["body"].get("totalFrames").is_none(), "{:?}", traces[1]);
+}
+
+/// Once a step's stop is forwarded the step is over: `stepping` is cleared, and a
+/// breakpoint edit runs. (`edit_during_step` also checks that the program runs, so the
+/// flag is asserted directly: a stale flag would refuse an edit the moment the program
+/// ran again for any other reason.)
+#[test]
+fn a_breakpoint_edit_after_a_step_stops_succeeds()
+{
+    let mock = mock();
+    let output = Shared::default();
+    let mut server = Server::new(Box::new(output.clone()), engine(&mock, None));
+    let mut seq = 1;
+    let mut send = |server: &mut Server, command: &str, arguments: Value| {
+        let mut request = json!({"seq": seq, "type": "request", "command": command});
+        if !arguments.is_null() {
+            request["arguments"] = arguments;
+        }
+        seq += 1;
+        server
+            .handle_frame(&serde_json::to_vec(&request).expect("request"))
+            .expect(command);
+    };
+    send(&mut server, "initialize", json!({"adapterID": "ferros"}));
+    send(&mut server, "launch", json!({"program": "/bin/prog", "stopOnEntry": true}));
+    send(&mut server, "configurationDone", Value::Null);
+    send(&mut server, "next", json!({"threadId": 7}));
+    assert!(server.stepping, "{:#?}", frames(&output));
+
+    mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !events(&frames(&output), "stopped")
+        .iter()
+        .any(|event| event["body"]["reason"] == "step")
+    {
+        assert!(Instant::now() < deadline, "the step never stopped: {:#?}", frames(&output));
+        server.forward_events().expect("forward");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!server.stepping, "the forwarded stop ends the step");
+
+    send(
+        &mut server,
+        "setBreakpoints",
+        json!({"source": {"path": "/src/main.rs"}, "breakpoints": [{"line": 4}]}),
+    );
+    let messages = frames(&output);
+    let set = response(&messages, "setBreakpoints");
+    assert_eq!(set["success"], true, "{set}");
+    send(&mut server, "disconnect", Value::Null);
 }

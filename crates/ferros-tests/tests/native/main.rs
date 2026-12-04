@@ -16,6 +16,7 @@ mod cli_rpc;
 mod code_writes;
 mod dap;
 mod dap_breakpoints;
+mod dap_inspect;
 mod debuginfo;
 mod error_codes;
 mod exit_watcher;

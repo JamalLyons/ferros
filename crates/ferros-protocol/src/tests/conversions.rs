@@ -536,6 +536,7 @@ fn payloads_from_core()
         last_stop: Some(StopEvent::Interrupted { thread: Some(THREAD) }),
         selected_thread: Some(THREAD),
         selected_frame: 0,
+        stop_generation: 1,
     };
     let wire = Status::from(&status);
     assert_eq!(wire.state, State::Stopped);

@@ -2,17 +2,19 @@
 //! session or edit its breakpoints and selection, and the payloads it answers with.
 //!
 //! Each function runs on the controller thread with the session; front ends get plain
-//! data back ([`RenderedValue`], [`Evaluation`], [`StopDetails`], and session types such
-//! as [`LogicalBreakpoint`] and [`StackFrame`](crate::types::StackFrame)).
+//! data back ([`RenderedValue`], [`Evaluation`], [`NodeEvaluation`], [`StopDetails`], and
+//! session and value types such as [`LogicalBreakpoint`],
+//! [`StackFrame`](crate::types::StackFrame) and [`ValueNode`]).
 
 use crate::backend::StopEvent;
 use crate::error::{DebuggerError, Result};
 use crate::session::{BreakpointHit, BreakpointLocation, LogicalBreakpoint, Session, SourcePosition};
-use crate::types::Address;
+use crate::types::{Address, ThreadId};
 use crate::values::format::FormatOptions;
 use crate::values::location::ValueLocation;
 use crate::values::path::{Path, PathError};
 use crate::values::scope::{Variable, VariableKind};
+use crate::values::tree::ValueNode;
 
 /// Where a [`RenderedValue`] lives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +82,18 @@ pub enum Evaluation
     /// static, its qualified name), not the path's.
     Value(RenderedValue),
     /// No local of the selected frame and no static is named by the path's root.
+    NotFound,
+    /// The root was found but the path cannot be evaluated from it.
+    Invalid(PathError),
+}
+
+/// The answer to [`Request::EvaluateNode`](super::Request::EvaluateNode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeEvaluation
+{
+    /// The node of the value the path selects, named by the path.
+    Value(ValueNode),
+    /// No local of the frame and no static is named by the path's root.
     NotFound,
     /// The root was found but the path cannot be evaluated from it.
     Invalid(PathError),
@@ -179,6 +193,48 @@ pub(super) fn evaluate(session: &mut Session, path: &Path) -> Result<Evaluation>
             origin,
         }),
         Err(error) => Evaluation::Invalid(error),
+    })
+}
+
+/// Value-tree nodes for the arguments and locals of frame `index` of `thread`.
+pub(super) fn frame_nodes(session: &mut Session, thread: ThreadId, index: usize) -> Result<Vec<ValueNode>>
+{
+    let variables = session.frame_variables_for(thread, index)?;
+    variables
+        .iter()
+        .map(|variable| session.variable_node(variable, FormatOptions::default()))
+        .collect()
+}
+
+/// The total number of statics of the main executable and value-tree nodes for statics
+/// `start..start + count`, named by qualified name. Only that slice is read and built.
+pub(super) fn static_nodes(session: &mut Session, start: usize, count: usize) -> Result<(usize, Vec<ValueNode>)>
+{
+    let (total, statics) = session.statics_page(start, count)?;
+    let nodes = statics
+        .iter()
+        .map(|found| session.variable_node(&found.variable, FormatOptions::default()))
+        .collect::<Result<_>>()?;
+    Ok((total, nodes))
+}
+
+/// Evaluate `path` to a node from a local of frame `index` of `thread` or, when none has
+/// its root's name, a static: the lookup [`evaluate`] does for the selected frame.
+pub(super) fn evaluate_node(session: &mut Session, thread: ThreadId, index: usize, path: &Path) -> Result<NodeEvaluation>
+{
+    let root = path.root();
+    let variables = session.frame_variables_for(thread, index)?;
+    let variable = if let Some(variable) = variables.into_iter().rfind(|variable| variable.name == root) {
+        variable
+    } else {
+        let Some(found) = session.static_variable(root)? else {
+            return Ok(NodeEvaluation::NotFound);
+        };
+        found.variable
+    };
+    Ok(match session.path_node(&variable, path, FormatOptions::default()) {
+        Ok(node) => NodeEvaluation::Value(node),
+        Err(error) => NodeEvaluation::Invalid(error),
     })
 }
 

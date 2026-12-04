@@ -46,14 +46,13 @@ pub(super) fn handler(command: &str) -> Option<Handler>
 /// The capabilities `initialize` reports: the table in `docs/design/interface-layer.md`.
 /// Only requests this server handles are announced: a client sends what a capability
 /// promises during configuration and may abort startup when it fails.
-/// `supportsEvaluateForHovers` turns `true` with `evaluate` (#460).
 pub(super) fn capabilities() -> Capabilities
 {
     Capabilities {
         supports_configuration_done_request: true,
         supports_function_breakpoints: true,
         supports_terminate_request: true,
-        supports_evaluate_for_hovers: false,
+        supports_evaluate_for_hovers: true,
         ..Capabilities::default()
     }
 }
@@ -74,6 +73,10 @@ fn initialize(server: &mut Server, request: &Request) -> Reply
     // Lines in breakpoints and stop descriptions are 1-based, as the engine counts them.
     if !arguments.lines_start_at1 {
         return Err("0-based lines (linesStartAt1: false) are not supported".to_owned());
+    }
+    // Columns in stack frames are 1-based too.
+    if !arguments.columns_start_at1 {
+        return Err("0-based columns (columnsStartAt1: false) are not supported".to_owned());
     }
     ferros_utils::info!(
         "dap client {} ({})",
@@ -157,6 +160,7 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
     };
     let pid = controller.start(target).map_err(|error| error.to_string())?;
     ferros_utils::info!("dap: {} process {}", if launched { "launched" } else { "attached to" }, pid.0);
+    server.handles.invalidate();
     server.debuggee = Some(Debuggee {
         controller,
         launched,

@@ -13,6 +13,8 @@
 //! so the selected thread does not have to be that one. `pause` interrupts a running
 //! program; the stop arrives as `stopped` with reason `pause`. A pause of a program that
 //! is already stopped does nothing.
+//!
+//! A resume forgets the stop's frame ids and variable references ([`super::handles`]).
 
 use ferros_core::controller::{Controller, ResumeMode};
 use ferros_protocol::dap::events::core_thread;
@@ -50,18 +52,20 @@ fn continue_(server: &mut Server, request: &Request) -> Reply
     controller(server)?
         .resume(ResumeMode::Continue)
         .map_err(|error| error.to_string())?;
+    server.handles.invalidate();
     Ok(Some(to_value(ContinueResponseBody {
         all_threads_continued: true,
     })))
 }
 
 /// Step the thread `request` names with `mode`.
-fn step(server: &Server, request: &Request, mode: fn(ferros_core::ThreadId) -> ResumeMode) -> Reply
+fn step(server: &mut Server, request: &Request, mode: fn(ferros_core::ThreadId) -> ResumeMode) -> Reply
 {
     let arguments: ThreadArguments = arguments(request)?;
     controller(server)?
         .resume(mode(core_thread(arguments.thread_id)))
         .map_err(|error| error.to_string())?;
+    server.handles.invalidate();
     Ok(None)
 }
 

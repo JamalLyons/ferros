@@ -37,6 +37,29 @@ impl Session
             .collect())
     }
 
+    /// Statics `start..start + count` of the main executable, in [`Self::statics`] order,
+    /// and how many it has. Only the statics in that slice are read from the target, so
+    /// a front end can page through thousands of them; a `count` of `0` reads none and
+    /// answers only the total.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::statics`].
+    pub fn statics_page(&mut self, start: usize, count: usize) -> Result<(usize, Vec<Static>)>
+    {
+        self.require_stopped()?;
+        let image = self.main_image()?;
+        let index = image.statics()?;
+        let entries = index.entries();
+        let page = entries
+            .iter()
+            .skip(start)
+            .take(count)
+            .map(|entry| read_static(&image, entry, |address, len| self.read_memory(address, len)))
+            .collect();
+        Ok((entries.len(), page))
+    }
+
     /// The main executable's static named `name`, read from the loaded image.
     /// [`Static::variable`] is named by the qualified name, for [`Self::format_variable`]
     /// and [`Self::format_path`].

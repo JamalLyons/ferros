@@ -1885,3 +1885,40 @@ fn print_path_reports_an_unreadable_root_by_its_own_reason()
     // Only an over-limit root is evaluated from its address; any other failure names the root.
     assert!(error.to_string().contains(&reason), "{error} should carry `{reason}`");
 }
+
+/// `Session::statics_page` reads only the statics of the page asked for (issue #460: the
+/// DAP Statics scope pages before it builds nodes), answers the total, and a `count` of
+/// `0` reads none.
+#[test]
+fn a_statics_page_reads_only_its_slice()
+{
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    for index in 0..5_u64 {
+        static_local(unit, function, &format!("s{index}"), byte, Address::new(BASE + 0x300 + index));
+    }
+    let (mut session, mock, _image) = session_with(&mut dwarf, None, |backend| backend);
+    session
+        .write_memory(Address::new(BASE + 0x300), &[10, 11, 12, 13, 14])
+        .expect("write statics");
+    let static_reads = |mock: &MockBackend| {
+        mock.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::ReadMemory { address, .. } if (BASE + 0x300..BASE + 0x305).contains(&address.value()) => {
+                    Some(address.value() - BASE - 0x300)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = static_reads(&mock).len();
+    let (total, page) = session.statics_page(1, 2).expect("a page of statics");
+    assert_eq!(total, 5);
+    let names: Vec<&str> = page.iter().map(|found| found.variable.name.as_str()).collect();
+    assert_eq!(names, ["function::s1", "function::s2"]);
+    assert_eq!(&static_reads(&mock)[before..], [1, 2], "only the page's statics are read");
+    let (total, empty) = session.statics_page(0, 0).expect("the total only");
+    assert_eq!((total, empty.len()), (5, 0));
+    assert_eq!(static_reads(&mock).len(), before + 2, "a count of 0 reads nothing");
+}

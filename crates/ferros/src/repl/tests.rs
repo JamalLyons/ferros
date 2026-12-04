@@ -488,7 +488,8 @@ fn interrupt_flag_interrupts_a_running_process()
         .resume(ferros_core::controller::ResumeMode::Continue)
         .expect("resume");
     let flag = AtomicBool::new(true);
-    let event = super::interrupt::wait_for_stop(&debugger.controller, &flag, &NoJobControl, &mut |_| {}).expect("wait");
+    let event =
+        super::interrupt::wait_for_stop_with_events(&debugger.controller, &flag, &NoJobControl, &mut |_| {}).expect("wait");
     assert_eq!(event, StopEvent::Interrupted { thread: None });
 }
 
@@ -671,7 +672,7 @@ fn every_command_returns_its_structured_payload()
             jobs: &mut jobs,
             suspend: None,
             quit: false,
-            json: false,
+            format: super::OutputFormat::Text,
         };
         let ran = super::run_line(&mut ctx, line).expect("a command");
         if let Some(command) = ran.command {
@@ -806,8 +807,8 @@ fn wait_for_stop_prints_output_dropped_notice()
 
     let flag = AtomicBool::new(false);
     let mut err = Vec::new();
-    let event = super::interrupt::wait_for_stop(&controller, &flag, &NoJobControl, &mut |output| {
-        super::print_output(&output, &mut err);
+    let event = super::interrupt::wait_for_stop_with_events(&controller, &flag, &NoJobControl, &mut |event| {
+        super::print_text_event(&event, &mut err);
     })
     .expect("wait");
     assert_eq!(event, StopEvent::Exited { code: 0 });

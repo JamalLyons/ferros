@@ -120,10 +120,13 @@ fn debuggee_stdio_arrives_only_as_output_events()
         for msg in &messages {
             match msg {
                 Message::Event(ev) => match &ev.data {
-                    EventData::Output(chunk) => match chunk.stream {
-                        OutputStream::Stdout => captured_stdout.push_str(&chunk.text),
-                        OutputStream::Stderr => captured_stderr.push_str(&chunk.text),
-                    },
+                    EventData::Output(chunk) => {
+                        assert!(!saw_stop, "output event arrived after continue stop response: {ev:?}");
+                        match chunk.stream {
+                            OutputStream::Stdout => captured_stdout.push_str(&chunk.text),
+                            OutputStream::Stderr => captured_stderr.push_str(&chunk.text),
+                        }
+                    }
                     EventData::Launched(_) | EventData::Continued(_) => {}
                     other => panic!("unexpected event in batch json: {other:?}"),
                 },

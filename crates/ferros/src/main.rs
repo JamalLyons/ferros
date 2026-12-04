@@ -32,10 +32,6 @@ struct Cli
     #[arg(long, value_name = "FORMAT", global = true)]
     log_format: Option<String>,
 
-    /// Emit JSON lines (contract v1) instead of plain text
-    #[arg(long, global = true)]
-    json: bool,
-
     #[command(subcommand)]
     command: Commands,
 }
@@ -87,7 +83,8 @@ enum Commands
 struct Streams
 {
     /// Feed FILE to the program's stdin. Terminal reads otherwise stop the background
-    /// program with SIGTTIN; piped commands give it /dev/null; batch stdin is inherited
+    /// program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless
+    /// `--stdin FILE` is passed; plain batch stdin is inherited
     #[arg(long, value_name = "FILE")]
     stdin: Option<PathBuf>,
     /// Give the program the terminal while it runs, so it can read typed input and
@@ -113,6 +110,10 @@ struct Script
     /// Run CMD (repeatable; runs after --batch), then end the session
     #[arg(long = "command", short = 'c', value_name = "CMD")]
     commands: Vec<String>,
+    /// Emit contract v1 JSON lines on stdout instead of plain text; requires --batch
+    /// or --command and turns on output capture
+    #[arg(long)]
+    json: bool,
 }
 
 impl Script
@@ -169,7 +170,10 @@ fn parse_logging(cli: &Cli) -> Result<(Option<LogLevel>, LogFormat), String>
 fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 {
     let cli = Cli::parse();
-    let json = cli.json;
+    let json = match &cli.command {
+        Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json,
+        Commands::FindLogs | Commands::Dap { .. } => false,
+    };
 
     let (level, format) = match parse_logging(&cli) {
         Ok(parsed) => parsed,
@@ -389,7 +393,7 @@ fn run_session(
         Mode::Pipe => Input::Reader(stdin.lock()),
     };
     // rustyline installs its own SIGINT handler when the editor is created. Install
-    // ours afterwards so signals received while a command runs reach wait_for_stop.
+    // ours afterwards so signals received while a command runs reach wait_for_stop_with_events.
     // At the prompt Ctrl-C is a raw-mode key, handled by the editor itself.
     let interrupt = repl::interrupt::install();
     let launched = matches!(target, Target::Launch(_));
@@ -475,5 +479,14 @@ mod tests
         assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Terminal, false), expected);
         assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Batch(Vec::new()), false), expected);
         assert_eq!(debuggee_stdin(Some(file), &Mode::Batch(Vec::new()), true), expected);
+    }
+
+    #[test]
+    fn json_flag_is_accepted_on_launch_and_attach_and_rejected_elsewhere()
+    {
+        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--json", "-c", "status", "/bin/true"]).is_ok());
+        assert!(Cli::try_parse_from(vec!["ferros", "attach", "--json", "-c", "status", "123"]).is_ok());
+        assert!(Cli::try_parse_from(["ferros", "find-logs", "--json"]).is_err());
+        assert!(Cli::try_parse_from(["ferros", "dap", "--json"]).is_err());
     }
 }

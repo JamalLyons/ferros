@@ -1,8 +1,8 @@
 //! Ctrl-C handling.
 //!
 //! ferros never dies on `SIGINT`. The handler installed by [`install`] only sets a flag;
-//! while the debuggee runs, [`wait_for_stop`] waits for the controller's next event in
-//! short slices and turns a set flag into an interrupt request
+//! while the debuggee runs, [`wait_for_stop_with_events`] waits for the controller's next
+//! event in short slices and turns a set flag into an interrupt request
 //! ([`Controller::interrupt`]), so Ctrl-C stops the debuggee and returns to the prompt.
 //! The controller thread, not this loop, waits on the session.
 //!
@@ -17,14 +17,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ferros_core::controller::{Controller, ControllerEvent};
-#[cfg(test)]
-use ferros_core::controller::{Output, OutputStream};
 use ferros_core::{Result, StopEvent};
 use ferros_utils::warn;
 
 use super::jobs::JobControl;
 
-/// How long [`wait_for_stop`] waits for an event before it looks at Ctrl-C and Ctrl-Z again.
+/// How long [`wait_for_stop_with_events`] waits for an event before it looks at Ctrl-C and Ctrl-Z again.
 pub const WAIT_SLICE: Duration = Duration::from_millis(50);
 
 /// Install the `SIGINT` handler and return the flag it sets.
@@ -39,32 +37,6 @@ pub fn install() -> Arc<AtomicBool>
         warn!("could not install the Ctrl-C handler: {error}");
     }
     flag
-}
-
-/// Wait until the controller publishes the running debuggee's stop, sending an interrupt
-/// request whenever `flag` is set, and once when `jobs` reports Ctrl-Z. Captured output
-/// published before the stop goes to `output`, in order.
-///
-/// # Errors
-///
-/// The controller's wait error ([`ControllerEvent::WaitFailed`]), or the controller has
-/// stopped.
-#[cfg(test)]
-pub fn wait_for_stop(
-    controller: &Controller,
-    flag: &AtomicBool,
-    jobs: &dyn JobControl,
-    output: &mut dyn FnMut(Output),
-) -> Result<StopEvent>
-{
-    wait_for_stop_with_events(controller, flag, jobs, &mut |event| match event {
-        ControllerEvent::Output(text) => output(text),
-        ControllerEvent::OutputDropped { bytes } => output(Output {
-            stream: OutputStream::Stderr,
-            text: format!("[ferros: {bytes} bytes of program output dropped]\n"),
-        }),
-        _ => {}
-    })
 }
 
 /// Wait until the controller publishes the running debuggee's stop, sending an interrupt

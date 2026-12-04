@@ -23,6 +23,12 @@
 //! [`Ctx::err`], in the order published: ferros's stdout then carries only ferros's own
 //! lines, as the JSON and DAP front ends will need. Output written before an exit is
 //! printed before the exit line.
+//!
+//! In JSON mode ([`run_json`], `launch --json` / `attach --json` with `--batch` or
+//! `--command`), prompts and command echoes are suppressed, command responses, lifecycle
+//! events and errors are emitted as contract v1 JSON lines on [`Ctx::out`], and captured
+//! program stdout/stderr becomes `output` (and `output_dropped`) JSON events on
+//! [`Ctx::out`].
 
 pub mod commands;
 pub mod interrupt;
@@ -38,13 +44,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferros_core::backend::ProcessGroup;
 pub use ferros_core::controller::Target;
-use ferros_core::controller::{
-    Controller, ControllerEvent, ControllerOptions, Output, OutputStream, ResumeMode, Status, StdioCapture,
-};
+use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture};
 use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent, ThreadId};
 use ferros_protocol::payloads::Quit;
 use ferros_protocol::{ErrorCode, ErrorObject, ResponseData, Stop};
 use ferros_utils::warn;
+
+use self::commands::CommandError;
+use self::jobs::JobControl;
+use self::output::Text;
 
 /// How the command loop formats its output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,10 +63,6 @@ pub enum OutputFormat
     /// Contract v1 JSON lines on `out`, no prompts or command echoes.
     Json,
 }
-
-use self::commands::CommandError;
-use self::jobs::JobControl;
-use self::output::Text;
 
 /// The prompt printed before each command.
 pub const PROMPT: &str = "(ferros) ";
@@ -155,15 +159,22 @@ impl Debugger
     fn print_queued_output(&self, err: &mut dyn Write)
     {
         for event in self.controller.drain_events() {
-            match event {
-                ControllerEvent::Output(output) => print_output(&output, err),
-                ControllerEvent::OutputDropped { bytes } => {
-                    let _ = writeln!(err, "[ferros: {bytes} bytes of program output dropped]");
-                    let _ = err.flush();
-                }
-                _ => {}
-            }
+            print_text_event(&event, err);
         }
+    }
+}
+
+/// Write a non-terminal controller event in plain-text mode (`Output` and
+/// `OutputDropped`) to `err`.
+fn print_text_event(event: &ControllerEvent, err: &mut dyn Write)
+{
+    match event {
+        ControllerEvent::Output(output) => print_output(output, err),
+        ControllerEvent::OutputDropped { bytes } => {
+            let _ = writeln!(err, "[ferros: {bytes} bytes of program output dropped]");
+            let _ = err.flush();
+        }
+        _ => {}
     }
 }
 
@@ -194,8 +205,8 @@ pub struct Ctx<'a>
     /// Set by `quit` once it starts releasing the process: the loop ends after this
     /// command, even when the release failed.
     pub quit: bool,
-    /// Whether this session emits JSON lines instead of plain text.
-    pub json: bool,
+    /// How this session formats its output.
+    pub format: OutputFormat,
 }
 
 impl Ctx<'_>
@@ -250,10 +261,9 @@ impl Ctx<'_>
     /// (plain text).
     pub fn emit_queued_output(&mut self)
     {
-        if self.json {
-            emit_queued_json(&self.debugger.controller, self.out);
-        } else {
-            self.debugger.print_queued_output(self.err);
+        match self.format {
+            OutputFormat::Json => emit_queued_json(&self.debugger.controller, self.out),
+            OutputFormat::Text => self.debugger.print_queued_output(self.err),
         }
     }
 
@@ -264,12 +274,7 @@ impl Ctx<'_>
     /// The kill or detach error, as `releasing the process: <error>`.
     pub fn release(&mut self) -> Result<Quit, CommandError>
     {
-        release_with_format(
-            self.debugger,
-            self.out,
-            self.err,
-            if self.json { OutputFormat::Json } else { OutputFormat::Text },
-        )
+        release_with_format(self.debugger, self.out, self.err, self.format)
     }
 
     /// Let the program run with `mode` (a resume or a step) and wait for the next stop.
@@ -298,23 +303,14 @@ impl Ctx<'_>
         }
         let out = &mut *self.out;
         let err = &mut *self.err;
-        let is_json = self.json;
+        let format = self.format;
         let waited =
             interrupt::wait_for_stop_with_events(&self.debugger.controller, self.interrupt, &*self.jobs, &mut |event| {
-                if is_json {
-                    let _ = json::write_controller_event(out, &event);
-                } else {
-                    match event {
-                        ControllerEvent::Output(output) => print_output(&output, err),
-                        ControllerEvent::OutputDropped { bytes } => print_output(
-                            &Output {
-                                stream: OutputStream::Stderr,
-                                text: format!("[ferros: {bytes} bytes of program output dropped]\n"),
-                            },
-                            err,
-                        ),
-                        _ => {}
+                match format {
+                    OutputFormat::Json => {
+                        let _ = json::write_controller_event(out, &event);
                     }
+                    OutputFormat::Text => print_text_event(&event, err),
                 }
             });
         let suspend = self.jobs.program_stopped();
@@ -591,20 +587,23 @@ fn run_with_format<R: BufRead>(
     let mut ok = true;
     let mut quit = false;
     let text = debugger.text();
-    let is_json = format == OutputFormat::Json;
     loop {
-        let line = match input.next_line(out, !is_json) {
+        let echo = format == OutputFormat::Text;
+        let line = match input.next_line(out, echo) {
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(error) => {
-                if is_json {
-                    let _ = json::write_error(
-                        out,
-                        None,
-                        ErrorObject::new(ErrorCode::IoError, format!("reading commands: {error}")),
-                    );
-                } else {
-                    let _ = writeln!(err, "error: reading commands: {error}");
+                match format {
+                    OutputFormat::Json => {
+                        let _ = json::write_error(
+                            out,
+                            None,
+                            ErrorObject::new(ErrorCode::IoError, format!("reading commands: {error}")),
+                        );
+                    }
+                    OutputFormat::Text => {
+                        let _ = writeln!(err, "error: reading commands: {error}");
+                    }
                 }
                 ok = false;
                 break;
@@ -618,7 +617,7 @@ fn run_with_format<R: BufRead>(
             jobs: &mut *jobs,
             suspend: None,
             quit: false,
-            json: is_json,
+            format,
         };
         let ran = run_line(&mut ctx, &line);
         let suspend = ctx.suspend.take();
@@ -634,11 +633,11 @@ fn run_with_format<R: BufRead>(
             (Ok(_), None) => Ok(()),
             (Err(error), _) => Err(error),
         };
-        let suspended = match suspend {
-            Some(Ok(true)) if !is_json => suspend_after(out, jobs),
-            Some(Ok(true)) => jobs.suspend().map_err(|error| job_error(&error)),
-            Some(Err(error)) => Err(job_error(&error)),
-            Some(Ok(false)) | None => Ok(()),
+        let suspended = match (suspend, format) {
+            (Some(Ok(true)), OutputFormat::Text) => suspend_after(out, jobs),
+            (Some(Ok(true)), OutputFormat::Json) => jobs.suspend().map_err(|error| job_error(&error)),
+            (Some(Err(error)), _) => Err(job_error(&error)),
+            (Some(Ok(false)) | None, _) => Ok(()),
         };
         if let Err(error) = suspended {
             outcome = Err(error);
@@ -646,11 +645,14 @@ fn run_with_format<R: BufRead>(
         let _ = out.flush();
         if let Err(error) = outcome {
             ok = false;
-            if is_json {
-                let _ = json::write_error(out, ran.command, error.0);
-            } else {
-                let _ = writeln!(err, "error: {error}");
-                let _ = err.flush();
+            match format {
+                OutputFormat::Json => {
+                    let _ = json::write_error(out, ran.command, error.0);
+                }
+                OutputFormat::Text => {
+                    let _ = writeln!(err, "error: {error}");
+                    let _ = err.flush();
+                }
             }
         }
         if quit {
@@ -661,16 +663,19 @@ fn run_with_format<R: BufRead>(
     if !quit {
         match release_with_format(debugger, out, err, format) {
             Ok(data) => {
-                if !is_json {
+                if format == OutputFormat::Text {
                     let _ = out.write_all(text.render("quit", "", &ResponseData::Quit(data)).as_bytes());
                 }
             }
             Err(error) => {
                 ok = false;
-                if is_json {
-                    let _ = json::write_error(out, None, error.0);
-                } else {
-                    let _ = writeln!(err, "error: {error}");
+                match format {
+                    OutputFormat::Json => {
+                        let _ = json::write_error(out, None, error.0);
+                    }
+                    OutputFormat::Text => {
+                        let _ = writeln!(err, "error: {error}");
+                    }
                 }
             }
         }

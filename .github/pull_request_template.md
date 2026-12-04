@@ -2,7 +2,14 @@
 
 <!-- Link the issue: Closes #n or Part of #n. -->
 
+## Failing before
+
+<!-- Output of the new or changed test failing without the change, or a `just mutants` run. Delete for a change with no engine or test change. -->
+
 ## Checks
+
+<!-- Name the head commit `just check` passed on, e.g. "just check passed at abc1234". -->
+
 
 - [ ] `just fmt-check`
 - [ ] `just lint`

@@ -53,7 +53,7 @@ pub struct Rejected
 {
     /// The request's id, if it could be read.
     pub id: Option<RequestId>,
-    /// A well-formed JSON-RPC notification with bad `params`: nothing is written for it.
+    /// A JSON-RPC 2.0 notification with a bad `method` or `params`: nothing is written for it.
     /// A line too broken to tell is answered with `id: null`.
     pub notification: bool,
     /// Why the line was rejected.
@@ -269,7 +269,11 @@ fn parse_rpc(value: Value) -> Result<Incoming, Rejected>
         return Err(Rejected::new(id, ErrorCode::InvalidRequest, "\"jsonrpc\" must be \"2.0\""));
     }
     let Some(method) = object.get("method").and_then(Value::as_str) else {
-        return Err(Rejected::new(id, ErrorCode::InvalidRequest, "\"method\" must be a string"));
+        // With "jsonrpc": "2.0" checked, a missing "id" is a notification: stay silent.
+        return Err(Rejected {
+            notification,
+            ..Rejected::new(id, ErrorCode::InvalidRequest, "\"method\" must be a string")
+        });
     };
     let args = match object.get("params") {
         None | Some(Value::Null) => Ok(String::new()),

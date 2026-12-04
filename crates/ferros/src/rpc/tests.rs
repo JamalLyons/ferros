@@ -261,6 +261,11 @@ fn a_rejected_notification_gets_no_error()
     );
     assert!(ok);
     assert!(lines.is_empty(), "{lines:#?}");
+    for line in ["{\"jsonrpc\":\"2.0\",\"method\":123}\n", "{\"jsonrpc\":\"2.0\"}\n"] {
+        let (ok, lines) = serve(&mock(), Framing::JsonRpc, line);
+        assert!(ok);
+        assert!(lines.is_empty(), "{line}: {lines:#?}");
+    }
 }
 
 /// A stop published before a request is read is written before that request's reply.

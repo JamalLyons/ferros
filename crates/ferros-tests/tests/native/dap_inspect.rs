@@ -474,3 +474,68 @@ fn controller_inspects_a_worker_while_main_is_selected()
         assert_eq!(selection(&controller), (Some(main), 1), "the selection is unchanged");
     });
 }
+
+/// Frames past the first 256 are reachable by paging (issue #530): stopped at the bottom
+/// of a 400-deep `recursion`, the page at `startFrame: 256` returns `descend` frames, and
+/// paging on reaches `main` with `totalFrames` set.
+#[test]
+fn stack_trace_pages_reach_frames_past_256()
+{
+    const DEPTH: usize = 400;
+    run(|t| {
+        // The tag lets the harness kill the fixture on its deadline; `recursion` reads
+        // only its first argument.
+        let tag = t.tag();
+        let fixture = fixture!("recursion");
+        let mut dap = DapClient::start();
+        ok(&mut dap, "initialize", json!({"adapterID": "ferros"}));
+        let source = fixture.source_path().to_str().expect("utf-8 path").to_owned();
+        ok(
+            &mut dap,
+            "setBreakpoints",
+            json!({"source": {"path": source}, "breakpoints": [{"line": fixture.marker_line("bottom")}]}),
+        );
+        ok(
+            &mut dap,
+            "launch",
+            json!({"program": fixture.path(), "args": [DEPTH.to_string(), tag.as_str()]}),
+        );
+        ok(&mut dap, "configurationDone", Value::Null);
+        let stopped = dap.wait_event("stopped")["body"].clone();
+        assert_eq!(stopped["reason"], "breakpoint", "{stopped}");
+        let thread = stopped["threadId"].as_i64().expect("a thread id");
+
+        let first = ok(
+            &mut dap,
+            "stackTrace",
+            json!({"threadId": thread, "startFrame": 0, "levels": 256}),
+        );
+        assert_eq!(first["stackFrames"].as_array().expect("frames").len(), 256, "{first}");
+        assert!(first.get("totalFrames").is_none(), "a full first page is not the end");
+
+        let mut start = 256;
+        let mut names = Vec::new();
+        let total = loop {
+            let page = ok(
+                &mut dap,
+                "stackTrace",
+                json!({"threadId": thread, "startFrame": start, "levels": 64}),
+            );
+            let frames = page["stackFrames"].as_array().expect("frames").clone();
+            assert!(!frames.is_empty(), "page at {start} is empty: {page}");
+            names.extend(frames.iter().map(|frame| frame["name"].as_str().unwrap_or("").to_owned()));
+            start += frames.len();
+            if frames.len() < 64 {
+                break page["totalFrames"].as_u64().expect("the last page reports totalFrames");
+            }
+        };
+        assert_eq!(total, start as u64);
+        assert!(start > DEPTH, "{start} frames for a {DEPTH}-deep recursion");
+        assert!(names[0].ends_with("::descend"), "frame 256: {:?}", names[0]);
+        assert!(
+            names.iter().any(|name| name.ends_with("::main")),
+            "paging reached main: {names:?}"
+        );
+        ok(&mut dap, "disconnect", json!({"terminateDebuggee": true}));
+    });
+}

@@ -11,7 +11,8 @@
 //! A real stop or a process exit that arrives instead is published and the program is
 //! not resumed. An interrupt the user already requested is the same: that stop is
 //! published, not resumed over, and the worker does not interrupt a second time while
-//! one is still outstanding.
+//! one is still outstanding. A queued interrupt owns the stop only when no request that
+//! resumes, detaches, kills or restarts is queued ahead of it.
 //!
 //! An edit during a source step or an instruction step does not interrupt. The worker
 //! holds the request and applies it when that step's stop arrives, before the stop is
@@ -229,7 +230,13 @@ pub(super) fn is_edit(request: &Request) -> bool
 /// Apply the contiguous run of breakpoint edits at the front of the queue, and put
 /// the first other message and everything behind it back in order. A message that
 /// arrives after this drain is served on its own. Returns whether a
-/// [`Request::Interrupt`] is queued: the stop just observed then answers it.
+/// [`Request::Interrupt`] is queued ahead of anything that would end this stop: the
+/// stop just observed then answers it.
+///
+/// An interrupt behind a [`Request::Resume`], [`Request::Detach`] or another request
+/// that ends this stop (see [`ends_stop`]) was sent for the run after that request, so
+/// it does not claim this one. The edit resumes quietly, that request is served as it
+/// would have been without the edit, and the interrupt then stops the program itself.
 fn coalesce(edit: &mut Edit<'_>) -> bool
 {
     let mut queued = std::mem::take(edit.deferred);
@@ -248,7 +255,27 @@ fn coalesce(edit: &mut Edit<'_>) -> bool
             }
         }
     }
-    edit.deferred
-        .iter()
-        .any(|message| matches!(message, Message::Request(request, _) if matches!(**request, Request::Interrupt)))
+    for message in edit.deferred.iter() {
+        let Message::Request(request, _) = message else {
+            // Shutdown ends the stop too.
+            return false;
+        };
+        if matches!(**request, Request::Interrupt) {
+            return true;
+        }
+        if ends_stop(request) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether serving `request` would let the program run on or end the session, so a
+/// stop observed before it cannot answer an interrupt queued after it.
+fn ends_stop(request: &Request) -> bool
+{
+    matches!(
+        request,
+        Request::Resume(_) | Request::Detach | Request::Kill | Request::Release | Request::Start(_) | Request::Relaunch
+    )
 }

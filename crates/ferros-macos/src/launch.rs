@@ -399,9 +399,10 @@ impl ChildCleanup
 
 /// Collect all tracer/parent statuses, ignoring intermediate ptrace stops. A successful
 /// wait does not necessarily mean reaped: Darwin can return the same child to its parent.
+/// A `timeout` too long to add to now (`Duration::MAX`) has no deadline.
 pub(crate) fn reap_child(pid: libc::pid_t, timeout: std::time::Duration) -> ferros_core::backend::BackendResult<()>
 {
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = std::time::Instant::now().checked_add(timeout);
     loop {
         let mut status = 0;
         // SAFETY: status is writable; WNOHANG only collects children of this process.
@@ -415,7 +416,7 @@ pub(crate) fn reap_child(pid: libc::pid_t, timeout: std::time::Duration) -> ferr
                 return Err(crate::task::backend_error(err.into()));
             }
         }
-        if std::time::Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
             return Err(ferros_core::backend::BackendError::Os {
                 code: i64::from(libc::ETIMEDOUT),
                 message: format!("timed out reaping child {pid}"),

@@ -144,14 +144,15 @@ const DETACH_STOP_RECHECK: Duration = Duration::from_secs(3);
 const KILL_REAP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Poll `done` every millisecond until it holds or `timeout` passes; whether it held.
+/// A `timeout` too long to add to now (`Duration::MAX`) has no deadline.
 fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool
 {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now().checked_add(timeout);
     loop {
         if done() {
             return true;
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return false;
         }
         thread::sleep(Duration::from_millis(1));

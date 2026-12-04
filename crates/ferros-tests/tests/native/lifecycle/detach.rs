@@ -330,6 +330,48 @@ fn detach_reports_a_private_stop_it_never_saw()
     });
 }
 
+/// A `Duration::MAX` recheck bound means "no deadline", not a panic adding it to now
+/// (issue #530): `wait_until` returns as soon as the late private stop lands.
+#[test]
+fn detach_with_a_maximal_recheck_bound_does_not_panic()
+{
+    harness::run(|t| {
+        let mut target = Grandchild::spawn(t);
+        let mut backend = MacOSBackend::new().expect("backend");
+        backend.attach(ProcessId::from(target.pid)).expect("attach");
+        backend.reply_fault_injector().expire_next_detach_stop_wait(Duration::MAX);
+        backend.detach().expect("detach with an unbounded recheck");
+        target.assert_not_stopped("detach with an unbounded recheck");
+        let status = target
+            .open_gate_and_wait()
+            .unwrap_or_else(|| panic!("no completion after detach; {}", target.diagnostics()));
+        assert!(status.success(), "the released process exited with {status}");
+    });
+}
+
+/// The probe's `Duration::MAX` bound is passed to `wait_until` too (issue #530); it
+/// returns once the real private stop lands.
+#[test]
+fn detach_with_a_maximal_stop_probe_bound_does_not_panic()
+{
+    harness::run(|t| {
+        let mut target = Grandchild::spawn(t);
+        let mut backend = MacOSBackend::new().expect("backend");
+        backend.attach(ProcessId::from(target.pid)).expect("attach");
+        let real_stop = backend.reply_fault_injector().hide_next_detach_stop(Duration::MAX);
+        let error = backend.detach().expect_err("an unseen private stop is reported");
+        assert!(
+            matches!(error, BackendError::DetachCleanup(ref message) if message.contains("may stay stopped")),
+            "{error:?}"
+        );
+        assert_eq!(real_stop.try_recv(), Ok(true), "{}", target.diagnostics());
+        let status = target
+            .open_gate_and_wait()
+            .unwrap_or_else(|| panic!("no completion after detach; {}", target.diagnostics()));
+        assert!(status.success(), "the released process exited with {status}");
+    });
+}
+
 #[test]
 fn ordinary_signals_do_not_release_a_signal_stop()
 {

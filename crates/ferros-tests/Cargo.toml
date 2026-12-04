@@ -32,6 +32,7 @@ serde_json = "1.0"
 # of ordinary workspace builds, so the `ferros` binary is not built with the mock.
 [dev-dependencies]
 serde_json = "1.0"
+ferros-protocol = { path = "../ferros-protocol" }
 # `tests/backend_mock/` writes synthetic DWARF line tables (the version ferros-core reads).
 gimli = { version = "=0.32.3", default-features = false, features = ["write"] }
 ferros-core = { path = "../ferros-core", features = ["test-util"] }

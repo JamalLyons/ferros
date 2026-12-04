@@ -413,7 +413,7 @@ The TUI event loop in [`crates/ferros-ui/src/tui.rs`](../crates/ferros-ui/src/tu
 
 **Location**: [`crates/ferros-protocol/`](../crates/ferros-protocol/)
 
-The `ferros-protocol` crate holds JSON contract v1: OS-neutral serde types for request, response, event and error envelopes (each tagged `"version": 1`), the `stop` object built from `StopEvent`, the `error` object with stable `snake_case` codes mapped from `DebuggerError`, and the breakpoint, frame, variable and other payloads, with `From` conversions from `ferros-core` and controller types. It depends only on `ferros-core`, `serde` and `serde_json`. Golden JSON unit tests pin every field name. The CLI does not emit these messages yet; the JSON and RPC front ends are later tasks of epic #362. Its `dap` module holds the hand-written Debug Adapter Protocol types that `ferros dap` speaks (a separate protocol with its own framing and camelCase field names).
+The `ferros-protocol` crate holds JSON contract v1: OS-neutral serde types for request, response, event and error envelopes (each tagged `"version": 1`), the `stop` object built from `StopEvent`, the `error` object with stable `snake_case` codes mapped from `DebuggerError`, and the breakpoint, frame, variable and other payloads, with `From` conversions from `ferros-core` and controller types. It depends only on `ferros-core`, `serde` and `serde_json`. Golden JSON unit tests pin every field name. The CLI emits these messages with `--json` alongside `--batch` or `--command` (#456); interactive JSON (#457) and JSON-RPC are later tasks of epic #362. Its `dap` module holds the hand-written Debug Adapter Protocol types that `ferros dap` speaks (a separate protocol with its own framing and camelCase field names).
 
 **Code Reference**: [`crates/ferros-protocol/src/lib.rs`](../crates/ferros-protocol/src/lib.rs)
 
@@ -604,7 +604,7 @@ The `ferros-mir` crate will integrate with Rust compiler internals to provide:
 
 ### Remote Debugging
 
-`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages (and the DAP messages) and does no I/O. The Debug Adapter Protocol (DAP) server `ferros dap` is implemented over stdio, with an optional `--port` TCP listener (one client) for adapter debugging; its session lifecycle is in, and breakpoints, execution control, stacks and variables are later tasks of epic #362. A JSON-lines mode and a JSON-RPC mode of the CLI are planned in [`docs/design/interface-layer.md`](design/interface-layer.md); both use stdio, and a TCP transport for JSON-RPC is out of Phase 3 scope.
+`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages (and the DAP messages) and does no I/O. The Debug Adapter Protocol (DAP) server `ferros dap` is implemented over stdio, with an optional `--port` TCP listener (one client) for adapter debugging; its session lifecycle is in, and breakpoints, execution control, stacks and variables are later tasks of epic #362. Non-interactive JSON-lines mode (`--json` with `--batch` or `--command`) is implemented; interactive JSON-lines (#457) and a JSON-RPC mode of the CLI are planned in [`docs/design/interface-layer.md`](design/interface-layer.md); both use stdio, and a TCP transport for JSON-RPC is out of Phase 3 scope.
 
 ### Performance Optimizations
 

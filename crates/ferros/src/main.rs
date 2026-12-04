@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use ferros_core::backend::{ProcessGroup, StdioSpec};
 use ferros_core::{LaunchSpec, ProcessId};
+use ferros_protocol::{ErrorCode, ErrorObject};
 use ferros_utils::{LogFormat, LogLevel, info, log_directory, start_file_logging};
 
 use crate::platform::create_session;
@@ -82,7 +83,8 @@ enum Commands
 struct Streams
 {
     /// Feed FILE to the program's stdin. Terminal reads otherwise stop the background
-    /// program with SIGTTIN; piped commands give it /dev/null; batch stdin is inherited
+    /// program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless
+    /// `--stdin FILE` is passed; plain batch stdin is inherited
     #[arg(long, value_name = "FILE")]
     stdin: Option<PathBuf>,
     /// Give the program the terminal while it runs, so it can read typed input and
@@ -108,6 +110,10 @@ struct Script
     /// Run CMD (repeatable; runs after --batch), then end the session
     #[arg(long = "command", short = 'c', value_name = "CMD")]
     commands: Vec<String>,
+    /// Emit contract v1 JSON lines on stdout instead of plain text; requires --batch
+    /// or --command. On launch it also turns on output capture
+    #[arg(long)]
+    json: bool,
 }
 
 impl Script
@@ -139,27 +145,40 @@ fn main() -> ExitCode
     code
 }
 
-fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
+fn report_error(json: bool, code: ErrorCode, message: impl Into<String>)
 {
-    let cli = Cli::parse();
+    let message = message.into();
+    if json {
+        let mut out = io::stdout().lock();
+        let _ = repl::json::write_error(&mut out, None, ErrorObject::new(code, message));
+    } else {
+        eprintln!("error: {message}");
+    }
+}
 
-    let level = match cli.log_level.as_deref().map(str::parse::<LogLevel>).transpose() {
-        Ok(level) => level,
-        Err(error) => {
-            eprintln!("error: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-
+fn parse_logging(cli: &Cli) -> Result<(Option<LogLevel>, LogFormat), String>
+{
+    let level = cli.log_level.as_deref().map(str::parse::<LogLevel>).transpose()?;
     let format = cli
         .log_format
         .clone()
         .or_else(|| std::env::var("FERROS_LOG_FORMAT").ok())
-        .map_or(Ok(LogFormat::Pretty), |text| text.parse::<LogFormat>());
-    let format = match format {
-        Ok(format) => format,
+        .map_or(Ok(LogFormat::Pretty), |text| text.parse::<LogFormat>())?;
+    Ok((level, format))
+}
+
+fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
+{
+    let cli = Cli::parse();
+    let json = match &cli.command {
+        Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json,
+        Commands::FindLogs | Commands::Dap { .. } => false,
+    };
+
+    let (level, format) = match parse_logging(&cli) {
+        Ok(parsed) => parsed,
         Err(error) => {
-            eprintln!("error: {error}");
+            report_error(json, ErrorCode::InvalidArgument, error);
             return ExitCode::FAILURE;
         }
     };
@@ -181,7 +200,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
                 Target::Launch(spec),
                 streams.stdin,
                 streams.terminal,
-                streams.capture_output,
+                streams.capture_output || json,
             )
         }
         Commands::Attach { script, pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
@@ -190,34 +209,50 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     // Logs go to a file so the session output stays deterministic (no timestamps, no colour).
     match start_file_logging(level, format) {
         Ok(session) => *logging = Some(session),
-        Err(error) => eprintln!("warning: logging is disabled: {error}"),
+        Err(error) => {
+            if !json {
+                eprintln!("warning: logging is disabled: {error}");
+            }
+        }
     }
 
     let lines = match script.lines() {
         Ok(lines) => lines,
         Err(error) => {
-            eprintln!("error: {error}");
+            report_error(json, ErrorCode::IoError, error.to_string());
             return ExitCode::FAILURE;
         }
     };
 
     // Decided before the launch: the program's stdin depends on where commands come from.
     let mode = Mode::of(lines, io::stdin().is_terminal());
+    if json && !matches!(mode, Mode::Batch(_)) {
+        report_error(json, ErrorCode::InvalidArgument, "--json requires --batch or --command");
+        return ExitCode::FAILURE;
+    }
+    if json && give_terminal {
+        report_error(json, ErrorCode::InvalidArgument, "--json cannot be used with --terminal");
+        return ExitCode::FAILURE;
+    }
     if let Target::Launch(spec) = &mut target {
         let stdin_file = stdin_file.map(|path| absolute(&path));
         if let Some(path) = &stdin_file
             && let Err(error) = std::fs::File::open(path)
         {
-            eprintln!("error: {}: {error}", path.display());
+            report_error(json, ErrorCode::IoError, format!("{}: {error}", path.display()));
             return ExitCode::FAILURE;
         }
-        spec.stdin = debuggee_stdin(stdin_file, &mode);
+        spec.stdin = debuggee_stdin(stdin_file, &mode, json);
     }
 
     let mut jobs = match platform::job_control(give_terminal, io::stdin().is_terminal()) {
         Ok(jobs) => jobs,
         Err(error) => {
-            eprintln!("error: --terminal needs ferros in the foreground of a terminal on stdin: {error}");
+            report_error(
+                json,
+                ErrorCode::OsError,
+                format!("--terminal needs ferros in the foreground of a terminal on stdin: {error}"),
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -226,7 +261,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         match platform::stdio_capture() {
             Ok(capture) => Some(capture),
             Err(error) => {
-                eprintln!("error: --capture-output: {error}");
+                report_error(json, ErrorCode::OsError, format!("--capture-output: {error}"));
                 return ExitCode::FAILURE;
             }
         }
@@ -234,7 +269,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         None
     };
 
-    if run_session(target, mode, &mut *jobs, capture) {
+    if run_session(target, mode, &mut *jobs, capture, json) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -318,13 +353,14 @@ impl Mode
     }
 }
 
-/// The launched program's stdin: `file` when given; otherwise `/dev/null` in pipe mode,
-/// where ferros reads its commands from stdin and the program must not take them, and
-/// ferros's own stdin (the terminal, or whatever batch mode leaves unread) in the others.
-fn debuggee_stdin(file: Option<PathBuf>, mode: &Mode) -> StdioSpec
+/// The launched program's stdin: `file` when given; otherwise `/dev/null` in pipe mode
+/// and `--json` mode, where ferros reserves stdin for its own protocol or must not let
+/// the program read it, and ferros's own stdin in the others.
+fn debuggee_stdin(file: Option<PathBuf>, mode: &Mode, json: bool) -> StdioSpec
 {
     match (file, mode) {
         (Some(path), _) => StdioSpec::Path(path),
+        (None, _) if json => StdioSpec::Null,
         (None, Mode::Pipe) => StdioSpec::Null,
         (None, Mode::Batch(_) | Mode::Terminal) => StdioSpec::Inherit,
     }
@@ -336,6 +372,7 @@ fn run_session(
     mode: Mode,
     jobs: &mut dyn JobControl,
     capture: Option<Box<dyn ferros_core::controller::StdioCapture>>,
+    json: bool,
 ) -> bool
 {
     let stdout = io::stdout();
@@ -356,19 +393,49 @@ fn run_session(
         Mode::Pipe => Input::Reader(stdin.lock()),
     };
     // rustyline installs its own SIGINT handler when the editor is created. Install
-    // ours afterwards so signals received while a command runs reach wait_for_stop.
+    // ours afterwards so signals received while a command runs reach wait_for_stop_with_events.
     // At the prompt Ctrl-C is a raw-mode key, handled by the editor itself.
     let interrupt = repl::interrupt::install();
+    let launched = matches!(target, Target::Launch(_));
     let started =
         create_session().and_then(|session| Debugger::start(session, target, platform::terminal_signals(), capture));
     let (mut debugger, message) = match started {
         Ok(started) => started,
         Err(error) => {
-            let _ = writeln!(err, "error: {error}");
+            if json {
+                let _ = repl::json::write_error(&mut out, None, ErrorObject::from(&error));
+            } else {
+                let _ = writeln!(err, "error: {error}");
+            }
             return false;
         }
     };
     info!("{message}");
+    if json {
+        let pid = match debugger.controller.status() {
+            Ok(status) => {
+                let Some(pid) = status.pid else {
+                    let _ = repl::json::write_error(
+                        &mut out,
+                        None,
+                        ErrorObject::new(ErrorCode::InternalError, "started session has no pid"),
+                    );
+                    return false;
+                };
+                pid
+            }
+            Err(error) => {
+                let _ = repl::json::write_error(&mut out, None, ErrorObject::from(&error));
+                return false;
+            }
+        };
+        if let Err(error) = repl::json::write_event(&mut out, repl::json::started_event(launched, pid)) {
+            let _ = writeln!(err, "error: {error}");
+            return false;
+        }
+        return repl::run_json(&mut debugger, input, &mut out, &mut err, &interrupt, jobs);
+    }
+
     let _ = writeln!(out, "{message}");
 
     if matches!(&input, Input::Editor(..)) {
@@ -395,11 +462,12 @@ mod tests
     }
 
     #[test]
-    fn only_pipe_mode_closes_the_program_stdin()
+    fn only_pipe_and_json_mode_close_the_program_stdin()
     {
-        assert_eq!(debuggee_stdin(None, &Mode::Pipe), StdioSpec::Null);
-        assert_eq!(debuggee_stdin(None, &Mode::Terminal), StdioSpec::Inherit);
-        assert_eq!(debuggee_stdin(None, &Mode::Batch(Vec::new())), StdioSpec::Inherit);
+        assert_eq!(debuggee_stdin(None, &Mode::Pipe, false), StdioSpec::Null);
+        assert_eq!(debuggee_stdin(None, &Mode::Terminal, false), StdioSpec::Inherit);
+        assert_eq!(debuggee_stdin(None, &Mode::Batch(Vec::new()), false), StdioSpec::Inherit);
+        assert_eq!(debuggee_stdin(None, &Mode::Batch(Vec::new()), true), StdioSpec::Null);
     }
 
     #[test]
@@ -407,8 +475,18 @@ mod tests
     {
         let file = PathBuf::from("/tmp/input.txt");
         let expected = StdioSpec::Path(file.clone());
-        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Pipe), expected);
-        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Terminal), expected);
-        assert_eq!(debuggee_stdin(Some(file), &Mode::Batch(Vec::new())), expected);
+        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Pipe, false), expected);
+        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Terminal, false), expected);
+        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Batch(Vec::new()), false), expected);
+        assert_eq!(debuggee_stdin(Some(file), &Mode::Batch(Vec::new()), true), expected);
+    }
+
+    #[test]
+    fn json_flag_is_accepted_on_launch_and_attach_and_rejected_elsewhere()
+    {
+        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--json", "-c", "status", "/bin/true"]).is_ok());
+        assert!(Cli::try_parse_from(vec!["ferros", "attach", "--json", "-c", "status", "123"]).is_ok());
+        assert!(Cli::try_parse_from(["ferros", "find-logs", "--json"]).is_err());
+        assert!(Cli::try_parse_from(["ferros", "dap", "--json"]).is_err());
     }
 }

@@ -47,9 +47,9 @@ Ferros is **early and actively developed**. What is verified today:
 - **Symbols, DWARF, and images**: Line tables, function lookup, dSYM loading, and loader-reported images (verified by `tests/native/symbols.rs`, `tests/native/debuginfo.rs`, `tests/native/images.rs`, and `tests/native/universal_images.rs`).
 - **Platform boundary**: Zero unsafe code and zero OS dependencies in `ferros-core`, strictly enforced by `just check-boundary` and `tests/platform_boundary.rs`.
 
-- **Command line**: `ferros launch` and `attach` open a line-oriented session (interactive, piped or batch with `--batch`/`--command`, with `--json` for contract v1 JSON-lines output, batch or interactive, and `ferros rpc` for JSON-RPC 2.0 on stdio) with run control, breakpoints, stepping, backtrace, registers, memory, threads and images (verified by `tests/native/cli.rs`, `tests/native/cli_json.rs` and `tests/native/cli_rpc.rs`), and value inspection: `frame`/`up`/`down`, `locals`, `print <path>` and `globals` (verified by `tests/native/frames.rs` and `tests/native/values*.rs`; see [docs/walkthrough.md](docs/walkthrough.md)). The interactive TUI is being rebuilt. Still open: hardware breakpoints and watchpoints, x86-64 macOS, and Linux support. The owner walkthrough [#40](https://github.com/JamalLyons/ferros/issues/40) is unblocked now that Phase 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) closed on 2026-11-26. It does not block Phase 2.
+- **Command line & DAP**: `ferros launch` and `attach` open a line-oriented session (interactive, piped or batch with `--batch`/`--command`, with `--json` for contract v1 JSON-lines output, batch or interactive, and `ferros rpc` for JSON-RPC 2.0 on stdio) with run control, breakpoints, stepping, backtrace, registers, memory, threads and images (verified by `tests/native/cli.rs`, `tests/native/cli_json.rs` and `tests/native/cli_rpc.rs`), and value inspection: `frame`/`up`/`down`, `locals`, `print <path>` and `globals` (verified by `tests/native/frames.rs` and `tests/native/values*.rs`; see [docs/walkthrough.md](docs/walkthrough.md)). `ferros dap` serves the Debug Adapter Protocol (lifecycle, breakpoints, stepping, `stackTrace`, `scopes` for Locals/Statics/Registers, paged `variables`, and `evaluate` including hovers) over stdio or `--port` TCP, backed by the shared `Controller` in `ferros-core` with stdio capture and live breakpoint edits. The interactive TUI is being rebuilt. Still open: hardware breakpoints and watchpoints, x86-64 macOS, and Linux support. The owner walkthrough [#40](https://github.com/JamalLyons/ferros/issues/40) is unblocked now that Phase 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) closed on 2026-11-26. It does not block Phase 2.
 
-Phase 1 ([#26](https://github.com/JamalLyons/ferros/issues/26)) closed on 2026-11-24. Phase 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) closed on 2026-11-26. Phase 2, inspecting values ([#380](https://github.com/JamalLyons/ferros/issues/380)), has shipped value inspection (`frame`/`up`/`down`, `locals`, `print <path>`, `globals`). The owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is unblocked and does not block Phase 2. See [ROADMAP.md](./ROADMAP.md) for milestone tracking.
+Phase 1 ([#26](https://github.com/JamalLyons/ferros/issues/26)) closed on 2026-11-24. Phase 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) closed on 2026-11-26. Phase 2, inspecting values ([#380](https://github.com/JamalLyons/ferros/issues/380)), has shipped value inspection (`frame`/`up`/`down`, `locals`, `print <path>`, `globals`). Phase 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)) delivers the shared `Controller`, `--json` / `ferros rpc` machine interface, and `ferros dap` server. The owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is unblocked and does not block Phase 2. See [ROADMAP.md](./ROADMAP.md) for milestone tracking.
 
 ---
 
@@ -103,9 +103,18 @@ example and run a full session, interactively or through a batch file.
 
 ---
 
+### Agent & Editor Integration
+
+- **Agents & scripts (`--json` and `ferros rpc`):** Run `ferros launch --json -c 'break main' -c continue -c locals -c quit <prog>` for batch JSON-lines, `ferros launch --json <prog>` for interactive JSON-lines, or `ferros rpc launch <prog>` for JSON-RPC 2.0 on stdio. See [crates/ferros/README.md](./crates/ferros/README.md#agent-usage---json-and-ferros-rpc) and [docs/design/interface-layer.md](./docs/design/interface-layer.md).
+- **Editors (`ferros dap`):** Sign `ferros` with `just sign-debugger target/debug/ferros` and configure your editor to run `ferros dap`. See [docs/editors/README.md](./docs/editors/README.md) for VS Code, Zed, and `nvim-dap` configs (not yet manually smoke-tested; tracked in [#462](https://github.com/JamalLyons/ferros/issues/462)).
+
+---
+
 ## Documentation
 
 - **[Architecture](./docs/architecture.md)** — Deep dive into Ferros' design and structure
+- **[Editor Configurations](./docs/editors/README.md)** — VS Code, Zed, and `nvim-dap` setup for `ferros dap`
+- **[Interface Layer Design](./docs/design/interface-layer.md)** — Controller, JSON contract v1, and DAP wire spec
 - **[Roadmap](./ROADMAP.md)** — Development milestones and planned features
 - **[Contributing](./CONTRIBUTING.md)** — Guidelines for contributing to Ferros
 - **[Website](./website/README.md)** — Landing page and the docs site in `website/`

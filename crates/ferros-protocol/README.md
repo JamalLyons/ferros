@@ -18,13 +18,12 @@ The contract is specified in [`docs/design/interface-layer.md`](../../docs/desig
 - `payloads`: every other response and event payload (`status`, `registers`, `threads_list`,
   `continued`, `exited`, `output`, ...).
 - `hex`: addresses and frame ids as `0x`-prefixed lowercase hex, never padded.
+- `dap`: hand-written Debug Adapter Protocol serde types (`message`, `requests`, `events`, `breakpoints`, `inspect`) served by `ferros dap` (`crates/ferros/src/dap/`).
 
 The crate depends only on `ferros-core`, `serde` and `serde_json`, and holds no OS or
 object-file knowledge. Golden JSON unit tests (`src/tests/`) pin every field name; a change
-that breaks one is a contract change and needs a `version` bump.
-
-Not here yet: DAP message types (#460 and siblings) and the CLI wiring that emits these
-messages.
+that breaks one is a contract change and needs a `version` bump. The CLI wires these types
+in `crates/ferros/src/rpc/` (`--json` and `ferros rpc`) and `crates/ferros/src/dap/` (`ferros dap`).
 
 ## License
 

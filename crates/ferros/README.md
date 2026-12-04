@@ -64,12 +64,25 @@ status at once; the stop arrives later as a `stopped` or `exited` event (`event/
 `interrupt` while the program runs is answered with the stop it caused. Breakpoint edits and `status`
 work while it runs. A malformed line gets a `parse_error` (`-32700`) and the session goes on.
 
-`ferros dap` reads `Content-Length` framed DAP messages on stdin and writes them on stdout. The
-program comes from the client's `launch` (`program`, `args`, `cwd`, `env`, `stopOnEntry`) or
-`attach` (`pid`) request. A launched program's stdout and stderr reach the client as `output`
-events and its stdin is the null device. The server supports `initialize`, `launch`, `attach`,
-`configurationDone`, `threads`, `disconnect` and `terminate`, and answers any other request with
-`success: false` and a message. The code is in [`src/dap/`](src/dap/).
+`ferros dap` reads `Content-Length` framed DAP messages on stdin and writes them on stdout (or listens
+on `127.0.0.1:PORT` with `--port <PORT>`). The program comes from the client's `launch`
+(`program`, `args`, `cwd`, `env`, `stopOnEntry`) or `attach` (`pid`) request. A launched program's
+stdout and stderr reach the client as `output` events and its stdin is `/dev/null`. The server
+supports:
+
+- **Lifecycle & threads:** `initialize`, `launch`, `attach`, `configurationDone`, `threads`,
+  `disconnect`, `terminate` (`SIGKILL`). `linesStartAt1` and `columnsStartAt1` must both be `true`.
+- **Breakpoints & execution control:** `setBreakpoints`, `setFunctionBreakpoints`,
+  `setExceptionBreakpoints` (`filters: []` only), `continue`, `next`, `stepIn`, `stepOut`, `pause`.
+  Function breakpoints are supported (`supportsFunctionBreakpoints: true`); conditional
+  breakpoints, hit counts, and logpoints are not (`false`).
+- **Inspection:** `stackTrace`, `scopes` (`Locals`, `Statics`, `Registers`), paged `variables`,
+  and `evaluate` (including `"hover"` with `supportsEvaluateForHovers: true`, `"watch"`, and
+  `"repl"` contexts using `values::path`).
+
+Any other request gets `success: false` and a message. The code is in [`src/dap/`](src/dap/). See
+[`docs/editors/README.md`](../../docs/editors/README.md) for VS Code, Zed, and `nvim-dap`
+configurations (requiring the signed `ferros` binary).
 
 `launch` and `attach` take the same options:
 
@@ -86,6 +99,63 @@ for each relaunch.
 The global options `--log-level <LEVEL>` and `--log-format <pretty|json>` configure the log file
 (`~/.ferros/YYYY-MM-DD-ferros.log`). Logs never go to the terminal, so the session output is plain
 text without colour or timestamps.
+
+## Agent Usage (`--json` and `ferros rpc`)
+
+Both machine modes share the contract v1 types in `ferros-protocol` (`"version": 1`) and capture
+launched program stdout/stderr as structured `output` events so protocol output on stdout is never
+corrupted. See [`docs/design/interface-layer.md`](../../docs/design/interface-layer.md) for the full
+schema and error codes.
+
+### 1. Batch `--json` (`--batch` / `--command`)
+
+```bash
+ferros launch --json -c 'break main' -c continue -c locals -c quit ./target/debug/my_app
+ferros attach --json --batch script.ferros <pid>
+```
+
+Emits an initial `"launched"` (or `"attached"`) event, interleaved `"output"` events, and one
+`"response"` or `"error"` JSON line per command. Resuming commands (`run`, `continue`, `next`,
+`step`, `finish`, `stepi`) wait for the stop and return `"type": "stop"`. Exits `0` if every command
+succeeded, `1` otherwise.
+
+### 2. Interactive JSON-Lines (`--json` without `--batch`/`--command`)
+
+```bash
+ferros launch --json ./target/debug/my_app
+ferros attach --json <pid>
+```
+
+Reads one JSON request line per `\n` on stdin and writes one envelope line (`"response"`, `"event"`,
+or `"error"`) per `\n` on stdout:
+
+```json
+{"version":1,"id":1,"command":"break","args":"src/main.rs:10"}
+{"version":1,"id":2,"command":"continue"}
+```
+
+### 3. JSON-RPC 2.0 (`ferros rpc`)
+
+```bash
+ferros rpc launch ./target/debug/my_app -- --flag value
+ferros rpc launch --stdin input.txt ./target/debug/my_app
+ferros rpc attach <pid>
+```
+
+- **Request:** `{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:10"}}`
+- **Response:** `{"jsonrpc":"2.0","id":1,"result":{"version":1,"type":"breakpoint","data":{...}}}`
+- **Notification (no `id`):** `{"jsonrpc":"2.0","method":"interrupt"}` — executes with no reply (and no error reply); any stop it causes arrives as an `event/stopped` notification.
+- **Event notification:** `{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint",...}}` (and `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`).
+- **Error response:** `{"jsonrpc":"2.0","id":9,"error":{"code":-32008,"message":"No breakpoint with id 99","data":{"version":1,"code":"breakpoint_not_found","detail":{"breakpoint_id":99}}}}`
+
+### Stop-as-Event Behavior in Interactive Modes
+
+In both interactive JSON-lines and `ferros rpc`, resuming commands (`continue`, `run` from entry,
+`next`, `step`, `finish`, `stepi`) return a `status` payload (`"state": "running"`) immediately.
+The eventual stop arrives asynchronously as a `"stopped"` or `"exited"` event (`event/stopped` /
+`event/exited` in `ferros rpc`). While running under `continue`, `status` and breakpoint edits
+(`break`, `delete`, `enable`, `disable`) are served live; `interrupt` with an `id` waits for and
+answers with the `stop` it caused.
 
 ## Input modes
 
@@ -136,13 +206,15 @@ To give a program input in piped mode, use `--stdin`; in interactive mode, use `
 | `step` | `s` | Enter a call with line information after its prologue; skip calls without it |
 | `finish` | | Run to the caller of the current frame, including under recursion |
 | `stepi` | `si` | Execute one instruction of the selected thread |
-| `break *<address>` | `b` | Add a software breakpoint at a runtime address (`0x` hex or decimal) |
+| `break <file:line \| function \| *address>` | `b` | Add a software breakpoint at a source line, function name, or runtime address (`0x` hex or decimal) |
 | `delete <id>` | `d` | Remove a breakpoint |
-| `breakpoints` | | List breakpoints with hit counts |
+| `enable <id>` / `disable <id>` | | Re-arm or disarm all sites of a breakpoint |
+| `breakpoints` | `info-breakpoints` | List breakpoints with hit counts |
 | `registers` | `regs` | `pc`, `sp`, `fp`, `lr`, `cpsr` and `x0`..`x28` of the selected thread |
 | `memory <address> [len]` | `x` | Hexdump `len` bytes (default 64), 16 per row |
 | `threads` | | List the threads; `*` marks the selected one |
 | `thread <index>` | | Select a thread by its index in `threads` |
+| `backtrace [n]` | `bt` | Print up to `n` (default 256) frames of the selected thread, innermost first |
 | `images` | | Load address and path of each loaded image (the address includes the ASLR slide) |
 | `frame [n]` | | Print the selected frame, or select frame `n` (0 is innermost; inline frames count, as in `backtrace`). Every stop, resume and `thread` selects frame 0 again |
 | `up [n]` / `down [n]` | | Select the frame `n` (default 1) callers out / calls in, and print it |

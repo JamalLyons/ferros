@@ -52,6 +52,7 @@ fn continue_(server: &mut Server, request: &Request) -> Reply
     controller(server)?
         .resume(ResumeMode::Continue)
         .map_err(|error| error.to_string())?;
+    server.stepping = false;
     server.handles.invalidate();
     Ok(Some(to_value(ContinueResponseBody {
         all_threads_continued: true,
@@ -65,6 +66,7 @@ fn step(server: &mut Server, request: &Request, mode: fn(ferros_core::ThreadId) 
     controller(server)?
         .resume(mode(core_thread(arguments.thread_id)))
         .map_err(|error| error.to_string())?;
+    server.stepping = true;
     server.handles.invalidate();
     Ok(None)
 }

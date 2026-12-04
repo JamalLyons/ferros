@@ -148,6 +148,10 @@ struct Debuggee
 }
 
 /// The DAP server: one client session.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent session fact, not one mode"
+)]
 pub struct Server
 {
     writer: Box<dyn Write>,
@@ -170,6 +174,11 @@ pub struct Server
     queued: Vec<Event>,
     /// The client's breakpoints, kept across launches.
     breakpoints: breakpoints::Table,
+    /// `next`, `stepIn` or `stepOut` has started and its stop has not been forwarded.
+    /// A breakpoint edit is refused while this is set and the process is still running:
+    /// the controller would hold the edit until the step stops, and this thread would
+    /// wait for the reply, serving no `pause` or `disconnect`.
+    stepping: bool,
     /// The frame ids and variable references of the current stop.
     handles: handles::Handles,
     /// Run once, right after the next inspection request sampled the controller's
@@ -196,6 +205,7 @@ impl Server
             finished: false,
             queued: Vec::new(),
             breakpoints: breakpoints::Table::default(),
+            stepping: false,
             handles: handles::Handles::default(),
             #[cfg(test)]
             after_status: None,
@@ -353,6 +363,14 @@ impl Server
         if matches!(event, ControllerEvent::Continued { .. } | ControllerEvent::Exited(_)) {
             self.handles.invalidate();
         }
+        // The step is over once its stop (or the wait's failure) is forwarded. `continued`
+        // is the step starting, so it leaves `stepping` set.
+        if matches!(
+            event,
+            ControllerEvent::Stopped(_) | ControllerEvent::Exited(_) | ControllerEvent::WaitFailed(_)
+        ) {
+            self.stepping = false;
+        }
         match event {
             ControllerEvent::Output(output) => self.send_event("output", Some(OutputEventBody::from(&output))),
             ControllerEvent::Continued { thread } => {
@@ -416,6 +434,29 @@ impl Server
             }
             None => self.exited(stop),
         }
+    }
+
+    /// The error for breakpoint edit `command` while a step runs, if it is one.
+    ///
+    /// The controller holds an edit sent during a step until the step stops, and this
+    /// thread would wait for that answer, serving no `pause` or `disconnect` meanwhile;
+    /// a step over a call that blocks may never stop. So the edit is refused at once.
+    /// The step may have stopped since its event was forwarded; then the edit runs.
+    fn edit_during_step(&self, command: &str) -> Result<(), String>
+    {
+        if !self.stepping {
+            return Ok(());
+        }
+        let running = self
+            .debuggee
+            .as_ref()
+            .is_some_and(|debuggee| debuggee.controller.status().is_ok_and(|status| status.running));
+        if !running {
+            return Ok(());
+        }
+        Err(format!(
+            "cannot '{command}' while a step runs; wait for its stop or send 'pause' first"
+        ))
     }
 
     /// Report the end of the process: `exited` with its code (a kill has none), then

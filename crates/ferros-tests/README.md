@@ -168,7 +168,7 @@ table lists every `fixtures/*.rs`; update this list with it.
   (1.5 s before `spawn_second`, 2 s in each worker); `pause=<milliseconds>` adds a delay before
   `spawn_later` so a test can attach first. `gate=<dir>` replaces every delay with file gates
   (`ready`/`spawn`, `second-ready`/`spawn-second`, `second-spawned`/`exit`; see the fixture's
-  module docs). Tests that launch it use the gated form through `ControlDir::gate_arg`.
+  module docs). Thread-policy tests launch it gated through `ControlDir::gate_arg`; `debuginfo`'s `loaded_image_maps_after_its_file_is_removed` still uses `pause=`.
 - `ferros-fixture-hot_loop`: Threads (first argument, default 8, main included) that call `spin_site`
   in a tight loop with no sleep, keeping it hot in every core's instruction cache (`one-line`: main only, in a loop on one source line, marker `spin_line`). It prints the
   address of the counter `spin_site` increments (`calls=<address>`) before spinning.

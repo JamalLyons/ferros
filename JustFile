@@ -140,13 +140,18 @@ test-integration:
     set -eu
     echo "Running integration tests..."
     if [ "$(uname -s)" = Darwin ] && [ -z "${FERROS_BIN:-}" ]; then
-        cargo build --quiet --package=ferros --bin=ferros
-        exe="${CARGO_TARGET_DIR:-target}/debug/ferros"
+        # Ask cargo for the path, so a custom target dir or build target still works.
+        exe=$(cargo build --quiet --package=ferros --bin=ferros --message-format=json \
+            | sed -n 's/.*"kind":\["bin"\].*"executable":"\([^"]*\)".*/\1/p' | tail -n 1)
+        [ -n "$exe" ] || { echo "test-integration: cargo reported no ferros executable" >&2; exit 1; }
         signed="${exe}-integration-signed"
         staging="${signed}.$$.tmp"
         trap 'rm -f -- "$staging"' EXIT
         cp -- "$exe" "$staging"
-        codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - "$staging" 2>/dev/null
+        if ! out=$(codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - "$staging" 2>&1); then
+            printf 'test-integration: codesign failed:\n%s\n' "$out" >&2
+            exit 1
+        fi
         mv -f -- "$staging" "$signed"
         FERROS_BIN="$(cd "$(dirname -- "$signed")" && pwd)/$(basename -- "$signed")"
         export FERROS_BIN

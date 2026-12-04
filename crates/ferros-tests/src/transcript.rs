@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::Fixture;
 use crate::harness::Tag;
@@ -152,14 +152,13 @@ const STALE_COPY_AGE: Duration = Duration::from_mins(10);
 fn sign_copy(exe: &Path) -> PathBuf
 {
     let entitlements = repo_root().join("crates/ferros-macos/ferros.entitlements");
-    let name = format!("{SIGNED_PREFIX}{:016x}", identity_key(&[exe, &entitlements]));
+    let (name, staging) = stage_copy(exe, &entitlements);
     let target = exe.with_file_name(&name);
-    if target.is_file() {
+    let Some(staging) = staging else {
+        // Refresh the copy's age so `remove_stale_copies` in another process keeps it.
+        let _ = std::fs::File::open(&target).and_then(|file| file.set_modified(SystemTime::now()));
         return target;
-    }
-    let staging = exe.with_file_name(format!("{name}.{}.tmp", std::process::id()));
-    std::fs::copy(exe, &staging)
-        .unwrap_or_else(|err| panic!("ferros-tests: copy {} to {}: {err}", exe.display(), staging.display()));
+    };
     let output = Command::new("codesign")
         .arg("--entitlements")
         .arg(&entitlements)
@@ -183,19 +182,49 @@ fn sign_copy(exe: &Path) -> PathBuf
     target
 }
 
+/// The signed copy's file name for `exe`, and a fresh unsigned staging copy of `exe` when
+/// that signed copy does not exist yet (`None` when it does).
+///
+/// Another test process's `cargo build` can replace `exe` while this one reads it: the
+/// uplifted file is briefly missing. A missing file is retried for a few seconds, as
+/// `staging.rs` does for fixtures; any other error panics.
+fn stage_copy(exe: &Path, entitlements: &Path) -> (String, Option<PathBuf>)
+{
+    let mut attempts = 0;
+    loop {
+        let result = identity_key(&[exe, entitlements]).and_then(|key| {
+            let name = format!("{SIGNED_PREFIX}{key:016x}");
+            if exe.with_file_name(&name).is_file() {
+                return Ok((name, None));
+            }
+            let staging = exe.with_file_name(format!("{name}.{}.tmp", std::process::id()));
+            std::fs::copy(exe, &staging)?;
+            Ok((name, Some(staging)))
+        });
+        match result {
+            Ok(staged) => return staged,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && attempts < 50 => {
+                attempts += 1;
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(err) => panic!("ferros-tests: copy {} for signing: {err}", exe.display()),
+        }
+    }
+}
+
 /// A hash of the size and modification time of every path in `paths`: a rebuild or an
 /// edit changes it.
-fn identity_key(paths: &[&Path]) -> u64
+fn identity_key(paths: &[&Path]) -> std::io::Result<u64>
 {
     use std::hash::{Hash, Hasher};
     use std::os::unix::fs::MetadataExt;
 
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for path in paths {
-        let meta = std::fs::metadata(path).unwrap_or_else(|err| panic!("ferros-tests: stat {}: {err}", path.display()));
+        let meta = std::fs::metadata(path)?;
         (meta.size(), meta.mtime(), meta.mtime_nsec()).hash(&mut hasher);
     }
-    hasher.finish()
+    Ok(hasher.finish())
 }
 
 /// Remove signed copies (and abandoned staging files) of earlier builds next to `exe`, other

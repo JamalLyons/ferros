@@ -1,0 +1,465 @@
+//! The two line framings of the request loop: contract v1 JSON lines and JSON-RPC 2.0.
+//!
+//! Both read one JSON object per input line ([`Framing::parse`]) into an [`Incoming`]
+//! request and write one JSON object per output line. Only the envelopes differ; the
+//! payloads are the same `ferros-protocol` types.
+//!
+//! | | JSON lines (`--json`) | JSON-RPC (`ferros rpc`) |
+//! |---|---|---|
+//! | request | `{"version":1,"id":7,"command":"break","args":"main.rs:10"}` | `{"jsonrpc":"2.0","id":7,"method":"break","params":{"args":"main.rs:10"}}` |
+//! | response | `{"version":1,"kind":"response","id":7,"command":"break","type":...,"data":...}` | `{"jsonrpc":"2.0","id":7,"result":{"version":1,"type":...,"data":...}}` |
+//! | error | `{"version":1,"kind":"error","id":7,"command":"break","error":{...}}` | `{"jsonrpc":"2.0","id":7,"error":{"code":-32010,"message":...,"data":{"version":1,"code":"source_lookup","detail":null}}}` |
+//! | event | `{"version":1,"kind":"event","event":"stopped","data":{...}}` | `{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,...}}` |
+//!
+//! Arguments are the CLI argument string: `args` (a string, or an object with an `args`
+//! string) in JSON lines; `params` as `{"args": "..."}` or `["..."]` in JSON-RPC. A JSON-RPC
+//! request without an `id` is a notification: it runs, and nothing is written for it.
+
+use ferros_protocol::{
+    ErrorCode, ErrorEnvelope, ErrorObject, Event, EventData, Message, PROTOCOL_VERSION, Request, RequestArgs, RequestId,
+    Response, ResponseData,
+};
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+/// How requests and replies are framed on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Framing
+{
+    /// Contract v1 JSON lines (`launch --json` / `attach --json` without a script).
+    Lines,
+    /// JSON-RPC 2.0, one object per line (`ferros rpc`).
+    JsonRpc,
+}
+
+/// One parsed request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Incoming
+{
+    /// The id to echo; `None` when the request had none (or a JSON-RPC `null` id).
+    pub id: Option<RequestId>,
+    /// A JSON-RPC notification: run it, but write no response or error.
+    pub notification: bool,
+    /// The command name or alias.
+    pub command: String,
+    /// The arguments, in the CLI's syntax.
+    pub args: String,
+}
+
+/// A line that is not a valid request: the id to answer with (when it could be read) and
+/// the error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejected
+{
+    /// The request's id, if it could be read.
+    pub id: Option<RequestId>,
+    /// Why the line was rejected.
+    pub error: ErrorObject,
+}
+
+impl Rejected
+{
+    fn new(id: Option<RequestId>, code: ErrorCode, message: impl Into<String>) -> Self
+    {
+        Self {
+            id,
+            error: ErrorObject::new(code, message),
+        }
+    }
+}
+
+impl Framing
+{
+    /// Parse one input line (not blank).
+    ///
+    /// # Errors
+    ///
+    /// `parse_error` for text that is not JSON, `invalid_request` for JSON that is not a
+    /// request of this framing, `unsupported_version` for a JSON-lines `version` other than
+    /// 1, `invalid_argument` for arguments that are not a string.
+    pub fn parse(self, line: &str) -> Result<Incoming, Rejected>
+    {
+        let value: Value =
+            serde_json::from_str(line).map_err(|error| Rejected::new(None, ErrorCode::ParseError, error.to_string()))?;
+        match self {
+            Self::Lines => parse_lines(value),
+            Self::JsonRpc => parse_rpc(value),
+        }
+    }
+
+    /// The line answering a request with `data`; `None` for a JSON-RPC notification.
+    #[must_use]
+    pub fn response(self, request: &Incoming, command: &str, data: ResponseData) -> Option<String>
+    {
+        match self {
+            Self::Lines => Some(Message::from(Response::new(request.id.clone(), command, data)).to_line()),
+            Self::JsonRpc if request.notification => None,
+            Self::JsonRpc => Some(format!(
+                r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                json(&request.id),
+                versioned(&json(&data))
+            )),
+        }
+    }
+
+    /// The line reporting `error` for the request with `id` (naming `command` when it is
+    /// known); `None` for a JSON-RPC notification.
+    #[must_use]
+    pub fn error(
+        self,
+        id: Option<&RequestId>,
+        notification: bool,
+        command: Option<&str>,
+        error: ErrorObject,
+    ) -> Option<String>
+    {
+        match self {
+            Self::Lines => Some(Message::from(ErrorEnvelope::new(id.cloned(), command.map(str::to_owned), error)).to_line()),
+            Self::JsonRpc if notification => None,
+            Self::JsonRpc => {
+                let data = RpcErrorData {
+                    version: PROTOCOL_VERSION,
+                    code: error.code,
+                    detail: &error.detail,
+                };
+                let object = RpcError {
+                    code: error.code.json_rpc_code(),
+                    message: &error.message,
+                    data,
+                };
+                Some(format!(r#"{{"jsonrpc":"2.0","id":{},"error":{}}}"#, json(&id), json(&object)))
+            }
+        }
+    }
+
+    /// The line announcing `event`.
+    #[must_use]
+    pub fn event(self, event: EventData) -> String
+    {
+        match self {
+            Self::Lines => Message::from(Event::new(event)).to_line(),
+            Self::JsonRpc => {
+                let (name, params) = event_parts(&event);
+                format!(
+                    r#"{{"jsonrpc":"2.0","method":"event/{name}","params":{}}}"#,
+                    versioned(&params)
+                )
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct RpcError<'a>
+{
+    code: i32,
+    message: &'a str,
+    data: RpcErrorData<'a>,
+}
+
+#[derive(Serialize)]
+struct RpcErrorData<'a>
+{
+    version: u32,
+    code: ErrorCode,
+    detail: &'a Option<Box<ferros_protocol::ErrorDetail>>,
+}
+
+/// `value` as compact JSON.
+fn json(value: &impl Serialize) -> String
+{
+    serde_json::to_string(value).expect("protocol values always serialize")
+}
+
+/// The JSON object `object` with `"version":1` as its first field.
+fn versioned(object: &str) -> String
+{
+    match object.strip_prefix('{') {
+        Some("}") => format!(r#"{{"version":{PROTOCOL_VERSION}}}"#),
+        Some(rest) => format!(r#"{{"version":{PROTOCOL_VERSION},{rest}"#),
+        None => object.to_owned(),
+    }
+}
+
+/// An event's name and its payload as a JSON object.
+fn event_parts(event: &EventData) -> (&'static str, String)
+{
+    match event {
+        EventData::Launched(started) => ("launched", json(started)),
+        EventData::Attached(started) => ("attached", json(started)),
+        EventData::Stopped(stop) => ("stopped", json(stop)),
+        EventData::Continued(continued) => ("continued", json(continued)),
+        EventData::Exited(exited) => ("exited", json(exited)),
+        EventData::Output(output) => ("output", json(output)),
+        EventData::OutputDropped(dropped) => ("output_dropped", json(dropped)),
+        EventData::Breakpoint(breakpoint) => ("breakpoint", json(breakpoint)),
+    }
+}
+
+/// The `id` of a request object, when it is a valid id.
+fn request_id(object: &Map<String, Value>) -> Option<RequestId>
+{
+    object.get("id").and_then(|id| serde_json::from_value(id.clone()).ok())
+}
+
+fn parse_lines(value: Value) -> Result<Incoming, Rejected>
+{
+    let Value::Object(object) = value else {
+        return Err(Rejected::new(
+            None,
+            ErrorCode::InvalidRequest,
+            "a request must be a JSON object",
+        ));
+    };
+    let id = request_id(&object);
+    let request: Request = serde_json::from_value(Value::Object(object))
+        .map_err(|error| Rejected::new(id.clone(), ErrorCode::InvalidRequest, error.to_string()))?;
+    request.check_version().map_err(|error| Rejected { id: id.clone(), error })?;
+    let args = match request.args {
+        None => String::new(),
+        Some(RequestArgs::Text(text)) => text,
+        Some(RequestArgs::Structured(map)) => {
+            args_object(&map).map_err(|message| Rejected::new(id.clone(), ErrorCode::InvalidArgument, message))?
+        }
+    };
+    Ok(Incoming {
+        id: request.id,
+        notification: false,
+        command: request.command,
+        args,
+    })
+}
+
+fn parse_rpc(value: Value) -> Result<Incoming, Rejected>
+{
+    let Value::Object(object) = value else {
+        return Err(Rejected::new(
+            None,
+            ErrorCode::InvalidRequest,
+            "a request must be a JSON object",
+        ));
+    };
+    // A request without "id" is a notification; "id": null is a request answered with a
+    // null id. Any other id must be a number or a string.
+    let (id, notification) = match object.get("id") {
+        None => (None, true),
+        Some(Value::Null) => (None, false),
+        Some(_) => match request_id(&object) {
+            Some(id) => (Some(id), false),
+            None => {
+                return Err(Rejected::new(
+                    None,
+                    ErrorCode::InvalidRequest,
+                    "\"id\" must be an unsigned integer, a string or null",
+                ));
+            }
+        },
+    };
+    if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Err(Rejected::new(id, ErrorCode::InvalidRequest, "\"jsonrpc\" must be \"2.0\""));
+    }
+    let Some(method) = object.get("method").and_then(Value::as_str) else {
+        return Err(Rejected::new(id, ErrorCode::InvalidRequest, "\"method\" must be a string"));
+    };
+    let args = match object.get("params") {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::Object(map)) => args_object(map),
+        Some(Value::Array(items)) => match items.as_slice() {
+            [] => Ok(String::new()),
+            [Value::String(text)] => Ok(text.clone()),
+            _ => Err("\"params\" must be [] or one string".to_owned()),
+        },
+        Some(_) => Err("\"params\" must be an object or an array".to_owned()),
+    };
+    match args {
+        Ok(args) => Ok(Incoming {
+            id,
+            notification,
+            command: method.to_owned(),
+            args,
+        }),
+        // A notification's error is not reported either, but the request is not run.
+        Err(message) => Err(Rejected::new(id, ErrorCode::InvalidArgument, message)),
+    }
+}
+
+/// The argument string of a structured `args`/`params` object: its `args` string, or
+/// nothing for an empty object.
+fn args_object(map: &Map<String, Value>) -> Result<String, String>
+{
+    match (map.get("args"), map.len()) {
+        (None, 0) => Ok(String::new()),
+        (Some(Value::String(text)), 1) => Ok(text.clone()),
+        _ => Err("structured arguments take one field, \"args\", a string in the command's syntax".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use ferros_protocol::payloads::{OutputDropped, Quit, QuitAction};
+
+    use super::*;
+
+    fn incoming(id: Option<RequestId>, command: &str, args: &str) -> Incoming
+    {
+        Incoming {
+            id,
+            notification: false,
+            command: command.to_owned(),
+            args: args.to_owned(),
+        }
+    }
+
+    #[test]
+    fn lines_requests_take_string_or_object_arguments()
+    {
+        let framing = Framing::Lines;
+        assert_eq!(
+            framing.parse(r#"{"version":1,"id":7,"command":"break","args":"main.rs:10"}"#),
+            Ok(incoming(Some(RequestId::Number(7)), "break", "main.rs:10"))
+        );
+        assert_eq!(
+            framing.parse(r#"{"id":"a","command":"b","args":{"args":"tick"}}"#),
+            Ok(incoming(Some(RequestId::from("a")), "b", "tick"))
+        );
+        assert_eq!(framing.parse(r#"{"command":"status"}"#), Ok(incoming(None, "status", "")));
+    }
+
+    #[test]
+    fn lines_rejections_keep_the_id_when_it_was_readable()
+    {
+        let framing = Framing::Lines;
+        let parse_error = framing.parse("{not json").expect_err("not JSON");
+        assert_eq!((parse_error.id, parse_error.error.code), (None, ErrorCode::ParseError));
+        let missing = framing.parse(r#"{"id":3}"#).expect_err("no command");
+        assert_eq!(
+            (missing.id, missing.error.code),
+            (Some(RequestId::Number(3)), ErrorCode::InvalidRequest)
+        );
+        let version = framing.parse(r#"{"version":2,"id":4,"command":"status"}"#).expect_err("v2");
+        assert_eq!(
+            (version.id, version.error.code),
+            (Some(RequestId::Number(4)), ErrorCode::UnsupportedVersion)
+        );
+        let args = framing
+            .parse(r#"{"id":5,"command":"break","args":{"file":"x"}}"#)
+            .expect_err("args");
+        assert_eq!(
+            (args.id, args.error.code),
+            (Some(RequestId::Number(5)), ErrorCode::InvalidArgument)
+        );
+        let array = framing.parse("[1]").expect_err("array");
+        assert_eq!(array.error.code, ErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn rpc_requests_notifications_and_params()
+    {
+        let framing = Framing::JsonRpc;
+        assert_eq!(
+            framing.parse(r#"{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"main.rs:10"}}"#),
+            Ok(incoming(Some(RequestId::Number(1)), "break", "main.rs:10"))
+        );
+        assert_eq!(
+            framing.parse(r#"{"jsonrpc":"2.0","id":"x","method":"bt","params":["2"]}"#),
+            Ok(incoming(Some(RequestId::from("x")), "bt", "2"))
+        );
+        assert_eq!(
+            framing.parse(r#"{"jsonrpc":"2.0","id":null,"method":"status"}"#),
+            Ok(incoming(None, "status", ""))
+        );
+        let notification = framing
+            .parse(r#"{"jsonrpc":"2.0","method":"interrupt"}"#)
+            .expect("notification");
+        assert!(notification.notification);
+        assert_eq!(notification.command, "interrupt");
+    }
+
+    #[test]
+    fn rpc_rejections()
+    {
+        let framing = Framing::JsonRpc;
+        let parse_error = framing.parse(r#"{"jsonrpc":"2.0","#).expect_err("truncated");
+        assert_eq!((parse_error.id, parse_error.error.code), (None, ErrorCode::ParseError));
+        let version = framing
+            .parse(r#"{"jsonrpc":"1.0","id":2,"method":"status"}"#)
+            .expect_err("1.0");
+        assert_eq!(
+            (version.id, version.error.code),
+            (Some(RequestId::Number(2)), ErrorCode::InvalidRequest)
+        );
+        let method = framing.parse(r#"{"jsonrpc":"2.0","id":3}"#).expect_err("no method");
+        assert_eq!(method.error.code, ErrorCode::InvalidRequest);
+        let id = framing
+            .parse(r#"{"jsonrpc":"2.0","id":1.5,"method":"status"}"#)
+            .expect_err("float id");
+        assert_eq!((id.id, id.error.code), (None, ErrorCode::InvalidRequest));
+        let params = framing
+            .parse(r#"{"jsonrpc":"2.0","id":4,"method":"break","params":7}"#)
+            .expect_err("params");
+        assert_eq!(params.error.code, ErrorCode::InvalidArgument);
+    }
+
+    #[test]
+    fn rpc_replies_and_events_have_the_documented_shape()
+    {
+        let framing = Framing::JsonRpc;
+        let request = incoming(Some(RequestId::Number(9)), "quit", "");
+        let quit = ResponseData::Quit(Quit {
+            action: QuitAction::None,
+            pid: None,
+        });
+        assert_eq!(
+            framing.response(&request, "quit", quit.clone()).as_deref(),
+            Some(r#"{"jsonrpc":"2.0","id":9,"result":{"version":1,"type":"quit","data":{"action":"none","pid":null}}}"#)
+        );
+        let notification = Incoming {
+            notification: true,
+            ..request
+        };
+        assert_eq!(framing.response(&notification, "quit", quit), None);
+        assert_eq!(
+            framing
+                .error(None, false, None, ErrorObject::new(ErrorCode::ParseError, "expected value"))
+                .as_deref(),
+            Some(
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"expected value","data":{"version":1,"code":"parse_error","detail":null}}}"#
+            )
+        );
+        assert_eq!(
+            framing.event(EventData::OutputDropped(OutputDropped { bytes: 3 })),
+            r#"{"jsonrpc":"2.0","method":"event/output_dropped","params":{"version":1,"bytes":3}}"#
+        );
+    }
+
+    #[test]
+    fn lines_replies_are_contract_v1_envelopes()
+    {
+        let framing = Framing::Lines;
+        let request = incoming(Some(RequestId::from("q")), "q", "");
+        let quit = ResponseData::Quit(Quit {
+            action: QuitAction::None,
+            pid: None,
+        });
+        assert_eq!(
+            framing.response(&request, "quit", quit).as_deref(),
+            Some(
+                r#"{"version":1,"kind":"response","id":"q","command":"quit","type":"quit","data":{"action":"none","pid":null}}"#
+            )
+        );
+        assert_eq!(
+            framing
+                .error(
+                    Some(&RequestId::Number(1)),
+                    false,
+                    Some("delete"),
+                    ErrorObject::new(ErrorCode::BreakpointNotFound, "no breakpoint 9")
+                )
+                .as_deref(),
+            Some(
+                r#"{"version":1,"kind":"error","id":1,"command":"delete","error":{"code":"breakpoint_not_found","message":"no breakpoint 9","detail":null}}"#
+            )
+        );
+    }
+}

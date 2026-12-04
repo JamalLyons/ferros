@@ -8,7 +8,7 @@ Ferros is a Rust debugger designed for macOS arm64. The long-form narrative is [
 ## Module map
 Cargo workspace members under `crates/`, one purpose each:
 
-- `ferros`: CLI: the REPL (`src/repl/`) and the `ferros dap` server (`src/dap/`). Names a platform crate only in `crates/ferros/src/platform.rs`.
+- `ferros`: CLI: the REPL (`src/repl/`), the interactive JSON-lines and `ferros rpc` request loop (`src/rpc/`), and the `ferros dap` server (`src/dap/`). Names a platform crate only in `crates/ferros/src/platform.rs`.
 - `ferros-core`: portable engine. No OS API, no object-file format, no OS `cfg`, no `unsafe`.
 - `ferros-macos`: macOS `Backend` and all Mach-O knowledge. The only crate allowed to use `unsafe`.
 - `ferros-tests`: fixture binaries, integration harness, tests that debug real processes.

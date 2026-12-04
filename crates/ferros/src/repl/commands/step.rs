@@ -1,9 +1,9 @@
 //! Source and instruction stepping.
 
 use ferros_core::controller::ResumeMode;
-use ferros_protocol::{ErrorCode, ResponseData};
+use ferros_protocol::ErrorCode;
 
-use super::{CommandError, CommandResult, ReplCommand, no_args};
+use super::{CommandError, CommandResult, ReplCommand, no_args, run_resuming};
 use crate::repl::Ctx;
 
 /// `stepi`: execute one instruction of the selected thread.
@@ -30,12 +30,18 @@ impl ReplCommand for StepInstruction
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        no_args("stepi", args)?;
-        let thread = ctx
-            .status()?
-            .selected_thread
-            .ok_or_else(|| CommandError::new(ErrorCode::NoThreadSelected, "no thread is selected"))?;
-        Ok(ResponseData::Stop(ctx.resume_and_wait(Some(thread))?))
+        run_resuming(self, ctx, args)
+    }
+
+    fn resume_mode(&self, ctx: &Ctx<'_>, args: &str) -> Option<Result<ResumeMode, CommandError>>
+    {
+        Some(no_args("stepi", args).and_then(|()| {
+            let thread = ctx
+                .status()?
+                .selected_thread
+                .ok_or_else(|| CommandError::new(ErrorCode::NoThreadSelected, "no thread is selected"))?;
+            Ok(ResumeMode::StepInstruction(thread))
+        }))
     }
 }
 
@@ -54,8 +60,10 @@ macro_rules! source_command {
             fn summary(&self) -> &'static str { $summary }
             fn help(&self) -> &'static str { $help }
             fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
-                no_args(self.names()[0], args)?;
-                Ok(ResponseData::Stop(ctx.run_program(ResumeMode::$method)?))
+                run_resuming(self, ctx, args)
+            }
+            fn resume_mode(&self, _ctx: &Ctx<'_>, args: &str) -> Option<Result<ResumeMode, CommandError>> {
+                Some(no_args(self.names()[0], args).map(|()| ResumeMode::$method))
             }
         }
     };

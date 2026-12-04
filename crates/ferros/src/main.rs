@@ -1,7 +1,9 @@
 mod dap;
 mod platform;
 mod repl;
+mod rpc;
 
+use std::collections::VecDeque;
 use std::io::{self, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,6 +17,7 @@ use ferros_utils::{LogFormat, LogLevel, info, log_directory, start_file_logging}
 use crate::platform::create_session;
 use crate::repl::jobs::JobControl;
 use crate::repl::{Debugger, Input, Target};
+use crate::rpc::wire::Framing;
 
 /// A Rust debugger for macOS arm64.
 #[derive(Parser, Debug)]
@@ -74,8 +77,43 @@ enum Commands
         #[arg(long, value_name = "PORT")]
         port: Option<u16>,
     },
+    /// Serve JSON-RPC 2.0 on stdio for one launched or attached program
+    ///
+    /// Reads one JSON-RPC request per line on stdin (`method` is a command name, `params`
+    /// `{"args": "<arguments>"}`) and writes one response or `event/<name>` notification
+    /// per line on stdout. Requests are served while the program runs.
+    Rpc
+    {
+        #[command(subcommand)]
+        target: RpcTarget,
+    },
     /// Print the directory that holds the Ferros log files
     FindLogs,
+}
+
+/// What `ferros rpc` debugs.
+#[derive(Subcommand, Debug)]
+enum RpcTarget
+{
+    /// Launch a program, stopped at its entry; its stdout and stderr become
+    /// `event/output` notifications
+    Launch
+    {
+        /// Feed FILE to the program's stdin (otherwise /dev/null)
+        #[arg(long, value_name = "FILE")]
+        stdin: Option<PathBuf>,
+        /// Path to the executable to launch
+        program: PathBuf,
+        /// Arguments passed to the program (after `--`)
+        #[arg(last = true, value_name = "ARGS")]
+        args: Vec<String>,
+    },
+    /// Attach to a running process by PID
+    Attach
+    {
+        /// Process ID (PID) to attach to
+        pid: u32,
+    },
 }
 
 /// Where a launched program's standard streams go.
@@ -110,8 +148,9 @@ struct Script
     /// Run CMD (repeatable; runs after --batch), then end the session
     #[arg(long = "command", short = 'c', value_name = "CMD")]
     commands: Vec<String>,
-    /// Emit contract v1 JSON lines on stdout instead of plain text; requires --batch
-    /// or --command. On launch it also turns on output capture
+    /// Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or
+    /// --command, read one JSON request per line on stdin, served while the program runs.
+    /// On launch it also turns on output capture
     #[arg(long)]
     json: bool,
 }
@@ -145,14 +184,22 @@ fn main() -> ExitCode
     code
 }
 
-fn report_error(json: bool, code: ErrorCode, message: impl Into<String>)
+/// Report a failure before the session starts: on stdout in the wire format when there
+/// is one, otherwise as `error: <message>` on stderr.
+fn report_error(wire: Option<Framing>, code: ErrorCode, message: impl Into<String>)
 {
     let message = message.into();
-    if json {
-        let mut out = io::stdout().lock();
-        let _ = repl::json::write_error(&mut out, None, ErrorObject::new(code, message));
-    } else {
-        eprintln!("error: {message}");
+    match wire {
+        Some(framing) => write_wire_error(framing, &mut io::stdout().lock(), ErrorObject::new(code, message)),
+        None => eprintln!("error: {message}"),
+    }
+}
+
+/// Write `error`, answering no request, in `framing` to `out`.
+fn write_wire_error(framing: Framing, out: &mut dyn io::Write, error: ErrorObject)
+{
+    if let Some(line) = framing.error(None, false, None, error) {
+        let _ = writeln!(out, "{line}").and_then(|()| out.flush());
     }
 }
 
@@ -170,15 +217,18 @@ fn parse_logging(cli: &Cli) -> Result<(Option<LogLevel>, LogFormat), String>
 fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 {
     let cli = Cli::parse();
-    let json = match &cli.command {
-        Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json,
-        Commands::FindLogs | Commands::Dap { .. } => false,
+    // The wire format of stdout: contract v1 JSON lines for `--json`, JSON-RPC for `rpc`.
+    let wire = match &cli.command {
+        Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
+        Commands::Rpc { .. } => Some(Framing::JsonRpc),
+        Commands::FindLogs | Commands::Dap { .. } => None,
     };
+    let json = wire.is_some();
 
     let (level, format) = match parse_logging(&cli) {
         Ok(parsed) => parsed,
         Err(error) => {
-            report_error(json, ErrorCode::InvalidArgument, error);
+            report_error(wire, ErrorCode::InvalidArgument, error);
             return ExitCode::FAILURE;
         }
     };
@@ -186,24 +236,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     let (script, mut target, stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
         Commands::Dap { port } => return run_dap(logging, level, format, port),
-        Commands::Launch {
-            script,
-            streams,
-            program,
-            args,
-        } => {
-            let spec = LaunchSpec::new(absolute(&program))
-                .args(args)
-                .process_group(ProcessGroup::New);
-            (
-                script,
-                Target::Launch(spec),
-                streams.stdin,
-                streams.terminal,
-                streams.capture_output || json,
-            )
-        }
-        Commands::Attach { script, pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
+        command => session_parts(command, json),
     };
 
     // Logs go to a file so the session output stays deterministic (no timestamps, no colour).
@@ -219,19 +252,15 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     let lines = match script.lines() {
         Ok(lines) => lines,
         Err(error) => {
-            report_error(json, ErrorCode::IoError, error.to_string());
+            report_error(wire, ErrorCode::IoError, error.to_string());
             return ExitCode::FAILURE;
         }
     };
 
     // Decided before the launch: the program's stdin depends on where commands come from.
     let mode = Mode::of(lines, io::stdin().is_terminal());
-    if json && !matches!(mode, Mode::Batch(_)) {
-        report_error(json, ErrorCode::InvalidArgument, "--json requires --batch or --command");
-        return ExitCode::FAILURE;
-    }
     if json && give_terminal {
-        report_error(json, ErrorCode::InvalidArgument, "--json cannot be used with --terminal");
+        report_error(wire, ErrorCode::InvalidArgument, "--json cannot be used with --terminal");
         return ExitCode::FAILURE;
     }
     if let Target::Launch(spec) = &mut target {
@@ -239,7 +268,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         if let Some(path) = &stdin_file
             && let Err(error) = std::fs::File::open(path)
         {
-            report_error(json, ErrorCode::IoError, format!("{}: {error}", path.display()));
+            report_error(wire, ErrorCode::IoError, format!("{}: {error}", path.display()));
             return ExitCode::FAILURE;
         }
         spec.stdin = debuggee_stdin(stdin_file, &mode, json);
@@ -249,7 +278,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         Ok(jobs) => jobs,
         Err(error) => {
             report_error(
-                json,
+                wire,
                 ErrorCode::OsError,
                 format!("--terminal needs ferros in the foreground of a terminal on stdin: {error}"),
             );
@@ -261,7 +290,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         match platform::stdio_capture() {
             Ok(capture) => Some(capture),
             Err(error) => {
-                report_error(json, ErrorCode::OsError, format!("--capture-output: {error}"));
+                report_error(wire, ErrorCode::OsError, format!("--capture-output: {error}"));
                 return ExitCode::FAILURE;
             }
         }
@@ -269,10 +298,47 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         None
     };
 
-    if run_session(target, mode, &mut *jobs, capture, json) {
+    if run_session(target, mode, &mut *jobs, capture, wire) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// What a `launch`, `attach` or `rpc` command debugs, and how: the script, the target,
+/// the program's stdin file, whether it gets the terminal and whether its output is
+/// captured (always with a wire format, `json`).
+fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathBuf>, bool, bool)
+{
+    let launch = |program: &Path, args: Vec<String>| {
+        Target::Launch(LaunchSpec::new(absolute(program)).args(args).process_group(ProcessGroup::New))
+    };
+    match command {
+        Commands::Launch {
+            script,
+            streams,
+            program,
+            args,
+        } => (
+            script,
+            launch(&program, args),
+            streams.stdin,
+            streams.terminal,
+            streams.capture_output || json,
+        ),
+        Commands::Attach { script, pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
+        Commands::Rpc { target } => {
+            let script = Script {
+                batch: None,
+                commands: Vec::new(),
+                json: true,
+            };
+            match target {
+                RpcTarget::Launch { stdin, program, args } => (script, launch(&program, args), stdin, false, true),
+                RpcTarget::Attach { pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
+            }
+        }
+        Commands::FindLogs | Commands::Dap { .. } => unreachable!("handled before a session is started"),
     }
 }
 
@@ -367,12 +433,16 @@ fn debuggee_stdin(file: Option<PathBuf>, mode: &Mode, json: bool) -> StdioSpec
 }
 
 /// Start the session and run the command loop. Returns `true` when nothing failed.
+///
+/// With a `wire` format, stdout carries only that format: errors before the loop are
+/// written there, the `launched`/`attached` event comes first, and stdin (unless the
+/// commands come from `--batch`/`--command`) is read by the request loop ([`rpc::run`]).
 fn run_session(
     target: Target,
     mode: Mode,
     jobs: &mut dyn JobControl,
     capture: Option<Box<dyn ferros_core::controller::StdioCapture>>,
-    json: bool,
+    wire: Option<Framing>,
 ) -> bool
 {
     let stdout = io::stdout();
@@ -380,9 +450,12 @@ fn run_session(
     let mut out = stdout.lock();
     let mut err = stderr.lock();
 
+    // The request loop reads stdin on its own thread; there is no line editor or prompt.
+    let requests = wire.is_some() && !matches!(mode, Mode::Batch(_));
     let stdin = io::stdin();
     let input = match mode {
         Mode::Batch(lines) => Input::Lines(lines.into()),
+        Mode::Terminal | Mode::Pipe if requests => Input::Lines(VecDeque::new()),
         Mode::Terminal => match repl::editor() {
             Ok(editor) => editor,
             Err(error) => {
@@ -402,46 +475,49 @@ fn run_session(
     let (mut debugger, message) = match started {
         Ok(started) => started,
         Err(error) => {
-            if json {
-                let _ = repl::json::write_error(&mut out, None, ErrorObject::from(&error));
-            } else {
-                let _ = writeln!(err, "error: {error}");
+            match wire {
+                Some(framing) => write_wire_error(framing, &mut out, ErrorObject::from(&error)),
+                None => {
+                    let _ = writeln!(err, "error: {error}");
+                }
             }
             return false;
         }
     };
     info!("{message}");
-    if json {
-        let pid = match debugger.controller.status() {
-            Ok(status) => {
-                let Some(pid) = status.pid else {
-                    let _ = repl::json::write_error(
-                        &mut out,
-                        None,
-                        ErrorObject::new(ErrorCode::InternalError, "started session has no pid"),
-                    );
-                    return false;
-                };
-                pid
-            }
-            Err(error) => {
-                let _ = repl::json::write_error(&mut out, None, ErrorObject::from(&error));
-                return false;
-            }
-        };
-        if let Err(error) = repl::json::write_event(&mut out, repl::json::started_event(launched, pid)) {
-            let _ = writeln!(err, "error: {error}");
+    let Some(framing) = wire else {
+        let _ = writeln!(out, "{message}");
+        if matches!(&input, Input::Editor(..)) {
+            let _ = writeln!(out, "Type 'help' for the commands; 'quit' or Ctrl-D ends the session.");
+        }
+        return repl::run(&mut debugger, input, &mut out, &mut err, &interrupt, jobs);
+    };
+
+    let pid = match debugger.controller.status().map(|status| status.pid) {
+        Ok(Some(pid)) => pid,
+        Ok(None) => {
+            write_wire_error(
+                framing,
+                &mut out,
+                ErrorObject::new(ErrorCode::InternalError, "started session has no pid"),
+            );
             return false;
         }
-        return repl::run_json(&mut debugger, input, &mut out, &mut err, &interrupt, jobs);
+        Err(error) => {
+            write_wire_error(framing, &mut out, ErrorObject::from(&error));
+            return false;
+        }
+    };
+    let started = framing.event(repl::json::started_event(launched, pid));
+    if let Err(error) = writeln!(out, "{started}").and_then(|()| out.flush()) {
+        let _ = writeln!(err, "error: {error}");
+        return false;
     }
-
-    let _ = writeln!(out, "{message}");
-
-    if matches!(&input, Input::Editor(..)) {
-        let _ = writeln!(out, "Type 'help' for the commands; 'quit' or Ctrl-D ends the session.");
+    if requests {
+        drop(input);
+        return rpc::run(&mut debugger, framing, io::BufReader::new(stdin), &mut out, &interrupt);
     }
-    repl::run(&mut debugger, input, &mut out, &mut err, &interrupt, jobs)
+    repl::run_json(&mut debugger, input, &mut out, &mut err, &interrupt, jobs)
 }
 
 #[cfg(test)]
@@ -482,8 +558,19 @@ mod tests
     }
 
     #[test]
+    fn rpc_takes_a_launch_or_attach_target()
+    {
+        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "/bin/true", "--", "a"]).is_ok());
+        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "--stdin", "in.txt", "/bin/true"]).is_ok());
+        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "attach", "123"]).is_ok());
+        assert!(Cli::try_parse_from(["ferros", "rpc"]).is_err());
+        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "--json", "/bin/true"]).is_err());
+    }
+
+    #[test]
     fn json_flag_is_accepted_on_launch_and_attach_and_rejected_elsewhere()
     {
+        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--json", "/bin/true"]).is_ok());
         assert!(Cli::try_parse_from(vec!["ferros", "launch", "--json", "-c", "status", "/bin/true"]).is_ok());
         assert!(Cli::try_parse_from(vec!["ferros", "attach", "--json", "-c", "status", "123"]).is_ok());
         assert!(Cli::try_parse_from(["ferros", "find-logs", "--json"]).is_err());

@@ -98,7 +98,7 @@ The REPL in [`crates/ferros/src/repl/`](https://github.com/JamalLyons/ferros/tre
 `ferros-protocol` holds JSON contract v1: serde types for request, response, event, and error envelopes, each tagged `"version": 1`, plus `stop`, `error`, breakpoint, frame, and variable payloads built from engine types. It depends only on `ferros-core`, `serde`, and `serde_json`, and does no I/O. Golden tests pin every field name.
 
 <Aside type="note">
-`ferros launch` and `ferros attach` emit these messages as JSON lines with `--json` and `--batch` or `--command`. `ferros dap` serves editors over the Debug Adapter Protocol. An interactive JSON-lines mode and a JSON-RPC mode are still to come in Phase 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)). The design is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
+`ferros launch` and `ferros attach` emit these messages as JSON lines with `--json`: for `--batch` or `--command`, or as a long-lived session that reads one JSON request per line on stdin. `ferros rpc` serves the same commands as JSON-RPC 2.0 on stdio. `ferros dap` serves editors over the Debug Adapter Protocol. The design is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 </Aside>
 
 ## Values

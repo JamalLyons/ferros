@@ -514,7 +514,7 @@ Both machine CLI modes share the same `ferros-protocol` response, event, and err
   - Exits with status `1` if any command failed, `0` otherwise.
 - **Interactive JSON-lines mode (`ferros launch --json <prog>` or `ferros attach --json <pid>` with no `--batch`/`--command`):**
   - Reads one JSON request line per `\n` from stdin via a dedicated reader thread (`crates/ferros/src/rpc/`).
-  - Writes one JSON envelope line per `\n` to stdout (synchronized behind one stdout writer lock so asynchronous events never interleave mid-line with responses).
+  - Writes one JSON envelope line per `\n` to stdout (one loop owns stdout, so asynchronous events never interleave mid-line with responses).
   - Requests (`interrupt`, `status`, `break`, `kill`) can arrive and execute while the target is running.
 
 ### 2. JSON-RPC 2.0 Stdio Loop (`ferros rpc`)
@@ -529,6 +529,18 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 - **Error response:** `{ "jsonrpc": "2.0", "id": 1, "error": { "code": -32008, "message": "No breakpoint with id 99", "data": { "version": 1, "code": "breakpoint_not_found", "detail": { "breakpoint_id": 99 } } } }`.
 - **Asynchronous notifications (no `id`):** `{ "jsonrpc": "2.0", "method": "event/stopped", "params": { "version": 1, ...Stop... } }`, and similarly `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`, `event/breakpoint`.
 - **Resilience:** Malformed JSON on stdin returns a `-32700` Parse Error response (`id: null`) and keeps the session alive.
+
+### 3. As implemented ([#457](https://github.com/JamalLyons/ferros/issues/457))
+
+Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` holds the two framings). A reader thread sends stdin lines over a channel; the loop owns the controller and stdout, and between requests writes the controller's queued events, so every output line is one whole object.
+
+- **Requests:** JSON lines take `args` as the CLI string or `{"args": "..."}`; JSON-RPC takes `params` as `{"args": "..."}`, `["..."]`, `[]` or absent. `method`/`command` is any command name or alias; the reply names the canonical command.
+- **Resuming commands** (`continue`, `run` from the entry stop, `next`, `step`, `finish`, `stepi`) resume and answer at once with a `status` payload (`state: "running"`, `at_entry: false`). Their stop is reported once, as a `stopped` or `exited` event after the answer (no request is waiting on it, per "One stop record per stop").
+- **`interrupt` while running** is answered with the `stop` it caused when that stop arrives (the stop is not also an event); while stopped it answers `status`.
+- **`kill` and `quit`** answer with their `stop` / `quit` payload; the `exited` the controller publishes for them is not repeated as an event. The end of stdin releases the process as `quit` does, with no reply.
+- **Order:** events a request caused before its stop (`continued`, output drained by a kill) precede its reply; a stop published after the request follows the reply.
+- **JSON-RPC notifications** (no `id`) run and get no reply, not even an error; `"id": null` is a request answered with `id: null`. A non-integer, non-string id is `invalid_request` (`-32600`) with `id: null`.
+- **Exit status:** `0` unless reading stdin, writing stdout, or the final release failed; failed requests are reported in band only.
 
 ---
 

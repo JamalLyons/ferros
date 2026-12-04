@@ -45,9 +45,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ferros_core::backend::ProcessGroup;
 pub use ferros_core::controller::Target;
 use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture};
-use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent, ThreadId};
+use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent};
 use ferros_protocol::payloads::Quit;
-use ferros_protocol::{ErrorCode, ErrorObject, ResponseData, Stop};
+use ferros_protocol::{ErrorCode, ResponseData, Stop};
 use ferros_utils::warn;
 
 use self::commands::CommandError;
@@ -62,6 +62,9 @@ pub enum OutputFormat
     Text,
     /// Contract v1 JSON lines on `out`, no prompts or command echoes.
     Json,
+    /// The request loop of interactive JSON-lines and JSON-RPC ([`crate::rpc`]), which
+    /// reads the controller's events itself: commands leave them queued and write nothing.
+    Rpc,
 }
 
 /// The prompt printed before each command.
@@ -144,6 +147,26 @@ impl Debugger
         // A running attached process is interrupted and released when the controller is
         // dropped; the loop never leaves one running.
         Ok(Quit::from(self.controller.release()?))
+    }
+
+    /// The `stop` object for `event`, with what the session knows about it (the hit
+    /// breakpoint, the pc, the source position and its text) and whether continuing
+    /// passes its signal on.
+    ///
+    /// # Errors
+    ///
+    /// The controller thread has stopped.
+    pub fn stop(&self, event: &StopEvent) -> Result<Stop, CommandError>
+    {
+        let details = self.controller.stop_details(event.clone())?;
+        let suppressed = match event {
+            StopEvent::Signal { signal, .. } => self.terminal_signals.suppress_on_continue.contains(signal),
+            _ => false,
+        };
+        Ok(Stop::from(event)
+            .with_details(&details)
+            .with_suppressed(suppressed)
+            .with_source_line(output::source_text(&details.position).as_deref()))
     }
 
     /// The plain-text renderer for this platform's signals.
@@ -241,22 +264,6 @@ impl Ctx<'_>
         Ok(data)
     }
 
-    /// Resume the stopped process (or step `step`) and wait for the next stop.
-    ///
-    /// A held `SIGINT` or `SIGTSTP` is not passed back to the program, any other held
-    /// signal is (the controller's `suppress_on_continue`). A fault holds no signal, so
-    /// continuing after one delivers nothing for it (signals still held for other threads
-    /// are passed on) and the program retries the faulting instruction. See
-    /// [`run_program`](Self::run_program) for Ctrl-C and Ctrl-Z.
-    ///
-    /// # Errors
-    ///
-    /// The session's resume, step or wait error.
-    pub fn resume_and_wait(&mut self, step: Option<ThreadId>) -> Result<Stop, CommandError>
-    {
-        self.run_program(step.map_or(ResumeMode::Continue, ResumeMode::StepInstruction))
-    }
-
     /// Drain captured output already published and write it to `out` (JSON) or `err`
     /// (plain text).
     pub fn emit_queued_output(&mut self)
@@ -264,6 +271,7 @@ impl Ctx<'_>
         match self.format {
             OutputFormat::Json => emit_queued_json(&self.debugger.controller, self.out),
             OutputFormat::Text => self.debugger.print_queued_output(self.err),
+            OutputFormat::Rpc => {}
         }
     }
 
@@ -278,6 +286,11 @@ impl Ctx<'_>
     }
 
     /// Let the program run with `mode` (a resume or a step) and wait for the next stop.
+    ///
+    /// A held `SIGINT` or `SIGTSTP` is not passed back to the program on a continue, any
+    /// other held signal is (the controller's `suppress_on_continue`). A fault holds no
+    /// signal, so continuing after one delivers nothing for it (signals still held for
+    /// other threads are passed on) and the program retries the faulting instruction.
     ///
     /// A pending Ctrl-C from before the start is forgotten; one pressed while the process
     /// runs interrupts it. Ctrl-Z while it runs interrupts it too and sets
@@ -311,6 +324,9 @@ impl Ctx<'_>
                         let _ = json::write_controller_event(out, &event);
                     }
                     OutputFormat::Text => print_text_event(&event, err),
+                    // The request loop resumes through `ReplCommand::resume_mode` and never
+                    // waits here.
+                    OutputFormat::Rpc => {}
                 }
             });
         let suspend = self.jobs.program_stopped();
@@ -343,15 +359,7 @@ impl Ctx<'_>
     /// The controller thread has stopped.
     pub fn stop(&self, event: &StopEvent) -> Result<Stop, CommandError>
     {
-        let details = self.debugger.controller.stop_details(event.clone())?;
-        let suppressed = match event {
-            StopEvent::Signal { signal, .. } => self.debugger.terminal_signals.suppress_on_continue.contains(signal),
-            _ => false,
-        };
-        Ok(Stop::from(event)
-            .with_details(&details)
-            .with_suppressed(suppressed)
-            .with_source_line(output::source_text(&details.position).as_deref()))
+        self.debugger.stop(event)
     }
 }
 
@@ -524,6 +532,7 @@ fn release_with_format(
     match format {
         OutputFormat::Text => debugger.print_queued_output(err),
         OutputFormat::Json => emit_queued_json(&debugger.controller, out),
+        OutputFormat::Rpc => {}
     }
     finished.map_err(|error| {
         let mut error = CommandError::from(error);
@@ -593,18 +602,8 @@ fn run_with_format<R: BufRead>(
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(error) => {
-                match format {
-                    OutputFormat::Json => {
-                        let _ = json::write_error(
-                            out,
-                            None,
-                            ErrorObject::new(ErrorCode::IoError, format!("reading commands: {error}")),
-                        );
-                    }
-                    OutputFormat::Text => {
-                        let _ = writeln!(err, "error: reading commands: {error}");
-                    }
-                }
+                let error = CommandError::new(ErrorCode::IoError, format!("reading commands: {error}"));
+                report_failure(format, out, err, None, error);
                 ok = false;
                 break;
             }
@@ -628,14 +627,16 @@ fn run_with_format<R: BufRead>(
                 OutputFormat::Text => out
                     .write_all(text.render(command, ran.args, &data).as_bytes())
                     .map_err(CommandError::from),
-                OutputFormat::Json => json::write_response(out, command, data).map_err(CommandError::from),
+                OutputFormat::Json | OutputFormat::Rpc => {
+                    json::write_response(out, command, data).map_err(CommandError::from)
+                }
             },
             (Ok(_), None) => Ok(()),
             (Err(error), _) => Err(error),
         };
         let suspended = match (suspend, format) {
             (Some(Ok(true)), OutputFormat::Text) => suspend_after(out, jobs),
-            (Some(Ok(true)), OutputFormat::Json) => jobs.suspend().map_err(|error| job_error(&error)),
+            (Some(Ok(true)), OutputFormat::Json | OutputFormat::Rpc) => jobs.suspend().map_err(|error| job_error(&error)),
             (Some(Err(error)), _) => Err(job_error(&error)),
             (Some(Ok(false)) | None, _) => Ok(()),
         };
@@ -645,15 +646,7 @@ fn run_with_format<R: BufRead>(
         let _ = out.flush();
         if let Err(error) = outcome {
             ok = false;
-            match format {
-                OutputFormat::Json => {
-                    let _ = json::write_error(out, ran.command, error.0);
-                }
-                OutputFormat::Text => {
-                    let _ = writeln!(err, "error: {error}");
-                    let _ = err.flush();
-                }
-            }
+            report_failure(format, out, err, ran.command, error);
         }
         if quit {
             break;
@@ -669,20 +662,28 @@ fn run_with_format<R: BufRead>(
             }
             Err(error) => {
                 ok = false;
-                match format {
-                    OutputFormat::Json => {
-                        let _ = json::write_error(out, None, error.0);
-                    }
-                    OutputFormat::Text => {
-                        let _ = writeln!(err, "error: {error}");
-                    }
-                }
+                report_failure(format, out, err, None, error);
             }
         }
     }
     let _ = out.flush();
     let _ = err.flush();
     ok
+}
+
+/// Report a failed command (named `command` when known): an `error` JSON line on `out`,
+/// or `error: <message>` on `err`.
+fn report_failure(format: OutputFormat, out: &mut dyn Write, err: &mut dyn Write, command: Option<&str>, error: CommandError)
+{
+    match format {
+        OutputFormat::Json | OutputFormat::Rpc => {
+            let _ = json::write_error(out, command, error.0);
+        }
+        OutputFormat::Text => {
+            let _ = writeln!(err, "error: {error}");
+            let _ = err.flush();
+        }
+    }
 }
 
 #[cfg(test)]

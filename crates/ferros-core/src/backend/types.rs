@@ -348,6 +348,19 @@ impl LaunchSpec
     }
 }
 
+/// What [`Backend::detach`](super::Backend::detach) leaves the released target doing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum DetachMode
+{
+    /// The target keeps running, even one that was job-control stopped before attach.
+    #[default]
+    Resume,
+    /// The target stays stopped after the debugger lets go, in a state that another
+    /// debugger can attach to or a job-control continue (`SIGCONT`) resumes. The
+    /// backend documents how it stops the process.
+    LeaveSuspended,
+}
+
 /// What one thread does when the target is resumed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadAction

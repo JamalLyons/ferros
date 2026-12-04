@@ -111,7 +111,9 @@ fn detach_preserves_a_new_signal_racing_its_private_stop()
             backend.attach(target.pid()).expect("attach");
             backend.reply_fault_injector().race_next_private_stop(separate);
             let began = Instant::now();
-            backend.detach().expect("detach despite racing signal");
+            backend
+                .detach(ferros_core::DetachMode::Resume)
+                .expect("detach despite racing signal");
             assert!(began.elapsed() < Duration::from_secs(2));
             observer.wait("handled");
         }
@@ -134,7 +136,10 @@ fn fallback_detach_releases_its_private_stop_and_preserves_racing_signals()
             let probe = backend.reply_fault_injector();
             probe.race_next_private_stop(separate);
             probe.fail_next_detach_handshake();
-            assert!(matches!(backend.detach(), Err(BackendError::DetachCleanup(_))));
+            assert!(matches!(
+                backend.detach(ferros_core::DetachMode::Resume),
+                Err(BackendError::DetachCleanup(_))
+            ));
             // No rescue signal: both handler acknowledgements must come from
             // fallback cleanup and the signal racing its private stop.
             observer.wait_released(target.pid());
@@ -155,7 +160,7 @@ fn detach_releases_the_target_even_if_a_racing_signal_cannot_be_replayed()
         probe.race_next_private_stop(true);
         probe.fail_next_handshake_signal_requeue();
         assert!(matches!(
-            backend.detach(),
+            backend.detach(ferros_core::DetachMode::Resume),
             Err(ferros_core::backend::BackendError::DetachCleanup(_))
         ));
         observer.wait("continued");

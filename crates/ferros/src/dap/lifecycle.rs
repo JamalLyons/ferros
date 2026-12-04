@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use ferros_core::backend::{Environment, ProcessGroup, StdioSpec};
+use ferros_core::backend::{DetachMode, Environment, ProcessGroup, StdioSpec};
 use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::{LaunchSpec, ProcessId, SessionState};
 use ferros_protocol::dap::{
@@ -53,6 +53,7 @@ pub(super) fn capabilities() -> Capabilities
         supports_function_breakpoints: true,
         supports_terminate_request: true,
         supports_evaluate_for_hovers: true,
+        support_suspend_debuggee: true,
         ..Capabilities::default()
     }
 }
@@ -238,21 +239,35 @@ fn threads(server: &mut Server, _request: &Request) -> Reply
 }
 
 /// End the session: kill the debuggee when `terminateDebuggee` says so (by default a
-/// launched one), otherwise detach it so it keeps running. Every event the controller
-/// published up to the kill or detach (the program's last output, its exit) is written,
-/// then `terminated`, then the response: a client ends the session at the response and
-/// may not read what follows it.
+/// launched one), otherwise detach it so it keeps running, or stays stopped with
+/// `suspendDebuggee`. Every event the controller published up to the kill or detach (the
+/// program's last output, its exit) is written, then `terminated`, then the response: a
+/// client ends the session at the response and may not read what follows it.
+///
+/// `suspendDebuggee` is refused, before anything changes, for a launched program that is
+/// not terminated: ferros is its parent and started it in a new process group, so once
+/// the adapter exits the group is orphaned with a stopped member, and the kernel's
+/// `SIGHUP` would end the program anyway.
 fn disconnect(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: DisconnectArguments = arguments(request)?;
-    server.finished = true;
     let Some(debuggee) = &server.debuggee else {
+        server.finished = true;
         return Ok(None);
     };
     let launched = debuggee.launched;
     let status = debuggee.controller.status().map_err(|error| error.to_string())?;
+    let terminate = arguments.terminate_debuggee.unwrap_or(launched);
+    let suspend = arguments.suspend_debuggee.unwrap_or(false);
+    if status.pid.is_some() && !terminate && suspend && launched {
+        return Err(
+            "suspendDebuggee is supported only for an attached process; a launched one can be terminated or left running"
+                .to_owned(),
+        );
+    }
+    server.finished = true;
     if status.pid.is_some() {
-        if arguments.terminate_debuggee.unwrap_or(launched) {
+        if terminate {
             controller(server)?.kill().map_err(|error| error.to_string())?;
         } else {
             if status.running || status.state == SessionState::Running {
@@ -260,7 +275,12 @@ fn disconnect(server: &mut Server, request: &Request) -> Reply
             }
             let controller = controller(server)?;
             if controller.status().map_err(|error| error.to_string())?.pid.is_some() {
-                controller.detach().map_err(|error| error.to_string())?;
+                let mode = if suspend {
+                    DetachMode::LeaveSuspended
+                } else {
+                    DetachMode::Resume
+                };
+                controller.detach_with(mode).map_err(|error| error.to_string())?;
             }
         }
     }

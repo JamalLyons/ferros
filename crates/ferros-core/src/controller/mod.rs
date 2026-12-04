@@ -138,7 +138,7 @@ use std::time::Duration;
 pub use self::events::OUTPUT_EVENT_OVERHEAD;
 pub use self::inspect::{Evaluation, NodeEvaluation, RenderedValue, StopDetails, ValueOrigin};
 pub use self::stdio::{CaptureEndpoints, CapturedStream, Output, OutputStream, StdioCapture, StreamProbe};
-use crate::backend::{LaunchSpec, LoadedImage, StopEvent};
+use crate::backend::{DetachMode, LaunchSpec, LoadedImage, StopEvent};
 use crate::error::{DebuggerError, Result};
 use crate::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, Session, SessionState};
 use crate::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
@@ -326,8 +326,9 @@ pub enum Request
     /// Terminate the program. Answered with [`Response::Killed`]; also published as
     /// [`ControllerEvent::Exited`].
     Kill,
-    /// Detach from the stopped program. Answered with [`Response::Done`].
-    Detach,
+    /// Detach from the stopped program, leaving it running or stopped as the mode says
+    /// ([`Session::detach_with`]). Answered with [`Response::Done`].
+    Detach(DetachMode),
     /// Kill a launched process or detach a stopped attached one. Answered with
     /// [`Response::Released`].
     Release,
@@ -812,14 +813,26 @@ impl Controller
         }
     }
 
-    /// Detach from the stopped program ([`Request::Detach`]).
+    /// Detach from the stopped program, which keeps running
+    /// ([`Request::Detach`] with [`DetachMode::Resume`]).
     ///
     /// # Errors
     ///
     /// The session's detach error.
     pub fn detach(&self) -> Result<()>
     {
-        match self.request(Request::Detach)? {
+        self.detach_with(DetachMode::Resume)
+    }
+
+    /// Detach from the stopped program, leaving it running or stopped as `mode` says
+    /// ([`Request::Detach`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's detach error.
+    pub fn detach_with(&self, mode: DetachMode) -> Result<()>
+    {
+        match self.request(Request::Detach(mode))? {
             Response::Done => Ok(()),
             other => Err(unexpected(&other)),
         }

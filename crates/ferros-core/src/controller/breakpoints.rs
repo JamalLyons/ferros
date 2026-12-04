@@ -315,6 +315,6 @@ fn holds_stop(request: &Request) -> bool
 {
     matches!(
         request,
-        Request::Detach | Request::Kill | Request::Release | Request::Start(_) | Request::Relaunch
+        Request::Detach(_) | Request::Kill | Request::Release | Request::Start(_) | Request::Relaunch
     )
 }

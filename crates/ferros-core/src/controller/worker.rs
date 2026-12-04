@@ -285,8 +285,8 @@ impl Worker
                 Ok(Response::Done)
             }
             Request::Kill => self.kill().map(Response::Killed),
-            Request::Detach => {
-                self.session.detach()?;
+            Request::Detach(mode) => {
+                self.session.detach_with(mode)?;
                 self.running = false;
                 self.clear_run();
                 self.abandon_output();

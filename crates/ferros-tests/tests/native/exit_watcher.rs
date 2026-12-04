@@ -70,7 +70,9 @@ fn kill_cleanup_releases_thread_rights_and_allows_backend_reuse()
         ));
         let next = t.spawn(&fixture!("loop_counter"), &[]);
         backend.attach(next.pid()).expect("reuse backend after cleanup error");
-        backend.detach().expect("release replacement target");
+        backend
+            .detach(ferros_core::DetachMode::Resume)
+            .expect("release replacement target");
     });
 }
 

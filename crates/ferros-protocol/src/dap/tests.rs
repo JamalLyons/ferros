@@ -97,8 +97,10 @@ fn launch_arguments_ignore_client_keys_and_default_the_rest()
 #[test]
 fn disconnect_arguments()
 {
-    let arguments: DisconnectArguments = serde_json::from_value(json!({"terminateDebuggee": false})).unwrap();
+    let arguments: DisconnectArguments =
+        serde_json::from_value(json!({"terminateDebuggee": false, "suspendDebuggee": true})).unwrap();
     assert_eq!(arguments.terminate_debuggee, Some(false));
+    assert_eq!(arguments.suspend_debuggee, Some(true));
     assert_eq!(
         serde_json::from_value::<DisconnectArguments>(json!({})).unwrap(),
         DisconnectArguments::default()
@@ -118,8 +120,9 @@ fn capabilities_state_every_flag()
     assert_eq!(json["supportsTerminateRequest"], true);
     assert_eq!(json["supportsStepBack"], false);
     assert_eq!(json["supportsSingleThreadExecutionRequests"], false);
+    assert_eq!(json["supportSuspendDebuggee"], false);
     assert_eq!(json["exceptionBreakpointFilters"], json!([]));
-    assert_eq!(json.as_object().unwrap().len(), 19, "{json}");
+    assert_eq!(json.as_object().unwrap().len(), 20, "{json}");
 }
 
 #[test]

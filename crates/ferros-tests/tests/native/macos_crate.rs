@@ -115,7 +115,9 @@ fn attach_rejects_an_unsupported_target_cpu_type()
             backend.arch().expect("target architecture").architecture(),
             Architecture::Arm64
         );
-        backend.detach().expect("detach supported target");
+        backend
+            .detach(ferros_core::DetachMode::Resume)
+            .expect("detach supported target");
         assert_eq!(backend.architecture(), Architecture::current());
     });
 }

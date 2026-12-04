@@ -117,8 +117,8 @@ use std::time::Duration;
 
 pub use error::{BackendError, BackendResult};
 pub use types::{
-    Environment, FaultKind, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec, StopEvent,
-    ThreadAction,
+    DetachMode, Environment, FaultKind, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec,
+    StopEvent, ThreadAction,
 };
 
 use crate::arch::Arch;
@@ -169,11 +169,17 @@ pub trait Backend: Send
     /// - [`BackendError::Os`] for any other failure.
     fn attach(&mut self, pid: ProcessId) -> BackendResult<()>;
 
-    /// Release the target, which keeps running afterwards; the backend returns to
-    /// *NoProcess*.
+    /// Release the target; the backend returns to *NoProcess*.
     ///
-    /// On macOS this resumes even a target stopped before attach and sends a `SIGCONT`
-    /// visible to the target's signal handler, to undo the private detach `SIGSTOP`.
+    /// With [`DetachMode::Resume`] the target keeps running afterwards. On macOS this
+    /// resumes even a target stopped before attach and sends a `SIGCONT` visible to the
+    /// target's signal handler, to undo the private detach `SIGSTOP`.
+    ///
+    /// With [`DetachMode::LeaveSuspended`] the target is released stopped. On macOS
+    /// that is a job-control stop (`ps` state `T`): the private detach `SIGSTOP` is left
+    /// in effect instead of being continued, and every Mach suspend of the backend is
+    /// still balanced, so `kill -CONT` or a later attach resumes it. A stop the backend
+    /// cannot confirm is reported as [`BackendError::DetachCleanup`].
     ///
     /// Stop events still queued for [`wait`](Self::wait) are discarded, and so are
     /// signals the backend is holding (see [`ResumeRequest::signals`]).
@@ -192,7 +198,7 @@ pub trait Backend: Send
     /// - [`BackendError::DetachCleanup`] if local teardown completed with failures;
     ///   the backend is *NoProcess*. The target may still be traced or stopped, or
     ///   retain an exception handler that could not be restored.
-    fn detach(&mut self) -> BackendResult<()>;
+    fn detach(&mut self, mode: DetachMode) -> BackendResult<()>;
 
     /// Keep the attached target stopped and traced when this backend is dropped.
     ///
@@ -488,7 +494,7 @@ mod tests
             Ok(())
         }
 
-        fn detach(&mut self) -> BackendResult<()>
+        fn detach(&mut self, _mode: DetachMode) -> BackendResult<()>
         {
             self.require_process()?;
             self.pid = None;
@@ -499,7 +505,7 @@ mod tests
 
         fn kill(&mut self) -> BackendResult<()>
         {
-            self.detach()
+            self.detach(DetachMode::Resume)
         }
 
         fn wait(&mut self, _timeout: Option<Duration>) -> BackendResult<Option<StopEvent>>

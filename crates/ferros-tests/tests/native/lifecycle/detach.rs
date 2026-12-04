@@ -5,7 +5,7 @@ use std::fs;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ferros_core::backend::{Backend, BackendError};
+use ferros_core::backend::{Backend, BackendError, DetachMode};
 use ferros_core::{BreakpointLocation, LaunchSpec, ProcessId, Session, SessionState, StopEvent};
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::{fixture, harness};
@@ -293,7 +293,9 @@ fn detach_continues_a_private_stop_that_lands_after_its_wait()
             .reply_fault_injector()
             // The recheck returns as soon as the stop lands; a long bound only adds margin.
             .expire_next_detach_stop_wait(TIMEOUT);
-        backend.detach().expect("detach after a late private stop");
+        backend
+            .detach(ferros_core::DetachMode::Resume)
+            .expect("detach after a late private stop");
         target.assert_not_stopped("detach after a late private stop");
         let status = target
             .open_gate_and_wait()
@@ -312,7 +314,9 @@ fn detach_reports_a_private_stop_it_never_saw()
         let mut backend = MacOSBackend::new().expect("backend");
         backend.attach(ProcessId::from(target.pid)).expect("attach");
         let real_stop = backend.reply_fault_injector().hide_next_detach_stop(TIMEOUT);
-        let error = backend.detach().expect_err("an unseen private stop is reported");
+        let error = backend
+            .detach(ferros_core::DetachMode::Resume)
+            .expect_err("an unseen private stop is reported");
         assert!(
             matches!(error, BackendError::DetachCleanup(ref message) if message.contains("may stay stopped")),
             "{error:?}"
@@ -340,7 +344,9 @@ fn detach_with_a_maximal_recheck_bound_does_not_panic()
         let mut backend = MacOSBackend::new().expect("backend");
         backend.attach(ProcessId::from(target.pid)).expect("attach");
         backend.reply_fault_injector().expire_next_detach_stop_wait(Duration::MAX);
-        backend.detach().expect("detach with an unbounded recheck");
+        backend
+            .detach(ferros_core::DetachMode::Resume)
+            .expect("detach with an unbounded recheck");
         target.assert_not_stopped("detach with an unbounded recheck");
         let status = target
             .open_gate_and_wait()
@@ -359,7 +365,9 @@ fn detach_with_a_maximal_stop_probe_bound_does_not_panic()
         let mut backend = MacOSBackend::new().expect("backend");
         backend.attach(ProcessId::from(target.pid)).expect("attach");
         let real_stop = backend.reply_fault_injector().hide_next_detach_stop(Duration::MAX);
-        let error = backend.detach().expect_err("an unseen private stop is reported");
+        let error = backend
+            .detach(ferros_core::DetachMode::Resume)
+            .expect_err("an unseen private stop is reported");
         assert!(
             matches!(error, BackendError::DetachCleanup(ref message) if message.contains("may stay stopped")),
             "{error:?}"
@@ -802,5 +810,102 @@ fn harness_reaping_claim_is_consumed_by_the_actual_reaper()
             assert_reaped(pid);
             assert!(!cleanup.reap().expect("guard consumed detached claim"), "{case}");
         }
+    });
+}
+
+/// Sample `pid` over 200 ms: every `ps` state must start with `T` (job-control stopped).
+fn assert_stays_stopped(pid: u32, case: &str)
+{
+    for sample in 0..5 {
+        if sample != 0 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let state = process_state(pid);
+        assert!(
+            state.starts_with('T'),
+            "{case}: process {pid} is not stopped (state {state:?})"
+        );
+    }
+}
+
+/// #531: detach with [`DetachMode::LeaveSuspended`] releases the target stopped. It
+/// is job-control stopped (`T`) when detach returns, makes no progress past its opened
+/// exit gate, and runs to a clean exit once continued, so no Mach suspend was left behind.
+#[test]
+fn detach_leaving_suspended_releases_a_stopped_target()
+{
+    harness::run(|t| {
+        let exit_gate = ReleaseFile::exit_gate(t);
+        let mut target = t.spawn(&fixture!("loop_counter"), &exit_gate.gate_args());
+        let pid = target.pid().0;
+        let mut session = ferros_macos::new_session().expect("backend");
+        session.attach(target.pid()).expect("attach");
+        session
+            .detach_with(DetachMode::LeaveSuspended)
+            .expect("detach leaving it suspended");
+        assert_eq!(session.state(), SessionState::NotStarted);
+        assert_stays_stopped(pid, "right after detach");
+
+        // A running target would read the gate and exit 0 within a few milliseconds.
+        exit_gate.open_gate();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(target.try_wait().expect("check target status"), None, "the target ran on");
+        assert_stays_stopped(pid, "after the gate opened");
+
+        signal(pid, "-CONT");
+        let deadline = Instant::now() + TIMEOUT;
+        let status = loop {
+            if let Some(status) = target.try_wait().expect("check target status") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "SIGCONT did not resume the target: state {}, Mach {:?}",
+                process_state(pid),
+                diagnostics::process_suspend_counts(ProcessId::from(pid))
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(status.success(), "the resumed target exited with {status}");
+    });
+}
+
+/// #531: a target already job-control stopped before attach stays stopped after a
+/// leave-suspended detach, and continues normally afterwards.
+#[test]
+fn detach_leaving_suspended_keeps_a_target_stopped_before_attach()
+{
+    harness::run(|t| {
+        let exit_gate = ReleaseFile::exit_gate(t);
+        let mut target = t.spawn(&fixture!("loop_counter"), &exit_gate.gate_args());
+        let pid = target.pid().0;
+        signal(pid, "-STOP");
+        let deadline = Instant::now() + TIMEOUT;
+        while !process_state(pid).starts_with('T') {
+            assert!(Instant::now() < deadline, "target never stopped");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut session = ferros_macos::new_session().expect("backend");
+        session.attach(target.pid()).expect("attach stopped target");
+        session
+            .detach_with(DetachMode::LeaveSuspended)
+            .expect("detach leaving it suspended");
+        exit_gate.open_gate();
+        assert_stays_stopped(pid, "after detach");
+        assert_eq!(target.try_wait().expect("check target status"), None, "the target ran on");
+        signal(pid, "-CONT");
+        let deadline = Instant::now() + TIMEOUT;
+        let status = loop {
+            if let Some(status) = target.try_wait().expect("check target status") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "SIGCONT did not resume the target: state {}",
+                process_state(pid)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(status.success(), "the resumed target exited with {status}");
     });
 }

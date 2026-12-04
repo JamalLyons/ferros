@@ -464,7 +464,7 @@ fn an_interrupt_queued_behind_a_detach_does_not_claim_a_live_edit_stop()
     let (release, blocker) = block_worker(&controller);
     let requester = controller.requester();
     let edit = requester.submit(Request::SetBreakpoint(BreakpointLocation::Address(SITE)));
-    let detach = requester.submit(Request::Detach);
+    let detach = requester.submit(Request::Detach(ferros_core::DetachMode::Resume));
     let interrupt = requester.submit(Request::Interrupt);
     release.send(()).expect("release the worker");
     blocker.join().expect("blocking task");
@@ -502,7 +502,7 @@ fn a_failed_detach_ahead_of_an_interrupt_publishes_the_held_stop_once()
     let (release, blocker) = block_worker(&controller);
     let requester = controller.requester();
     let edit = requester.submit(Request::SetBreakpoint(BreakpointLocation::Address(SITE)));
-    let detach = requester.submit(Request::Detach);
+    let detach = requester.submit(Request::Detach(ferros_core::DetachMode::Resume));
     let interrupt = requester.submit(Request::Interrupt);
     release.send(()).expect("release the worker");
     blocker.join().expect("blocking task");

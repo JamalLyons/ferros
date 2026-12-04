@@ -78,7 +78,8 @@ pub struct DisconnectArguments
     /// program is killed and an attached one detached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminate_debuggee: Option<bool>,
-    /// Leave the debuggee suspended after the disconnect.
+    /// Leave the debuggee suspended after the disconnect, when it is not terminated.
+    /// Honored for an attached process only (see `supportSuspendDebuggee`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspend_debuggee: Option<bool>,
 }
@@ -149,6 +150,8 @@ pub struct Capabilities
     pub supports_stepping_granularity: bool,
     /// The client may send `exceptionInfo`.
     pub supports_exception_info_request: bool,
+    /// `disconnect` honors `suspendDebuggee`.
+    pub support_suspend_debuggee: bool,
     /// The exception breakpoint filters offered.
     pub exception_breakpoint_filters: Vec<ExceptionBreakpointsFilter>,
 }

@@ -54,19 +54,3 @@ Releases will use semver (`0.1.0`, `0.2.0`, ...), not calendar versions. When th
 Node comes from `website/.nvmrc` (26) and pnpm from `packageManager` in `package.json`. Nothing deploys from a local machine, and no tokens are stored: the deploy job uses the workflow's OIDC token (`id-token: write`, `pages: write`).
 
 The site is served from the domain root, so `astro.config.mjs` sets `site` and no `base`. Do not add a `base` while the custom domain is in place; every link assumes `/`.
-
-### One-time setup
-
-In the repository settings, after this workflow is on `trunk`:
-
-1. **Settings → Pages → Build and deployment → Source:** choose **GitHub Actions**.
-2. **DNS:** add `ferros CNAME jamallyons.github.io` at the DNS provider for `jamallyons.com`.
-3. **Settings → Pages → Custom domain:** enter `ferros.jamallyons.com` and save. GitHub checks the DNS record and issues a certificate. When it is ready, tick **Enforce HTTPS**. Set the domain here, not with a `CNAME` file: Actions deploys ignore that file.
-4. Optional, recommended: verify `jamallyons.com` under your account's **Settings → Pages**, so no other account can claim the subdomain.
-
-### Retire the old hosts
-
-Do this after the first Pages deploy serves the site:
-
-1. **Vercel:** remove `ferros.jamallyons.com` from the `ferros` project, then disconnect or delete the project so it stops building pull requests.
-2. **Cloudflare:** disconnect Workers Builds from this repository (Workers & Pages → `ferros` → Settings → Build), or delete the `ferros` Worker, so pushes stop triggering a Cloudflare build.

@@ -21,7 +21,8 @@
 //! ([`OUTPUT_DRAIN_TIMEOUT`] by default): output written right before the exit arrives
 //! before `Exited` unless it was dropped by the queue bound, in which case a
 //! [`ControllerEvent::OutputDropped`] marker sits where it was. A descendant that keeps
-//! a stream open past the timeout delays nothing; its output still arrives, after `Exited`.
+//! a stream open past the timeout delays nothing; its output still arrives, after
+//! `Exited`, until the next launch or attach (see below).
 //!
 //! Before it publishes [`ControllerEvent::Stopped`] the worker settles each stream that
 //! has a [`StreamProbe`], bounded by the same timeout: it waits until the stream holds no
@@ -39,7 +40,14 @@
 //! test stream) is not settled: bytes written just before a stop can arrive after it.
 //!
 //! Detaching a launched program abandons its readers: nothing it writes afterwards is
-//! published, and a later launch does not wait for its streams.
+//! published, and a later launch does not wait for its streams. An abandoned reader keeps
+//! reading, and discards what it reads, until end of file: the program still holds its
+//! end of the stream, and closing the debugger's end would make its next write fail
+//! (`SIGPIPE`). The reader thread ends when every writer has closed.
+//!
+//! A stream still open past the drain timeout keeps being published after
+//! [`ControllerEvent::Exited`] only until the next launch or attach starts. Its readers
+//! are then abandoned, so the old program's output never mixes with the new one's.
 //!
 //! The event channel bounds queued [`ControllerEvent::Output`] memory (approximate total
 //! memory: text bytes plus [`OUTPUT_EVENT_OVERHEAD`](super::OUTPUT_EVENT_OVERHEAD) per
@@ -51,7 +59,6 @@
 //! front ends cannot grow memory without limit.
 
 use std::io::{ErrorKind, Read};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -164,14 +171,15 @@ pub trait StdioCapture: Send
     fn open(&mut self) -> std::io::Result<CaptureEndpoints>;
 }
 
-/// The reader threads of one launch.
+/// The reader threads of one launch. Dropping it abandons them: they publish nothing
+/// more and read on, discarding, until end of file (see the module docs).
 pub(super) struct Readers
 {
     /// One message from each reader when it ends.
     finished: Receiver<()>,
     running: usize,
-    /// Set by [`abandon`](Self::abandon): the readers publish nothing more.
-    abandoned: Arc<AtomicBool>,
+    /// Where the readers publish; taken (`None`) when they are abandoned.
+    publish: Arc<Mutex<Option<EventSender>>>,
     /// The gate of each stream that has a probe.
     gates: Vec<(OutputStream, Arc<Gate>)>,
 }
@@ -236,8 +244,8 @@ impl Gate
     }
 
     /// Wait until the stream holds no unread byte and the reader holds none either, at
-    /// most until `deadline`. Returns whether it settled.
-    fn settle(&self, stream: OutputStream, deadline: Instant) -> bool
+    /// most until `deadline` (`None`: no limit). Returns whether it settled.
+    fn settle(&self, stream: OutputStream, deadline: Option<Instant>) -> bool
     {
         let mut state = self.lock();
         loop {
@@ -254,15 +262,19 @@ impl Gate
                     }
                 }
             }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return false;
-            }
-            state = self
-                .changed
-                .wait_timeout(state, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            state = match deadline {
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return false;
+                    }
+                    self.changed
+                        .wait_timeout(state, left)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+                None => self.changed.wait(state).unwrap_or_else(PoisonError::into_inner),
+            };
         }
     }
 }
@@ -273,13 +285,12 @@ impl Readers
     pub(super) fn spawn(streams: [(OutputStream, CapturedStream); 2], publish: &EventSender) -> std::io::Result<Self>
     {
         let (done, finished) = mpsc::channel();
-        let abandoned = Arc::new(AtomicBool::new(false));
+        let shared = Arc::new(Mutex::new(Some(publish.clone())));
         let mut running = 0;
         let mut gates = Vec::new();
         for (stream, captured) in streams {
-            let publish = publish.clone();
             let done = done.clone();
-            let abandoned = Arc::clone(&abandoned);
+            let publish = Arc::clone(&shared);
             let gate = captured.probe.map(|probe| {
                 Arc::new(Gate {
                     probe,
@@ -292,8 +303,13 @@ impl Readers
             std::thread::Builder::new()
                 .name(format!("ferros-{}", stream.as_str()))
                 .spawn(move || {
+                    // Read on whatever happens to the output, so the program's end of the
+                    // stream never loses its reader while the program may still write.
                     pump(stream, reader, thread_gate.as_deref(), |output| {
-                        !abandoned.load(Ordering::SeqCst) && publish.send(ControllerEvent::Output(output))
+                        if let Some(publish) = &*publish.lock().unwrap_or_else(PoisonError::into_inner) {
+                            let _ = publish.send(ControllerEvent::Output(output));
+                        }
+                        true
                     });
                     if let Some(gate) = thread_gate {
                         gate.update(|state| state.done = true);
@@ -306,7 +322,7 @@ impl Readers
         Ok(Self {
             finished,
             running,
-            abandoned,
+            publish: shared,
             gates,
         })
     }
@@ -316,7 +332,8 @@ impl Readers
     /// [`ControllerEvent::Stopped`], while the program is suspended.
     pub(super) fn settle(&self, timeout: Duration)
     {
-        let deadline = Instant::now() + timeout;
+        // A timeout too long to add to now (`Duration::MAX`) means no limit.
+        let deadline = Instant::now().checked_add(timeout);
         for (stream, gate) in &self.gates {
             if !gate.settle(*stream, deadline) {
                 tracing::warn!(
@@ -328,30 +345,45 @@ impl Readers
         }
     }
 
-    /// Stop publishing without waiting: the program was detached and keeps its streams,
-    /// so they may never reach end of file. Each reader ends at its next read that
-    /// returns; until then it stays blocked on the stream, publishing nothing.
-    pub(super) fn abandon(self)
+    /// Wait until every reader reached end of file, at most `timeout`; a timeout too long
+    /// to add to now (`Duration::MAX`) means no limit. Returns the readers still running
+    /// then: they keep publishing until dropped, which abandons them.
+    pub(super) fn drain(mut self, timeout: Duration) -> Option<Self>
     {
-        self.abandoned.store(true, Ordering::SeqCst);
-    }
-
-    /// Wait until every reader reached end of file, at most `timeout`. Readers still
-    /// running then keep publishing on their own.
-    pub(super) fn drain(mut self, timeout: Duration)
-    {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout);
         while self.running > 0 {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if self.finished.recv_timeout(left).is_err() {
-                tracing::warn!(
-                    "{} captured stream(s) still open {timeout:?} after the program ended; later output follows the exit",
-                    self.running
-                );
-                return;
+            let finished = match deadline {
+                Some(deadline) => self
+                    .finished
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .map_err(|error| matches!(error, mpsc::RecvTimeoutError::Timeout)),
+                None => self.finished.recv().map_err(|_| false),
+            };
+            match finished {
+                Ok(()) => self.running -= 1,
+                // Every reader thread is gone: none is left to wait for.
+                Err(false) => return None,
+                Err(true) => {
+                    tracing::warn!(
+                        "{} captured stream(s) still open {timeout:?} after the program ended; later output follows the \
+                         exit until the next start",
+                        self.running
+                    );
+                    return Some(self);
+                }
             }
-            self.running -= 1;
         }
+        None
+    }
+}
+
+impl Drop for Readers
+{
+    /// Abandon the readers: publish nothing more, without waiting for the streams, which
+    /// a detached program or a descendant keeps open and may never close.
+    fn drop(&mut self)
+    {
+        self.publish.lock().unwrap_or_else(PoisonError::into_inner).take();
     }
 }
 

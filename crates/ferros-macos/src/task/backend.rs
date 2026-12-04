@@ -207,7 +207,8 @@ impl Backend for MacOSBackend
         if self.state == BackendState::NoProcess {
             return Err(self.invalid_state("wait"));
         }
-        let deadline = timeout.map(|duration| Instant::now() + duration);
+        // A timeout too long to add to now (`Duration::MAX`) is no limit: block.
+        let deadline = timeout.and_then(|duration| Instant::now().checked_add(duration));
         loop {
             let queued = self.try_next_event();
             let shared = lock_shared(&self.exception_state);

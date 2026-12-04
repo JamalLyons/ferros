@@ -49,6 +49,9 @@ pub(super) struct Worker
     capture: Option<Box<dyn StdioCapture>>,
     /// The reader threads of the last captured launch, until drained.
     readers: Option<Readers>,
+    /// Readers of an ended program whose streams outlived the drain timeout (a descendant
+    /// holds them). They keep publishing until the next start drops them.
+    lingering: Option<Readers>,
 }
 
 /// Whether the worker keeps serving after a message.
@@ -84,6 +87,7 @@ impl Worker
             poisoned: false,
             capture,
             readers: None,
+            lingering: None,
         }
     }
 
@@ -208,7 +212,9 @@ impl Worker
     {
         let started = Instant::now();
         match self.session.wait(Some(self.options.wait_slice)) {
-            Ok(None) => self.idle_until = started + self.options.wait_slice,
+            // A slice too long to add (`Duration::MAX`) leaves the next wait due at once;
+            // that wait blocks for the whole slice anyway.
+            Ok(None) => self.idle_until = started.checked_add(self.options.wait_slice).unwrap_or(started),
             Ok(Some(event)) => {
                 self.running = false;
                 // The session is stopped. Plant held edits before the front end sees
@@ -365,11 +371,12 @@ impl Worker
     }
 
     /// Wait for the captured streams of the last launch to reach end of file, so their
-    /// output is published before what follows (the `Exited` event).
+    /// output is published before what follows (the `Exited` event). Streams still open
+    /// at the timeout go on publishing until the next start.
     fn drain_output(&mut self)
     {
         if let Some(readers) = self.readers.take() {
-            readers.drain(self.options.output_drain_timeout);
+            self.lingering = readers.drain(self.options.output_drain_timeout);
         }
     }
 
@@ -383,12 +390,12 @@ impl Worker
     }
 
     /// Stop publishing the captured output of a detached program without waiting for it:
-    /// it keeps its streams open.
+    /// it keeps its streams open. The readers go on reading (and discarding) until end
+    /// of file, so the program's writes do not fail.
     fn abandon_output(&mut self)
     {
-        if let Some(readers) = self.readers.take() {
-            readers.abandon();
-        }
+        self.readers = None;
+        self.lingering = None;
     }
 
     /// Launch `spec`, with its stdout and stderr captured when the controller captures
@@ -405,8 +412,10 @@ impl Worker
         let pid = self.session.launch(&captured)?;
         // The program holds its own ends now.
         drop(endpoints.launch_guard);
-        // Output of an earlier process still being read goes first.
+        // Output of an earlier process still being read goes first. What its streams
+        // carry after that is not this launch's: those readers are abandoned.
         self.drain_output();
+        self.lingering = None;
         let streams = [
             (OutputStream::Stdout, endpoints.stdout),
             (OutputStream::Stderr, endpoints.stderr),
@@ -425,6 +434,9 @@ impl Worker
             Target::Launch(spec) => self.launch(spec)?,
             Target::Attach(pid) => {
                 self.session.attach(*pid)?;
+                // Streams an earlier launch left open are not this process's.
+                self.readers = None;
+                self.lingering = None;
                 *pid
             }
         };

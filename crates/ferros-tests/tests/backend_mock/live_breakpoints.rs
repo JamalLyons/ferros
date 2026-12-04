@@ -362,6 +362,49 @@ fn an_edit_while_an_interrupt_is_outstanding_does_not_interrupt_again()
     assert!(controller.status().expect("status").running);
 }
 
+/// A user interrupt that reaches the worker while a live edit waits for its own
+/// interrupt's stop (quality pass 2026-12-04, finding 2) is answered by that stop: the
+/// stop is published and the program is not resumed over it. The worker is held so the
+/// edit and the interrupt queue together; the edit is served first and finds the
+/// interrupt still in the inbox when its stop arrives.
+#[test]
+fn an_interrupt_queued_behind_a_live_edit_is_not_resumed_over()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Duration::from_secs(30));
+    controller.start(launch()).expect("launch");
+    continue_running(&controller);
+
+    let (release, blocker) = block_worker(&controller);
+    let requester = controller.requester();
+    let edit = requester.submit(Request::SetBreakpoint(BreakpointLocation::Address(SITE)));
+    let interrupt = requester.submit(Request::Interrupt);
+    release.send(()).expect("release the worker");
+    blocker.join().expect("blocking task");
+
+    match edit.recv_timeout(EVENT_TIMEOUT).expect("edit answered") {
+        Ok(Response::Breakpoint(breakpoint)) => assert_eq!(breakpoint.sites[0].address, SITE),
+        other => panic!("edit: {other:?}"),
+    }
+    assert!(matches!(
+        interrupt.recv_timeout(EVENT_TIMEOUT).expect("interrupt answered"),
+        Ok(Response::Done)
+    ));
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Stopped(StopEvent::Interrupted { .. })
+    ));
+    assert_quiet(&controller);
+    assert_eq!(
+        resumes(&mock),
+        vec![ResumeRequest::continue_all()],
+        "the program was resumed over the user's interrupt"
+    );
+    let status = controller.status().expect("status");
+    assert!(!status.running);
+    assert_eq!(status.state, SessionState::Stopped);
+}
+
 #[test]
 fn an_edit_during_a_step_over_is_applied_when_the_step_stops()
 {

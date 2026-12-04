@@ -111,7 +111,7 @@ struct Script
     #[arg(long = "command", short = 'c', value_name = "CMD")]
     commands: Vec<String>,
     /// Emit contract v1 JSON lines on stdout instead of plain text; requires --batch
-    /// or --command and turns on output capture
+    /// or --command. On launch it also turns on output capture
     #[arg(long)]
     json: bool,
 }

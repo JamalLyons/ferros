@@ -541,7 +541,7 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 | Capability | Value | Notes |
 |---|---|---|
 | `supportsConfigurationDoneRequest` | `true` | Client finishes initial breakpoints before execution begins. |
-| `supportsFunctionBreakpoints` | `true` | Maps to `BreakpointLocation::Function`. Reported `false` until `setFunctionBreakpoints` lands ([#459](https://github.com/JamalLyons/ferros/issues/459)). |
+| `supportsFunctionBreakpoints` | `true` | Maps to `BreakpointLocation::Function`. |
 | `supportsTerminateRequest` | `true` | Maps to `kill` (`SIGKILL`). Not a graceful shutdown. |
 | `supportsEvaluateForHovers` | `true` | Evaluates `values::path` expressions in a frame. Reported `false` until `evaluate` lands ([#460](https://github.com/JamalLyons/ferros/issues/460)). |
 | `supportsSingleThreadExecutionRequests` | `false` | `continue` resumes all threads; `next`/`stepIn`/`stepOut` step the requested thread while suspending peers. |
@@ -603,6 +603,14 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#452](https:/
   - `StopEvent::Signal` / `StopEvent::Fault` → `"exception"` (with `text` describing the signal or `FaultKind`)
   - Initial `stopOnEntry` stop → `"entry"`
   - `StopEvent::Other` → `"pause"`, with the raw reason string in `text`
+
+As implemented ([#459](https://github.com/JamalLyons/ferros/issues/459)):
+
+- `crates/ferros/src/dap/breakpoints.rs` keeps a table of the client's breakpoints with stable DAP ids. Breakpoints set before `launch`/`attach` are reported unverified (`"the program has not started"`), then set on the new controller once the process is stopped at its start; each that changed is reported with a `breakpoint` event (`reason: "changed"`) after the `launch` response. A source line asked for again keeps its id and traps. At each stop, a breakpoint whose resolution changed is reported with a `breakpoint` event before `stopped`.
+- A breakpoint with a `condition`, `hitCondition` or `logMessage` is reported unverified with a message and never set.
+- `next`, `stepIn` and `stepOut` use `ResumeMode::StepOverThread`, `StepIntoThread` and `StepOutThread` (`Session::step_over_for` and relatives) for `arguments.threadId`; the selected thread is not changed first.
+- `stopped` carries `description`, the function and `file:line` of the stop as the REPL prints it, and, for a breakpoint stop, `hitBreakpointIds` with the client's id. A stop that names no thread (a pause) names the last focus thread.
+- `pause` while stopped does nothing (the controller's `interrupt` is a no-op then).
 
 #### 3. Stack, Scopes, Variables, and Evaluate ([#460](https://github.com/JamalLyons/ferros/issues/460))
 

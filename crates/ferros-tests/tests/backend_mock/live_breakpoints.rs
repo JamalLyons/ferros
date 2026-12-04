@@ -449,14 +449,14 @@ fn an_interrupt_queued_behind_a_resume_does_not_claim_a_live_edit_stop()
     assert_eq!(status.state, SessionState::Stopped);
 }
 
-/// An interrupt queued behind a `Detach` does not claim a live edit's internal stop
-/// (issue #530). Before the fix the stop was published, the detach succeeded, and the
-/// interrupt then failed with `NotAttached`.
+/// An interrupt queued behind a `Detach` does not claim a live edit's internal stop, and
+/// the edit does not resume over it either (issue #530): the detach needs the process
+/// stopped. The edit keeps the program stopped without publishing that stop, the detach
+/// succeeds, and the interrupt gets `NotAttached`. No `Stopped` is published.
 #[test]
 fn an_interrupt_queued_behind_a_detach_does_not_claim_a_live_edit_stop()
 {
     let mock = mock();
-    // A short slice: the interrupt's stop is awaited by the next slice, not by an edit.
     let controller = spawn(&mock, Duration::from_millis(10));
     controller.start(launch()).expect("launch");
     continue_running(&controller);
@@ -474,20 +474,91 @@ fn an_interrupt_queued_behind_a_detach_does_not_claim_a_live_edit_stop()
         Ok(Response::Breakpoint(_))
     ));
     match detach.recv_timeout(EVENT_TIMEOUT).expect("detach answered") {
-        Err(DebuggerError::NotStopped) => {}
-        other => panic!("detach of a running program: {other:?}"),
+        Ok(Response::Done) => {}
+        other => panic!("detach after the edit: {other:?}"),
     }
     match interrupt.recv_timeout(EVENT_TIMEOUT).expect("interrupt answered") {
-        Ok(Response::Done) => {}
-        other => panic!("interrupt after the refused detach: {other:?}"),
+        Err(DebuggerError::NotAttached) => {}
+        other => panic!("interrupt after the detach: {other:?}"),
     }
+    assert_quiet(&controller);
+    assert_eq!(interrupt_calls(&mock), 1, "only the edit's interrupt");
+    let status = controller.status().expect("status");
+    assert!(!status.running);
+    assert_eq!(status.state, SessionState::NotStarted);
+}
+
+/// When the detach the edit held its stop for fails, the process is still stopped and the
+/// queued interrupt publishes that held stop, once.
+#[test]
+fn a_failed_detach_ahead_of_an_interrupt_publishes_the_held_stop_once()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Duration::from_millis(10));
+    controller.start(launch()).expect("launch");
+    continue_running(&controller);
+    mock.fail_next(MockCallKind::Detach, BackendError::InvalidState("detach failed".to_owned()));
+
+    let (release, blocker) = block_worker(&controller);
+    let requester = controller.requester();
+    let edit = requester.submit(Request::SetBreakpoint(BreakpointLocation::Address(SITE)));
+    let detach = requester.submit(Request::Detach);
+    let interrupt = requester.submit(Request::Interrupt);
+    release.send(()).expect("release the worker");
+    blocker.join().expect("blocking task");
+
+    assert!(matches!(
+        edit.recv_timeout(EVENT_TIMEOUT).expect("edit answered"),
+        Ok(Response::Breakpoint(_))
+    ));
+    assert!(detach.recv_timeout(EVENT_TIMEOUT).expect("detach answered").is_err());
+    assert!(matches!(
+        interrupt.recv_timeout(EVENT_TIMEOUT).expect("interrupt answered"),
+        Ok(Response::Done)
+    ));
     assert!(matches!(
         next(&controller),
         ControllerEvent::Stopped(StopEvent::Interrupted { .. })
     ));
     assert_quiet(&controller);
+    assert_eq!(interrupt_calls(&mock), 1, "only the edit's interrupt");
     let status = controller.status().expect("status");
+    assert!(!status.running);
     assert_eq!(status.state, SessionState::Stopped);
+}
+
+/// A `Kill` ahead of a queued interrupt is served against the edit's held stop: the kill
+/// publishes `Exited` and the interrupt gets `NotAttached`. No `Stopped` is published.
+#[test]
+fn an_interrupt_queued_behind_a_kill_does_not_publish_a_live_edit_stop()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Duration::from_millis(10));
+    controller.start(launch()).expect("launch");
+    continue_running(&controller);
+
+    let (release, blocker) = block_worker(&controller);
+    let requester = controller.requester();
+    let edit = requester.submit(Request::SetBreakpoint(BreakpointLocation::Address(SITE)));
+    let kill = requester.submit(Request::Kill);
+    let interrupt = requester.submit(Request::Interrupt);
+    release.send(()).expect("release the worker");
+    blocker.join().expect("blocking task");
+
+    assert!(matches!(
+        edit.recv_timeout(EVENT_TIMEOUT).expect("edit answered"),
+        Ok(Response::Breakpoint(_))
+    ));
+    assert!(matches!(
+        kill.recv_timeout(EVENT_TIMEOUT).expect("kill answered"),
+        Ok(Response::Killed(_))
+    ));
+    match interrupt.recv_timeout(EVENT_TIMEOUT).expect("interrupt answered") {
+        Err(DebuggerError::NotAttached) => {}
+        other => panic!("interrupt after the kill: {other:?}"),
+    }
+    assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
+    assert_quiet(&controller);
 }
 
 #[test]

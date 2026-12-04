@@ -1197,8 +1197,7 @@ fn stack_trace_omits_total_frames_when_the_unwind_fills_the_cap()
 
 /// Pages past the first 256 frames return frames (issue #530): the unwind budget
 /// covers `startFrame + levels`. The page that reaches the end of the stack reports
-/// `totalFrames`; a page past the 4096-frame unwind cap is empty, which ends
-/// the client's paging.
+/// `totalFrames`; a page past the end of the stack is empty.
 #[test]
 fn stack_trace_pages_past_the_first_256_frames()
 {
@@ -1234,7 +1233,35 @@ fn stack_trace_pages_past_the_first_256_frames()
     assert_eq!(rest.len(), total - 256, "{:?}", traces[2]);
     assert_eq!(traces[2]["body"]["totalFrames"], total, "{:?}", traces[2]);
 
-    assert!(page(traces[3]).is_empty(), "past the unwind cap: {:?}", traces[3]);
+    assert!(page(traces[3]).is_empty(), "past the end of the stack: {:?}", traces[3]);
+}
+
+/// A stack deeper than the 4096-frame unwind cap: the page just below the cap returns
+/// frames without `totalFrames`, and the page at the cap is empty because the unwind
+/// stopped there, so the client's paging ends. `totalFrames` is never reported.
+#[test]
+fn stack_trace_page_at_the_unwind_cap_is_empty()
+{
+    let deep = serve(
+        engine(&chained_stack(4200), None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            ("stackTrace", json!({"threadId": 7, "startFrame": 4076, "levels": 20})),
+            ("stackTrace", json!({"threadId": 7, "startFrame": 4096, "levels": 20})),
+            ("disconnect", Value::Null),
+        ]),
+    );
+    let traces: Vec<_> = deep.iter().filter(|message| message["command"] == "stackTrace").collect();
+    assert_eq!(traces.len(), 2, "{deep:#?}");
+    let page = |trace: &Value| trace["body"]["stackFrames"].as_array().expect("frames").clone();
+    assert_eq!(traces[0]["success"], true, "{:?}", traces[0]);
+    assert_eq!(page(traces[0]).len(), 20, "frames below the cap: {:?}", traces[0]);
+    assert!(traces[0]["body"].get("totalFrames").is_none(), "{:?}", traces[0]);
+    assert_eq!(traces[1]["success"], true, "{:?}", traces[1]);
+    assert!(page(traces[1]).is_empty(), "the cap ends the stack: {:?}", traces[1]);
+    assert!(traces[1]["body"].get("totalFrames").is_none(), "{:?}", traces[1]);
 }
 
 /// Once a step's stop is forwarded the step is over: `stepping` is cleared, and a

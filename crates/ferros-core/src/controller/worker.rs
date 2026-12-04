@@ -466,7 +466,10 @@ impl Worker
         // A source step runs the selected thread alone; it fails without one.
         let thread = match mode {
             ResumeMode::Continue => None,
-            ResumeMode::StepInstruction(thread) => Some(thread),
+            ResumeMode::StepInstruction(thread)
+            | ResumeMode::StepOverThread(thread)
+            | ResumeMode::StepIntoThread(thread)
+            | ResumeMode::StepOutThread(thread) => Some(thread),
             ResumeMode::StepOver | ResumeMode::StepInto | ResumeMode::StepOut => session.selected_thread(),
         };
         match mode {
@@ -485,6 +488,9 @@ impl Worker
             ResumeMode::StepOver => session.step_over(),
             ResumeMode::StepInto => session.step_into(),
             ResumeMode::StepOut => session.step_out(),
+            ResumeMode::StepOverThread(thread) => session.step_over_for(thread),
+            ResumeMode::StepIntoThread(thread) => session.step_into_for(thread),
+            ResumeMode::StepOutThread(thread) => session.step_out_for(thread),
         }?;
         self.at_entry = false;
         self.running = true;
@@ -548,7 +554,13 @@ fn is_step(mode: ResumeMode) -> bool
 {
     matches!(
         mode,
-        ResumeMode::StepInstruction(_) | ResumeMode::StepOver | ResumeMode::StepInto | ResumeMode::StepOut
+        ResumeMode::StepInstruction(_)
+            | ResumeMode::StepOver
+            | ResumeMode::StepInto
+            | ResumeMode::StepOut
+            | ResumeMode::StepOverThread(_)
+            | ResumeMode::StepIntoThread(_)
+            | ResumeMode::StepOutThread(_)
     )
 }
 

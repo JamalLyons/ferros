@@ -210,8 +210,8 @@ fn initialize_reports_capabilities_then_initialized()
     assert_eq!(initialize["request_seq"], 1);
     assert_eq!(initialize["body"]["supportsConfigurationDoneRequest"], true);
     assert_eq!(initialize["body"]["supportsTerminateRequest"], true);
-    // Not handled until #459 and #460: announcing them would make clients send them.
-    assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], false);
+    assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], true);
+    // Not handled until #460: announcing it would make clients send it.
     assert_eq!(initialize["body"]["supportsEvaluateForHovers"], false);
     assert_eq!(initialize["body"]["supportsSingleThreadExecutionRequests"], false);
     assert_eq!(initialize["body"]["exceptionBreakpointFilters"], json!([]));
@@ -443,4 +443,57 @@ fn disconnect_detaches_an_attached_process()
     assert!(calls.iter().any(|call| matches!(call, MockCall::Attach(ProcessId(42)))));
     assert!(calls.iter().any(|call| matches!(call, MockCall::Detach)));
     assert!(!calls.iter().any(|call| matches!(call, MockCall::Kill)));
+}
+
+/// Before `launch` breakpoints are kept unverified with their client ids; conditions are
+/// refused per breakpoint; an empty exception filter list is accepted and a filter is
+/// not; a step or continue without a process fails.
+#[test]
+fn breakpoints_before_launch_are_pending_and_execution_needs_a_process()
+{
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            (
+                "setBreakpoints",
+                json!({"source": {"path": "/src/main.rs"}, "breakpoints": [{"line": 4}, {"line": 9, "condition": "x > 1"}]}),
+            ),
+            ("setFunctionBreakpoints", json!({"breakpoints": [{"name": "main"}]})),
+            ("setExceptionBreakpoints", json!({"filters": []})),
+            ("setExceptionBreakpoints", json!({"filters": ["panic"]})),
+            (
+                "setBreakpoints",
+                json!({"source": {"path": "/src/main.rs"}, "breakpoints": [{"line": 4}]}),
+            ),
+            ("next", json!({"threadId": 7})),
+            ("continue", json!({"threadId": 7})),
+        ]),
+    );
+    let by_seq = |seq: i64| {
+        messages
+            .iter()
+            .find(|message| message["type"] == "response" && message["request_seq"] == seq)
+            .unwrap_or_else(|| panic!("no response to {seq}: {messages:#?}"))
+    };
+    let lines = by_seq(2);
+    assert_eq!(lines["success"], true, "{lines}");
+    let breakpoints = lines["body"]["breakpoints"].as_array().unwrap();
+    assert_eq!(breakpoints.len(), 2);
+    assert_eq!(breakpoints[0]["id"], 1);
+    assert_eq!(breakpoints[0]["verified"], false);
+    assert_eq!(breakpoints[0]["line"], 4);
+    assert_eq!(breakpoints[0]["source"]["name"], "main.rs");
+    assert_eq!(breakpoints[1]["message"], "conditional breakpoints are not supported");
+    let functions = by_seq(3);
+    assert_eq!(functions["body"]["breakpoints"][0]["id"], 3, "{functions}");
+    assert_eq!(by_seq(4)["success"], true);
+    assert_eq!(by_seq(5)["success"], false);
+    // Line 4 is asked for again: it keeps its id.
+    assert_eq!(
+        by_seq(6)["body"]["breakpoints"],
+        json!([{"id": 1, "verified": false, "message": "the program has not started", "source": {"name": "main.rs", "path": "/src/main.rs"}, "line": 4}])
+    );
+    assert_eq!(by_seq(7)["message"], "there is no process");
+    assert_eq!(by_seq(8)["message"], "there is no process");
 }

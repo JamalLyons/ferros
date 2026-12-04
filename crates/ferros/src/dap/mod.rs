@@ -17,9 +17,9 @@
 //! ## Dispatch
 //!
 //! [`Server::dispatch`] looks a request's `command` up in each handler module in turn
-//! ([`lifecycle::handler`] here); a module answers `Some(handler)` for the commands it
-//! owns. Breakpoints and execution control (#459) and stack and variables (#460) add a
-//! module each and one line to [`find_handler`]. A command no module owns gets a failed
+//! ([`lifecycle::handler`], [`breakpoints::handler`], [`execution::handler`]); a module
+//! answers `Some(handler)` for the commands it owns. Stack and variables (#460) add a
+//! module and one line to [`find_handler`]. A command no module owns gets a failed
 //! response naming it.
 //!
 //! A handler returns the response body or a failure message. Events it causes that must
@@ -27,6 +27,8 @@
 //! `configurationDone`) are queued with [`Server::queue_event`] and written after the
 //! response.
 
+mod breakpoints;
+mod execution;
 mod lifecycle;
 #[cfg(test)]
 mod tests;
@@ -101,6 +103,8 @@ type Handler = fn(&mut Server, &Request) -> Reply;
 fn find_handler(command: &str) -> Option<Handler>
 {
     lifecycle::handler(command)
+        .or_else(|| breakpoints::handler(command))
+        .or_else(|| execution::handler(command))
 }
 
 /// What the reader thread passes on.
@@ -148,6 +152,8 @@ pub struct Server
     finished: bool,
     /// Events to write after the current response.
     queued: Vec<Event>,
+    /// The client's breakpoints, kept across launches.
+    breakpoints: breakpoints::Table,
 }
 
 impl Server
@@ -167,6 +173,7 @@ impl Server
             terminated: false,
             finished: false,
             queued: Vec::new(),
+            breakpoints: breakpoints::Table::default(),
         }
     }
 
@@ -335,20 +342,42 @@ impl Server
         }
     }
 
-    /// Report a non-terminal stop, remembering its thread and the thread list.
+    /// Report a non-terminal stop, remembering its thread and the thread list. The
+    /// `description` names the function and `file:line` the REPL reports for the stop
+    /// (for a breakpoint or a step). A breakpoint stop names the client's id of the
+    /// breakpoint hit; a stop that names no
+    /// thread (a pause) names the focus thread, so the client has a thread to show.
+    /// Breakpoints whose sites changed are reported first, as `breakpoint` events.
     fn stopped(&mut self, stop: &StopEvent) -> io::Result<()>
     {
         if let Some(thread) = stop.thread() {
             self.focus_thread = Some(thread);
         }
-        if let Some(debuggee) = &self.debuggee
-            && let Ok((threads, selected)) = debuggee.controller.threads()
-        {
-            self.threads = threads;
-            self.focus_thread = self.focus_thread.or(selected);
+        let mut hit = None;
+        let mut description = None;
+        if let Some(debuggee) = &self.debuggee {
+            if let Ok((threads, selected)) = debuggee.controller.threads() {
+                self.threads = threads;
+                self.focus_thread = self.focus_thread.or(selected);
+            }
+            if !stop.is_terminal()
+                && let Ok(details) = debuggee.controller.stop_details(stop.clone())
+            {
+                hit = details.breakpoint.and_then(|hit| self.breakpoints.dap_id(hit.id));
+                let position = ferros_protocol::stop::SourcePosition::from(&details.position);
+                description = Some(crate::repl::output::describe_position(&position)).filter(|text| !text.is_empty());
+            }
+        }
+        for changed in breakpoints::refresh(self) {
+            self.send_event("breakpoint", Some(changed))?;
         }
         match StoppedEventBody::from_stop(stop) {
-            Some(body) => self.send_event("stopped", Some(body)),
+            Some(mut body) => {
+                body.thread_id = body.thread_id.or(self.focus_thread.map(thread_id));
+                body.hit_breakpoint_ids = hit.map(|id| vec![id]);
+                body.description = description;
+                self.send_event("stopped", Some(body))
+            }
             None => self.exited(stop),
         }
     }

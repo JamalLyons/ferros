@@ -2,6 +2,8 @@
 import { Image } from 'astro:assets';
 import logo from '../assets/ferros-logo.png';
 import '../styles/landing.css';
+import { compareChecked, compareRows, faq, testimonials, tools } from '../data/landing';
+import { integrationTests, testAreas, unitTests } from '../data/tests';
 
 const title = 'Ferros: a debugger for Rust, written in Rust';
 const description = 'A debugger for Rust, written in Rust, from the syscall up.';
@@ -33,6 +35,16 @@ const roadmap = [
   { phase: 'Debug Adapter Protocol', state: 'next', issue: 362 },
   { phase: 'Async tasks', state: 'planned', issue: 41 },
 ];
+
+const maxArea = Math.max(...testAreas.map((a) => a.n));
+// FAQ answers mark code with backticks; escape the text, then wrap those spans.
+const inline = (text: string) =>
+  text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+const cellText = (c: string | { text: string }) => (typeof c === 'string' ? c : c.text);
+const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? undefined : c.tone);
 ---
 
 <!doctype html>
@@ -70,7 +82,8 @@ const roadmap = [
       </a>
       <nav aria-label="Primary">
         <a href="/docs/">Docs</a>
-        <a href="/docs/walkthrough/">Walkthrough</a>
+        <a href="#compare">Compare</a>
+        <a href="#faq">FAQ</a>
         <a href={repo}>GitHub</a>
       </nav>
     </header>
@@ -144,6 +157,85 @@ const roadmap = [
         </figure>
       </section>
 
+      <section class="compare" id="compare" aria-labelledby="compare-h">
+        <div class="head">
+          <h2 id="compare-h">How it compares</h2>
+          <p>
+            Rust developers debug today with LLDB, GDB, or an editor built on one of them. Ferros is younger
+            and does less. What it does differently is below.
+          </p>
+        </div>
+        <div class="matrix" tabindex="0" role="region" aria-label="Debugger comparison table, scrolls sideways">
+          <table>
+            <thead>
+              <tr>
+                <td></td>
+                {
+                  tools.map((t, i) => (
+                    <th scope="col" class:list={{ self: i === 0 }}>
+                      {t.name}
+                      <small>{t.note}</small>
+                    </th>
+                  ))
+                }
+              </tr>
+            </thead>
+            <tbody>
+              {
+                compareRows.map((r) => (
+                  <tr>
+                    <th scope="row">{r.label}</th>
+                    {r.cells.map((c, i) => (
+                      <td class:list={[cellTone(c), { self: i === 0 }]}>{cellText(c)}</td>
+                    ))}
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+        <p class="aside">
+          Last reviewed {compareChecked}. Something out of date?{' '}
+          <a href={`${repo}/issues/new`}>Open an issue</a>
+        </p>
+      </section>
+
+      <section class="tests" aria-labelledby="tests-h">
+        <div class="tests-text">
+          <h2 id="tests-h">Tested on real processes</h2>
+          <p>
+            Every engine change lands with a test that launches or attaches to a real program, and fails
+            without the change. Counted from the repository when this page was built.
+          </p>
+          <dl class="totals">
+            <div>
+              <dt>Integration tests</dt>
+              <dd>{integrationTests}</dd>
+            </div>
+            <div>
+              <dt>Unit tests</dt>
+              <dd>{unitTests}</dd>
+            </div>
+          </dl>
+        </div>
+        <figure class="bars">
+          <figcaption>Integration tests by area</figcaption>
+          <ul>
+            {
+              testAreas.map((a) => (
+                <li>
+                  <span class="bar-label">{a.label}</span>
+                  <span class="bar-track">
+                    <span class="bar-fill" style={`--w:${(a.n / maxArea) * 100}%`} />
+                  </span>
+                  <span class="bar-n">{a.n}</span>
+                </li>
+              ))
+            }
+          </ul>
+        </figure>
+      </section>
+
       <section class="road" aria-labelledby="road-h">
         <h2 id="road-h">Where it is going</h2>
         <ol class="track">
@@ -162,8 +254,49 @@ const roadmap = [
         <p class="aside">Further out: MIR debugging, borrow visualization.{' '}<a href="/docs/roadmap/">Full roadmap</a></p>
       </section>
 
+      <!--
+        MOCK DATA: the quotes below are invented placeholders for layout. Replace them with real,
+        attributed quotes before launch. Tracked in issue #508.
+      -->
+      <section class="voices" aria-labelledby="voices-h">
+        <h2 id="voices-h">From people debugging with it</h2>
+        <ul class="quotes">
+          {
+            testimonials.map((t) => (
+              <li>
+                <blockquote>
+                  <p>{t.quote}</p>
+                </blockquote>
+                <p class="who">
+                  <span class="initial" aria-hidden="true">{t.name[0]}</span>
+                  <span>
+                    <b>{t.name}</b>
+                    {t.role}
+                  </span>
+                </p>
+              </li>
+            ))
+          }
+        </ul>
+        <p class="aside">Sample quotes shown while Ferros is in early development.</p>
+      </section>
+
+      <section class="faq" id="faq" aria-labelledby="faq-h">
+        <h2 id="faq-h">Questions</h2>
+        <div class="qa">
+          {
+            faq.map((f) => (
+              <details>
+                <summary>{f.q}</summary>
+                <p set:html={inline(f.a)} />
+              </details>
+            ))
+          }
+        </div>
+      </section>
+
       <section class="build" aria-labelledby="build-h">
-        <h2 id="build-h">Build it</h2>
+        <h2 id="build-h">Try it on your own program</h2>
         <pre class="cmd" tabindex="0" aria-label="Build commands"><code><span class="prompt">$</span> git clone {repo}
 <span class="prompt">$</span> cd ferros
 <span class="prompt">$</span> cargo run -p ferros -- launch ./your-program</code></pre>
@@ -171,15 +304,39 @@ const roadmap = [
           Not on crates.io yet. Debugging another process needs a signed binary;{' '}
           <a href="/docs/signing/">signing takes one command</a>.
         </p>
+        <div class="actions center">
+          <a class="btn primary" href="/docs/installation/">Install guide</a>
+          <a class="btn" href="/docs/walkthrough/">Follow the walkthrough</a>
+        </div>
       </section>
     </main>
 
     <footer class="foot">
-      <p>Ferros, from <em>ferrum</em>: the same element as rust. Apache-2.0.</p>
-      <nav aria-label="Footer">
+      <div class="foot-brand">
+        <a class="brand" href="/">
+          <Image src={logo} alt="" width={28} height={28} densities={[1, 2]} />
+          <span>Ferros</span>
+        </a>
+        <p>Ferros, from <em>ferrum</em>: the same element as rust.</p>
+        <p>Apache-2.0.</p>
+      </div>
+      <nav aria-label="Learn">
+        <h3>Learn</h3>
         <a href="/docs/">Docs</a>
+        <a href="/docs/walkthrough/">Walkthrough</a>
+        <a href="/docs/cli/">Commands</a>
+        <a href="/docs/architecture/">Architecture</a>
+      </nav>
+      <nav aria-label="Project">
+        <h3>Project</h3>
         <a href={repo}>GitHub</a>
-        <a href="https://x.com/ferros_rs" aria-label="Ferros on X">X</a>
+        <a href="/docs/roadmap/">Roadmap</a>
+        <a href={`${repo}/issues`}>Issues</a>
+        <a href={`${repo}/blob/trunk/CONTRIBUTING.md`}>Contributing</a>
+      </nav>
+      <nav aria-label="Follow">
+        <h3>Follow</h3>
+        <a href="https://x.com/ferros_rs">X</a>
       </nav>
     </footer>
   </body>

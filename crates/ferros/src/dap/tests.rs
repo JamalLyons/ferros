@@ -1,6 +1,7 @@
 //! The DAP server against the scripted `MockBackend`: requests in, framed messages out.
 
 use std::io::{self, Cursor, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -809,4 +810,354 @@ fn ids_belong_to_the_stop_their_read_saw()
         scopes["success"], true,
         "the frame id is from the stop the read saw: {scopes}"
     );
+}
+
+/// Poll `output` until `ready` or `timeout`. A blocked server never makes `ready` true.
+fn ready_within(output: &Shared, timeout: Duration, ready: impl Fn(&[Value]) -> bool) -> bool
+{
+    let deadline = Instant::now() + timeout;
+    loop {
+        if ready(&frames(output)) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// `setBreakpoints` / `setFunctionBreakpoints` during `next` are refused at once, so
+/// `pause` and `disconnect` still run. The controller would otherwise hold the edit
+/// until the step stops, and this server thread would wait for that reply.
+#[test]
+fn a_breakpoint_edit_during_a_step_is_refused_so_pause_still_runs()
+{
+    let mock = mock();
+    let output = Shared::default();
+    let (adapter, mut client) = std::io::pipe().expect("pipe");
+    client
+        .write_all(&requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            ("next", json!({"threadId": 7})),
+            (
+                "setBreakpoints",
+                json!({"source": {"path": "/src/main.rs"}, "breakpoints": [{"line": 4}]}),
+            ),
+            ("setFunctionBreakpoints", json!({"breakpoints": [{"name": "blocked"}]})),
+            ("pause", json!({"threadId": 7})),
+            ("disconnect", Value::Null),
+        ]))
+        .expect("write requests");
+    drop(client);
+
+    let answered = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&answered);
+    let recorded = output.clone();
+    let unblock = mock.clone();
+    let watch = std::thread::spawn(move || {
+        let stepped = ready_within(&recorded, Duration::from_secs(5), |messages| {
+            messages
+                .iter()
+                .any(|message| message["command"] == "next" && message["type"] == "response")
+        });
+        if !stepped {
+            unblock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }));
+            return;
+        }
+        let edit = ready_within(&recorded, Duration::from_secs(2), |messages| {
+            messages
+                .iter()
+                .any(|message| message["command"] == "setBreakpoints" && message["type"] == "response")
+        });
+        flag.store(edit, Ordering::SeqCst);
+        if !edit {
+            // The edit is held until the step stops. Deliver one so the server can exit.
+            unblock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }));
+        }
+    });
+
+    Server::new(Box::new(output.clone()), engine(&mock, None))
+        .serve(std::io::BufReader::new(adapter))
+        .expect("serve");
+    watch.join().expect("watcher");
+
+    assert!(
+        answered.load(Ordering::SeqCst),
+        "setBreakpoints was not answered while the step was still outstanding: {:#?}",
+        frames(&output)
+    );
+    let messages = frames(&output);
+    let set = response(&messages, "setBreakpoints");
+    assert_eq!(set["success"], false, "{set}");
+    assert_eq!(
+        set["message"], "cannot 'setBreakpoints' while a step runs; wait for its stop or send 'pause' first",
+        "{set}"
+    );
+    let functions = response(&messages, "setFunctionBreakpoints");
+    assert_eq!(functions["success"], false, "{functions}");
+    assert_eq!(
+        functions["message"], "cannot 'setFunctionBreakpoints' while a step runs; wait for its stop or send 'pause' first",
+        "{functions}"
+    );
+    assert_eq!(response(&messages, "pause")["success"], true, "{messages:#?}");
+    assert_eq!(response(&messages, "disconnect")["success"], true, "{messages:#?}");
+    assert_eq!(response(&messages, "next")["success"], true, "{messages:#?}");
+}
+
+/// A synthetic main executable whose line table maps `lines` of `/src/main.rs` to
+/// `addresses` (one site each). The mapped bytes and the on-disk file agree, at `base`
+/// with no slide.
+fn line_table_executable(base: u64, lines: &[(u64, u64)]) -> (std::path::PathBuf, Vec<u8>)
+{
+    use ferros_core::objfile::mock::{MockObjectFile, MockObjectImage};
+    use gimli::write::{Address as WriteAddress, AttributeValue, DwarfUnit, EndianVec, LineProgram, LineString, Sections};
+    use gimli::{Encoding, Format, LineEncoding, RunTimeEndian};
+
+    let encoding = Encoding {
+        format: Format::Dwarf32,
+        version: 4,
+        address_size: 8,
+    };
+    let mut program = LineProgram::new(
+        encoding,
+        LineEncoding::default(),
+        LineString::String(b"/src".to_vec()),
+        None,
+        LineString::String(b"main.rs".to_vec()),
+        None,
+    );
+    let directory = program.default_directory();
+    let file_id = program.add_file(LineString::String(b"main.rs".to_vec()), directory, None);
+    for &(line, address) in lines {
+        program.begin_sequence(Some(WriteAddress::Constant(address)));
+        let row = program.row();
+        row.file = file_id;
+        row.line = line;
+        row.is_statement = true;
+        program.generate_row();
+        program.end_sequence(4);
+    }
+    let mut unit = DwarfUnit::new(encoding);
+    unit.unit.line_program = program;
+    let root = unit.unit.root();
+    let entry = unit.unit.get_mut(root);
+    entry.set(gimli::DW_AT_name, AttributeValue::String(b"main.rs".to_vec()));
+    entry.set(gimli::DW_AT_comp_dir, AttributeValue::String(b"/src".to_vec()));
+    for (index, &(_, address)) in lines.iter().enumerate() {
+        let function = unit.unit.add(root, gimli::DW_TAG_subprogram);
+        let entry = unit.unit.get_mut(function);
+        entry.set(
+            gimli::DW_AT_name,
+            AttributeValue::String(format!("line_fn{index}").into_bytes()),
+        );
+        entry.set(gimli::DW_AT_low_pc, AttributeValue::Address(WriteAddress::Constant(address)));
+        entry.set(gimli::DW_AT_high_pc, AttributeValue::Udata(4));
+    }
+    let mut sections = Sections::new(EndianVec::new(RunTimeEndian::Little));
+    unit.write(&mut sections).expect("write synthetic DWARF");
+    let mut file_bytes = MockObjectFile::new(base, 0x2000);
+    sections
+        .for_each(|id, data| {
+            if !data.slice().is_empty() {
+                file_bytes = std::mem::replace(&mut file_bytes, MockObjectFile::new(0, 0)).with_dwarf(id, data.slice());
+            }
+            Ok::<(), gimli::write::Error>(())
+        })
+        .expect("collect sections");
+    let path = std::env::temp_dir().join(format!(
+        "ferros-dap-lines-{}-{}.mock",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::write(&path, file_bytes.to_bytes()).expect("write synthetic image");
+    let mut bytes = MockObjectImage::new(0..1, 0, 0).with_mapping(base, 0x2000).header_bytes();
+    bytes.resize(0x2000, 0x1F);
+    (path, bytes)
+}
+
+struct RemoveFile(std::path::PathBuf);
+
+impl Drop for RemoveFile
+{
+    fn drop(&mut self)
+    {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// One deletion fails and another succeeds. The response still lists each requested
+/// breakpoint as it stands, because the table and the debuggee have already changed.
+#[test]
+fn a_partial_delete_reports_the_breakpoints_that_remain()
+{
+    const BASE: u64 = 0x4_0000_0000;
+    const LINE_4: u64 = BASE + 0x1000;
+    const LINE_9: u64 = BASE + 0x1100;
+    const LINE_12: u64 = BASE + 0x1200;
+    let (path, bytes) = line_table_executable(BASE, &[(4, LINE_4), (9, LINE_9), (12, LINE_12)]);
+    let _file = RemoveFile(path.clone());
+    let mut registers = arm64_registers();
+    registers.pc = Address::new(LINE_9);
+    let mock = MockBackend::new()
+        .with_pid(ProcessId(42))
+        .with_thread(THREAD, registers)
+        .with_region(Address::new(BASE), "r-x", bytes)
+        .with_image(LoadedImage {
+            path,
+            load_address: Address::new(BASE),
+            build_id: BuildIdentity::Unknown,
+            role: ImageRole::MainExecutable,
+        });
+    let output = Shared::default();
+    let mut server = Server::new(Box::new(output.clone()), engine(&mock, None));
+    let mut seq = 1;
+    let mut send = |server: &mut Server, command: &str, arguments: Value| {
+        let mut request = json!({"seq": seq, "type": "request", "command": command});
+        if !arguments.is_null() {
+            request["arguments"] = arguments;
+        }
+        seq += 1;
+        server
+            .handle_frame(&serde_json::to_vec(&request).expect("request"))
+            .expect(command);
+    };
+    let source = json!({"path": "/src/main.rs"});
+    send(&mut server, "initialize", json!({"adapterID": "ferros"}));
+    send(&mut server, "launch", json!({"program": "/bin/prog", "stopOnEntry": true}));
+    send(&mut server, "configurationDone", Value::Null);
+    send(
+        &mut server,
+        "setBreakpoints",
+        json!({"source": source, "breakpoints": [{"line": 4}, {"line": 9}, {"line": 12}]}),
+    );
+    let planted_messages = frames(&output);
+    let planted = response(&planted_messages, "setBreakpoints");
+    assert_eq!(planted["success"], true, "{planted}");
+    let planted_rows = planted["body"]["breakpoints"].as_array().expect("breakpoints");
+    assert!(
+        planted_rows.iter().all(|row| row["verified"] == true),
+        "each line resolved to a trap: {planted}"
+    );
+
+    mock.fail_next(MockCallKind::WriteMemory, BackendError::InvalidState("restore failed".into()));
+    send(
+        &mut server,
+        "setBreakpoints",
+        json!({"source": source, "breakpoints": [{"line": 9}]}),
+    );
+    let messages = frames(&output);
+    let updated = messages
+        .iter()
+        .rev()
+        .find(|message| message["command"] == "setBreakpoints")
+        .expect("second setBreakpoints");
+    assert_eq!(updated["success"], true, "{updated}");
+    assert_eq!(
+        updated["body"]["breakpoints"],
+        json!([{
+            "id": 2,
+            "verified": true,
+            "source": {"name": "main.rs", "path": "/src/main.rs"},
+            "line": 9
+        }]),
+        "{updated}"
+    );
+    let trap = ferros_core::arch::Arm64::TRAP_INSTRUCTION.to_vec();
+    assert_eq!(
+        mock.peek_memory(Address::new(LINE_4), 4).expect("line 4"),
+        trap,
+        "the deletion that failed left its trap"
+    );
+    assert_eq!(
+        mock.peek_memory(Address::new(LINE_12), 4).expect("line 12"),
+        vec![0x1F; 4],
+        "the deletion that succeeded restored the instruction"
+    );
+    assert_eq!(
+        mock.peek_memory(Address::new(LINE_9), 4).expect("line 9"),
+        trap,
+        "the breakpoint the client kept is still planted"
+    );
+}
+
+/// A frame-pointer chain of `depth` records. The innermost registers point at the
+/// first record; each record's saved link is inside the executable region at [`CODE`].
+fn chained_stack(depth: usize) -> MockBackend
+{
+    const STACK: u64 = 0x7_0000_0000;
+    let mut stack = vec![0u8; depth * 16];
+    for frame in 0..depth {
+        let saved_fp = if frame + 1 == depth {
+            0
+        } else {
+            STACK + (u64::try_from(frame).expect("frame") + 1) * 16
+        };
+        let at = frame * 16;
+        stack[at..at + 8].copy_from_slice(&saved_fp.to_le_bytes());
+        stack[at + 8..at + 16].copy_from_slice(&(CODE + 4).to_le_bytes());
+    }
+    let mut registers = arm64_registers();
+    registers.pc = Address::new(CODE);
+    registers.sp = Address::new(STACK);
+    registers.fp = Address::new(STACK);
+    mock()
+        .with_thread(THREAD, registers)
+        .with_region(Address::new(STACK), "rw-", stack)
+}
+
+/// A finished unwind reports `totalFrames`. An unwind that fills the 256-frame cap
+/// omits it, so a client keeps paging instead of treating the cap as the end.
+#[test]
+fn stack_trace_omits_total_frames_when_the_unwind_fills_the_cap()
+{
+    let short = serve(
+        engine(&mock(), None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            ("stackTrace", json!({"threadId": 7})),
+            ("disconnect", Value::Null),
+        ]),
+    );
+    let trace = response(&short, "stackTrace");
+    assert_eq!(trace["success"], true, "{trace}");
+    let frames = trace["body"]["stackFrames"].as_array().expect("frames");
+    assert!(frames.len() < 256, "the short stack is a finished unwind: {frames:?}");
+    assert_eq!(trace["body"]["totalFrames"], frames.len(), "{trace}");
+
+    // Deeper than the cap, so the unwind stops because it filled the budget.
+    let deep = serve(
+        engine(&chained_stack(300), None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            ("stackTrace", json!({"threadId": 7, "startFrame": 0, "levels": 10})),
+            ("stackTrace", json!({"threadId": 7})),
+            ("disconnect", Value::Null),
+        ]),
+    );
+    let traces: Vec<_> = deep.iter().filter(|message| message["command"] == "stackTrace").collect();
+    assert_eq!(traces.len(), 2, "{deep:#?}");
+    assert_eq!(traces[0]["success"], true, "{:?}", traces[0]);
+    assert_eq!(traces[0]["body"]["stackFrames"].as_array().expect("page").len(), 10);
+    assert!(
+        traces[0]["body"].get("totalFrames").is_none(),
+        "a capped unwind does not report the cap as the total: {:?}",
+        traces[0]
+    );
+    assert_eq!(
+        traces[1]["body"]["stackFrames"].as_array().expect("all").len(),
+        256,
+        "the cap still bounds one unwind: {:?}",
+        traces[1]
+    );
+    assert!(traces[1]["body"].get("totalFrames").is_none(), "{:?}", traces[1]);
 }

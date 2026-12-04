@@ -20,6 +20,9 @@
 //! reporting each one that resolved with a `breakpoint` event (`reason: "changed"`).
 //! While the program runs, that edit interrupts it once, applies every change and
 //! resumes it without a stop the client sees (`docs/design/interface-layer.md`).
+//! While a step (`next`, `stepIn`, `stepOut`) is still outstanding the edit is refused
+//! instead: the controller would hold it until the step stops, and the server thread
+//! would wait for that reply.
 //!
 //! Conditions, hit conditions and log messages are not supported (their capabilities are
 //! `false`): such a breakpoint is reported unverified and never set, since trapping
@@ -147,16 +150,15 @@ impl Table
             _ => (Vec::new(), Vec::new()),
         };
 
-        // An entry whose deletion failed stays, so its trap keeps its DAP id.
-        let mut failures = Vec::new();
+        // An entry whose deletion failed stays, so its trap keeps its DAP id. The
+        // other deletions and the additions have already been applied.
         let mut undeleted = Vec::new();
         let mut deleted = deleted.into_iter();
         for &index in &plan.delete {
             let entry = &self.entries[index];
             if entry.logical.is_some()
-                && let Some(Some(error)) = deleted.next()
+                && let Some(Some(_)) = deleted.next()
             {
-                failures.push(format!("cannot remove breakpoint {}: {error}", entry.id));
                 undeleted.push(index);
             }
         }
@@ -235,11 +237,10 @@ impl Table
             }
             reported.push(entry.reported.clone());
         }
-        if failures.is_empty() {
-            Ok(reported)
-        } else {
-            Err(failures.join("; "))
-        }
+        // Each requested breakpoint, as it stands (`verified` and `message`). A
+        // failed removal is not a failed request: the table and the debuggee already
+        // reflect the deletions that succeeded and the breakpoints the client asked for.
+        Ok(reported)
     }
 }
 
@@ -416,6 +417,7 @@ fn set_breakpoints(server: &mut Server, request: &Request) -> Reply
         );
         wanted.push((key, reason));
     }
+    server.edit_during_step("setBreakpoints")?;
     let controller = server.debuggee.as_ref().map(|debuggee| &debuggee.controller);
     let breakpoints = server.breakpoints.replace(
         controller,
@@ -436,6 +438,7 @@ fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
             (Key::Function(breakpoint.name.clone()), reason)
         })
         .collect();
+    server.edit_during_step("setFunctionBreakpoints")?;
     let controller = server.debuggee.as_ref().map(|debuggee| &debuggee.controller);
     let breakpoints = server
         .breakpoints

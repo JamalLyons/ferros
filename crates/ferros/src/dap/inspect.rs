@@ -10,9 +10,11 @@
 //! mixing two stops.
 //!
 //! - `stackTrace`: the thread's frames from one unwind (the controller's
-//!   `StackTrace` request), sliced by `startFrame` and `levels`. An inlined frame's name
-//!   ends in ` [inlined]`, as in `backtrace`; a frame without a symbol is `??` with
-//!   `presentationHint: "subtle"`.
+//!   `StackTrace` request), sliced by `startFrame` and `levels`. `totalFrames` is
+//!   the length of that unwind when it finished short of [`MAX_FRAMES`]; a full
+//!   budget may be truncated, so `totalFrames` is omitted and the client keeps
+//!   paging. An inlined frame's name ends in ` [inlined]`, as in `backtrace`; a
+//!   frame without a symbol is `??` with `presentationHint: "subtle"`.
 //! - `scopes`: `Locals` (arguments, then locals, as `locals` lists them), `Statics` (the
 //!   main executable's statics, as `globals` lists them; `expensive`, with their count in
 //!   `namedVariables` so a client can page) and `Registers`.
@@ -46,7 +48,8 @@ use super::handles::{FrameRef, Reference};
 use super::lifecycle::arguments;
 use super::{Handler, Reply, Server, to_value};
 
-/// Most frames one `stackTrace` unwinds, matching `backtrace`'s default.
+/// Most frames one `stackTrace` unwinds, matching `backtrace`'s default. A trace
+/// that long may stop at the cap rather than at the end of the stack.
 const MAX_FRAMES: usize = 256;
 
 /// The handler of `command`, if it is an inspection request.
@@ -150,9 +153,13 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
             }
         })
         .collect();
+    // Shorter than the budget means the unwind finished. A full budget may have
+    // more frames past the cap; omitting `totalFrames` tells the client to keep
+    // paging until a request returns fewer frames than it asked for.
+    let total_frames = (frames.len() < MAX_FRAMES).then_some(number(frames.len()));
     Ok(Some(to_value(StackTraceResponseBody {
         stack_frames,
-        total_frames: Some(number(frames.len())),
+        total_frames,
     })))
 }
 

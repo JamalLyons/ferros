@@ -211,8 +211,7 @@ fn initialize_reports_capabilities_then_initialized()
     assert_eq!(initialize["body"]["supportsConfigurationDoneRequest"], true);
     assert_eq!(initialize["body"]["supportsTerminateRequest"], true);
     assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], true);
-    // Not handled until #460: announcing it would make clients send it.
-    assert_eq!(initialize["body"]["supportsEvaluateForHovers"], false);
+    assert_eq!(initialize["body"]["supportsEvaluateForHovers"], true);
     assert_eq!(initialize["body"]["supportsSingleThreadExecutionRequests"], false);
     assert_eq!(initialize["body"]["exceptionBreakpointFilters"], json!([]));
     assert_eq!(messages[1]["event"], "initialized", "{messages:#?}");
@@ -595,4 +594,219 @@ fn breakpoints_set_while_running_interrupt_once()
         .filter(|call| matches!(call, MockCall::Interrupt))
         .count();
     assert_eq!(interrupts, 1, "{calls:#?}");
+}
+
+#[test]
+fn stack_scopes_and_registers_use_stop_scoped_handles()
+{
+    // Ids are handed out from 1 in order: the frame is 1, its scopes 2, 3 and 4.
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            ("stackTrace", json!({"threadId": 7, "levels": 1})),
+            ("scopes", json!({"frameId": 1})),
+            ("variables", json!({"variablesReference": 4, "count": 2})),
+            ("scopes", json!({"frameId": 99})),
+            ("variables", json!({"variablesReference": 99})),
+            ("evaluate", json!({"expression": "a b"})),
+            ("disconnect", Value::Null),
+        ]),
+    );
+    let trace = response(&messages, "stackTrace");
+    assert_eq!(trace["success"], true, "{trace}");
+    let frame = &trace["body"]["stackFrames"][0];
+    assert_eq!(frame["id"], 1, "{frame}");
+    assert_eq!(frame["name"], "??", "the mock has no symbols: {frame}");
+    assert_eq!(frame["presentationHint"], "subtle", "{frame}");
+    assert_eq!(frame["instructionPointerReference"], format!("{CODE:#018x}"), "{frame}");
+    assert_eq!(frame["line"], 0, "{frame}");
+
+    let scopes = response(&messages, "scopes");
+    assert_eq!(
+        scopes["body"]["scopes"],
+        json!([
+            {"name": "Locals", "presentationHint": "locals", "variablesReference": 2, "expensive": false},
+            {"name": "Statics", "variablesReference": 3, "expensive": true},
+            {"name": "Registers", "presentationHint": "registers", "variablesReference": 4, "expensive": false},
+        ])
+    );
+    let registers = response(&messages, "variables");
+    assert_eq!(
+        registers["body"]["variables"][0],
+        json!({"name": "pc", "value": format!("{CODE:#018x}"), "variablesReference": 0}),
+        "{registers}"
+    );
+    assert_eq!(
+        registers["body"]["variables"].as_array().map(Vec::len),
+        Some(2),
+        "count pages: {registers}"
+    );
+
+    let failed: Vec<&Value> = messages
+        .iter()
+        .filter(|m| m["type"] == "response" && m["success"] == false)
+        .collect();
+    assert_eq!(failed.len(), 3, "{failed:#?}");
+    assert!(
+        failed[0]["message"].as_str().unwrap().starts_with("stale_handle"),
+        "{failed:#?}"
+    );
+    assert!(
+        failed[1]["message"].as_str().unwrap().starts_with("stale_handle"),
+        "{failed:#?}"
+    );
+    assert_eq!(failed[2]["command"], "evaluate", "{failed:#?}");
+    assert!(
+        failed[2]["message"].as_str().unwrap().starts_with("invalid path"),
+        "{failed:#?}"
+    );
+}
+
+/// A stop the controller published while no request was being served is forwarded
+/// before the next request: the ids `stackTrace` hands out then belong to that stop and
+/// still work for `scopes`, instead of being dropped when the queued `stopped` is
+/// forwarded after the request.
+#[test]
+fn a_request_after_a_queued_stop_gets_ids_of_that_stop()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 11,
+    }));
+    let output = Shared::default();
+    let mut server = Server::new(Box::new(output.clone()), engine(&mock, None));
+    let start = vec![
+        ("initialize", json!({"adapterID": "ferros"})),
+        ("launch", json!({"program": "/bin/prog"})),
+        ("configurationDone", Value::Null),
+    ];
+    for (command, arguments) in start {
+        let request = json!({"seq": 1, "type": "request", "command": command, "arguments": arguments});
+        server.handle_frame(&serde_json::to_vec(&request).unwrap()).expect("serve");
+    }
+    // Wait until the controller has published the stop; the server has not read it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while server.debuggee.as_ref().unwrap().controller.status().unwrap().running {
+        assert!(Instant::now() < deadline, "the scripted stop never arrived");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // Both requests are already waiting when the server looks at its input.
+    let (send, receive) = std::sync::mpsc::channel();
+    for (seq, (command, arguments)) in vec![
+        ("stackTrace", json!({"threadId": 7, "levels": 1})),
+        ("scopes", json!({"frameId": 1})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = json!({"seq": seq + 10, "type": "request", "command": command, "arguments": arguments});
+        send.send(super::Input::Frame(serde_json::to_vec(&request).unwrap())).unwrap();
+    }
+    send.send(super::Input::End).unwrap();
+    server.serve_inputs(&receive).expect("serve");
+    let messages = frames(&output);
+    let trace = response(&messages, "stackTrace");
+    assert_eq!(trace["body"]["stackFrames"][0]["id"], 1, "{trace}");
+    let scopes = response(&messages, "scopes");
+    assert_eq!(scopes["success"], true, "the frame id is from the current stop: {scopes}");
+    assert!(
+        position(&messages, |m| m["event"] == "stopped") < position(&messages, |m| m["command"] == "stackTrace"),
+        "the stop is reported before the request it precedes: {messages:#?}"
+    );
+}
+
+/// `columnsStartAt1: false` is refused like 0-based lines, and `variablesReference: 0`
+/// (a leaf's) is an invalid reference, not a stale one.
+#[test]
+fn zero_based_columns_and_reference_zero_are_refused()
+{
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![("initialize", json!({"adapterID": "ferros", "columnsStartAt1": false}))]),
+    );
+    let initialize = response(&messages, "initialize");
+    assert_eq!(initialize["success"], false, "{initialize}");
+    assert!(
+        initialize["message"].as_str().unwrap().contains("columnsStartAt1"),
+        "{initialize}"
+    );
+
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            ("variables", json!({"variablesReference": 0})),
+            ("disconnect", Value::Null),
+        ]),
+    );
+    let variables = response(&messages, "variables");
+    assert_eq!(variables["success"], false, "{variables}");
+    assert!(
+        variables["message"].as_str().unwrap().starts_with("invalid reference"),
+        "{variables}"
+    );
+}
+
+/// The program stops after a request sampled the controller's status but before its
+/// read: the ids the read hands out belong to the stop the read saw, so `scopes` with
+/// the frame id `stackTrace` just answered succeeds instead of failing as stale.
+#[test]
+fn ids_belong_to_the_stop_their_read_saw()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 11,
+    }));
+    // Keep the stop back until the hook releases it.
+    mock.hold_scripted_stops(usize::MAX);
+    let output = Shared::default();
+    let mut server = Server::new(Box::new(output.clone()), engine(&mock, None));
+    let start = vec![
+        ("initialize", json!({"adapterID": "ferros"})),
+        ("launch", json!({"program": "/bin/prog"})),
+        ("configurationDone", Value::Null),
+    ];
+    for (command, arguments) in start {
+        let request = json!({"seq": 1, "type": "request", "command": command, "arguments": arguments});
+        server.handle_frame(&serde_json::to_vec(&request).unwrap()).expect("serve");
+    }
+    assert!(server.debuggee.as_ref().unwrap().controller.status().unwrap().running);
+    let release = mock.clone();
+    server.after_status = Some(Box::new(move |controller| {
+        release.hold_scripted_stops(0);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.status().unwrap().running {
+            assert!(Instant::now() < deadline, "the scripted stop never arrived");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }));
+    let (send, receive) = std::sync::mpsc::channel();
+    for (seq, (command, arguments)) in vec![
+        ("stackTrace", json!({"threadId": 7, "levels": 1})),
+        ("scopes", json!({"frameId": 1})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = json!({"seq": seq + 10, "type": "request", "command": command, "arguments": arguments});
+        send.send(super::Input::Frame(serde_json::to_vec(&request).unwrap())).unwrap();
+    }
+    send.send(super::Input::End).unwrap();
+    server.serve_inputs(&receive).expect("serve");
+    let messages = frames(&output);
+    let trace = response(&messages, "stackTrace");
+    assert_eq!(trace["success"], true, "{trace}");
+    assert_eq!(trace["body"]["stackFrames"][0]["id"], 1, "{trace}");
+    let scopes = response(&messages, "scopes");
+    assert_eq!(
+        scopes["success"], true,
+        "the frame id is from the stop the read saw: {scopes}"
+    );
 }

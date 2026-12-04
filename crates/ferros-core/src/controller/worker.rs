@@ -301,6 +301,38 @@ impl Worker
             Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref()).map(Response::Values),
             Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path).map(Response::Evaluation),
             Request::StopDetails(event) => Ok(Response::StopDetails(inspect::stop_details(&mut self.session, &event))),
+            Request::StackTrace { thread, limit } => self
+                .session
+                .stack_trace_with_registers_for(thread, limit)
+                .map(Response::StackTrace),
+            Request::ThreadRegisters(thread) => self.session.read_registers_for(thread).map(Response::Registers),
+            Request::FrameRegisters { thread, index } => {
+                self.session.frame_registers_for(thread, index).map(Response::FrameRegisters)
+            }
+            Request::FrameNodes { thread, index } => {
+                inspect::frame_nodes(&mut self.session, thread, index).map(Response::ValueNodes)
+            }
+            Request::StaticNodes { start, count } => inspect::static_nodes(&mut self.session, start, count)
+                .map(|(total, nodes)| Response::StaticNodes { total, nodes }),
+            Request::ExpandValue { handle, start, count } => {
+                self.session.expand_value(handle, start, count).map(Response::ValueNodes)
+            }
+            Request::EvaluateNode { thread, index, path } => {
+                inspect::evaluate_node(&mut self.session, thread, index, &path).map(Response::NodeEvaluation)
+            }
+            Request::Stamped(read) => {
+                if !is_read(&read) {
+                    return Err(DebuggerError::InvalidArgument(
+                        "only an inspection read can be stamped".to_owned(),
+                    ));
+                }
+                // A read never waits, so the generation after it is the one it saw.
+                let response = self.serve(*read)?;
+                Ok(Response::Stamped(super::Stamped {
+                    value: Box::new(response),
+                    stop_generation: self.session.stop_generation(),
+                }))
+            }
             #[cfg(any(test, feature = "test-util"))]
             Request::WithSession(task) => self.run_task(task),
         }
@@ -546,6 +578,7 @@ impl Worker
             last_stop: self.session.last_stop().cloned(),
             selected_thread: self.session.selected_thread(),
             selected_frame: self.session.selected_frame(),
+            stop_generation: self.session.stop_generation(),
         }
     }
 }
@@ -562,6 +595,21 @@ fn is_step(mode: ResumeMode) -> bool
             | ResumeMode::StepOverThread(_)
             | ResumeMode::StepIntoThread(_)
             | ResumeMode::StepOutThread(_)
+    )
+}
+
+/// Whether `request` is an inspection read a [`Request::Stamped`] may carry.
+fn is_read(request: &Request) -> bool
+{
+    matches!(
+        request,
+        Request::StackTrace { .. }
+            | Request::ThreadRegisters(_)
+            | Request::FrameRegisters { .. }
+            | Request::FrameNodes { .. }
+            | Request::StaticNodes { .. }
+            | Request::ExpandValue { .. }
+            | Request::EvaluateNode { .. }
     )
 }
 

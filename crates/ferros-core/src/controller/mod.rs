@@ -118,9 +118,9 @@
 //!
 //! - `breakpoints`, `events`, `inspect`, `stdio`, `worker`: the worker's helpers.
 //! - `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`, `Target`, `ControllerOptions`,
-//!   `ResumeMode`, `Released`, `Status`, `SessionTask`, `Request`, `Response`,
+//!   `ResumeMode`, `Released`, `Status`, `SessionTask`, `Request`, `Stamped`, `Response`,
 //!   `ControllerEvent`.
-//! - `Message`, `disconnected`, `unexpected`, `call`: the request channel.
+//! - `Message`, `disconnected`, `unexpected`, `nodes`, `call`: the request channel.
 //! - `Controller` and its `Drop`.
 //! - `interrupt`, `Interrupter`, `Requester` (`request`, `submit`).
 
@@ -136,13 +136,14 @@ use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;
-pub use self::inspect::{Evaluation, RenderedValue, StopDetails, ValueOrigin};
+pub use self::inspect::{Evaluation, NodeEvaluation, RenderedValue, StopDetails, ValueOrigin};
 pub use self::stdio::{CaptureEndpoints, CapturedStream, Output, OutputStream, StdioCapture, StreamProbe};
 use crate::backend::{LaunchSpec, LoadedImage, StopEvent};
 use crate::error::{DebuggerError, Result};
 use crate::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, Session, SessionState};
-use crate::types::{Address, ProcessId, Registers, StackFrame, ThreadId};
+use crate::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
 use crate::values::path::Path;
+use crate::values::tree::{ValueHandle, ValueNode};
 
 /// Default length of each [`Session::wait`] slice while the program runs.
 pub const DEFAULT_WAIT_SLICE: Duration = Duration::from_millis(50);
@@ -269,6 +270,10 @@ pub struct Status
     pub selected_thread: Option<ThreadId>,
     /// Index of the selected frame on the selected thread ([`Session::selected_frame`]).
     pub selected_frame: usize,
+    /// The current stop's number ([`Session::stop_generation`]). It changes with every
+    /// stop, including internal ones that publish no event, so a front end that keys
+    /// its own stop-scoped ids by it never answers with an earlier stop's data.
+    pub stop_generation: u64,
 }
 
 /// Work run on the controller thread with the session ([`Request::WithSession`]).
@@ -394,10 +399,105 @@ pub enum Request
     /// What the session knows about a stop: the breakpoint hit, the pc and its source
     /// position. Answered with [`Response::StopDetails`].
     StopDetails(StopEvent),
+    /// At most `limit` frames of `thread`, with their registers
+    /// ([`Session::stack_trace_with_registers_for`]). The selection is unchanged.
+    /// Answered with [`Response::StackTrace`].
+    StackTrace
+    {
+        /// The thread to unwind.
+        thread: ThreadId,
+        /// Most frames returned.
+        limit: usize,
+    },
+    /// `thread`'s registers ([`Session::read_registers_for`]). Answered with
+    /// [`Response::Registers`].
+    ThreadRegisters(ThreadId),
+    /// The registers known for frame `index` of `thread`
+    /// ([`Session::frame_registers_for`]). Answered with [`Response::FrameRegisters`].
+    FrameRegisters
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// Value-tree nodes for the arguments and locals of frame `index` of `thread`
+    /// ([`Session::frame_variables_for`], [`Session::variable_node`]). Answered with
+    /// [`Response::ValueNodes`].
+    FrameNodes
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// Value-tree nodes for statics `start..start + count` of the main executable, and
+    /// how many it has ([`Session::statics_page`]). Only that slice is read. Answered
+    /// with [`Response::StaticNodes`].
+    StaticNodes
+    {
+        /// First static, in [`Session::statics`] order.
+        start: usize,
+        /// Most statics; `0` answers only the total.
+        count: usize,
+    },
+    /// Children `start..start + count` of a value-tree node ([`Session::expand_value`]).
+    /// Answered with [`Response::ValueNodes`].
+    ExpandValue
+    {
+        /// The node's children handle, from the current stop.
+        handle: ValueHandle,
+        /// First child.
+        start: u64,
+        /// Most children.
+        count: usize,
+    },
+    /// Evaluate a path to a value-tree node from a local of frame `index` of `thread`
+    /// or, when none has its root's name, a static ([`Session::path_node`]). Answered
+    /// with [`Response::NodeEvaluation`].
+    EvaluateNode
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+        /// The path.
+        path: Path,
+    },
+    /// Serve an inspection read ([`Request::StackTrace`], [`Request::ThreadRegisters`],
+    /// [`Request::FrameRegisters`], [`Request::FrameNodes`], [`Request::StaticNodes`],
+    /// [`Request::ExpandValue`] or [`Request::EvaluateNode`]) and stamp its answer with
+    /// the stop it was served in. Answered with [`Response::Stamped`]; any other request
+    /// is refused with [`DebuggerError::InvalidArgument`].
+    Stamped(Box<Request>),
     /// Run a task with the session ([`SessionTask`] lists what a task must not do).
     /// Answered with [`Response::Done`] after it ran. Only with the `test-util` feature.
     #[cfg(any(test, feature = "test-util"))]
     WithSession(SessionTask),
+}
+
+/// A read's answer and the stop it was served in.
+///
+/// `stop_generation` is [`Session::stop_generation`] sampled in the same worker turn as
+/// the read, so it names the stop the answer describes even when the program stopped
+/// between an earlier [`Controller::status`] and the read. A front end that keys its
+/// stop-scoped ids by generation files the ids it makes from `value` under this one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stamped<T>
+{
+    /// The answer.
+    pub value: T,
+    /// The stop the answer belongs to.
+    pub stop_generation: u64,
+}
+
+impl<T> Stamped<T>
+{
+    /// The answer, without its stop.
+    pub fn into_value(self) -> T
+    {
+        self.value
+    }
 }
 
 /// The answer to a [`Request`].
@@ -452,6 +552,24 @@ pub enum Response
     Evaluation(Evaluation),
     /// What the session knows about a stop.
     StopDetails(StopDetails),
+    /// A thread's frames and their registers.
+    StackTrace(StackTrace),
+    /// The registers of one frame, or `None` past the end of the stack.
+    FrameRegisters(Option<FrameRegisters>),
+    /// Value-tree nodes.
+    ValueNodes(Vec<ValueNode>),
+    /// How many statics the main executable has, and the nodes of the slice asked for.
+    StaticNodes
+    {
+        /// Every static of the main executable.
+        total: usize,
+        /// The slice asked for.
+        nodes: Vec<ValueNode>,
+    },
+    /// The node a path evaluated to.
+    NodeEvaluation(NodeEvaluation),
+    /// The answer to the read of a [`Request::Stamped`], and the stop it was served in.
+    Stamped(Stamped<Box<Response>>),
     /// The request was carried out.
     Done,
 }
@@ -508,6 +626,15 @@ fn disconnected() -> DebuggerError
 fn unexpected(response: &Response) -> DebuggerError
 {
     DebuggerError::Io(std::io::Error::other(format!("unexpected controller response: {response:?}")))
+}
+
+/// The nodes of a [`Response::ValueNodes`].
+fn nodes(response: Response) -> Result<Vec<ValueNode>>
+{
+    match response {
+        Response::ValueNodes(nodes) => Ok(nodes),
+        other => Err(unexpected(&other)),
+    }
 }
 
 /// Send `request` on `requests` and wait for its answer. Fails on the worker thread
@@ -935,6 +1062,174 @@ impl Controller
     {
         match self.request(Request::StopDetails(event))? {
             Response::StopDetails(details) => Ok(details),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// At most `limit` frames of `thread` with their registers ([`Request::StackTrace`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn stack_trace_for(&self, thread: ThreadId, limit: usize) -> Result<StackTrace>
+    {
+        self.stack_trace_stamped(thread, limit).map(Stamped::into_value)
+    }
+
+    /// [`stack_trace_for`](Self::stack_trace_for), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn stack_trace_stamped(&self, thread: ThreadId, limit: usize) -> Result<Stamped<StackTrace>>
+    {
+        self.stamped(Request::StackTrace { thread, limit }, |response| match response {
+            Response::StackTrace(trace) => Ok(trace),
+            other => Err(unexpected(&other)),
+        })
+    }
+
+    /// `thread`'s registers ([`Request::ThreadRegisters`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn thread_registers(&self, thread: ThreadId) -> Result<Registers>
+    {
+        self.thread_registers_stamped(thread).map(Stamped::into_value)
+    }
+
+    /// [`thread_registers`](Self::thread_registers), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn thread_registers_stamped(&self, thread: ThreadId) -> Result<Stamped<Registers>>
+    {
+        self.stamped(Request::ThreadRegisters(thread), |response| match response {
+            Response::Registers(registers) => Ok(registers),
+            other => Err(unexpected(&other)),
+        })
+    }
+
+    /// The registers known for frame `index` of `thread` ([`Request::FrameRegisters`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn frame_registers(&self, thread: ThreadId, index: usize) -> Result<Option<FrameRegisters>>
+    {
+        self.frame_registers_stamped(thread, index).map(Stamped::into_value)
+    }
+
+    /// [`frame_registers`](Self::frame_registers), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn frame_registers_stamped(&self, thread: ThreadId, index: usize) -> Result<Stamped<Option<FrameRegisters>>>
+    {
+        self.stamped(Request::FrameRegisters { thread, index }, |response| match response {
+            Response::FrameRegisters(registers) => Ok(registers),
+            other => Err(unexpected(&other)),
+        })
+    }
+
+    /// Value-tree nodes for frame `index` of `thread` ([`Request::FrameNodes`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn frame_nodes(&self, thread: ThreadId, index: usize) -> Result<Vec<ValueNode>>
+    {
+        self.frame_nodes_stamped(thread, index).map(Stamped::into_value)
+    }
+
+    /// [`frame_nodes`](Self::frame_nodes), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn frame_nodes_stamped(&self, thread: ThreadId, index: usize) -> Result<Stamped<Vec<ValueNode>>>
+    {
+        self.stamped(Request::FrameNodes { thread, index }, nodes)
+    }
+
+    /// How many statics the main executable has, and nodes for statics
+    /// `start..start + count` ([`Request::StaticNodes`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn static_nodes(&self, start: usize, count: usize) -> Result<(usize, Vec<ValueNode>)>
+    {
+        self.static_nodes_stamped(start, count).map(Stamped::into_value)
+    }
+
+    /// [`static_nodes`](Self::static_nodes), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn static_nodes_stamped(&self, start: usize, count: usize) -> Result<Stamped<(usize, Vec<ValueNode>)>>
+    {
+        self.stamped(Request::StaticNodes { start, count }, |response| match response {
+            Response::StaticNodes { total, nodes } => Ok((total, nodes)),
+            other => Err(unexpected(&other)),
+        })
+    }
+
+    /// Children `start..start + count` of a node ([`Request::ExpandValue`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, such as a handle from an earlier stop.
+    pub fn expand_value(&self, handle: ValueHandle, start: u64, count: usize) -> Result<Vec<ValueNode>>
+    {
+        self.expand_value_stamped(handle, start, count).map(Stamped::into_value)
+    }
+
+    /// [`expand_value`](Self::expand_value), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, such as a handle from an earlier stop.
+    pub fn expand_value_stamped(&self, handle: ValueHandle, start: u64, count: usize) -> Result<Stamped<Vec<ValueNode>>>
+    {
+        self.stamped(Request::ExpandValue { handle, start, count }, nodes)
+    }
+
+    /// Evaluate `path` to a node in frame `index` of `thread` ([`Request::EvaluateNode`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error reading the frame's variables or the statics.
+    pub fn evaluate_node(&self, thread: ThreadId, index: usize, path: Path) -> Result<NodeEvaluation>
+    {
+        self.evaluate_node_stamped(thread, index, path).map(Stamped::into_value)
+    }
+
+    /// [`evaluate_node`](Self::evaluate_node), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error reading the frame's variables or the statics.
+    pub fn evaluate_node_stamped(&self, thread: ThreadId, index: usize, path: Path) -> Result<Stamped<NodeEvaluation>>
+    {
+        self.stamped(Request::EvaluateNode { thread, index, path }, |response| match response {
+            Response::NodeEvaluation(evaluation) => Ok(evaluation),
+            other => Err(unexpected(&other)),
+        })
+    }
+
+    /// Serve the read `request` as a [`Request::Stamped`] and `take` its answer.
+    fn stamped<T>(&self, request: Request, take: impl FnOnce(Response) -> Result<T>) -> Result<Stamped<T>>
+    {
+        match self.request(Request::Stamped(Box::new(request)))? {
+            Response::Stamped(Stamped { value, stop_generation }) => Ok(Stamped {
+                value: take(*value)?,
+                stop_generation,
+            }),
             other => Err(unexpected(&other)),
         }
     }

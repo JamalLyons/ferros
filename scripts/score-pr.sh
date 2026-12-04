@@ -1,0 +1,354 @@
+#!/bin/sh
+# Score a pull request against the rubric in .agents/skills/score-pr/rubric.md.
+# Each rule gets pass, fail, na (does not apply) or review (needs a reviewer's
+# judgment), with evidence. The verdict is only the roll-up: any fail is fail,
+# else any review is review, else pass. Writes nothing to the repository.
+#
+# Usage:
+#   just score-pr 370
+#   sh scripts/score-pr.sh --pr 370 [--json] [--run-checks] [--mutants]
+#   sh scripts/score-pr.sh --base REV --head REV --body FILE \
+#       [--issue FILE] [--checks FILE] [--repo DIR] [--json] [--run-checks] [--mutants]
+#
+# --pr N        Read base, head, body, CI checks and the linked issue with gh;
+#               fetches the PR head, so merged PRs work too.
+# --body FILE   PR description. --issue FILE: linked issue body (for owned paths).
+# --checks FILE gh `statusCheckRollup` JSON for the head commit.
+# --run-checks  Run `just check-boundary` and `just check` (HEAD must be --head, clean).
+# --mutants     Run `just mutants BASE` for fail-then-pass evidence (slow).
+# --json        Print JSON instead of a table.
+#
+# Exit status: 0 pass, 1 fail, 2 review, 64 usage error.
+
+set -eu
+
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+repo="$script_dir/.."
+pr="" base="" head="" body_file="" issue_file="" checks_file=""
+json=0 run_checks=0 mutants=0
+
+usage() {
+    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 64
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --pr) pr=${2:?}; shift 2 ;;
+        --base) base=${2:?}; shift 2 ;;
+        --head) head=${2:?}; shift 2 ;;
+        --body) body_file=${2:?}; shift 2 ;;
+        --issue) issue_file=${2:?}; shift 2 ;;
+        --checks) checks_file=${2:?}; shift 2 ;;
+        --repo) repo=${2:?}; shift 2 ;;
+        --json) json=1; shift ;;
+        --run-checks) run_checks=1; shift ;;
+        --mutants) mutants=1; shift ;;
+        -h|--help) usage ;;
+        *) echo "score-pr: unknown argument: $1" >&2; usage ;;
+    esac
+done
+
+command -v jq >/dev/null 2>&1 || { echo "score-pr: jq not found: brew install jq" >&2; exit 64; }
+cd "$repo"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/score-pr.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT INT TERM
+
+# --- Inputs ------------------------------------------------------------------
+
+if [ -n "$pr" ]; then
+    command -v gh >/dev/null 2>&1 || { echo "score-pr: gh not found: brew install gh" >&2; exit 64; }
+    gh pr view "$pr" --json baseRefName,baseRefOid,headRefOid,body,statusCheckRollup >"$work/pr.json"
+    base_ref=$(jq -r .baseRefName "$work/pr.json")
+    head=$(jq -r .headRefOid "$work/pr.json")
+    remote=$(git remote | head -n 1)
+    git fetch -q "$remote" "$base_ref" "pull/$pr/head"
+    base=$(jq -r .baseRefOid "$work/pr.json")
+    git cat-file -e "$base^{commit}" 2>/dev/null || base="$remote/$base_ref"
+    jq -r .body "$work/pr.json" >"$work/body.md"
+    body_file="$work/body.md"
+    jq '.statusCheckRollup // []' "$work/pr.json" >"$work/checks.json"
+    checks_file="$work/checks.json"
+fi
+
+[ -n "$base" ] && [ -n "$head" ] && [ -n "$body_file" ] || usage
+base=$(git rev-parse --verify "$base^{commit}")
+head=$(git rev-parse --verify "$head^{commit}")
+mb=$(git merge-base "$base" "$head")
+
+# Drop HTML comments and the PR template's own checklist wording, so template
+# text is never read as evidence.
+sed -e 's/<!--.*-->//g' -e '/An engine change has an integration test/d' "$body_file" >"$work/body"
+body="$work/body"
+
+issue_num=$(grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' "$body" | head -n 1 | grep -oE '[0-9]+' || true)
+[ -n "$issue_num" ] || issue_num=$(grep -ioE 'part of #[0-9]+' "$body" | head -n 1 | grep -oE '[0-9]+' || true)
+if [ -n "$pr" ] && [ -z "$issue_file" ] && [ -n "$issue_num" ]; then
+    gh issue view "$issue_num" --json body -q .body >"$work/issue.md" 2>/dev/null && issue_file="$work/issue.md" || true
+fi
+
+git diff --name-only "$mb" "$head" >"$work/files"
+git diff -U0 "$mb" "$head" -- '*.rs' >"$work/rs.diff"
+
+has() { grep -qE "$1" "$work/files"; }
+results="$work/results"
+: >"$results"
+emit() {
+    jq -cn --arg id "$1" --arg name "$2" --arg status "$3" --arg ev "$4" \
+        '{id: $id, name: $name, status: $status, evidence: ($ev | split("\n") | map(select(length > 0)))}' >>"$results"
+}
+
+short=$(printf %.7s "$head")
+# Evidence of a local `just check` on this exact head: the body names it and the head SHA.
+local_check=0
+if grep -qE 'just check([^-a-z_]|$)' "$body" 2>/dev/null && grep -qi "$short" "$body"; then local_check=1; fi
+
+# CI conclusion of one job on the head: SUCCESS, FAILURE, PENDING or empty.
+ci() {
+    [ -n "$checks_file" ] || return 0
+    jq -r --arg n "$1" '
+        [.[] | select(.name == $n)] | first // empty
+        | if (.status // "COMPLETED") != "COMPLETED" then "PENDING" else (.conclusion // .state // "") end' "$checks_file"
+}
+ci_url() {
+    [ -n "$checks_file" ] || return 0
+    jq -r --arg n "$1" '[.[] | select(.name == $n)] | first // empty | .detailsUrl // .targetUrl // empty' "$checks_file"
+}
+
+if [ "$run_checks" = 1 ]; then
+    [ "$(git rev-parse HEAD)" = "$head" ] || { echo "score-pr: --run-checks needs HEAD at $head" >&2; exit 64; }
+    [ -z "$(git status --porcelain)" ] || { echo "score-pr: --run-checks needs a clean worktree" >&2; exit 64; }
+fi
+
+# --- R1 Boundary ---------------------------------------------------------------
+
+if ! has '\.rs$|Cargo\.(toml|lock)$'; then
+    emit R1 "Platform boundary" na "no Rust or Cargo change"
+elif [ "$run_checks" = 1 ]; then
+    if just check-boundary >"$work/r1.log" 2>&1; then
+        emit R1 "Platform boundary" pass "just check-boundary: exit 0 at $short"
+    else
+        emit R1 "Platform boundary" fail "just check-boundary: exit nonzero at $short
+$(tail -n 5 "$work/r1.log")"
+    fi
+elif [ "$local_check" = 1 ]; then
+    emit R1 "Platform boundary" pass "PR body cites just check at $short"
+elif [ "$(ci build-linux)" = SUCCESS ] || [ "$(ci macos)" = SUCCESS ]; then
+    emit R1 "Platform boundary" pass "CI job that runs check-boundary passed at $short: $(ci_url build-linux) $(ci_url macos)"
+else
+    emit R1 "Platform boundary" review "no evidence at $short: cite CI or a local run, or pass --run-checks"
+fi
+
+# --- R2 Checks pass on the exact head ------------------------------------------
+
+if [ "$run_checks" = 1 ]; then
+    if just check >"$work/r2.log" 2>&1; then
+        emit R2 "Checks pass on head" pass "just check: exit 0 at $short"
+    else
+        emit R2 "Checks pass on head" fail "just check: exit nonzero at $short
+$(tail -n 5 "$work/r2.log")"
+    fi
+elif [ "$local_check" = 1 ]; then
+    emit R2 "Checks pass on head" pass "PR body cites just check at $short"
+else
+    failed="" pending="" passed=""
+    for job in macos integration-macos build-linux deny; do
+        case "$(ci "$job")" in
+            SUCCESS) passed="$passed $job" ;;
+            PENDING) pending="$pending $job" ;;
+            "") ;;
+            SKIPPED|NEUTRAL) ;;
+            *) failed="$failed $job" ;;
+        esac
+    done
+    if [ -n "$failed" ]; then
+        ev="CI failed at $short:$failed"
+        for job in $failed; do ev="$ev
+$job: $(ci_url "$job")"; done
+        emit R2 "Checks pass on head" fail "$ev"
+    elif [ -n "$pending" ]; then
+        emit R2 "Checks pass on head" review "CI still running at $short:$pending"
+    elif echo "$passed" | grep -q integration-macos && echo "$passed" | grep -qw macos; then
+        emit R2 "Checks pass on head" pass "CI passed at $short:$passed
+$(ci_url integration-macos)"
+    elif ! has '\.rs$|Cargo\.(toml|lock)$|^scripts/|^\.cargo/'; then
+        emit R2 "Checks pass on head" na "no change the checks cover"
+    else
+        emit R2 "Checks pass on head" review "no evidence at $short: cite 'just check' with the head SHA, CI, or pass --run-checks"
+    fi
+fi
+
+# --- R3 Engine change has an integration test -----------------------------------
+
+engine=$(grep -E '^crates/ferros-(core|macos)/src/' "$work/files" || true)
+if [ -z "$engine" ]; then
+    emit R3 "Engine change has an integration test" na "no change under crates/ferros-core/src or crates/ferros-macos/src"
+elif has '^crates/ferros-tests/.*\.rs$'; then
+    emit R3 "Engine change has an integration test" pass "$(grep -E '^crates/ferros-tests/.*\.rs$' "$work/files")"
+elif grep -qi 'no engine change' "$body"; then
+    emit R3 "Engine change has an integration test" review "engine files changed but PR body says 'no engine change'; confirm:
+$engine"
+else
+    emit R3 "Engine change has an integration test" fail "engine files changed, nothing under crates/ferros-tests:
+$engine"
+fi
+
+# --- R4 No bare #[ignore] --------------------------------------------------------
+
+awk '
+    /^\+\+\+ / { file = substr($0, 7); next }
+    /^@@ / { split($3, a, ","); line = substr(a[1], 2) + 0; next }
+    /^\+/ {
+        text = substr($0, 2)
+        if (text ~ /^[ \t]*#\[ignore[ \t]*\]/) print file ":" line ": bare #[ignore]"
+        else if (text ~ /^[ \t]*#\[ignore[ \t]*=/ && text !~ /#[0-9]+/) print file ":" line ": #[ignore] reason names no issue (#N)"
+        line++
+    }
+' "$work/rs.diff" >"$work/r4"
+if [ -s "$work/r4" ]; then
+    emit R4 "No bare #[ignore]" fail "$(cat "$work/r4")"
+elif grep -qE '^\+[[:space:]]*#\[ignore' "$work/rs.diff"; then
+    emit R4 "No bare #[ignore]" pass "$(grep -E '^\+[[:space:]]*#\[ignore' "$work/rs.diff" | sed 's/^+[[:space:]]*//')"
+else
+    emit R4 "No bare #[ignore]" na "no #[ignore] added"
+fi
+
+# --- R5 No dropped tests ----------------------------------------------------------
+
+# Test functions whose #[test] line and fn line were both removed.
+awk '
+    /^-[ \t]*#\[test\]/ { pending = 1; next }
+    /^-[ \t]*#\[/ { next }
+    /^-[ \t]*(pub[^ ]* )?(async )?fn [A-Za-z_0-9]+/ {
+        if (pending) { sub(/.*fn /, ""); sub(/[^A-Za-z_0-9].*/, ""); print }
+        pending = 0; next
+    }
+    { pending = 0 }
+' "$work/rs.diff" | sort -u >"$work/removed"
+: >"$work/r5"
+while read -r name; do
+    [ -n "$name" ] || continue
+    if ! git grep -qE "fn $name([^A-Za-z0-9_]|$)" "$head" -- '*.rs'; then echo "test fn $name removed and not found at $short" >>"$work/r5"; fi
+done <"$work/removed"
+if [ -s "$work/r5" ]; then
+    emit R5 "No dropped tests" fail "$(cat "$work/r5")"
+elif [ -s "$work/removed" ]; then
+    emit R5 "No dropped tests" pass "removed tests still exist at $short (moved): $(tr '\n' ' ' <"$work/removed")"
+else
+    emit R5 "No dropped tests" na "no test function removed"
+fi
+
+# --- R6 Fail-then-pass evidence ----------------------------------------------------
+
+tests=$(grep -E '^crates/ferros-tests/|/tests/|tests\.rs$' "$work/files" || true)
+# Failing-before evidence in the body: the non-blank lines under a "Failing
+# before" heading (an empty template section is not evidence), else a line that
+# says a test fails before or without the change, or names a just mutants run.
+awk '
+    /^#+[ \t]*Fail(s|ed|ing)?[ \t]+(before|without)/ { on = 1; next }
+    /^#/ { on = 0 }
+    on && NF { print }
+' "$body" >"$work/r6.ev"
+[ -s "$work/r6.ev" ] || grep -iE '(^|[^#])fail(s|ed|ing)?[[:space:]]+(before|without)|just mutants' "$body" | grep -v '^#' >"$work/r6.ev" || true
+if [ -z "$engine" ] && [ -z "$tests" ]; then
+    emit R6 "Fail-then-pass evidence" na "no engine or test change"
+elif [ "$mutants" = 1 ]; then
+    status=0
+    just mutants "$mb" >"$work/r6.log" 2>&1 || status=$?
+    case "$status" in
+        0) emit R6 "Fail-then-pass evidence" pass "just mutants $(printf %.7s "$mb"): no missed mutants" ;;
+        2) emit R6 "Fail-then-pass evidence" fail "just mutants: missed mutants (changed lines no test notices)
+$(grep -E 'MISSED' "$work/r6.log" | head -n 10)" ;;
+        *) emit R6 "Fail-then-pass evidence" review "just mutants exited $status (3 timeout, 4 baseline fails)
+$(tail -n 5 "$work/r6.log")" ;;
+    esac
+elif [ -s "$work/r6.ev" ]; then
+    emit R6 "Fail-then-pass evidence" pass "$(head -n 3 "$work/r6.ev")"
+else
+    emit R6 "Fail-then-pass evidence" review "engine or test change with no failing-before evidence in the PR body; ask for it or pass --mutants"
+fi
+
+# --- R7 PR links its issue -------------------------------------------------------
+
+link=$(grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?|part of) #[0-9]+' "$body" | head -n 3 | tr '\n' ' ' || true)
+if [ -n "$link" ]; then
+    emit R7 "PR links its issue" pass "$link"
+else
+    emit R7 "PR links its issue" fail "no 'Closes #N' or 'Part of #N' in the PR body"
+fi
+
+# --- R8 Scope ---------------------------------------------------------------------
+
+if [ -z "$issue_file" ]; then
+    emit R8 "Diff stays in scope" na "no linked issue body to read owned paths from"
+else
+    awk '
+        /^##[ \t]+Owned paths/ { on = 1; next }
+        /^##/ { on = 0 }
+        on && /`[^`]+`/ { s = $0; sub(/^[^`]*`/, "", s); sub(/`.*/, "", s); print s }
+    ' "$issue_file" >"$work/owned"
+    if [ ! -s "$work/owned" ]; then
+        emit R8 "Diff stays in scope" na "linked issue lists no owned paths"
+    else
+        : >"$work/r8"
+        while read -r f; do
+            inside=0
+            while read -r p; do
+                p=${p%/}
+                # shellcheck disable=SC2254
+                case "$f" in "$p"|"$p"/*|$p) inside=1; break ;; esac
+            done <"$work/owned"
+            [ "$inside" = 1 ] || echo "$f" >>"$work/r8"
+        done <"$work/files"
+        if [ -s "$work/r8" ]; then
+            emit R8 "Diff stays in scope" review "outside the issue's owned paths; small related fixes are allowed:
+$(cat "$work/r8")"
+        else
+            emit R8 "Diff stays in scope" pass "all changed files under the issue's owned paths"
+        fi
+    fi
+fi
+
+# --- R9 Docs drift ----------------------------------------------------------------
+
+facing=$(grep -E '^crates/ferros/src/' "$work/files" || true)
+if [ -z "$facing" ]; then
+    emit R9 "Docs match behavior" na "no change under crates/ferros/src (CLI, REPL, JSON, DAP)"
+elif has '\.md$|^website/|^docs/'; then
+    emit R9 "Docs match behavior" pass "docs changed with the front end: $(grep -E '\.md$|^website/|^docs/' "$work/files" | tr '\n' ' ')"
+else
+    emit R9 "Docs match behavior" review "front-end change with no docs change; check README, --help, docs/ and website (just docs-drift):
+$facing"
+fi
+
+# --- Roll-up ----------------------------------------------------------------------
+
+jq -s --arg base "$mb" --arg head "$head" --arg pr "$pr" '
+    {
+        pr: (if $pr == "" then null else ($pr | tonumber) end),
+        base: $base,
+        head: $head,
+        verdict: (if any(.[]; .status == "fail") then "fail"
+                  elif any(.[]; .status == "review") then "review"
+                  else "pass" end),
+        rules: .
+    }' "$results" >"$work/score.json"
+
+if [ "$json" = 1 ]; then
+    cat "$work/score.json"
+else
+    jq -r '
+        "score-pr \(if .pr then "#\(.pr) " else "" end)base \(.base[0:7]) head \(.head[0:7])",
+        "",
+        (.rules[] | "\(.id)  \(.status | ascii_upcase | . + "      " | .[0:6])  \(.name)",
+            (.evidence[] | "              \(.)")),
+        "",
+        "verdict: \(.verdict)"' "$work/score.json"
+fi
+
+case "$(jq -r .verdict "$work/score.json")" in
+    pass) exit 0 ;;
+    fail) exit 1 ;;
+    *) exit 2 ;;
+esac

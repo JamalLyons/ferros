@@ -290,6 +290,16 @@ docs-build:
 docs-drift:
     @sh scripts/docs-drift.sh
 
+# Score a pull request against .agents/skills/score-pr/rubric.md (needs gh and jq).
+# Extra arguments go to scripts/score-pr.sh: --json, --run-checks, --mutants.
+[positional-arguments]
+score-pr PR *ARGS:
+    @sh scripts/score-pr.sh --pr "$@"
+
+# Run the shell-script tests in scripts/tests (needs git and jq)
+test-scripts:
+    @sh scripts/tests/score-pr.sh
+
 # Run the five pre-commit checks from AGENTS.md (read-only; use `just fmt` to format)
 check:
     @echo "Running all checks..."

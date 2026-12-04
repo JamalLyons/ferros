@@ -126,12 +126,18 @@ ferros launch --json ./target/debug/my_app
 ferros attach --json <pid>
 ```
 
-Reads one JSON request line per `\n` on stdin and writes one envelope line (`"response"`, `"event"`,
-or `"error"`) per `\n` on stdout:
+Reads one JSON request line per `\n` on stdin and writes one envelope line (`"kind": "response" | "event" | "error"`) per `\n` on stdout:
 
 ```json
 {"version":1,"id":1,"command":"break","args":"src/main.rs:10"}
 {"version":1,"id":2,"command":"continue"}
+```
+
+Output lines carry `"kind"`:
+
+```json
+{"version":1,"kind":"response","id":1,"command":"break","type":"breakpoint","data":{...}}
+{"version":1,"kind":"event","event":"stopped","data":{...}}
 ```
 
 ### 3. JSON-RPC 2.0 (`ferros rpc`)

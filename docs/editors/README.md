@@ -36,6 +36,6 @@ Ferros ships a built-in Debug Adapter Protocol (DAP) server via `ferros dap` ove
 
 ## Editor Guides
 
-- [VS Code](vscode.md) — `launch.json` with a generic DAP adapter executable
-- [Zed](zed.md) — `.zed/debug.json` custom adapter command
+- [VS Code](vscode.md) — minimal local `contributes.debuggers` extension and `.vscode/launch.json`
+- [Zed](zed.md) — `.zed/debug.json` via `tcp_connection` or `dap.<Adapter>.binary` workaround
 - [Neovim (`nvim-dap`)](nvim-dap.md) — `dap.adapters.ferros` and `dap.configurations.rust`

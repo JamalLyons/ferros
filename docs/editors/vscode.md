@@ -2,7 +2,7 @@
 
 > **Status:** Not yet manually smoke-tested (tracked in [#462](https://github.com/JamalLyons/ferros/issues/462)).
 
-No Ferros VS Code extension is published yet (publishing an extension is out of scope for Phase 3). To use `ferros dap` in VS Code today, point a generic DAP-executable extension (one that launches an arbitrary adapter binary over stdio) at your signed `ferros` binary with the `dap` subcommand.
+No Ferros VS Code extension is published yet, and `.vscode/launch.json` cannot launch an arbitrary debug adapter binary directly. VS Code starts an adapter from an extension's `contributes.debuggers[]` manifest, so you can use a minimal local extension until an official extension is published.
 
 ## 1. Build and Sign `ferros`
 
@@ -13,9 +13,35 @@ cargo build -p ferros
 just sign-debugger target/debug/ferros
 ```
 
-## 2. Configure `.vscode/launch.json`
+## 2. Install a Minimal Local Extension
 
-Replace `/abs/path/to/ferros` with the path to your signed `ferros` binary and `"<generic-dap-type>"` with the `type` registered by your generic DAP adapter extension (or use `debugAdapter` / `adapterPath` depending on the extension's schema):
+Create a folder (for example `~/.vscode/extensions/ferros-dap/`, or symlink a local folder into `~/.vscode/extensions/`) containing a `package.json` with `engines.vscode` and `contributes.debuggers[]`, replacing `/abs/path/to/ferros` with the path to your signed `ferros` binary:
+
+```json
+{
+  "name": "ferros-dap",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "contributes": {
+    "debuggers": [
+      {
+        "type": "ferros",
+        "label": "Ferros",
+        "program": "/abs/path/to/ferros",
+        "args": ["dap"]
+      }
+    ]
+  }
+}
+```
+
+Reload VS Code after adding or symlinking the extension folder so it registers `"type": "ferros"`.
+
+## 3. Configure `.vscode/launch.json`
+
+Use `"type": "ferros"` in `.vscode/launch.json`:
 
 ```json
 {
@@ -23,12 +49,8 @@ Replace `/abs/path/to/ferros` with the path to your signed `ferros` binary and `
   "configurations": [
     {
       "name": "Ferros: Launch",
-      "type": "<generic-dap-type>",
+      "type": "ferros",
       "request": "launch",
-      "debugAdapter": {
-        "command": "/abs/path/to/ferros",
-        "args": ["dap"]
-      },
       "program": "${workspaceFolder}/target/debug/my_app",
       "args": [],
       "cwd": "${workspaceFolder}",
@@ -36,12 +58,8 @@ Replace `/abs/path/to/ferros` with the path to your signed `ferros` binary and `
     },
     {
       "name": "Ferros: Attach",
-      "type": "<generic-dap-type>",
+      "type": "ferros",
       "request": "attach",
-      "debugAdapter": {
-        "command": "/abs/path/to/ferros",
-        "args": ["dap"]
-      },
       "pid": 12345
     }
   ]

@@ -317,6 +317,8 @@ impl Session
                 }
             }
         };
+        // The stop (or end) observed here is a new one.
+        self.stop_generation = self.stop_generation.wrapping_add(1);
         if event.is_terminal() {
             self.state = SessionState::Exited;
             return;
@@ -394,9 +396,11 @@ impl Session
     }
 
     /// The current stop's number: raised by every stop the backend reports, internal
-    /// ones a front end never sees included, and by every new process. Two equal values
-    /// mean no stop came between them, so anything named in one stop (a frame index, a
-    /// value handle) still names the same thing.
+    /// ones a front end never sees included, by every new process, and when the process
+    /// ends or is let go (kill, detach, a terminal event, the stop taken to release it).
+    /// Two equal values mean no stop came between them, so anything named in one stop (a
+    /// frame index, a value handle) still names the same thing. It wraps at 2^64, which
+    /// no session reaches.
     #[must_use]
     pub fn stop_generation(&self) -> u64
     {
@@ -544,6 +548,8 @@ impl Session
     /// Forget everything about the current process (after detach or a terminal event).
     fn clear_process(&mut self)
     {
+        // Nothing named in the process's last stop names anything now.
+        self.stop_generation = self.stop_generation.wrapping_add(1);
         self.pid = None;
         self.ownership = None;
         self.threads.clear();

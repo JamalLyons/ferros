@@ -5,7 +5,9 @@
 //! stop, named by the controller's `stop_generation`: [`Handles::enter_stop`] forgets
 //! every id when that number changed, which also covers internal stops that publish no
 //! event, and the server calls [`Handles::invalidate`] on each resume and end of the
-//! process. An id from an earlier stop is answered with a `stale_handle` error, never with
+//! process. The generation the ids are filed under is the one the controller stamped on
+//! the read they were made from ([`Handles::served_in`]), not one sampled in an earlier
+//! request, so a stop landing between the two cannot file them under the wrong stop. An id from an earlier stop is answered with a `stale_handle` error, never with
 //! the current stop's data. The engine's value handles end at the next stop too, so a
 //! `Node` reference that somehow outlived its stop would still fail in the engine.
 
@@ -106,6 +108,32 @@ impl Handles
         if self.generation != Some(generation) {
             self.invalidate();
             self.generation = Some(generation);
+        }
+    }
+
+    /// The engine stop the table's ids belong to, once one was entered.
+    pub fn generation(&self) -> Option<u64>
+    {
+        self.generation
+    }
+
+    /// Enter stop `generation`, the one a controller read was served in, before filing
+    /// the ids made from its answer. `looked_up` is the stop of the ids the request
+    /// looked up before the read ([`Handles::generation`] then).
+    ///
+    /// # Errors
+    ///
+    /// A `stale_handle` message when the read was served in another stop than
+    /// `looked_up`: the program stopped again since those ids were handed out, so the
+    /// answer must not be mixed with them.
+    pub fn served_in(&mut self, looked_up: Option<u64>, generation: u64) -> Result<(), String>
+    {
+        self.enter_stop(generation);
+        match looked_up {
+            Some(stop) if stop != generation => {
+                Err("stale_handle: the program stopped again since these ids were handed out".to_owned())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -225,6 +253,26 @@ mod tests
         assert_eq!(handles.resolve(statics), Ok(Reference::Statics), "same stop");
         handles.enter_stop(4);
         assert!(handles.resolve(statics).unwrap_err().starts_with("stale_handle"));
+    }
+
+    #[test]
+    fn ids_are_filed_under_the_stop_their_read_was_served_in()
+    {
+        let mut handles = Handles::default();
+        handles.enter_stop(3);
+        let old = handles.reference(Reference::Statics);
+        // A request with no ids to check sampled stop 3, but its read was served in 4.
+        assert_eq!(handles.served_in(None, 4), Ok(()));
+        let new = handles.reference(Reference::Statics);
+        assert_eq!(handles.generation(), Some(4));
+        assert!(handles.resolve(old).unwrap_err().starts_with("stale_handle"));
+        // A later request entering stop 4 keeps the ids of that read.
+        handles.enter_stop(4);
+        assert_eq!(handles.resolve(new), Ok(Reference::Statics));
+        // Ids looked up in stop 4 are not mixed with a read served in stop 5.
+        let error = handles.served_in(Some(4), 5).unwrap_err();
+        assert!(error.starts_with("stale_handle"), "{error}");
+        assert!(handles.resolve(new).unwrap_err().starts_with("stale_handle"));
     }
 
     #[test]

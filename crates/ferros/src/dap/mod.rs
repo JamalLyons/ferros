@@ -130,6 +130,10 @@ enum Input
     Failed(io::Error),
 }
 
+/// Work a test runs after an inspection request sampled the controller's status.
+#[cfg(test)]
+type StatusHook = Box<dyn FnOnce(&Controller)>;
+
 /// The process the client asked for and how far its startup has got.
 struct Debuggee
 {
@@ -168,6 +172,10 @@ pub struct Server
     breakpoints: breakpoints::Table,
     /// The frame ids and variable references of the current stop.
     handles: handles::Handles,
+    /// Run once, right after the next inspection request sampled the controller's
+    /// status: lets a test make the program stop between that sample and the read.
+    #[cfg(test)]
+    after_status: Option<StatusHook>,
 }
 
 impl Server
@@ -189,6 +197,8 @@ impl Server
             queued: Vec::new(),
             breakpoints: breakpoints::Table::default(),
             handles: handles::Handles::default(),
+            #[cfg(test)]
+            after_status: None,
         }
     }
 

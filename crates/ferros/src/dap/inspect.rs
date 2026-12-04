@@ -4,6 +4,10 @@
 //! `frameId` names a frame of a thread, a `variablesReference` a scope of a frame or the
 //! children of a value-tree node. Each request first enters the controller's current
 //! stop (`Status::stop_generation`), so ids of an earlier stop fail with `stale_handle`.
+//! Every read is a stamped controller request (`Stamped::stop_generation`): the ids made
+//! from its answer are filed under the stop it was served in, and a read served in
+//! another stop than the ids the request looked up fails with `stale_handle` instead of
+//! mixing two stops.
 //!
 //! - `stackTrace`: the thread's frames from one unwind (the controller's
 //!   `StackTrace` request), sliced by `startFrame` and `levels`. An inlined frame's name
@@ -26,7 +30,7 @@
 //!   the frame, then a static); without a `frameId`, in the selected frame.
 
 use ferros_core::ThreadId;
-use ferros_core::controller::{Controller, NodeEvaluation};
+use ferros_core::controller::{Controller, NodeEvaluation, Stamped, Status};
 use ferros_core::types::{Architecture, FrameKind, FrameRegisters, Registers};
 use ferros_core::values::path::Path;
 use ferros_core::values::tree::{ChildKind, MAX_PAGE, ValueHandle, ValueNode};
@@ -67,12 +71,32 @@ fn controller(server: &Server) -> Result<&Controller, String>
         .ok_or_else(|| "there is no process".to_owned())
 }
 
-/// Use the handles of the controller's current stop, forgetting those of an earlier one.
-fn enter_stop(server: &mut Server) -> Result<(), String>
+/// Use the handles of the controller's current stop, forgetting those of an earlier one,
+/// and return the status that names it.
+fn enter_stop(server: &mut Server) -> Result<Status, String>
 {
     let status = controller(server)?.status().map_err(|error| error.to_string())?;
+    #[cfg(test)]
+    if let Some(hook) = server.after_status.take() {
+        hook(controller(server)?);
+    }
     server.handles.enter_stop(status.stop_generation);
-    Ok(())
+    Ok(status)
+}
+
+/// The answer of a stamped read, after entering the stop it was served in. `looked_up` is
+/// the stop of the ids the request looked up before the read (`None` when it looked up
+/// none).
+///
+/// # Errors
+///
+/// The read's error, or `stale_handle` when it was served in another stop than
+/// `looked_up`.
+fn served<T>(server: &mut Server, looked_up: Option<u64>, read: ferros_core::Result<Stamped<T>>) -> Result<T, String>
+{
+    let read = read.map_err(|error| error.to_string())?;
+    server.handles.served_in(looked_up, read.stop_generation)?;
+    Ok(read.value)
 }
 
 /// A non-negative request number as an index; a negative one is `0`.
@@ -92,9 +116,8 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
     let arguments: StackTraceArguments = arguments(request)?;
     enter_stop(server)?;
     let thread = core_thread(arguments.thread_id);
-    let trace = controller(server)?
-        .stack_trace_for(thread, MAX_FRAMES)
-        .map_err(|error| error.to_string())?;
+    let read = controller(server)?.stack_trace_stamped(thread, MAX_FRAMES);
+    let trace = served(server, None, read)?;
     let frames = trace.frames();
     let start = index(arguments.start_frame).min(frames.len());
     let end = match index(arguments.levels) {
@@ -136,11 +159,17 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
 fn scopes(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: ScopesArguments = arguments(request)?;
-    enter_stop(server)?;
+    let looked_up = enter_stop(server)?.stop_generation;
     let frame = server.handles.frame(arguments.frame_id)?;
     // Counting the statics reads only the index, not their values. Without one (no debug
     // information) the scope is still listed and fails when opened.
-    let statics_total = statics_total(server).ok().map(number);
+    let statics_total = statics_total(server, looked_up).ok().map(number);
+    if server.handles.generation() != Some(looked_up) {
+        return Err(format!(
+            "stale_handle: frame id {} is not from the current stop",
+            arguments.frame_id
+        ));
+    }
     let mut scope = |name: &str, hint: Option<&str>, reference: Reference, expensive: bool| Scope {
         name: name.to_owned(),
         presentation_hint: hint.map(str::to_owned),
@@ -160,7 +189,7 @@ fn scopes(server: &mut Server, request: &Request) -> Reply
 fn variables(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: VariablesArguments = arguments(request)?;
-    enter_stop(server)?;
+    let looked_up = enter_stop(server)?.stop_generation;
     let reference = server.handles.resolve(arguments.variables_reference)?;
     let start = index(arguments.start);
     // DAP: an omitted or zero count asks for every child.
@@ -185,30 +214,35 @@ fn variables(server: &mut Server, request: &Request) -> Reply
     }
     let variables = match reference {
         Reference::Locals(frame) => {
-            let nodes = controller(server)?
-                .frame_nodes(frame.thread, frame.index)
-                .map_err(|error| error.to_string())?;
+            let read = controller(server)?.frame_nodes_stamped(frame.thread, frame.index);
+            let nodes = served(server, Some(looked_up), read)?;
             page(nodes, start, count)
                 .into_iter()
                 .map(|node| node_variable(server, node))
                 .collect()
         }
-        Reference::Statics => statics_page(server, start, count)?,
+        Reference::Statics => statics_page(server, looked_up, start, count)?,
         Reference::Registers(frame) => {
-            let registers = frame_registers(controller(server)?, frame)?;
+            let registers = frame_registers(server, looked_up, frame)?;
             page(registers, start, count)
         }
         Reference::Node {
             handle, count: total, ..
-        } => expand(server, handle, total, start, count)?,
+        } => expand(server, looked_up, handle, total, start, count)?,
     };
     Ok(Some(to_value(VariablesResponseBody { variables })))
 }
 
 /// Children `start..start + count` of a node with `total` children, asked of the engine
-/// at most [`MAX_PAGE`] at a time.
-fn expand(server: &mut Server, handle: ValueHandle, total: u64, start: usize, count: usize)
--> Result<Vec<Variable>, String>
+/// at most [`MAX_PAGE`] at a time. `looked_up` is the stop the node's reference is from.
+fn expand(
+    server: &mut Server,
+    looked_up: u64,
+    handle: ValueHandle,
+    total: u64,
+    start: usize,
+    count: usize,
+) -> Result<Vec<Variable>, String>
 {
     let start = number(start).cast_unsigned();
     let end = start.saturating_add(number(count).cast_unsigned()).min(total);
@@ -216,9 +250,8 @@ fn expand(server: &mut Server, handle: ValueHandle, total: u64, start: usize, co
     let mut next = start;
     while next < end {
         let want = usize::try_from(end - next).unwrap_or(usize::MAX).min(MAX_PAGE);
-        let nodes = controller(server)?
-            .expand_value(handle, next, want)
-            .map_err(|error| error.to_string())?;
+        let read = controller(server)?.expand_value_stamped(handle, next, want);
+        let nodes = served(server, Some(looked_up), read)?;
         if nodes.is_empty() {
             break;
         }
@@ -229,12 +262,14 @@ fn expand(server: &mut Server, handle: ValueHandle, total: u64, start: usize, co
 }
 
 /// How many statics the main executable has, asked of the engine once per stop.
-fn statics_total(server: &mut Server) -> Result<usize, String>
+/// `looked_up` is the stop of the ids the request looked up.
+fn statics_total(server: &mut Server, looked_up: u64) -> Result<usize, String>
 {
     if let Some(total) = server.handles.statics_total() {
         return Ok(total);
     }
-    let (total, _) = controller(server)?.static_nodes(0, 0).map_err(|error| error.to_string())?;
+    let read = controller(server)?.static_nodes_stamped(0, 0);
+    let (total, _) = served(server, Some(looked_up), read)?;
     server.handles.set_statics_total(total);
     Ok(total)
 }
@@ -242,17 +277,16 @@ fn statics_total(server: &mut Server) -> Result<usize, String>
 /// Statics `start..start + count` as variables. Only statics not built earlier in this
 /// stop are read, in one request covering them; the rest reuse their variables (and child
 /// references).
-fn statics_page(server: &mut Server, start: usize, count: usize) -> Result<Vec<Variable>, String>
+fn statics_page(server: &mut Server, looked_up: u64, start: usize, count: usize) -> Result<Vec<Variable>, String>
 {
-    let total = statics_total(server)?;
+    let total = statics_total(server, looked_up)?;
     let end = start.saturating_add(count).min(total);
     let missing: Vec<usize> = (start..end)
         .filter(|&index| server.handles.static_variable(index).is_none())
         .collect();
     if let (Some(&first), Some(&last)) = (missing.first(), missing.last()) {
-        let (_, nodes) = controller(server)?
-            .static_nodes(first, last + 1 - first)
-            .map_err(|error| error.to_string())?;
+        let read = controller(server)?.static_nodes_stamped(first, last + 1 - first);
+        let (_, nodes) = served(server, Some(looked_up), read)?;
         for (index, node) in (first..).zip(nodes) {
             if server.handles.static_variable(index).is_none() {
                 let variable = node_variable(server, node);
@@ -317,17 +351,18 @@ fn register(name: impl Into<String>, value: u64) -> Variable
     }
 }
 
-/// The registers of `frame`: the thread's own for the innermost frame, the recovered
-/// ones for a caller, named for the thread's architecture.
-fn frame_registers(controller: &Controller, frame: FrameRef) -> Result<Vec<Variable>, String>
+/// The registers of `frame`, whose reference is from stop `looked_up`: the thread's own
+/// for the innermost frame, the recovered ones for a caller, named for the thread's
+/// architecture.
+fn frame_registers(server: &mut Server, looked_up: u64, frame: FrameRef) -> Result<Vec<Variable>, String>
 {
-    let registers = controller.thread_registers(frame.thread).map_err(|error| error.to_string())?;
+    let read = controller(server)?.thread_registers_stamped(frame.thread);
+    let registers = served(server, Some(looked_up), read)?;
     if frame.index == 0 {
         return Ok(thread_registers(frame.thread, &registers));
     }
-    let recovered = controller
-        .frame_registers(frame.thread, frame.index)
-        .map_err(|error| error.to_string())?
+    let read = controller(server)?.frame_registers_stamped(frame.thread, frame.index);
+    let recovered = served(server, Some(looked_up), read)?
         .ok_or_else(|| format!("no frame {} on thread {}", frame.index, frame.thread.raw()))?;
     Ok(recovered_registers(registers.architecture(), &recovered))
 }
@@ -387,20 +422,19 @@ fn evaluate(server: &mut Server, request: &Request) -> Reply
     let arguments: EvaluateArguments = arguments(request)?;
     let expression = arguments.expression.trim();
     let path = Path::parse(expression).map_err(|error| format!("invalid path '{expression}': {error}"))?;
-    enter_stop(server)?;
+    let status = enter_stop(server)?;
+    // The frame, by id or as selected, is the one of the stop the status names.
     let frame = if let Some(id) = arguments.frame_id {
         server.handles.frame(id)?
     } else {
-        let status = controller(server)?.status().map_err(|error| error.to_string())?;
         let thread = status.selected_thread.ok_or_else(|| "no thread is selected".to_owned())?;
         FrameRef {
             thread,
             index: status.selected_frame,
         }
     };
-    let evaluation = controller(server)?
-        .evaluate_node(frame.thread, frame.index, path.clone())
-        .map_err(|error| error.to_string())?;
+    let read = controller(server)?.evaluate_node_stamped(frame.thread, frame.index, path.clone());
+    let evaluation = served(server, Some(status.stop_generation), read)?;
     let node = match evaluation {
         NodeEvaluation::Value(node) => node,
         NodeEvaluation::NotFound => {

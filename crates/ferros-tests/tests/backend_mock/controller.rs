@@ -1404,3 +1404,50 @@ fn bounded_output_merges_adjacent_drop_markers()
         "expected merged OutputDropped markers (<= 2 between lifecycle events), got {max_markers_in_segment} in {events:?}"
     );
 }
+
+/// A stamped read carries the stop it was served in: the status's generation while
+/// stopped, a new one after the next stop; only inspection reads can be stamped.
+#[test]
+fn stamped_reads_name_the_stop_they_were_served_in()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 11,
+    }));
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    let entry = controller.status().expect("status").stop_generation;
+    let registers = controller.thread_registers_stamped(THREAD).expect("registers");
+    assert_eq!(registers.stop_generation, entry);
+    assert_eq!(registers.value.pc, ferros_core::types::Address::new(0x1_0000_0000));
+    let trace = controller.stack_trace_stamped(THREAD, 4).expect("trace");
+    assert_eq!(trace.stop_generation, entry);
+
+    controller.resume(ResumeMode::Continue).expect("resume");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
+    assert!(matches!(next(&controller), ControllerEvent::Stopped(_)));
+    let after = controller.thread_registers_stamped(THREAD).expect("registers");
+    assert_ne!(after.stop_generation, entry, "a new stop");
+    assert_eq!(after.stop_generation, controller.status().expect("status").stop_generation);
+
+    let refused = controller.request(Request::Stamped(Box::new(Request::Status)));
+    assert!(matches!(refused, Err(DebuggerError::InvalidArgument(_))), "{refused:?}");
+}
+
+/// Killing or detaching ends the stop: its generation is not the one of the last stop.
+#[test]
+fn kill_and_detach_end_the_stop_generation()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    let before = controller.status().expect("status").stop_generation;
+    controller.kill().expect("kill");
+    assert_ne!(controller.status().expect("status").stop_generation, before, "kill");
+
+    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    let before = controller.status().expect("status").stop_generation;
+    controller.detach().expect("detach");
+    assert_ne!(controller.status().expect("status").stop_generation, before, "detach");
+}

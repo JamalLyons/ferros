@@ -752,3 +752,61 @@ fn zero_based_columns_and_reference_zero_are_refused()
         "{variables}"
     );
 }
+
+/// The program stops after a request sampled the controller's status but before its
+/// read: the ids the read hands out belong to the stop the read saw, so `scopes` with
+/// the frame id `stackTrace` just answered succeeds instead of failing as stale.
+#[test]
+fn ids_belong_to_the_stop_their_read_saw()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 11,
+    }));
+    // Keep the stop back until the hook releases it.
+    mock.hold_scripted_stops(usize::MAX);
+    let output = Shared::default();
+    let mut server = Server::new(Box::new(output.clone()), engine(&mock, None));
+    let start = vec![
+        ("initialize", json!({"adapterID": "ferros"})),
+        ("launch", json!({"program": "/bin/prog"})),
+        ("configurationDone", Value::Null),
+    ];
+    for (command, arguments) in start {
+        let request = json!({"seq": 1, "type": "request", "command": command, "arguments": arguments});
+        server.handle_frame(&serde_json::to_vec(&request).unwrap()).expect("serve");
+    }
+    assert!(server.debuggee.as_ref().unwrap().controller.status().unwrap().running);
+    let release = mock.clone();
+    server.after_status = Some(Box::new(move |controller| {
+        release.hold_scripted_stops(0);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.status().unwrap().running {
+            assert!(Instant::now() < deadline, "the scripted stop never arrived");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }));
+    let (send, receive) = std::sync::mpsc::channel();
+    for (seq, (command, arguments)) in vec![
+        ("stackTrace", json!({"threadId": 7, "levels": 1})),
+        ("scopes", json!({"frameId": 1})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = json!({"seq": seq + 10, "type": "request", "command": command, "arguments": arguments});
+        send.send(super::Input::Frame(serde_json::to_vec(&request).unwrap())).unwrap();
+    }
+    send.send(super::Input::End).unwrap();
+    server.serve_inputs(&receive).expect("serve");
+    let messages = frames(&output);
+    let trace = response(&messages, "stackTrace");
+    assert_eq!(trace["success"], true, "{trace}");
+    assert_eq!(trace["body"]["stackFrames"][0]["id"], 1, "{trace}");
+    let scopes = response(&messages, "scopes");
+    assert_eq!(
+        scopes["success"], true,
+        "the frame id is from the stop the read saw: {scopes}"
+    );
+}

@@ -1,0 +1,350 @@
+//! The long-lived request loop over pipes (issue #457): JSON-RPC 2.0 (`ferros rpc launch`)
+//! and interactive JSON-lines (`ferros launch --json` without a script).
+//!
+//! Both framings run one scenario against `loop_counter`: set a breakpoint, continue,
+//! receive the stop as a notification, read locals, set a breakpoint while the program
+//! runs, interrupt the running loop, survive a malformed line, and quit.
+#![cfg(target_os = "macos")]
+
+use ferros_tests::harness::{self, TestContext};
+use ferros_tests::transcript::{self, JsonSession};
+use ferros_tests::{Fixture, fixture};
+use serde_json::{Value, json};
+
+/// Runs `body` under [`harness::run`] after `ferros` is built and signed.
+fn run<F>(body: F)
+where
+    F: FnOnce(&TestContext) + Send + 'static,
+{
+    let _ = transcript::ferros_bin();
+    harness::run(body);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Framing
+{
+    JsonRpc,
+    Lines,
+}
+
+/// One line ferros wrote, classified.
+#[derive(Debug)]
+enum Reply
+{
+    /// A response: the request id, the payload `type` and its `data`.
+    Response
+    {
+        id: Value, kind: String, data: Value
+    },
+    /// An error: the request id and the error object (contract v1 shape: `code` string,
+    /// `message`).
+    Error
+    {
+        id: Value, code: String, message: String
+    },
+    /// An event and its payload (without `version`).
+    Event
+    {
+        name: String, data: Value
+    },
+}
+
+/// A client of one framing over a [`JsonSession`].
+struct Client
+{
+    framing: Framing,
+    session: JsonSession,
+    next_id: u64,
+    /// Every line read, for failure messages.
+    log: Vec<String>,
+}
+
+impl Client
+{
+    fn launch(t: &TestContext, framing: Framing, fixture: &Fixture, args: &[&str]) -> Self
+    {
+        let leading: &[&str] = match framing {
+            Framing::JsonRpc => &["rpc", "launch"],
+            Framing::Lines => &["launch", "--json"],
+        };
+        Self {
+            framing,
+            session: JsonSession::launch(t.tag(), fixture, leading, args),
+            next_id: 1,
+            log: Vec::new(),
+        }
+    }
+
+    /// Send `command` with `args`; returns its id.
+    fn send(&mut self, command: &str, args: &str) -> Value
+    {
+        let id = json!(self.next_id);
+        self.next_id += 1;
+        let line = match self.framing {
+            Framing::JsonRpc => json!({"jsonrpc": "2.0", "id": id, "method": command, "params": {"args": args}}),
+            Framing::Lines => json!({"version": 1, "id": id, "command": command, "args": args}),
+        };
+        self.session.send(&line.to_string());
+        id
+    }
+
+    fn read(&mut self) -> Reply
+    {
+        let line = self.session.next_line();
+        self.log.push(line.clone());
+        let value: Value =
+            serde_json::from_str(&line).unwrap_or_else(|err| panic!("not JSON: {err}: {line}\n{}", self.log.join("\n")));
+        let object = value.as_object().unwrap_or_else(|| panic!("not an object: {line}"));
+        match self.framing {
+            Framing::JsonRpc => {
+                assert_eq!(object["jsonrpc"], "2.0", "{line}");
+                if let Some(method) = object.get("method").and_then(Value::as_str) {
+                    let name = method
+                        .strip_prefix("event/")
+                        .unwrap_or_else(|| panic!("notification is not an event: {line}"));
+                    let mut data = object["params"].clone();
+                    assert_eq!(data["version"], 1, "{line}");
+                    data.as_object_mut().expect("params object").remove("version");
+                    return Reply::Event {
+                        name: name.to_owned(),
+                        data,
+                    };
+                }
+                assert!(object.contains_key("id"), "a response without id: {line}");
+                if let Some(error) = object.get("error") {
+                    let code = &error["data"]["code"];
+                    assert_eq!(error["data"]["version"], 1, "{line}");
+                    assert!(error["code"].is_i64(), "{line}");
+                    return Reply::Error {
+                        id: object["id"].clone(),
+                        code: code.as_str().expect("code").to_owned(),
+                        message: error["message"].as_str().expect("message").to_owned(),
+                    };
+                }
+                let result = &object["result"];
+                assert_eq!(result["version"], 1, "{line}");
+                Reply::Response {
+                    id: object["id"].clone(),
+                    kind: result["type"].as_str().expect("type").to_owned(),
+                    data: result["data"].clone(),
+                }
+            }
+            Framing::Lines => {
+                assert_eq!(object["version"], 1, "{line}");
+                match object["kind"].as_str() {
+                    Some("event") => Reply::Event {
+                        name: object["event"].as_str().expect("event").to_owned(),
+                        data: object["data"].clone(),
+                    },
+                    Some("error") => Reply::Error {
+                        id: object["id"].clone(),
+                        code: object["error"]["code"].as_str().expect("code").to_owned(),
+                        message: object["error"]["message"].as_str().expect("message").to_owned(),
+                    },
+                    Some("response") => Reply::Response {
+                        id: object["id"].clone(),
+                        kind: object["type"].as_str().expect("type").to_owned(),
+                        data: object["data"].clone(),
+                    },
+                    other => panic!("unknown kind {other:?}: {line}"),
+                }
+            }
+        }
+    }
+
+    /// Read until the event `name` arrives, failing on any response or error first.
+    fn expect_event(&mut self, name: &str) -> Value
+    {
+        loop {
+            match self.read() {
+                Reply::Event { name: got, data } if got == name => return data,
+                Reply::Event { name: got, .. } if got == "output" || got == "continued" => {}
+                other => panic!("expected event {name}, got {other:?}\n{}", self.log.join("\n")),
+            }
+        }
+    }
+
+    /// Read until the response to `id`, skipping `output` and `continued` events and
+    /// failing on anything else. Returns its `type` and `data`.
+    fn expect_response(&mut self, id: &Value) -> (String, Value)
+    {
+        loop {
+            match self.read() {
+                Reply::Response { id: got, kind, data } if &got == id => return (kind, data),
+                Reply::Event { name, .. } if name == "output" || name == "continued" => {}
+                other => panic!("expected the response to {id}, got {other:?}\n{}", self.log.join("\n")),
+            }
+        }
+    }
+
+    /// Send `command` and read its response.
+    fn request(&mut self, command: &str, args: &str) -> (String, Value)
+    {
+        let id = self.send(command, args);
+        self.expect_response(&id)
+    }
+}
+
+/// The scenario both framings pass.
+fn scenario(t: &TestContext, framing: Framing)
+{
+    let fixture = fixture!("loop_counter");
+    let tick = fixture.marker_line("tick_body");
+    // Long enough that the loop is still running at `quit`.
+    let mut client = Client::launch(t, framing, &fixture, &["1000000"]);
+
+    let launched = client.expect_event("launched");
+    assert!(launched["pid"].as_u64().is_some_and(|pid| pid > 0), "{launched}");
+
+    // Set a breakpoint while stopped at entry.
+    let (kind, data) = client.request("break", &format!("loop_counter.rs:{tick}"));
+    assert_eq!(kind, "breakpoint");
+    assert_eq!(data["id"], 1);
+    assert!(!data["sites"].as_array().expect("sites").is_empty(), "{data}");
+
+    // `continue` answers at once; the stop comes as a notification.
+    let (kind, data) = client.request("continue", "");
+    assert_eq!((kind.as_str(), &data["state"]), ("status", &json!("running")), "{data}");
+    let stop = client.expect_event("stopped");
+    assert_eq!(stop["reason"], "breakpoint", "{stop}");
+    assert_eq!(stop["breakpoint_id"], 1, "{stop}");
+    assert_eq!(stop["location"]["line"], tick, "{stop}");
+
+    // Read locals at the stop.
+    let (kind, data) = client.request("locals", "");
+    assert_eq!(kind, "locals");
+    let names: Vec<&str> = data["variables"]
+        .as_array()
+        .expect("variables")
+        .iter()
+        .filter_map(|variable| variable["name"].as_str())
+        .collect();
+    assert!(names.contains(&"counter"), "locals: {data}");
+
+    // Let it run without the breakpoint, then set one while it runs: the edit is served
+    // during the run and the new breakpoint stops the program.
+    let (kind, _) = client.request("delete", "1");
+    assert_eq!(kind, "breakpoint_deleted");
+    let (kind, data) = client.request("continue", "");
+    assert_eq!((kind.as_str(), &data["state"]), ("status", &json!("running")), "{data}");
+    let (kind, data) = client.request("status", "");
+    assert_eq!((kind.as_str(), &data["state"]), ("status", &json!("running")), "{data}");
+    let (kind, data) = client.request("break", "ferros_fixture_loop_counter::tick");
+    assert_eq!(kind, "breakpoint");
+    assert_eq!(data["id"], 2);
+    let stop = client.expect_event("stopped");
+    assert_eq!(
+        (&stop["reason"], &stop["breakpoint_id"]),
+        (&json!("breakpoint"), &json!(2)),
+        "{stop}"
+    );
+
+    // Interrupt the running loop: the answer is the stop it caused.
+    let (kind, _) = client.request("delete", "2");
+    assert_eq!(kind, "breakpoint_deleted");
+    let (kind, _) = client.request("continue", "");
+    assert_eq!(kind, "status");
+    let (kind, stop) = client.request("interrupt", "");
+    assert_eq!((kind.as_str(), &stop["reason"]), ("stop", &json!("interrupted")), "{stop}");
+    let (kind, data) = client.request("status", "");
+    assert_eq!((kind.as_str(), &data["state"]), ("status", &json!("stopped")), "{data}");
+
+    // A malformed line gets a parse error and the session goes on.
+    client.session.send(r#"{"jsonrpc": "2.0", "id": 99, "method": "#);
+    match client.read() {
+        Reply::Error { id, code, .. } => {
+            assert_eq!((id, code.as_str()), (Value::Null, "parse_error"));
+        }
+        other => panic!("expected a parse error, got {other:?}"),
+    }
+    let (kind, _) = client.request("status", "");
+    assert_eq!(kind, "status");
+
+    // An unknown command is an error naming it, answered with the request's id.
+    let id = client.send("definitely_not_a_command", "");
+    match client.read() {
+        Reply::Error { id: got, code, message } => {
+            assert_eq!((got, code.as_str()), (id, "unknown_command"));
+            assert!(message.contains("definitely_not_a_command"), "{message}");
+        }
+        other => panic!("expected an error, got {other:?}"),
+    }
+
+    // `quit` kills the launched program and ends ferros, with nothing after its answer.
+    let (kind, data) = client.request("quit", "");
+    assert_eq!((kind.as_str(), &data["action"]), ("quit", &json!("killed")), "{data}");
+    let stderr = client.session.stderr();
+    let (status, rest) = client.session.wait_exit();
+    assert!(status.success(), "status {status}; stderr: {stderr}");
+    assert!(rest.is_empty(), "lines after quit: {rest:?}");
+    assert_eq!(stderr, "");
+}
+
+#[test]
+fn json_rpc_drives_a_session_over_pipes()
+{
+    run(|t| scenario(t, Framing::JsonRpc));
+}
+
+#[test]
+fn json_lines_drives_the_same_session_over_pipes()
+{
+    run(|t| scenario(t, Framing::Lines));
+}
+
+/// The JSON-RPC error object carries the numeric code, and contract v1's code in `data`.
+#[test]
+fn json_rpc_parse_error_has_the_standard_code()
+{
+    run(|t| {
+        let mut client = Client::launch(t, Framing::JsonRpc, &fixture!("hello"), &[]);
+        client.expect_event("launched");
+        client.session.send("not json");
+        let line = client.session.next_line();
+        let value: Value = serde_json::from_str(&line).expect("JSON");
+        assert_eq!(value["id"], Value::Null, "{line}");
+        assert_eq!(value["error"]["code"], -32700, "{line}");
+        assert_eq!(value["error"]["data"]["code"], "parse_error", "{line}");
+        // An invalid request (no method) is -32600 and keeps its id.
+        client.session.send(r#"{"jsonrpc":"2.0","id":5}"#);
+        let line = client.session.next_line();
+        let value: Value = serde_json::from_str(&line).expect("JSON");
+        assert_eq!((&value["id"], &value["error"]["code"]), (&json!(5), &json!(-32600)), "{line}");
+        // An unknown method is exactly -32601 (Method not found) and keeps its id.
+        client
+            .session
+            .send(r#"{"jsonrpc":"2.0","id":6,"method":"definitely_not_a_command"}"#);
+        let line = client.session.next_line();
+        let value: Value = serde_json::from_str(&line).expect("JSON");
+        assert_eq!((&value["id"], &value["error"]["code"]), (&json!(6), &json!(-32601)), "{line}");
+        assert_eq!(value["error"]["data"]["code"], "unknown_command", "{line}");
+        // A notification runs and is not answered: the next answer is to the next request.
+        client.session.send(r#"{"jsonrpc":"2.0","method":"status"}"#);
+        let (kind, _) = client.request("status", "");
+        assert_eq!(kind, "status");
+        let (status, rest) = client.session.finish();
+        assert!(status.success(), "status {status}");
+        assert!(rest.is_empty(), "lines after the end of input: {rest:?}");
+    });
+}
+
+/// The end of stdin releases the process: a launched program that runs is killed and the
+/// `exited` it causes is not reported as an event.
+#[test]
+fn end_of_input_kills_a_running_program()
+{
+    run(|t| {
+        let fixture = fixture!("loop_counter");
+        let mut client = Client::launch(t, Framing::Lines, &fixture, &["1000000"]);
+        client.expect_event("launched");
+        let (kind, _) = client.request("continue", "");
+        assert_eq!(kind, "status");
+        let (status, rest) = client.session.finish();
+        assert!(status.success(), "status {status}");
+        assert!(
+            rest.iter()
+                .all(|line| !line.contains(r#""event":"exited""#) && !line.contains(r#""kind":"error""#)),
+            "{rest:?}"
+        );
+    });
+}

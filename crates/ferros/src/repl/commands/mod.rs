@@ -16,6 +16,7 @@
 
 use std::fmt;
 
+use ferros_core::controller::ResumeMode;
 use ferros_core::{Address, DebuggerError};
 use ferros_protocol::{ErrorCode, ErrorObject, ResponseData};
 
@@ -87,6 +88,35 @@ pub trait ReplCommand: Sync
     ///
     /// A [`CommandError`] the loop prints as `error: <message>`; the session continues.
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult;
+
+    /// The resume this command starts with `args` in the session's current state, for a
+    /// front end that answers at once and reports the stop later (interactive JSON-lines
+    /// and JSON-RPC, `crate::rpc`). `None` when the command does not let the program run
+    /// here: the front end then calls [`run`](Self::run). The default is `None`.
+    ///
+    /// A command that returns `Some` builds its own [`run`](Self::run) on it with
+    /// [`run_resuming`], so both front ends resume the same way.
+    fn resume_mode(&self, _ctx: &Ctx<'_>, _args: &str) -> Option<Result<ResumeMode, CommandError>>
+    {
+        None
+    }
+}
+
+/// Run `command`, whose [`ReplCommand::resume_mode`] is `Some` here: resume and wait for
+/// the next stop.
+///
+/// # Errors
+///
+/// The resume mode's error, or the resume or wait error.
+pub fn run_resuming(command: &dyn ReplCommand, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
+{
+    let mode = command.resume_mode(ctx, args).unwrap_or_else(|| {
+        Err(CommandError::new(
+            ErrorCode::InternalError,
+            format!("'{}' does not resume the program here", command.names()[0]),
+        ))
+    })?;
+    Ok(ResponseData::Stop(ctx.run_program(mode)?))
 }
 
 /// The command named `name` (or with that alias), if any.

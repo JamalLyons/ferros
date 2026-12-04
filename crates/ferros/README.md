@@ -41,6 +41,12 @@ ferros launch --stdin input.txt <program>
 # Give the program the terminal while it runs, to type its input.
 ferros launch --terminal <program>
 
+# Contract v1 JSON lines: one request per stdin line, served while the program runs.
+ferros launch --json <program>
+# The same commands as JSON-RPC 2.0 (method = command, params = {"args": "..."}).
+ferros rpc launch <program> -- arg1
+ferros rpc attach <pid>
+
 # Serve the Debug Adapter Protocol for an editor (stdio; --port PORT serves one TCP
 # client on 127.0.0.1 instead, for debugging the adapter).
 ferros dap
@@ -48,6 +54,15 @@ ferros dap
 # Print the directory that holds the log files.
 ferros find-logs
 ```
+
+`ferros launch --json` (without `--batch` or `--command`) and `ferros rpc` read one JSON request per
+line on stdin and write one response, error or event per line on stdout; the code is in
+[`src/rpc/`](src/rpc/). A request names a REPL command (`{"id":1,"command":"break","args":"main.rs:10"}`, or
+`{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"main.rs:10"}}`). Commands that let the
+program run (`continue`, `next`, `step`, `finish`, `stepi`, `run` from entry) answer with a `running`
+status at once; the stop arrives later as a `stopped` or `exited` event (`event/stopped` in JSON-RPC).
+`interrupt` while the program runs is answered with the stop it caused. Breakpoint edits and `status`
+work while it runs. A malformed line gets a `parse_error` (`-32700`) and the session goes on.
 
 `ferros dap` reads `Content-Length` framed DAP messages on stdin and writes them on stdout. The
 program comes from the client's `launch` (`program`, `args`, `cwd`, `env`, `stopOnEntry`) or

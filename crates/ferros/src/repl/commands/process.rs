@@ -1,10 +1,11 @@
 //! Process control: `run`, `continue`, `interrupt`, `kill`, `status`, `quit`.
 
 use ferros_core::SessionState;
+use ferros_core::controller::ResumeMode;
 use ferros_protocol::ResponseData;
 use ferros_protocol::payloads::Started;
 
-use super::{CommandError, CommandResult, ReplCommand, no_args};
+use super::{CommandError, CommandResult, ReplCommand, no_args, run_resuming};
 use crate::repl::{Ctx, Target};
 
 /// `run`: start the program, or restart it after it exited.
@@ -33,12 +34,13 @@ impl ReplCommand for Run
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        no_args("run", args)?;
+        if self.resume_mode(ctx, args).is_some() {
+            return run_resuming(self, ctx, args);
+        }
         let status = ctx.status()?;
         match status.state {
-            SessionState::Stopped if status.at_entry => {}
             SessionState::Stopped | SessionState::Running => {
-                return Err(CommandError::invalid("the program has already started (use 'continue')"));
+                Err(CommandError::invalid("the program has already started (use 'continue')"))
             }
             SessionState::NotStarted | SessionState::Exited => {
                 if !matches!(status.target, Some(Target::Launch(_))) {
@@ -51,10 +53,25 @@ impl ReplCommand for Run
                     .into_iter()
                     .filter(|breakpoint| breakpoint.pending.is_some())
                     .collect();
-                return Ok(ResponseData::Launched(Started::new(pid, &pending)));
+                Ok(ResponseData::Launched(Started::new(pid, &pending)))
             }
         }
-        Ok(ResponseData::Stop(ctx.resume_and_wait(None)?))
+    }
+
+    /// From the entry stop, a continue; otherwise `run` does not resume (it relaunches or
+    /// fails), so `None`.
+    fn resume_mode(&self, ctx: &Ctx<'_>, args: &str) -> Option<Result<ResumeMode, CommandError>>
+    {
+        if let Err(error) = no_args("run", args) {
+            return Some(Err(error));
+        }
+        match ctx.status() {
+            Ok(status) if status.state == SessionState::Stopped && status.at_entry && !status.running => {
+                Some(Ok(ResumeMode::Continue))
+            }
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        }
     }
 }
 
@@ -85,8 +102,12 @@ impl ReplCommand for Continue
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        no_args("continue", args)?;
-        Ok(ResponseData::Stop(ctx.resume_and_wait(None)?))
+        run_resuming(self, ctx, args)
+    }
+
+    fn resume_mode(&self, _ctx: &Ctx<'_>, args: &str) -> Option<Result<ResumeMode, CommandError>>
+    {
+        Some(no_args("continue", args).map(|()| ResumeMode::Continue))
     }
 }
 

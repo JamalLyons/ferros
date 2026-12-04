@@ -535,6 +535,154 @@ impl Drop for Interactive
     }
 }
 
+/// `ferros` speaking a line protocol on its stdin and stdout: interactive JSON-lines
+/// (`launch --json` without a script) or JSON-RPC (`ferros rpc launch`).
+///
+/// Lines are read in order with [`JsonSession::next_line`]. It holds its [`Tag`], so the
+/// processes stay alive as long as it does. Dropping it closes stdin (the session ends and
+/// the debuggee is killed), waits briefly and kills `ferros` if it is still running; the
+/// tag then kills anything left.
+pub struct JsonSession
+{
+    child: Child,
+    // Dropped after `child` is reaped (fields drop in declaration order after `Drop::drop`).
+    _tag: Tag,
+    stdin: Option<ChildStdin>,
+    stdout: Captured,
+    stderr: Captured,
+    /// Byte offset in stdout of the first line not returned yet.
+    cursor: usize,
+}
+
+impl JsonSession
+{
+    /// Start `ferros <leading>... <fixture> -- <args>... <tag>`, where `leading` is the
+    /// subcommand and its options (`["rpc", "launch"]` or `["launch", "--json"]`).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `ferros` cannot be started.
+    #[must_use]
+    pub fn launch(tag: Tag, fixture: &Fixture, leading: &[&str], args: &[&str]) -> Self
+    {
+        let mut command_line: Vec<String> = leading.iter().map(|arg| (*arg).to_owned()).collect();
+        command_line.push(fixture.path().display().to_string());
+        command_line.push("--".to_owned());
+        command_line.extend(args.iter().map(|arg| (*arg).to_owned()));
+        command_line.push(tag.as_str().to_owned());
+        let mut child = Command::new(ferros_bin())
+            .args(&command_line)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|err| panic!("ferros-tests: cannot start {}: {err}", ferros_bin().display()));
+        let stdin = child.stdin.take();
+        let stdout = Captured::spawn(child.stdout.take().expect("piped stdout"));
+        let stderr = Captured::spawn(child.stderr.take().expect("piped stderr"));
+        Self {
+            child,
+            _tag: tag,
+            stdin,
+            stdout,
+            stderr,
+            cursor: 0,
+        }
+    }
+
+    /// Write `line` and a newline to ferros's stdin.
+    ///
+    /// # Panics
+    ///
+    /// Panics when stdin is closed or the write fails.
+    pub fn send(&mut self, line: &str)
+    {
+        let stdin = self.stdin.as_mut().expect("ferros stdin is open");
+        writeln!(stdin, "{line}")
+            .and_then(|()| stdin.flush())
+            .unwrap_or_else(|err| panic!("ferros-tests: write {line:?} to ferros: {err}"));
+    }
+
+    /// The next stdout line (without its newline), waiting up to [`COMMAND_TIMEOUT`].
+    ///
+    /// # Panics
+    ///
+    /// Panics when no whole line arrives in time, with everything printed so far.
+    pub fn next_line(&mut self) -> String
+    {
+        let Some(end) = self.stdout.wait_for("\n", self.cursor, COMMAND_TIMEOUT) else {
+            panic!(
+                "ferros-tests: no line from ferros within {COMMAND_TIMEOUT:?}\nstdout:\n{}\nstderr:\n{}",
+                self.stdout.text(),
+                self.stderr.text()
+            );
+        };
+        let text = self.stdout.text();
+        let line = text.get(self.cursor..end).unwrap_or_default().to_owned();
+        self.cursor = end + 1;
+        line
+    }
+
+    /// Everything `ferros` printed on stdout so far.
+    #[must_use]
+    pub fn stdout(&self) -> String
+    {
+        self.stdout.text()
+    }
+
+    /// Everything `ferros` printed on stderr so far.
+    #[must_use]
+    pub fn stderr(&self) -> String
+    {
+        self.stderr.text()
+    }
+
+    /// Wait for `ferros` to exit (stdin stays as it is) and return its status and the
+    /// stdout lines not read yet.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `ferros` does not exit within [`COMMAND_TIMEOUT`].
+    #[must_use = "the exit status says whether ferros succeeded"]
+    pub fn wait_exit(mut self) -> (ExitStatus, Vec<String>)
+    {
+        let Some(status) = wait_with_timeout(&mut self.child, COMMAND_TIMEOUT) else {
+            panic!(
+                "ferros-tests: ferros did not exit\nstdout:\n{}\nstderr:\n{}",
+                self.stdout.text(),
+                self.stderr.text()
+            );
+        };
+        self.stdout.wait_closed(EXIT_TIMEOUT);
+        let rest = self.stdout.text().get(self.cursor..).unwrap_or_default().to_owned();
+        (status, rest.lines().map(str::to_owned).collect())
+    }
+
+    /// Close stdin (the end of input) and [`wait_exit`](Self::wait_exit).
+    ///
+    /// # Panics
+    ///
+    /// As for [`wait_exit`](Self::wait_exit).
+    #[must_use = "the exit status says whether ferros succeeded"]
+    pub fn finish(mut self) -> (ExitStatus, Vec<String>)
+    {
+        drop(self.stdin.take());
+        self.wait_exit()
+    }
+}
+
+impl Drop for JsonSession
+{
+    fn drop(&mut self)
+    {
+        drop(self.stdin.take());
+        if wait_with_timeout(&mut self.child, EXIT_TIMEOUT).is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
 /// Words followed by a number that changes from run to run, and its placeholder.
 const PLACEHOLDERS: &[(&str, &str)] = &[("process ", "<pid>"), ("pid ", "<pid>"), ("thread ", "<tid>")];
 

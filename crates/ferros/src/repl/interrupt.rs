@@ -1,8 +1,8 @@
 //! Ctrl-C handling.
 //!
 //! ferros never dies on `SIGINT`. The handler installed by [`install`] only sets a flag;
-//! while the debuggee runs, [`wait_for_stop`] waits for the controller's next event in
-//! short slices and turns a set flag into an interrupt request
+//! while the debuggee runs, [`wait_for_stop_with_events`] waits for the controller's next
+//! event in short slices and turns a set flag into an interrupt request
 //! ([`Controller::interrupt`]), so Ctrl-C stops the debuggee and returns to the prompt.
 //! The controller thread, not this loop, waits on the session.
 //!
@@ -16,13 +16,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ferros_core::controller::{Controller, ControllerEvent, Output, OutputStream};
+use ferros_core::controller::{Controller, ControllerEvent};
 use ferros_core::{Result, StopEvent};
 use ferros_utils::warn;
 
 use super::jobs::JobControl;
 
-/// How long [`wait_for_stop`] waits for an event before it looks at Ctrl-C and Ctrl-Z again.
+/// How long [`wait_for_stop_with_events`] waits for an event before it looks at Ctrl-C and Ctrl-Z again.
 pub const WAIT_SLICE: Duration = Duration::from_millis(50);
 
 /// Install the `SIGINT` handler and return the flag it sets.
@@ -40,18 +40,18 @@ pub fn install() -> Arc<AtomicBool>
 }
 
 /// Wait until the controller publishes the running debuggee's stop, sending an interrupt
-/// request whenever `flag` is set, and once when `jobs` reports Ctrl-Z. Captured output
-/// published before the stop goes to `output`, in order.
+/// request whenever `flag` is set, and once when `jobs` reports Ctrl-Z. Non-terminal
+/// controller events published before the stop go to `on_event`, in order.
 ///
 /// # Errors
 ///
 /// The controller's wait error ([`ControllerEvent::WaitFailed`]), or the controller has
 /// stopped.
-pub fn wait_for_stop(
+pub fn wait_for_stop_with_events(
     controller: &Controller,
     flag: &AtomicBool,
     jobs: &dyn JobControl,
-    output: &mut dyn FnMut(Output),
+    on_event: &mut dyn FnMut(ControllerEvent),
 ) -> Result<StopEvent>
 {
     let mut suspending = false;
@@ -68,14 +68,8 @@ pub fn wait_for_stop(
         match controller.next_event(Some(WAIT_SLICE))? {
             Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(event),
             Some(ControllerEvent::WaitFailed(error)) => return Err(error),
-            Some(ControllerEvent::Output(text)) => output(text),
-            Some(ControllerEvent::OutputDropped { bytes }) => output(Output {
-                stream: OutputStream::Stderr,
-                text: format!("[ferros: {bytes} bytes of program output dropped]\n"),
-            }),
-            // `Continued` needs nothing here. A new event kind must get its own arm: it is
-            // dropped otherwise.
-            Some(_) | None => {}
+            Some(event) => on_event(event),
+            None => {}
         }
     }
 }

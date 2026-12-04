@@ -5,7 +5,7 @@ use ferros_protocol::ResponseData;
 use ferros_protocol::payloads::Started;
 
 use super::{CommandError, CommandResult, ReplCommand, no_args};
-use crate::repl::{Ctx, Target, release};
+use crate::repl::{Ctx, Target};
 
 /// `run`: start the program, or restart it after it exited.
 pub struct Run;
@@ -146,7 +146,7 @@ impl ReplCommand for Kill
         no_args("kill", args)?;
         let event = ctx.controller().kill()?;
         // The kill drained the program's captured output; it precedes the banner.
-        ctx.debugger.print_queued_output(ctx.err);
+        ctx.emit_queued_output();
         Ok(ResponseData::Stop(ctx.stop(&event)?))
     }
 }
@@ -204,6 +204,6 @@ impl ReplCommand for Quit
     {
         no_args("quit", args)?;
         ctx.quit = true;
-        Ok(ResponseData::Quit(release(ctx.debugger, ctx.err)?))
+        Ok(ResponseData::Quit(ctx.release()?))
     }
 }

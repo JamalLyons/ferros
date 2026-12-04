@@ -583,6 +583,40 @@ fn ends_in_word(text: &str) -> bool
     text.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_')
 }
 
+/// JSON fields whose numeric values change from run to run, and their placeholders.
+const JSON_PLACEHOLDERS: &[(&str, &str)] = &[("\"pid\":", "<pid>"), ("\"thread_id\":", "<tid>")];
+
+/// Normalize a JSON-lines transcript for golden comparison: replace the repository root
+/// path with `<repo>`, hex numbers with `0x<hex>`, and `"pid":<n>` / `"thread_id":<n>`
+/// with `<pid>` / `<tid>`.
+#[must_use]
+pub fn normalize_json(text: &str) -> String
+{
+    let root = repo_root().display().to_string();
+    let replaced_root = text.replace(&root, "<repo>");
+    let hex_normalized = normalize(&replaced_root);
+    let mut out = String::with_capacity(hex_normalized.len());
+    let mut rest = hex_normalized.as_str();
+    while !rest.is_empty() {
+        if let Some((prefix, placeholder)) = JSON_PLACEHOLDERS.iter().copied().find(|(p, _)| rest.starts_with(p)) {
+            let after = &rest[prefix.len()..];
+            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            if digits > 0 {
+                out.push_str(prefix);
+                out.push_str(placeholder);
+                rest = &after[digits..];
+                continue;
+            }
+        }
+        let mut chars = rest.chars();
+        if let Some(c) = chars.next() {
+            out.push(c);
+        }
+        rest = chars.as_str();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests
 {
@@ -605,6 +639,20 @@ mod tests
     {
         assert_eq!(normalize("process exited with status 0"), "process exited with status 0");
         assert_eq!(normalize("subprocess 12 0x"), "subprocess 12 0x");
+    }
+
+    #[test]
+    fn normalize_json_replaces_ids_addresses_and_repo()
+    {
+        let root = repo_root();
+        let line = format!(
+            r#"{{"pid":4242,"thread_id":8963,"pc":"0x100003e20","file":"{}/crates/ferros-tests/fixtures/hello.rs"}}"#,
+            root.display()
+        );
+        assert_eq!(
+            normalize_json(&line),
+            r#"{"pid":<pid>,"thread_id":<tid>,"pc":"0x<hex>","file":"<repo>/crates/ferros-tests/fixtures/hello.rs"}"#
+        );
     }
 
     #[test]

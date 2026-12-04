@@ -378,6 +378,7 @@ dependencies = [
  "dispatch2",
  "ferros-core",
  "ferros-macos",
+ "ferros-protocol",
  "gimli",
  "nix 0.30.1",
  "object",

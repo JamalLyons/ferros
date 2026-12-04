@@ -34,6 +34,7 @@ Logs go to `~/.ferros/YYYY-MM-DD-ferros.log` (or the temporary directory when `H
 | --- | --- | --- |
 | `--batch <FILE>` | `launch`, `attach` | Run the commands in FILE, one per line (`#` starts a comment), then end the session. |
 | `--command <CMD>`, `-c <CMD>` | `launch`, `attach` | Run CMD, then end the session. Repeatable. Runs after `--batch`. |
+| `--json` | `launch`, `attach` | Emit contract v1 JSON lines on stdout instead of plain text (requires `--batch` or `--command`; on `launch` it turns on output capture and gives the program `/dev/null` as stdin unless `--stdin` is passed). |
 | `--stdin <FILE>` | `launch` | Feed FILE to the program's stdin. |
 | `--terminal` | `launch` | Give the program the terminal while it runs. Ferros takes it back at each stop. |
 | `--capture-output` | `launch` | Capture the program's stdout and stderr and print them on Ferros's stderr. Not with `--terminal`. |

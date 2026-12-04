@@ -150,7 +150,28 @@ pre {
 main > section {
   max-width: var(--page);
   margin: 0 auto;
-  padding: clamp(3rem, 5.5vw, 4.75rem) var(--gutter);
+  padding: clamp(4.5rem, 9vw, 8rem) var(--gutter);
+}
+
+/* A machined seam between sections: a short copper tick on a steel rule. */
+main > section + section {
+  background:
+    linear-gradient(var(--copper), var(--copper)) var(--gutter) 0 / 2.5rem 1px no-repeat,
+    linear-gradient(var(--rule), var(--rule)) var(--gutter) 0 / calc(100% - 2 * var(--gutter)) 1px no-repeat;
+}
+
+/* Heading plus a short lede, used by sections that need one. */
+.head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.5rem clamp(2rem, 5vw, 4.5rem);
+  align-items: end;
+}
+
+.head p {
+  margin: 0;
+  color: var(--dim);
+  max-width: 46ch;
 }
 
 h1,
@@ -172,8 +193,9 @@ h2 {
   grid-template-columns: 1.1fr 1fr;
   align-items: center;
   gap: 2rem;
-  min-height: min(72vh, 40rem);
+  min-height: min(84vh, 46rem);
   padding-top: clamp(1.5rem, 4vw, 3rem) !important;
+  padding-bottom: clamp(4rem, 8vw, 7rem) !important;
 }
 
 .hero h1 {
@@ -302,10 +324,10 @@ h2 {
 
 .layers {
   list-style: none;
-  margin: 2.25rem 0 0;
+  margin: 3rem 0 0;
   padding: 0;
   display: grid;
-  gap: 0.5rem;
+  gap: 0.65rem;
 }
 
 .layer {
@@ -347,7 +369,7 @@ h2 {
 }
 
 .aside {
-  margin: 1.75rem 0 0;
+  margin: 2.25rem 0 0;
   color: var(--dim);
   max-width: 60ch;
 }
@@ -458,7 +480,7 @@ h2 {
 /* Roadmap */
 .track {
   list-style: none;
-  margin: 2.25rem 0 0;
+  margin: 3.5rem 0 0;
   padding: 0;
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -552,35 +574,374 @@ h2 {
   max-width: 46ch;
 }
 
+.actions.center {
+  justify-content: center;
+  margin-top: 2.5rem;
+}
+
+/* Compare */
+.matrix {
+  margin-top: 3rem;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.matrix table {
+  width: 100%;
+  min-width: 52rem;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.matrix th,
+.matrix td {
+  padding: 1rem 1.1rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--rule);
+  line-height: 1.4;
+}
+
+.matrix tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.matrix thead th {
+  font-weight: 650;
+  font-size: 1rem;
+  color: var(--ink);
+  vertical-align: bottom;
+}
+
+.matrix thead small {
+  display: block;
+  margin-top: 0.2rem;
+  font-weight: 400;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.matrix tbody th {
+  font-weight: 550;
+  color: var(--ink);
+  width: 11rem;
+}
+
+.matrix td {
+  color: var(--dim);
+}
+
+/* Ferros's own column: a raised copper-edged strip so the eye can track it down the table. */
+.matrix .self {
+  background: rgb(208 119 58 / 0.07);
+  box-shadow:
+    inset 1px 0 0 rgb(208 119 58 / 0.35),
+    inset -1px 0 0 rgb(208 119 58 / 0.35);
+}
+
+.matrix thead th.self {
+  color: var(--copper-bright);
+}
+
+.matrix td.good {
+  color: var(--ink);
+}
+
+.matrix td.good::before,
+.matrix td.gap::before {
+  display: inline-block;
+  width: 1.1em;
+  font-weight: 700;
+}
+
+.matrix td.good::before {
+  content: '✓';
+  color: #b9d29a;
+}
+
+.matrix td.gap {
+  color: var(--muted);
+}
+
+.matrix td.gap::before {
+  content: '–';
+  color: var(--muted);
+}
+
+.matrix:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Tests */
+.tests {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: clamp(2.5rem, 6vw, 5.5rem);
+  align-items: center;
+}
+
+.tests-text p {
+  color: var(--dim);
+  margin: 1.25rem 0 0;
+  max-width: 40ch;
+}
+
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 3rem;
+  margin: 2.5rem 0 0;
+}
+
+.totals div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.totals dt {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.totals dd {
+  margin: 0;
+  font: 650 clamp(2.5rem, 5vw, 3.5rem) / 1 var(--sans);
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.bars {
+  margin: 0;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.bars figcaption {
+  color: var(--ink);
+  font-weight: 600;
+  margin-bottom: 1.5rem;
+}
+
+.bars ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1.1rem;
+}
+
+.bars li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    'label n'
+    'track track';
+  gap: 0.45rem 1rem;
+  align-items: baseline;
+}
+
+.bar-label {
+  grid-area: label;
+  color: var(--dim);
+  font-size: 0.92rem;
+}
+
+.bar-n {
+  grid-area: n;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.bar-track {
+  grid-area: track;
+  height: 0.6rem;
+  border-radius: 4px;
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.bar-fill {
+  display: block;
+  width: var(--w);
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--copper-deep), var(--copper) 60%, var(--copper-bright));
+}
+
+/* Voices */
+.quotes {
+  list-style: none;
+  margin: 3rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(1.5rem, 3vw, 2.5rem);
+}
+
+.quotes li {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2rem;
+  padding-top: 1.5rem;
+  border-top: 2px solid var(--rule);
+}
+
+.quotes li:first-child {
+  border-top-color: var(--copper);
+}
+
+.quotes blockquote {
+  margin: 0;
+}
+
+.quotes blockquote p {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.who b {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.initial {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--rule);
+  background: linear-gradient(180deg, var(--raised), var(--surface));
+  color: var(--dim);
+  font-weight: 650;
+}
+
+/* FAQ */
+.faq {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 2rem clamp(2rem, 6vw, 5rem);
+  align-items: start;
+}
+
+.qa details {
+  border-bottom: 1px solid var(--rule);
+}
+
+.qa details:first-child {
+  border-top: 1px solid var(--rule);
+}
+
+.qa summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1.5rem;
+  min-height: 44px;
+  padding: 1.25rem 0;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 1.08rem;
+  list-style: none;
+}
+
+.qa summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A plus that turns into a minus: the horizontal bar stays, the vertical one rotates flat. */
+.qa summary::after {
+  content: '';
+  flex: none;
+  width: 0.85rem;
+  height: 0.85rem;
+  background:
+    linear-gradient(var(--copper-bright), var(--copper-bright)) center / 100% 2px no-repeat,
+    linear-gradient(var(--copper-bright), var(--copper-bright)) center / 2px 100% no-repeat;
+  transition: transform 0.2s;
+}
+
+.qa details[open] summary::after {
+  transform: rotate(90deg);
+  background: linear-gradient(var(--copper-bright), var(--copper-bright)) center / 100% 2px no-repeat;
+}
+
+.qa summary:hover {
+  color: var(--copper-bright);
+}
+
+.qa summary:focus-visible {
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.qa details p {
+  margin: -0.25rem 0 1.5rem;
+  color: var(--dim);
+  max-width: 62ch;
+}
+
+.qa code {
+  font-size: 0.85em;
+  color: var(--ink);
+}
+
 /* Footer */
 .foot {
   max-width: var(--page);
   margin: 0 auto;
-  padding: 2.5rem var(--gutter) 3rem;
+  padding: 3.5rem var(--gutter) 4rem;
   border-top: 1px solid var(--rule);
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 1rem;
+  display: grid;
+  grid-template-columns: 2fr repeat(3, 1fr);
+  gap: 2.5rem;
   color: var(--muted);
   font-size: 0.9rem;
 }
 
 .foot p {
-  margin: 0;
+  margin: 0.25rem 0 0;
+}
+
+.foot-brand .brand {
+  margin-bottom: 0.5rem;
 }
 
 .foot nav {
   display: flex;
-  gap: 0.5rem;
-  margin: -0.75rem -0.5rem;
+  flex-direction: column;
+  align-items: flex-start;
 }
 
-.foot a {
+.foot h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.foot nav a {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 0 0.5rem;
+  min-height: 36px;
   color: var(--dim);
   text-decoration: none;
 }
@@ -603,8 +964,23 @@ h2 {
     justify-self: start;
   }
 
-  .stop {
+  .stop,
+  .tests,
+  .faq,
+  .head {
     grid-template-columns: 1fr;
+  }
+
+  .quotes {
+    grid-template-columns: 1fr;
+  }
+
+  .foot {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .foot-brand {
+    grid-column: 1 / -1;
   }
 
   .layer {
@@ -643,8 +1019,13 @@ h2 {
 }
 
 @media (max-width: 480px) {
-  .bar nav a:nth-child(2) {
+  .bar nav a:nth-child(2),
+  .bar nav a:nth-child(3) {
     display: none;
+  }
+
+  .foot {
+    grid-template-columns: 1fr 1fr;
   }
 
   .term pre,
@@ -662,6 +1043,10 @@ h2 {
   .hero-mark img,
   .halo {
     animation: none;
+  }
+
+  .qa summary::after {
+    transition: none;
   }
 }
 

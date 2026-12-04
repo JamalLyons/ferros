@@ -26,6 +26,9 @@ From `website/`:
 website/
   astro.config.mjs          # Starlight, sitemap
   src/pages/index.astro     # Landing page. Not a Starlight page.
+  src/data/landing.ts       # Landing copy: comparison table, testimonials (mock, #508), FAQ
+  src/data/compare-sources.md # Internal: a source for every comparison cell (not published)
+  src/data/tests.ts         # Counts #[test]s in ../crates at build time for the test chart
   src/content/docs/docs/    # Docs. URLs are /docs/...
   scripts/sync-docs.mjs     # Copies docs/walkthrough.md into the site
 ```

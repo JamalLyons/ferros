@@ -190,12 +190,21 @@ fn set_breakpoints_while_running_and_pause()
         assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
         dap.wait_event("continued");
 
+        // A function breakpoint with a condition is refused but takes a DAP id and no
+        // engine id, so the ids below differ from the engine's.
+        let refused = dap.request(
+            "setFunctionBreakpoints",
+            json!({"breakpoints": [{"name": "tick", "condition": "counter > 1"}]}),
+        );
+        assert_eq!(refused["body"]["breakpoints"][0]["verified"], false, "{refused}");
+
         // Let it run a few iterations, then set a breakpoint while it runs.
         assert_no_stop(&mut dap, Duration::from_millis(200), "a stop before any breakpoint");
         let set = set_lines(&mut dap, &fixture, &[fixture.marker_line("tick_body")]);
         assert_eq!(set[0]["verified"], true, "{set:?}");
         assert_eq!(set[0]["line"], fixture.marker_line("tick_body"), "{set:?}");
         let id = set[0]["id"].as_i64().expect("an id");
+        assert_eq!(id, 2, "the engine's id is 1: {set:?}");
         let hit = stopped(&mut dap);
         assert_eq!(hit["reason"], "breakpoint", "the interrupt must not be reported: {hit}");
         assert_eq!(hit["hitBreakpointIds"], json!([id]), "{hit}");
@@ -324,5 +333,109 @@ fn controller_steps_the_named_thread_not_the_selected_one()
         assert_eq!(stepped, StopEvent::SingleStep { thread: worker }, "the named thread stepped");
         let details = controller.stop_details(stepped).expect("details");
         assert_eq!(details.position.line, Some(body + 1), "{details:?}");
+
+        // Step into, with `main` selected again: the worker enters the atomic load on
+        // the next line (a step over would stay in `worker_body`).
+        let in_worker_body = |details: &ferros_core::controller::StopDetails| {
+            details
+                .position
+                .function
+                .as_deref()
+                .is_some_and(|function| function.ends_with("::worker_body"))
+        };
+        controller.select_thread(main).expect("select main");
+        controller
+            .resume(ResumeMode::StepIntoThread(worker))
+            .expect("step into on the worker");
+        let stepped = next_stop();
+        assert_eq!(
+            stepped,
+            StopEvent::SingleStep { thread: worker },
+            "the named thread stepped in"
+        );
+        let details = controller.stop_details(stepped).expect("details");
+        assert!(!in_worker_body(&details), "a step into stayed in worker_body: {details:?}");
+
+        // Step out, with `main` selected: the worker returns to `worker_body`. A
+        // breakpoint edit while that step runs is held for its stop, not turned into a
+        // continue that would run the worker on.
+        controller.select_thread(main).expect("select main");
+        controller
+            .resume(ResumeMode::StepOutThread(worker))
+            .expect("step out on the worker");
+        let held = controller
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "threads.rs".into(),
+                line: fixture.marker_line("after_join"),
+            })
+            .expect("edit during the step out");
+        let stepped = next_stop();
+        assert_eq!(
+            stepped,
+            StopEvent::SingleStep { thread: worker },
+            "the named thread stepped out"
+        );
+        let details = controller.stop_details(stepped).expect("details");
+        assert!(in_worker_body(&details), "not back in worker_body: {details:?}");
+        assert_eq!(details.position.line, Some(body + 1), "{details:?}");
+        controller.delete_breakpoint(held.id).expect("delete");
+    });
+}
+
+/// Moving a breakpoint while `loop_counter` runs (one setBreakpoints from `loop_sleep`
+/// to `tick_body`) is one engine edit: the response reports the new line verified, and
+/// the next stops reach it with its id.
+#[test]
+fn moving_a_breakpoint_while_running_is_one_edit()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("loop_counter");
+        let sleep = fixture.marker_line("loop_sleep");
+        let body = fixture.marker_line("tick_body");
+        let mut dap = DapClient::start();
+
+        initialize(&mut dap);
+        launch(&mut dap, &fixture, &[LONG_LOOP, tag.as_str()]);
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+        dap.wait_event("continued");
+
+        let first = set_lines(&mut dap, &fixture, &[sleep]);
+        let old = first[0]["id"].as_i64().expect("an id");
+        let hit = stopped(&mut dap);
+        assert_eq!(hit["hitBreakpointIds"], json!([old]), "{hit}");
+        let thread = thread_of(&hit);
+
+        assert_eq!(dap.request("continue", json!({"threadId": thread}))["success"], true);
+        dap.wait_event("continued");
+        let moved = set_lines(&mut dap, &fixture, &[body]);
+        let new = moved[0]["id"].as_i64().expect("an id");
+        assert_eq!(moved[0]["verified"], true, "{moved:?}");
+        assert_eq!(moved[0]["line"], body, "{moved:?}");
+        assert_ne!(new, old, "another location gets another id");
+
+        // A hit at `loop_sleep` that beat the edit's interrupt is still reported, at
+        // `loop_sleep` (with the old id, or none once the edit removed that breakpoint
+        // before the stop was described). No stop lands anywhere else; then the
+        // program reaches `tick_body`.
+        let mut reached = false;
+        for _ in 0..3 {
+            let stop = stopped(&mut dap);
+            assert_eq!(stop["reason"], "breakpoint", "{stop}");
+            let ids = &stop["hitBreakpointIds"];
+            if *ids == json!([new]) {
+                assert_at(&stop, &fixture, "tick", "tick_body");
+                reached = true;
+                break;
+            }
+            assert!(ids.is_null() || *ids == json!([old]), "a stop for another breakpoint: {stop}");
+            assert_at(&stop, &fixture, "main", "loop_sleep");
+            assert_eq!(dap.request("continue", json!({"threadId": thread}))["success"], true);
+        }
+        assert!(reached, "never stopped at the moved breakpoint");
+
+        assert_eq!(dap.request("terminate", Value::Null)["success"], true);
+        dap.wait_event("terminated");
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }

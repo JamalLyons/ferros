@@ -9,13 +9,16 @@
 //! holds one [`Entry`] per breakpoint the client asked for: its DAP id, what was asked
 //! (a source line, a function), the controller's logical breakpoint once one exists, and
 //! the [`Breakpoint`] last reported for it. A request diffs its list against the entries
-//! of the same kind: an entry no longer asked for is deleted from the controller, a new
-//! one is added, and one asked for again is kept (with its id and its traps).
+//! of the same kind: an entry asked for again with the same options and in force (set,
+//! or waiting for the start) is kept with its id and its traps; any other is deleted and
+//! the location set anew, keeping its DAP id, so a changed condition takes effect and a
+//! set that failed is tried again. The deletions and additions of one request are one
+//! controller edit ([`Controller::edit_breakpoints`]).
 //!
 //! Before `launch` or `attach` there is no controller: entries are kept unverified, and
 //! [`install`] adds them to the controller once the process is stopped at its start,
 //! reporting each one that resolved with a `breakpoint` event (`reason: "changed"`).
-//! While the program runs, the controller's edit interrupts it, applies the change and
+//! While the program runs, that edit interrupts it once, applies every change and
 //! resumes it without a stop the client sees (`docs/design/interface-layer.md`).
 //!
 //! Conditions, hit conditions and log messages are not supported (their capabilities are
@@ -118,39 +121,111 @@ impl Table
             .map(|entry| entry.id)
     }
 
-    /// Make the entries matching `same_kind` exactly `wanted` (in order, duplicates
-    /// sharing one entry), and return the reported breakpoint of each wanted key.
+    /// Make the entries matching `same_kind` exactly `wanted` (in order; identical
+    /// duplicates share one entry), and return the reported breakpoint of each wanted
+    /// one. See [`plan`] for which entries are kept. While a process exists, every
+    /// deletion and addition goes to the controller as one edit, so a moved breakpoint
+    /// never leaves a moment with neither trap.
     fn replace(
         &mut self,
         controller: Option<&Controller>,
         same_kind: impl Fn(&Key) -> bool,
-        wanted: Vec<(Key, Option<&'static str>)>,
+        wanted: &[(Key, Option<&'static str>)],
     ) -> Result<Vec<Breakpoint>, String>
     {
-        // Delete first: a line asked for again keeps its entry.
-        let mut index = 0;
-        while index < self.entries.len() {
+        let plan = plan(&self.entries, controller.is_some(), &same_kind, wanted);
+        let (deleted, added) = match controller {
+            Some(controller) if !plan.delete.is_empty() || !plan.set.is_empty() => {
+                let delete = plan.delete.iter().filter_map(|&index| self.entries[index].logical).collect();
+                let add = plan.set.iter().map(|&slot| plan.new[slot].0.location()).collect();
+                // A failed edit changed nothing: the table stays as it was.
+                let edits = controller
+                    .edit_breakpoints(delete, add)
+                    .map_err(|error| format!("cannot change breakpoints: {error}"))?;
+                (edits.deleted, edits.added)
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
+
+        // An entry whose deletion failed stays, so its trap keeps its DAP id.
+        let mut failures = Vec::new();
+        let mut undeleted = Vec::new();
+        let mut deleted = deleted.into_iter();
+        for &index in &plan.delete {
             let entry = &self.entries[index];
-            let keep = !same_kind(&entry.key) || wanted.iter().any(|(key, _)| *key == entry.key);
-            if keep {
-                index += 1;
-                continue;
+            if entry.logical.is_some()
+                && let Some(Some(error)) = deleted.next()
+            {
+                failures.push(format!("cannot remove breakpoint {}: {error}", entry.id));
+                undeleted.push(index);
             }
-            if let (Some(controller), Some(logical)) = (controller, entry.logical) {
-                controller
-                    .delete_breakpoint(logical)
-                    .map_err(|error| format!("cannot remove breakpoint {}: {error}", entry.id))?;
-            }
-            self.entries.remove(index);
         }
+
+        // A replaced entry's DAP id passes to the new entry for the same location.
+        let mut free_ids: Vec<(Key, i64)> = plan
+            .delete
+            .iter()
+            .filter(|index| !undeleted.contains(index))
+            .map(|&index| (self.entries[index].key.clone(), self.entries[index].id))
+            .collect();
+        let mut added = added.into_iter();
+        let mut new_entries = Vec::with_capacity(plan.new.len());
+        for (key, unsupported) in plan.new {
+            let id = if let Some(position) = free_ids.iter().position(|(free, _)| *free == key) {
+                free_ids.remove(position).1
+            } else {
+                let id = self.next_id;
+                self.next_id += 1;
+                id
+            };
+            let mut entry = Entry {
+                id,
+                reported: unverified(id, &key, unsupported.unwrap_or(NOT_STARTED)),
+                key,
+                logical: None,
+                unsupported,
+            };
+            if controller.is_some() && unsupported.is_none() {
+                match added.next() {
+                    Some(Ok(logical)) => {
+                        entry.logical = Some(logical.id);
+                        entry.reported = resolved(entry.id, &entry.key, &logical);
+                    }
+                    Some(Err(error)) => entry.reported = unverified(entry.id, &entry.key, &error),
+                    None => {}
+                }
+            }
+            new_entries.push(entry);
+        }
+
+        // Rebuild: other kinds and undeleted entries, then the kept ones, then the new.
+        let mut old: Vec<Option<Entry>> = std::mem::take(&mut self.entries).into_iter().map(Some).collect();
+        for (index, slot) in old.iter_mut().enumerate() {
+            let stays = slot.as_ref().is_some_and(|entry| !same_kind(&entry.key)) || undeleted.contains(&index);
+            if stays && let Some(entry) = slot.take() {
+                self.entries.push(entry);
+            }
+        }
+        let mut positions = vec![usize::MAX; old.len()];
+        for &index in &plan.keep {
+            if let Some(entry) = old[index].take() {
+                positions[index] = self.entries.len();
+                self.entries.push(entry);
+            }
+        }
+        let first_new = self.entries.len();
+        self.entries.extend(new_entries);
+
         let current = match controller {
             Some(controller) => controller.breakpoints().map_err(|error| error.to_string())?,
             None => Vec::new(),
         };
-        let mut reported = Vec::with_capacity(wanted.len());
-        for (key, unsupported) in wanted {
-            let found = self.entries.iter().position(|entry| entry.key == key);
-            let position = found.unwrap_or_else(|| self.add(controller, key, unsupported));
+        let mut reported = Vec::with_capacity(plan.slots.len());
+        for slot in plan.slots {
+            let position = match slot {
+                Slot::Kept(index) => positions[index],
+                Slot::New(index) => first_new + index,
+            };
             let entry = &mut self.entries[position];
             if let Some(logical) = entry
                 .logical
@@ -160,31 +235,79 @@ impl Table
             }
             reported.push(entry.reported.clone());
         }
-        Ok(reported)
+        if failures.is_empty() {
+            Ok(reported)
+        } else {
+            Err(failures.join("; "))
+        }
     }
 }
 
-impl Table
+/// Where a wanted breakpoint's entry comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot
 {
-    /// Add an entry for `key` (set in `controller` when there is one) and return its
-    /// index.
-    fn add(&mut self, controller: Option<&Controller>, key: Key, unsupported: Option<&'static str>) -> usize
-    {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.entries.push(Entry {
-            id,
-            reported: unverified(id, &key, unsupported.unwrap_or(NOT_STARTED)),
-            key,
-            logical: None,
-            unsupported,
+    /// The existing entry at this index.
+    Kept(usize),
+    /// The new entry at this index of [`Plan::new`].
+    New(usize),
+}
+
+/// What one request changes in the table.
+#[derive(Debug, Default)]
+struct Plan
+{
+    /// Indexes of existing entries kept as they are.
+    keep: Vec<usize>,
+    /// Indexes of existing entries of the request's kind that go.
+    delete: Vec<usize>,
+    /// New entries: what was asked and why it is not set.
+    new: Vec<(Key, Option<&'static str>)>,
+    /// Indexes into `new` of entries to set in the controller.
+    set: Vec<usize>,
+    /// Per wanted breakpoint, its entry.
+    slots: Vec<Slot>,
+}
+
+/// Which entries of the kind `same_kind` stay for `wanted`. An entry is kept only when it
+/// is asked for again with the same options (the same `unsupported` reason) and is in
+/// force: set in the controller, never to be set (an unsupported option), or waiting for
+/// the start (`started` false). Any other entry for that location is replaced, so a
+/// changed condition takes effect and a failed set is tried again. Duplicates share an
+/// entry only when their options match too.
+fn plan(entries: &[Entry], started: bool, same_kind: &impl Fn(&Key) -> bool, wanted: &[(Key, Option<&'static str>)])
+-> Plan
+{
+    let mut plan = Plan::default();
+    for (key, unsupported) in wanted {
+        let same = |other: &Key, reason: Option<&'static str>| other == key && reason == *unsupported;
+        let earlier = plan.slots.iter().copied().find(|slot| match *slot {
+            Slot::Kept(index) => same(&entries[index].key, entries[index].unsupported),
+            Slot::New(index) => same(&plan.new[index].0, plan.new[index].1),
         });
-        let position = self.entries.len() - 1;
-        if let Some(controller) = controller {
-            set(controller, &mut self.entries[position]);
+        if let Some(slot) = earlier {
+            plan.slots.push(slot);
+            continue;
         }
-        position
+        let in_force = |entry: &Entry| entry.logical.is_some() || entry.unsupported.is_some() || !started;
+        let existing = entries.iter().enumerate().position(|(index, entry)| {
+            same_kind(&entry.key) && same(&entry.key, entry.unsupported) && in_force(entry) && !plan.keep.contains(&index)
+        });
+        if let Some(index) = existing {
+            plan.keep.push(index);
+            plan.slots.push(Slot::Kept(index));
+        } else {
+            if unsupported.is_none() {
+                plan.set.push(plan.new.len());
+            }
+            plan.slots.push(Slot::New(plan.new.len()));
+            plan.new.push((key.clone(), *unsupported));
+        }
     }
+    plan.delete = (0..entries.len())
+        .filter(|index| same_kind(&entries[*index].key) && !plan.keep.contains(index))
+        .collect();
+    plan
 }
 
 /// Set `entry` in `controller`, recording the logical breakpoint or why it failed.
@@ -297,7 +420,7 @@ fn set_breakpoints(server: &mut Server, request: &Request) -> Reply
     let breakpoints = server.breakpoints.replace(
         controller,
         |key| matches!(key, Key::Line { path: same, .. } if *same == path),
-        wanted,
+        &wanted,
     )?;
     Ok(Some(to_value(SetBreakpointsResponseBody { breakpoints })))
 }
@@ -305,7 +428,7 @@ fn set_breakpoints(server: &mut Server, request: &Request) -> Reply
 fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: SetFunctionBreakpointsArguments = arguments(request)?;
-    let wanted = arguments
+    let wanted: Vec<_> = arguments
         .breakpoints
         .iter()
         .map(|breakpoint| {
@@ -316,7 +439,7 @@ fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
     let controller = server.debuggee.as_ref().map(|debuggee| &debuggee.controller);
     let breakpoints = server
         .breakpoints
-        .replace(controller, |key| matches!(key, Key::Function(_)), wanted)?;
+        .replace(controller, |key| matches!(key, Key::Function(_)), &wanted)?;
     Ok(Some(to_value(SetBreakpointsResponseBody { breakpoints })))
 }
 
@@ -389,5 +512,79 @@ fn changed_event(breakpoint: Breakpoint) -> BreakpointEventBody
     BreakpointEventBody {
         reason: BreakpointEventReason::Changed,
         breakpoint,
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{Entry, Key, LogicalBreakpointId, Slot, plan, unverified};
+
+    fn line(line: u32) -> Key
+    {
+        Key::Line {
+            path: "/src/main.rs".to_owned(),
+            line,
+        }
+    }
+
+    fn entry(id: i64, key: Key, logical: Option<u64>, unsupported: Option<&'static str>) -> Entry
+    {
+        Entry {
+            id,
+            reported: unverified(id, &key, "x"),
+            key,
+            logical: logical.map(LogicalBreakpointId::from_raw),
+            unsupported,
+        }
+    }
+
+    const CONDITION: Option<&str> = Some("conditional breakpoints are not supported");
+
+    /// A planted entry asked for again with the same options is kept.
+    #[test]
+    fn a_planted_entry_asked_again_is_kept()
+    {
+        let entries = vec![entry(1, line(10), Some(1), None)];
+        let wanted = vec![(line(10), None)];
+        let plan = plan(&entries, true, &|_: &Key| true, &wanted);
+        assert_eq!(plan.keep, [0]);
+        assert!(plan.delete.is_empty() && plan.new.is_empty());
+    }
+
+    /// A location whose set failed (no logical breakpoint) is set again.
+    #[test]
+    fn a_failed_set_is_retried()
+    {
+        let entries = vec![entry(1, line(10), None, None)];
+        let wanted = vec![(line(10), None)];
+        let plan = plan(&entries, true, &|_: &Key| true, &wanted);
+        assert_eq!(plan.delete, [0]);
+        assert_eq!(plan.set, [0]);
+        assert_eq!(plan.slots, [Slot::New(0)]);
+    }
+
+    /// A condition added to a planted breakpoint replaces it (its trap is deleted), and
+    /// a condition removed sets the location.
+    #[test]
+    fn changed_options_replace_the_entry()
+    {
+        let entries = vec![entry(1, line(10), Some(1), None), entry(2, line(20), None, CONDITION)];
+        let wanted = vec![(line(10), CONDITION), (line(20), None)];
+        let plan = plan(&entries, true, &|_: &Key| true, &wanted);
+        assert_eq!(plan.delete, [0, 1]);
+        assert_eq!(plan.new, vec![(line(10), CONDITION), (line(20), None)]);
+        assert_eq!(plan.set, [1], "only the plain line is set");
+    }
+
+    /// Before the start an unset entry is in force and kept.
+    #[test]
+    fn an_entry_waiting_for_the_start_is_kept()
+    {
+        let entries = vec![entry(1, line(10), None, None)];
+        let wanted = vec![(line(10), None)];
+        let plan = plan(&entries, false, &|_: &Key| true, &wanted);
+        assert_eq!(plan.keep, [0]);
+        assert_eq!(plan.set, Vec::<usize>::new());
     }
 }

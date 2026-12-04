@@ -71,6 +71,10 @@ pub(super) fn arguments<T: DeserializeOwned>(request: &Request) -> Result<T, Str
 fn initialize(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: InitializeArguments = arguments(request)?;
+    // Lines in breakpoints and stop descriptions are 1-based, as the engine counts them.
+    if !arguments.lines_start_at1 {
+        return Err("0-based lines (linesStartAt1: false) are not supported".to_owned());
+    }
     ferros_utils::info!(
         "dap client {} ({})",
         arguments.client_name.as_deref().unwrap_or("unnamed"),

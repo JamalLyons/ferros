@@ -1,5 +1,8 @@
 //! Breakpoint edits in any session state.
 //!
+//! [`Request::EditBreakpoints`] is one edit however many parts it has: one interrupt,
+//! every deletion and addition applied at that stop, one resume.
+//!
 //! [`Session`](crate::session::Session) refuses to add, remove, enable or disable a
 //! breakpoint while the program is running. A front end sends those edits anyway.
 //!
@@ -184,7 +187,7 @@ fn finish_edit(edit: &mut Edit<'_>, request: Request, event: StopEvent) -> Outco
     }
 }
 
-/// Apply `request`, which is one of the four breakpoint edits.
+/// Apply `request`, which is one of the breakpoint edits.
 pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
 {
     match request {
@@ -192,6 +195,17 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
         Request::DeleteBreakpoint(id) => session.delete_breakpoint(id).map(|()| Response::Done),
         Request::EnableBreakpoint(id) => session.enable_logical_breakpoint(id).map(|()| Response::Done),
         Request::DisableBreakpoint(id) => session.disable_logical_breakpoint(id).map(|()| Response::Done),
+        Request::EditBreakpoints { delete, add } => {
+            let deleted = delete
+                .into_iter()
+                .map(|id| session.delete_breakpoint(id).err().map(|error| error.to_string()))
+                .collect();
+            let added = add
+                .into_iter()
+                .map(|location| inspect::set_breakpoint(session, location).map_err(|error| error.to_string()))
+                .collect();
+            Ok(Response::BreakpointEdits(super::BreakpointEdits { deleted, added }))
+        }
         _ => Err(DebuggerError::InvalidArgument(
             "internal error: not a breakpoint edit".to_owned(),
         )),
@@ -206,6 +220,7 @@ pub(super) fn is_edit(request: &Request) -> bool
             | Request::DeleteBreakpoint(_)
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)
+            | Request::EditBreakpoints { .. }
     )
 }
 

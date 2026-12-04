@@ -279,7 +279,8 @@ impl Worker
             request @ (Request::SetBreakpoint(_)
             | Request::DeleteBreakpoint(_)
             | Request::EnableBreakpoint(_)
-            | Request::DisableBreakpoint(_)) => self.edit_breakpoint(request),
+            | Request::DisableBreakpoint(_)
+            | Request::EditBreakpoints { .. }) => self.edit_breakpoint(request),
             Request::Breakpoints => Ok(Response::Breakpoints(self.session.logical_breakpoints().to_vec())),
             Request::Threads => Ok(Response::Threads {
                 threads: self.session.threads()?,

@@ -357,8 +357,9 @@ impl Server
         let mut description = None;
         if let Some(debuggee) = &self.debuggee {
             if let Ok((threads, selected)) = debuggee.controller.threads() {
+                // A focus thread that has exited gives way to the selected one.
+                self.focus_thread = self.focus_thread.filter(|thread| threads.contains(thread)).or(selected);
                 self.threads = threads;
-                self.focus_thread = self.focus_thread.or(selected);
             }
             if !stop.is_terminal()
                 && let Ok(details) = debuggee.controller.stop_details(stop.clone())

@@ -497,3 +497,102 @@ fn breakpoints_before_launch_are_pending_and_execution_needs_a_process()
     assert_eq!(by_seq(7)["message"], "there is no process");
     assert_eq!(by_seq(8)["message"], "there is no process");
 }
+
+/// A breakpoint asked for again with other options is replaced, keeping its id: a
+/// condition added reports it unsupported, a condition removed sets it again;
+/// duplicates with different options get one result each.
+#[test]
+fn breakpoint_options_changed_take_effect()
+{
+    let source = json!({"path": "/src/main.rs"});
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            (
+                "setBreakpoints",
+                json!({"source": source, "breakpoints": [{"line": 4}, {"line": 9, "condition": "x"}]}),
+            ),
+            (
+                "setBreakpoints",
+                json!({"source": source, "breakpoints": [{"line": 4, "condition": "x"}, {"line": 9}]}),
+            ),
+            (
+                "setBreakpoints",
+                json!({"source": source, "breakpoints": [{"line": 5}, {"line": 5, "logMessage": "hi"}]}),
+            ),
+        ]),
+    );
+    let body = |seq: i64| {
+        messages
+            .iter()
+            .find(|message| message["type"] == "response" && message["request_seq"] == seq)
+            .unwrap_or_else(|| panic!("no response to {seq}: {messages:#?}"))["body"]["breakpoints"]
+            .clone()
+    };
+    let changed = body(3);
+    assert_eq!(changed[0]["id"], 1, "{changed}");
+    assert_eq!(
+        changed[0]["message"], "conditional breakpoints are not supported",
+        "{changed}"
+    );
+    assert_eq!(changed[1]["id"], 2, "{changed}");
+    assert_eq!(changed[1]["message"], "the program has not started", "{changed}");
+    let duplicates = body(4);
+    assert_eq!(duplicates[0]["message"], "the program has not started", "{duplicates}");
+    assert_eq!(duplicates[1]["message"], "logpoints are not supported", "{duplicates}");
+    assert_ne!(duplicates[0]["id"], duplicates[1]["id"], "{duplicates}");
+}
+
+/// `linesStartAt1: false` is refused: lines are 1-based throughout.
+#[test]
+fn zero_based_lines_are_refused()
+{
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![("initialize", json!({"adapterID": "ferros", "linesStartAt1": false}))]),
+    );
+    let initialize = response(&messages, "initialize");
+    assert_eq!(initialize["success"], false, "{initialize}");
+    assert!(
+        initialize["message"].as_str().unwrap().contains("linesStartAt1"),
+        "{initialize}"
+    );
+}
+
+/// One setFunctionBreakpoints while the program runs is one controller edit: a single
+/// interrupt for both breakpoints, not one each.
+#[test]
+fn breakpoints_set_while_running_interrupt_once()
+{
+    let mock = mock();
+    let messages = serve_paced(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog"})),
+            ("configurationDone", Value::Null),
+        ]),
+        "\"continued\"",
+        requests(vec![
+            (
+                "setFunctionBreakpoints",
+                json!({"breakpoints": [{"name": "a"}, {"name": "b"}]}),
+            ),
+            ("terminate", Value::Null),
+        ]),
+    );
+    let set = response(&messages, "setFunctionBreakpoints");
+    assert_eq!(set["success"], true, "{set}");
+    assert_eq!(set["body"]["breakpoints"].as_array().unwrap().len(), 2, "{set}");
+    let calls = mock.calls();
+    let before_kill = calls
+        .iter()
+        .position(|call| matches!(call, MockCall::Kill))
+        .unwrap_or(calls.len());
+    let interrupts = calls[..before_kill]
+        .iter()
+        .filter(|call| matches!(call, MockCall::Interrupt))
+        .count();
+    assert_eq!(interrupts, 1, "{calls:#?}");
+}

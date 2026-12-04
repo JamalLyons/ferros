@@ -36,7 +36,8 @@
 //!   [`ControllerOptions::wait_slice`] and serves requests between them, so an
 //!   [`Interrupter`] on any thread can stop the program.
 //! - **Breakpoint edits while running**: adding, removing, enabling or disabling a
-//!   breakpoint interrupts a running continue, applies the change and resumes. That
+//!   breakpoint interrupts a running continue, applies the change and resumes;
+//!   [`Request::EditBreakpoints`] applies several under one interrupt. That
 //!   internal stop and its resume are not published. A real stop or exit that arrives
 //!   instead is published, and the program is not resumed. An interrupt already
 //!   outstanding is not issued again. An edit during a source step or an instruction
@@ -235,6 +236,17 @@ pub enum Released
     Detached(ProcessId),
 }
 
+/// The answer to [`Request::EditBreakpoints`]: one result per deletion and per addition,
+/// in request order. One failing part does not stop the others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BreakpointEdits
+{
+    /// Per deletion: `None` when deleted, else why not.
+    pub deleted: Vec<Option<String>>,
+    /// Per addition: the new breakpoint, or why it was not set.
+    pub added: Vec<std::result::Result<LogicalBreakpoint, String>>,
+}
+
 /// A snapshot of the controller and its session, answered by [`Request::Status`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status
@@ -328,6 +340,16 @@ pub enum Request
     /// Stop trapping at a breakpoint ([`Session::disable_logical_breakpoint`]). Answered
     /// with [`Response::Done`].
     DisableBreakpoint(LogicalBreakpointId),
+    /// Delete some breakpoints and add others as one edit: while the program runs, under
+    /// one interrupt and one resume, so no moment exists with the old traps gone and the
+    /// new ones not yet planted. Answered with [`Response::BreakpointEdits`].
+    EditBreakpoints
+    {
+        /// Breakpoints to delete, in order.
+        delete: Vec<LogicalBreakpointId>,
+        /// Locations to add, in order.
+        add: Vec<BreakpointLocation>,
+    },
     /// Every breakpoint ([`Session::logical_breakpoints`]). Answered with
     /// [`Response::Breakpoints`].
     Breakpoints,
@@ -398,6 +420,8 @@ pub enum Response
     Breakpoint(LogicalBreakpoint),
     /// Every breakpoint, in id order.
     Breakpoints(Vec<LogicalBreakpoint>),
+    /// What each part of a [`Request::EditBreakpoints`] did.
+    BreakpointEdits(BreakpointEdits),
     /// The threads of the process.
     Threads
     {
@@ -741,6 +765,22 @@ impl Controller
     pub fn disable_breakpoint(&self, id: LogicalBreakpointId) -> Result<()>
     {
         self.done(Request::DisableBreakpoint(id))
+    }
+
+    /// Delete `delete` and add `add` as one edit ([`Request::EditBreakpoints`]): while
+    /// the program runs, under a single interrupt and resume.
+    ///
+    /// # Errors
+    ///
+    /// The session's error when the edit could not be applied at all (the interrupt
+    /// failed or never stopped the program). Each part's own failure is in the result.
+    pub fn edit_breakpoints(&self, delete: Vec<LogicalBreakpointId>, add: Vec<BreakpointLocation>)
+    -> Result<BreakpointEdits>
+    {
+        match self.request(Request::EditBreakpoints { delete, add })? {
+            Response::BreakpointEdits(edits) => Ok(edits),
+            other => Err(unexpected(&other)),
+        }
     }
 
     /// Every breakpoint ([`Request::Breakpoints`]).

@@ -310,6 +310,14 @@ fn json_rpc_parse_error_has_the_standard_code()
         let line = client.session.next_line();
         let value: Value = serde_json::from_str(&line).expect("JSON");
         assert_eq!((&value["id"], &value["error"]["code"]), (&json!(5), &json!(-32600)), "{line}");
+        // An unknown method is exactly -32601 (Method not found) and keeps its id.
+        client
+            .session
+            .send(r#"{"jsonrpc":"2.0","id":6,"method":"definitely_not_a_command"}"#);
+        let line = client.session.next_line();
+        let value: Value = serde_json::from_str(&line).expect("JSON");
+        assert_eq!((&value["id"], &value["error"]["code"]), (&json!(6), &json!(-32601)), "{line}");
+        assert_eq!(value["error"]["data"]["code"], "unknown_command", "{line}");
         // A notification runs and is not answered: the next answer is to the next request.
         client.session.send(r#"{"jsonrpc":"2.0","method":"status"}"#);
         let (kind, _) = client.request("status", "");

@@ -18,16 +18,25 @@
 //!   stop arrives; that stop is not also sent as an event. Requests that come in meanwhile
 //!   are served in order. While the program is stopped, `interrupt` answers `status`.
 //! - **Breakpoint edits** (`break`, `delete`, `enable`, `disable`) work while the program
-//!   runs: the controller interrupts, edits and resumes without publishing that stop.
+//!   runs under `continue`: the controller interrupts, edits and resumes without
+//!   publishing that stop. While a step (`next`, `step`, `finish`, `stepi`) runs they fail
+//!   at once with `not_stopped`: the controller would hold the edit until the step stops,
+//!   which can take forever, and the loop would stop serving `interrupt` and `quit`.
 //! - **Other commands** answer as in batch mode; one that needs a stopped program fails
 //!   with `not_stopped` while it runs.
 //! - **`kill` and `quit`** answer with what they did. The `exited` the controller publishes
 //!   for them is not sent again as an event.
 //! - **A malformed line** gets a `parse_error` (JSON-RPC `-32700`, `id: null`), an invalid
 //!   request an `invalid_request`, and the loop goes on.
+//! - **A JSON-RPC notification** (no `id`) is never answered, not even with an error.
+//!   It never owns a stop either: the stop an `interrupt` or `kill` notification causes is
+//!   written as a `stopped` or `exited` event.
+//!
+//! Events the controller published before a request line was taken are written before
+//! that request is served, so a reply never precedes the event of a stop it describes.
 //!
 //! The loop ends at `quit` or the end of stdin (which releases the process as `quit`
-//! does), or when stdout is closed. Ctrl-C while the program runs interrupts it (the stop
+//! does, and answers no `interrupt` still waiting for its stop), or when stdout is closed. Ctrl-C while the program runs interrupts it (the stop
 //! is a `stopped` event); it never ends ferros.
 
 pub mod wire;
@@ -39,7 +48,7 @@ use std::thread;
 use std::time::Duration;
 
 use ferros_core::StopEvent;
-use ferros_core::controller::ControllerEvent;
+use ferros_core::controller::{ControllerEvent, ResumeMode};
 use ferros_protocol::payloads::{Exited, State};
 use ferros_protocol::{ErrorCode, ErrorObject, EventData, ResponseData, Stop};
 use ferros_utils::warn;
@@ -102,12 +111,27 @@ struct Loop<'a>
     out: &'a mut dyn Write,
     /// Requests answered by the next stop, oldest first.
     waiting: Vec<Waiting>,
+    /// The last resume was a step (`next`, `step`, `finish`, `stepi`) whose stop has not
+    /// been written yet.
+    stepping: bool,
     /// The output failed (the client went away); the loop ends.
     broken: bool,
 }
 
-impl Loop<'_>
+impl<'a> Loop<'a>
 {
+    fn new(debugger: &'a mut Debugger, framing: Framing, out: &'a mut dyn Write) -> Self
+    {
+        Self {
+            debugger,
+            framing,
+            out,
+            waiting: Vec::new(),
+            stepping: false,
+            broken: false,
+        }
+    }
+
     fn write(&mut self, line: Option<String>)
     {
         let Some(line) = line else { return };
@@ -179,6 +203,7 @@ impl Loop<'_>
     {
         match event {
             ControllerEvent::Stopped(stop) | ControllerEvent::Exited(stop) => {
+                self.stepping = false;
                 if self.waiting.is_empty() {
                     let data = if !stop.is_terminal() {
                         Some(EventData::Stopped(self.stop(&stop)))
@@ -201,6 +226,7 @@ impl Loop<'_>
                 }
             }
             ControllerEvent::WaitFailed(error) => {
+                self.stepping = false;
                 let error = ErrorObject::from(&error);
                 if self.waiting.is_empty() {
                     self.write_error(None, None, error);
@@ -221,13 +247,17 @@ impl Loop<'_>
     /// Serve one request line. Returns `true` when it was `quit`.
     fn serve(&mut self, line: &str) -> bool
     {
+        // A stop published before this line was read is reported before it is answered.
+        self.pump_events(false);
         if line.trim().is_empty() {
             return false;
         }
         let request = match self.framing.parse(line) {
             Ok(request) => request,
             Err(rejected) => {
-                let line = self.framing.error(rejected.id.as_ref(), false, None, rejected.error);
+                let line = self
+                    .framing
+                    .error(rejected.id.as_ref(), rejected.notification, None, rejected.error);
                 self.write(line);
                 return false;
             }
@@ -242,6 +272,10 @@ impl Loop<'_>
         };
         let name = command.names()[0];
         let args = request.args.trim().to_owned();
+        if let Some(error) = self.edit_during_step(name) {
+            self.write_error(Some(&request), Some(name), error);
+            return false;
+        }
 
         let mut sink = io::sink();
         let mut err = io::sink();
@@ -259,34 +293,62 @@ impl Loop<'_>
         };
         let result = run_request(&mut ctx, command, &args);
         let quit = ctx.quit;
+        // A notification gets no reply, so it cannot carry the stop or exit it caused:
+        // that is written as an event.
+        let replied = !request.notification;
         // Events the request caused (a `continued`, the output a kill drained) go before
         // its answer, as in batch mode.
         match result {
-            Ok(Answer::Now(data)) => {
-                let answered = matches!(*data, ResponseData::Stop(_) | ResponseData::Quit(_));
+            Ok(Answer::Now(data, resumed)) => {
+                if let Some(mode) = resumed {
+                    self.stepping = !matches!(mode, ResumeMode::Continue);
+                }
+                let answered = replied && matches!(*data, ResponseData::Stop(_) | ResponseData::Quit(_));
                 let line = self.framing.response(&request, name, *data);
                 self.reply_after_events(line, answered);
             }
             Ok(Answer::AtStop) => {
-                self.waiting.push(Waiting { request });
+                if replied {
+                    self.waiting.push(Waiting { request });
+                }
                 self.pump_events(false);
             }
             Err(error) => {
                 let line = self
                     .framing
                     .error(request.id.as_ref(), request.notification, Some(name), error.0);
-                self.reply_after_events(line, quit);
+                self.reply_after_events(line, quit && replied);
             }
         }
         quit
+    }
+
+    /// The error for the breakpoint edit `name` while a step runs, if it is one.
+    ///
+    /// The controller holds an edit sent during a step until the step stops, and this loop
+    /// would wait for that answer, serving no `interrupt` or `quit` meanwhile; a step over
+    /// a call that blocks may never stop. So the edit is refused at once.
+    fn edit_during_step(&self, name: &str) -> Option<ErrorObject>
+    {
+        if !self.stepping || !matches!(name, "break" | "delete" | "enable" | "disable") {
+            return None;
+        }
+        // The step may have stopped since its last event was written; then the edit runs.
+        if !self.debugger.controller.status().is_ok_and(|status| status.running) {
+            return None;
+        }
+        Some(ErrorObject::new(
+            ErrorCode::NotStopped,
+            format!("cannot '{name}' while a step runs; wait for its stop or send 'interrupt' first"),
+        ))
     }
 }
 
 /// How a request is answered.
 enum Answer
 {
-    /// Now, with this payload.
-    Now(Box<ResponseData>),
+    /// Now, with this payload; with the resume mode when the request let the program run.
+    Now(Box<ResponseData>, Option<ResumeMode>),
     /// With the next stop (an `interrupt` of the running program).
     AtStop,
 }
@@ -309,9 +371,9 @@ fn run_request(ctx: &mut Ctx<'_>, command: &dyn commands::ReplCommand, args: &st
             ctx.controller().resume(mode)?;
             status.state = State::Running;
             status.at_entry = false;
-            Ok(Answer::Now(Box::new(ResponseData::Status(status))))
+            Ok(Answer::Now(Box::new(ResponseData::Status(status)), Some(mode)))
         }
-        None => command.run(ctx, args).map(|data| Answer::Now(Box::new(data))),
+        None => command.run(ctx, args).map(|data| Answer::Now(Box::new(data), None)),
     }
 }
 
@@ -329,13 +391,7 @@ pub fn run(
     interrupt: &AtomicBool,
 ) -> bool
 {
-    let mut state = Loop {
-        debugger,
-        framing,
-        out,
-        waiting: Vec::new(),
-        broken: false,
-    };
+    let mut state = Loop::new(debugger, framing, out);
     let lines = match spawn_reader(input) {
         Ok(lines) => lines,
         Err(error) => {
@@ -379,7 +435,8 @@ pub fn run(
     }
     if !quit {
         // The end of input, or a client that went away: release as `quit` does. Requests
-        // still waiting for a stop get none.
+        // still waiting for a stop get no reply; the release's stop is not an event.
+        state.waiting.clear();
         let released = state.debugger.finish();
         state.pump_events(true);
         if let Err(error) = released {

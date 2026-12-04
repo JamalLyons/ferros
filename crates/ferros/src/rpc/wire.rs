@@ -53,6 +53,9 @@ pub struct Rejected
 {
     /// The request's id, if it could be read.
     pub id: Option<RequestId>,
+    /// A well-formed JSON-RPC notification with bad `params`: nothing is written for it.
+    /// A line too broken to tell is answered with `id: null`.
+    pub notification: bool,
     /// Why the line was rejected.
     pub error: ErrorObject,
 }
@@ -63,6 +66,7 @@ impl Rejected
     {
         Self {
             id,
+            notification: false,
             error: ErrorObject::new(code, message),
         }
     }
@@ -76,7 +80,9 @@ impl Framing
     ///
     /// `parse_error` for text that is not JSON, `invalid_request` for JSON that is not a
     /// request of this framing, `unsupported_version` for a JSON-lines `version` other than
-    /// 1, `invalid_argument` for arguments that are not a string.
+    /// 1, `invalid_argument` for an arguments object or array that is not one argument
+    /// string. In JSON lines, `args` that is neither a string nor an object (`"args": 123`)
+    /// does not match the request schema and is `invalid_request`.
     pub fn parse(self, line: &str) -> Result<Incoming, Rejected>
     {
         let value: Value =
@@ -214,7 +220,11 @@ fn parse_lines(value: Value) -> Result<Incoming, Rejected>
     let id = request_id(&object);
     let request: Request = serde_json::from_value(Value::Object(object))
         .map_err(|error| Rejected::new(id.clone(), ErrorCode::InvalidRequest, error.to_string()))?;
-    request.check_version().map_err(|error| Rejected { id: id.clone(), error })?;
+    request.check_version().map_err(|error| Rejected {
+        id: id.clone(),
+        notification: false,
+        error,
+    })?;
     let args = match request.args {
         None => String::new(),
         Some(RequestArgs::Text(text)) => text,
@@ -279,7 +289,10 @@ fn parse_rpc(value: Value) -> Result<Incoming, Rejected>
             args,
         }),
         // A notification's error is not reported either, but the request is not run.
-        Err(message) => Err(Rejected::new(id, ErrorCode::InvalidArgument, message)),
+        Err(message) => Err(Rejected {
+            notification,
+            ..Rejected::new(id, ErrorCode::InvalidArgument, message)
+        }),
     }
 }
 
@@ -399,6 +412,13 @@ mod tests
             .parse(r#"{"jsonrpc":"2.0","id":4,"method":"break","params":7}"#)
             .expect_err("params");
         assert_eq!(params.error.code, ErrorCode::InvalidArgument);
+        assert!(!params.notification);
+        let silent = framing
+            .parse(r#"{"jsonrpc":"2.0","method":"break","params":7}"#)
+            .expect_err("params");
+        assert!(silent.notification, "a notification with bad params is not answered");
+        let unclear = framing.parse(r#"{"method":"break"}"#).expect_err("no jsonrpc");
+        assert!(!unclear.notification, "an invalid request without id is answered");
     }
 
     #[test]

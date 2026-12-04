@@ -1,9 +1,13 @@
 //! The request loop against the scripted `MockBackend`.
 
-use std::io::Cursor;
+use std::io::{self, Cursor, Write};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use ferros_core::backend::mock::{MockBackend, MockStop, arm64_registers};
+use ferros_core::controller::ResumeMode;
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::{Address, LaunchSpec, ProcessId, Session, StopEvent, ThreadId};
 use serde_json::Value;
@@ -85,7 +89,7 @@ fn json_lines_echo_ids_and_name_the_canonical_command()
 }
 
 /// `continue` answers `running` at once; the stop follows as a notification, after the
-/// `continued` and after the answer.
+/// `continued` and after the answer. `quit`'s kill is its answer, not an `exited` event.
 #[test]
 fn continue_answers_running_and_the_stop_is_an_event()
 {
@@ -94,37 +98,24 @@ fn continue_answers_running_and_the_stop_is_an_event()
         thread: THREAD,
         signal: 30,
     }));
-    let (ok, lines) = serve(
-        &mock,
-        Framing::JsonRpc,
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"continue\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"quit\"}\n",
+    let mut debugger = debugger(&mock);
+    let out = Shared::default();
+    let mut sink = out.clone();
+    let mut state = super::Loop::new(&mut debugger, Framing::JsonRpc, &mut sink);
+    state.serve(r#"{"jsonrpc":"2.0","id":1,"method":"continue"}"#);
+    pump_until(&mut state, &out, |line| line["method"] == "event/stopped");
+    assert!(state.serve(r#"{"jsonrpc":"2.0","id":2,"method":"quit"}"#));
+    let lines = out.lines();
+    let methods: Vec<String> = lines.iter().map(label).collect();
+    assert_eq!(
+        methods,
+        vec!["event/continued", "reply 1", "event/stopped", "reply 2"],
+        "{lines:#?}"
     );
-    assert!(ok);
-    let methods: Vec<String> = lines
-        .iter()
-        .map(|line| match &line["method"] {
-            Value::String(method) => method.clone(),
-            _ => format!("reply {}", line["id"]),
-        })
-        .collect();
-    let continued = methods.iter().position(|m| m == "event/continued").expect("continued");
-    let answer = methods.iter().position(|m| m == "reply 1").expect("answer");
-    assert!(continued < answer, "{methods:?}");
-    assert_eq!(lines[answer]["result"]["data"]["state"], "running");
-    assert_eq!(lines[answer]["result"]["data"]["at_entry"], false);
-    let stopped = methods.iter().position(|m| m == "event/stopped");
-    // The stop may come after `quit` was read; it is reported either way, before quit's
-    // answer, unless quit killed the program first.
-    if let Some(stopped) = stopped {
-        assert!(answer < stopped, "{methods:?}");
-        assert_eq!(lines[stopped]["params"]["reason"], "signal");
-        assert_eq!(lines[stopped]["params"]["signal"], 30);
-    }
-    assert_eq!(methods.last().map(String::as_str), Some("reply 2"), "{methods:?}");
-    assert!(
-        !methods.iter().any(|m| m == "event/exited"),
-        "quit's kill is its answer: {methods:?}"
-    );
+    assert_eq!(lines[1]["result"]["data"]["state"], "running");
+    assert_eq!(lines[1]["result"]["data"]["at_entry"], false);
+    assert_eq!(lines[2]["params"]["reason"], "signal");
+    assert_eq!(lines[2]["params"]["signal"], 30);
 }
 
 /// A JSON-RPC notification runs and gets no answer, not even an error.
@@ -155,4 +146,179 @@ fn end_of_input_kills_the_launched_process_quietly()
             .iter()
             .any(|call| call.kind() == ferros_core::backend::mock::MockCallKind::Kill)
     );
+}
+
+/// An output buffer the test reads while the loop writes to it.
+#[derive(Clone, Default)]
+struct Shared(Arc<Mutex<Vec<u8>>>);
+
+impl Shared
+{
+    fn lines(&self) -> Vec<Value>
+    {
+        written(&self.0.lock().expect("buffer"))
+    }
+}
+
+impl Write for Shared
+{
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize>
+    {
+        self.0.lock().expect("buffer").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()>
+    {
+        Ok(())
+    }
+}
+
+/// A debugger over `mock`, stopped at its entry.
+fn debugger(mock: &MockBackend) -> Debugger
+{
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    Debugger::start(session, Target::Launch(LaunchSpec::new("/bin/prog")), SIGNALS, None)
+        .expect("start")
+        .0
+}
+
+/// The parsed lines in `out`.
+fn written(out: &[u8]) -> Vec<Value>
+{
+    std::str::from_utf8(out)
+        .expect("utf-8")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|err| panic!("{err}: {line}")))
+        .collect()
+}
+
+/// A JSON-RPC line's event method, or `reply <id>`.
+fn label(line: &Value) -> String
+{
+    match &line["method"] {
+        Value::String(method) => method.clone(),
+        _ => format!("reply {}", line["id"]),
+    }
+}
+
+/// Pump `state`'s events until `done` holds for a written line, for at most five seconds.
+fn pump_until(state: &mut super::Loop<'_>, out: &Shared, done: impl Fn(&Value) -> bool)
+{
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        state.pump_events(false);
+        if out.lines().iter().any(&done) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "not written: {:#?}", out.lines());
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// An `interrupt` notification gets no reply, so its stop is a `stopped` event.
+#[test]
+fn an_interrupt_notification_stop_is_an_event()
+{
+    let mock = mock();
+    let mut debugger = debugger(&mock);
+    let out = Shared::default();
+    let mut sink = out.clone();
+    let mut state = super::Loop::new(&mut debugger, Framing::JsonRpc, &mut sink);
+    state.serve(r#"{"jsonrpc":"2.0","id":1,"method":"continue"}"#);
+    state.serve(r#"{"jsonrpc":"2.0","method":"interrupt"}"#);
+    pump_until(&mut state, &out, |line| line["method"] == "event/stopped");
+    let lines = out.lines();
+    assert!(
+        lines.iter().all(|line| line.get("id").is_none() || line["id"] == 1),
+        "{lines:#?}"
+    );
+}
+
+/// A `kill` notification gets no reply, so its exit is an `exited` event.
+#[test]
+fn a_kill_notification_exit_is_an_event()
+{
+    let mock = mock();
+    let mut debugger = debugger(&mock);
+    let out = Shared::default();
+    let mut sink = out.clone();
+    let mut state = super::Loop::new(&mut debugger, Framing::JsonRpc, &mut sink);
+    state.serve(r#"{"jsonrpc":"2.0","method":"kill"}"#);
+    pump_until(&mut state, &out, |line| line["method"] == "event/exited");
+    let lines = out.lines();
+    assert!(lines.iter().all(|line| line.get("id").is_none()), "{lines:#?}");
+}
+
+/// A notification with bad `params` is not answered, not even with an error.
+#[test]
+fn a_rejected_notification_gets_no_error()
+{
+    let (ok, lines) = serve(
+        &mock(),
+        Framing::JsonRpc,
+        "{\"jsonrpc\":\"2.0\",\"method\":\"break\",\"params\":7}\n",
+    );
+    assert!(ok);
+    assert!(lines.is_empty(), "{lines:#?}");
+}
+
+/// A stop published before a request is read is written before that request's reply.
+#[test]
+fn a_stop_published_before_a_request_precedes_its_reply()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 30,
+    }));
+    let mut debugger = debugger(&mock);
+    debugger.controller.resume(ResumeMode::Continue).expect("resume");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while debugger.controller.status().expect("status").running {
+        assert!(Instant::now() < deadline, "the scripted stop never came");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let out = Shared::default();
+    let mut sink = out.clone();
+    let mut state = super::Loop::new(&mut debugger, Framing::JsonRpc, &mut sink);
+    state.serve(r#"{"jsonrpc":"2.0","id":1,"method":"status"}"#);
+    let lines: Vec<String> = out.lines().iter().map(label).collect();
+    assert_eq!(lines, vec!["event/continued", "event/stopped", "reply 1"]);
+}
+
+/// A breakpoint edit during a step that does not stop fails at once, so a following
+/// `interrupt` is served and answered with its stop.
+#[test]
+fn an_edit_during_a_step_does_not_block_the_loop()
+{
+    let mock = mock();
+    let mut debugger = debugger(&mock);
+    let (done, finished) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let out = Shared::default();
+            let mut sink = out.clone();
+            let mut state = super::Loop::new(&mut debugger, Framing::JsonRpc, &mut sink);
+            state.serve(r#"{"jsonrpc":"2.0","id":1,"method":"stepi"}"#);
+            state.serve(r#"{"jsonrpc":"2.0","id":2,"method":"break","params":["*0x10000"]}"#);
+            state.serve(r#"{"jsonrpc":"2.0","id":3,"method":"interrupt"}"#);
+            pump_until(&mut state, &out, |line| line["id"] == 3);
+            let _ = done.send(out.lines());
+            // Release the step so the worker is not left holding the edit.
+            let _ = state.debugger.controller.interrupt();
+        });
+        let lines = finished
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the loop blocked on the edit");
+        let reply = |id: u64| {
+            lines
+                .iter()
+                .find(|line| line["id"] == id)
+                .unwrap_or_else(|| panic!("no reply {id}: {lines:#?}"))
+        };
+        assert_eq!(reply(1)["result"]["data"]["state"], "running");
+        assert_eq!(reply(2)["error"]["data"]["code"], "not_stopped");
+        assert_eq!(reply(3)["result"]["type"], "stop");
+    });
 }

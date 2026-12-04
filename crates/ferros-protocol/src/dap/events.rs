@@ -48,6 +48,10 @@ pub struct StoppedEventBody
     /// The thread that stopped, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<i64>,
+    /// Where it stopped, for the client's UI: the function and `file:line`, as the
+    /// REPL's stop report names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// Every thread stopped. Always `true`: a stop suspends the whole process.
     pub all_threads_stopped: bool,
     /// More detail (the signal, the fault, the raw reason).
@@ -68,6 +72,7 @@ impl StoppedEventBody
         Self {
             reason: StoppedReason::Entry,
             thread_id: thread.map(thread_id),
+            description: None,
             all_threads_stopped: true,
             text: None,
             hit_breakpoint_ids: None,
@@ -96,6 +101,7 @@ impl StoppedEventBody
         Some(Self {
             reason,
             thread_id: event.thread().map(thread_id),
+            description: None,
             all_threads_stopped: true,
             text,
             hit_breakpoint_ids: None,

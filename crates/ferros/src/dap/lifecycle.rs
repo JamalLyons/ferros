@@ -2,9 +2,10 @@
 //! `threads`, `disconnect` and `terminate`.
 //!
 //! Startup follows DAP's order: `initialize` answers the capabilities and queues
-//! `initialized`; the client then sends its configuration (breakpoints, #459) and
-//! `configurationDone`. `launch` starts the program stopped at its entry and `attach`
-//! stops the process wherever it is; neither runs it. `configurationDone` runs it, or
+//! `initialized`; the client then sends its configuration (breakpoints, kept by
+//! `super::breakpoints` and installed when the process starts) and `configurationDone`.
+//! `launch` starts the program stopped at its entry and `attach` stops the process
+//! wherever it is; neither runs it. `configurationDone` runs it, or
 //! reports the entry stop when the launch asked for `stopOnEntry`. Clients may send
 //! `configurationDone` before the `launch` response arrives, so whichever of the two comes
 //! second starts the program.
@@ -45,13 +46,12 @@ pub(super) fn handler(command: &str) -> Option<Handler>
 /// The capabilities `initialize` reports: the table in `docs/design/interface-layer.md`.
 /// Only requests this server handles are announced: a client sends what a capability
 /// promises during configuration and may abort startup when it fails.
-/// `supportsFunctionBreakpoints` turns `true` with `setFunctionBreakpoints` (#459) and
-/// `supportsEvaluateForHovers` with `evaluate` (#460).
+/// `supportsEvaluateForHovers` turns `true` with `evaluate` (#460).
 pub(super) fn capabilities() -> Capabilities
 {
     Capabilities {
         supports_configuration_done_request: true,
-        supports_function_breakpoints: false,
+        supports_function_breakpoints: true,
         supports_terminate_request: true,
         supports_evaluate_for_hovers: false,
         ..Capabilities::default()
@@ -59,7 +59,7 @@ pub(super) fn capabilities() -> Capabilities
 }
 
 /// Decode `request`'s arguments as `T`; absent arguments read as `{}`.
-fn arguments<T: DeserializeOwned>(request: &Request) -> Result<T, String>
+pub(super) fn arguments<T: DeserializeOwned>(request: &Request) -> Result<T, String>
 {
     let value = request
         .arguments
@@ -71,6 +71,10 @@ fn arguments<T: DeserializeOwned>(request: &Request) -> Result<T, String>
 fn initialize(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: InitializeArguments = arguments(request)?;
+    // Lines in breakpoints and stop descriptions are 1-based, as the engine counts them.
+    if !arguments.lines_start_at1 {
+        return Err("0-based lines (linesStartAt1: false) are not supported".to_owned());
+    }
     ferros_utils::info!(
         "dap client {} ({})",
         arguments.client_name.as_deref().unwrap_or("unnamed"),
@@ -159,6 +163,8 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
         stop_on_entry,
         configured: false,
     });
+    // Breakpoints the client set before the process existed.
+    super::breakpoints::install(server);
     if server.configuration_done
         && let Err(error) = begin(server)
     {

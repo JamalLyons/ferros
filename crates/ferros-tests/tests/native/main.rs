@@ -15,6 +15,7 @@ mod cli_json;
 mod cli_rpc;
 mod code_writes;
 mod dap;
+mod dap_breakpoints;
 mod debuginfo;
 mod error_codes;
 mod exit_watcher;

@@ -485,3 +485,119 @@ fn an_interrupt_that_produces_no_stop_fails_the_edit_and_stays_running()
     assert_eq!(status.state, SessionState::Running);
     assert_quiet(&controller);
 }
+
+/// `edit_breakpoints` while running deletes and adds under one interrupt and one quiet
+/// resume, so a moved breakpoint is never absent from both places at once.
+#[test]
+fn a_batched_edit_while_running_interrupts_once()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Duration::from_millis(5));
+    controller.start(launch()).expect("launch");
+    let old = controller
+        .set_breakpoint(BreakpointLocation::Address(SITE))
+        .expect("set while stopped");
+    continue_running(&controller);
+
+    let edits = controller
+        .edit_breakpoints(
+            vec![old.id],
+            vec![
+                BreakpointLocation::Address(OTHER),
+                BreakpointLocation::Address(Address::new(BASE + 0x40)),
+            ],
+        )
+        .expect("edit while running");
+    assert_eq!(edits.deleted, vec![None]);
+    assert_eq!(edits.added.len(), 2);
+    assert_eq!(edits.added[0].as_ref().expect("added").sites[0].address, OTHER);
+    assert_quiet(&controller);
+    assert_eq!(interrupt_calls(&mock), 1, "one interrupt for the whole edit");
+    assert_eq!(resumes(&mock).len(), 2, "the user continue and one quiet resume");
+    let addresses: Vec<Address> = controller
+        .breakpoints()
+        .expect("list")
+        .iter()
+        .map(|breakpoint| breakpoint.sites[0].address)
+        .collect();
+    assert_eq!(addresses, vec![OTHER, Address::new(BASE + 0x40)]);
+}
+
+/// A failed part does not stop the others.
+#[test]
+fn a_batched_edit_reports_each_part()
+{
+    let mock = mock();
+    let controller = spawn(&mock, Duration::from_millis(5));
+    controller.start(launch()).expect("launch");
+    let edits = controller
+        .edit_breakpoints(
+            vec![ferros_core::LogicalBreakpointId::from_raw(99)],
+            vec![BreakpointLocation::Address(SITE)],
+        )
+        .expect("edit");
+    assert!(edits.deleted[0].is_some(), "{edits:?}");
+    assert!(edits.added[0].is_ok(), "{edits:?}");
+}
+
+/// An edit during an explicit-thread step into is held for that step's stop, as for the
+/// selected thread's steps: interrupting would turn the step into a continue.
+#[test]
+fn an_edit_during_a_named_thread_step_into_is_applied_when_the_step_stops()
+{
+    let mock = mock();
+    mock.hold_scripted_stops(1);
+    mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }).expect_resume(ResumeRequest::step(THREAD)));
+    let controller = spawn(&mock, Duration::from_secs(30));
+    controller.start(launch()).expect("launch");
+    controller.resume(ResumeMode::StepIntoThread(THREAD)).expect("step into");
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Continued { thread: Some(THREAD) }
+    ));
+    controller
+        .set_breakpoint(BreakpointLocation::Address(SITE))
+        .expect("edit while the step runs");
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Stopped(StopEvent::SingleStep { thread: THREAD })
+    ));
+    assert_eq!(interrupt_calls(&mock), 0, "interrupting the step would cancel it");
+}
+
+/// The same for an explicit-thread step out: the return trap's stop is held until the
+/// edit arrives, and the edit does not interrupt.
+#[test]
+fn an_edit_during_a_named_thread_step_out_is_applied_when_the_step_stops()
+{
+    use crate::helpers::{BREAKPOINT, returning_to_breakpoint};
+
+    let mock = returning_to_breakpoint().with_pid(ProcessId(4242));
+    let controller = spawn(&mock, Duration::from_secs(30));
+    controller.start(launch()).expect("launch");
+    let frames = controller.backtrace(8).expect("backtrace").0;
+    let caller = frames[1].clone();
+    assert_eq!(caller.pc, BREAKPOINT);
+    let mut at_return = controller.registers().expect("registers");
+    at_return.pc = BREAKPOINT;
+    at_return.sp = caller.sp;
+    mock.hold_scripted_stops(1);
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: THREAD,
+            pc: BREAKPOINT,
+        })
+        .set_registers(THREAD, at_return),
+    );
+    controller.resume(ResumeMode::StepOutThread(THREAD)).expect("step out");
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Continued { thread: Some(THREAD) }
+    ));
+    controller
+        .set_breakpoint(BreakpointLocation::Address(SITE))
+        .expect("edit while the step runs");
+    let stop = next(&controller);
+    assert!(matches!(stop, ControllerEvent::Stopped(_)), "{stop:?}");
+    assert_eq!(interrupt_calls(&mock), 0, "interrupting the step would cancel it");
+}

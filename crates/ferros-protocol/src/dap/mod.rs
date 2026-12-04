@@ -11,11 +11,14 @@
 //!   [`Event`]).
 //! - [`requests`]: arguments of the requests the server handles, and [`Capabilities`].
 //! - [`events`]: event bodies, including the `StopEvent` to `stopped` mapping.
+//! - [`breakpoints`]: breakpoint and execution-control arguments, their response bodies
+//!   and the `breakpoint` event body.
 //!
 //! Only fields the server reads or writes are modelled. Unknown fields in a client's
 //! arguments are ignored, as DAP requires (clients send their own launch configuration
 //! keys, such as `type`, `request` and `name`).
 
+pub mod breakpoints;
 pub mod events;
 pub mod message;
 pub mod requests;
@@ -23,6 +26,11 @@ pub mod requests;
 #[cfg(test)]
 mod tests;
 
+pub use breakpoints::{
+    Breakpoint, BreakpointEventBody, BreakpointEventReason, ContinueResponseBody, FunctionBreakpoint,
+    SetBreakpointsArguments, SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments,
+    Source, SourceBreakpoint, ThreadArguments,
+};
 pub use events::{
     ContinuedEventBody, ExitedEventBody, OutputCategory, OutputEventBody, StoppedEventBody, StoppedReason, Thread,
     ThreadsResponseBody,

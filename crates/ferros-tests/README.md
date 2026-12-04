@@ -395,7 +395,7 @@ fn resume_runs_hello()
   `transcript::normalize` replaces addresses, pids and thread ids with placeholders. Reserve the
   identifying argument with `t.tag()`: the helpers pass it to the fixture after `--`, and the
   harness kills every process carrying it on the deadline and when the `Tag` is dropped.
-- `tests/native/dap.rs` drives `ferros dap` (issue #458) with `ferros_tests::dap_client::DapClient`,
+- `tests/native/dap.rs` (issue #458) and `tests/native/dap_breakpoints.rs` (issue #459) drive `ferros dap` with `ferros_tests::dap_client::DapClient`,
   which starts the same signed binary and decodes its `Content-Length` frames itself.
   `request(command, arguments)` sends a request and returns its response, `wait_event(name)` returns
   the next event of that name, and `received()` lists every message in order. Pass `tag.as_str()`

@@ -16,7 +16,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ferros_core::controller::{Controller, ControllerEvent, Output, OutputStream};
+use ferros_core::controller::{Controller, ControllerEvent};
+#[cfg(test)]
+use ferros_core::controller::{Output, OutputStream};
 use ferros_core::{Result, StopEvent};
 use ferros_utils::warn;
 
@@ -47,11 +49,37 @@ pub fn install() -> Arc<AtomicBool>
 ///
 /// The controller's wait error ([`ControllerEvent::WaitFailed`]), or the controller has
 /// stopped.
+#[cfg(test)]
 pub fn wait_for_stop(
     controller: &Controller,
     flag: &AtomicBool,
     jobs: &dyn JobControl,
     output: &mut dyn FnMut(Output),
+) -> Result<StopEvent>
+{
+    wait_for_stop_with_events(controller, flag, jobs, &mut |event| match event {
+        ControllerEvent::Output(text) => output(text),
+        ControllerEvent::OutputDropped { bytes } => output(Output {
+            stream: OutputStream::Stderr,
+            text: format!("[ferros: {bytes} bytes of program output dropped]\n"),
+        }),
+        _ => {}
+    })
+}
+
+/// Wait until the controller publishes the running debuggee's stop, sending an interrupt
+/// request whenever `flag` is set, and once when `jobs` reports Ctrl-Z. Non-terminal
+/// controller events published before the stop go to `on_event`, in order.
+///
+/// # Errors
+///
+/// The controller's wait error ([`ControllerEvent::WaitFailed`]), or the controller has
+/// stopped.
+pub fn wait_for_stop_with_events(
+    controller: &Controller,
+    flag: &AtomicBool,
+    jobs: &dyn JobControl,
+    on_event: &mut dyn FnMut(ControllerEvent),
 ) -> Result<StopEvent>
 {
     let mut suspending = false;
@@ -68,14 +96,8 @@ pub fn wait_for_stop(
         match controller.next_event(Some(WAIT_SLICE))? {
             Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(event),
             Some(ControllerEvent::WaitFailed(error)) => return Err(error),
-            Some(ControllerEvent::Output(text)) => output(text),
-            Some(ControllerEvent::OutputDropped { bytes }) => output(Output {
-                stream: OutputStream::Stderr,
-                text: format!("[ferros: {bytes} bytes of program output dropped]\n"),
-            }),
-            // `Continued` needs nothing here. A new event kind must get its own arm: it is
-            // dropped otherwise.
-            Some(_) | None => {}
+            Some(event) => on_event(event),
+            None => {}
         }
     }
 }

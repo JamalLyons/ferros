@@ -671,6 +671,7 @@ fn every_command_returns_its_structured_payload()
             jobs: &mut jobs,
             suspend: None,
             quit: false,
+            json: false,
         };
         let ran = super::run_line(&mut ctx, line).expect("a command");
         if let Some(command) = ran.command {

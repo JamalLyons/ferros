@@ -75,7 +75,7 @@ printf 'pub fn engine() { let _ = 1; }\n' >crates/ferros-core/src/lib.rs
 printf '#[test]\nfn keeps_working() {}\n\n#[test]\nfn old_check() {}\n\n#[test]\nfn new_check() {}\n' >crates/ferros-tests/tests/native/area.rs
 commit_head
 score "$good_body
-head $(printf %.7s "$head")"
+just check passed at $(printf %.7s "$head")."
 expect good R2 pass
 expect good R3 pass
 expect good R4 na
@@ -83,6 +83,12 @@ expect good R5 na
 expect good R6 pass
 expect good R7 pass
 expect good verdict pass
+
+# --- just check on another commit does not count for the head ------------------------
+score "Closes #1. just check passed at 0000000. The amend to $(printf %.7s "$head") touched docs."
+expect check-other-sha R2 review
+score "Closes #1. just check passed on \`$(printf %.7s "$head")\`."
+expect check-head-sha R2 pass
 
 # --- Engine change without a test ------------------------------------------------
 new_repo no-test

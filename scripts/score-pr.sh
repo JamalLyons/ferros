@@ -100,9 +100,10 @@ emit() {
 }
 
 short=$(printf %.7s "$head")
-# Evidence of a local `just check` on this exact head: the body names it and the head SHA.
+# Evidence of a local `just check` on this exact head.
 local_check=0
-if grep -qE 'just check([^-a-z_]|$)' "$body" 2>/dev/null && grep -qi "$short" "$body"; then local_check=1; fi
+# "just check passed at abc1234": the SHA follows "at" or "on" in the same sentence.
+if grep -qiE "just check([^-a-z_.][^.]*)?[[:space:]](at|on)[[:space:]]+[\`]?$short" "$body"; then local_check=1; fi
 
 # CI conclusion of one job on the head: SUCCESS, FAILURE, PENDING or empty.
 ci() {

@@ -41,6 +41,10 @@ pub(super) struct Worker
     /// An interrupt was issued while running and its stop has not been observed. No
     /// second interrupt is issued until then.
     interrupt_outstanding: bool,
+    /// A breakpoint edit's internal stop, kept unpublished for a request queued ahead of
+    /// a queued [`Request::Interrupt`] (see [`super::breakpoints::Outcome::Hold`]). The
+    /// interrupt publishes it if the process is still stopped when it is served.
+    held_stop: Option<StopEvent>,
     /// End of the last wait slice that found nothing.
     idle_until: Instant,
     /// A [`Request::WithSession`] task panicked; the worker shuts down.
@@ -83,6 +87,7 @@ impl Worker
             deferred: VecDeque::new(),
             user_interrupt: false,
             interrupt_outstanding: false,
+            held_stop: None,
             idle_until: Instant::now(),
             poisoned: false,
             capture,
@@ -205,6 +210,7 @@ impl Worker
         self.resume_mode = None;
         self.user_interrupt = false;
         self.interrupt_outstanding = false;
+        self.held_stop = None;
     }
 
     /// Wait for the running program for one slice and publish its stop, if any.
@@ -232,6 +238,7 @@ impl Worker
 
     fn publish_stop(&mut self, event: StopEvent)
     {
+        self.held_stop = None;
         self.user_interrupt = false;
         self.interrupt_outstanding = false;
         self.resume_mode = None;
@@ -269,6 +276,11 @@ impl Worker
                     self.user_interrupt = true;
                 } else {
                     self.session.interrupt()?;
+                    // The request a breakpoint edit kept this stop for left the process
+                    // stopped. This interrupt's stop is that one; publish it once.
+                    if let Some(event) = self.held_stop.take() {
+                        self.publish_stop(event);
+                    }
                 }
                 Ok(Response::Done)
             }
@@ -473,6 +485,14 @@ impl Worker
                     result.and(Err(error))
                 }
             },
+            super::breakpoints::Outcome::Hold { event, result } => {
+                // Stopped, unpublished: the request queued ahead of the interrupt is
+                // served against this stop.
+                self.running = false;
+                self.resume_mode = None;
+                self.held_stop = Some(event);
+                result
+            }
             super::breakpoints::Outcome::Stop { event, result } => {
                 self.running = false;
                 self.publish_stop(event);
@@ -539,6 +559,7 @@ impl Worker
         }?;
         self.at_entry = false;
         self.running = true;
+        self.held_stop = None;
         self.resume_mode = Some(mode);
         let _ = self.publish.send(ControllerEvent::Continued { thread });
         Ok(())

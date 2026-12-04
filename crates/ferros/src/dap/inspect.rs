@@ -10,11 +10,16 @@
 //! mixing two stops.
 //!
 //! - `stackTrace`: the thread's frames from one unwind (the controller's
-//!   `StackTrace` request), sliced by `startFrame` and `levels`. `totalFrames` is
-//!   the length of that unwind when it finished short of [`MAX_FRAMES`]; a full
-//!   budget may be truncated, so `totalFrames` is omitted and the client keeps
-//!   paging. An inlined frame's name ends in ` [inlined]`, as in `backtrace`; a
-//!   frame without a symbol is `??` with `presentationHint: "subtle"`.
+//!   `StackTrace` request), sliced by `startFrame` and `levels`. The unwind budget
+//!   covers `startFrame + levels` (an omitted or zero `levels` is one page of
+//!   [`MAX_FRAMES`]), rounded up to a multiple of [`MAX_FRAMES`] so successive pages
+//!   reuse the session's cached unwind, and never more than [`MAX_UNWIND`] frames.
+//!   `totalFrames` is the length of that unwind when it finished short of its
+//!   budget; a full budget may be truncated, so `totalFrames` is omitted and the
+//!   client keeps paging. Frames past [`MAX_UNWIND`] are not reachable: a page there
+//!   is empty, which ends the client's paging. An inlined frame's name ends in
+//!   ` [inlined]`, as in `backtrace`; a frame without a symbol is `??` with
+//!   `presentationHint: "subtle"`.
 //! - `scopes`: `Locals` (arguments, then locals, as `locals` lists them), `Statics` (the
 //!   main executable's statics, as `globals` lists them; `expensive`, with their count in
 //!   `namedVariables` so a client can page) and `Registers`.
@@ -48,9 +53,26 @@ use super::handles::{FrameRef, Reference};
 use super::lifecycle::arguments;
 use super::{Handler, Reply, Server, to_value};
 
-/// Most frames one `stackTrace` unwinds, matching `backtrace`'s default. A trace
-/// that long may stop at the cap rather than at the end of the stack.
+/// The `stackTrace` page size and unwind granularity, matching `backtrace`'s default.
+/// A request for the first page unwinds this many frames, as before paging.
 const MAX_FRAMES: usize = 256;
+
+/// Most frames any `stackTrace` unwinds (16 pages). A deep recursion or a stack
+/// overflow can be far deeper; its innermost 4096 frames are the ones a client shows,
+/// and one unwind this long still answers well within a client's request timeout.
+const MAX_UNWIND: usize = 16 * MAX_FRAMES;
+
+/// The unwind budget that covers frames `start .. start + levels` (zero `levels`: one
+/// page), rounded up to whole pages and capped at [`MAX_UNWIND`].
+fn unwind_budget(start: usize, levels: usize) -> usize
+{
+    let levels = if levels == 0 { MAX_FRAMES } else { levels };
+    start
+        .saturating_add(levels)
+        .div_ceil(MAX_FRAMES)
+        .saturating_mul(MAX_FRAMES)
+        .clamp(MAX_FRAMES, MAX_UNWIND)
+}
 
 /// The handler of `command`, if it is an inspection request.
 pub(super) fn handler(command: &str) -> Option<Handler>
@@ -119,7 +141,8 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
     let arguments: StackTraceArguments = arguments(request)?;
     enter_stop(server)?;
     let thread = core_thread(arguments.thread_id);
-    let read = controller(server)?.stack_trace_stamped(thread, MAX_FRAMES);
+    let budget = unwind_budget(index(arguments.start_frame), index(arguments.levels));
+    let read = controller(server)?.stack_trace_stamped(thread, budget);
     let trace = served(server, None, read)?;
     let frames = trace.frames();
     let start = index(arguments.start_frame).min(frames.len());
@@ -156,7 +179,7 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
     // Shorter than the budget means the unwind finished. A full budget may have
     // more frames past the cap; omitting `totalFrames` tells the client to keep
     // paging until a request returns fewer frames than it asked for.
-    let total_frames = (frames.len() < MAX_FRAMES).then_some(number(frames.len()));
+    let total_frames = (frames.len() < budget).then_some(number(frames.len()));
     Ok(Some(to_value(StackTraceResponseBody {
         stack_frames,
         total_frames,

@@ -313,9 +313,13 @@ pub(crate) fn run_exception_loop(
                 .compare_exchange(1, 2, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
         {
-            let deadline = std::time::Instant::now() + faults.stop_publication_deadline();
+            // A deadline too long to add to now (`Duration::MAX`) has none.
+            let deadline = std::time::Instant::now().checked_add(faults.stop_publication_deadline());
             while faults.stop_publication.load(Ordering::SeqCst) == 2 {
-                assert!(std::time::Instant::now() < deadline, "paused stop was not released");
+                assert!(
+                    deadline.is_none_or(|deadline| std::time::Instant::now() < deadline),
+                    "paused stop was not released"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
             faults.stop_publication.store(0, Ordering::SeqCst);

@@ -534,7 +534,7 @@ impl MacOSBackend
                     code: -1,
                     message: format!(
                         "detach did not see its private SIGSTOP take effect within {:?}; process {} may stay stopped",
-                        stop_timeout + stop_recheck,
+                        stop_timeout.saturating_add(stop_recheck),
                         self.pid.0
                     ),
                 });

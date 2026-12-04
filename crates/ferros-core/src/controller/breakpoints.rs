@@ -11,7 +11,18 @@
 //! A real stop or a process exit that arrives instead is published and the program is
 //! not resumed. An interrupt the user already requested is the same: that stop is
 //! published, not resumed over, and the worker does not interrupt a second time while
-//! one is still outstanding.
+//! one is still outstanding. A queued interrupt owns the stop only when no request that
+//! resumes, detaches, kills or restarts is queued ahead of it.
+//!
+//! An interrupt queued behind a [`Request::Resume`] was sent for the run after that
+//! resume: the edit resumes quietly and the interrupt publishes the only `Stopped`. An
+//! interrupt queued behind a request that needs or ends the stopped process
+//! ([`Request::Detach`], [`Request::Release`], [`Request::Kill`], [`Request::Start`],
+//! [`Request::Relaunch`]) keeps the program stopped instead ([`Outcome::Hold`]), and
+//! the edit's stop is not published. That request is served against the stop, as it
+//! would have been had the edit not run. When it ends the session the interrupt gets
+//! [`DebuggerError::NotAttached`]; when it fails and the process is still stopped the
+//! interrupt publishes the held stop, once.
 //!
 //! An edit during a source step or an instruction step does not interrupt. The worker
 //! holds the request and applies it when that step's stop arrives, before the stop is
@@ -65,6 +76,16 @@ pub(super) enum Outcome
     /// Publish `event` only when that resume fails, so the front end is not left thinking
     /// the program is still running.
     Resume
+    {
+        /// The internal interrupt stop.
+        event: StopEvent,
+        /// The edit's answer.
+        result: Result<Response>,
+    },
+    /// The internal interrupt won, and a request queued ahead of a queued interrupt needs
+    /// the process stopped (see [`coalesce`]). Keep it stopped without publishing
+    /// `event`; the worker holds `event` for that interrupt.
+    Hold
     {
         /// The internal interrupt stop.
         event: StopEvent,
@@ -181,9 +202,12 @@ fn finish_edit(edit: &mut Edit<'_>, request: Request, event: StopEvent) -> Outco
     let result = apply(edit.session, request);
     // An interrupt sent while this edit waited is still queued. Its stop is this one:
     // the program must not run again before the user's interrupt is answered.
-    user_stop |= coalesce(edit);
+    let queued = coalesce(edit);
+    user_stop |= matches!(queued, Queued::Interrupt);
     if event.is_terminal() || user_stop || !matches!(event, StopEvent::Interrupted { .. }) {
         Outcome::Stop { event, result }
+    } else if matches!(queued, Queued::Hold) {
+        Outcome::Hold { event, result }
     } else {
         Outcome::Resume { event, result }
     }
@@ -226,11 +250,30 @@ pub(super) fn is_edit(request: &Request) -> bool
     )
 }
 
+/// What the queue behind an edit asks of the stop the edit observed.
+enum Queued
+{
+    /// A [`Request::Interrupt`] is queued ahead of anything that ends this stop. The stop
+    /// answers it.
+    Interrupt,
+    /// A request that needs or ends the stopped process ([`holds_stop`]) is queued ahead
+    /// of an interrupt. Keep the program stopped for it.
+    Hold,
+    /// Nothing claims the stop. Resume quietly.
+    Nothing,
+}
+
 /// Apply the contiguous run of breakpoint edits at the front of the queue, and put
 /// the first other message and everything behind it back in order. A message that
-/// arrives after this drain is served on its own. Returns whether a
-/// [`Request::Interrupt`] is queued: the stop just observed then answers it.
-fn coalesce(edit: &mut Edit<'_>) -> bool
+/// arrives after this drain is served on its own. Returns what the rest of the queue
+/// asks of the stop just observed.
+///
+/// An interrupt behind a [`Request::Resume`] was sent for the run after that request,
+/// so it does not claim this stop: the edit resumes quietly, the resume is served as it
+/// would have been without the edit, and the interrupt then stops the program itself.
+/// An interrupt behind a [`holds_stop`] request does not claim this stop either, but
+/// resuming would make that request fail on a running program, so the stop is held.
+fn coalesce(edit: &mut Edit<'_>) -> Queued
 {
     let mut queued = std::mem::take(edit.deferred);
     while let Ok(message) = edit.inbox.try_recv() {
@@ -248,7 +291,30 @@ fn coalesce(edit: &mut Edit<'_>) -> bool
             }
         }
     }
-    edit.deferred
-        .iter()
-        .any(|message| matches!(message, Message::Request(request, _) if matches!(**request, Request::Interrupt)))
+    let mut hold = false;
+    for message in edit.deferred.iter() {
+        let Message::Request(request, _) = message else {
+            // Shutdown ends the stop, and nothing behind it is served.
+            return Queued::Nothing;
+        };
+        if matches!(**request, Request::Interrupt) {
+            return if hold { Queued::Hold } else { Queued::Interrupt };
+        }
+        if holds_stop(request) {
+            hold = true;
+        } else if matches!(**request, Request::Resume(_)) && !hold {
+            return Queued::Nothing;
+        }
+    }
+    Queued::Nothing
+}
+
+/// Whether `request` needs the process stopped to succeed, or ends the session, so a
+/// stop observed before it is kept for it when an interrupt is queued behind it.
+fn holds_stop(request: &Request) -> bool
+{
+    matches!(
+        request,
+        Request::Detach | Request::Kill | Request::Release | Request::Start(_) | Request::Relaunch
+    )
 }

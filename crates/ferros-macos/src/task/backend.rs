@@ -221,7 +221,8 @@ impl Backend for MacOSBackend
                 return Err(error.clone());
             }
             drop(shared);
-            if queued.is_none() && self.state == BackendState::Stopped && timeout.is_none() && !dead {
+            // `deadline`, not `timeout`: a timeout too long to add blocks just the same.
+            if queued.is_none() && self.state == BackendState::Stopped && deadline.is_none() && !dead {
                 return Err(BackendError::InvalidState(
                     "wait without a timeout while stopped with no pending event would block forever".into(),
                 ));

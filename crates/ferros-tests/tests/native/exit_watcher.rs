@@ -73,3 +73,20 @@ fn kill_cleanup_releases_thread_rights_and_allows_backend_reuse()
         backend.detach().expect("release replacement target");
     });
 }
+
+/// `wait(Some(Duration::MAX))` while stopped with nothing queued would block forever,
+/// as `wait(None)` would, so it is refused the same way instead of hanging (issue #530).
+#[test]
+fn an_unaddable_wait_timeout_while_stopped_is_refused_like_no_timeout()
+{
+    harness::run(|t| {
+        let mut d = t.launch(&fixture!("loop_counter"));
+        let began = Instant::now();
+        assert!(matches!(
+            d.backend_mut().wait(Some(Duration::MAX)),
+            Err(BackendError::InvalidState(_))
+        ));
+        assert!(began.elapsed() < Duration::from_secs(1));
+        let _ = d.kill();
+    });
+}

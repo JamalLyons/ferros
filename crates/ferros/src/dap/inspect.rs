@@ -2,28 +2,34 @@
 //!
 //! Every id these requests hand out is a stop-scoped handle from [`super::handles`]: a
 //! `frameId` names a frame of a thread, a `variablesReference` a scope of a frame or the
-//! children of a value-tree node. The server forgets them all on each resume, stop and
-//! exit, so an id from an earlier stop fails with `stale_handle`.
+//! children of a value-tree node. Each request first enters the controller's current
+//! stop (`Status::stop_generation`), so ids of an earlier stop fail with `stale_handle`.
 //!
 //! - `stackTrace`: the thread's frames from one unwind (the controller's
 //!   `StackTrace` request), sliced by `startFrame` and `levels`. An inlined frame's name
 //!   ends in ` [inlined]`, as in `backtrace`; a frame without a symbol is `??` with
 //!   `presentationHint: "subtle"`.
 //! - `scopes`: `Locals` (arguments, then locals, as `locals` lists them), `Statics` (the
-//!   main executable's statics, as `globals` lists them; `expensive`) and `Registers`.
+//!   main executable's statics, as `globals` lists them; `expensive`, with their count in
+//!   `namedVariables` so a client can page) and `Registers`.
 //!   The innermost frame's registers are the thread's, named as `registers` names them;
-//!   a caller's are the ones the unwind recovered, named by their DWARF numbers.
-//! - `variables`: a scope's values, or a page (`start`, `count`) of a node's children.
-//!   A value with children has a `variablesReference` and its child count in
-//!   `indexedVariables` (elements, entries) or `namedVariables` (fields, a pointee).
+//!   a caller's are the ones the unwind recovered, named from their DWARF numbers for the
+//!   thread's architecture (`r<N>` for one without names).
+//! - `variables`: a scope's values, or a page (`start`, `count`) of a node's children. An
+//!   omitted or zero `count` returns every child, as DAP requires, fetched from the engine
+//!   [`MAX_PAGE`] at a time. Statics are read only for the page asked for, and kept for
+//!   the rest of the stop. A value with children has a `variablesReference` and its
+//!   child count in `indexedVariables` (elements, entries) or `namedVariables` (fields, a
+//!   pointee). `filter: "indexed"` returns only elements and entries, `"named"` only the
+//!   rest.
 //! - `evaluate`: a value path in a frame, looked up as `print` looks it up (a local of
-//!   the frame, then a static).
+//!   the frame, then a static); without a `frameId`, in the selected frame.
 
 use ferros_core::ThreadId;
 use ferros_core::controller::{Controller, NodeEvaluation};
-use ferros_core::types::{FrameKind, FrameRegisters, Registers};
+use ferros_core::types::{Architecture, FrameKind, FrameRegisters, Registers};
 use ferros_core::values::path::Path;
-use ferros_core::values::tree::{ChildKind, MAX_PAGE, ValueNode};
+use ferros_core::values::tree::{ChildKind, MAX_PAGE, ValueHandle, ValueNode};
 use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{
     EvaluateArguments, EvaluateResponseBody, Request, Scope, ScopesArguments, ScopesResponseBody, Source, StackFrame,
@@ -61,6 +67,14 @@ fn controller(server: &Server) -> Result<&Controller, String>
         .ok_or_else(|| "there is no process".to_owned())
 }
 
+/// Use the handles of the controller's current stop, forgetting those of an earlier one.
+fn enter_stop(server: &mut Server) -> Result<(), String>
+{
+    let status = controller(server)?.status().map_err(|error| error.to_string())?;
+    server.handles.enter_stop(status.stop_generation);
+    Ok(())
+}
+
 /// A non-negative request number as an index; a negative one is `0`.
 fn index(value: Option<i64>) -> usize
 {
@@ -76,6 +90,7 @@ fn number(value: impl TryInto<i64>) -> i64
 fn stack_trace(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: StackTraceArguments = arguments(request)?;
+    enter_stop(server)?;
     let thread = core_thread(arguments.thread_id);
     let trace = controller(server)?
         .stack_trace_for(thread, MAX_FRAMES)
@@ -121,29 +136,37 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
 fn scopes(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: ScopesArguments = arguments(request)?;
+    enter_stop(server)?;
     let frame = server.handles.frame(arguments.frame_id)?;
+    // Counting the statics reads only the index, not their values. Without one (no debug
+    // information) the scope is still listed and fails when opened.
+    let statics_total = statics_total(server).ok().map(number);
     let mut scope = |name: &str, hint: Option<&str>, reference: Reference, expensive: bool| Scope {
         name: name.to_owned(),
         presentation_hint: hint.map(str::to_owned),
         variables_reference: server.handles.reference(reference),
+        named_variables: None,
         expensive,
     };
-    let scopes = vec![
-        scope("Locals", Some("locals"), Reference::Locals(frame), false),
-        scope("Statics", None, Reference::Statics, true),
-        scope("Registers", Some("registers"), Reference::Registers(frame), false),
-    ];
-    Ok(Some(to_value(ScopesResponseBody { scopes })))
+    let locals = scope("Locals", Some("locals"), Reference::Locals(frame), false);
+    let mut statics = scope("Statics", None, Reference::Statics, true);
+    statics.named_variables = statics_total;
+    let registers = scope("Registers", Some("registers"), Reference::Registers(frame), false);
+    Ok(Some(to_value(ScopesResponseBody {
+        scopes: vec![locals, statics, registers],
+    })))
 }
 
 fn variables(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: VariablesArguments = arguments(request)?;
+    enter_stop(server)?;
     let reference = server.handles.resolve(arguments.variables_reference)?;
     let start = index(arguments.start);
+    // DAP: an omitted or zero count asks for every child.
     let count = match index(arguments.count) {
-        0 => MAX_PAGE,
-        count => count.min(MAX_PAGE),
+        0 => usize::MAX,
+        count => count,
     };
     let indexed = matches!(
         reference,
@@ -160,10 +183,9 @@ fn variables(server: &mut Server, request: &Request) -> Reply
     if !wanted {
         return Ok(Some(to_value(VariablesResponseBody { variables: Vec::new() })));
     }
-    let controller = controller(server)?;
     let variables = match reference {
         Reference::Locals(frame) => {
-            let nodes = controller
+            let nodes = controller(server)?
                 .frame_nodes(frame.thread, frame.index)
                 .map_err(|error| error.to_string())?;
             page(nodes, start, count)
@@ -171,25 +193,76 @@ fn variables(server: &mut Server, request: &Request) -> Reply
                 .map(|node| node_variable(server, node))
                 .collect()
         }
-        Reference::Statics => {
-            let nodes = controller.static_nodes().map_err(|error| error.to_string())?;
-            page(nodes, start, count)
-                .into_iter()
-                .map(|node| node_variable(server, node))
-                .collect()
-        }
+        Reference::Statics => statics_page(server, start, count)?,
         Reference::Registers(frame) => {
-            let registers = frame_registers(controller, frame)?;
+            let registers = frame_registers(controller(server)?, frame)?;
             page(registers, start, count)
         }
-        Reference::Node { handle, .. } => {
-            let nodes = controller
-                .expand_value(handle, number(start).cast_unsigned(), count)
-                .map_err(|error| error.to_string())?;
-            nodes.into_iter().map(|node| node_variable(server, node)).collect()
-        }
+        Reference::Node {
+            handle, count: total, ..
+        } => expand(server, handle, total, start, count)?,
     };
     Ok(Some(to_value(VariablesResponseBody { variables })))
+}
+
+/// Children `start..start + count` of a node with `total` children, asked of the engine
+/// at most [`MAX_PAGE`] at a time.
+fn expand(server: &mut Server, handle: ValueHandle, total: u64, start: usize, count: usize)
+-> Result<Vec<Variable>, String>
+{
+    let start = number(start).cast_unsigned();
+    let end = start.saturating_add(number(count).cast_unsigned()).min(total);
+    let mut variables = Vec::new();
+    let mut next = start;
+    while next < end {
+        let want = usize::try_from(end - next).unwrap_or(usize::MAX).min(MAX_PAGE);
+        let nodes = controller(server)?
+            .expand_value(handle, next, want)
+            .map_err(|error| error.to_string())?;
+        if nodes.is_empty() {
+            break;
+        }
+        next += number(nodes.len()).cast_unsigned();
+        variables.extend(nodes.into_iter().map(|node| node_variable(server, node)));
+    }
+    Ok(variables)
+}
+
+/// How many statics the main executable has, asked of the engine once per stop.
+fn statics_total(server: &mut Server) -> Result<usize, String>
+{
+    if let Some(total) = server.handles.statics_total() {
+        return Ok(total);
+    }
+    let (total, _) = controller(server)?.static_nodes(0, 0).map_err(|error| error.to_string())?;
+    server.handles.set_statics_total(total);
+    Ok(total)
+}
+
+/// Statics `start..start + count` as variables. Only statics not built earlier in this
+/// stop are read, in one request covering them; the rest reuse their variables (and child
+/// references).
+fn statics_page(server: &mut Server, start: usize, count: usize) -> Result<Vec<Variable>, String>
+{
+    let total = statics_total(server)?;
+    let end = start.saturating_add(count).min(total);
+    let missing: Vec<usize> = (start..end)
+        .filter(|&index| server.handles.static_variable(index).is_none())
+        .collect();
+    if let (Some(&first), Some(&last)) = (missing.first(), missing.last()) {
+        let (_, nodes) = controller(server)?
+            .static_nodes(first, last + 1 - first)
+            .map_err(|error| error.to_string())?;
+        for (index, node) in (first..).zip(nodes) {
+            if server.handles.static_variable(index).is_none() {
+                let variable = node_variable(server, node);
+                server.handles.set_static_variable(index, variable);
+            }
+        }
+    }
+    Ok((start..end)
+        .filter_map(|index| server.handles.static_variable(index).cloned())
+        .collect())
 }
 
 /// Items `start..start + count` of `items`.
@@ -208,6 +281,7 @@ fn children(server: &mut Server, node: &ValueNode) -> (i64, Option<i64>, Option<
     let reference = server.handles.reference(Reference::Node {
         handle: children.handle,
         kind: children.kind,
+        count: children.count,
     });
     let count = Some(number(children.count));
     match children.kind {
@@ -244,18 +318,18 @@ fn register(name: impl Into<String>, value: u64) -> Variable
 }
 
 /// The registers of `frame`: the thread's own for the innermost frame, the recovered
-/// ones for a caller.
+/// ones for a caller, named for the thread's architecture.
 fn frame_registers(controller: &Controller, frame: FrameRef) -> Result<Vec<Variable>, String>
 {
+    let registers = controller.thread_registers(frame.thread).map_err(|error| error.to_string())?;
     if frame.index == 0 {
-        let registers = controller.thread_registers(frame.thread).map_err(|error| error.to_string())?;
         return Ok(thread_registers(frame.thread, &registers));
     }
-    let registers = controller
+    let recovered = controller
         .frame_registers(frame.thread, frame.index)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("no frame {} on thread {}", frame.index, frame.thread.raw()))?;
-    Ok(recovered_registers(&registers))
+    Ok(recovered_registers(registers.architecture(), &recovered))
 }
 
 /// A thread's registers, in the order and with the names of the `registers` command.
@@ -271,30 +345,39 @@ fn thread_registers(thread: ThreadId, registers: &Registers) -> Vec<Variable>
     variables
 }
 
-/// The DWARF register numbers a [`FrameRegisters`] holds, with their `AArch64` names:
-/// `x0`..`x28`, then `fp` (x29), `lr` (x30), `sp` (31) and `pc` (32).
-fn dwarf_register_name(number: u16) -> String
+/// The highest DWARF register number a [`FrameRegisters`] can hold (`AArch64` pc).
+const LAST_DWARF_REGISTER: u16 = 32;
+
+/// The name of DWARF register `number` on `architecture`: for `AArch64`, `x0`..`x28`, then
+/// `fp` (x29), `lr` (x30), `sp` (31) and `pc` (32); `r<N>` for any other architecture,
+/// whose DWARF numbering this adapter does not name.
+fn dwarf_register_name(architecture: Architecture, number: u16) -> String
 {
-    match number {
-        29 => "fp".to_owned(),
-        30 => "lr".to_owned(),
-        31 => "sp".to_owned(),
-        32 => "pc".to_owned(),
-        number => format!("x{number}"),
+    match (architecture, number) {
+        (Architecture::Arm64, 29) => "fp".to_owned(),
+        (Architecture::Arm64, 30) => "lr".to_owned(),
+        (Architecture::Arm64, 31) => "sp".to_owned(),
+        (Architecture::Arm64, 32) => "pc".to_owned(),
+        (Architecture::Arm64, number) => format!("x{number}"),
+        (_, number) => format!("r{number}"),
     }
 }
 
-/// A caller frame's recovered registers: `pc`, `sp`, `fp`, `lr`, then the general
-/// registers, each only when the unwind recovered it.
-fn recovered_registers(registers: &FrameRegisters) -> Vec<Variable>
+/// A caller frame's recovered registers, each only when the unwind recovered it: for
+/// `AArch64` `pc`, `sp`, `fp`, `lr`, then the general registers; otherwise in DWARF order.
+fn recovered_registers(architecture: Architecture, registers: &FrameRegisters) -> Vec<Variable>
 {
-    [32, 31, 29, 30]
+    let order: Vec<u16> = if architecture == Architecture::Arm64 {
+        [32, 31, 29, 30].into_iter().chain(0..29).collect()
+    } else {
+        (0..=LAST_DWARF_REGISTER).collect()
+    };
+    order
         .into_iter()
-        .chain(0..29)
         .filter_map(|number| {
             registers
                 .dwarf_register(number)
-                .map(|value| register(dwarf_register_name(number), value))
+                .map(|value| register(dwarf_register_name(architecture, number), value))
         })
         .collect()
 }
@@ -304,6 +387,7 @@ fn evaluate(server: &mut Server, request: &Request) -> Reply
     let arguments: EvaluateArguments = arguments(request)?;
     let expression = arguments.expression.trim();
     let path = Path::parse(expression).map_err(|error| format!("invalid path '{expression}': {error}"))?;
+    enter_stop(server)?;
     let frame = if let Some(id) = arguments.frame_id {
         server.handles.frame(id)?
     } else {
@@ -342,7 +426,20 @@ mod tests
     #[test]
     fn dwarf_numbers_name_the_aarch64_registers()
     {
-        let names: Vec<String> = [0, 28, 29, 30, 31, 32].into_iter().map(dwarf_register_name).collect();
+        let names: Vec<String> = [0, 28, 29, 30, 31, 32]
+            .into_iter()
+            .map(|number| dwarf_register_name(Architecture::Arm64, number))
+            .collect();
         assert_eq!(names.join(" "), "x0 x28 fp lr sp pc");
+    }
+
+    #[test]
+    fn other_architectures_get_numeric_register_names()
+    {
+        let names: Vec<String> = [0, 29, 32]
+            .into_iter()
+            .map(|number| dwarf_register_name(Architecture::X86_64, number))
+            .collect();
+        assert_eq!(names.join(" "), "r0 r29 r32");
     }
 }

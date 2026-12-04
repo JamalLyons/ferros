@@ -664,3 +664,91 @@ fn stack_scopes_and_registers_use_stop_scoped_handles()
         "{failed:#?}"
     );
 }
+
+/// A stop the controller published while no request was being served is forwarded
+/// before the next request: the ids `stackTrace` hands out then belong to that stop and
+/// still work for `scopes`, instead of being dropped when the queued `stopped` is
+/// forwarded after the request.
+#[test]
+fn a_request_after_a_queued_stop_gets_ids_of_that_stop()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 11,
+    }));
+    let output = Shared::default();
+    let mut server = Server::new(Box::new(output.clone()), engine(&mock, None));
+    let start = vec![
+        ("initialize", json!({"adapterID": "ferros"})),
+        ("launch", json!({"program": "/bin/prog"})),
+        ("configurationDone", Value::Null),
+    ];
+    for (command, arguments) in start {
+        let request = json!({"seq": 1, "type": "request", "command": command, "arguments": arguments});
+        server.handle_frame(&serde_json::to_vec(&request).unwrap()).expect("serve");
+    }
+    // Wait until the controller has published the stop; the server has not read it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while server.debuggee.as_ref().unwrap().controller.status().unwrap().running {
+        assert!(Instant::now() < deadline, "the scripted stop never arrived");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // Both requests are already waiting when the server looks at its input.
+    let (send, receive) = std::sync::mpsc::channel();
+    for (seq, (command, arguments)) in vec![
+        ("stackTrace", json!({"threadId": 7, "levels": 1})),
+        ("scopes", json!({"frameId": 1})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = json!({"seq": seq + 10, "type": "request", "command": command, "arguments": arguments});
+        send.send(super::Input::Frame(serde_json::to_vec(&request).unwrap())).unwrap();
+    }
+    send.send(super::Input::End).unwrap();
+    server.serve_inputs(&receive).expect("serve");
+    let messages = frames(&output);
+    let trace = response(&messages, "stackTrace");
+    assert_eq!(trace["body"]["stackFrames"][0]["id"], 1, "{trace}");
+    let scopes = response(&messages, "scopes");
+    assert_eq!(scopes["success"], true, "the frame id is from the current stop: {scopes}");
+    assert!(
+        position(&messages, |m| m["event"] == "stopped") < position(&messages, |m| m["command"] == "stackTrace"),
+        "the stop is reported before the request it precedes: {messages:#?}"
+    );
+}
+
+/// `columnsStartAt1: false` is refused like 0-based lines, and `variablesReference: 0`
+/// (a leaf's) is an invalid reference, not a stale one.
+#[test]
+fn zero_based_columns_and_reference_zero_are_refused()
+{
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![("initialize", json!({"adapterID": "ferros", "columnsStartAt1": false}))]),
+    );
+    let initialize = response(&messages, "initialize");
+    assert_eq!(initialize["success"], false, "{initialize}");
+    assert!(
+        initialize["message"].as_str().unwrap().contains("columnsStartAt1"),
+        "{initialize}"
+    );
+
+    let messages = serve(
+        engine(&mock(), None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            ("variables", json!({"variablesReference": 0})),
+            ("disconnect", Value::Null),
+        ]),
+    );
+    let variables = response(&messages, "variables");
+    assert_eq!(variables["success"], false, "{variables}");
+    assert!(
+        variables["message"].as_str().unwrap().starts_with("invalid reference"),
+        "{variables}"
+    );
+}

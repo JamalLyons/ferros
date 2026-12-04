@@ -312,7 +312,8 @@ impl Worker
             Request::FrameNodes { thread, index } => {
                 inspect::frame_nodes(&mut self.session, thread, index).map(Response::ValueNodes)
             }
-            Request::StaticNodes => inspect::static_nodes(&mut self.session).map(Response::ValueNodes),
+            Request::StaticNodes { start, count } => inspect::static_nodes(&mut self.session, start, count)
+                .map(|(total, nodes)| Response::StaticNodes { total, nodes }),
             Request::ExpandValue { handle, start, count } => {
                 self.session.expand_value(handle, start, count).map(Response::ValueNodes)
             }
@@ -564,6 +565,7 @@ impl Worker
             last_stop: self.session.last_stop().cloned(),
             selected_thread: self.session.selected_thread(),
             selected_frame: self.session.selected_frame(),
+            stop_generation: self.session.stop_generation(),
         }
     }
 }

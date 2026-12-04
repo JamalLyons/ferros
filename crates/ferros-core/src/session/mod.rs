@@ -393,6 +393,16 @@ impl Session
         self
     }
 
+    /// The current stop's number: raised by every stop the backend reports, internal
+    /// ones a front end never sees included, and by every new process. Two equal values
+    /// mean no stop came between them, so anything named in one stop (a frame index, a
+    /// value handle) still names the same thing.
+    #[must_use]
+    pub fn stop_generation(&self) -> u64
+    {
+        self.stop_generation
+    }
+
     /// Current state of the session.
     #[must_use]
     pub fn state(&self) -> SessionState

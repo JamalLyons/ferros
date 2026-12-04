@@ -206,14 +206,16 @@ pub(super) fn frame_nodes(session: &mut Session, thread: ThreadId, index: usize)
         .collect()
 }
 
-/// Value-tree nodes for every static of the main executable, named by qualified name.
-pub(super) fn static_nodes(session: &mut Session) -> Result<Vec<ValueNode>>
+/// The total number of statics of the main executable and value-tree nodes for statics
+/// `start..start + count`, named by qualified name. Only that slice is read and built.
+pub(super) fn static_nodes(session: &mut Session, start: usize, count: usize) -> Result<(usize, Vec<ValueNode>)>
 {
-    let statics = session.statics(None)?;
-    statics
+    let (total, statics) = session.statics_page(start, count)?;
+    let nodes = statics
         .iter()
         .map(|found| session.variable_node(&found.variable, FormatOptions::default()))
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((total, nodes))
 }
 
 /// Evaluate `path` to a node from a local of frame `index` of `thread` or, when none has

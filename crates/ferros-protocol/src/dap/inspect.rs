@@ -91,6 +91,9 @@ pub struct Scope
     pub presentation_hint: Option<String>,
     /// The handle to pass to `variables`.
     pub variables_reference: i64,
+    /// How many named variables it has, when known, so a client can page through them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_variables: Option<i64>,
     /// Reading it may be slow, so the client should ask only when it is opened.
     pub expensive: bool,
 }
@@ -127,8 +130,7 @@ pub struct VariablesArguments
     /// Index of the first child returned; `0` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<i64>,
-    /// Most children returned; absent or `0` returns every child (up to the adapter's
-    /// page limit).
+    /// Most children returned; absent or `0` returns every child.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<i64>,
 }

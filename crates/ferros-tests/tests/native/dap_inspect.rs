@@ -1,8 +1,14 @@
 //! `ferros dap` inspection against a real fixture (issue #460): `stackTrace`, `scopes`,
-//! `variables` with paging, `evaluate`, and stop-scoped handles that fail once the
-//! program has resumed.
+//! `variables` with paging and filters, `evaluate`, stop-scoped handles that fail once the
+//! program has resumed, and the controller requests behind them, which name a thread and
+//! frame instead of using the selection.
 #![cfg(target_os = "macos")]
 
+use std::time::Duration;
+
+use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, NodeEvaluation, ResumeMode, Target};
+use ferros_core::values::path::Path;
+use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent};
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::fixture::Fixture;
 use ferros_tests::harness::{self, TestContext};
@@ -297,5 +303,174 @@ fn handles_from_a_previous_stop_are_stale()
         let scopes = ok(&mut dap, "scopes", json!({"frameId": frame["id"]}));
         let locals = variables(&mut dap, &scope(&scopes, "Locals")["variablesReference"], None);
         named(&locals, "inventory");
+    });
+}
+
+/// Paging and filters: an omitted `count` returns every child even past the engine's page
+/// size, `filter` keeps only indexed or only named children, the Statics scope reports its
+/// count and pages, and `evaluate` falls back to a static, works without a `frameId`, and
+/// reports a path that cannot be evaluated.
+#[test]
+fn paging_filters_statics_and_evaluate_fallbacks()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("values_paths");
+        let mut dap = DapClient::start();
+        let thread = stop_at(&mut dap, &fixture, tag.as_str(), "value_tree");
+        let frame = top_frame(&mut dap, thread);
+        let scopes = ok(&mut dap, "scopes", json!({"frameId": frame["id"]}));
+        let locals = variables(&mut dap, &scope(&scopes, "Locals")["variablesReference"], None);
+
+        // 70 000 entries, more than one engine page (4096): all of them with count omitted.
+        let big_hash = named(&locals, "big_hash");
+        assert_eq!(big_hash["indexedVariables"], 70_000, "{big_hash}");
+        let entries = variables(&mut dap, &big_hash["variablesReference"], None);
+        assert_eq!(entries.len(), 70_000, "count omitted returns every child");
+        let zero = ok(
+            &mut dap,
+            "variables",
+            json!({"variablesReference": big_hash["variablesReference"], "start": 69_998, "count": 0}),
+        );
+        assert_eq!(
+            zero["variables"].as_array().map(Vec::len),
+            Some(2),
+            "count 0 is the rest: {zero}"
+        );
+
+        // Filters: `inventory` has named children only, `items` indexed ones only.
+        let inventory = named(&locals, "inventory");
+        let filtered = |dap: &mut DapClient, reference: &Value, filter: &str| {
+            ok(dap, "variables", json!({"variablesReference": reference, "filter": filter}))["variables"]
+                .as_array()
+                .expect("variables")
+                .clone()
+        };
+        let fields = filtered(&mut dap, &inventory["variablesReference"], "named");
+        assert_eq!(names(&fields), "label items counts big");
+        assert_eq!(
+            filtered(&mut dap, &inventory["variablesReference"], "indexed"),
+            Vec::<Value>::new()
+        );
+        let items = named(&fields, "items");
+        assert_eq!(filtered(&mut dap, &items["variablesReference"], "indexed").len(), 3);
+        assert_eq!(filtered(&mut dap, &items["variablesReference"], "named"), Vec::<Value>::new());
+
+        // Statics: the count is on the scope, and a page holds just that slice.
+        let statics_scope = scope(&scopes, "Statics");
+        let total = statics_scope["namedVariables"].as_u64().expect("a statics count");
+        assert!(total >= 1, "{statics_scope}");
+        let all = variables(&mut dap, &statics_scope["variablesReference"], None);
+        assert_eq!(all.len() as u64, total);
+        let page = variables(&mut dap, &statics_scope["variablesReference"], Some((0, 1)));
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0]["name"], all[0]["name"]);
+        named(&all, &format!("{FIXTURE}::BIG"));
+
+        // `BIG` is no local: evaluate falls back to the static.
+        let big = ok(&mut dap, "evaluate", json!({"expression": "BIG[3]", "frameId": frame["id"]}));
+        assert_eq!(big["result"], "42", "{big}");
+        // Without a frameId, the selected frame (the stopped one) is used.
+        let label = ok(&mut dap, "evaluate", json!({"expression": "inventory.label"}));
+        assert_eq!(label["result"], r#""stock""#, "{label}");
+        // The root exists but the path does not: NodeEvaluation::Invalid.
+        let invalid = dap.request("evaluate", json!({"expression": "inventory.nope", "frameId": frame["id"]}));
+        assert_eq!(invalid["success"], false, "{invalid}");
+        assert!(
+            invalid["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("cannot evaluate 'inventory.nope'"),
+            "{invalid}"
+        );
+    });
+}
+
+/// The controller requests DAP uses (`StackTrace`, `ThreadRegisters`, `FrameRegisters`,
+/// `FrameNodes`, `EvaluateNode`) answer for the thread they name, a worker stopped in
+/// `worker_body`, while `main` is selected with a caller frame, and leave that selection
+/// unchanged.
+#[test]
+fn controller_inspects_a_worker_while_main_is_selected()
+{
+    const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+    harness::run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("threads");
+        let body = fixture.marker_line("worker_body");
+        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        // Each worker sleeps 300 ms after the marker, so both stay in `worker_body`.
+        controller
+            .start(Target::Launch(
+                LaunchSpec::new(fixture.path()).arg("0").arg("300").arg(tag.as_str()),
+            ))
+            .expect("launch");
+        let (_, main) = controller.threads().expect("threads");
+        let main = main.expect("the main thread");
+        let breakpoint = controller
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "threads.rs".into(),
+                line: body,
+            })
+            .expect("breakpoint");
+        controller.resume(ResumeMode::Continue).expect("continue");
+        let worker = loop {
+            match controller.next_event(Some(STOP_TIMEOUT)).expect("controller alive") {
+                Some(ControllerEvent::Stopped(StopEvent::Breakpoint { thread, .. })) => break thread,
+                Some(ControllerEvent::Continued { .. }) => {}
+                other => panic!("expected the breakpoint stop, got {other:?}"),
+            }
+        };
+        assert_ne!(worker, main);
+        controller.delete_breakpoint(breakpoint.id).expect("delete");
+        controller.select_thread(main).expect("select main");
+        controller.select_frame(1).expect("select main's caller frame");
+        let selection = |controller: &Controller| {
+            let status = controller.status().expect("status");
+            (status.selected_thread, status.selected_frame)
+        };
+        assert_eq!(selection(&controller), (Some(main), 1));
+
+        let trace = controller.stack_trace_for(worker, 64).expect("worker trace");
+        let top = &trace.frames()[0];
+        assert!(trace.frames().iter().all(|frame| frame.thread == worker));
+        assert!(
+            top.symbol
+                .as_ref()
+                .is_some_and(|symbol| symbol.display_name().ends_with("::worker_body")),
+            "{top:?}"
+        );
+
+        let worker_registers = controller.thread_registers(worker).expect("worker registers");
+        let main_registers = controller.thread_registers(main).expect("main registers");
+        assert_eq!(worker_registers.pc, top.pc, "the worker's own registers");
+        assert_ne!(worker_registers.pc, main_registers.pc);
+
+        let frame_registers = controller
+            .frame_registers(worker, 0)
+            .expect("worker frame registers")
+            .expect("frame 0 exists");
+        assert_eq!(frame_registers.dwarf_register(32), Some(top.pc.value()));
+
+        let nodes = controller.frame_nodes(worker, 0).expect("worker locals");
+        let id = nodes.iter().find(|node| node.name == "id").expect("`id` in worker_body");
+        assert!(id.summary == "1" || id.summary == "2", "{id:?}");
+
+        let path = Path::parse("id").expect("path");
+        match controller
+            .evaluate_node(worker, 0, path.clone())
+            .expect("evaluate in the worker")
+        {
+            NodeEvaluation::Value(node) => assert_eq!(node.summary, id.summary),
+            other => panic!("`id` evaluates in worker_body: {other:?}"),
+        }
+        // `main` has no `id`: evaluated on the selected frame, the same path is not found.
+        assert!(
+            !matches!(controller.evaluate_node(main, 1, path), Ok(NodeEvaluation::Value(_))),
+            "`id` is not a local of main's frame"
+        );
+
+        assert_eq!(selection(&controller), (Some(main), 1), "the selection is unchanged");
     });
 }

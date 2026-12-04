@@ -9,9 +9,10 @@
 //! ## Threads
 //!
 //! One reader thread reads frames from the client and passes them over a channel. The
-//! server thread owns the [`Controller`] and the writer: it serves each request, then
-//! forwards the controller's events, polling them every [`EVENT_POLL`] while no request
-//! arrives. Every message is written from that one thread, so `seq` numbers are in
+//! server thread owns the [`Controller`] and the writer: it forwards the controller's
+//! pending events, serves the next request, then forwards the events it caused, polling
+//! them every [`EVENT_POLL`] while no request arrives. A request therefore never runs
+//! ahead of a stop the controller already published. Every message is written from that one thread, so `seq` numbers are in
 //! order and a response is written before the events its request caused.
 //!
 //! ## Dispatch
@@ -23,10 +24,12 @@
 //!
 //! ## Handles
 //!
-//! `frameId`s and `variablesReference`s are stop-scoped ([`handles`]): the server forgets
-//! them when a process starts, on every resume it asks for, and on every `continued`,
-//! `stopped` and end of the process it forwards, so an id from an earlier stop fails
-//! with `stale_handle` instead of answering with the current stop's data.
+//! `frameId`s and `variablesReference`s are stop-scoped ([`handles`]): they belong to the
+//! engine stop the controller's `Status::stop_generation` names, so a later stop (even an
+//! internal one that publishes nothing) makes them stale. The server also forgets them
+//! when a process starts, on every resume it asks for, and on every `continued` and end
+//! of the process it forwards. An id from an earlier stop fails with `stale_handle`
+//! instead of answering with the current stop's data.
 //!
 //! A handler returns the response body or a failure message. Events it causes that must
 //! follow its response (`initialized` after `initialize`, `stopped` after
@@ -211,7 +214,12 @@ impl Server
     {
         while !self.finished {
             match inputs.recv_timeout(EVENT_POLL) {
-                Ok(Input::Frame(payload)) => self.handle_frame(&payload)?,
+                Ok(Input::Frame(payload)) => {
+                    // A stop published while the frame waited is reported first, so the
+                    // request sees (and its ids belong to) the stop the client is told of.
+                    self.forward_events()?;
+                    self.handle_frame(&payload)?;
+                }
                 Ok(Input::End) | Err(RecvTimeoutError::Disconnected) => {
                     info!("dap: the client closed the stream");
                     return Ok(());
@@ -330,10 +338,9 @@ impl Server
     /// Turn one controller event into DAP events.
     fn forward(&mut self, event: ControllerEvent) -> io::Result<()>
     {
-        if matches!(
-            event,
-            ControllerEvent::Continued { .. } | ControllerEvent::Stopped(_) | ControllerEvent::Exited(_)
-        ) {
+        // A stop does not clear the handles: the resume before it did, and ids are keyed by
+        // the engine's stop generation, so ids handed out for this stop stay valid.
+        if matches!(event, ControllerEvent::Continued { .. } | ControllerEvent::Exited(_)) {
             self.handles.invalidate();
         }
         match event {

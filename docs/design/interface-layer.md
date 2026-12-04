@@ -558,6 +558,8 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 | `supportsWriteMemoryRequest` | `false` | Deferred past Phase 3. |
 | `supportsSteppingGranularity` | `false` | Line-level DAP stepping in Phase 3 (`stepi` in CLI/JSON). |
 | `supportsExceptionInfoRequest` | `false` | Deferred past Phase 3. |
+
+There is no adapter capability for paging `variables`: `supportsVariablePaging` is a client capability sent in `initialize`. The adapter always honours `start` and `count`, and an omitted or zero `count` returns every child, as the spec requires. Values with children, and the Statics scope, report their child count in `indexedVariables` or `namedVariables` so a client can page.
 | `exceptionBreakpointFilters` | `[]` | No exception breakpoint filters in Phase 3. |
 
 ### Requests and Events by Epic Task
@@ -628,12 +630,13 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#450](https:/
 
 As implemented ([#460](https://github.com/JamalLyons/ferros/issues/460)):
 
-- `crates/ferros/src/dap/handles.rs` holds the stop-scoped table. Ids come from one counter that is never reset, so an id is never reused; the table is cleared when a process starts, when `continue` or a step resumes, and on every `continued`, `stopped` and end of the process the server forwards. A stale id fails with a message starting `stale_handle:`.
-- The handlers (`crates/ferros/src/dap/inspect.rs`) use typed controller requests that name a thread and frame explicitly, so the session's selected thread and frame are never changed: `StackTrace`, `ThreadRegisters`, `FrameRegisters`, `FrameNodes`, `StaticNodes`, `ExpandValue` and `EvaluateNode` (`ferros-core/src/controller/`).
+- `crates/ferros/src/dap/handles.rs` holds the stop-scoped table. Ids come from one counter that is never reset, so an id is never reused. The table belongs to the engine stop named by the controller's `Status::stop_generation`, which every stop raises (internal ones that publish no event included), so ids of an earlier stop are stale however events are ordered. It is also cleared when a process starts, when `continue` or a step resumes, and on every `continued` and end of the process the server forwards. The server forwards pending controller events before it serves each request, so a request never runs ahead of a published stop. A stale id fails with a message starting `stale_handle:`; `variablesReference: 0` fails as an invalid reference.
+- The handlers (`crates/ferros/src/dap/inspect.rs`) use typed controller requests that name a thread and frame explicitly, so the session's selected thread and frame are never changed: `StackTrace`, `ThreadRegisters`, `FrameRegisters`, `FrameNodes`, `StaticNodes`, `ExpandValue` and `EvaluateNode` (`ferros-core/src/controller/`). `StaticNodes` takes `start` and `count` and reads only that slice (`Session::statics_page`); the Statics scope reports the total as `namedVariables`, and statics already built in a stop are reused.
 - `stackTrace` unwinds at most 256 frames (the `backtrace` default) and reports `totalFrames`. A frame without a symbol is named `??`.
-- The Registers scope of frame 0 lists the thread's registers in the order and with the names of the `registers` command (`pc`, `sp`, `fp`, `lr`, `cpsr`, `x0`..`x28`). A caller frame lists the registers its unwind recovered (`pc`, `sp`, `fp`, `lr`, then `x0`..`x28`), named from their AArch64 DWARF numbers.
-- A value with children reports its count as `indexedVariables` (elements, map entries) or `namedVariables` (fields, a pointee); `variables` honours `filter`, `start` and `count` (at most `values::tree::MAX_PAGE` per page).
+- The Registers scope of frame 0 lists the thread's registers in the order and with the names of the `registers` command (`pc`, `sp`, `fp`, `lr`, `cpsr`, `x0`..`x28`). A caller frame lists the registers its unwind recovered (`pc`, `sp`, `fp`, `lr`, then `x0`..`x28`), named from their AArch64 DWARF numbers; on another architecture they are named `r<N>` by DWARF number.
+- A value with children reports its count as `indexedVariables` (elements, map entries) or `namedVariables` (fields, a pointee); `variables` honours `filter`, `start` and `count`; an omitted or zero `count` returns every child, fetched from the engine `values::tree::MAX_PAGE` at a time.
 - `evaluate` without a `frameId` uses the selected thread and frame.
+- `initialize` refuses `linesStartAt1: false` and `columnsStartAt1: false`.
 
 ---
 

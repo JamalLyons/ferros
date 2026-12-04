@@ -270,6 +270,10 @@ pub struct Status
     pub selected_thread: Option<ThreadId>,
     /// Index of the selected frame on the selected thread ([`Session::selected_frame`]).
     pub selected_frame: usize,
+    /// The current stop's number ([`Session::stop_generation`]). It changes with every
+    /// stop, including internal ones that publish no event, so a front end that keys
+    /// its own stop-scoped ids by it never answers with an earlier stop's data.
+    pub stop_generation: u64,
 }
 
 /// Work run on the controller thread with the session ([`Request::WithSession`]).
@@ -427,9 +431,16 @@ pub enum Request
         /// The frame, as [`Session::stack_trace_for`] numbers it.
         index: usize,
     },
-    /// Value-tree nodes for every static of the main executable ([`Session::statics`]).
-    /// Answered with [`Response::ValueNodes`].
-    StaticNodes,
+    /// Value-tree nodes for statics `start..start + count` of the main executable, and
+    /// how many it has ([`Session::statics_page`]). Only that slice is read. Answered
+    /// with [`Response::StaticNodes`].
+    StaticNodes
+    {
+        /// First static, in [`Session::statics`] order.
+        start: usize,
+        /// Most statics; `0` answers only the total.
+        count: usize,
+    },
     /// Children `start..start + count` of a value-tree node ([`Session::expand_value`]).
     /// Answered with [`Response::ValueNodes`].
     ExpandValue
@@ -517,6 +528,14 @@ pub enum Response
     FrameRegisters(Option<FrameRegisters>),
     /// Value-tree nodes.
     ValueNodes(Vec<ValueNode>),
+    /// How many statics the main executable has, and the nodes of the slice asked for.
+    StaticNodes
+    {
+        /// Every static of the main executable.
+        total: usize,
+        /// The slice asked for.
+        nodes: Vec<ValueNode>,
+    },
     /// The node a path evaluated to.
     NodeEvaluation(NodeEvaluation),
     /// The request was carried out.
@@ -1055,14 +1074,18 @@ impl Controller
         self.nodes(Request::FrameNodes { thread, index })
     }
 
-    /// Value-tree nodes for the main executable's statics ([`Request::StaticNodes`]).
+    /// How many statics the main executable has, and nodes for statics
+    /// `start..start + count` ([`Request::StaticNodes`]).
     ///
     /// # Errors
     ///
     /// The session's error for the request.
-    pub fn static_nodes(&self) -> Result<Vec<ValueNode>>
+    pub fn static_nodes(&self, start: usize, count: usize) -> Result<(usize, Vec<ValueNode>)>
     {
-        self.nodes(Request::StaticNodes)
+        match self.request(Request::StaticNodes { start, count })? {
+            Response::StaticNodes { total, nodes } => Ok((total, nodes)),
+            other => Err(unexpected(&other)),
+        }
     }
 
     /// Children `start..start + count` of a node ([`Request::ExpandValue`]).

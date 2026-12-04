@@ -74,6 +74,10 @@ fn initialize(server: &mut Server, request: &Request) -> Reply
     if !arguments.lines_start_at1 {
         return Err("0-based lines (linesStartAt1: false) are not supported".to_owned());
     }
+    // Columns in stack frames are 1-based too.
+    if !arguments.columns_start_at1 {
+        return Err("0-based columns (columnsStartAt1: false) are not supported".to_owned());
+    }
     ferros_utils::info!(
         "dap client {} ({})",
         arguments.client_name.as_deref().unwrap_or("unnamed"),

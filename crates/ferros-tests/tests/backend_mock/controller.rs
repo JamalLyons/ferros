@@ -744,6 +744,109 @@ fn a_detached_launch_neither_delays_the_next_nor_publishes_its_output()
     assert!(late.is_empty(), "a detached program's output was published: {late:?}");
 }
 
+/// Output events among `events`, as text.
+fn output_texts(events: &[ControllerEvent]) -> Vec<&str>
+{
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ControllerEvent::Output(output) => Some(output.text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A stream an ended program left open past the drain timeout (a descendant holds it)
+/// is still published after `Exited`, but not once the next launch starts: its output
+/// must not mix with the new program's (quality pass 2026-12-04, finding 4).
+#[test]
+fn output_of_a_stream_left_open_stops_at_the_next_launch()
+{
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+    let (_stderr_tx, stderr_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(
+        session,
+        ControllerOptions {
+            wait_slice: Duration::from_millis(5),
+            output_drain_timeout: Duration::from_millis(50),
+            ..ControllerOptions::default()
+        },
+        Box::new(DetachedThenFresh {
+            first: Some((Held(stdout_rx), Held(stderr_rx))),
+        }),
+    );
+    controller.start(launch()).expect("first launch");
+    controller.resume(ResumeMode::Continue).expect("resume");
+    loop {
+        match next(&controller) {
+            ControllerEvent::Exited(_) => break,
+            ControllerEvent::Continued { .. } => {}
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+
+    // Until the next start, the open stream is still the ended program's output.
+    stdout_tx.send(b"late\n".to_vec()).expect("write");
+    match next(&controller) {
+        ControllerEvent::Output(output) => assert_eq!(output.text, "late\n"),
+        other => panic!("expected the late output, got {other:?}"),
+    }
+
+    controller.start(launch()).expect("second launch");
+    stdout_tx.send(b"stale\n".to_vec()).expect("write");
+    std::thread::sleep(Duration::from_millis(100));
+    let events = controller.drain_events();
+    assert!(
+        output_texts(&events).is_empty(),
+        "the first program's stream was published into the second launch: {events:?}"
+    );
+}
+
+/// `Duration::MAX` as the wait slice or the output drain timeout means "no limit"; it
+/// does not panic the worker when added to now (quality pass 2026-12-04, finding 5).
+/// A held scripted stop makes one slice find nothing, the stop settles the captured
+/// streams, and the exit drains them.
+#[test]
+fn a_maximal_wait_slice_and_drain_timeout_do_not_panic_the_worker()
+{
+    let mock = mock();
+    mock.hold_scripted_stops(1);
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: None }));
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let (stdout, stderr) = (ProbedPipe::default(), ProbedPipe::default());
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing(
+        session,
+        ControllerOptions {
+            wait_slice: Duration::MAX,
+            output_drain_timeout: Duration::MAX,
+            ..ControllerOptions::default()
+        },
+        Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
+    );
+    controller.start(launch()).expect("launch");
+    stdout.write(b"before the stop\n");
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let (out, _, stop) = output_until_stop(&controller, EVENT_TIMEOUT);
+    assert!(
+        matches!(stop, ControllerEvent::Stopped(StopEvent::Interrupted { .. })),
+        "{stop:?}"
+    );
+    assert_eq!(out, "before the stop\n");
+
+    stdout.close();
+    stderr.close();
+    controller.resume(ResumeMode::Continue).expect("resume to exit");
+    let (_, _, exit) = output_until_stop(&controller, EVENT_TIMEOUT);
+    assert!(
+        matches!(exit, ControllerEvent::Exited(StopEvent::Exited { code: 0 })),
+        "{exit:?}"
+    );
+}
+
 /// An in-memory stream with a [`StreamProbe`]: what a test writes stays unread until the
 /// probe is first asked how much is unread, as if the reader thread were behind. A stop
 /// published without settling the stream therefore comes before all of its output.

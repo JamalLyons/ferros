@@ -439,3 +439,98 @@ fn a_launched_program_inherits_no_debugger_descriptor()
         read_thread.join().expect("join");
     });
 }
+
+/// Detaching a captured launch leaves the program able to write: the debugger keeps the
+/// read end of each pipe open (reading and discarding), so the program's next write does
+/// not fail with `EPIPE`/`SIGPIPE` (quality pass 2026-12-04, finding 3). The fixture
+/// prints a line every 10 ms; Rust ignores `SIGPIPE`, so a closed pipe makes `println!`
+/// panic and the program exit, which a detached child leaves as a zombie.
+#[test]
+fn a_detached_captured_program_keeps_writing()
+{
+    harness::run(|t| {
+        let fixture = fixture!("loop_counter");
+        let tag = t.tag();
+        let controller = Controller::spawn_capturing(
+            ferros_macos::new_session().expect("session"),
+            ControllerOptions::default(),
+            Box::new(PipeCapture::new()),
+        );
+        let pid = controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).args([
+                "3000",
+                "--progress",
+                tag.as_str(),
+            ])))
+            .expect("launch")
+            .0;
+        controller.detach().expect("detach");
+
+        // Dozens of lines are written in this time; the first after the reader closed
+        // would end the program.
+        std::thread::sleep(Duration::from_millis(500));
+        let state = process_state(pid);
+        assert!(
+            !state.is_empty() && !state.starts_with('Z'),
+            "the detached program died writing to its captured stdout (state {state:?})"
+        );
+    });
+}
+
+/// On the macOS backend, `Duration::MAX` as the wait slice and the drain timeout means
+/// "no limit": the backend's wait, the stop settle and the exit drain do not panic adding
+/// it to now (quality pass 2026-12-04, finding 5).
+#[test]
+fn a_maximal_wait_slice_and_drain_timeout_run_a_captured_program_to_its_exit()
+{
+    harness::run(|t| {
+        let fixture = fixture!("stdio_streams");
+        let tag = t.tag();
+        let controller = Controller::spawn_capturing(
+            ferros_macos::new_session().expect("session"),
+            ControllerOptions {
+                wait_slice: Duration::MAX,
+                output_drain_timeout: Duration::MAX,
+                ..ControllerOptions::default()
+            },
+            Box::new(PipeCapture::new()),
+        );
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+            .expect("launch");
+        controller
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "stdio_streams.rs".into(),
+                line: fixture.marker_line("after_first_lines"),
+            })
+            .expect("breakpoint");
+
+        let mut collected = Collected::default();
+        controller.resume(ResumeMode::Continue).expect("resume");
+        let stop = collected.until_stop(&controller);
+        assert!(
+            matches!(stop, ControllerEvent::Stopped(StopEvent::Breakpoint { .. })),
+            "{stop:?}"
+        );
+        assert_eq!(collected.stdout, "out: first line\n");
+
+        controller.resume(ResumeMode::Continue).expect("resume to exit");
+        let exit = collected.until_stop(&controller);
+        assert!(
+            matches!(exit, ControllerEvent::Exited(StopEvent::Exited { code: 3 })),
+            "{exit:?}"
+        );
+        assert!(collected.stdout.ends_with("\nout: last line\n"));
+    });
+}
+
+/// The `ps` state of `pid` (for example `S` or `Z`), empty if it does not exist.
+fn process_state(pid: u32) -> String
+{
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p"])
+        .arg(pid.to_string())
+        .output()
+        .expect("ps");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}

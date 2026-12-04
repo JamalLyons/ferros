@@ -176,10 +176,12 @@ fn finish_edit(edit: &mut Edit<'_>, request: Request, event: StopEvent) -> Outco
     *edit.interrupt_outstanding = false;
     // The user's interrupt, if they asked before this edit observed the stop, owns an
     // `Interrupted` result. A stop that is not `Interrupted` won the race either way.
-    let user_stop = *edit.user_interrupt;
+    let mut user_stop = *edit.user_interrupt;
     *edit.user_interrupt = false;
     let result = apply(edit.session, request);
-    coalesce(edit);
+    // An interrupt sent while this edit waited is still queued. Its stop is this one:
+    // the program must not run again before the user's interrupt is answered.
+    user_stop |= coalesce(edit);
     if event.is_terminal() || user_stop || !matches!(event, StopEvent::Interrupted { .. }) {
         Outcome::Stop { event, result }
     } else {
@@ -226,8 +228,9 @@ pub(super) fn is_edit(request: &Request) -> bool
 
 /// Apply the contiguous run of breakpoint edits at the front of the queue, and put
 /// the first other message and everything behind it back in order. A message that
-/// arrives after this drain is served on its own.
-fn coalesce(edit: &mut Edit<'_>)
+/// arrives after this drain is served on its own. Returns whether a
+/// [`Request::Interrupt`] is queued: the stop just observed then answers it.
+fn coalesce(edit: &mut Edit<'_>) -> bool
 {
     let mut queued = std::mem::take(edit.deferred);
     while let Ok(message) = edit.inbox.try_recv() {
@@ -241,8 +244,11 @@ fn coalesce(edit: &mut Edit<'_>)
             other => {
                 edit.deferred.push_back(other);
                 edit.deferred.append(&mut queued);
-                return;
+                break;
             }
         }
     }
+    edit.deferred
+        .iter()
+        .any(|message| matches!(message, Message::Request(request, _) if matches!(**request, Request::Interrupt)))
 }

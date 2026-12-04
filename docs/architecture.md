@@ -136,6 +136,7 @@ The `ferros-core` crate contains the portable debugging engine. `Session` applie
 ```
 ferros-core/src/
 ├── lib.rs              # Public API and re-exports, #![forbid(unsafe_code)]
+├── controller/         # Front-end Controller worker thread, live breakpoint edits, stdio capture
 ├── session/            # Session: the portable engine (policy)
 │   ├── mod.rs          # State machine, thread selection, registers, memory
 │   ├── lifecycle.rs    # launch, attach, detach, resume, wait
@@ -605,7 +606,7 @@ The `ferros-mir` crate will integrate with Rust compiler internals to provide:
 
 ### Remote Debugging
 
-`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages (and the DAP messages) and does no I/O. The Debug Adapter Protocol (DAP) server `ferros dap` is implemented over stdio, with an optional `--port` TCP listener (one client) for adapter debugging; its session lifecycle is in, and breakpoints, execution control, stacks and variables are later tasks of epic #362. JSON-lines mode (`--json`, batch or interactive) and the JSON-RPC loop (`ferros rpc`) are implemented as [`docs/design/interface-layer.md`](design/interface-layer.md) describes; both use stdio, and a TCP transport for JSON-RPC is out of Phase 3 scope.
+`ferros-protocol` is a types-only crate: it defines the JSON contract v1 messages (and the DAP messages) and does no I/O. The Debug Adapter Protocol (DAP) server `ferros dap` is implemented over stdio, with an optional `--port` TCP listener (one client) for adapter debugging, covering lifecycle, breakpoints, execution control, `stackTrace`, `scopes` (`Locals`, `Statics`, `Registers`), paged `variables`, and `evaluate`. JSON-lines mode (`--json`, batch or interactive) and the JSON-RPC loop (`ferros rpc`) are implemented as [`docs/design/interface-layer.md`](design/interface-layer.md) describes; both use stdio, and a TCP transport for JSON-RPC is out of Phase 3 scope.
 
 ### Performance Optimizations
 

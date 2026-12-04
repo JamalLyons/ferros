@@ -10,7 +10,7 @@ use std::time::Duration;
 use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockStop, arm64_registers};
 use ferros_core::backend::{BackendError, LaunchSpec, ResumeRequest, StopEvent};
 use ferros_core::controller::{
-    Controller, ControllerEvent, ControllerOptions, Request, Response, ResumeMode, SessionTask, Target,
+    Controller, ControllerEvent, ControllerOptions, Released, Request, Response, ResumeMode, SessionTask, Target,
 };
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::{Address, ProcessId};
@@ -527,20 +527,21 @@ fn a_failed_detach_ahead_of_an_interrupt_publishes_the_held_stop_once()
     assert_eq!(status.state, SessionState::Stopped);
 }
 
-/// A `Kill` ahead of a queued interrupt is served against the edit's held stop: the kill
-/// publishes `Exited` and the interrupt gets `NotAttached`. No `Stopped` is published.
+/// A `Release` of an attached process ahead of a queued interrupt is served against the
+/// edit's held stop, so it detaches (a running attached process would only be left to the
+/// session's drop). The interrupt then gets `NotAttached`, and no `Stopped` is published.
 #[test]
-fn an_interrupt_queued_behind_a_kill_does_not_publish_a_live_edit_stop()
+fn an_interrupt_queued_behind_an_attached_release_does_not_claim_a_live_edit_stop()
 {
     let mock = mock();
     let controller = spawn(&mock, Duration::from_millis(10));
-    controller.start(launch()).expect("launch");
+    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
     continue_running(&controller);
 
     let (release, blocker) = block_worker(&controller);
     let requester = controller.requester();
     let edit = requester.submit(Request::SetBreakpoint(BreakpointLocation::Address(SITE)));
-    let kill = requester.submit(Request::Kill);
+    let released = requester.submit(Request::Release);
     let interrupt = requester.submit(Request::Interrupt);
     release.send(()).expect("release the worker");
     blocker.join().expect("blocking task");
@@ -549,16 +550,16 @@ fn an_interrupt_queued_behind_a_kill_does_not_publish_a_live_edit_stop()
         edit.recv_timeout(EVENT_TIMEOUT).expect("edit answered"),
         Ok(Response::Breakpoint(_))
     ));
-    assert!(matches!(
-        kill.recv_timeout(EVENT_TIMEOUT).expect("kill answered"),
-        Ok(Response::Killed(_))
-    ));
+    match released.recv_timeout(EVENT_TIMEOUT).expect("release answered") {
+        Ok(Response::Released(Some(Released::Detached(ProcessId(4242))))) => {}
+        other => panic!("release after the edit: {other:?}"),
+    }
     match interrupt.recv_timeout(EVENT_TIMEOUT).expect("interrupt answered") {
         Err(DebuggerError::NotAttached) => {}
-        other => panic!("interrupt after the kill: {other:?}"),
+        other => panic!("interrupt after the release: {other:?}"),
     }
-    assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
     assert_quiet(&controller);
+    assert_eq!(interrupt_calls(&mock), 1, "only the edit's interrupt");
 }
 
 #[test]

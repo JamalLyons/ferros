@@ -7,7 +7,8 @@ use ferros_core::{Address, Backend, BackendError, ResumeRequest, StopEvent, Thre
 use ferros_macos::diagnostics;
 use ferros_tests::Fixture;
 use ferros_tests::arm64::{Flow, TRAP, flow};
-use ferros_tests::harness::Debuggee;
+use ferros_tests::control::ControlDir;
+use ferros_tests::harness::{Debuggee, TestContext};
 use ferros_tests::symbols::function_address;
 
 /// How long a test waits for a stop.
@@ -338,4 +339,32 @@ pub(crate) fn stop_before_second_spawn(d: &mut Debuggee, fixture: &Fixture)
     let newborn_pc = pc_of(d, newborn);
     assert_eq!(raw_instruction_at(d, newborn_pc), BRK);
     (creator, suspended, newborn)
+}
+
+/// Launch `spawn_thread` gated (see the fixture), with `open` gates already open, so no
+/// step waits on the clock. `spawn` lets `main` reach `spawn_later`; `spawn-second` lets
+/// it go on to `spawn_second` at once. Keep the returned directory for the whole test.
+pub(crate) fn launch_spawn_thread(
+    t: &TestContext,
+    fixture: &Fixture,
+    backend: Option<ferros_macos::MacOSBackend>,
+    open: &[&str],
+) -> (Debuggee, ControlDir)
+{
+    let control = ControlDir::with_open(open);
+    let gate = control.gate_arg();
+    let d = match backend {
+        Some(backend) => t.launch_with_backend(fixture, &[&gate], backend),
+        None => t.launch_with_args(fixture, &[&gate]),
+    };
+    (d, control)
+}
+
+/// Open every remaining `spawn_thread` gate, so the fixture creates its second worker,
+/// lets every worker return and prints `workers finished` once it runs.
+pub(crate) fn let_spawn_thread_finish(control: &ControlDir)
+{
+    for gate in ["spawn", "spawn-second", "exit"] {
+        control.release(gate);
+    }
 }

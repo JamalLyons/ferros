@@ -1,0 +1,75 @@
+# PR rubric
+
+Fixed rules every agent pull request is scored against (issue #372). `scripts/score-pr.sh` (`just score-pr <PR>`) checks each rule and prints its status with evidence. The verdict is only the roll-up of rule results, never a separate overall judgment.
+
+Statuses:
+
+- `pass`: the evidence shows the rule holds.
+- `fail`: the evidence shows the rule is broken.
+- `na`: the rule does not apply to this diff.
+- `review`: the script cannot decide. A reviewer reads the evidence and records pass or fail with a reason.
+
+Verdict: any `fail` is `fail`; else any `review` is `review`; else `pass`. Exit status 0, 1, 2 for those three verdicts.
+
+During the first five scored PRs the verdict is advisory. After that, a `fail` blocks merge until it is fixed or a reviewer records why it does not apply.
+
+## Adding a rule
+
+When a reviewer catches a problem a passing score missed, add a rule here with an `Origin` naming that PR or issue, give it a check in `scripts/score-pr.sh` (or mark it judgment), and add a fixture case to `scripts/tests/score-pr.sh` that fails on that problem. Never renumber rules; retire one by marking it retired.
+
+## Rules
+
+### R1: Platform boundary
+- Holds when: `just check-boundary` passes at the PR head (`AGENTS.md`, Conventions; ADR 0001).
+- Evidence: `--run-checks` exit status, a cited `just check` on the head SHA, or a passing `build-linux` or `macos` CI job on the head.
+- N/A: no `.rs`, `Cargo.toml` or `Cargo.lock` change.
+- Origin: `AGENTS.md` boundary rule.
+
+### R2: Checks pass on the exact head
+- Holds when: the five pre-commit checks (`just check`) pass on the head commit. Local `just check` is the merge gate; CI on the same SHA is also evidence.
+- Evidence: in order, `--run-checks` exit status; the PR body naming `just check` and the head's short SHA; the `macos` and `integration-macos` CI jobs on the head. A failing CI job on the head fails the rule.
+- N/A: no change under Rust, `scripts/` or `.cargo/`.
+- Origin: `AGENTS.md`, Test.
+
+### R3: Engine change has an integration test
+- Holds when: a change under `crates/ferros-core/src` or `crates/ferros-macos/src` comes with a `.rs` change under `crates/ferros-tests`.
+- Evidence: the changed test files. A PR body saying "no engine change" turns a fail into `review`: a reviewer confirms the change is not behavioral (comments, docs, renames).
+- N/A: no engine source changed.
+- Origin: `AGENTS.md`, Rule.
+
+### R4: No bare `#[ignore]`
+- Holds when: every added `#[ignore]` has a reason that names an issue (`#[ignore = "... #N"]`).
+- Evidence: file and line of each added ignore.
+- N/A: no ignore added.
+- Origin: `AGENTS.md`, Rule ("keeps its test as `#[ignore = "..."]` with a comment naming the fixing issue").
+
+### R5: No dropped tests
+- Holds when: no `#[test]` function is removed. A test that still exists somewhere at the head (moved or renamed file) passes.
+- Evidence: names of removed tests not found at the head.
+- N/A: no test function removed.
+- Limits: a renamed test function reads as dropped; a reviewer can overrule with the new name. Loosened assertions are not detected: R6 and code review cover them.
+- Origin: `AGENTS.md`, Rule ("never delete it").
+
+### R6: Fail-then-pass evidence
+- Holds when: the new or changed tests fail without the change and pass with it.
+- Evidence: the PR body quotes failing-before output or names a `just mutants` run; or `--mutants` runs `just mutants` on the PR's base and finds no missed mutant.
+- N/A: no engine or test change.
+- Origin: #366 (a 20,000-iteration test that passed with and without its fix), fixed by #370.
+
+### R7: PR links its issue
+- Holds when: the body has `Closes #N` (or `Fixes`/`Resolves`) or `Part of #N`. Text inside HTML comments, such as the PR template's prompt, does not count.
+- Evidence: the matched link.
+- N/A: never.
+- Origin: `.github/pull_request_template.md`.
+
+### R8: Diff stays in scope
+- Holds when: every changed file is under the linked issue's `## Owned paths` list. Small related fixes just outside are allowed; a reviewer rules on each listed file.
+- Evidence: files outside the owned paths (`review`), or all inside (`pass`).
+- N/A: no linked issue body, or the issue lists no owned paths.
+- Origin: workforce issue format (`create-workforce-epic`).
+
+### R9: Docs match behavior
+- Holds when: a front-end change (`crates/ferros/src`: CLI, REPL, JSON, RPC, DAP) is reflected in README, `--help`, `docs/` and the website where they describe it.
+- Evidence: docs files changed with it (`pass`), or `review` with the changed front-end files. The reviewer runs `just docs-drift` and checks the claims the change touches.
+- N/A: no front-end change.
+- Origin: `docs-drift` skill.

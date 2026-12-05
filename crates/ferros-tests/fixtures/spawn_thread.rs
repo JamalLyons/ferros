@@ -69,7 +69,7 @@ fn spawn_later(gate: Option<&Path>)
         std::fs::write(directory.join("second-ready"), b"ready").expect("write the second ready file");
         wait_for_gate(directory, "spawn-second");
     } else {
-        // Longer than the birth-hold quiet period, so that wait observes only the first thread.
+        // Ungated runs only: a pause between the two creates.
         thread::sleep(Duration::from_millis(1500));
     }
     spawn_second(gate);

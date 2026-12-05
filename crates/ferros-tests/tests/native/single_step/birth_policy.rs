@@ -28,14 +28,12 @@ fn thread_created_before_pthread_is_published_stays_at_the_trap()
             "pthread was already published at the launch stop: {images:?}"
         );
         let main = backend(&mut d).threads().expect("threads")[0];
+        let before = thread_ids_now(&d);
         backend(&mut d)
             .resume(&ResumeRequest::all(ThreadAction::Suspend).with_thread(main, ThreadAction::Continue))
             .expect("resume from the entry stop");
-        assert!(
-            !d.wait_for_stdout("new worker ran", BIRTH_QUIET),
-            "a thread ran before pthread's entry was trapped, stdout: {}",
-            d.stdout()
-        );
+        // main's first `thread::spawn` is the newborn; main then blocks on a barrier with it.
+        wait_for_held_newborns(&d, &before, 1, "new worker ran");
         let stray = backend(&mut d).wait(Some(Duration::from_millis(50))).expect("wait");
         if let Some(event) = stray {
             panic!(
@@ -263,12 +261,9 @@ fn breakpoint_on_main_is_reported_while_the_entry_trap_is_armed()
             "the executable entry trap swallowed the breakpoint on it"
         );
         d.remove_breakpoint(id).expect("remove the entry breakpoint");
+        let before = thread_ids_now(&d);
         backend(&mut d).resume(&from_launch).expect("resume main");
-        assert!(
-            !d.wait_for_stdout("new worker ran", BIRTH_QUIET),
-            "a thread ran after the entry breakpoint, stdout: {}",
-            d.stdout()
-        );
+        wait_for_held_newborns(&d, &before, 1, "new worker ran");
         backend(&mut d).interrupt().expect("interrupt");
         assert!(matches!(
             backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),

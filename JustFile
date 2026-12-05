@@ -335,11 +335,7 @@ mutants BASE="trunk" *ARGS:
     # Kill fixtures a mutant leaked from the scratch copy (cargo-mutants builds under
     # $work, so their executables start with that path), then remove the copy.
     cleanup() {
-        ps -axo pid=,command= | awk -v prefix="$work/" '
-            index($2, prefix) == 1 && index($2, "/ferros-fixture-") > 0 { print $1, $2 }
-        ' | while read -r pid exe; do
-            kill -9 "$pid" 2>/dev/null && echo "killed leaked fixture $pid $exe"
-        done
+        sh tools/ferros-dev/run.sh reap --prefix "$work/" || true
         rm -rf -- "$work"
     }
     trap cleanup EXIT
@@ -355,9 +351,10 @@ mutants BASE="trunk" *ARGS:
     # unmutated tree already fails its tests.
     exit "$status"
 
-# Kill fixture processes leaked by this worktree only (other worktrees keep theirs)
+# Kill fixture processes leaked by this worktree only (other worktrees keep theirs).
+# `ferros-dev reap`: kills executables under this worktree's target/ named ferros-fixture-*.
 kill-fixtures:
-    @sh scripts/kill-worktree-fixtures.sh
+    @sh tools/ferros-dev/run.sh reap
 
 # Worktree disk usage: `just storage` reports; `just storage clean --all --apply` cleans.
 # `ferros-dev storage` (tools/ferros-dev, Foundation only); see CONTRIBUTING.md, Disk usage.

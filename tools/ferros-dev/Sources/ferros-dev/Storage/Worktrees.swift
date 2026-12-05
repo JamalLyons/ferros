@@ -69,17 +69,7 @@ extension Storage {
     /// Executable paths of every running ferros fixture process (any worktree), read from
     /// the process table directly instead of spawning `ps`.
     static func runningFixtures() -> [String] {
-        var pids = [pid_t](repeating: 0, count: 16_384)
-        let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
-        guard count > 0 else { return [] }
-        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        var result: [String] = []
-        for pid in pids.prefix(count) where pid > 0 {
-            guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { continue }
-            let exe = String(cString: path)
-            if exe.contains("/ferros-fixture-") { result.append(exe) }
-        }
-        return result
+        Reap.processes().map(\.path).filter { $0.contains("/ferros-fixture-") }
     }
 
     /// Newest of: HEAD reflog (creation, commit, checkout, reset) and the files git reports
@@ -113,8 +103,8 @@ extension Storage {
         let live = worktrees.filter(\.exists)
         let fixtures = runningFixtures()
         for wt in live {
-            let prefix = wt.target + "/"
-            wt.fixtures = fixtures.filter { $0.hasPrefix(prefix) }
+            let prefix = Reap.canonical(wt.target)
+            wt.fixtures = fixtures.filter { Reap.matches(path: $0, prefix: prefix) }
         }
         markMerged(worktrees, repo: repo, base: base)
 

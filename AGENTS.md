@@ -117,7 +117,7 @@ It prints nothing and exits 1 when none match; it also lists other worktrees' fi
 ```sh
 just kill-fixtures
 ```
-It prints each process it kills; exits 0 when none match. Do not use `pkill -f ferros-fixture-`: it also kills fixtures that agents in other worktrees are debugging and fails their runs.
+It runs `ferros-dev reap` (process table, not `ps`), prints `killed <pid> <path>` for each process, and exits 0 when none match. Do not use `pkill -f ferros-fixture-`: it also kills fixtures that agents in other worktrees are debugging and fails their runs.
 
 ## Parallel worktrees
 Agents work in parallel git worktrees. A worktree not made by `wt switch -c` has an empty `target/`: run `wt step copy-ignored` once before the first build. Disk cleanup must not pass `--worktrees`, `--targets`, or `--discard-dirty` unless asked, and must pass `--ignore` for this worktree. Setup and flags: [Parallel worktrees](CONTRIBUTING.md#parallel-worktrees).

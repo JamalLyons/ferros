@@ -36,6 +36,7 @@ final class RouterTests: XCTestCase {
             XCTAssertTrue(sink.err.isEmpty)
             XCTAssertEqual(sink.out.count, 1)
             XCTAssertTrue(sink.out[0].contains("\n  storage  "), sink.out[0])
+            XCTAssertTrue(sink.out[0].contains("\n  reap     "), sink.out[0])
         }
     }
 

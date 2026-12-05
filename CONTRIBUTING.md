@@ -252,6 +252,7 @@ Speed: a full scan of about 80 worktrees (280k files) takes about 1.8 s cold and
 
 - `Sources/FerrosDevKit/`: shared helpers (process running, terminal output and tables, worktree discovery) and the router.
 - `Sources/ferros-dev/main.swift`: the subcommand table. A new subcommand is one file under `Sources/ferros-dev/Commands/` plus one line in that table; its tests go in `Tests/ferros-devTests/<Name>Tests.swift`.
+- Subcommands: `storage` (disk usage; see [Disk usage](#disk-usage)) and `reap` (`just kill-fixtures`: SIGKILL fixture processes whose executable is under this worktree's `target/`, or `--prefix <dir>`; `--dry-run` lists them). `reap` reads the process table (`proc_listallpids`, `proc_pidpath`), so worktree paths with spaces work, and a sibling worktree whose name shares a prefix (`wt` and `wt2`) is never matched.
 - `just test-tools` runs `swift test --package-path tools/ferros-dev` (XCTest). CI runs it in the `tools-macos` job.
 
 ---

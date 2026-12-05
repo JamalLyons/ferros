@@ -21,7 +21,8 @@ test = "just test"
 [[pre-merge]]
 integration = "just test-integration"
 
-# Kill fixtures this worktree leaked before deleting it. Unlike
+# Kill fixtures this worktree leaked before deleting it (`ferros-dev reap`). Unlike
 # `pkill -f ferros-fixture-`, this leaves other worktrees' test runs alone.
+# Variables are shell-escaped by Worktrunk, so paths with spaces work.
 [pre-remove]
-fixtures = "sh scripts/kill-worktree-fixtures.sh {{ worktree_path }}"
+fixtures = "sh tools/ferros-dev/run.sh reap --prefix {{ worktree_path }}/target/"

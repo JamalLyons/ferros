@@ -73,6 +73,8 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 ## `src/objfile/`
 - `mod.rs`: `ObjectFormat` (ADR 0001).
 - `contents.rs`: bytes a format reads (layout, build id, symbols, DWARF, CFI, unwind hints).
+- `mapping.rs`: `ImageMapping` and `ImageSegment` (file to runtime addresses).
+- `load_inputs.rs`: `LoadInputs`, retry stamps for failed loads.
 - `mock.rs`: `MockObjectFormat` (`test-util`).
 
 ## `src/runtime/`
@@ -88,7 +90,6 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `frames.rs`: compilation unit and logical frames for a lookup.
 - `unwind.rs`: stack walk (CFI, unwind hints, frame-pointer chain).
 - `demangle.rs`: Rust and C++ demangling.
-- `load_inputs.rs`: retry stamps for failed loads.
 
 ## `src/arch/`
 - `mod.rs`: instruction-set module root.

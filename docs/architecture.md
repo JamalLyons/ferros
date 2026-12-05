@@ -540,7 +540,7 @@ Two backends exist:
 4. `ferros-core` names no system library and no kernel signal-frame layout: they come from the platform's `runtime::TargetRuntime` ([#201](https://github.com/JamalLyons/ferros/issues/201)).
 5. Engine behaviour is tested twice: against `MockBackend` in `ferros-core`, and against real fixture processes in `crates/ferros-tests`.
 
-The rules are enforced by `just check-boundary` ([`scripts/check-boundary.sh`](../scripts/check-boundary.sh)), which CI runs on both the Ubuntu and the macOS runner, and by [`crates/ferros-tests/tests/platform_boundary.rs`](../crates/ferros-tests/tests/platform_boundary.rs).
+The rules are enforced by `just check-boundary` ([`scripts/check-boundary.sh`](../scripts/check-boundary.sh)), which CI runs on both the Ubuntu and the macOS runner, and by [`crates/ferros-tests/tests/platform_boundary.rs`](../crates/ferros-tests/tests/platform_boundary.rs). The same recipe runs [`crates/ferros-tests/tests/core_layers.rs`](../crates/ferros-tests/tests/core_layers.rs), which keeps `ferros-core`'s lowest modules below the DWARF layer: `types` names neither `objfile` nor `symbols`, and `objfile` does not name `symbols`.
 
 ### How to Add a Platform
 

@@ -47,9 +47,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::image::{BinaryImage, ImageDescriptor, ImageId};
-use super::load_inputs::LoadInputs;
 use crate::error::{DebuggerError, Result};
-use crate::objfile::{ImageSlice, ObjectFormat};
+use crate::objfile::{ImageSlice, LoadInputs, ObjectFormat};
 use crate::types::{Address, BuildIdentity, FunctionParameter, SourceLocation, SymbolName, same_build};
 
 /// Cached symbol metadata for a given address.

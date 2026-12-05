@@ -39,7 +39,6 @@ pub(crate) mod frames;
 pub(crate) mod functions;
 pub(crate) mod image;
 pub(crate) mod lines;
-pub(crate) mod load_inputs;
 pub(crate) mod unwind;
 
 // Shared type aliases
@@ -47,7 +46,7 @@ pub(crate) type OwnedReader = EndianArcSlice<RunTimeEndian>;
 pub(crate) type OwnedDwarf = Dwarf<OwnedReader>;
 
 // The public surface of this module. The submodules are crate-internal; image layout types
-// are named through `objfile` (`ImageMapping`, `ImageSegment`), the memory reader through
+// live in `objfile` (`ImageMapping`, `ImageSegment`), the memory reader in
 // `runtime` (`MemoryAccess`), and the unwinder through `test_util`.
 pub use cache::{SymbolCache, SymbolFrame, Symbolication};
 pub use functions::FunctionAddress;

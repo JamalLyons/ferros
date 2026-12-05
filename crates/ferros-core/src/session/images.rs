@@ -8,9 +8,8 @@ use super::Session;
 use super::stack::BackendTarget;
 use crate::backend::{BackendError, ImageRole, LoadedImage};
 use crate::error::{DebuggerError, Result};
-use crate::objfile::{ImageSlice, MappedImage, MappedSymbols, ObjectFormat, SymbolIndex, SymbolKey};
+use crate::objfile::{ImageMapping, ImageSlice, MappedImage, MappedSymbols, ObjectFormat, SymbolIndex, SymbolKey};
 use crate::symbols::cache::ImageLoadInputs;
-use crate::symbols::image::ImageMapping;
 use crate::symbols::{ImageDescriptor, ImageId, SymbolCache};
 use crate::types::{Address, BuildIdentity, same_build};
 

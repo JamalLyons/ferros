@@ -102,7 +102,10 @@ fn attach(server: &mut Server, request: &Request) -> Reply
 }
 
 /// The spec of a `launch`: stdin is the null device (DAP forwards no input), the program
-/// gets a process group of its own, and the stdout and stderr specs are set by the capture.
+/// leads a session and process group of its own, and the stdout and stderr specs are set
+/// by the capture. Its own session lets `disconnect` with `suspendDebuggee` leave it
+/// stopped: when the adapter exits its group is not orphaned, so the kernel sends it no
+/// `SIGHUP` (#535).
 fn launch_spec(arguments: LaunchArguments) -> LaunchSpec
 {
     let cwd = arguments.cwd.map(PathBuf::from);
@@ -114,7 +117,7 @@ fn launch_spec(arguments: LaunchArguments) -> LaunchSpec
     let mut spec = LaunchSpec::new(program)
         .args(arguments.args)
         .environment(environment(arguments.env))
-        .process_group(ProcessGroup::New)
+        .process_group(ProcessGroup::NewSession)
         .stdin(StdioSpec::Null);
     if let Some(cwd) = cwd {
         spec = spec.cwd(cwd);
@@ -240,14 +243,10 @@ fn threads(server: &mut Server, _request: &Request) -> Reply
 
 /// End the session: kill the debuggee when `terminateDebuggee` says so (by default a
 /// launched one), otherwise detach it so it keeps running, or stays stopped with
-/// `suspendDebuggee`. Every event the controller published up to the kill or detach (the
-/// program's last output, its exit) is written, then `terminated`, then the response: a
-/// client ends the session at the response and may not read what follows it.
-///
-/// `suspendDebuggee` is refused, before anything changes, for a launched program that is
-/// not terminated: ferros is its parent and started it in a new process group, so once
-/// the adapter exits the group is orphaned with a stopped member, and the kernel's
-/// `SIGHUP` would end the program anyway.
+/// `suspendDebuggee` (an attached or a launched one: see [`launch_spec`]). Every event
+/// the controller published up to the kill or detach (the program's last output, its
+/// exit) is written, then `terminated`, then the response: a client ends the session at
+/// the response and may not read what follows it.
 fn disconnect(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: DisconnectArguments = arguments(request)?;
@@ -255,16 +254,9 @@ fn disconnect(server: &mut Server, request: &Request) -> Reply
         server.finished = true;
         return Ok(None);
     };
-    let launched = debuggee.launched;
     let status = debuggee.controller.status().map_err(|error| error.to_string())?;
-    let terminate = arguments.terminate_debuggee.unwrap_or(launched);
+    let terminate = arguments.terminate_debuggee.unwrap_or(debuggee.launched);
     let suspend = arguments.suspend_debuggee.unwrap_or(false);
-    if status.pid.is_some() && !terminate && suspend && launched {
-        return Err(
-            "suspendDebuggee is supported only for an attached process; a launched one can be terminated or left running"
-                .to_owned(),
-        );
-    }
     server.finished = true;
     if status.pid.is_some() {
         if terminate {

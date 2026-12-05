@@ -197,3 +197,65 @@ fn disconnect_with_suspend_debuggee_leaves_an_attached_program_stopped()
         assert!(status.success(), "the resumed program exited with {status}");
     });
 }
+
+/// #535: `disconnect` with `suspendDebuggee` on a launched, running program leaves it
+/// stopped after the adapter exits: the launch put it in a session of its own, so the
+/// adapter's exit does not orphan its group and the kernel sends it no `SIGHUP`. It
+/// stays in state `T` past its opened exit gate, and `SIGCONT` lets it run on and exit.
+#[test]
+fn disconnect_with_suspend_debuggee_leaves_a_launched_program_stopped()
+{
+    use std::time::{Duration, Instant};
+
+    use crate::lifecycle::{TIMEOUT, process_state, signal};
+
+    run(|t| {
+        let tag = t.tag();
+        let (_, gate) = t.scratch_file("ferros-dap-launch-suspend", ".gate");
+        let gate_path = gate.to_str().expect("UTF-8 gate path").to_owned();
+        let mut dap = DapClient::start();
+
+        assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+        let launch = dap.request(
+            "launch",
+            json!({
+                "program": fixture!("loop_counter").path(),
+                "args": ["0", "--exit-gate", gate_path, tag.as_str()],
+            }),
+        );
+        assert_eq!(launch["success"], true, "{launch}");
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+        dap.wait_event("continued");
+        let pids = harness::tagged_pids(tag.as_str());
+        assert_eq!(pids.len(), 1, "one launched program: {pids:?}");
+        let pid = pids[0];
+
+        let disconnect = dap.request("disconnect", json!({"terminateDebuggee": false, "suspendDebuggee": true}));
+        assert_eq!(disconnect["success"], true, "{disconnect}");
+        // The adapter exits: the program loses its parent.
+        drop(dap);
+
+        std::fs::write(&gate, b"exit\n").expect("open exit gate");
+        for sample in 0..6 {
+            if sample != 0 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let state = process_state(pid);
+            assert!(
+                state.starts_with('T'),
+                "the launched program is not stopped after the adapter exited (state {state:?})"
+            );
+        }
+
+        signal(pid, "-CONT");
+        let deadline = Instant::now() + TIMEOUT;
+        while !harness::process_is_gone(pid) {
+            assert!(
+                Instant::now() < deadline,
+                "SIGCONT did not resume it: state {}",
+                process_state(pid)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+}

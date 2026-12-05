@@ -211,6 +211,13 @@ pub enum ProcessGroup
 {
     /// Create a group whose ID is the new process's ID (`setpgid(0, 0)`).
     New,
+    /// Create a session and a group, both led by the new process (`setsid()`). It has
+    /// no controlling terminal. Its group stays the same when the debugger exits, so a
+    /// program left stopped is not sent the hangup a group with a stopped member gets
+    /// when it loses its last parent outside the group in the same session. The other
+    /// side: its own `SIGTSTP`, `SIGTTIN` and `SIGTTOU` at their default action are
+    /// discarded, as for any group with no such parent.
+    NewSession,
 }
 
 /// Description of a program to start with [`Backend::launch`](super::Backend::launch).

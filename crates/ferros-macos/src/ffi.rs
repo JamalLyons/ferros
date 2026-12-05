@@ -659,6 +659,9 @@ pub mod spawn_flags
     /// Apply the process group selected by `posix_spawnattr_setpgroup`.
     pub const POSIX_SPAWN_SETPGROUP: c_short = 0x0002;
 
+    /// Make the child the leader of a new session and process group (`setsid`).
+    pub const POSIX_SPAWN_SETSID: c_short = 0x0400;
+
     /// Start the process in a suspended state
     ///
     /// When this flag is set, the spawned process will be created but will not

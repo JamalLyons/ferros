@@ -101,8 +101,18 @@ enum Reap {
     /// Every running process with its executable path, read from the process table.
     /// Processes whose path cannot be read (exited, or not ours to inspect) are skipped.
     static func processes() -> [(pid: pid_t, path: String)] {
-        var pids = [pid_t](repeating: 0, count: 16_384)
-        let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
+        // proc_listallpids fills at most the buffer and returns how many it wrote, so a
+        // full buffer may be truncated: size it from the current count and grow until
+        // there is room to spare.
+        var capacity = max(Int(proc_listallpids(nil, 0)) + 256, 1024)
+        var pids: [pid_t] = []
+        var count = 0
+        while true {
+            pids = [pid_t](repeating: 0, count: capacity)
+            count = Int(proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.size)))
+            guard count >= capacity else { break }
+            capacity *= 2
+        }
         guard count > 0 else { return [] }
         var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         var result: [(pid: pid_t, path: String)] = []
@@ -117,7 +127,9 @@ enum Reap {
     static func defaultPrefix() -> String? {
         let top = git(FileManager.default.currentDirectoryPath, "rev-parse", "--show-toplevel")
         guard top.ok, !top.text.isEmpty else { return nil }
-        return directoryPrefix(canonical(top.text)) + "target/"
+        // Resolve target/ itself, as `--prefix` and storage do: a symlinked target/ is
+        // reported by the process table at its real path.
+        return directoryPrefix(canonical(directoryPrefix(top.text) + "target"))
     }
 
     static func main(_ args: [String]) -> Int32 {

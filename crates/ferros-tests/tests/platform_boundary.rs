@@ -1416,6 +1416,110 @@ fn has_file_map(text: &str) -> bool
         .any(|heading| heading.trim_start_matches('#').trim() == "Map of this file")
 }
 
+/// Extract the section name from a `// ---- <section> ----` marker line.
+fn parse_section_marker_line(line: &str) -> Option<&str>
+{
+    let inner = line.trim().strip_prefix("// ---- ")?.strip_suffix(" ----")?;
+    let name = inner.trim();
+    (!name.is_empty() && name == inner && !name.contains("----")).then_some(name)
+}
+
+/// Extract every `---- <section> ----` marker from one `//!` doc line.
+fn extract_map_markers(doc_line: &str, out: &mut Vec<String>)
+{
+    let mut rest = doc_line;
+    while let Some(start) = rest.find("---- ") {
+        let after_prefix = &rest[start + "---- ".len()..];
+        let Some(end) = after_prefix.find(" ----") else {
+            break;
+        };
+        let candidate = &after_prefix[..end];
+        let trimmed = candidate.trim();
+        if !trimmed.is_empty() && trimmed == candidate && !candidate.contains('`') && !candidate.contains("----") {
+            out.push(trimmed.to_owned());
+        }
+        rest = &after_prefix[end + " ----".len()..];
+    }
+}
+
+/// Section markers listed under the `Map of this file` heading in `text`'s leading `//!` docs.
+fn map_section_markers(text: &str) -> Vec<String>
+{
+    let mut in_map = false;
+    let mut markers = Vec::new();
+    for doc in text.lines().map_while(|line| line.trim_start().strip_prefix("//!")) {
+        let trimmed = doc.trim();
+        if let Some(heading) = trimmed.strip_prefix('#') {
+            if heading.trim_start_matches('#').trim() == "Map of this file" {
+                in_map = true;
+                continue;
+            }
+            if in_map {
+                break;
+            }
+        } else if in_map {
+            extract_map_markers(doc, &mut markers);
+        }
+    }
+    markers
+}
+
+/// Section marker lines (`// ---- <section> ----`) in `text`, in source order.
+fn file_section_markers(text: &str) -> Vec<String>
+{
+    text.lines()
+        .filter_map(parse_section_marker_line)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every mismatch between a `Map of this file` section list and the `// ---- <section> ----`
+/// marker lines in that file.
+fn file_map_marker_mismatches(files: &[(PathBuf, String)]) -> Vec<String>
+{
+    let mut errors = Vec::new();
+    for (path, text) in files {
+        if !has_file_map(text) {
+            continue;
+        }
+        let map_markers = map_section_markers(text);
+        let file_markers = file_section_markers(text);
+        if map_markers.is_empty() {
+            errors.push(format!(
+                "{}: Map of this file lists no section markers (`---- <section> ----`)",
+                path.display()
+            ));
+            continue;
+        }
+        let mut had_set_mismatch = false;
+        for marker in &map_markers {
+            if !file_markers.contains(marker) {
+                errors.push(format!(
+                    "{}: map names section `---- {marker} ----` with no matching `// ---- {marker} ----` line",
+                    path.display()
+                ));
+                had_set_mismatch = true;
+            }
+        }
+        for marker in &file_markers {
+            if !map_markers.contains(marker) {
+                errors.push(format!(
+                    "{}: file has `// ---- {marker} ----` not listed in Map of this file",
+                    path.display()
+                ));
+                had_set_mismatch = true;
+            }
+        }
+        if !had_set_mismatch && map_markers != file_markers {
+            errors.push(format!(
+                "{}: Map of this file section order ({map_markers:?}) does not match file order ({file_markers:?})",
+                path.display()
+            ));
+        }
+    }
+    errors
+}
+
 /// Every file in `files` (paths relative to `root`, with their text) that is over
 /// [`FILE_LINE_BUDGET`] lines, has no map, and is not in `exempt`, as `path: N lines`.
 fn files_missing_a_map(files: &[(PathBuf, String)], exempt: &[(&str, &str)]) -> Vec<String>
@@ -1514,4 +1618,108 @@ fn file_map_check_flags_only_large_files_without_a_map()
     assert!(is_test_module(Path::new("session/tests.rs")));
     assert!(is_test_module(Path::new("session/tests/stepping.rs")));
     assert!(!is_test_module(Path::new("session/stepping.rs")));
+}
+
+#[test]
+fn file_map_markers_match_their_files()
+{
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
+    let files = implementation_files(root, &cargo_metadata(root));
+    assert!(!files.is_empty(), "no implementation files found");
+    let mismatches = file_map_marker_mismatches(&files);
+    assert!(
+        mismatches.is_empty(),
+        "\nFile map section markers do not match their files:\n{}",
+        mismatches.join("\n")
+    );
+}
+
+#[test]
+fn file_map_marker_check_flags_drift()
+{
+    let matching = "\
+//! Docs.
+//!
+//! ## Map of this file
+//!
+//! - `---- Alpha ----`: `a`.
+//! - `---- Beta ----`: `b`.
+
+// ---- Alpha ----
+fn a() {}
+
+// ---- Beta ----
+fn b() {}
+";
+    let missing_marker = "\
+//! Docs.
+//!
+//! ## Map of this file
+//!
+//! - `---- Alpha ----`: `a`.
+//! - `---- Missing ----`: `b`.
+
+// ---- Alpha ----
+fn a() {}
+";
+    let unlisted_marker = "\
+//! Docs.
+//!
+//! ## Map of this file
+//!
+//! - `---- Alpha ----`: `a`.
+
+// ---- Alpha ----
+fn a() {}
+
+// ---- Extra ----
+fn b() {}
+";
+    let wrong_order = "\
+//! Docs.
+//!
+//! ## Map of this file
+//!
+//! - `---- Beta ----`: `b`.
+//! - `---- Alpha ----`: `a`.
+
+// ---- Alpha ----
+fn a() {}
+
+// ---- Beta ----
+fn b() {}
+";
+    let no_markers_in_map = "\
+//! Docs.
+//!
+//! ## Map of this file
+//!
+//! - `a`.
+
+fn a() {}
+";
+    let no_map = "//! Docs.\nfn f() {}\n";
+
+    let files = vec![
+        (PathBuf::from("a/matching.rs"), matching.to_owned()),
+        (PathBuf::from("a/missing_marker.rs"), missing_marker.to_owned()),
+        (PathBuf::from("a/unlisted_marker.rs"), unlisted_marker.to_owned()),
+        (PathBuf::from("a/wrong_order.rs"), wrong_order.to_owned()),
+        (PathBuf::from("a/no_markers_in_map.rs"), no_markers_in_map.to_owned()),
+        (PathBuf::from("a/no_map.rs"), no_map.to_owned()),
+    ];
+    let report = file_map_marker_mismatches(&files);
+    assert_eq!(
+        report,
+        vec![
+            "a/missing_marker.rs: map names section `---- Missing ----` with no matching `// ---- Missing ----` line"
+                .to_owned(),
+            "a/unlisted_marker.rs: file has `// ---- Extra ----` not listed in Map of this file".to_owned(),
+            "a/wrong_order.rs: Map of this file section order ([\"Beta\", \"Alpha\"]) does not match file order \
+             ([\"Alpha\", \"Beta\"])"
+                .to_owned(),
+            "a/no_markers_in_map.rs: Map of this file lists no section markers (`---- <section> ----`)".to_owned(),
+        ]
+    );
 }

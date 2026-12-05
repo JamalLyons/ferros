@@ -30,20 +30,21 @@
 //!
 //! In source order:
 //!
-//! - Constants: the `brk` and `stp` encodings, the Mach-O header words, the pthread image
+//! - `---- Constants ----`: the `brk` and `stp` encodings, the Mach-O header words, the pthread image
 //!   name and its `ENTRY_SYMBOLS`.
-//! - Types: `BirthEntryWrite`, `BirthInstallError`, `BirthSite`, `BirthSiteUpdate`, `BirthWrite`.
-//! - `BirthPolicy`: stop classification (`is_birth_breakpoint`, `is_notifier`,
+//! - `---- Types ----`: `BirthEntryWrite`, `BirthInstallError`, `BirthSite`, `BirthSiteUpdate`, `BirthWrite`.
+//! - `---- BirthPolicy ----`: stop classification (`is_birth_breakpoint`, `is_notifier`,
 //!   `running_thread_entry`, `emulate_entry`); masking engine reads and writes (`mask_read`,
 //!   `plan_engine_write`, `commit_engine_write`); held, stepping-off and frozen threads
 //!   (`hold`, `note_step_off`, `take_frozen`, `take_owned`); trap installation (`arm`,
 //!   `install_entries`, the entry-notifier bridge) and removal (`disarm`, `disarm_address`,
 //!   `rearm_except`, `rearm_all`).
-//! - `patch`, `overlap`, `emulate_entry_writes`: byte patches and the emulated `stp`.
-//! - Site resolution: `pthread_load_in_notification`, `resolve_pthread_at`,
+//! - `---- Patches and entry emulation ----`: `patch`, `overlap`, `emulate_entry_writes` (byte patches and the emulated `stp`).
+//! - `---- Site resolution ----`: `pthread_load_in_notification`, `resolve_pthread_at`,
 //!   `resolve_main_entry` (`main_entryoff` reads `LC_MAIN`), `resolve_sites`, `sites_from_slice`.
-//! - Image identity: `image_identity`, `walk_uuid`, `matching_slice`, `macho_slices`, then
-//!   `defined_symbol`, `file_instruction`, `read_word`, `read_target`; unit tests in `mod tests`.
+//! - `---- Image identity ----`: `image_identity`, `walk_uuid`, `matching_slice`, `macho_slices`, then
+//!   `defined_symbol`, `file_instruction`, `read_word`, `read_target`.
+//! - `---- Tests ----`: unit tests in `mod tests`.
 
 use std::fs;
 
@@ -60,6 +61,7 @@ use crate::memory::{read_memory, write_memory_all_or_nothing};
 use crate::memory::{read_memory_into, restore_failed_write, write_memory};
 use crate::task::backend_error;
 
+// ---- Constants ----
 /// `brk #0`, the same trap the engine plants for software breakpoints.
 const BRK: [u8; 4] = [0x00, 0x00, 0x20, 0xD4];
 
@@ -76,6 +78,7 @@ const MAX_COMMANDS: usize = 1 << 20;
 const PTHREAD_FILE: &str = "libsystem_pthread.dylib";
 const ENTRY_SYMBOLS: [&str; 2] = ["_thread_start", "_start_wqthread"];
 
+// ---- Types ----
 /// Write boundaries of pthread entry emulation, exposed for integration tests.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +136,7 @@ pub(crate) struct BirthWrite
     sites: Vec<BirthSiteUpdate>,
 }
 
+// ---- BirthPolicy ----
 /// Traps and holds for threads created while the default action is `Suspend`.
 #[derive(Debug, Default)]
 pub(crate) struct BirthPolicy
@@ -605,6 +609,7 @@ impl BirthPolicy
     }
 }
 
+// ---- Patches and entry emulation ----
 fn patch(task: mach_port_t, address: u64, bytes: &[u8; 4]) -> Result<(), String>
 {
     write_memory_all_or_nothing(task, Address::from(address), bytes).map_err(|err| err.to_string())
@@ -700,6 +705,7 @@ fn emulate_entry_writes(
     )))
 }
 
+// ---- Site resolution ----
 fn pthread_load_in_notification(task: mach_port_t, thread: thread_act_t) -> Option<u64>
 {
     let registers = crate::task::read_registers_for_port(ferros_core::types::Architecture::Arm64, thread).ok()?;
@@ -882,6 +888,7 @@ fn sites_from_slice(task: mach_port_t, slice: &[u8], load: u64) -> Result<Vec<Bi
     Ok(sites)
 }
 
+// ---- Image identity ----
 struct ImageIdentity
 {
     cputype: u32,
@@ -1048,6 +1055,7 @@ fn read_target(task: mach_port_t, address: u64, len: usize) -> Result<Vec<u8>, S
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests
 {

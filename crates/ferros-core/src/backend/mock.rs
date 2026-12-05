@@ -65,19 +65,20 @@
 //!
 //! In source order:
 //!
-//! - `arm64_registers`, `MockState`, `MockRegisters`: helpers and the observable state.
-//! - `MockCall`, `MockCallKind`: the recorded call log.
-//! - `MockStop`: one scripted stop and its side effects (`set_pc`, `add_thread`,
+//! - `---- State and helpers ----`: `arm64_registers`, `MockState`, `MockRegisters` (helpers and the observable state).
+//! - `---- Calls ----`: `MockCall`, `MockCallKind` (the recorded call log).
+//! - `---- MockStop ----`: one scripted stop and its side effects (`set_pc`, `add_thread`,
 //!   `write_memory`, `expect_resume`, ...).
-//! - `Inner`: memory regions, threads, script, pending events; byte helpers
+//! - `---- Inner ----`: memory regions, threads, script, pending events; byte helpers
 //!   `read_bytes` / `write_bytes`.
-//! - `impl MockBackend`: builders (`with_thread`, `with_region`, `with_image`, ...), scripting
+//! - `---- impl MockBackend ----`: builders (`with_thread`, `with_region`, `with_image`, ...), scripting
 //!   (`script`, `script_simultaneous`, `script_wins_over_interrupt`,
 //!   `hold_scripted_stops`, `die`, `stop_before_nth_resume`, ...), failure injection
 //!   (`fail_next`, `fail_on_nth`), interrupt shape (`queue_each_interrupt`,
 //!   `drop_interrupts`), mapping changes (`set_images`, `unmap_region`, ...),
 //!   and inspection (`calls`, `take_calls`, `peek_*`).
-//! - `impl Backend for MockBackend`: the contract implementation; unit tests in `mod tests`.
+//! - `---- impl Backend for MockBackend ----`: the contract implementation.
+//! - `---- Tests ----`: unit tests in `mod tests`.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -89,6 +90,7 @@ use super::{
 use crate::arch::{Arch, Arm64};
 use crate::types::{Address, Architecture, MemoryRegion, MemoryRegionId, ProcessId, Registers, ThreadId};
 
+// ---- State and helpers ----
 /// Arm64 register set with every register zero and the 31 general registers (x0-x30)
 /// present, ready to pass to [`MockBackend::with_thread`].
 #[must_use]
@@ -145,6 +147,7 @@ impl From<Registers> for MockRegisters
     }
 }
 
+// ---- Calls ----
 /// One recorded [`Backend`] method call with its arguments.
 ///
 /// Every call is recorded, including calls that fail. `architecture()` is not recorded
@@ -264,6 +267,7 @@ pub enum MockCallKind
     Images,
 }
 
+// ---- MockStop ----
 /// A change to the mock process applied when a [`MockStop`] is delivered.
 #[derive(Debug, Clone)]
 enum Effect
@@ -362,6 +366,7 @@ impl MockStop
     }
 }
 
+// ---- Inner ----
 #[derive(Debug, Clone)]
 struct Region
 {
@@ -638,6 +643,7 @@ impl Inner
     }
 }
 
+// ---- impl MockBackend ----
 impl MockBackend
 {
     /// An arm64 mock with pid 1, no threads, no memory, no images and an empty script.
@@ -1017,6 +1023,7 @@ impl MockBackend
     }
 }
 
+// ---- impl Backend for MockBackend ----
 impl Backend for MockBackend
 {
     fn launch(&mut self, spec: &LaunchSpec) -> BackendResult<ProcessId>
@@ -1341,6 +1348,7 @@ impl Backend for MockBackend
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests
 {

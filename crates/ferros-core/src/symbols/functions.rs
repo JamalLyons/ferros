@@ -58,12 +58,12 @@
 //!
 //! # Map of this file
 //!
-//! - `FunctionAddress`: a lookup result.
-//! - `FunctionIndex`: built by `FunctionIndex::build` from `index_die`, `resolve_name`,
+//! - `---- FunctionAddress ----`: a lookup result.
+//! - `---- FunctionIndex ----`: built by `FunctionIndex::build` from `index_die`, `resolve_name`,
 //!   `function_code`, `entry_base`, and `after_prologue`.
-//! - Name normalization: `normalize`, `normalize_type`, `split_top`, `strip_generics`.
-//! - `impl BinaryImage`: `function_name_at`, `function_index`, `function_addresses`, `function_containing`.
-//! - Tests in `mod tests`.
+//! - `---- Name normalization ----`: `normalize`, `normalize_type`, `split_top`, `strip_generics`.
+//! - `---- impl BinaryImage ----`: `function_name_at`, `function_index`, `function_addresses`, `function_containing`.
+//! - `---- Tests ----`: tests in `mod tests`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
@@ -78,6 +78,7 @@ use super::lines::{LineIndex, SkippedDebugInfo, SourceLookupError, warn_skipped}
 use super::{OwnedDwarf, OwnedReader};
 use crate::types::Address;
 
+// ---- FunctionAddress ----
 /// One function matched by [`BinaryImage::function_addresses`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionAddress
@@ -103,6 +104,7 @@ pub struct FunctionAddress
     pub end: Address,
 }
 
+// ---- FunctionIndex ----
 /// One indexed function (file virtual addresses).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FunctionEntry
@@ -605,6 +607,7 @@ fn after_prologue(lines: &LineIndex, entry: u64, end: u64) -> u64
         .map_or(entry, |row| row.address)
 }
 
+// ---- Name normalization ----
 /// Normalize a demangled function name or a query to path segments (see the module
 /// documentation). `None` for an empty or malformed name: an empty segment, unbalanced
 /// brackets, or nothing left after removing generic arguments.
@@ -753,6 +756,7 @@ fn attr_string(dwarf: &OwnedDwarf, unit: &Unit<OwnedReader>, value: AttributeVal
     Ok(dwarf.attr_string(unit, value)?.to_string_lossy()?.into_owned())
 }
 
+// ---- impl BinaryImage ----
 impl BinaryImage
 {
     /// Return the function name at an exact entry address when the DWARF names agree.
@@ -846,6 +850,7 @@ impl BinaryImage
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests
 {

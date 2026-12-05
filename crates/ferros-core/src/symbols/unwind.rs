@@ -146,15 +146,15 @@
 //!
 //! ## Map of this file
 //!
-//! - `MemoryAccess`: the memory the walk reads.
-//! - `StackUnwinder` and its default runtime.
-//! - `Cursor`, register masks, `UnwindStep`, `Hinted`: state during the walk.
-//! - `StackUnwinder` methods: `new`, `with_runtime`, `unwind`, `unwind_stack`, and the
+//! - `---- MemoryAccess ----`: the memory the walk reads.
+//! - `---- StackUnwinder ----`: `StackUnwinder` and its default runtime.
+//! - `---- Cursor and state ----`: `Cursor`, register masks, `UnwindStep`, `Hinted` (state during the walk).
+//! - `---- StackUnwinder methods ----`: `new`, `with_runtime`, `unwind`, `unwind_stack`, and the
 //!   CFI, leaf, frame-record, signal and register helpers described above.
-//! - `hinted`: which [`UnwindHint`] applies to a lookup address.
-//! - `append_logical_frames`: inlined frames for one physical frame.
-//! - Register helpers (`general_bit`, `read_register_value`, `return_register`); tests in
-//!   `mod tests`.
+//! - `---- Frame and register helpers ----`: `general_bit`, `hinted` (which [`UnwindHint`] applies to
+//!   a lookup address), `append_logical_frames` (inlined frames for one physical frame),
+//!   `read_register_value`, `return_register`.
+//! - `---- Tests ----`: tests in `mod tests`.
 //!
 //! ## References
 //!
@@ -176,6 +176,7 @@ use crate::types::{
     Address, Architecture, FrameId, FrameKind, FrameRegisters, FrameStatus, Registers, StackFrame, StackTrace, ThreadId,
 };
 
+// ---- MemoryAccess ----
 /// Minimal memory accessor required for stack unwinding.
 ///
 /// Implementations return an error for unreadable addresses rather than panicking.
@@ -211,6 +212,7 @@ pub trait MemoryAccess
     }
 }
 
+// ---- StackUnwinder ----
 /// Stack unwinder over CFI and the frame-pointer chain (see the module documentation).
 pub struct StackUnwinder<'a, M>
 {
@@ -223,6 +225,7 @@ pub struct StackUnwinder<'a, M>
 /// The runtime of an unwinder that was given none.
 static NO_RUNTIME: NoRuntime = NoRuntime;
 
+// ---- Cursor and state ----
 /// Register state of one physical frame while walking.
 #[derive(Clone)]
 struct Cursor
@@ -263,6 +266,7 @@ enum Hinted
     },
 }
 
+// ---- StackUnwinder methods ----
 impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
 {
     /// Create a stack unwinder.
@@ -1018,6 +1022,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     }
 }
 
+// ---- Frame and register helpers ----
 /// The `known` bit of an arm64 DWARF register number `x0`-`x30`.
 fn general_bit(register: Register) -> Option<u32>
 {
@@ -1124,6 +1129,7 @@ fn return_register(architecture: Architecture) -> Register
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests
 {

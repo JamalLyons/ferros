@@ -51,15 +51,16 @@
 //!
 //! # Map of this file
 //!
-//! - `MAX_TOKENS`, `Path`, `Expr`, `IndexLiteral`, their `Display` and `write_base`: the parsed path.
-//! - `PathError`: parse and evaluation errors, naming the failing segment.
-//! - `Token`, `tokenize`, `is_name_start`, `word_end`, `name_end`, `qualifier_end`,
-//!   `unexpected`, `Parser`, `parse_index`, `parse_quoted`, `parse_field_index`: the parser.
-//! - `Storage`, `Place`, `evaluate`: the evaluated value the caller formats.
-//! - `Evaluator`, `Value`, `Slice`, `Shape`, the type-name prefixes and
-//!   `starts_with_any`: one step per path segment (`field`, `index`, `deref`,
-//!   `auto_deref`) and the wrapper layouts they follow.
-//! - `member_named`, `raw_pointer_hint`, `check_bounds`, `child`: helpers.
+//! - `---- Parsed path ----`: `MAX_TOKENS`, `Path`, `Expr`, `IndexLiteral`, their `Display` and `write_base`.
+//! - `---- PathError ----`: parse and evaluation errors, naming the failing segment.
+//! - `---- Parser ----`: `Token`, `tokenize`, `is_name_start`, `word_end`, `name_end`, `qualifier_end`,
+//!   `unexpected`, `Parser`, `parse_index`, `parse_quoted`, `parse_field_index`.
+//! - `---- Evaluation types ----`: `Storage`, `Place`, `evaluate` (the evaluated value the caller formats).
+//! - `---- Evaluator ----`: `Evaluator`, `Value`, `Slice`, `Shape`, the type-name prefixes and
+//!   `starts_with_any` (one step per path segment: `field`, `index`, `deref`,
+//!   `auto_deref`, and the wrapper layouts they follow).
+//! - `---- Helpers ----`: `member_named`, `raw_pointer_hint`, `check_bounds`, `child`.
+//! - `---- Tests ----`: unit tests in `mod tests`.
 
 use std::fmt;
 
@@ -75,6 +76,7 @@ use super::types::{Member, PointerKind, RustEnum, TypeId, TypeKind, TypeTable, V
 use crate::error::Result as DebuggerResult;
 use crate::types::Address;
 
+// ---- Parsed path ----
 const MAX_TOKENS: usize = 256;
 
 /// A parsed `print` path.
@@ -186,6 +188,7 @@ fn write_base(f: &mut fmt::Formatter<'_>, base: &Expr) -> fmt::Result
     }
 }
 
+// ---- PathError ----
 /// Why a path could not be parsed or evaluated. Evaluation errors name the segment that
 /// failed, written as the path up to and including it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +254,7 @@ impl fmt::Display for PathError
 
 impl std::error::Error for PathError {}
 
+// ---- Parser ----
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Token<'a>
 {
@@ -602,6 +606,7 @@ fn parse_field_index(text: &str, column: usize) -> Result<u64, PathError>
         .map_err(|_| PathError::syntax(format!("invalid field index `{text}` at column {column}")))
 }
 
+// ---- Evaluation types ----
 /// Where an evaluated value's bytes are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Storage
@@ -646,6 +651,7 @@ pub(crate) fn evaluate(
     }
 }
 
+// ---- Evaluator ----
 struct Evaluator<'a>
 {
     types: &'a TypeTable,
@@ -1347,6 +1353,7 @@ impl Evaluator<'_>
     }
 }
 
+// ---- Helpers ----
 /// The member named `name`. Rust names tuple and tuple-struct fields `__0`, `__1`, ...
 fn member_named<'m>(members: &'m [Member], name: &str) -> Option<&'m Member>
 {
@@ -1416,6 +1423,7 @@ fn child(expr: &Expr, place: &Place, ty: TypeId, offset: u64, size: u64) -> Resu
     Ok(Place { ty, storage })
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests
 {

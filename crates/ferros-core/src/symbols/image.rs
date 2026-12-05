@@ -27,15 +27,15 @@
 //!
 //! ## Map of this file
 //!
-//! - `ImageDescriptor`: what a caller supplies to load an image.
-//! - `ImageMapping`, `ImageSegment`: file-to-runtime address translation (`relocate`,
+//! - `---- ImageDescriptor ----`: what a caller supplies to load an image.
+//! - `---- ImageMapping ----`: `ImageMapping`, `ImageSegment` (file-to-runtime address translation: `relocate`,
 //!   `file_address`, `runtime_address`).
-//! - `ImageId`: stable identity of a loaded image.
-//! - `BinaryImage`: construction (`from_contents`), layout queries, call frame sections
+//! - `---- ImageId ----`: stable identity of a loaded image.
+//! - `---- BinaryImage ----`: construction (`from_contents`), layout queries, call frame sections
 //!   (`eh_frame_section`, `debug_frame_section`), `unwind_hints`, `symbolicate`, and
 //!   `types` (the image's [`TypeTable`]), `statics` (its `StaticIndex`). Line and function lookups on `BinaryImage` live
 //!   in `lines.rs` and `functions.rs`.
-//! - Mapping tests in `mod mapping_tests`.
+//! - `---- Mapping tests ----`: mapping tests in `mod mapping_tests`.
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -55,6 +55,7 @@ use crate::types::{Address, Architecture};
 use crate::values::statics::StaticIndex;
 use crate::values::types::TypeTable;
 
+// ---- ImageDescriptor ----
 /// Describes a binary image mapped in the debuggee's address space.
 ///
 /// This structure contains the information needed to locate and parse a binary
@@ -86,6 +87,7 @@ pub struct ImageDescriptor
     pub load_address: u64,
 }
 
+// ---- ImageMapping ----
 /// Checked address translation for an image's mapped segments.
 ///
 /// This contains no DWARF and can therefore be used even for stripped images.
@@ -215,6 +217,7 @@ impl ImageMapping
     }
 }
 
+// ---- ImageId ----
 /// Unique identifier for a binary image.
 ///
 /// The symbol cache keys on path and load address. When the session knows which slice
@@ -284,6 +287,7 @@ impl ImageId
     }
 }
 
+// ---- BinaryImage ----
 /// Cached binary image with DWARF + unwind metadata.
 ///
 /// This structure represents a parsed binary image (executable or shared library)
@@ -792,6 +796,7 @@ impl BinaryImage
     }
 }
 
+// ---- Mapping tests ----
 #[cfg(test)]
 mod mapping_tests
 {

@@ -116,14 +116,15 @@
 //!
 //! In source order:
 //!
-//! - `breakpoints`, `events`, `inspect`, `stdio`, `worker`: the worker's helpers.
-//! - `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`, `Target`, `ControllerOptions`,
+//! - `---- Submodules ----`: `breakpoints`, `events`, `inspect`, `stdio`, `worker` (the worker's helpers).
+//! - `---- Types and constants ----`: `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`, `Target`, `ControllerOptions`,
 //!   `ResumeMode`, `Released`, `Status`, `SessionTask`, `Request`, `Stamped`, `Response`,
 //!   `ControllerEvent`.
-//! - `Message`, `disconnected`, `unexpected`, `nodes`, `call`: the request channel.
-//! - `Controller` and its `Drop`.
-//! - `interrupt`, `Interrupter`, `Requester` (`request`, `submit`).
+//! - `---- Request channel ----`: `Message`, `disconnected`, `unexpected`, `nodes`, `call`.
+//! - `---- Controller ----`: `Controller` and its `Drop`.
+//! - `---- Interrupter and Requester ----`: `interrupt`, `Interrupter`, `Requester` (`request`, `submit`).
 
+// ---- Submodules ----
 mod breakpoints;
 mod events;
 pub mod inspect;
@@ -145,6 +146,7 @@ use crate::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, St
 use crate::values::path::Path;
 use crate::values::tree::{ValueHandle, ValueNode};
 
+// ---- Types and constants ----
 /// Default length of each [`Session::wait`] slice while the program runs.
 pub const DEFAULT_WAIT_SLICE: Duration = Duration::from_millis(50);
 
@@ -607,6 +609,7 @@ pub enum ControllerEvent
     },
 }
 
+// ---- Request channel ----
 /// A message to the worker.
 enum Message
 {
@@ -654,6 +657,7 @@ fn call(requests: &Sender<Message>, worker: OsThreadId, request: Request) -> Res
     answer.recv().map_err(|_| disconnected())?
 }
 
+// ---- Controller ----
 /// The handle of a controller thread. See the [module documentation](self).
 ///
 /// Methods block until the worker answers. While the program runs that is usually within
@@ -1342,6 +1346,7 @@ impl Drop for Controller
     }
 }
 
+// ---- Interrupter and Requester ----
 /// Send an interrupt on `requests`.
 fn interrupt(requests: &Sender<Message>, worker: OsThreadId) -> Result<()>
 {

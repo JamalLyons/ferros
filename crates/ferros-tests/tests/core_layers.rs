@@ -78,10 +78,10 @@ fn group_body(text: &str) -> &str
     &text[1..]
 }
 
-/// The first segment of each top-level item of a `use` group body.
-fn group_heads(body: &str) -> Vec<&str>
+/// Each top-level item of a `use` group body, trimmed.
+fn group_items(body: &str) -> Vec<&str>
 {
-    let mut heads = Vec::new();
+    let mut items = Vec::new();
     let mut level = 0usize;
     let mut start = 0;
     for (at, c) in body.char_indices() {
@@ -89,13 +89,21 @@ fn group_heads(body: &str) -> Vec<&str>
             '{' => level += 1,
             '}' => level = level.saturating_sub(1),
             ',' if level == 0 => {
-                heads.push(leading_ident(body[start..].trim_start()));
+                items.push(body[start..at].trim());
                 start = at + 1;
             }
             _ => {}
         }
     }
-    heads.push(leading_ident(body[start..].trim_start()));
+    items.push(body[start..].trim());
+    items.retain(|item| !item.is_empty());
+    items
+}
+
+/// The first segment of each top-level item of a `use` group body.
+fn group_heads(body: &str) -> Vec<&str>
+{
+    let mut heads: Vec<&str> = group_items(body).into_iter().map(leading_ident).collect();
     heads.retain(|head| !head.is_empty());
     heads
 }
@@ -236,16 +244,10 @@ fn mask_non_doc_comments_and_strings(text: &str) -> String
     out
 }
 
-/// Consume a leading `crate::` or `self::`/`super::` chain at the start of `rest`
-/// and return its byte length if it resolves to the crate root.
-fn crate_root_prefix_len(rest: &str, depth: usize) -> Option<usize>
+/// Consume a leading `self::`/`super::` chain at the start of `rest` and return its byte
+/// length and how many levels it climbs.
+fn relative_chain(rest: &str) -> (usize, usize)
 {
-    if rest.starts_with("crate::") {
-        return Some("crate::".len());
-    }
-    if depth == 0 || (!rest.starts_with("self::") && !rest.starts_with("super::")) {
-        return None;
-    }
     let mut len = 0;
     let mut supers = 0usize;
     loop {
@@ -259,7 +261,36 @@ fn crate_root_prefix_len(rest: &str, depth: usize) -> Option<usize>
             break;
         }
     }
-    (supers == depth).then_some(len)
+    (len, supers)
+}
+
+/// The crate-root names that `path` reaches, given that the path before it has climbed
+/// `climbed` of the `depth` levels to the crate root (`None`: it is already there). A
+/// partial climb continues into each item of a `{...}` group, so from depth two
+/// `use super::{super::symbols::X}` reaches `symbols`.
+fn heads_after(path: &str, climbed: Option<usize>, depth: usize, out: &mut Vec<String>)
+{
+    let (path, climbed) = match climbed {
+        None => (path, depth),
+        Some(climbed) => {
+            let (len, supers) = relative_chain(path);
+            (&path[len..], climbed + supers)
+        }
+    };
+    if climbed == depth {
+        if path.starts_with('{') {
+            out.extend(group_heads(group_body(path)).into_iter().map(str::to_owned));
+        } else {
+            let head = leading_ident(path);
+            if !head.is_empty() {
+                out.push(head.to_owned());
+            }
+        }
+    } else if climbed < depth && path.starts_with('{') {
+        for item in group_items(group_body(path)) {
+            heads_after(item, Some(climbed), depth, out);
+        }
+    }
 }
 
 /// Every crate-root name `text` refers to, with its 1-based line: the first segment
@@ -273,37 +304,43 @@ fn root_names(text: &str, depth: usize) -> Vec<(usize, String)>
     while at < text.len() {
         let rest = &text[at..];
         let before = text[..at].chars().next_back();
-        let prefix = if before.is_some_and(|c| ident_char(c) || c == ':') {
-            None
+        let starts_path = !before.is_some_and(|c| ident_char(c) || c == ':');
+        let (len, climbed) = if !starts_path {
+            (0, None)
+        } else if rest.starts_with("crate::") {
+            ("crate::".len(), None)
+        } else if depth > 0 && (rest.starts_with("self::") || rest.starts_with("super::")) {
+            (relative_chain(rest).0, Some(0))
         } else {
-            crate_root_prefix_len(rest, depth)
+            (0, None)
         };
-        let Some(len) = prefix else {
+        if len == 0 {
             at += rest.chars().next().map_or(1, char::len_utf8);
             continue;
-        };
-        let line = text[..at].matches('\n').count() + 1;
-        let path = &rest[len..];
-        if path.starts_with('{') {
-            names.extend(group_heads(group_body(path)).into_iter().map(|head| (line, head.to_owned())));
-        } else {
-            let head = leading_ident(path);
-            if !head.is_empty() {
-                names.push((line, head.to_owned()));
-            }
         }
+        let line = text[..at].matches('\n').count() + 1;
+        let mut heads = Vec::new();
+        match climbed {
+            None => heads_after(&rest[len..], None, depth, &mut heads),
+            Some(_) => heads_after(rest, Some(0), depth, &mut heads),
+        }
+        names.extend(heads.into_iter().map(|head| (line, head)));
         at += len;
     }
     names
 }
 
 /// The names `lib.rs` re-exports at the crate root from `module`
-/// (`pub use module::...;` or `pub use crate::module::...;`).
+/// (`pub use module::...;` or `pub use crate::module::...;`, also with `pub(crate)` or
+/// another restricted visibility).
 fn root_reexports(lib: &str, module: &str) -> Vec<String>
 {
     let lib = mask_non_doc_comments_and_strings(lib);
     let mut names = Vec::new();
-    let needles = [format!("pub use {module}::"), format!("pub use crate::{module}::")];
+    let needles: Vec<String> = ["pub", "pub(crate)", "pub(in crate)", "pub(super)", "pub(self)"]
+        .iter()
+        .flat_map(|vis| [format!("{vis} use {module}::"), format!("{vis} use crate::{module}::")])
+        .collect();
     for needle in &needles {
         for line_start in lib.match_indices(needle).map(|(at, _)| at) {
             let statement = &lib[line_start + needle.len()..];
@@ -389,7 +426,8 @@ fn core_modules_respect_their_layers()
 fn layer_check_flags_each_way_of_naming_a_higher_module()
 {
     const LIB: &str = "pub mod symbols;\npub use symbols::{SymbolCache, SymbolFrame};\npub use \
-                       crate::symbols::CrateReexport;\npub use types::Address;\n";
+                       crate::symbols::CrateReexport;\npub(crate) use crate::symbols::PubCrate;\npub(in crate) use \
+                       crate::symbols::InCrate;\npub(crate) use symbols::Plain;\npub use types::Address;\n";
     const FILES: &[(&str, &str)] = &[
         ("types/a.rs", "use crate::symbols::image::BinaryImage;\n"),
         (
@@ -409,10 +447,15 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
             "types/grouped_block_comment.rs",
             "use crate::{\n    /* note, {fake} */\n    objfile::ObjectFormat,\n};\n",
         ),
+        ("types/split_climb.rs", "use super::{super::symbols::X};\n"),
         ("types/d.rs", "/// [`ObjectFormat`](crate::objfile::ObjectFormat)\n"),
         ("types/mod.rs", "fn f(_: &super::objfile::ImageMapping) {}\n"),
         ("objfile/e.rs", "fn f(_: crate::SymbolCache) {}\n"),
         ("objfile/crate_reexport.rs", "fn f(_: crate::CrateReexport) {}\n"),
+        (
+            "objfile/restricted_reexport.rs",
+            "fn f(_: crate::PubCrate, _: crate::InCrate, _: crate::Plain) {}\n",
+        ),
         (
             "objfile/f.rs",
             "use crate::{error::Result, symbols::{ImageId, BinaryImage}};\n",
@@ -420,7 +463,10 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
         // Allowed: lower modules, a submodule that shares a higher module's name, another
         // crate's path, plain comments, string literals, and a module outside the table.
         ("types/stack.rs", "use super::symbols::SymbolName;\nuse super::Address;\n"),
-        ("types/other.rs", "use self::symbols::X;\nuse my_crate::symbols::Y;\n"),
+        (
+            "types/other.rs",
+            "use self::symbols::X;\nuse my_crate::symbols::Y;\nuse super::{symbols::Z};\n",
+        ),
         (
             "types/comments_and_strings.rs",
             "// crate::symbols::SymbolCache\n/* crate::objfile::ObjectFormat */\nlet s = \
@@ -450,10 +496,14 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
             "crates/ferros-core/src/types/via_self.rs:1: `types` must not name `symbols` (via `symbols`)",
             "crates/ferros-core/src/types/grouped_comment.rs:1: `types` must not name `symbols` (via `symbols`)",
             "crates/ferros-core/src/types/grouped_block_comment.rs:1: `types` must not name `objfile` (via `objfile`)",
+            "crates/ferros-core/src/types/split_climb.rs:1: `types` must not name `symbols` (via `symbols`)",
             "crates/ferros-core/src/types/d.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/types/mod.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/objfile/e.rs:1: `objfile` must not name `symbols` (via `SymbolCache`)",
             "crates/ferros-core/src/objfile/crate_reexport.rs:1: `objfile` must not name `symbols` (via `CrateReexport`)",
+            "crates/ferros-core/src/objfile/restricted_reexport.rs:1: `objfile` must not name `symbols` (via `PubCrate`)",
+            "crates/ferros-core/src/objfile/restricted_reexport.rs:1: `objfile` must not name `symbols` (via `InCrate`)",
+            "crates/ferros-core/src/objfile/restricted_reexport.rs:1: `objfile` must not name `symbols` (via `Plain`)",
             "crates/ferros-core/src/objfile/f.rs:1: `objfile` must not name `symbols` (via `symbols`)",
         ]
     );

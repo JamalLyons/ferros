@@ -37,6 +37,8 @@
 //! function's first instruction ([`SymbolIndex::lookup_entry`]).
 
 mod contents;
+mod load_inputs;
+mod mapping;
 #[cfg(any(test, feature = "test-util"))]
 pub mod mock;
 
@@ -49,8 +51,8 @@ pub use self::contents::{
     DWARF_SECTIONS, DebugInfoRetry, DebugSections, FunctionUnwind, ImageContents, ImageSlice, MappedImage,
     SavedRegisterSlots, SectionData, UnwindHint, UnwindHints,
 };
-pub use crate::symbols::image::{ImageMapping, ImageSegment};
-pub use crate::symbols::load_inputs::{FileIdentity, FileIdentityReader, LoadInputs};
+pub use self::load_inputs::{FileIdentity, FileIdentityReader, LoadInputs};
+pub use self::mapping::{ImageMapping, ImageSegment};
 use crate::types::Address;
 pub use crate::types::build_id::same_build;
 

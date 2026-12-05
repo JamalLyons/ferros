@@ -1091,10 +1091,10 @@ fn of(_: &fs::Metadata) -> Option<Self> {
 ";
     const FILES: &[(&str, &str)] = &[
         ("src/lib.rs", "#![forbid(unsafe_code)]\n"),
-        ("src/symbols/load_inputs.rs", FILE),
+        ("src/objfile/load_inputs.rs", FILE),
     ];
     let names = BTreeSet::new();
-    let path = Path::new("src/symbols/load_inputs.rs");
+    let path = Path::new("src/objfile/load_inputs.rs");
     for line in LEAK {
         assert!(
             !line.contains(OS_SWITCH),
@@ -1108,7 +1108,7 @@ fn of(_: &fs::Metadata) -> Option<Self> {
     assert!(
         report
             .iter()
-            .any(|line| line.starts_with("crates/ferros-core/src/symbols/load_inputs.rs:1:")),
+            .any(|line| line.starts_with("crates/ferros-core/src/objfile/load_inputs.rs:1:")),
         "{report:?}"
     );
     assert!(report.iter().any(|line| line.contains("std::os::unix")), "{report:?}");

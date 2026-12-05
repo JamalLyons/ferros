@@ -6,8 +6,7 @@ use std::sync::Arc;
 
 use gimli::{RunTimeEndian, SectionId};
 
-use super::LoadInputs;
-use crate::symbols::image::ImageMapping;
+use super::{ImageMapping, LoadInputs};
 use crate::types::{Address, Architecture, BuildIdentity};
 
 /// The DWARF sections the engine reads, in the order a format may look them up. A format

@@ -503,7 +503,7 @@ impl Session
     /// not map shared-cache images; each image's table is read once and its names as
     /// needed.
     ///
-    /// [`ImageMapping`]: crate::symbols::ImageMapping
+    /// [`ImageMapping`]: crate::objfile::ImageMapping
     fn listed_symbol_table_name(&mut self, address: Address, matching: SymbolMatch) -> (Option<Option<SymbolName>>, bool)
     {
         let request = self.symbol_request;

@@ -73,7 +73,7 @@ impl FileIdentity
 
 /// Reads a [`FileIdentity`] from filesystem metadata.
 ///
-/// The platform crate that implements [`ObjectFormat`](crate::objfile::ObjectFormat)
+/// The platform crate that implements [`ObjectFormat`](super::ObjectFormat)
 /// supplies this. Core stores the result on a stamp and compares it later.
 pub type FileIdentityReader = fn(&fs::Metadata) -> Option<FileIdentity>;
 

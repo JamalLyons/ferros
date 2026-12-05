@@ -73,8 +73,8 @@ pub enum SymbolSource
     /// Debug information (DWARF): the name of the function or inlined call, usually with
     /// a source location.
     DebugInfo,
-    /// Only the image's symbol table (read by the session's
-    /// [`ObjectFormat`](crate::objfile::ObjectFormat)), for code without DWARF: the
+    /// Only the image's symbol table (read by the session's object format), for code
+    /// without DWARF: the
     /// nearest symbol at or before the address. Such a name has no source location. A
     /// stripped image, or a table without local symbols, can name a pc after an earlier
     /// function when the containing one has no symbol of its own.

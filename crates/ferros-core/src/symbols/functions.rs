@@ -74,8 +74,8 @@ use gimli::{
 };
 
 use super::image::BinaryImage;
-use super::lines::{LineIndex, SkippedDebugInfo, SourceLookupError, warn_skipped};
-use super::{OwnedDwarf, OwnedReader};
+use super::lines::{LineIndex, SkippedDebugInfo, warn_skipped};
+use super::{OwnedDwarf, OwnedReader, SourceLookupError};
 use crate::types::Address;
 
 // ---- FunctionAddress ----

@@ -51,4 +51,7 @@ pub(crate) type OwnedDwarf = Dwarf<OwnedReader>;
 pub use cache::{SymbolCache, SymbolFrame, Symbolication};
 pub use functions::FunctionAddress;
 pub use image::{BinaryImage, ImageDescriptor, ImageId};
-pub use lines::{AddressLine, LineAddresses, SkippedDebugInfo, SourceLookupError};
+pub use lines::{AddressLine, LineAddresses, SkippedDebugInfo};
+
+// Defined in `error` so that `error` names no higher module (#545); its public path is here.
+pub use crate::error::source_lookup::SourceLookupError;

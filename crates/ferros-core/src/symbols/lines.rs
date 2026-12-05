@@ -38,7 +38,8 @@
 //!
 //! # Map of this file
 //!
-//! - `---- Errors and skips ----`: `SourceLookupError`, `SkippedDebugInfo`.
+//! - `---- Errors and skips ----`: `SkippedDebugInfo` (`SourceLookupError` is defined in
+//!   `crate::error` and re-exported by `symbols`).
 //! - `---- Results ----`: `LineAddresses`, `AddressLine`.
 //! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build`; `row_at`.
 //! - `---- Path rendering and normalization ----`: `render_file`, `normalize_path`.
@@ -54,92 +55,10 @@ use gimli::{AttributeValue, ColumnType, FileEntry, LineProgramHeader, Reader as 
 
 use super::image::BinaryImage;
 use super::{OwnedDwarf, OwnedReader};
+use crate::error::source_lookup::SourceLookupError;
 use crate::types::Address;
 
 // ---- Errors and skips ----
-/// Failure to translate a source location or a function name to addresses, or to read
-/// the debug info.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SourceLookupError
-{
-    /// The requested line is not a valid 1-based line number (line 0).
-    #[error("invalid line {line}: source lines start at 1")]
-    InvalidLine
-    {
-        /// The rejected line.
-        line: u32,
-    },
-
-    /// No source file in the image's line tables matches the requested path.
-    ///
-    /// When [`BinaryImage::skipped_debug_info`] is not empty, the file may be in debug info
-    /// that could not be read.
-    #[error("no source file matching `{query}` has line information")]
-    UnknownFile
-    {
-        /// The requested path, as given.
-        query: String,
-    },
-
-    /// The requested path matches more than one distinct source file.
-    #[error("`{query}` matches more than one source file: {}", candidates.join(", "))]
-    AmbiguousFile
-    {
-        /// The requested path, as given.
-        query: String,
-        /// Every matching full path, sorted.
-        candidates: Vec<String>,
-    },
-
-    /// The file has no code on the requested line or on any later line.
-    #[error("{file} has no code at or after line {line} (last line with code: {last_line})")]
-    NoCodeAtOrAfterLine
-    {
-        /// The full path of the matched file.
-        file: String,
-        /// The requested line.
-        line: u32,
-        /// The last line of the file that has code.
-        last_line: u32,
-    },
-
-    /// A function name is empty or malformed (an empty `::` segment or unbalanced
-    /// brackets), as rejected by [`BinaryImage::function_addresses`].
-    #[error("invalid function name `{query}`")]
-    InvalidFunctionName
-    {
-        /// The rejected name, as given.
-        query: String,
-    },
-
-    /// No function with code in the image matches the requested name.
-    ///
-    /// When [`BinaryImage::skipped_debug_info`] is not empty, the function may be in debug
-    /// info that could not be read.
-    #[error("no function matching `{query}`")]
-    UnknownFunction
-    {
-        /// The requested name, as given.
-        query: String,
-    },
-
-    /// The requested name matches functions with more than one distinct path, and none of
-    /// those paths equals the whole name.
-    #[error("`{query}` matches more than one function: {}", candidates.join(", "))]
-    AmbiguousFunction
-    {
-        /// The requested name, as given.
-        query: String,
-        /// Every matching normalized path, sorted and distinct.
-        candidates: Vec<String>,
-    },
-
-    /// The image's DWARF sections could not be loaded at all. Individual compilation units
-    /// that cannot be parsed are skipped instead (see [`BinaryImage::skipped_debug_info`]).
-    #[error("failed to read debug info: {0}")]
-    DebugInfo(String),
-}
-
 /// Debug info that was skipped, because it could not be parsed, while building an image's
 /// line or function index, as returned by [`BinaryImage::skipped_debug_info`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

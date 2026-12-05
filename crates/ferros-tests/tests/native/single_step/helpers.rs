@@ -1,7 +1,8 @@
 //! Shared constants and helpers for the single-step tests.
 
+use std::fmt::Write as _;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferros_core::{Address, Backend, BackendError, ResumeRequest, StopEvent, ThreadAction, ThreadId};
 use ferros_macos::diagnostics;
@@ -164,8 +165,49 @@ pub(crate) fn thread_count(pid: u32) -> usize
     String::from_utf8_lossy(&output.stdout).lines().count().saturating_sub(1)
 }
 
-/// How long a new thread is given to do work it must not do.
-pub(crate) const BIRTH_QUIET: Duration = Duration::from_millis(400);
+/// Unique ids of the threads `d`'s process has now, sampled without stopping it. Pass
+/// them to [`wait_for_held_newborns`] after the resume that creates new threads.
+pub(crate) fn thread_ids_now(d: &Debuggee) -> Vec<u64>
+{
+    diagnostics::thread_suspend_states(d.pid())
+        .expect("sample threads")
+        .into_iter()
+        .map(|state| state.unique_id)
+        .collect()
+}
+
+/// Wait until at least `count` threads not in `before` exist and each has a suspend
+/// count of its own: the backend caught them at the pthread entry trap and suspended
+/// them. Then check that `ran`, printed by the new thread's body, never appeared.
+///
+/// This is the positive signal that replaced a fixed quiet period (#530). A thread
+/// that got past the trap has no suspend count and is never reported held, so the test
+/// fails at the deadline instead of passing on a slow machine.
+pub(crate) fn wait_for_held_newborns(d: &Debuggee, before: &[u64], count: usize, ran: &str)
+{
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    loop {
+        let states = diagnostics::thread_suspend_states(d.pid()).expect("sample threads");
+        let newborns: Vec<_> = states.iter().filter(|state| !before.contains(&state.unique_id)).collect();
+        if newborns.len() >= count && newborns.iter().all(|state| state.suspend_count > 0) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            // Built in pieces: one `format!` with every argument trips `large_stack_arrays`.
+            let mut message = format!("{count} new thread(s) were not held within {STOP_TIMEOUT:?}: ");
+            let _ = write!(message, "{newborns:?}");
+            message.push_str(", stdout: ");
+            message.push_str(&d.stdout());
+            panic!("{message}");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        !d.stdout().contains(ran),
+        "a new thread ran application code before it was held, stdout: {}",
+        d.stdout()
+    );
+}
 
 /// `brk #0` as a decoded instruction.
 pub(crate) const BRK: u32 = u32::from_le_bytes(TRAP);
@@ -236,14 +278,11 @@ pub(crate) fn stop_before_second_thread(d: &mut Debuggee, fixture: &Fixture) -> 
 pub(crate) fn hold_new_thread(d: &mut Debuggee, fixture: &Fixture) -> (ThreadId, Vec<(ThreadId, Address)>, ThreadId)
 {
     let (creator, suspended) = stop_before_second_thread(d, fixture);
+    let before = thread_ids_now(d);
     backend(d)
         .resume(&ResumeRequest::all(ThreadAction::Suspend).with_thread(creator, ThreadAction::Continue))
         .expect("resume creator");
-    assert!(
-        !d.wait_for_stdout("new worker ran", BIRTH_QUIET),
-        "new thread executed application code during Suspend, stdout: {}",
-        d.stdout()
-    );
+    wait_for_held_newborns(d, &before, 1, "new worker ran");
     assert_eq!(
         backend(d).wait(Some(Duration::from_millis(50))).expect("wait"),
         None,

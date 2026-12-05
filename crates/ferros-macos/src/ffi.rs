@@ -659,6 +659,12 @@ pub mod spawn_flags
     /// Apply the process group selected by `posix_spawnattr_setpgroup`.
     pub const POSIX_SPAWN_SETPGROUP: c_short = 0x0002;
 
+    /// Reset the signals selected by `posix_spawnattr_setsigdefault` to their default action.
+    pub const POSIX_SPAWN_SETSIGDEF: c_short = 0x0004;
+
+    /// Start with the signal mask selected by `posix_spawnattr_setsigmask`.
+    pub const POSIX_SPAWN_SETSIGMASK: c_short = 0x0008;
+
     /// Make the child the leader of a new session and process group (`setsid`).
     pub const POSIX_SPAWN_SETSID: c_short = 0x0400;
 

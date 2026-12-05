@@ -109,6 +109,7 @@ fn new_thread_created_during_step_stays_at_the_trap()
         let (creator, suspended) = stop_before_second_thread(&mut d, &fixture);
         let (stepped, stepped_pc) = suspended[0];
         let held: Vec<_> = suspended.iter().copied().filter(|(id, _)| *id != stepped).collect();
+        let before = thread_ids_now(&d);
         backend(&mut d)
             .resume(
                 &ResumeRequest::all(ThreadAction::Suspend)
@@ -116,11 +117,7 @@ fn new_thread_created_during_step_stays_at_the_trap()
                     .with_thread(stepped, ThreadAction::Step),
             )
             .expect("resume creator and step another thread");
-        assert!(
-            !d.wait_for_stdout("new worker ran", BIRTH_QUIET),
-            "new thread ran during a step resume, stdout: {}",
-            d.stdout()
-        );
+        wait_for_held_newborns(&d, &before, 1, "new worker ran");
         assert_eq!(
             backend(&mut d).wait(Some(Duration::from_millis(50))).expect("wait"),
             None,
@@ -371,6 +368,7 @@ fn failed_exception_suspend_keeps_a_birth_step_off()
         let (mut d, _control) = launch_spawn_thread(t, &fixture, Some(debugger), &["spawn", "spawn-second"]);
         let (creator, suspended, newborn) = stop_before_second_spawn(&mut d, &fixture);
         faults.fail_next_exception_suspend();
+        let before = thread_ids_now(&d);
         backend(&mut d)
             .resume(
                 &ResumeRequest::all(ThreadAction::Suspend)
@@ -382,11 +380,7 @@ fn failed_exception_suspend_keeps_a_birth_step_off()
             Err(err) => assert!(err.to_string().contains("task_suspend"), "wait error: {err}"),
             Ok(event) => panic!("expected the task_suspend failure from wait, got {event:?}"),
         }
-        assert!(
-            !d.wait_for_stdout("second worker ran", BIRTH_QUIET),
-            "the second thread ran through the birth entry, stdout: {}",
-            d.stdout()
-        );
+        wait_for_held_newborns(&d, &before, 1, "second worker ran");
         assert_eq!(
             backend(&mut d).wait(Some(Duration::from_millis(50))).expect("wait"),
             None,
@@ -442,6 +436,7 @@ fn second_thread_created_during_birth_step_off_stays_at_the_trap()
         let (creator, suspended, newborn) = stop_before_second_spawn(&mut d, &fixture);
         faults.hold_next_birth_step_off();
         let _release = ReleaseHold(&faults);
+        let before = thread_ids_now(&d);
         backend(&mut d)
             .resume(
                 &ResumeRequest::all(ThreadAction::Suspend)
@@ -478,11 +473,7 @@ fn second_thread_created_during_birth_step_off_stays_at_the_trap()
             d.stdout()
         );
         faults.release_birth_step_off();
-        assert!(
-            !d.wait_for_stdout("second worker ran", BIRTH_QUIET),
-            "the second thread ran after the trap was restored, stdout: {}",
-            d.stdout()
-        );
+        wait_for_held_newborns(&d, &before, 1, "second worker ran");
         assert_eq!(
             backend(&mut d).wait(Some(Duration::from_millis(50))).expect("wait"),
             None,

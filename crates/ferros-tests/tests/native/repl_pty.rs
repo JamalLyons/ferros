@@ -102,6 +102,20 @@ impl PtyFerros
     /// program `args` (before the tag).
     fn launch_with(tag: &Tag, fixture: &Fixture, scratch: &Scratch, options: &[&str], args: &[&str]) -> Self
     {
+        Self::launch_under(&[], tag, fixture, scratch, options, args)
+    }
+
+    /// [`PtyFerros::launch_with`], with `ferros` started by `wrapper` (a program and its
+    /// arguments, which ends by executing the rest of its command line).
+    fn launch_under(
+        wrapper: &[&str],
+        tag: &Tag,
+        fixture: &Fixture,
+        scratch: &Scratch,
+        options: &[&str],
+        args: &[&str],
+    ) -> Self
+    {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 40,
@@ -110,7 +124,15 @@ impl PtyFerros
                 pixel_height: 0,
             })
             .expect("open a pty");
-        let mut command = CommandBuilder::new(transcript::ferros_bin());
+        let mut command = match wrapper.split_first() {
+            Some((program, wrapper_args)) => {
+                let mut command = CommandBuilder::new(program);
+                command.args(wrapper_args);
+                command.arg(transcript::ferros_bin());
+                command
+            }
+            None => CommandBuilder::new(transcript::ferros_bin()),
+        };
         command.arg("launch");
         for option in options {
             command.arg(option);
@@ -414,6 +436,34 @@ fn terminal_stdin_stops_the_background_program_with_sigttin()
         ferros.type_line("help");
         ferros.expect("list the commands");
         ferros.expect(PROMPT);
+        end_with_ctrl_d(&mut ferros, &tag);
+    });
+}
+
+/// Runs its arguments with `SIGTTIN` ignored: Perl sets the disposition, then execs.
+static IGNORE_SIGTTIN: [&str; 4] = [
+    "/usr/bin/perl",
+    "-e",
+    "$SIG{TTIN} = 'IGNORE'; exec { $ARGV[0] } @ARGV or die $!",
+    "--",
+];
+
+/// A program launched by a `ferros` whose parent ignores `SIGTTIN` still stops on a
+/// terminal read. An ignored signal survives `exec`, so without the launch resetting signal
+/// actions the program inherited the ignore and its read failed with `EIO` (issue #530).
+#[test]
+fn an_inherited_sigttin_ignore_does_not_reach_the_program()
+{
+    run(|t| {
+        let tag = t.tag();
+        let scratch = Scratch::new();
+        let wrapper = IGNORE_SIGTTIN.as_slice();
+        let mut ferros = PtyFerros::launch_under(wrapper, &tag, &fixture!("read_line"), &scratch, &[], &[]);
+
+        ferros.type_line("continue");
+        ferros.expect("stopped: signal 21 ");
+        ferros.expect(PROMPT);
+        assert!(!ferros.text().contains("read: "), "{}", ferros.text());
         end_with_ctrl_d(&mut ferros, &tag);
     });
 }

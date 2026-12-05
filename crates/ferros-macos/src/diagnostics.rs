@@ -791,6 +791,59 @@ pub fn process_suspend_counts(pid: ProcessId) -> Result<ProcessSuspendCounts>
     result
 }
 
+/// One thread of a running process, sampled by [`thread_suspend_states`].
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThreadSuspendState
+{
+    /// System-wide unique id, as [`thread_unique_id`] returns it.
+    pub unique_id: u64,
+    /// Per-thread suspend count, excluding task suspensions.
+    pub suspend_count: i32,
+}
+
+/// Each thread of `pid` with its unique id and suspend count, without stopping the
+/// process. Threads sampled while the list changes may be missing. Tests use it to see a
+/// newborn thread held by the debugger instead of waiting a fixed time. Tests only.
+///
+/// # Errors
+/// Returns the Mach error if the task port or thread list cannot be read, or the first
+/// error reading one thread's id or state.
+#[doc(hidden)]
+pub fn thread_suspend_states(pid: ProcessId) -> Result<Vec<ThreadSuspendState>>
+{
+    let mut task = MACH_PORT_NULL;
+    // SAFETY: `task` is writable; the acquired send right is released below.
+    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task) };
+    if kr != KERN_SUCCESS {
+        return Err(DebuggerError::from(MachError::from(kr)));
+    }
+    let result = crate::threads::ThreadManager::refresh_thread_list(task, &[]).and_then(|threads| {
+        let states = threads
+            .iter()
+            .map(|&port| {
+                let thread = ferros_core::ThreadId::from(u64::from(port));
+                Ok(ThreadSuspendState {
+                    unique_id: thread_unique_id(thread)?,
+                    suspend_count: thread_basic_state(thread)?.suspend_count,
+                })
+            })
+            .collect();
+        for port in threads {
+            // SAFETY: refresh_thread_list returned one owned send right per entry.
+            unsafe {
+                let _ = ffi::mach_port_deallocate(mach_task_self(), port);
+            }
+        }
+        states
+    });
+    // SAFETY: release the task_for_pid send right exactly once, on all paths.
+    unsafe {
+        let _ = ffi::mach_port_deallocate(mach_task_self(), task);
+    }
+    result
+}
+
 /// The calling thread's system-wide unique id (`pthread_threadid_np`), for fixtures
 /// that report which worker is which. Tests only.
 #[doc(hidden)]

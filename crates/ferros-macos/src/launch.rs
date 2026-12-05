@@ -10,6 +10,7 @@
 //!
 //! - **posix_spawn()**: Launch a new process
 //! - **posix_spawnattr_setflags()**: Set spawn attributes (START_SUSPENDED)
+//! - **posix_spawnattr_setsigdefault()** / **posix_spawnattr_setsigmask()**: Default signal actions, empty mask
 //! - **posix_spawn_file_actions_addopen()**: Connect stdin/stdout/stderr to a path or `/dev/null`
 //! - **posix_spawn_file_actions_adddup2()**: Duplicate a captured pipe descriptor onto stdout/stderr
 //! - **posix_spawn_file_actions_addinherit_np()**: Keep an inherited stdin/stdout/stderr open
@@ -28,6 +29,15 @@
 //! write end into its child, and that pipe's reader would never see end of file. The
 //! flag makes the child's descriptor set independent of every other thread, so no
 //! process-wide lock around descriptor creation and spawn is needed.
+//!
+//! ## Signal state
+//!
+//! Every launch sets `POSIX_SPAWN_SETSIGDEF` with every signal and `POSIX_SPAWN_SETSIGMASK`
+//! with an empty set. An ignored signal stays ignored across `exec`, and the signal mask
+//! is inherited, so without them the program would inherit whatever the debugger's own
+//! parent ignored or blocked. A program reading the terminal from its background group
+//! with `SIGTTIN` ignored gets `EIO` instead of stopping (issue #530); under `nohup` it
+//! would never see `SIGHUP`.
 //!
 //! ## References
 //!
@@ -249,6 +259,21 @@ impl LaunchManager
                 Some(ProcessGroup::NewSession) => flags |= ffi::spawn_flags::POSIX_SPAWN_SETSID,
                 None => {}
             }
+            // The program starts with every signal at its default action and none blocked
+            // (see "Signal state"), as it would from a shell.
+            let mut every = std::mem::zeroed::<libc::sigset_t>();
+            let mut none = std::mem::zeroed::<libc::sigset_t>();
+            libc::sigfillset(&mut every);
+            libc::sigemptyset(&mut none);
+            let result = libc::posix_spawnattr_setsigdefault(&mut attr.0, &every);
+            if result != 0 {
+                return Err(spawn_error("reset signal actions", result));
+            }
+            let result = libc::posix_spawnattr_setsigmask(&mut attr.0, &none);
+            if result != 0 {
+                return Err(spawn_error("clear the signal mask", result));
+            }
+            flags |= ffi::spawn_flags::POSIX_SPAWN_SETSIGDEF | ffi::spawn_flags::POSIX_SPAWN_SETSIGMASK;
             let flags_result = ffi::posix_spawnattr_setflags(&mut attr.0, flags);
             if flags_result != 0 {
                 return Err(spawn_error("set spawn flags", flags_result));

@@ -38,7 +38,10 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `mod.rs`: value-reading module root; `ImageValues`, the per-image types and statics kept in `BinaryImage`'s extension slot.
 - `scope.rs`: DWARF scopes for a logical frame.
 - `location.rs`: storage locations from frame registers and target memory.
-- `types.rs`: per-image types (`BinaryImage::types`, defined here, not in `symbols`).
+- `types/mod.rs`: `TypeTable` storage and per-image types (`BinaryImage::types`, defined here, not in `symbols`).
+- `types/model.rs`: DWARF type model (`Type`, `TypeKind`, `Composite`, `RustEnum`).
+- `types/resolve.rs`: lazy DWARF type resolution into `TypeTable`.
+- `types/dwarf.rs`: DWARF unit indexing, derived type metadata, and attribute helpers.
 - `format.rs`: text for `locals`, `print`, and `globals` (`ferros/src/repl/commands/`).
 - `tree.rs`: value-tree nodes and paged children.
 - `statics.rs`: static index (fixed-address variables, not thread-locals) and `BinaryImage::statics`.
@@ -95,13 +98,15 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `lines.rs`: line tables (`file:line` to addresses and back).
 - `functions.rs`: function name to entry and post-prologue address.
 - `frames.rs`: compilation unit and logical frames for a lookup.
-- `unwind.rs`: stack walk (CFI, unwind hints, frame-pointer chain).
+- `unwind/mod.rs`: stack unwinder (`StackUnwinder`, `MemoryAccess`, outer walk, and register helpers).
+- `unwind/cfi.rs`: DWARF CFI (`.eh_frame`, `.debug_frame`) evaluation.
+- `unwind/walk.rs`: unwind hints, instruction analysis, frame-pointer chain, and signal trampolines.
 - `demangle.rs`: Rust and C++ demangling.
 
 ## `src/arch/`
 - `mod.rs`: instruction-set module root.
 - `arm64.rs`: arm64 instruction knowledge.
-- `arm64_frame.rs`: arm64 prologue and epilogue analysis for `unwind.rs`.
+- `arm64_frame.rs`: arm64 prologue and epilogue analysis for `symbols::unwind`.
 - `x86_64.rs`: x86_64 placeholder.
 
 ## `src/breakpoints/`

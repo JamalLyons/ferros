@@ -14,7 +14,7 @@
 //!   handler. How that trampoline is recognized and where the saved state lies is the
 //!   platform's knowledge: [`TargetRuntime::signal_context`]. The unwinder keeps the
 //!   architecture's part, restoring the registers and checking the result
-//!   (`symbols/unwind.rs`).
+//!   (`symbols/unwind/`).
 //! - **System locks.** A language runtime may keep a lock in the operating system's own
 //!   lock object, whose layout is private to the system library. Whether such a lock is
 //!   held is the platform's knowledge: [`TargetRuntime::system_mutex_state`].

@@ -5,7 +5,7 @@ description: How Ferros walks an arm64 stack from compact unwind, DWARF CFI, pro
 
 import { Aside } from '@astrojs/starlight/components';
 
-A backtrace starts from the stopped thread's registers and recovers each caller's registers in turn. Ferros does this in `ferros-core` ([`symbols/unwind.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/symbols/unwind.rs)), on arm64. A frame is either derived from unwind information or not produced: there is no stack-scanning heuristic.
+A backtrace starts from the stopped thread's registers and recovers each caller's registers in turn. Ferros does this in `ferros-core` ([`symbols/unwind/`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/symbols/unwind/mod.rs)), on arm64. A frame is either derived from unwind information or not produced: there is no stack-scanning heuristic.
 
 ## Sources, in order
 

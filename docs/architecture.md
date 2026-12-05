@@ -223,7 +223,7 @@ The `symbols` module provides symbol resolution, DWARF parsing, and type introsp
 **Key Components**:
 - **`SymbolCache`**: Caches symbol information for binary images
 - **`Symbolication`**: Resolves addresses to function names and source locations
-- **`TypeTable`** (`values/types.rs`, crate-internal): Resolves DWARF types per image through `BinaryImage::types` (see [Value Inspection](#value-inspection))
+- **`TypeTable`** (`values/types/`, crate-internal): Resolves DWARF types per image through `BinaryImage::types` (see [Value Inspection](#value-inspection))
 - **`BinaryImage`**: Represents a loaded binary and its DWARF sections. It holds an opaque extension slot where `values` keeps the image's type table and static index, so `symbols` never names `values` (#525)
 
 **Code Reference**: [`crates/ferros-core/src/symbols/mod.rs`](../crates/ferros-core/src/symbols/mod.rs)
@@ -272,7 +272,7 @@ registers read through the `Backend`. It never runs target code.
   value it cannot read carries an `Unavailable` reason (optimized out, register unknown,
   frame base unknown, unsupported DWARF location, a read over the 1 MiB raw limit, and so
   on), which prints as `<unavailable: reason>`.
-- **Type layer** ([`values/types.rs`](../crates/ferros-core/src/values/types.rs)):
+- **Type layer** ([`values/types/`](../crates/ferros-core/src/values/types/mod.rs)):
   one `TypeTable` per image, built on the first call to `BinaryImage::types` (defined in
   `values`, kept in the image's extension slot and dropped with the image). Building it
   indexes type names and Rust vtable locations; types are resolved lazily by DIE offset or

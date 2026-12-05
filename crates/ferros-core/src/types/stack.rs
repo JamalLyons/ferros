@@ -324,7 +324,7 @@ impl FrameKind
 /// Which unwind source produced a frame's registers.
 ///
 /// Every frame comes from unwind information; there is no stack-scan heuristic (see
-/// [`symbols::unwind`](crate::symbols::unwind)).
+/// `symbols/unwind.rs`).
 ///
 /// ## Example
 ///

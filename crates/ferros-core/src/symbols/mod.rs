@@ -33,21 +33,23 @@
 
 use gimli::{Dwarf, EndianArcSlice, RunTimeEndian};
 
-pub mod cache;
-pub mod demangle;
+pub(crate) mod cache;
+pub(crate) mod demangle;
 pub(crate) mod frames;
-pub mod functions;
-pub mod image;
-pub mod lines;
+pub(crate) mod functions;
+pub(crate) mod image;
+pub(crate) mod lines;
 pub(crate) mod load_inputs;
-pub mod unwind;
+pub(crate) mod unwind;
 
 // Shared type aliases
 pub(crate) type OwnedReader = EndianArcSlice<RunTimeEndian>;
 pub(crate) type OwnedDwarf = Dwarf<OwnedReader>;
 
-// Re-exports
+// The public surface of this module. The submodules are crate-internal; image layout types
+// are named through `objfile` (`ImageMapping`, `ImageSegment`), the memory reader through
+// `runtime` (`MemoryAccess`), and the unwinder through `test_util`.
 pub use cache::{SymbolCache, SymbolFrame, Symbolication};
 pub use functions::FunctionAddress;
-pub use image::{BinaryImage, ImageDescriptor, ImageId, ImageMapping, ImageSegment};
+pub use image::{BinaryImage, ImageDescriptor, ImageId};
 pub use lines::{AddressLine, LineAddresses, SkippedDebugInfo, SourceLookupError};

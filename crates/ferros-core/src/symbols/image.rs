@@ -749,7 +749,7 @@ impl BinaryImage
     }
 
     /// The image's types, resolved from its DWARF on demand (see
-    /// [`values::types`](crate::values::types)). The name index is built on the first call
+    /// `values/types.rs`). The name index is built on the first call
     /// and cached, and so is a failure to load the DWARF sections.
     ///
     /// # Errors

@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 
 use ferros_core::ThreadId;
-use ferros_core::values::tree::{ChildKind, ValueHandle};
+use ferros_core::values::{ChildKind, ValueHandle};
 use ferros_protocol::dap::Variable;
 
 /// What a frame id names: a frame of a thread, as `Session::stack_trace_for` numbers it.

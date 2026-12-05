@@ -51,7 +51,7 @@ impl Session
 {
     /// A tree node for a variable from the current stop: its name, type name and summary,
     /// which is the text [`Self::format_variable`] renders with the same options, and its
-    /// children's handle when it has any (see [`values::tree`](crate::values::tree)).
+    /// children's handle when it has any (see `values/tree.rs`).
     ///
     /// # Errors
     ///

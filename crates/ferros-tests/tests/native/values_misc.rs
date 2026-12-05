@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use ferros_core::objfile::{ObjectFormat, TargetMemory};
-use ferros_core::values::format::FormatOptions;
+use ferros_core::values::FormatOptions;
 use ferros_core::{Address, BreakpointLocation, Session, StopEvent};
 use ferros_macos::MachOFormat;
 use ferros_tests::symbols::raw_symbol_address;

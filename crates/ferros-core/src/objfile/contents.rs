@@ -224,7 +224,7 @@ impl std::fmt::Debug for DebugSections
 }
 
 /// A format's own per-function unwind table, as hints the unwinder applies before the
-/// image's CFI (see [`symbols::unwind`](crate::symbols::unwind)).
+/// image's CFI (see `symbols/unwind.rs`).
 pub trait UnwindHints: Send + Sync
 {
     /// The hint for the function containing the runtime `address`, or `None` when the

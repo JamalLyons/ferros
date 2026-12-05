@@ -52,6 +52,7 @@ pub use self::contents::{
 pub use crate::symbols::image::{ImageMapping, ImageSegment};
 pub use crate::symbols::load_inputs::{FileIdentity, FileIdentityReader, LoadInputs};
 use crate::types::Address;
+pub use crate::types::build_id::same_build;
 
 /// Reads of the target's memory, for an [`ObjectFormat`].
 ///

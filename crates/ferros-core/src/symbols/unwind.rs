@@ -288,7 +288,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     }
 
     /// This unwinder recognizing the signal trampolines of `runtime` (see
-    /// [Signal handler frames](self#signal-handler-frames)).
+    /// "Signal handler frames" in the `symbols/unwind.rs` module documentation).
     #[must_use]
     pub fn with_runtime(mut self, runtime: &'a dyn TargetRuntime) -> Self
     {
@@ -304,6 +304,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     /// None in practice: every failure to find the next frame ends the trace instead. The
     /// `Result` is kept for implementations of [`MemoryAccess`] whose failures must stop
     /// the walk with an error in the future.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn unwind(&self, thread: ThreadId, regs: &Registers, max_frames: usize) -> Result<Vec<StackFrame>>
     {
         Ok(self.unwind_stack(thread, regs, max_frames)?.frames)

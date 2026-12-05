@@ -26,7 +26,7 @@ When a reviewer catches a problem a passing score missed, add a rule here with a
 - Origin: `AGENTS.md` boundary rule.
 
 ### R2: Checks pass on the exact head
-- Holds when: the five pre-commit checks (`just check`) pass on the head commit. Local `just check` is the merge gate; CI on the same SHA is also evidence.
+- Holds when: the pre-commit checks (`just check`) pass on the head commit. Local `just check` is the merge gate; CI on the same SHA is also evidence.
 - Evidence: in order, `--run-checks` exit status; the PR body naming `just check` and the head's short SHA; the `macos` and `integration-macos` CI jobs on the head. A failing CI job on the head fails the rule.
 - N/A: no change under Rust, `scripts/` or `.cargo/`.
 - Origin: `AGENTS.md`, Test.

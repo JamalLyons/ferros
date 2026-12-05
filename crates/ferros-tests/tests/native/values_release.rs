@@ -13,7 +13,7 @@ use std::path::Path;
 
 use ferros_core::SymbolCache;
 use ferros_core::symbols::ImageDescriptor;
-use ferros_core::values::release::{OLDEST_SUPPORTED, RustRelease, older_release_note};
+use ferros_core::test_util::{OLDEST_SUPPORTED, RustRelease, older_release_note};
 use ferros_macos::MachOFormat;
 use ferros_tests::fixture::fixture_rustc;
 use ferros_tests::{fixture, harness, transcript};

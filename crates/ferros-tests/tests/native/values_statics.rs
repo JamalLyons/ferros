@@ -34,7 +34,7 @@ const IMPL_STATICS: &[(&str, &str)] = &[
 ];
 
 /// Before Rust 1.97 the fixture's symbols use legacy mangling, so each `X` keeps its
-/// namespace name (see `ferros_core::values::statics`).
+/// namespace name (see `values/statics.rs` in ferros-core).
 #[cfg(not(fixture_rustc_at_least = "1.97"))]
 const IMPL_STATICS: &[(&str, &str)] = &[
     ("ferros_fixture_values_statics::{impl#0}::f::X", "100"),

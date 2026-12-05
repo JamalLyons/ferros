@@ -4,10 +4,7 @@
 
 use std::time::Duration;
 
-use ferros_core::values::format::FormatOptions;
-use ferros_core::values::path::Path;
-use ferros_core::values::scope::Variable;
-use ferros_core::values::tree::{ChildKind, ValueChildren, ValueNode};
+use ferros_core::values::{ChildKind, FormatOptions, Path, ValueChildren, ValueNode, Variable};
 use ferros_core::{BreakpointLocation, DebuggerError, Session, StopEvent};
 use ferros_tests::{fixture, harness};
 

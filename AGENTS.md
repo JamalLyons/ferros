@@ -40,7 +40,7 @@ Read before changing engine behavior; module docs carry the contracts. One line 
 | `ferros::rpc` | `ferros/src/rpc/` | JSON-lines and `ferros rpc` over `Controller`. |
 | `ferros::dap` | `ferros/src/dap/` | DAP server (`ferros dap`) over `Controller`. |
 | `ObjectFormat` | `ferros-core/src/objfile/` | Format-neutral image trait (ADR 0001); Mach-O paired by `new_session`. |
-| `session::images` | `ferros-core/src/session/images.rs` | `Backend::images` into the symbol cache. `same_build`: distinct known ids are a new build; `Unknown` is no evidence; `Absent` never matches. |
+| `session::images` | `ferros-core/src/session/images.rs` | `Backend::images` into the symbol cache. `objfile::same_build`: distinct known ids are a new build; `Unknown` is no evidence; `Absent` never matches. |
 | `session::exits` | `ferros-core/src/session/exits.rs` | Non-local exits so step-out sees a frame leave (`TargetRuntime`). |
 | `TargetRuntime` | `ferros-core/src/runtime/` | Exits, signal saved state, mutex lock state. Without one, nothing is trapped. |
 | Stop channel | `ferros-core/src/backend/types.rs` | `Session::wait` returns `StopEvent`. |
@@ -75,12 +75,13 @@ just test-crate ferros-core   # one crate
 just fmt-check
 just lint                     # clippy, warnings denied
 just check-boundary
-just check                    # the five pre-commit checks below; changes no tracked file
+just public-api               # ferros-core's public API against crates/ferros-core/public-api.txt
+just check                    # the six pre-commit checks below; changes no tracked file
 ```
 
 `just test`, `just test-integration`, and `just check` are quiet by default: passing tests print no per-test lines (doctests still print their short `running N tests` / `test result:` summary), and `just check` prints one line per step and saves each step's log as `target/check-logs/<step>.log`. If a step fails, it prints that log's last lines. Set `VERBOSE=1` for full output. Without it, `NEXTEST_PROFILE` selects the nextest profile for `just test` and `just test-integration`.
 
-Before committing, all five must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`. `just check` runs exactly those five and changes no tracked file.
+Before committing, all six must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`, `just public-api`. `just check` runs exactly those six and changes no tracked file. A deliberate change to ferros-core's public API (`brew install cargo-public-api`) updates the snapshot with `just public-api bless` in the same commit.
 
 Targeted loop while iterating (the `just` recipes take no filter). A bare filter matches any test whose name contains it; `-E 'test(=<area>::<name>)'` selects one test exactly:
 ```sh

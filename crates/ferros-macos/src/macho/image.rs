@@ -17,10 +17,9 @@ use std::sync::Arc;
 
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::objfile::{
-    DWARF_SECTIONS, DebugInfoRetry, DebugSections, ImageContents, ImageSlice, LoadInputs, RunTimeEndian, SectionData,
-    SectionId,
+    DWARF_SECTIONS, DebugInfoRetry, DebugSections, ImageContents, ImageMapping, ImageSegment, ImageSlice, LoadInputs,
+    RunTimeEndian, SectionData, SectionId,
 };
-use ferros_core::symbols::{ImageMapping, ImageSegment};
 use ferros_core::types::{Architecture, BuildId, BuildIdentity};
 use object::macho::MachHeader64;
 use object::read::macho::{MachHeader as _, Segment as _};

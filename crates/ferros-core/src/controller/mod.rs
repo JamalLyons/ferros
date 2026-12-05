@@ -31,7 +31,7 @@
 //! - **Inspection**: front ends read and edit the stopped program only through typed
 //!   requests (breakpoints, threads, frames, registers, memory, images, values, stop
 //!   details), so the worker can check what each does and a wire protocol can build each
-//!   from a message. The payloads are in [`inspect`].
+//!   from a message. The payloads are in `controller/inspect.rs`.
 //! - **Waiting**: while the program runs, the worker waits in slices of
 //!   [`ControllerOptions::wait_slice`] and serves requests between them, so an
 //!   [`Interrupter`] on any thread can stop the program.
@@ -73,7 +73,7 @@
 //! it unless it was dropped by the queue bound, in which case a
 //! [`ControllerEvent::OutputDropped`] marker sits where it was;
 //! each wait is bounded by [`ControllerOptions::output_drain_timeout`]. The platform
-//! makes the OS endpoints; [`stdio`] has the details.
+//! makes the OS endpoints; `controller/stdio.rs` has the details.
 //!
 //! ## Shutdown
 //!
@@ -127,8 +127,8 @@
 // ---- Submodules ----
 mod breakpoints;
 mod events;
-pub mod inspect;
-pub mod stdio;
+mod inspect;
+mod stdio;
 mod worker;
 
 use std::fmt;
@@ -138,13 +138,14 @@ use std::time::Duration;
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;
 pub use self::inspect::{Evaluation, NodeEvaluation, RenderedValue, StopDetails, ValueOrigin};
-pub use self::stdio::{CaptureEndpoints, CapturedStream, Output, OutputStream, StdioCapture, StreamProbe};
+pub use self::stdio::{
+    CaptureEndpoints, CapturedStream, OUTPUT_DRAIN_TIMEOUT, Output, OutputStream, StdioCapture, StreamProbe,
+};
 use crate::backend::{DetachMode, LaunchSpec, LoadedImage, StopEvent};
 use crate::error::{DebuggerError, Result};
 use crate::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, Session, SessionState};
 use crate::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
-use crate::values::path::Path;
-use crate::values::tree::{ValueHandle, ValueNode};
+use crate::values::{Path, ValueHandle, ValueNode};
 
 // ---- Types and constants ----
 /// Default length of each [`Session::wait`] slice while the program runs.
@@ -178,8 +179,8 @@ pub struct ControllerOptions
     pub wait_slice: Duration,
     /// Longest wait for captured output before an event that must follow it: until the
     /// streams reach end of file before [`ControllerEvent::Exited`], until they are
-    /// settled before [`ControllerEvent::Stopped`] ([`stdio`] has the rules). Unused
-    /// without capture. Default [`OUTPUT_DRAIN_TIMEOUT`](stdio::OUTPUT_DRAIN_TIMEOUT).
+    /// settled before [`ControllerEvent::Stopped`] (`controller/stdio.rs` has the rules).
+    /// Unused without capture. Default [`OUTPUT_DRAIN_TIMEOUT`].
     pub output_drain_timeout: Duration,
     /// Approximate maximum total memory of unread [`ControllerEvent::Output`] events kept
     /// in the event queue, counting [`OUTPUT_EVENT_OVERHEAD`] per queued `Output` event
@@ -598,7 +599,7 @@ pub enum ControllerEvent
     WaitFailed(DebuggerError),
     /// The launched program wrote to a captured stream ([`Controller::spawn_capturing`]).
     /// Published in the order read, before the [`Exited`](Self::Exited) of its process
-    /// unless dropped by the queue bound (see [`stdio`]).
+    /// unless dropped by the queue bound (see `controller/stdio.rs`).
     Output(Output),
     /// Queued [`Output`](Self::Output) was dropped at this position in the event stream
     /// because the queue reached [`ControllerOptions::max_queued_output_bytes`].

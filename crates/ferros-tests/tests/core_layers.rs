@@ -16,6 +16,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// `(module, modules it must not name)`.
+/// Visibilities a crate-root re-export can carry.
+const REEXPORT_VISIBILITIES: &[&str] = &["pub", "pub(crate)", "pub(in crate)", "pub(super)", "pub(self)"];
+
 const LAYERS: &[(&str, &[&str])] = &[("types", &["objfile", "symbols"]), ("objfile", &["symbols"])];
 
 fn core_src() -> PathBuf
@@ -337,7 +340,7 @@ fn root_reexports(lib: &str, module: &str) -> Vec<String>
 {
     let lib = mask_non_doc_comments_and_strings(lib);
     let mut names = Vec::new();
-    let needles: Vec<String> = ["pub", "pub(crate)", "pub(in crate)", "pub(super)", "pub(self)"]
+    let needles: Vec<String> = REEXPORT_VISIBILITIES
         .iter()
         .flat_map(|vis| [format!("{vis} use {module}::"), format!("{vis} use crate::{module}::")])
         .collect();

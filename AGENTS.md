@@ -94,6 +94,8 @@ just check-boundary
 just check                    # the five pre-commit checks below, read-only
 ```
 
+`just test`, `just test-integration`, and `just check` use the `quiet` nextest profile and capture `check` logs under `target/check-logs/` by default; set `VERBOSE=1` (or `NEXTEST_PROFILE=default`) for full output.
+
 Before committing, all five must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`. `just check` runs exactly those five and writes nothing.
 
 Targeted loop while iterating (the `just` recipes take no filter). A bare filter matches any test whose name contains it; `-E 'test(=<area>::<name>)'` selects one test exactly:

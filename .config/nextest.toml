@@ -21,6 +21,14 @@ slow-timeout = { period = "30s", terminate-after = 5 }
 # next command (see "Leaked processes" in AGENTS.md).
 leak-timeout = { period = "1s", result = "fail" }
 
+[profile.quiet]
+# Quiet local profile for agents: hide passing test lines and Cargo chatter, while
+# still printing every failure in full at the end.
+status-level = "fail"
+final-status-level = "fail"
+failure-output = "final"
+success-output = "never"
+
 [profile.ci]
 # GitHub Actions: no progress bar, failures printed at the end, and a JUnit report
 # at target/nextest/ci/junit.xml.

@@ -36,12 +36,13 @@
 
 use gimli::{AttributeValue, DebugInfoOffset, DebuggingInformationEntry, Operation, Reader as _, constants};
 
+use super::ImageValues;
 use super::location::{Unavailable, ValueLocation, VariableValue, value_size};
 use super::scope::{Variable, VariableKind};
 use super::types::DieOffset;
 use crate::error::Result as DebuggerResult;
-use crate::symbols::lines::SkippedDebugInfo;
-use crate::symbols::{BinaryImage, OwnedDwarf, OwnedReader};
+use crate::symbols::lines::{SkippedDebugInfo, warn_skipped};
+use crate::symbols::{BinaryImage, OwnedDwarf, OwnedReader, SourceLookupError};
 use crate::types::Address;
 
 type Unit = gimli::Unit<OwnedReader>;
@@ -75,6 +76,27 @@ pub(crate) struct StaticEntry
     pub(crate) die: usize,
     /// Link-time address.
     pub(crate) file_address: u64,
+}
+
+impl BinaryImage
+{
+    /// The image's statics, indexed on the first call and cached in the image's extension
+    /// slot ([`ImageValues`]), and so is a failure to load the DWARF sections.
+    pub(crate) fn statics(&self) -> Result<&StaticIndex, SourceLookupError>
+    {
+        self.extension::<ImageValues>()
+            .statics
+            .get_or_init(|| {
+                let dwarf = self
+                    .dwarf()
+                    .map_err(|error| SourceLookupError::DebugInfo(error.to_string()))?;
+                let index = StaticIndex::build(dwarf);
+                warn_skipped(self, "static", index.skipped());
+                Ok(index)
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
 }
 
 /// The statics of one image, sorted by qualified name (see the module documentation).

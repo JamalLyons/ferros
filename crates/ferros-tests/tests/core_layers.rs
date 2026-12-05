@@ -1,10 +1,12 @@
-//! Layering inside `ferros-core` (#524): a lower module never names a module above it.
+//! Layering inside `ferros-core` (#524, #525): a lower module never names a module above it.
 //!
 //! `types` is the lowest layer: addresses, process and register types, build identity
 //! and `same_build`. `objfile` sits on `types`: the format-neutral image questions,
 //! including how an image maps (`ImageMapping`, `ImageSegment`) and the stamps of the
-//! files a load reads (`LoadInputs`). `symbols` (DWARF) sits on both. Each row of
-//! [`LAYERS`] names a module and the modules it must not name.
+//! files a load reads (`LoadInputs`). `symbols` (DWARF) sits on both. `values` (types,
+//! statics, value formatting) sits on `symbols`: it keeps its per-image indexes in the
+//! image's opaque extension slot, so `symbols` never names it. Each row of [`LAYERS`]
+//! names a module and the modules it must not name.
 //!
 //! A module is named by a `crate::` path (including a `use crate::{...}` group and an
 //! intra-doc link), by a `super::` chain that climbs to the crate root, or by a crate-root
@@ -15,11 +17,15 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// `(module, modules it must not name)`.
 /// Visibilities a crate-root re-export can carry.
 const REEXPORT_VISIBILITIES: &[&str] = &["pub", "pub(crate)", "pub(in crate)", "pub(super)", "pub(self)"];
 
-const LAYERS: &[(&str, &[&str])] = &[("types", &["objfile", "symbols"]), ("objfile", &["symbols"])];
+/// `(module, modules it must not name)`.
+const LAYERS: &[(&str, &[&str])] = &[
+    ("types", &["objfile", "symbols", "values"]),
+    ("objfile", &["symbols", "values"]),
+    ("symbols", &["values"]),
+];
 
 fn core_src() -> PathBuf
 {
@@ -519,6 +525,41 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
             "crates/ferros-core/src/objfile/restricted_reexport.rs:1: `objfile` must not name `symbols` (via `InCrate`)",
             "crates/ferros-core/src/objfile/restricted_reexport.rs:1: `objfile` must not name `symbols` (via `Plain`)",
             "crates/ferros-core/src/objfile/f.rs:1: `objfile` must not name `symbols` (via `symbols`)",
+        ]
+    );
+}
+
+#[test]
+fn layer_check_flags_symbols_naming_values()
+{
+    const LIB: &str = "pub mod symbols;\npub mod values;\npub use symbols::SymbolCache;\npub use values::FormatOptions;\n";
+    const FILES: &[(&str, &str)] = &[
+        ("symbols/image.rs", "use crate::values::types::TypeTable;\n"),
+        (
+            "symbols/doc_link.rs",
+            "/// See [`values::statics`](crate::values::statics).\n",
+        ),
+        ("symbols/climb.rs", "fn f(_: &super::super::values::ImageValues) {}\n"),
+        ("symbols/reexport.rs", "fn f(_: crate::FormatOptions) {}\n"),
+        ("objfile/g.rs", "use crate::values::Path;\n"),
+        ("types/h.rs", "fn f(_: crate::FormatOptions) {}\n"),
+        // Allowed: `values` naming `symbols`, and `symbols` naming its own re-export.
+        ("values/types.rs", "use crate::symbols::{BinaryImage, OwnedDwarf};\n"),
+        ("symbols/cache.rs", "fn f(_: crate::SymbolCache) {}\n"),
+    ];
+    let files: Vec<(PathBuf, String)> = FILES
+        .iter()
+        .map(|&(path, text)| (PathBuf::from(path), text.to_owned()))
+        .collect();
+    assert_eq!(
+        layer_violations(LIB, &files),
+        vec![
+            "crates/ferros-core/src/types/h.rs:1: `types` must not name `values` (via `FormatOptions`)",
+            "crates/ferros-core/src/objfile/g.rs:1: `objfile` must not name `values` (via `values`)",
+            "crates/ferros-core/src/symbols/image.rs:1: `symbols` must not name `values` (via `values`)",
+            "crates/ferros-core/src/symbols/doc_link.rs:1: `symbols` must not name `values` (via `values`)",
+            "crates/ferros-core/src/symbols/climb.rs:1: `symbols` must not name `values` (via `values`)",
+            "crates/ferros-core/src/symbols/reexport.rs:1: `symbols` must not name `values` (via `FormatOptions`)",
         ]
     );
 }

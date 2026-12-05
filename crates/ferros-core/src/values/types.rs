@@ -1,7 +1,8 @@
 //! Types of a target program, read from an image's DWARF.
 //!
-//! A [`TypeTable`] belongs to one [`BinaryImage`](crate::symbols::BinaryImage) and is built
-//! on the first call to [`BinaryImage::types`](crate::symbols::BinaryImage::types). Building
+//! A [`TypeTable`] belongs to one [`BinaryImage`] and is built on the first call to
+//! [`BinaryImage::types`], which this module defines and keeps in the image's extension
+//! slot ([`ImageValues`]). Building
 //! it walks every compilation unit once to index type names and Rust vtable locations;
 //! the types themselves are resolved lazily, the first time something asks for them:
 //!
@@ -53,6 +54,7 @@
 //!   `RustEnum`, `Variant`, `Discriminant`, `DiscriminantRange`, `Enumeration`,
 //!   `Enumerator`, `ArrayType`, `PointerType`, `PointerKind`, `Qualifier`, `FunctionType`.
 //! - `---- Table storage ----`: `IndexedUnit`, `Arena`, `TypeTable`.
+//! - `---- Per-image table ----`: `BinaryImage::types`, `BinaryImage::type_table`.
 //! - `---- TypeTable ----`: `build`, `skipped`, `len`, `is_empty`, `get`, `type_at`, `type_of`,
 //!   `concrete_type_for_vtable`, `type_named`, `array_named`, `release`, `strip_aliases`, `unit_at`, `resolve`,
 //!   `read_type`, `read_entry`, `composite`, `variant_part`, `member`, `scalar_info`.
@@ -69,9 +71,10 @@ use gimli::{
     AttributeValue, DebuggingInformationEntry, DwTag, EntriesTreeNode, Reader as _, RunTimeEndian, UnitOffset, constants,
 };
 
+use super::ImageValues;
 use super::release::RustRelease;
 use crate::symbols::lines::SkippedDebugInfo;
-use crate::symbols::{OwnedDwarf, OwnedReader};
+use crate::symbols::{BinaryImage, OwnedDwarf, OwnedReader, SourceLookupError};
 
 type Unit = gimli::Unit<OwnedReader>;
 type Entry<'abbrev, 'unit> = DebuggingInformationEntry<'abbrev, 'unit, OwnedReader>;
@@ -524,6 +527,48 @@ impl std::fmt::Debug for TypeTable
             .field("resolved", &self.len())
             .field("skipped", &self.skipped)
             .finish_non_exhaustive()
+    }
+}
+
+// ---- Per-image table ----
+impl BinaryImage
+{
+    /// The image's types, resolved from its DWARF on demand (see the module
+    /// documentation). The name index is built on the first call and cached, and so is a
+    /// failure to load the DWARF sections.
+    ///
+    /// # Errors
+    ///
+    /// [`SourceLookupError::DebugInfo`] when the image has no debug information or its
+    /// DWARF sections cannot be loaded.
+    ///
+    /// Public only with the `test-util` feature, because [`TypeTable`] is nameable
+    /// outside the crate only through `test_util`; crate-internal otherwise.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn types(&self) -> Result<&TypeTable, SourceLookupError>
+    {
+        self.type_table().map(Arc::as_ref)
+    }
+
+    /// The image's types; see the `test-util` build of this method.
+    #[cfg(not(any(test, feature = "test-util")))]
+    pub(crate) fn types(&self) -> Result<&TypeTable, SourceLookupError>
+    {
+        self.type_table().map(Arc::as_ref)
+    }
+
+    /// The image's types, shared, for a value that outlives the borrow of the image.
+    pub(crate) fn type_table(&self) -> Result<&Arc<TypeTable>, SourceLookupError>
+    {
+        self.extension::<ImageValues>()
+            .types
+            .get_or_init(|| {
+                let table = TypeTable::build(self.load_dwarf()?, self.endian());
+                crate::symbols::lines::warn_skipped(self, "type", table.skipped());
+                Ok(Arc::new(table))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 }
 

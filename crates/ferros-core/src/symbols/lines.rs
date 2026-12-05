@@ -38,13 +38,14 @@
 //!
 //! # Map of this file
 //!
-//! - Errors and skips: `SourceLookupError`, `SkippedDebugInfo`, `merge_skipped`, `warn_skipped`.
-//! - Results: `LineAddresses`, `AddressLine`.
-//! - `LineIndex` (`LineRow`, `LineSequence`): built by `LineIndex::build`; `row_at`.
-//! - Path rendering and normalization: `render_file`, `normalize_path`.
-//! - `impl BinaryImage`: `line_index`, `skipped_debug_info`, `line_addresses`,
-//!   `line_at_address`, `statement_at_address`.
-//! - Synthetic DWARF writer for tests, then `mod tests`.
+//! - `---- Errors and skips ----`: `SourceLookupError`, `SkippedDebugInfo`.
+//! - `---- Results ----`: `LineAddresses`, `AddressLine`.
+//! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build`; `row_at`.
+//! - `---- Path rendering and normalization ----`: `render_file`, `normalize_path`.
+//! - `---- impl BinaryImage ----`: `line_index`, `skipped_debug_info`, `line_addresses`,
+//!   `line_at_address`, `statement_at_address`; then the skip helpers `merge_skipped`,
+//!   `warn_skipped`.
+//! - `---- Synthetic DWARF and tests ----`: synthetic DWARF writer for tests, then `mod tests`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -55,6 +56,7 @@ use super::image::BinaryImage;
 use super::{OwnedDwarf, OwnedReader};
 use crate::types::Address;
 
+// ---- Errors and skips ----
 /// Failure to translate a source location or a function name to addresses, or to read
 /// the debug info.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -170,6 +172,7 @@ pub(crate) fn unit_offset(header: &UnitHeader<OwnedReader>) -> Option<u64>
     header.offset().as_debug_info_offset().map(|offset| offset.0 as u64)
 }
 
+// ---- Results ----
 /// The statement addresses of one source line, as returned by [`BinaryImage::line_addresses`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineAddresses
@@ -198,6 +201,7 @@ pub struct AddressLine
     pub ranges: Vec<Range<Address>>,
 }
 
+// ---- LineIndex ----
 /// One line-table row (file virtual address).
 ///
 /// Rows that share an address are collapsed into the last one, preserving any
@@ -519,6 +523,7 @@ fn index_statements(lines: &mut [BTreeMap<u32, Vec<u64>>], sequence: &LineSequen
     }
 }
 
+// ---- Path rendering and normalization ----
 /// Path components, ignoring empty and `.` components; `/` and `\` both separate.
 fn components(path: &str) -> Vec<&str>
 {
@@ -587,6 +592,7 @@ fn has_drive(path: &str, separator: char) -> bool
     bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == separator as u8
 }
 
+// ---- impl BinaryImage ----
 impl BinaryImage
 {
     /// The image's line index, built on first use from every compilation unit that can be
@@ -806,6 +812,7 @@ pub(crate) fn warn_skipped(image: &BinaryImage, kind: &str, skipped: &[SkippedDe
     }
 }
 
+// ---- Synthetic DWARF and tests ----
 /// Synthetic DWARF for index tests, written with `gimli::write`.
 #[cfg(test)]
 pub(crate) mod synthetic

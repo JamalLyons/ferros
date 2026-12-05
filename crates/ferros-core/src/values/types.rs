@@ -48,19 +48,19 @@
 //!
 //! # Map of this file
 //!
-//! - Identities: `DieOffset`, `TypeId`.
-//! - The model: `Type`, `TypeKind`, `BaseEncoding`, `Composite`, `Member`, `TemplateParam`,
+//! - `---- Identities ----`: `DieOffset`, `TypeId`.
+//! - `---- The model ----`: `Type`, `TypeKind`, `BaseEncoding`, `Composite`, `Member`, `TemplateParam`,
 //!   `RustEnum`, `Variant`, `Discriminant`, `DiscriminantRange`, `Enumeration`,
 //!   `Enumerator`, `ArrayType`, `PointerType`, `PointerKind`, `Qualifier`, `FunctionType`.
-//! - Table storage: `IndexedUnit`, `Arena`, `TypeTable`.
-//! - `TypeTable`: `build`, `skipped`, `len`, `is_empty`, `get`, `type_at`, `type_of`,
+//! - `---- Table storage ----`: `IndexedUnit`, `Arena`, `TypeTable`.
+//! - `---- TypeTable ----`: `build`, `skipped`, `len`, `is_empty`, `get`, `type_at`, `type_of`,
 //!   `concrete_type_for_vtable`, `type_named`, `array_named`, `release`, `strip_aliases`, `unit_at`, `resolve`,
 //!   `read_type`, `read_entry`, `composite`, `variant_part`, `member`, `scalar_info`.
-//! - Name and vtable indexing: `index_unit`, `unit_release`, `vtable_address`.
-//! - Derived type metadata: `derive_name`, `derive_size`, `variant_template_params`, `unreadable`, `qualified`.
-//! - Attribute helpers: `own_name`, `udata`, `flag`, `type_ref`, `die_ref`, `member_location`,
+//! - `---- Name and vtable indexing ----`: `index_unit`, `unit_release`, `vtable_address`.
+//! - `---- Derived type metadata ----`: `derive_name`, `derive_size`, `variant_template_params`, `unreadable`, `qualified`.
+//! - `---- Attribute helpers ----`: `own_name`, `udata`, `flag`, `type_ref`, `die_ref`, `member_location`,
 //!   `raw_bits`, `cut`, `discriminant_list`, `base_encoding`, `pointer_kind`, `is_type_tag`.
-//! - Unit tests over synthetic DWARF in `mod tests`.
+//! - `---- Tests ----`: unit tests over synthetic DWARF in `mod tests`.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -81,6 +81,7 @@ type Node<'abbrev, 'unit, 'tree> = EntriesTreeNode<'abbrev, 'unit, 'tree, OwnedR
 /// (malformed DWARF can make them a cycle).
 const ALIAS_DEPTH: usize = 16;
 
+// ---- Identities ----
 /// The offset of a debugging information entry in its image's `.debug_info` section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DieOffset(pub u64);
@@ -100,6 +101,7 @@ impl TypeId
     }
 }
 
+// ---- The model ----
 /// One type of the target program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -473,6 +475,7 @@ pub struct FunctionType
     pub parameters: Vec<Option<TypeId>>,
 }
 
+// ---- Table storage ----
 /// One compilation unit and the `.debug_info` range it covers.
 struct IndexedUnit
 {
@@ -524,6 +527,7 @@ impl std::fmt::Debug for TypeTable
     }
 }
 
+// ---- TypeTable ----
 impl TypeTable
 {
     /// Index the type names of every compilation unit of `dwarf` that can be parsed.
@@ -1103,6 +1107,7 @@ impl TypeTable
     }
 }
 
+// ---- Name and vtable indexing ----
 /// Record the qualified name of every named type entry of `unit`.
 fn index_unit(
     dwarf: &OwnedDwarf,
@@ -1209,6 +1214,7 @@ fn vtable_address(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> Opt
     (address != 0 && operations.next().ok()?.is_none()).then_some(address)
 }
 
+// ---- Derived type metadata ----
 /// The name of `id` in `lookup`: its own, or one derived from its element or pointee.
 fn derive_name<'a>(lookup: &impl Fn(TypeId) -> Option<&'a Type>, id: TypeId, depth: usize) -> Option<String>
 {
@@ -1309,6 +1315,7 @@ const fn qualified(qualifier: Qualifier, target: Option<TypeId>) -> TypeKind
     TypeKind::Qualified { qualifier, target }
 }
 
+// ---- Attribute helpers ----
 /// The entry's own `DW_AT_name`.
 fn own_name(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> gimli::Result<Option<String>>
 {
@@ -1504,6 +1511,7 @@ fn is_type_tag(tag: DwTag) -> bool
     )
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests
 {

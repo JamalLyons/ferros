@@ -67,18 +67,19 @@
 //!
 //! In source order:
 //!
-//! - Remote reads: `read_target`, `array_header`, `remote_path`; the executable's path from
+//! - `---- Remote reads ----`: `read_target`, `array_header`, `remote_path`; the executable's path from
 //!   `vnode_path` or `exec_path` (`parse_exec_path`).
-//! - Header checks: `is_header_of_type`, `is_executable_header`.
-//! - `dyld_all_image_infos` fields: the offset constants, `dyld_fields`, `uuid_array_fields`,
+//! - `---- Header checks ----`: `is_header_of_type`, `is_executable_header`.
+//! - `---- dyld_all_image_infos fields ----`: the offset constants, `dyld_fields`, `uuid_array_fields`,
 //!   `image_list_timestamp`, `decode_uuid_infos`, `image_uuids`.
-//! - Mapped-UUID cache: `UuidLookup`, `MappedUuidRead`, `MappedUuidCache`, then `mapped_uuid`,
+//! - `---- Mapped-UUID cache ----`: `UuidLookup`, `MappedUuidRead`, `MappedUuidCache`, then `mapped_uuid`,
 //!   `resolve_mapped_uuid`, `build_identity`, `assign_cached_uuids`, `fill_uuids`.
-//! - The list: `dyld_image`, `bootstrap_images`, `loaded_images`, `loaded_images_with`,
+//! - `---- The list ----`: `dyld_image`, `bootstrap_images`, `loaded_images`, `loaded_images_with`,
 //!   `finish_image_list`.
-//! - Measurement hooks for integration tests (thread-local): `UuidLookupGuard`,
+//! - `---- Measurement hooks ----`: thread-local hooks for integration tests (`UuidLookupGuard`,
 //!   `without_mapped_uuid_reads`, `reread_mapped_uuids`, `invalidate_mapped_uuid_cache`,
-//!   `mapped_uuid_header_reads`; unit tests in `mod tests`.
+//!   `mapped_uuid_header_reads`).
+//! - `---- Tests ----`: unit tests in `mod tests`.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -100,6 +101,7 @@ use object::read::macho::MachHeader;
 
 use crate::memory::get_memory_regions;
 
+// ---- Remote reads ----
 const MAX_IMAGES: usize = 16_384;
 const MAX_PATH: usize = 4096;
 
@@ -218,6 +220,7 @@ fn parse_exec_path(procargs: &[u8]) -> Option<PathBuf>
     (path.first() == Some(&b'/')).then(|| PathBuf::from(OsString::from_vec(path.to_vec())))
 }
 
+// ---- Header checks ----
 /// `MH_EXECUTE`, the main executable's Mach-O file type.
 const MH_EXECUTE: u32 = 2;
 
@@ -237,6 +240,7 @@ fn is_executable_header(task: mach_port_t, address: Address) -> bool
     is_header_of_type(task, address, MH_EXECUTE)
 }
 
+// ---- dyld_all_image_infos fields ----
 /// Offset of `dyldImageLoadAddress` in the 64-bit `dyld_all_image_infos` (version 2+).
 const DYLD_LOAD_ADDRESS_OFFSET: usize = 32;
 
@@ -362,6 +366,7 @@ fn image_uuids(task: mach_port_t, infos: &[u8]) -> HashMap<u64, [u8; 16]>
     decode_uuid_infos(&records).into_iter().collect()
 }
 
+// ---- Mapped-UUID cache ----
 /// How `images()` obtains a UUID the dyld array does not already have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UuidLookup
@@ -599,6 +604,7 @@ fn fill_uuids(
     }
 }
 
+// ---- The list ----
 /// dyld as a loaded image, from the prefix `bytes` of `dyld_all_image_infos`, unless
 /// `images` already holds its load address. Only a mapped `MH_DYLINKER` header at the
 /// recorded address is listed; anything else leaves dyld out rather than failing the list.
@@ -789,6 +795,7 @@ fn finish_image_list(images: Vec<LoadedImage>) -> Result<Vec<LoadedImage>>
     Ok(images)
 }
 
+// ---- Measurement hooks ----
 thread_local! {
     static UUID_LOOKUP: Cell<UuidLookup> = const { Cell::new(UuidLookup::Cache) };
     static UUID_CACHE_EPOCH: Cell<u64> = const { Cell::new(0) };
@@ -880,6 +887,7 @@ pub fn reset_mapped_uuid_header_reads() -> u64
     MAPPED_UUID_HEADER_READS.with(|cell| cell.replace(0))
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests
 {

@@ -16,16 +16,18 @@
 //!
 //! In source order:
 //!
-//! - `MemoryCache`: page cache over `read_memory`; `invalidate_range` after writes.
-//! - Reads: `read_memory`, `read_memory_into`, `read_checked_span`.
-//! - Writes: `write_memory`, `write_memory_all_or_nothing`, then the `write_with_*` /
+//! - `---- MemoryCache ----`: page cache over `read_memory`; `invalidate_range` after writes.
+//! - `---- Reads ----`: `read_memory`.
+//! - `---- Writes ----`: `write_memory`, `write_memory_all_or_nothing`, then the `write_with_*` /
 //!   `write_restoring*` / `restore_failed_write` helpers that make text writable, write, restore
 //!   protection, and roll back a partial write; `flush_caches` after a code write.
-//! - `get_memory_regions`: the region map.
-//! - Hexdump and search: `format_hexdump`, `hexdump_memory`, `find_pattern`.
-//! - `MemoryProtectionGuard`: RAII protection change (`make_writable`, `with_protection`, `restore`).
-//! - Region checks: `ensure_readable_span`, `ensure_range*`, `region_for_address`, region names.
-//! - `change_protection`, `aligned_range`; unit tests in `mod tests`.
+//! - `---- get_memory_regions ----`: the region map, then the read helpers `read_memory_into`
+//!   and `read_checked_span`.
+//! - `---- Hexdump and search ----`: `format_hexdump`, `hexdump_memory`, `find_pattern`.
+//! - `---- MemoryProtectionGuard ----`: RAII protection change (`make_writable`, `with_protection`, `restore`).
+//! - `---- Region checks ----`: `ensure_readable_span`, `ensure_range*`, `region_for_address`, region names.
+//! - `---- Protection and alignment ----`: `change_protection`, `aligned_range`.
+//! - `---- Tests ----`: unit tests in `mod tests`.
 //!
 //! ## References
 //!
@@ -78,6 +80,7 @@ fn page_align_down(value: u64, page_size: usize) -> u64
     value & mask
 }
 
+// ---- MemoryCache ----
 /// Simple read-through memory cache that stores pages fetched from the target.
 pub struct MemoryCache
 {
@@ -202,6 +205,7 @@ impl MemoryCache
     }
 }
 
+// ---- Reads ----
 /// Read memory from a Mach task
 ///
 /// Uses `mach_vm_read_overwrite()` to read memory from the target process in bounded chunks.
@@ -269,6 +273,7 @@ pub fn read_memory(task: mach_port_t, addr: Address, len: usize) -> Result<Vec<u
     Ok(buffer)
 }
 
+// ---- Writes ----
 /// Write memory to a Mach task
 ///
 /// Uses `vm_write()` to write memory to the target process. The data is copied from
@@ -554,6 +559,7 @@ fn flush_caches(task: mach_port_t, addr: Address, len: usize) -> Result<()>
     Ok(())
 }
 
+// ---- get_memory_regions ----
 /// Get memory regions for a Mach task
 ///
 /// Uses `mach_vm_region_recurse()` to enumerate all memory regions in the target process.
@@ -717,6 +723,7 @@ fn read_checked_span(
     Ok(total)
 }
 
+// ---- Hexdump and search ----
 /// Formats bytes into a traditional hex + ASCII view.
 pub fn format_hexdump(base: Address, bytes: &[u8], width: usize) -> String
 {
@@ -841,6 +848,7 @@ pub fn find_pattern(
     Ok(None)
 }
 
+// ---- MemoryProtectionGuard ----
 /// `VM_PROT_COPY` from `<mach/vm_prot.h>` (not exported by the `libc` crate): make a
 /// private copy of the pages so that protection beyond the maximum can be set.
 const VM_PROT_COPY: c_int = 0x10;
@@ -1012,6 +1020,7 @@ fn protection_label(protection: c_int) -> String
     .collect()
 }
 
+// ---- Region checks ----
 #[derive(Debug, Clone)]
 struct RegionInfo
 {
@@ -1211,6 +1220,7 @@ fn region_name_from_heuristics(protection: c_int) -> Option<String>
     None
 }
 
+// ---- Protection and alignment ----
 fn change_protection(task: mach_port_t, addr: mach_vm_address_t, len: mach_vm_size_t, protection: c_int) -> Result<()>
 {
     unsafe {
@@ -1248,6 +1258,7 @@ fn aligned_range(addr: Address, len: usize) -> (mach_vm_address_t, mach_vm_size_
     (aligned_start, aligned_end - aligned_start)
 }
 
+// ---- Tests ----
 #[cfg(all(test, target_os = "macos"))]
 mod tests
 {

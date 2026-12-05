@@ -1,6 +1,6 @@
 // swift-tools-version:5.9
 // ferros-dev: developer tools for ferros worktrees (`ferros-dev help` lists them).
-// System frameworks only (Foundation, OSLog): no package dependencies, so `swift build`
+// System frameworks only (Foundation, OSLog, Security): no package dependencies, so `swift build`
 // needs no network.
 import PackageDescription
 

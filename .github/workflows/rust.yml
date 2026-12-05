@@ -169,9 +169,10 @@ jobs:
     # `just doctor` (tools/ferros-dev, built with the runner's Xcode swift): macOS version and
     # arch, Developer Tools access, _developer membership, the system.privilege.taskport rule
     # (here after the step above, so it shows the rule the tests run under), and toolchains.
-    # Informational: `|| true` because this job never signs target/debug/ferros (the
-    # integration recipe signs its own copy) and installs no nightly rustfmt, so those checks
-    # fail here by design.
+    # Informational: `|| true` because this job installs no nightly rustfmt, so that check
+    # fails here by design. It never builds target/debug/ferros either (the integration
+    # recipe signs its own copies), so the debugger-signature and debugger-entitlement
+    # checks report `skip`, not fail.
     - name: Debugging permission status
       run: just doctor || true
     - name: Integration tests

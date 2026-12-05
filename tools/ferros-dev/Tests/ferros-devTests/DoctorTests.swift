@@ -75,6 +75,78 @@ final class DoctorTests: XCTestCase {
         XCTAssertEqual(check.fix, "rm -rf 'b dir' && just test-integration")
     }
 
+    /// A runner cache tree under a temp dir: `<root>/deps/<exe>` (when `original`) and
+    /// `<root>/deps/.ferros-runner/<exe>/signed/<key>/<exe>` for each key.
+    private func makeCache(exe: String, keys: [String], original: Bool, stampKey: String?) throws -> (root: String, cache: String) {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("doctor-\(UUID().uuidString)").path
+        addTeardownBlock { try? fm.removeItem(atPath: root) }
+        let cache = "\(root)/deps/.ferros-runner/\(exe)/signed"
+        try fm.createDirectory(atPath: cache, withIntermediateDirectories: true)
+        if original { XCTAssertTrue(fm.createFile(atPath: "\(root)/deps/\(exe)", contents: Data())) }
+        for key in keys {
+            try fm.createDirectory(atPath: "\(cache)/\(key)", withIntermediateDirectories: true)
+            XCTAssertTrue(fm.createFile(atPath: "\(cache)/\(key)/\(exe)", contents: Data()))
+        }
+        if let stampKey {
+            // As the runner writes it: identity, then the copy's path (from an older target/ location).
+            try "1:2:3:4:5 6:7:8:9:10 \n/elsewhere/deps/.ferros-runner/\(exe)/signed/\(stampKey)/\(exe)\n"
+                .write(toFile: cache + "/.stamp", atomically: true, encoding: .utf8)
+        }
+        return (root, cache)
+    }
+
+    func testLiveCopiesPrefersStampedKey() throws {
+        let (_, cache) = try makeCache(exe: "native-abc", keys: ["old", "new"], original: true, stampKey: "new")
+        XCTAssertEqual(Doctor.liveCopies(cache: cache), ["\(cache)/new/native-abc"])
+    }
+
+    func testLiveCopiesIgnoresCacheWhoseExecutableIsGone() throws {
+        let (_, cache) = try makeCache(exe: "native-old", keys: ["k"], original: false, stampKey: "k")
+        XCTAssertEqual(Doctor.liveCopies(cache: cache), [])
+    }
+
+    func testLiveCopiesWithoutUsableStampListsEveryKey() throws {
+        let (_, cache) = try makeCache(exe: "native-abc", keys: ["b", "a"], original: true, stampKey: nil)
+        XCTAssertEqual(Doctor.liveCopies(cache: cache), ["\(cache)/a/native-abc", "\(cache)/b/native-abc"])
+        // A stamp naming a key that is no longer there falls back too.
+        let (_, stale) = try makeCache(exe: "native-abc", keys: ["a"], original: true, stampKey: "gone")
+        XCTAssertEqual(Doctor.liveCopies(cache: stale), ["\(stale)/a/native-abc"])
+    }
+
+    func testRunnerCacheDirsFindsLiveCachesOnly() throws {
+        let (root, cache) = try makeCache(exe: "native-abc", keys: ["k"], original: true, stampKey: "k")
+        // `root` plays a profile dir (it has deps/); a sibling profile under a triple dir
+        // with only build/ is found too.
+        let fm = FileManager.default
+        let target = fm.temporaryDirectory.appendingPathComponent("doctor-target-\(UUID().uuidString)").path
+        addTeardownBlock { try? fm.removeItem(atPath: target) }
+        try fm.createDirectory(atPath: target + "/aarch64-apple-darwin", withIntermediateDirectories: true)
+        try fm.moveItem(atPath: root, toPath: target + "/debug")
+        try fm.createDirectory(atPath: target + "/aarch64-apple-darwin/release/build/pkg/1/out/.ferros-runner/t/signed/k",
+                               withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: target + "/debug/build/old-2/out/.ferros-runner/u/signed", withIntermediateDirectories: true)
+        _ = cache
+        XCTAssertEqual(Doctor.runnerCacheDirs(target: target), [
+            target + "/aarch64-apple-darwin/release/build/pkg/1/out/.ferros-runner/t/signed",
+            target + "/debug/deps/.ferros-runner/native-abc/signed",
+            target + "/debug/build/old-2/out/.ferros-runner/u/signed",
+        ])
+        // The build-script cache's executable (out/t) does not exist, so it holds no live copy.
+        XCTAssertEqual(Doctor.liveCopies(cache: target + "/aarch64-apple-darwin/release/build/pkg/1/out/.ferros-runner/t/signed"), [])
+    }
+
+    // MARK: Entitlement values
+
+    func testOnlyCFBooleanTrueCounts() {
+        XCTAssertTrue(Doctor.isTrue(kCFBooleanTrue as Any))
+        XCTAssertTrue(Doctor.isTrue(true))
+        XCTAssertFalse(Doctor.isTrue(kCFBooleanFalse as Any))
+        XCTAssertFalse(Doctor.isTrue(NSNumber(value: 1)))
+        XCTAssertFalse(Doctor.isTrue(1))
+        XCTAssertFalse(Doctor.isTrue("true"))
+    }
+
     // MARK: system.privilege.taskport
 
     func testClassify() {
@@ -94,6 +166,11 @@ final class DoctorTests: XCTestCase {
         let defaultRule = Doctor.Rule.user(group: "_developer", authenticate: true)
         XCTAssertEqual(Doctor.taskportCheck(.allow, graphic: false).status, .pass)
         XCTAssertEqual(Doctor.taskportCheck(defaultRule, graphic: true).status, .pass)
+        XCTAssertTrue(Doctor.taskportCheck(defaultRule, graphic: true).detail.contains("(macOS default)"))
+        let staff = Doctor.taskportCheck(.user(group: "staff", authenticate: true), graphic: true)
+        XCTAssertEqual(staff.status, .pass)
+        XCTAssertFalse(staff.detail.contains("macOS default"), staff.detail)
+        XCTAssertFalse(Doctor.taskportCheck(.user(group: "_developer", authenticate: false), graphic: true).detail.contains("macOS default"))
         let headless = Doctor.taskportCheck(defaultRule, graphic: false)
         XCTAssertEqual(headless.status, .warn)
         XCTAssertEqual(headless.fix, "sudo security authorizationdb write system.privilege.taskport allow")
@@ -114,12 +191,25 @@ final class DoctorTests: XCTestCase {
     }
 
     func testDeveloperGroup() {
-        XCTAssertEqual(Doctor.developerGroupCheck(user: "me", member: true, rule: nil).status, .pass)
-        let out = Doctor.developerGroupCheck(user: "me", member: false, rule: .user(group: "_developer", authenticate: true))
+        XCTAssertEqual(Doctor.developerGroupCheck(user: "me", member: { _ in true }, rule: nil).status, .pass)
+        let out = Doctor.developerGroupCheck(user: "me", member: { _ in false }, rule: .user(group: "_developer", authenticate: true))
         XCTAssertEqual(out.status, .fail)
         XCTAssertEqual(out.fix, "sudo dseditgroup -o edit -a me -t user _developer")
-        XCTAssertEqual(Doctor.developerGroupCheck(user: "me", member: false, rule: .allow).status, .warn)
-        XCTAssertEqual(Doctor.developerGroupCheck(user: "me", member: nil, rule: nil).status, .warn)
+        XCTAssertEqual(Doctor.developerGroupCheck(user: "me", member: { _ in false }, rule: .allow).status, .warn)
+        XCTAssertEqual(Doctor.developerGroupCheck(user: "me", member: { _ in nil }, rule: nil).status, .warn)
+    }
+
+    func testDeveloperGroupUsesTheRulesGroup() {
+        let rule = Doctor.Rule.user(group: "admin", authenticate: false)
+        var asked: [String] = []
+        let out = Doctor.developerGroupCheck(user: "me", member: { asked.append($0); return false }, rule: rule)
+        XCTAssertEqual(asked, ["admin"])
+        XCTAssertEqual(out.status, .fail)
+        XCTAssertEqual(out.detail, "me is not in admin, which system.privilege.taskport requires")
+        XCTAssertEqual(out.fix, "sudo dseditgroup -o edit -a me -t user admin")
+        XCTAssertEqual(Doctor.developerGroupCheck(user: "me", member: { _ in true }, rule: rule).detail, "me is in admin")
+        // A user rule without a group falls back to _developer.
+        XCTAssertEqual(Doctor.ruleGroup(.user(group: nil, authenticate: true)), "_developer")
     }
 
     // MARK: Toolchains
@@ -144,6 +234,8 @@ final class DoctorTests: XCTestCase {
         let missing = Doctor.toolchainCheck(channel: "1.100.0", components: ["clippy"], installed: nil)
         XCTAssertEqual(missing.status, .fail)
         XCTAssertEqual(missing.fix, "rustup toolchain install 1.100.0 --profile minimal --component clippy")
+        let bare = Doctor.toolchainCheck(channel: "1.100.0", components: [], installed: nil)
+        XCTAssertEqual(bare.fix, "rustup toolchain install 1.100.0 --profile minimal")
         let partial = Doctor.toolchainCheck(channel: "1.100.0", components: ["clippy", "rust-analyzer"], installed: ["clippy-aarch64-apple-darwin"])
         XCTAssertEqual(partial.status, .warn)
         XCTAssertEqual(partial.fix, "rustup component add --toolchain 1.100.0 rust-analyzer")
@@ -163,6 +255,11 @@ final class DoctorTests: XCTestCase {
                        Doctor.Options(json: true, skip: ["just", "rustup", "taskport-rule"]))
         XCTAssertThrowsError(try Doctor.parse(["--skip", "nope"]))
         XCTAssertThrowsError(try Doctor.parse(["--skip"]))
+        for empty in [",", "just,", ",just", "just,,rustup"] {
+            XCTAssertThrowsError(try Doctor.parse(["--skip", empty]), empty) {
+                guard case .usage = $0 as? Doctor.Stop else { return XCTFail("\(empty): \($0)") }
+            }
+        }
         XCTAssertThrowsError(try Doctor.parse(["--bogus"]))
         XCTAssertThrowsError(try Doctor.parse(["--help"])) { XCTAssertEqual($0 as? Doctor.Stop, .help) }
     }

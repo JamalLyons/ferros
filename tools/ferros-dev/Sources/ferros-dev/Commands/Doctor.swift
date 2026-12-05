@@ -5,11 +5,12 @@
 // Checks, in output order (the `id` in --json):
 //   debugger-signature    target/debug/ferros has a valid signature (ad-hoc is fine)
 //   debugger-entitlement  ... and the entitlement in crates/ferros-macos/ferros.entitlements
-//   runner-copies         the cargo-test-runner's cached signed copies
-//                         (<exe dir>/.ferros-runner/<exe>/signed/<hash>/<exe>) have it too
+//   runner-copies         the cargo-test-runner's live cached signed copies
+//                         (<exe dir>/.ferros-runner/<exe>/signed/<hash>/<exe>, the one the
+//                         cache's .stamp names, for executables that still exist) have it too
 //   taskport-rule         the system.privilege.taskport authorization rule task_for_pid asks
 //   devtools-security     Developer Tools access (DevToolsSecurity -status)
-//   developer-group       the user is in _developer
+//   developer-group       the user is in the rule's group (_developer by default)
 //   rustup, rust-toolchain, nightly-rustfmt, cargo-nextest, just, cargo-public-api
 //                         what `just setup` installs and rust-toolchain.toml pins
 //
@@ -135,7 +136,8 @@ enum Doctor {
             case "--json": o.json = true
             case "--skip":
                 guard let v = rest.popFirst(), !v.isEmpty else { throw Stop.usage("--skip needs a check id") }
-                for id in v.split(separator: ",").map(String.init) {
+                for id in v.split(separator: ",", omittingEmptySubsequences: false).map(String.init) {
+                    guard !id.isEmpty else { throw Stop.usage("--skip: empty check id in \"\(v)\"") }
                     guard ids.contains(id) else { throw Stop.usage("--skip: unknown check \(id)") }
                     o.skip.insert(id)
                 }
@@ -279,9 +281,10 @@ enum Doctor {
                          fix: "sudo security authorizationdb write \(taskportRight) authenticate-developer")
         case .user(let group, false):
             return Check(id, .pass, "\(what); members of \(group ?? "the group") are let in without a prompt")
-        case .user:
+        case .user(let group, true):
             if graphic {
-                return Check(id, .pass, "\(what) (macOS default); approve the \"Developer Tools Access\" dialog once per login")
+                let note = group == "_developer" ? " (macOS default)" : ""
+                return Check(id, .pass, "\(what)\(note); approve the \"Developer Tools Access\" dialog once per login")
             }
             return Check(id, .warn, "\(what), but this session has no screen to answer the \"Developer Tools Access\" dialog; launches hang (`Session::launch did not return within 5s`). On an unattended machine only:",
                          fix: allowFix)
@@ -306,15 +309,23 @@ enum Doctor {
         return Check(id, .warn, "unexpected DevToolsSecurity output: \(text)", fix: fix)
     }
 
-    static func developerGroupCheck(user: String, member: Bool?, rule: Rule?) -> Check {
+    /// The group `rule` admits: its own for a `user` rule that names one, else _developer.
+    static func ruleGroup(_ rule: Rule?) -> String {
+        if case .user(let group?, _) = rule { return group }
+        return "_developer"
+    }
+
+    /// `member(group)`: whether the user is in `group`, nil when that cannot be read.
+    static func developerGroupCheck(user: String, member: (String) -> Bool?, rule: Rule?) -> Check {
         let id = "developer-group"
-        let fix = "sudo dseditgroup -o edit -a \(shellQuote(user)) -t user _developer"
-        guard let member else { return Check(id, .warn, "cannot read \(user)'s groups", fix: "id -Gn") }
-        if member { return Check(id, .pass, "\(user) is in _developer") }
+        let group = ruleGroup(rule)
+        let fix = "sudo dseditgroup -o edit -a \(shellQuote(user)) -t user \(shellQuote(group))"
+        guard let isMember = member(group) else { return Check(id, .warn, "cannot read \(user)'s groups", fix: "id -Gn") }
+        if isMember { return Check(id, .pass, "\(user) is in \(group)") }
         if rule == .allow {
-            return Check(id, .warn, "\(user) is not in _developer (not needed while \(taskportRight) is allow)", fix: fix)
+            return Check(id, .warn, "\(user) is not in \(group) (not needed while \(taskportRight) is allow)", fix: fix)
         }
-        return Check(id, .fail, "\(user) is not in _developer, which \(taskportRight) requires", fix: fix)
+        return Check(id, .fail, "\(user) is not in \(group), which \(taskportRight) requires", fix: fix)
     }
 
     // MARK: - Toolchains (pure evaluation)
@@ -340,10 +351,10 @@ enum Doctor {
     /// (`clippy-aarch64-apple-darwin`); nil when the toolchain is not installed.
     static func toolchainCheck(channel: String, components: [String], installed: [String]?) -> Check {
         let id = "rust-toolchain"
-        let componentFlags = components.map { "--component \($0)" }.joined(separator: " ")
+        let componentFlags = components.map { " --component \($0)" }.joined()
         guard let installed else {
             return Check(id, .fail, "Rust \(channel) (rust-toolchain.toml) is not installed",
-                         fix: "rustup toolchain install \(channel) --profile minimal \(componentFlags)")
+                         fix: "rustup toolchain install \(channel) --profile minimal\(componentFlags)")
         }
         let missing = components.filter { c in !installed.contains { $0 == c || $0.hasPrefix(c + "-") } }
         guard missing.isEmpty else {
@@ -427,10 +438,18 @@ enum Doctor {
                 sig.adhoc = flags & SecCodeSignatureFlags.adhoc.rawValue != 0
             }
             if let ents = dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any] {
-                sig.entitlements = Set(ents.compactMap { ($0.value as? Bool) == true ? $0.key : nil })
+                sig.entitlements = Set(ents.compactMap { isTrue($0.value) ? $0.key : nil })
             }
         }
         return sig
+    }
+
+    /// A CFBoolean true: `<true/>` in a plist. `<integer>1</integer>` (an NSNumber that
+    /// `as? Bool` would accept) is not, and the kernel does not grant it either.
+    static func isTrue(_ value: Any) -> Bool {
+        let cf = value as CFTypeRef
+        guard CFGetTypeID(cf) == CFBooleanGetTypeID() else { return false }
+        return CFBooleanGetValue((cf as! CFBoolean))
     }
 
     static func message(_ status: OSStatus) -> String {
@@ -442,7 +461,7 @@ enum Doctor {
     static func requiredEntitlements(_ plist: String) -> [String] {
         if let data = FileManager.default.contents(atPath: plist),
            let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
-            let keys = dict.compactMap { ($0.value as? Bool) == true ? $0.key : nil }.sorted()
+            let keys = dict.compactMap { isTrue($0.value) ? $0.key : nil }.sorted()
             if !keys.isEmpty { return keys }
         }
         return ["com.apple.security.cs.debugger"]
@@ -463,13 +482,14 @@ enum Doctor {
             if fm.fileExists(atPath: child + "/deps") || fm.fileExists(atPath: child + "/build") {
                 profiles.append(child)
             } else {
-                profiles += dirs(child).filter { fm.fileExists(atPath: $0 + "/deps") }
+                profiles += dirs(child).filter { fm.fileExists(atPath: $0 + "/deps") || fm.fileExists(atPath: $0 + "/build") }
             }
         }
         var result: [String] = []
         for profile in profiles {
             var exeDirs = [profile, profile + "/deps", profile + "/examples"]
-            for pkg in dirs(profile + "/build") { exeDirs += dirs(pkg).map { $0 + "/out" } }
+            // `build/<pkg>/<hash>/out`, or `build/<pkg>-<hash>/out` from older cargo.
+            for pkg in dirs(profile + "/build") { exeDirs += [pkg + "/out"] + dirs(pkg).map { $0 + "/out" } }
             for dir in exeDirs {
                 for exe in dirs(dir + "/.ferros-runner") where isDirectory(exe + "/signed") {
                     result.append(exe + "/signed")
@@ -479,16 +499,33 @@ enum Doctor {
         return result
     }
 
-    static func runnerCopies(target: String) -> [RunnerCopy] {
-        runnerCacheDirs(target: target).flatMap { cache -> [RunnerCopy] in
-            let name = ((cache as NSString).deletingLastPathComponent as NSString).lastPathComponent
-            let keys = ((try? FileManager.default.contentsOfDirectory(atPath: cache)) ?? []).sorted()
-                .filter { !$0.hasPrefix(".") && isDirectory(cache + "/" + $0) }
-            return keys.compactMap { key in
+    /// The copies in one `<exe dir>/.ferros-runner/<exe>/signed` cache the runner would
+    /// still exec. None when `<exe dir>/<exe>` is gone (cargo removed or renamed the unit,
+    /// so the cache is stale). Otherwise the copy the cache's `.stamp` names (line 2,
+    /// `<cache>/<key>/<exe>`; only its `<key>` is used, so a moved target/ still matches),
+    /// or, without a usable stamp, every `<key>/<exe>` present.
+    static func liveCopies(cache: String) -> [String] {
+        let fm = FileManager.default
+        let nameDir = (cache as NSString).deletingLastPathComponent
+        let name = (nameDir as NSString).lastPathComponent
+        let exeDir = ((nameDir as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+        guard fm.fileExists(atPath: exeDir + "/" + name), !isDirectory(exeDir + "/" + name) else { return [] }
+        if let stamp = try? String(contentsOfFile: cache + "/.stamp", encoding: .utf8) {
+            let lines = stamp.split(separator: "\n", omittingEmptySubsequences: false)
+            if lines.count >= 2 {
+                let key = ((String(lines[1]) as NSString).deletingLastPathComponent as NSString).lastPathComponent
                 let copy = "\(cache)/\(key)/\(name)"
-                guard FileManager.default.fileExists(atPath: copy) else { return nil }
-                return RunnerCopy(path: copy, cacheDir: cache, signature: probeSignature(copy))
+                if !key.isEmpty, !key.hasPrefix("."), fm.fileExists(atPath: copy) { return [copy] }
             }
+        }
+        let keys = ((try? fm.contentsOfDirectory(atPath: cache)) ?? []).sorted()
+            .filter { !$0.hasPrefix(".") && isDirectory(cache + "/" + $0) }
+        return keys.map { "\(cache)/\($0)/\(name)" }.filter { fm.fileExists(atPath: $0) }
+    }
+
+    static func runnerCopies(target: String) -> [RunnerCopy] {
+        runnerCacheDirs(target: target).flatMap { cache in
+            liveCopies(cache: cache).map { RunnerCopy(path: $0, cacheDir: cache, signature: probeSignature($0)) }
         }
     }
 
@@ -605,7 +642,7 @@ enum Doctor {
                 let text = (out.stdout + out.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
                 return devToolsCheck(output: out.status == 127 ? nil : text, status: out.status)
             }),
-            ("developer-group", { developerGroupCheck(user: userName(), member: isMember(of: "_developer"), rule: rule().0) }),
+            ("developer-group", { developerGroupCheck(user: userName(), member: isMember(of:), rule: rule().0) }),
             ("rustup", {
                 toolCheck("rustup", path: which("rustup"), required: true, why: "installs the pinned toolchain",
                           fix: "brew install rustup && just install-rust")

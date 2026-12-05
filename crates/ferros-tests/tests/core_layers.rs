@@ -9,6 +9,12 @@
 //! names a module and the modules it must not name. `error`, `backend` and `arch` sit below
 //! `objfile` (it returns `error` results), so they must not reach `objfile` or above (#545).
 //!
+//! [`LAYERS`] checks the pairs it lists. `core_module_graph_has_no_cycles` checks the whole
+//! graph (#549): it builds the import graph of every top-level module from code and fails on
+//! any cycle. In it a doc link is not an edge, so a lower module may link a higher one in
+//! its docs. The order it allows, lowest first: `types`, `error`, `arch`, `backend`,
+//! `objfile`, `runtime`, `symbols`, `values`, `breakpoints`, `session`.
+//!
 //! A module is named by a `crate::` path (including a `use crate::{...}` group and an
 //! intra-doc link), by a `super::` chain that climbs to the crate root, or by a crate-root
 //! re-export (`crate::SymbolCache`) of an item from the higher module. The check reads
@@ -26,15 +32,14 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("types", &["objfile", "symbols", "values"]),
     ("objfile", &["symbols", "values"]),
     ("symbols", &["values"]),
-    // `objfile` uses `error`, `error` uses `backend`, and `backend` and `arch` use each
-    // other and `types`. None of them may reach back up to `objfile` or above. `error` still
-    // links `session` in its docs, so `session` is left out of its row (#545).
+    // `error` (with `BackendError`, #549) sits on `types` only; `arch` and `backend` use it,
+    // `backend` uses `arch`, and `objfile` uses `error`. None of them may reach back up to
+    // `objfile` or above. These rows count doc links too, so a module a row's docs link
+    // (`error` links `session`, `arch` links `backend`) is left out of it;
+    // `core_module_graph_has_no_cycles` orders them by code (#545, #549).
     ("error", &["objfile", "symbols", "values", "runtime", "breakpoints"]),
-    (
-        "backend",
-        &["error", "symbols", "values", "runtime", "breakpoints", "session"],
-    ),
-    ("arch", &["error", "symbols", "values", "runtime", "breakpoints", "session"]),
+    ("backend", &["symbols", "values", "runtime", "breakpoints", "session"]),
+    ("arch", &["symbols", "values", "runtime", "breakpoints", "session"]),
 ];
 
 /// Whether `relative` (a path under `src/`) is in module `module`: `module/...` or `module.rs`.
@@ -160,10 +165,21 @@ fn raw_string_end(bytes: &[u8], start: usize) -> Option<usize>
     Some(bytes.len())
 }
 
+/// Whether doc comments (`///`, `//!`, `/**`, `/*!`) stay visible to path scanning or are
+/// masked like plain comments.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Docs
+{
+    /// Keep doc comments: an intra-doc link names a module ([`LAYERS`]).
+    Keep,
+    /// Mask doc comments too: only code names a module ([`import_graph`]).
+    Mask,
+}
+
 /// Replace non-doc comments (`//`, `/* */`) and string/char literals with spaces,
-/// preserving newlines so line numbers stay exact and doc comments (`///`, `//!`, `/**`, `/*!`)
-/// remain visible to path scanning.
-fn mask_non_doc_comments_and_strings(text: &str) -> String
+/// preserving newlines so line numbers stay exact. Doc comments are kept or masked as
+/// `docs` says.
+fn mask_comments_and_strings(text: &str, docs: Docs) -> String
 {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -173,7 +189,7 @@ fn mask_non_doc_comments_and_strings(text: &str) -> String
             let end = bytes[i..].iter().position(|&b| b == b'\n').map_or(bytes.len(), |p| i + p);
             let is_doc =
                 bytes[i..].starts_with(b"//!") || (bytes[i..].starts_with(b"///") && bytes.get(i + 3) != Some(&b'/'));
-            if is_doc {
+            if is_doc && docs == Docs::Keep {
                 out.push_str(&text[i..end]);
             } else {
                 push_masked(&text[i..end], &mut out);
@@ -197,7 +213,7 @@ fn mask_non_doc_comments_and_strings(text: &str) -> String
                     j += 1;
                 }
             }
-            if is_doc {
+            if is_doc && docs == Docs::Keep {
                 out.push_str(&text[i..j]);
             } else {
                 push_masked(&text[i..j], &mut out);
@@ -312,10 +328,10 @@ fn heads_after(path: &str, climbed: Option<usize>, depth: usize, out: &mut Vec<S
 
 /// Every crate-root name `text` refers to, with its 1-based line: the first segment
 /// after `crate::`, or after a `self::`/`super::` chain that climbs `depth` levels to
-/// the crate root, expanded through `{...}` groups.
-fn root_names(text: &str, depth: usize) -> Vec<(usize, String)>
+/// the crate root, expanded through `{...}` groups. Doc comments count as `docs` says.
+fn root_names(text: &str, depth: usize, docs: Docs) -> Vec<(usize, String)>
 {
-    let text = mask_non_doc_comments_and_strings(text);
+    let text = mask_comments_and_strings(text, docs);
     let mut names = Vec::new();
     let mut at = 0;
     while at < text.len() {
@@ -360,7 +376,7 @@ fn root_names(text: &str, depth: usize) -> Vec<(usize, String)>
 /// another restricted visibility).
 fn root_reexports(lib: &str, module: &str) -> Vec<String>
 {
-    let lib = mask_non_doc_comments_and_strings(lib);
+    let lib = mask_comments_and_strings(lib, Docs::Keep);
     let mut names = Vec::new();
     let needles: Vec<String> = REEXPORT_VISIBILITIES
         .iter()
@@ -397,7 +413,7 @@ fn layer_violations(lib: &str, files: &[(PathBuf, String)]) -> Vec<String>
             if !in_module(relative, lower) {
                 continue;
             }
-            for (line, name) in root_names(text, depth(relative)) {
+            for (line, name) in root_names(text, depth(relative), Docs::Keep) {
                 let higher = forbidden.iter().copied().find(|&module| module == name).or_else(|| {
                     reexports
                         .iter()
@@ -415,6 +431,242 @@ fn layer_violations(lib: &str, files: &[(PathBuf, String)]) -> Vec<String>
         }
     }
     report
+}
+
+/// One import from one top-level module to another: the first place it is seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Edge
+{
+    from: String,
+    to: String,
+    /// `path:line` under `crates/ferros-core/src/`.
+    at: String,
+}
+
+/// The top-level modules `lib.rs` declares (`mod name;`, with any visibility), sorted.
+fn top_modules(lib: &str) -> Vec<String>
+{
+    let lib = mask_comments_and_strings(lib, Docs::Mask);
+    let mut modules: Vec<String> = lib
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let rest = line.strip_suffix(';')?;
+            let at = rest.find("mod ")?;
+            let (vis, name) = (rest[..at].trim(), rest[at + "mod ".len()..].trim());
+            (vis.is_empty() || vis.starts_with("pub")).then(|| leading_ident(name).to_owned())
+        })
+        .filter(|name| !name.is_empty())
+        .collect();
+    modules.sort_unstable();
+    modules.dedup();
+    modules
+}
+
+/// The module import graph of the crate's top-level modules: one [`Edge`] per ordered pair,
+/// at its first occurrence in `files` order. An edge is a `crate::` path, a `super::` chain
+/// that climbs to the crate root, or a crate-root re-export (`crate::Session`), in code only:
+/// doc comments are masked, so an intra-doc link names a module without making an edge.
+/// `lib.rs` is the root, not a module, and is not read.
+fn import_graph(lib: &str, files: &[(PathBuf, String)]) -> Vec<Edge>
+{
+    let modules = top_modules(lib);
+    let reexports: Vec<(String, &str)> = modules
+        .iter()
+        .flat_map(|module| {
+            root_reexports(lib, module)
+                .into_iter()
+                .map(move |name| (name, module.as_str()))
+        })
+        .collect();
+    let mut edges: Vec<Edge> = Vec::new();
+    for (relative, text) in files {
+        let Some(from) = modules.iter().find(|module| in_module(relative, module)) else {
+            continue;
+        };
+        for (line, name) in root_names(text, depth(relative), Docs::Mask) {
+            let to = modules.iter().map(String::as_str).find(|&module| module == name).or_else(|| {
+                reexports
+                    .iter()
+                    .find(|(reexport, _)| *reexport == name)
+                    .map(|&(_, module)| module)
+            });
+            let Some(to) = to else { continue };
+            if to == from || edges.iter().any(|edge| edge.from == *from && edge.to == to) {
+                continue;
+            }
+            edges.push(Edge {
+                from: from.clone(),
+                to: to.to_owned(),
+                at: format!("{}:{line}", relative.display()),
+            });
+        }
+    }
+    edges
+}
+
+/// Every module `start` reaches through `edges`, `start` included.
+fn reachable<'a>(edges: &'a [Edge], start: &'a str) -> Vec<&'a str>
+{
+    let mut seen = vec![start];
+    let mut next = vec![start];
+    while let Some(node) = next.pop() {
+        for edge in edges.iter().filter(|edge| edge.from == node) {
+            if !seen.contains(&edge.to.as_str()) {
+                seen.push(&edge.to);
+                next.push(&edge.to);
+            }
+        }
+    }
+    seen
+}
+
+/// The strongly connected components of `edges` with more than one module, each sorted, in
+/// order of their first module.
+fn cycles(edges: &[Edge]) -> Vec<Vec<String>>
+{
+    let mut nodes: Vec<&str> = edges.iter().flat_map(|edge| [edge.from.as_str(), edge.to.as_str()]).collect();
+    nodes.sort_unstable();
+    nodes.dedup();
+    // Two modules share a component when each reaches the other.
+    let reaches: Vec<(&str, Vec<&str>)> = nodes.iter().map(|&node| (node, reachable(edges, node))).collect();
+    let mut components: Vec<Vec<String>> = Vec::new();
+    for (node, reached) in &reaches {
+        if components
+            .iter()
+            .any(|component| component.iter().any(|member| member == node))
+        {
+            continue;
+        }
+        let component: Vec<String> = reaches
+            .iter()
+            .filter(|(other, back)| reached.contains(other) && back.contains(node))
+            .map(|(other, _)| (*other).to_owned())
+            .collect();
+        if component.len() > 1 {
+            components.push(component);
+        }
+    }
+    components
+}
+
+/// One line per cycle: its modules, then every edge between them with an example `file:line`.
+fn cycle_report(edges: &[Edge]) -> Vec<String>
+{
+    cycles(edges)
+        .into_iter()
+        .map(|component| {
+            let mut line = format!("cycle between {}:", component.join(", "));
+            for edge in edges
+                .iter()
+                .filter(|edge| component.contains(&edge.from) && component.contains(&edge.to))
+            {
+                write!(line, " {} -> {} (crates/ferros-core/src/{});", edge.from, edge.to, edge.at)
+                    .expect("write diagnostic");
+            }
+            line
+        })
+        .collect()
+}
+
+/// Every `.rs` file under ferros-core's `src/`, relative to it, with its text, sorted.
+fn core_files() -> Vec<(PathBuf, String)>
+{
+    let src = core_src();
+    let mut paths = Vec::new();
+    rust_files(&src, &mut paths);
+    paths.sort_unstable();
+    paths
+        .into_iter()
+        .map(|path| {
+            let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+            (path.strip_prefix(&src).expect("path under src").to_path_buf(), text)
+        })
+        .collect()
+}
+
+/// C5 of #518 (#549): ferros-core's top-level modules form a layered graph. Any import
+/// cycle, however long, fails here, not only the pairs [`LAYERS`] lists. Doc-link-only
+/// edges are allowed: a lower module may link a higher one in its docs.
+#[test]
+fn core_module_graph_has_no_cycles()
+{
+    let lib = fs::read_to_string(core_src().join("lib.rs")).expect("read lib.rs");
+    let modules = top_modules(&lib);
+    assert_eq!(
+        modules.join(" "),
+        "arch backend breakpoints error objfile runtime session symbols types values",
+        "lib.rs modules changed: place the new module in this file's layer order"
+    );
+    let edges = import_graph(&lib, &core_files());
+    assert!(
+        edges.iter().any(|edge| edge.from == "session" && edge.to == "backend"),
+        "the graph has no `session -> backend` edge; the scan found nothing: {edges:?}"
+    );
+    let report = cycle_report(&edges);
+    assert!(report.is_empty(), "\nferros-core module cycles:\n{}", report.join("\n"));
+}
+
+#[test]
+fn cycle_check_flags_a_synthetic_two_module_cycle()
+{
+    const LIB: &str = "pub mod low;\npub mod high;\nmod top;\npub use high::Engine;\n";
+    const FILES: &[(&str, &str)] = &[
+        (
+            "low/mod.rs",
+            "//! [`Engine`](crate::high::Engine) is only linked.\nuse crate::Engine;\n",
+        ),
+        ("high/mod.rs", "use super::low::Thing;\n"),
+        ("high/deep.rs", "use super::super::low::Other;\n"),
+        ("top.rs", "use crate::{high::Engine, low::Thing};\n"),
+    ];
+    let files: Vec<(PathBuf, String)> = FILES
+        .iter()
+        .map(|&(path, text)| (PathBuf::from(path), text.to_owned()))
+        .collect();
+    let edges = import_graph(LIB, &files);
+    assert_eq!(
+        cycle_report(&edges),
+        vec![
+            "cycle between high, low: low -> high (crates/ferros-core/src/low/mod.rs:2); high -> low \
+             (crates/ferros-core/src/high/mod.rs:1);"
+        ]
+    );
+    // Without the code import only the doc link is left, and that is not an edge.
+    let mut files = files;
+    files[0].1 = "//! [`Engine`](crate::high::Engine) is only linked.\n".to_owned();
+    let edges = import_graph(LIB, &files);
+    assert!(cycle_report(&edges).is_empty(), "{edges:?}");
+    assert_eq!(
+        edges
+            .iter()
+            .map(|edge| format!("{} -> {}", edge.from, edge.to))
+            .collect::<Vec<_>>(),
+        vec!["high -> low", "top -> high", "top -> low"]
+    );
+}
+
+#[test]
+fn cycle_check_flags_a_longer_cycle()
+{
+    const LIB: &str = "mod a;\nmod b;\nmod c;\nmod d;\n";
+    const FILES: &[(&str, &str)] = &[
+        ("a.rs", "use crate::b::X;\n"),
+        ("b.rs", "use crate::c::Y;\n"),
+        ("c.rs", "fn f(_: crate::a::Z) {}\n"),
+        ("d.rs", "use crate::a::Z;\n"),
+    ];
+    let files: Vec<(PathBuf, String)> = FILES
+        .iter()
+        .map(|&(path, text)| (PathBuf::from(path), text.to_owned()))
+        .collect();
+    assert_eq!(
+        cycle_report(&import_graph(LIB, &files)),
+        vec![
+            "cycle between a, b, c: a -> b (crates/ferros-core/src/a.rs:1); b -> c (crates/ferros-core/src/b.rs:1); c -> a \
+             (crates/ferros-core/src/c.rs:1);"
+        ]
+    );
 }
 
 #[test]
@@ -594,12 +846,12 @@ fn layer_check_flags_error_naming_a_higher_module()
             "/// [`ObjectFormat`](crate::objfile::ObjectFormat)\nuse crate::values::Path;\n",
         ),
         (
-            "backend/error.rs",
+            "backend/capture.rs",
             "use crate::error::DebuggerError;\nuse super::super::runtime::TargetRuntime;\n",
         ),
         ("arch/mod.rs", "use super::session::Session;\n"),
-        // Allowed: `error` naming `backend`, a doc link to `session`, its own submodule,
-        // and `objfile` and `symbols` naming `error`.
+        // Allowed: `error` naming `backend` (in docs), a doc link to `session`, its own
+        // submodule, and `objfile`, `symbols` and `backend` naming `error` (#549).
         (
             "error.rs",
             "use crate::backend::BackendError;\n/// [`Session`](crate::session::Session)\nuse \
@@ -619,8 +871,7 @@ fn layer_check_flags_error_naming_a_higher_module()
             "crates/ferros-core/src/error.rs:2: `error` must not name `symbols` (via `SymbolCache`)",
             "crates/ferros-core/src/error.rs:1: `error` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/error.rs:2: `error` must not name `values` (via `values`)",
-            "crates/ferros-core/src/backend/error.rs:1: `backend` must not name `error` (via `error`)",
-            "crates/ferros-core/src/backend/error.rs:2: `backend` must not name `runtime` (via `runtime`)",
+            "crates/ferros-core/src/backend/capture.rs:2: `backend` must not name `runtime` (via `runtime`)",
             "crates/ferros-core/src/arch/mod.rs:1: `arch` must not name `session` (via `session`)",
         ]
     );

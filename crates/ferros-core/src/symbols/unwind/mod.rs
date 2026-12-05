@@ -160,47 +160,11 @@ use crate::error::Result;
 use crate::objfile::UnwindHint;
 #[cfg(doc)]
 use crate::runtime::SignalContext;
-use crate::runtime::{NoRuntime, TargetRuntime};
+use crate::runtime::{MemoryAccess, NoRuntime, TargetRuntime};
 use crate::symbols::{BinaryImage, SymbolCache, SymbolFrame, Symbolication};
 use crate::types::{
     Address, Architecture, FrameId, FrameKind, FrameRegisters, FrameStatus, Registers, StackFrame, StackTrace, ThreadId,
 };
-
-// ---- MemoryAccess ----
-/// Minimal memory accessor required for stack unwinding.
-///
-/// Implementations return an error for unreadable addresses rather than panicking.
-pub trait MemoryAccess
-{
-    /// Read a 64-bit little-endian value from the given address.
-    ///
-    /// # Errors
-    ///
-    /// An error if the address is invalid or unreadable.
-    fn read_u64(&self, address: Address) -> Result<u64>;
-
-    /// Read a 32-bit little-endian value (an arm64 instruction) from a 4-byte aligned
-    /// address. The default reads the aligned 64-bit word containing it, which never
-    /// crosses a page.
-    ///
-    /// # Errors
-    ///
-    /// An error if the address is invalid or unreadable.
-    fn read_u32(&self, address: Address) -> Result<u32>
-    {
-        let value = address.value();
-        let word = self.read_u64(Address::new(value & !7))?;
-        let shift = (value & 4) * 8;
-        Ok(u32::try_from((word >> shift) & 0xFFFF_FFFF).unwrap_or_default())
-    }
-
-    /// Whether `address` lies in executable memory. The unwinder stops before a frame
-    /// whose pc is not. The default accepts every address.
-    fn is_executable(&self, _address: Address) -> bool
-    {
-        true
-    }
-}
 
 // ---- StackUnwinder ----
 /// Stack unwinder over CFI and the frame-pointer chain (see the module documentation).

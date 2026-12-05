@@ -23,7 +23,7 @@ mod x86_64;
 pub use arm64::Arm64;
 pub use x86_64::X86_64;
 
-use crate::backend::{BackendError, BackendResult};
+use crate::error::backend::{BackendError, BackendResult};
 use crate::types::{Address, Architecture, Registers};
 
 /// CPU architecture knowledge used by the engine.

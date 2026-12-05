@@ -38,6 +38,7 @@ use super::Session;
 use super::location::{BreakpointLocation, BreakpointSite};
 use crate::arch::Arch;
 use crate::backend::BackendError;
+use crate::breakpoints::builder::BreakpointBuilder;
 use crate::breakpoints::{
     BreakpointEntry, BreakpointId, BreakpointInfo, BreakpointKind, BreakpointPayload, BreakpointRequest, BreakpointState,
 };
@@ -741,5 +742,58 @@ impl Session
             }
         }
         Ok(())
+    }
+}
+
+/// [`BreakpointBuilder::install`] is defined here rather than in `breakpoints`, so
+/// `breakpoints` names no module above it (#549); its public path is unchanged.
+impl BreakpointBuilder
+{
+    /// Install the breakpoint using the configured options.
+    ///
+    /// This method creates the breakpoint request and installs it with
+    /// [`Session::add_breakpoint`].
+    ///
+    /// A hit count, condition, thread filter, or command is not honored by the
+    /// breakpoint hit handler yet. If any is set, this returns an error before
+    /// anything is written to the target, instead of planting a breakpoint that
+    /// stops on every hit.
+    ///
+    /// ## Parameters
+    ///
+    /// - `session`: The session that owns the breakpoint table.
+    ///
+    /// ## Returns
+    ///
+    /// The `BreakpointId` of the newly installed breakpoint.
+    ///
+    /// ## Errors
+    ///
+    /// Returns an error if:
+    /// - A hit count, condition, thread filter, or command is set
+    ///   ([`DebuggerError::InvalidArgument`] naming the option)
+    /// - The session has no stopped process
+    /// - The request is a hardware breakpoint or watchpoint, which `Session` does not
+    ///   support yet
+    /// - Reading or writing the target's memory fails
+    ///
+    /// ## Example
+    ///
+    /// ```rust,no_run
+    /// use ferros_core::Session;
+    /// use ferros_core::breakpoints::builder::BreakpointBuilder;
+    /// use ferros_core::types::Address;
+    /// # fn example(session: &mut Session) -> ferros_core::Result<()> {
+    ///
+    /// # session.attach(ferros_core::types::ProcessId::from(12345))?;
+    /// let bp_id = BreakpointBuilder::software(Address::from(0x1000)).install(session)?;
+    /// println!("Installed breakpoint with ID: {}", bp_id.raw());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn install(self, session: &mut Session) -> Result<BreakpointId>
+    {
+        let request = self.supported_request()?;
+        session.add_breakpoint(request)
     }
 }

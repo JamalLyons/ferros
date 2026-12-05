@@ -342,7 +342,7 @@ impl Ctx<'_>
         let status = self.status()?;
         Ok(match (&status.target, status.ownership) {
             (Some(Target::Launch(spec)), Some(ProcessOwnership::Launched))
-                if spec.process_group == Some(ProcessGroup::New) =>
+                if matches!(spec.process_group, Some(ProcessGroup::New | ProcessGroup::NewSession)) =>
             {
                 status.pid
             }

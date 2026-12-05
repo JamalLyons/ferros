@@ -236,13 +236,18 @@ impl LaunchManager
             debug!("Setting POSIX_SPAWN_START_SUSPENDED flag");
             // CLOEXEC_DEFAULT: the child gets only fds 0-2 (see "Descriptor inheritance").
             let mut flags = ffi::spawn_flags::POSIX_SPAWN_START_SUSPENDED | ffi::spawn_flags::POSIX_SPAWN_CLOEXEC_DEFAULT;
-            if spec.process_group == Some(ProcessGroup::New) {
-                // SAFETY: `attr` was initialized above; group 0 makes the child its own group leader.
-                let result = ffi::posix_spawnattr_setpgroup(&mut attr.0, 0);
-                if result != 0 {
-                    return Err(spawn_error("set process group", result));
+            match spec.process_group {
+                Some(ProcessGroup::New) => {
+                    // SAFETY: `attr` was initialized above; group 0 makes the child its own group leader.
+                    let result = ffi::posix_spawnattr_setpgroup(&mut attr.0, 0);
+                    if result != 0 {
+                        return Err(spawn_error("set process group", result));
+                    }
+                    flags |= ffi::spawn_flags::POSIX_SPAWN_SETPGROUP;
                 }
-                flags |= ffi::spawn_flags::POSIX_SPAWN_SETPGROUP;
+                // The child leads a new session and its group (`setsid`).
+                Some(ProcessGroup::NewSession) => flags |= ffi::spawn_flags::POSIX_SPAWN_SETSID,
+                None => {}
             }
             let flags_result = ffi::posix_spawnattr_setflags(&mut attr.0, flags);
             if flags_result != 0 {

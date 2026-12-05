@@ -78,8 +78,8 @@ pub struct DisconnectArguments
     /// program is killed and an attached one detached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminate_debuggee: Option<bool>,
-    /// Leave the debuggee suspended after the disconnect, when it is not terminated.
-    /// Honored for an attached process only (see `supportSuspendDebuggee`).
+    /// Leave the debuggee suspended after the disconnect, when it is not terminated
+    /// (see `supportSuspendDebuggee`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspend_debuggee: Option<bool>,
 }

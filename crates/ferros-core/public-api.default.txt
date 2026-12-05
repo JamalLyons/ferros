@@ -100,6 +100,7 @@ pub ferros_core::backend::ImageRole::Library
 pub ferros_core::backend::ImageRole::MainExecutable
 pub enum ferros_core::backend::ProcessGroup
 pub ferros_core::backend::ProcessGroup::New
+pub ferros_core::backend::ProcessGroup::NewSession
 pub enum ferros_core::backend::StdioSpec
 pub ferros_core::backend::StdioSpec::Descriptor(i32)
 pub ferros_core::backend::StdioSpec::Inherit

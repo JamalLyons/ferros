@@ -35,3 +35,29 @@ fn new_group_is_distinct_and_default_inherits()
         }
     });
 }
+
+/// #535: with `ProcessGroup::NewSession` the launched child leads a group of its own,
+/// distinct from the debugger's. (macOS `ps` shows no session IDs; that the group is not
+/// orphaned when the debugger exits is checked through `ferros dap`, in
+/// `dap::disconnect_with_suspend_debuggee_leaves_a_launched_program_stopped`.)
+#[test]
+fn new_session_leads_its_own_group()
+{
+    harness::run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("hello");
+        let parent = process_group(ProcessId(std::process::id())).expect("test process group");
+        let mut session = ferros_macos::new_session().expect("backend");
+        let spec = LaunchSpec::new(fixture.path())
+            .arg(tag.as_str())
+            .process_group(ProcessGroup::NewSession)
+            .stdin(StdioSpec::Null)
+            .stdout(StdioSpec::Null)
+            .stderr(StdioSpec::Null);
+        let pid = session.launch(&spec).expect("launch");
+        let group = process_group(pid).expect("debuggee process group");
+        assert_eq!(group, pid, "the launched child leads its group");
+        assert_ne!(group, parent, "child must not receive the debugger group's signals");
+        session.kill().expect("kill and reap");
+    });
+}

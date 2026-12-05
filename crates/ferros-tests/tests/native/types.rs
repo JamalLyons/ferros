@@ -1,4 +1,4 @@
-//! The DWARF type layer (`ferros_core::values::types`) against a real fixture (issue #384).
+//! The DWARF type layer (`ferros_core::test_util::TypeTable`) against a real fixture (issue #384).
 //!
 //! The `values_types` fixture prints the layout rustc gave its types (`offset_of!`,
 //! `size_of`, `type_name`) and stops at marker `inspect`. The test resolves the same types
@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use ferros_core::symbols::{BinaryImage, ImageDescriptor};
-use ferros_core::values::types::{
+use ferros_core::test_util::{
     BaseEncoding, Composite, Discriminant, DiscriminantRange, PointerKind, RustEnum, Type, TypeId, TypeKind, TypeTable,
 };
 use ferros_core::{Address, BreakpointLocation, Session, StopEvent, SymbolCache};

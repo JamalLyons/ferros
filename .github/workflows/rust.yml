@@ -15,6 +15,7 @@ on:
       - 'rust-toolchain.toml'
       - 'rustfmt.toml'
       - 'JustFile'
+      - 'crates/ferros-core/public-api*.txt'
       - '.cargo/**'
       - 'scripts/**'
       - '**/*.entitlements'
@@ -35,6 +36,7 @@ on:
       - 'rust-toolchain.toml'
       - 'rustfmt.toml'
       - 'JustFile'
+      - 'crates/ferros-core/public-api*.txt'
       - '.cargo/**'
       - 'scripts/**'
       - '**/*.entitlements'
@@ -66,6 +68,15 @@ jobs:
     # ferros-core holds no OS-specific code, so its tests must pass off macOS.
     - name: Test ferros-core
       run: cargo test -p ferros-core --all-features
+    # ferros-core's public API against both checked-in snapshots. Pinned to the
+    # cargo-public-api that made them (each snapshot's first line names it); the
+    # rust-toolchain.toml toolchain generates the listing, as locally.
+    - name: Install just and cargo-public-api
+      uses: taiki-e/install-action@v2.90.5
+      with:
+        tool: just,cargo-public-api@0.53.0
+    - name: Public API snapshot
+      run: just public-api
 
   macos:
     runs-on: macos-15

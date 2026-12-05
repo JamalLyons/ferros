@@ -12,7 +12,7 @@ impl Session
     /// (every static without one), sorted by name, each read from the loaded image at
     /// the runtime address it maps the static to. Statics that share a qualified name are
     /// separate entries, in address order. Thread-locals are not statics here (see
-    /// [`values::statics`](crate::values::statics)).
+    /// `values/statics.rs`).
     ///
     /// The image list and the static index are read once per call, and each static's
     /// bytes with one memory read; a value that cannot be read is unavailable on its own

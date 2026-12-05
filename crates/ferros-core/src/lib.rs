@@ -68,6 +68,25 @@ pub mod symbols;
 pub mod types;
 pub mod values;
 
+/// Engine internals that tests in other workspace crates drive directly: the DWARF type
+/// table, the value formatter and its printer trait, the release window, and the stack
+/// unwinder over a synthetic image. Built only with the `test-util` feature; front ends use
+/// [`session::Session`] and [`controller::Controller`] instead.
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_util
+{
+    pub use crate::symbols::unwind::StackUnwinder;
+    pub use crate::values::format::{ValueFormatter, ValueView};
+    pub use crate::values::pretty::PrettyPrinter;
+    pub use crate::values::release::{OLDEST_SUPPORTED, RustRelease, older_release_note};
+    pub use crate::values::tree::Children;
+    pub use crate::values::types::{
+        ArrayType, BaseEncoding, Composite, DieOffset, Discriminant, DiscriminantRange, Enumeration, Enumerator,
+        FunctionType, Member, PointerKind, PointerType, Qualifier, RustEnum, TemplateParam, Type, TypeId, TypeKind,
+        TypeTable, Variant,
+    };
+}
+
 pub use arch::Arch;
 pub use backend::{
     Backend, BackendError, BackendResult, DetachMode, FaultKind, LaunchSpec, ResumeRequest, StopEvent, ThreadAction,

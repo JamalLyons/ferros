@@ -174,7 +174,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `images` | — | *(none)* | `images_list` | Lists loaded images with `path`, `load_address`, `role`, and `build_id`. |
 | `help` | `h`, `?` | `[command]` | `help` | Without argument, `commands` lists every command; with `command`, `commands` holds one entry with its detailed `help`. |
 | `locals` | — | *(none)* | `locals` | Lists arguments and local variables visible in the selected frame as `Variable` objects. |
-| `print` | — | `<path>` | `print` | Evaluates a `values::path` (`name`, `.field`, `.0`, `[n]`, `[key]`, `*`, `(...)`, or static fallback) in the selected frame and returns a `Variable` + `is_static`. |
+| `print` | — | `<path>` | `print` | Evaluates a `values::Path` (`name`, `.field`, `.0`, `[n]`, `[key]`, `*`, `(...)`, or static fallback) in the selected frame and returns a `Variable` + `is_static`. |
 | `globals` | — | `[filter]` | `globals` | Lists main executable statics (matching optional substring `filter`) as `Variable` objects with `file_address` and runtime `address`. |
 
 ---
@@ -426,7 +426,7 @@ Built from `StackFrame` (`crates/ferros-core/src/types/stack.rs`). `StackFrame::
 
 #### 5. `Variable` (`variable`)
 
-Grounded in `values::scope::Variable`, `values::format::ValueFormatter` (`crates/ferros-core/src/values/format.rs`), `values::statics::Static`, and the lazy value-tree API ([#450](https://github.com/JamalLyons/ferros/issues/450)).
+Grounded in `values::Variable`, the crate-internal `ValueFormatter` (`crates/ferros-core/src/values/format.rs`; `test_util::ValueFormatter` with the `test-util` feature), `values::Static`, and the lazy value-tree API ([#450](https://github.com/JamalLyons/ferros/issues/450)).
 
 | Field | Type | Description |
 |---|---|---|
@@ -436,7 +436,7 @@ Grounded in `values::scope::Variable`, `values::format::ValueFormatter` (`crates
 | `available` | `bool` | `false` when the value could not be read (`Unavailable`). |
 | `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`. |
 | `address` | `string \| null` | Target runtime address (`0x...`) when the location is `ValueLocation::Memory`; `null` otherwise. |
-| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. `values::scope::Variable` records it as `VariableKind` (#454); value-tree work ([#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455)) must keep it. |
+| `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. `values::Variable` records it as `VariableKind` (#454); value-tree work ([#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455)) must keep it. |
 | `children_handle` | `u64 \| null` | Stop-scoped lazy expansion handle from [#450](https://github.com/JamalLyons/ferros/issues/450); `null` for leaves, invalidated on resume. |
 | `has_children` | `bool` | `true` when expanding `children_handle` yields fields, elements, or pointees. |
 | `older_release_note` | `string \| null` | Meant for a stdlib type that came from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`). Always `null` in v1 as implemented (#454): the note is still appended to `value` (possibly on a nested field), so clients must read it there until value-tree nodes ([#450](https://github.com/JamalLyons/ferros/issues/450)) fill the field. |
@@ -556,7 +556,7 @@ Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` ho
 | `supportsConfigurationDoneRequest` | `true` | Client finishes initial breakpoints before execution begins. |
 | `supportsFunctionBreakpoints` | `true` | Maps to `BreakpointLocation::Function`. |
 | `supportsTerminateRequest` | `true` | Maps to `kill` (`SIGKILL`). Not a graceful shutdown. |
-| `supportsEvaluateForHovers` | `true` | Evaluates `values::path` expressions in a frame ([#460](https://github.com/JamalLyons/ferros/issues/460)). |
+| `supportsEvaluateForHovers` | `true` | Evaluates `values::Path` expressions in a frame ([#460](https://github.com/JamalLyons/ferros/issues/460)). |
 | `supportsSingleThreadExecutionRequests` | `false` | `continue` resumes all threads; `next`/`stepIn`/`stepOut` step the requested thread while suspending peers. |
 | `supportsConditionalBreakpoints` | `false` | Not in Phase 3. |
 | `supportsHitConditionalBreakpoints` | `false` | Not in Phase 3. |
@@ -642,7 +642,7 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#450](https:/
     2. **Statics** (`expensive: true`): main-executable statics (`Session::statics`).
     3. **Registers** (`presentationHint: "registers"`, `expensive: false`): registers for that frame. Frame 0 uses named `Registers`; deeper frames have only `FrameRegisters`, an array indexed by DWARF register number, so #460 adds a per-architecture DWARF-number-to-name table for this scope.
   - `variables`: expands a `variablesReference` handle (scope root or lazy value-tree node from [#450](https://github.com/JamalLyons/ferros/issues/450)), honoring `start` and `count` paging for collections (`Vec`, slices, maps, structs, enums) and returning child `Variable` entries with `name`, `value`, `type`, and nested `variablesReference` (`0` for leaves).
-  - `evaluate`: parses `arguments.expression` with `values::path::Path` in the context of `arguments.frameId` (locals first, then static fallback, identical to `print <path>`), returning `result`, `type`, and an expandable `variablesReference` if the resulting value has children. Supports `"hover"`, `"watch"`, and `"repl"` contexts without mutating target state.
+  - `evaluate`: parses `arguments.expression` with `values::Path` in the context of `arguments.frameId` (locals first, then static fallback, identical to `print <path>`), returning `result`, `type`, and an expandable `variablesReference` if the resulting value has children. Supports `"hover"`, `"watch"`, and `"repl"` contexts without mutating target state.
 
 As implemented ([#460](https://github.com/JamalLyons/ferros/issues/460)):
 
@@ -662,7 +662,7 @@ The following items are explicitly excluded from Phase 3 ([#362](https://github.
 
 - **Ratatui TUI (`crates/ferros-ui`):** Stays excluded from the workspace and moves to its own epic after Phase 3B.
 - **Custom desktop GUI:** Out of scope.
-- **Full Rust expression evaluation:** Operators, function calls, and MIR interpretation wait for the `ferros-mir` epic; Phase 3 evaluates `values::path` only.
+- **Full Rust expression evaluation:** Operators, function calls, and MIR interpretation wait for the `ferros-mir` epic; Phase 3 evaluates `values::Path` only.
 - **Advanced breakpoints:** Conditional breakpoints, hit-count conditions, logpoints, hardware breakpoints, and data breakpoints/watchpoints.
 - **DAP inspection/mutation extras:** `setVariable`, `setExpression`, `disassemble`, `readMemory`, `writeMemory`, `restart`, `stepBack`, and `exceptionInfo`.
 - **Target `stdin` forwarding from editors/RPC:** Launched debuggees in JSON/RPC/DAP modes use `StdioSpec::Null` or `--stdin FILE`; interactive terminal input stays `--terminal` in the plain REPL.

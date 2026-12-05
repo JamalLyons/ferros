@@ -7,11 +7,12 @@
 [pre-start]
 copy = "wt step copy-ignored"
 
-# The five checks AGENTS.md requires before a commit lands, run after the rebase in
+# The six checks AGENTS.md requires before a commit lands, run after the rebase in
 # `wt merge`. The quick checks run together, then the two test suites in order.
 [[pre-merge]]
 fmt = "just fmt-check"
 boundary = "just check-boundary"
+public-api = "just public-api"
 lint = "just lint"
 
 [[pre-merge]]

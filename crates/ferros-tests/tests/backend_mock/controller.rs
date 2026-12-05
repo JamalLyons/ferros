@@ -374,7 +374,7 @@ fn each_typed_inspection_request_is_served()
 {
     use ferros_core::controller::{Evaluation, ValueOrigin};
     use ferros_core::types::Address;
-    use ferros_core::values::path::Path;
+    use ferros_core::values::Path;
     use ferros_core::{BreakpointLocation, ThreadId};
     use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
 
@@ -498,7 +498,7 @@ fn frame_values_report_their_scope_and_address()
 {
     use ferros_core::controller::{Evaluation, ValueOrigin};
     use ferros_core::types::Address;
-    use ferros_core::values::path::Path;
+    use ferros_core::values::Path;
     use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
 
     use crate::values::{BASE, dwarf_function, local, register_location, session_with, variable};
@@ -729,7 +729,7 @@ fn a_detached_launch_neither_delays_the_next_nor_publishes_its_output()
     let started = std::time::Instant::now();
     controller.start(launch()).expect("second launch");
     assert!(
-        started.elapsed() < ferros_core::controller::stdio::OUTPUT_DRAIN_TIMEOUT,
+        started.elapsed() < ferros_core::controller::OUTPUT_DRAIN_TIMEOUT,
         "the second launch waited {:?} for the detached program's streams",
         started.elapsed()
     );
@@ -1094,7 +1094,7 @@ fn the_configured_drain_timeout_bounds_the_exit_drain()
     assert!(matches!(exit, ControllerEvent::Exited(_)), "{exit:?}");
     assert!(waited >= drain, "Exited after {waited:?}, before the drain timeout");
     assert!(
-        waited < ferros_core::controller::stdio::OUTPUT_DRAIN_TIMEOUT,
+        waited < ferros_core::controller::OUTPUT_DRAIN_TIMEOUT,
         "Exited after {waited:?}: the configured {drain:?} was not used"
     );
 }
@@ -1126,7 +1126,7 @@ fn unread_output_is_bounded_and_never_drops_or_reorders_stops()
     mock.script(MockStop::new(second_stop.clone()));
     mock.script(MockStop::new(exit_stop.clone()));
 
-    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_core::controller::stdio::OUTPUT_DRAIN_TIMEOUT);
+    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_core::controller::OUTPUT_DRAIN_TIMEOUT);
     controller.start(launch()).expect("launch");
 
     let chunk = vec![b'a'; 700 * 1024];
@@ -1300,7 +1300,7 @@ fn bounded_output_coalesces_many_small_writes_on_same_stream()
     let exit_event = StopEvent::Exited { code: 0 };
     mock.script(MockStop::new(exit_event.clone()));
 
-    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_core::controller::stdio::OUTPUT_DRAIN_TIMEOUT);
+    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_core::controller::OUTPUT_DRAIN_TIMEOUT);
     controller.start(launch()).expect("launch");
     stdout.change(|state| state.released = true);
 

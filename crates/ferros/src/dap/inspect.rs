@@ -39,8 +39,7 @@
 use ferros_core::ThreadId;
 use ferros_core::controller::{Controller, NodeEvaluation, Stamped, Status};
 use ferros_core::types::{Architecture, FrameKind, FrameRegisters, Registers};
-use ferros_core::values::path::Path;
-use ferros_core::values::tree::{ChildKind, MAX_PAGE, ValueHandle, ValueNode};
+use ferros_core::values::{ChildKind, MAX_PAGE, Path, ValueHandle, ValueNode};
 use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{
     EvaluateArguments, EvaluateResponseBody, Request, Scope, ScopesArguments, ScopesResponseBody, Source, StackFrame,

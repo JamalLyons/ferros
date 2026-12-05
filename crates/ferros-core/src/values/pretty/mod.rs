@@ -27,7 +27,7 @@ use crate::values::release::OLDEST_SUPPORTED;
 
 const BOX_NAME: &str = "alloc::boxed::Box<";
 
-/// A type-specific formatter. Add each family as a module and register it in [`PRINTERS`].
+/// A type-specific formatter. Add each family as a module and register it in `PRINTERS`.
 ///
 /// A printer that reads a private standard library layout keeps one probe function per
 /// layout, so a new release that changes it needs one more arm. It keeps arms only for
@@ -52,7 +52,7 @@ pub trait PrettyPrinter: Sync
         false
     }
 
-    /// What the value expands to in a value tree (see [`tree`](crate::values::tree)), or
+    /// What the value expands to in a value tree (see `values/tree.rs`), or
     /// `None` for a leaf. Called only for a value [`format`](Self::format) would render.
     /// Defaults to `None`; only built-in printers can construct [`Children`].
     fn children(&self, _value: ValueView<'_>, _formatter: &mut ValueFormatter<'_>) -> Option<Children>
@@ -62,7 +62,7 @@ pub trait PrettyPrinter: Sync
 }
 
 /// Built-in printers in matching order. Unmatched types use the generic formatter.
-pub static PRINTERS: &[&dyn PrettyPrinter] = &[
+pub(crate) static PRINTERS: &[&dyn PrettyPrinter] = &[
     &enums::EnumPrinter,
     &strings::StringPrinter,
     &strings::ByteStringPrinter,

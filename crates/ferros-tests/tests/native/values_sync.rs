@@ -80,7 +80,7 @@ fn queue_rwlock_shows_active_readers_with_a_waiting_writer()
 {
     use std::time::Duration;
 
-    use ferros_core::values::format::FormatOptions;
+    use ferros_core::values::FormatOptions;
     use ferros_core::{BreakpointLocation, StopEvent};
 
     harness::run(|t| {
@@ -168,7 +168,7 @@ fn without_a_runtime_an_allocated_system_mutex_shows_no_lock_state()
     use std::time::Duration;
 
     use ferros_core::backend::StdioSpec;
-    use ferros_core::values::format::FormatOptions;
+    use ferros_core::values::FormatOptions;
     use ferros_core::{BreakpointLocation, LaunchSpec, Session, StopEvent};
     use ferros_macos::{MacOSBackend, MachOFormat};
 

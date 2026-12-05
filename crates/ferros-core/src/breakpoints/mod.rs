@@ -150,7 +150,7 @@ impl BreakpointInfo
 
 /// Internal payload used by the backend to restore state.
 #[derive(Debug, Clone)]
-pub enum BreakpointPayload
+pub(crate) enum BreakpointPayload
 {
     /// Payload for software breakpoints.
     Software
@@ -159,6 +159,7 @@ pub enum BreakpointPayload
         original_bytes: Vec<u8>,
     },
     /// Payload for hardware breakpoints.
+    #[expect(dead_code, reason = "Session installs no hardware breakpoint yet")]
     Hardware
     {
         /// The memory address configured in the debug register.
@@ -167,6 +168,7 @@ pub enum BreakpointPayload
         slot: u32,
     },
     /// Payload for watchpoints.
+    #[expect(dead_code, reason = "Session installs no watchpoint yet")]
     Watchpoint
     {
         /// The starting memory address of the watched region.
@@ -182,7 +184,7 @@ pub enum BreakpointPayload
 
 /// Breakpoint entry tracked by the manager.
 #[derive(Debug, Clone)]
-pub struct BreakpointEntry
+pub(crate) struct BreakpointEntry
 {
     /// Public information about the breakpoint.
     pub info: BreakpointInfo,
@@ -191,14 +193,14 @@ pub struct BreakpointEntry
 }
 
 /// Serializable snapshot used when draining the store.
-pub type BreakpointRecord = BreakpointEntry;
+pub(crate) type BreakpointRecord = BreakpointEntry;
 
 /// Address-keyed breakpoint table owned by one session.
 ///
 /// Not thread-safe: every method takes `&mut self`, and the map is not wrapped
 /// in a lock. Callers that share it across threads must add their own lock.
 #[derive(Debug, Default)]
-pub struct BreakpointStore
+pub(crate) struct BreakpointStore
 {
     next_id: u64,
     by_id: HashMap<BreakpointId, BreakpointEntry>,

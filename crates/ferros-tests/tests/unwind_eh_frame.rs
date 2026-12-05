@@ -24,8 +24,9 @@ use ferros_core::backend::mock::arm64_registers;
 use ferros_core::error::DebuggerError;
 use ferros_core::objfile::SectionId;
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat};
-use ferros_core::symbols::unwind::{MemoryAccess, StackUnwinder};
+use ferros_core::runtime::MemoryAccess;
 use ferros_core::symbols::{ImageDescriptor, SymbolCache};
+use ferros_core::test_util::StackUnwinder;
 use ferros_core::types::{Address, Architecture, Registers, StackFrame, ThreadId};
 use ferros_tests::scratch;
 

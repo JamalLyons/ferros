@@ -126,7 +126,7 @@ pub struct ImageContents
     /// records none, [`BuildIdentity::Unknown`] when the format could not tell. When the
     /// file was opened while the mapped build was unknown and the loader reports the mapped
     /// id later, the session stops serving the file unless this can be the same build
-    /// ([`same_build`](crate::types::same_build)).
+    /// ([`same_build`](crate::objfile::same_build)).
     pub build_id: BuildIdentity,
     /// The file's segment layout at the load address.
     pub mapping: ImageMapping,
@@ -224,7 +224,7 @@ impl std::fmt::Debug for DebugSections
 }
 
 /// A format's own per-function unwind table, as hints the unwinder applies before the
-/// image's CFI (see [`symbols::unwind`](crate::symbols::unwind)).
+/// image's CFI (see `symbols/unwind.rs`).
 pub trait UnwindHints: Send + Sync
 {
     /// The hint for the function containing the runtime `address`, or `None` when the

@@ -223,7 +223,7 @@ The `symbols` module provides symbol resolution, DWARF parsing, and type introsp
 **Key Components**:
 - **`SymbolCache`**: Caches symbol information for binary images
 - **`Symbolication`**: Resolves addresses to function names and source locations
-- **`values::types::TypeTable`**: Resolves DWARF types per image through `BinaryImage::types` (see [Value Inspection](#value-inspection))
+- **`TypeTable`** (`values/types.rs`, crate-internal): Resolves DWARF types per image through `BinaryImage::types` (see [Value Inspection](#value-inspection))
 - **`BinaryImage`**: Represents a loaded binary and its DWARF sections
 
 **Code Reference**: [`crates/ferros-core/src/symbols/mod.rs`](../crates/ferros-core/src/symbols/mod.rs)

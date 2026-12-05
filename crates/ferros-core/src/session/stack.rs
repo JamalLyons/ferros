@@ -96,7 +96,7 @@ impl Session
     /// frames included), innermost first.
     ///
     /// The unwind sources and their order are described in
-    /// [`symbols::unwind`](crate::symbols::unwind). Every frame's pc lies in executable
+    /// `symbols/unwind.rs`. Every frame's pc lies in executable
     /// memory as the backend reports it ([`Backend::memory_regions`]); the trace ends at
     /// the thread's base instead of guessing. Caller frames are symbolicated at their call
     /// instruction, so their line is the call site.

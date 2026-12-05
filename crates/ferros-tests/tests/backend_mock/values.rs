@@ -7,12 +7,9 @@ use ferros_core::backend::{ImageRole, LaunchSpec, LoadedImage, StopEvent};
 use ferros_core::error::DebuggerError;
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat, MockObjectImage};
 use ferros_core::symbols::ImageDescriptor;
+use ferros_core::test_util::{PrettyPrinter, Type, TypeKind, TypeTable, ValueFormatter, ValueView};
 use ferros_core::types::{Address, BuildIdentity, FrameKind, SymbolName};
-use ferros_core::values::format::{FormatOptions, ValueFormatter, ValueView};
-use ferros_core::values::location::{Unavailable, ValueLocation};
-use ferros_core::values::path::Path;
-use ferros_core::values::pretty::PrettyPrinter;
-use ferros_core::values::types::{Type, TypeKind, TypeTable};
+use ferros_core::values::{FormatOptions, Path, Unavailable, ValueLocation};
 use ferros_core::{Session, SymbolCache};
 use gimli::write::{
     Address as DwarfAddress, AttributeValue as Attr, Dwarf, DwarfUnit, EndianVec, Expression, LineProgram, LineString,
@@ -627,7 +624,7 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
 fn check_function_pointer_batches(
     session: &mut Session,
     mock: &MockBackend,
-    vars: &[ferros_core::values::scope::Variable],
+    vars: &[ferros_core::values::Variable],
     lists: Vec<Vec<LoadedImage>>,
     entry: u64,
 )
@@ -1174,7 +1171,7 @@ fn all_ones_byte_upper_bound_uses_index_signedness()
 #[test]
 fn formatting_cuts_cycles_and_lets_a_printer_recurse()
 {
-    use ferros_core::values::release::{OLDEST_SUPPORTED, RustRelease};
+    use ferros_core::test_util::{OLDEST_SUPPORTED, RustRelease};
 
     struct FirstByte;
 
@@ -1747,7 +1744,7 @@ fn print_path_through_an_rc_reports_an_unreadable_payload_instead_of_the_rcs_own
     let mut allocation_bytes = words(&[1, 1]);
     allocation_bytes.push(42);
     session.write_memory(allocation, &allocation_bytes).expect("store allocation");
-    let path = ferros_core::values::path::Path::parse("rc.ptr").expect("parse rc.ptr");
+    let path = ferros_core::values::Path::parse("rc.ptr").expect("parse rc.ptr");
     let mut print = |target: u64| {
         session.write_memory(rc_at, &words(&[target])).expect("store Rc");
         let vars = session.selected_frame_variables().expect("rc local");
@@ -1790,7 +1787,7 @@ fn cell_from_producer(producer: Option<&str>) -> DwarfUnit
 #[test]
 fn std_values_older_than_the_window_show_raw_fields_and_one_note()
 {
-    use ferros_core::values::release::{OLDEST_SUPPORTED, RustRelease, older_release_note};
+    use ferros_core::test_util::{OLDEST_SUPPORTED, RustRelease, older_release_note};
 
     let older = RustRelease::new(OLDEST_SUPPORTED.major, OLDEST_SUPPORTED.minor - 1, 1);
     let rustc = |release: RustRelease| format!("clang LLVM (rustc version {release} (0123456789 2025-01-01))");

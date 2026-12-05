@@ -48,7 +48,7 @@
 //! `blraaz`, `blrab`, `blrabz`), and whose `fp + 16` holds a `ucontext` whose `uc_mcsize`
 //! is 816 and whose `uc_mcontext` points just past it. The engine then checks the
 //! interrupted `sp` against the end of the signal frame (see
-//! `ferros_core::symbols::unwind`).
+//! the stack unwinder in `ferros_core`).
 //!
 //! ## System mutexes
 //!
@@ -83,8 +83,7 @@
 use std::sync::{Arc, LazyLock};
 
 use ferros_core::arch::Arm64;
-use ferros_core::runtime::{ExitSource, LockState, SignalContext, TargetRuntime, TrampolineFrame};
-use ferros_core::symbols::unwind::MemoryAccess;
+use ferros_core::runtime::{ExitSource, LockState, MemoryAccess, SignalContext, TargetRuntime, TrampolineFrame};
 use ferros_core::types::{Address, Architecture};
 
 /// Functions through which the unwinder transfers control to a landing pad, without

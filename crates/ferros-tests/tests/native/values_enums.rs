@@ -3,8 +3,7 @@
 
 use std::time::Duration;
 
-use ferros_core::values::format::FormatOptions;
-use ferros_core::values::location::ValueLocation;
+use ferros_core::values::{FormatOptions, ValueLocation};
 use ferros_core::{BreakpointLocation, StopEvent};
 use ferros_tests::{fixture, harness, transcript};
 

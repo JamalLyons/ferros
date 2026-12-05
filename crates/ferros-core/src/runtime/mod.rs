@@ -14,7 +14,7 @@
 //!   handler. How that trampoline is recognized and where the saved state lies is the
 //!   platform's knowledge: [`TargetRuntime::signal_context`]. The unwinder keeps the
 //!   architecture's part, restoring the registers and checking the result
-//!   ([`StackUnwinder`](crate::symbols::unwind::StackUnwinder)).
+//!   (`symbols/unwind.rs`).
 //! - **System locks.** A language runtime may keep a lock in the operating system's own
 //!   lock object, whose layout is private to the system library. Whether such a lock is
 //!   held is the platform's knowledge: [`TargetRuntime::system_mutex_state`].
@@ -32,7 +32,7 @@ pub mod mock;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::symbols::unwind::MemoryAccess;
+pub use crate::symbols::unwind::MemoryAccess;
 use crate::types::{Address, Architecture};
 
 /// The platform's answers about code its runtime puts in every process.
@@ -102,7 +102,7 @@ impl TargetRuntime for NoRuntime {}
 
 /// Whether a raw symbol table name (any decoration the format adds kept) is an entry of an
 /// [`ExitSource`].
-pub type EntryMatcher = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub(crate) type EntryMatcher = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// An image whose code a thread passes through to leave frames without returning, and how
 /// to recognize its entries.

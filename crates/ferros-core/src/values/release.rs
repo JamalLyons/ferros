@@ -46,7 +46,7 @@ impl RustRelease
     /// number reads as `0`.
     ///
     /// ```
-    /// use ferros_core::values::release::RustRelease;
+    /// use ferros_core::test_util::RustRelease;
     ///
     /// assert_eq!(
     ///     RustRelease::parse("1.92.0"),
@@ -75,7 +75,7 @@ impl RustRelease
     /// rustc release.
     ///
     /// ```
-    /// use ferros_core::values::release::RustRelease;
+    /// use ferros_core::test_util::RustRelease;
     ///
     /// let producer = "clang LLVM (rustc version 1.86.0 (05f9846f8 2025-03-31))";
     /// assert_eq!(
@@ -115,7 +115,7 @@ impl fmt::Display for RustRelease
 /// when that release is older than [`OLDEST_SUPPORTED`].
 ///
 /// ```
-/// use ferros_core::values::release::{RustRelease, older_release_note};
+/// use ferros_core::test_util::{RustRelease, older_release_note};
 ///
 /// assert_eq!(
 ///     older_release_note(RustRelease::new(1, 86, 0)),

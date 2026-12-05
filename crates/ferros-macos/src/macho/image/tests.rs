@@ -685,7 +685,7 @@ fn an_unreadable_uuid_is_another_build_than_a_known_mapped_one()
     let unknown = unknown.expect("read while the mapped UUID is unknown");
     assert_eq!(unknown.build_id, ferros_core::types::BuildIdentity::Absent);
     assert_eq!(text(&unknown), Some(0x1_0000_0000));
-    assert!(!ferros_core::types::same_build(
+    assert!(!ferros_core::objfile::same_build(
         unknown.build_id,
         target.to_image_slice().build_id()
     ));
@@ -725,7 +725,7 @@ fn an_unknown_mapped_uuid_serves_a_universal_slice_with_an_absent_build_id()
     let image = image.expect("read the first slice while the mapped UUID is unknown");
     assert_eq!(text(&image), Some(0x1_0000_0000));
     assert_eq!(image.build_id, BuildIdentity::Absent);
-    assert!(!ferros_core::types::same_build(
+    assert!(!ferros_core::objfile::same_build(
         image.build_id,
         known.to_image_slice().build_id()
     ));

@@ -190,7 +190,7 @@ fn locals_use_the_owning_unit_in_packed_dwarf()
 
         let vars = d.selected_frame_variables().expect("locals in the packed dSYM");
         let deque = vars.iter().find(|var| var.name == "vd").expect("vd in main");
-        let (_, value) = d.format_variable(deque, ferros_core::values::format::FormatOptions::default());
+        let (_, value) = d.format_variable(deque, ferros_core::values::FormatOptions::default());
         assert_eq!(value, "[1, 2, 3, 4] (len: 4, capacity: 4)");
 
         let scratch = Scratch::new();

@@ -91,10 +91,12 @@ just test-crate ferros-core   # one crate
 just fmt-check
 just lint                     # clippy, warnings denied
 just check-boundary
-just check                    # the five pre-commit checks below, read-only
+just check                    # the five pre-commit checks below; changes no tracked file
 ```
 
-Before committing, all five must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`. `just check` runs exactly those five and writes nothing.
+`just test`, `just test-integration`, and `just check` are quiet by default: passing tests print no per-test lines (doctests still print their short `running N tests` / `test result:` summary), and `just check` prints one line per step and saves each step's log as `target/check-logs/<step>.log`. If a step fails, it prints that log's last lines. Set `VERBOSE=1` for full output. Without it, `NEXTEST_PROFILE` selects the nextest profile for `just test` and `just test-integration`.
+
+Before committing, all five must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`. `just check` runs exactly those five and changes no tracked file.
 
 Targeted loop while iterating (the `just` recipes take no filter). A bare filter matches any test whose name contains it; `-E 'test(=<area>::<name>)'` selects one test exactly:
 ```sh

@@ -1,6 +1,10 @@
 # Justfile for Ferros development
 # Run `just setup` to get started
 
+# Quiet by default for agents; set VERBOSE=1 for full output. Without VERBOSE,
+# NEXTEST_PROFILE picks the nextest profile for `test` and `test-integration`.
+export VERBOSE := env("VERBOSE", "")
+
 # Default recipe - show available commands
 default:
     @just --list
@@ -122,9 +126,26 @@ lint-fix:
 # cargo-nextest runs the tests (config: .config/nextest.toml); it cannot run doctests,
 # so `cargo test --doc` runs those.
 test:
-    @echo "Running tests..."
-    @cargo nextest run --workspace --exclude ferros-tests --all-features
-    @cargo test --workspace --exclude ferros-tests --all-features --doc
+    #!/usr/bin/env sh
+    set -eu
+    if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
+        echo "Running tests..."
+        cargo nextest run --workspace --exclude ferros-tests --all-features
+        cargo test --workspace --exclude ferros-tests --all-features --doc
+    else
+        : "${NEXTEST_PROFILE:=quiet}"
+        export NEXTEST_PROFILE
+        quiet_flag=""
+        doc_quiet_flag=""
+        if [ "$NEXTEST_PROFILE" = "quiet" ]; then
+            quiet_flag="--cargo-quiet"
+            doc_quiet_flag="--quiet"
+        else
+            echo "Running tests..."
+        fi
+        cargo nextest run $quiet_flag --workspace --exclude ferros-tests --all-features
+        cargo test $doc_quiet_flag --workspace --exclude ferros-tests --all-features --doc
+    fi
 
 # Run the integration tests in crates/ferros-tests. They launch real fixture
 # processes under the debugger. On arm64 macOS the cargo runner
@@ -138,7 +159,6 @@ test:
 test-integration:
     #!/usr/bin/env sh
     set -eu
-    echo "Running integration tests..."
     if [ "$(uname -s)" = Darwin ] && [ -z "${FERROS_BIN:-}" ]; then
         # Ask cargo for the path, so a custom target dir or build target still works.
         exe=$(cargo build --quiet --package=ferros --bin=ferros --message-format=json \
@@ -156,7 +176,20 @@ test-integration:
         FERROS_BIN="$(cd "$(dirname -- "$signed")" && pwd)/$(basename -- "$signed")"
         export FERROS_BIN
     fi
-    cargo nextest run -p ferros-tests
+    if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
+        echo "Running integration tests..."
+        cargo nextest run -p ferros-tests
+    else
+        : "${NEXTEST_PROFILE:=quiet}"
+        export NEXTEST_PROFILE
+        quiet_flag=""
+        if [ "$NEXTEST_PROFILE" = "quiet" ]; then
+            quiet_flag="--cargo-quiet"
+        else
+            echo "Running integration tests..."
+        fi
+        cargo nextest run $quiet_flag -p ferros-tests
+    fi
 
 # Debuggee releases the value formatters are tested against. The window runs from
 # `fixture_oldest` (`OLDEST_SUPPORTED` in crates/ferros-core/src/values/release.rs) to the
@@ -322,14 +355,36 @@ score-pr PR *ARGS:
 test-scripts:
     @sh scripts/tests/score-pr.sh
 
-# Run the five pre-commit checks from AGENTS.md (read-only; use `just fmt` to format)
+# Run the five pre-commit checks from AGENTS.md (changes no tracked file; step logs
+# go to target/check-logs/; use `just fmt` to format)
 check:
-    @echo "Running all checks..."
-    @just fmt-check
-    @just check-boundary
-    @just lint
-    @just test
-    @just test-integration
+    #!/usr/bin/env sh
+    set -eu
+    if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
+        echo "Running all checks..."
+        just fmt-check
+        just check-boundary
+        just lint
+        just test
+        just test-integration
+        exit 0
+    fi
+    log_dir="target/check-logs"
+    mkdir -p "$log_dir"
+    echo "Running all checks (logs in $log_dir)..."
+    for step in fmt-check check-boundary lint test test-integration; do
+        log="$log_dir/$step.log"
+        status=0
+        just "$step" > "$log" 2>&1 || status=$?
+        if [ "$status" -ne 0 ]; then
+            echo "FAIL: $step (exit $status, log: $log)" >&2
+            echo "--- tail of $log ---" >&2
+            tail -n 80 "$log" >&2
+            exit "$status"
+        fi
+        echo "ok: $step"
+    done
+    echo "All checks passed."
 
 # Clean build artifacts
 clean:

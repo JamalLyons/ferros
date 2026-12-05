@@ -212,9 +212,12 @@ test:
 # On macOS the recipe builds `ferros` and signs one copy first and passes it as
 # FERROS_BIN, so the tests that drive the CLI do not each run cargo and codesign
 # (`ferros_tests::transcript::ferros_bin`). A FERROS_BIN already set is used as is.
+# The start time (epoch seconds) goes to target/test-integration.start for `just log-capture`.
+# Run the integration tests (real fixture processes, signed runner)
 test-integration:
     #!/usr/bin/env sh
     set -eu
+    mkdir -p target && date +%s > target/test-integration.start
     if [ "$(uname -s)" = Darwin ] && [ -z "${FERROS_BIN:-}" ]; then
         # Ask cargo for the path, so a custom target dir or build target still works.
         exe=$(cargo build --quiet --package=ferros --bin=ferros --message-format=json \
@@ -355,6 +358,20 @@ mutants BASE="trunk" *ARGS:
 # `ferros-dev reap`: kills executables under this worktree's target/ named ferros-fixture-*.
 kill-fixtures:
     @sh tools/ferros-dev/run.sh reap
+
+# Unified-log entries (taskgated, taskgated-helper, authd, SecurityAgent, amfid) and ferros
+# crash reports (.ips) from the start of the last `just test-integration` until now, into
+# target/log-capture/ (replaced each run). `ferros-dev log-capture`; see CONTRIBUTING.md,
+# Troubleshooting. Extra arguments go to the tool (e.g. `--source log-show`).
+# Collect unified log and crash reports for the last test-integration run
+[positional-arguments]
+log-capture *ARGS:
+    #!/usr/bin/env sh
+    set -eu
+    start=target/test-integration.start
+    [ -s "$start" ] || { echo "log-capture: $start is missing; run just test-integration first" >&2; exit 2; }
+    rm -rf target/log-capture
+    exec sh tools/ferros-dev/run.sh log-capture --since "$(cat "$start")" --out target/log-capture "$@"
 
 # Worktree disk usage: `just storage` reports; `just storage clean --all --apply` cleans.
 # `ferros-dev storage` (tools/ferros-dev, Foundation only); see CONTRIBUTING.md, Disk usage.

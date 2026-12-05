@@ -35,8 +35,9 @@ final class RouterTests: XCTestCase {
             XCTAssertEqual(router(Commands.all, sink).dispatch([word]), 0)
             XCTAssertTrue(sink.err.isEmpty)
             XCTAssertEqual(sink.out.count, 1)
-            XCTAssertTrue(sink.out[0].contains("\n  storage  "), sink.out[0])
-            XCTAssertTrue(sink.out[0].contains("\n  reap     "), sink.out[0])
+            XCTAssertTrue(sink.out[0].contains("\n  storage      "), sink.out[0])
+            XCTAssertTrue(sink.out[0].contains("\n  reap         "), sink.out[0])
+            XCTAssertTrue(sink.out[0].contains("\n  log-capture  "), sink.out[0])
         }
     }
 

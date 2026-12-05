@@ -6,16 +6,16 @@ import Foundation
 /// Colors go to a terminal only: off when stdout is not a TTY (an agent or a pipe) or
 /// `NO_COLOR` is set, forced on by `FORCE_COLOR`. The progress line goes to stderr and
 /// redraws in place on a TTY; elsewhere it prints a line every 10%.
-enum Term {
-    static let color: Bool = {
+public enum Term {
+    public static let color: Bool = {
         let env = ProcessInfo.processInfo.environment
         if env["FORCE_COLOR"] != nil { return true }
         if env["NO_COLOR"] != nil || env["TERM"] == "dumb" { return false }
         return isatty(STDOUT_FILENO) == 1
     }()
-    static let liveProgress = isatty(STDERR_FILENO) == 1
+    public static let liveProgress = isatty(STDERR_FILENO) == 1
 
-    static var columns: Int {
+    public static var columns: Int {
         var size = winsize()
         if ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 0 { return Int(size.ws_col) }
         if let cols = ProcessInfo.processInfo.environment["COLUMNS"].flatMap(Int.init) { return cols }
@@ -25,17 +25,17 @@ enum Term {
     private static func wrap(_ s: String, _ code: String) -> String {
         color && !s.isEmpty ? "\u{1B}[\(code)m\(s)\u{1B}[0m" : s
     }
-    static func bold(_ s: String) -> String { wrap(s, "1") }
-    static func dim(_ s: String) -> String { wrap(s, "2") }
-    static func red(_ s: String) -> String { wrap(s, "31") }
-    static func green(_ s: String) -> String { wrap(s, "32") }
-    static func yellow(_ s: String) -> String { wrap(s, "33") }
-    static func blue(_ s: String) -> String { wrap(s, "34") }
-    static func magenta(_ s: String) -> String { wrap(s, "35") }
-    static func cyan(_ s: String) -> String { wrap(s, "36") }
+    public static func bold(_ s: String) -> String { wrap(s, "1") }
+    public static func dim(_ s: String) -> String { wrap(s, "2") }
+    public static func red(_ s: String) -> String { wrap(s, "31") }
+    public static func green(_ s: String) -> String { wrap(s, "32") }
+    public static func yellow(_ s: String) -> String { wrap(s, "33") }
+    public static func blue(_ s: String) -> String { wrap(s, "34") }
+    public static func magenta(_ s: String) -> String { wrap(s, "35") }
+    public static func cyan(_ s: String) -> String { wrap(s, "36") }
 
     /// Size colored by magnitude: >= 4 GB red, >= 1 GB yellow, else plain.
-    static func size(_ bytes: UInt64, _ text: String) -> String {
+    public static func size(_ bytes: UInt64, _ text: String) -> String {
         if bytes >= 4 << 30 { return red(text) }
         if bytes >= 1 << 30 { return yellow(text) }
         return text
@@ -44,7 +44,7 @@ enum Term {
 
 /// Thread-safe "n/total" progress reporter on stderr. Redraws at most every 33 ms on a
 /// terminal (a scan has thousands of steps); elsewhere prints a line every 10%.
-final class Progress: @unchecked Sendable {
+public final class ProgressLine: @unchecked Sendable {
     private let lock = NSLock()
     private var total: Int
     private let label: String
@@ -52,13 +52,13 @@ final class Progress: @unchecked Sendable {
     private var lastDecile = -1
     private var lastDraw: UInt64 = 0
 
-    init(_ label: String, total: Int) {
+    public init(_ label: String, total: Int) {
         self.label = label
         self.total = max(total, 1)
         draw(current: "", force: true)
     }
 
-    func reset(total: Int) {
+    public func reset(total: Int) {
         lock.lock()
         defer { lock.unlock() }
         self.total = max(total, 1)
@@ -67,14 +67,14 @@ final class Progress: @unchecked Sendable {
         draw(current: "", force: true)
     }
 
-    func step(_ current: String) {
+    public func step(_ current: String) {
         lock.lock()
         defer { lock.unlock() }
         done += 1
         draw(current: current, force: done == total)
     }
 
-    func finish() {
+    public func finish() {
         if Term.liveProgress { FileHandle.standardError.write(Data("\r\u{1B}[K".utf8)) }
     }
 
@@ -99,7 +99,7 @@ final class Progress: @unchecked Sendable {
 }
 
 /// Human-readable size.
-func human(_ bytes: UInt64) -> String {
+public func human(_ bytes: UInt64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"]
     var value = Double(bytes)
     var unit = 0
@@ -111,29 +111,33 @@ func human(_ bytes: UInt64) -> String {
 }
 
 /// Bytes free on the volume holding `path`, as Finder reports it (purgeable included).
-func freeSpace(_ path: String) -> UInt64? {
+public func freeSpace(_ path: String) -> UInt64? {
     let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
     return values?.volumeAvailableCapacityForImportantUsage.map { UInt64(max(0, $0)) }
 }
 
 /// An ASCII table. Cells carry plain text for width and an optional styled rendering.
-struct Table {
-    struct Cell {
-        let text: String
-        let styled: String
-        init(_ text: String, _ style: (String) -> String = { $0 }) {
+public struct Table {
+    public struct Cell {
+        public let text: String
+        public let styled: String
+        public init(_ text: String, _ style: (String) -> String = { $0 }) {
             self.text = text
             styled = style(text)
         }
     }
 
-    let header: [String]
-    var rows: [[Cell]] = []
+    public let header: [String]
+    public var rows: [[Cell]] = []
     /// Columns that may be truncated (in order of preference) when the terminal is narrow.
-    var shrinkable: [Int] = []
-    var rightAligned: Set<Int> = []
+    public var shrinkable: [Int] = []
+    public var rightAligned: Set<Int> = []
 
-    func render() -> String {
+    public init(header: [String]) {
+        self.header = header
+    }
+
+    public func render() -> String {
         var widths = header.indices.map { i in
             max(header[i].count, rows.map { $0[i].text.count }.max() ?? 0)
         }

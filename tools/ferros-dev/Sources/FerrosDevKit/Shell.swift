@@ -2,15 +2,15 @@ import Darwin
 import Foundation
 
 /// Output of a finished child process.
-struct Output {
-    let status: Int32
-    let stdout: String
-    let stderr: String
+public struct Output {
+    public let status: Int32
+    public let stdout: String
+    public let stderr: String
     /// Raw stdout bytes, for output that may not be UTF-8 (patches).
-    var data = Data()
+    public var data = Data()
 
-    var ok: Bool { status == 0 }
-    var text: String { stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
+    public var ok: Bool { status == 0 }
+    public var text: String { stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
 /// Builds a NULL-terminated C argv, calls `body`, frees it.
@@ -26,7 +26,7 @@ private func withArgv<R>(_ args: [String], _ body: (UnsafePointer<UnsafeMutableP
 /// pipes. Without it, a child spawned on one thread inherits another thread's pipe ends
 /// and holds them open, so that reader never sees end-of-file.
 @discardableResult
-func run(_ executable: String, _ args: [String]) -> Output {
+public func run(_ executable: String, _ args: [String]) -> Output {
     var outPipe: [Int32] = [-1, -1]
     var errPipe: [Int32] = [-1, -1]
     guard pipe(&outPipe) == 0, pipe(&errPipe) == 0 else {
@@ -86,7 +86,7 @@ func run(_ executable: String, _ args: [String]) -> Output {
 
 /// Starts `executable args...` in its own session with stdio on `/dev/null` and does
 /// not wait. It keeps running after this process exits.
-func spawnDetached(_ executable: String, _ args: [String]) -> Bool {
+public func spawnDetached(_ executable: String, _ args: [String]) -> Bool {
     var actions: posix_spawn_file_actions_t?
     posix_spawn_file_actions_init(&actions)
     defer { posix_spawn_file_actions_destroy(&actions) }
@@ -103,14 +103,14 @@ func spawnDetached(_ executable: String, _ args: [String]) -> Bool {
 
 /// `git -C repo args...`.
 @discardableResult
-func git(_ repo: String, _ args: String...) -> Output {
+public func git(_ repo: String, _ args: String...) -> Output {
     run("git", ["-C", repo] + args)
 }
 
-func gitArgs(_ repo: String, _ args: [String]) -> Output {
+public func gitArgs(_ repo: String, _ args: [String]) -> Output {
     run("git", ["-C", repo] + args)
 }
 
-func warn(_ message: String) {
+public func warn(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }

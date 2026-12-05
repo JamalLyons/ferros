@@ -360,11 +360,15 @@ kill-fixtures:
     @sh scripts/kill-worktree-fixtures.sh
 
 # Worktree disk usage: `just storage` reports; `just storage clean --all --apply` cleans.
-# Swift CLI in tools/ferros-storage (Foundation only); see CONTRIBUTING.md, Disk usage.
+# `ferros-dev storage` (tools/ferros-dev, Foundation only); see CONTRIBUTING.md, Disk usage.
+# tools/ferros-dev/run.sh rebuilds the tool only when its sources changed, then runs it.
 [positional-arguments]
 storage *ARGS:
-    @swift build -c release --package-path tools/ferros-storage >/dev/null
-    @tools/ferros-storage/.build/release/ferros-storage "$@"
+    @sh tools/ferros-dev/run.sh storage "$@"
+
+# Build and test the Swift developer tools in tools/ferros-dev
+test-tools:
+    @swift test --package-path tools/ferros-dev
 
 # Dump DWARF of a built fixture or binary/.dSYM path (usage: just dwarfdump values_basic --debug-line)
 [positional-arguments]

@@ -219,7 +219,7 @@ T3 Code creates its worktrees without `wt`, so these hooks do not run there. Eac
 
 Each worktree's `target/` starts as an APFS clone of the primary checkout's cache and costs almost nothing, but grows to several GB as it rebuilds. Cargo never deletes a build unit it stopped using (old `target/debug/build/<crate>/<hash>` and `target/debug/incremental/<crate>-<hash>` directories; each `ferros-tests` build-script run keeps its compiled fixtures), and nothing removes a worktree after its branch merges.
 
-`just storage` (a Swift CLI in `tools/ferros-storage`, Foundation only, built on first use) scans every worktree of this repository with a progress bar, then prints one table row per worktree: branch, merged or open, dirty, idle time, `target/` size, stale bytes, and the action a full clean would take with the bytes it frees, or why it keeps the worktree. Colors appear on a terminal only (`NO_COLOR` turns them off, `FORCE_COLOR` forces them). `clean` prints the same table for the chosen actions and acts only with `--apply`:
+`just storage` (`ferros-dev storage`; see [Developer tools](#developer-tools)) scans every worktree of this repository with a progress bar, then prints one table row per worktree: branch, merged or open, dirty, idle time, `target/` size, stale bytes, and the action a full clean would take with the bytes it frees, or why it keeps the worktree. Colors appear on a terminal only (`NO_COLOR` turns them off, `FORCE_COLOR` forces them). `clean` prints the same table for the chosen actions and acts only with `--apply`:
 
 ```sh
 just storage                                # report and plan; changes nothing
@@ -241,8 +241,18 @@ Sizes: `target` and `stale` are allocated bytes, matching `du`. `frees` is the A
 Speed: a full scan of about 80 worktrees (280k files) takes about 1.8 s cold and 0.6 s warm.
 - Directories are read with `getattrlistbulk(2)`: one syscall returns sizes for a whole batch of entries.
 - Cargo units are walked in parallel on about as many threads as the machine has performance cores. More threads only add APFS lock contention.
-- Unit sizes are cached in `~/Library/Caches/ferros-storage`. A unit is walked again only when one of its directories' mtimes changed. The cache expires after 6 hours or after any clean. `--no-cache` runs stateless.
+- Unit sizes are cached in `~/Library/Caches/ferros-storage` (the tool's name before it became `ferros-dev storage`; kept so existing caches, trash, and backups stay where they were). A unit is walked again only when one of its directories' mtimes changed. The cache expires after 6 hours or after any clean. `--no-cache` runs stateless.
 - A clean renames trees into `<git dir>/ferros-storage-trash/` (instant), and a detached background process deletes them; the next run finishes any leftover trash. `--foreground` deletes in place and waits.
+
+
+<a id="developer-tools"></a>
+### Developer tools
+
+`tools/ferros-dev` is one Swift package, Foundation only (no package dependencies, so building needs no network): `ferros-dev <subcommand> [args]`, and `ferros-dev help` lists the subcommands. `just` recipes run it through `tools/ferros-dev/run.sh`, which builds the release binary only when it is missing or older than a file or directory under `tools/ferros-dev/Sources` or `Package.swift` (so deleting or renaming a source also rebuilds), then runs it; with nothing changed it starts in a few milliseconds.
+
+- `Sources/FerrosDevKit/`: shared helpers (process running, terminal output and tables, worktree discovery) and the router.
+- `Sources/ferros-dev/main.swift`: the subcommand table. A new subcommand is one file under `Sources/ferros-dev/Commands/` plus one line in that table; its tests go in `Tests/ferros-devTests/<Name>Tests.swift`.
+- `just test-tools` runs `swift test --package-path tools/ferros-dev` (XCTest). CI runs it in the `tools-macos` job.
 
 ---
 

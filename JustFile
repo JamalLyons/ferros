@@ -373,6 +373,16 @@ log-capture *ARGS:
     rm -rf target/log-capture
     exec sh tools/ferros-dev/run.sh log-capture --since "$(cat "$start")" --out target/log-capture "$@"
 
+# Preflight for debugging: signature and debugger entitlement on target/debug/ferros and the
+# cargo runner's signed copies, the system.privilege.taskport rule, Developer Tools access,
+# _developer membership, and the toolchains `just setup` installs. One line per check with
+# the command that fixes it; exits 1 when a check fails. `ferros-dev doctor`; `--json` for
+# machines. See CONTRIBUTING.md, Troubleshooting.
+# Check signing, entitlement, task_for_pid access and toolchains
+[positional-arguments]
+doctor *ARGS:
+    @sh tools/ferros-dev/run.sh doctor "$@"
+
 # Worktree disk usage: `just storage` reports; `just storage clean --all --apply` cleans.
 # `ferros-dev storage` (tools/ferros-dev, Foundation only); see CONTRIBUTING.md, Disk usage.
 # tools/ferros-dev/run.sh rebuilds the tool only when its sources changed, then runs it.

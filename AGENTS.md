@@ -96,7 +96,7 @@ Off macOS, a green `ferros-macos` or `#![cfg(target_os = "macos")]` run proves n
 
 Dump a built fixture's DWARF with `just dwarfdump <fixture> --debug-line` (after `cargo nextest run -p ferros-tests --no-run`); see `crates/ferros-tests/README.md`.
 
-"task_for_pid was denied" or `Session::launch did not return within 5s`: see Troubleshooting in [`CONTRIBUTING.md`](CONTRIBUTING.md). Run integration tests via `just test-integration` so the runner signs them.
+"task_for_pid was denied" or `Session::launch did not return within 5s`: run `just doctor` first, then see Troubleshooting in [`CONTRIBUTING.md`](CONTRIBUTING.md). Run integration tests via `just test-integration` so the runner signs them.
 
 ## Rule
 Every engine change lands with an integration test in `crates/ferros-tests` that fails without the change. Known-broken behaviour keeps its test as `#[ignore = "..."]` with a comment naming the fixing issue; never delete it.

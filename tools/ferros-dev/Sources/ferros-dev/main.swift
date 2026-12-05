@@ -10,6 +10,7 @@ enum Commands {
         storage,
         reap,
         logCapture,
+        doctor,
     ]
 }
 

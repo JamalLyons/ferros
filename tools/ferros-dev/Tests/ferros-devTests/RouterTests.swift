@@ -38,6 +38,7 @@ final class RouterTests: XCTestCase {
             XCTAssertTrue(sink.out[0].contains("\n  storage      "), sink.out[0])
             XCTAssertTrue(sink.out[0].contains("\n  reap         "), sink.out[0])
             XCTAssertTrue(sink.out[0].contains("\n  log-capture  "), sink.out[0])
+            XCTAssertTrue(sink.out[0].contains("\n  doctor       "), sink.out[0])
         }
     }
 

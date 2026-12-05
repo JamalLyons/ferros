@@ -155,13 +155,6 @@ jobs:
       run: rm -rf target/tmp/ferros-fixtures
     - name: Install just
       run: brew install just
-    - name: Debugging permission status
-      run: |
-        DevToolsSecurity -status || true
-        id -Gn || true
-        sw_vers -productVersion || true
-        uname -m || true
-        security authorizationdb read system.privilege.taskport 2>/dev/null | grep -A1 -E '<key>(class|group|rule|authenticate-user)</key>' || true
     # The hosted runner has developer mode enabled and its user is in _developer, yet a signed
     # debugger still blocks in task_for_pid there: macOS waits for a "Developer Tools Access"
     # authorization that nobody can give on a machine without a person at the screen. This
@@ -173,6 +166,14 @@ jobs:
       uses: taiki-e/install-action@v2.90.5
       with:
         tool: nextest
+    # `just doctor` (tools/ferros-dev, built with the runner's Xcode swift): macOS version and
+    # arch, Developer Tools access, _developer membership, the system.privilege.taskport rule
+    # (here after the step above, so it shows the rule the tests run under), and toolchains.
+    # Informational: `|| true` because this job never signs target/debug/ferros (the
+    # integration recipe signs its own copy) and installs no nightly rustfmt, so those checks
+    # fail here by design.
+    - name: Debugging permission status
+      run: just doctor || true
     - name: Integration tests
       env:
         NEXTEST_PROFILE: ci

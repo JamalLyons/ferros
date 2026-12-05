@@ -1541,6 +1541,20 @@ fn matching_brace(text: &str, open: usize) -> usize
                     }
                 }
             }
+            // A character literal (`'{'`, `b'}'`, `'\''`); a lifetime (`'a`) has no closing
+            // quote within reach and is left alone.
+            b'\'' => {
+                let end = if bytes.get(i + 1) == Some(&b'\\') {
+                    bytes[i + 2..].iter().take(10).position(|&b| b == b'\'').map(|at| i + 2 + at)
+                } else {
+                    text[i + 1..]
+                        .chars()
+                        .next()
+                        .map(|c| i + 1 + c.len_utf8())
+                        .filter(|&at| bytes.get(at) == Some(&b'\''))
+                };
+                i = end.map_or(i + 1, |at| at + 1);
+            }
             b'{' => {
                 depth += 1;
                 i += 1;
@@ -1744,6 +1758,26 @@ use ferros_core::Session;
     assert!(names.contains("SymbolCache"), "{names:?}");
     assert!(names.contains("Session"), "{names:?}");
     assert!(!names.contains("MockBackend"), "{names:?}");
+}
+
+#[test]
+fn strip_inline_test_modules_skips_brace_char_literals()
+{
+    let src = "\
+#[cfg(test)]
+mod tests {
+    const OPEN: char = '{';
+    const QUOTE: char = '\\'';
+    fn f<'a>(_: &'a str) {}
+}
+
+const LEFT: u8 = b'{';
+use ferros_core::symbols::SymbolCache;
+const RIGHT: char = '}';
+";
+    let stripped = strip_inline_test_modules(src);
+    let names = core_names(&stripped);
+    assert!(names.contains("SymbolCache"), "{names:?}");
 }
 
 #[test]

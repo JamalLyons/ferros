@@ -11,7 +11,7 @@
 //! ## What answers what
 //!
 //! - **Commands that let the program run** (`continue`, `run` from the entry stop, `next`,
-//!   `step`, `finish`, `stepi`; [`ReplCommand::resume_mode`]) resume and answer at once
+//!   `step`, `finish`, `stepi`; [`ReplCommand::resume_mode`](crate::repl::commands::ReplCommand::resume_mode)) resume and answer at once
 //!   with a `status` payload (`"state": "running"`). The stop arrives later as a `stopped`
 //!   or `exited` event, after a `continued` event.
 //! - **`interrupt` while the program runs** answers with the `stop` it caused, when that

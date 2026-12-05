@@ -5,7 +5,6 @@ Portable engine. Root [`AGENTS.md`](../../AGENTS.md) Conventions bind here (plat
 Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backend`).
 
 ## `src/`
-- `lib.rs`: crate root and re-exports.
 - `error.rs`: `DebuggerError`.
 - `lib.rs`: module list, root re-exports, and `test_util` (`test-util` only): the type table, value formatter, printer trait, release window and stack unwinder that tests in other crates drive directly. `symbols/` and `values/` export only their `mod.rs` re-exports; their files are crate-internal.
 

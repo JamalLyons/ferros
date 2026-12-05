@@ -614,6 +614,8 @@ impl TypeTable
     }
 
     /// Whether no type has been resolved yet.
+    // Reachable outside the crate only with `test-util` (through `BinaryImage::types`).
+    #[cfg_attr(not(any(test, feature = "test-util")), allow(dead_code))]
     #[must_use]
     pub fn is_empty(&self) -> bool
     {

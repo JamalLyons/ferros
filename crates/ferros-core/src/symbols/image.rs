@@ -756,7 +756,18 @@ impl BinaryImage
     ///
     /// [`SourceLookupError::DebugInfo`] when the image has no debug information or its
     /// DWARF sections cannot be loaded.
+    ///
+    /// Public only with the `test-util` feature, because [`TypeTable`] is nameable
+    /// outside the crate only through `test_util`; crate-internal otherwise.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn types(&self) -> std::result::Result<&TypeTable, SourceLookupError>
+    {
+        self.type_table().map(Arc::as_ref)
+    }
+
+    /// The image's types; see the `test-util` build of this method.
+    #[cfg(not(any(test, feature = "test-util")))]
+    pub(crate) fn types(&self) -> std::result::Result<&TypeTable, SourceLookupError>
     {
         self.type_table().map(Arc::as_ref)
     }

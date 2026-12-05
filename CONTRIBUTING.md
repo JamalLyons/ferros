@@ -150,7 +150,7 @@ Ensure all six verification checks pass:
 3. `just test` — Workspace unit tests and doctests pass
 4. `just test-integration` — Real process integration tests pass
 5. `just check-boundary` — Platform boundary integrity is maintained
-6. `just public-api` — ferros-core's public API matches `crates/ferros-core/public-api.txt` (`just public-api bless` after a deliberate change; needs `brew install cargo-public-api`)
+6. `just public-api` — ferros-core's public API matches `crates/ferros-core/public-api.txt` (all features) and `public-api.default.txt` (default features) (`just public-api bless` after a deliberate change; needs `brew install cargo-public-api`)
 
 ---
 

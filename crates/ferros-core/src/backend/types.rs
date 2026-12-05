@@ -479,7 +479,7 @@ pub struct LoadedImage
     pub load_address: Address,
     /// The image's build identity, as far as the backend knows it at this stop.
     ///
-    /// The session compares it with [`same_build`](crate::types::same_build): two known,
+    /// The session compares it with [`same_build`](crate::objfile::same_build): two known,
     /// different ids mean another build was loaded at the same path and address;
     /// [`BuildIdentity::Unknown`] is no evidence either way; [`BuildIdentity::Absent`]
     /// is no evidence across stops, so such an image is read again once per stop.

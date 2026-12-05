@@ -70,8 +70,10 @@ run there:
 cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary
 ```
 
-After any run, check for leaked fixtures. It prints nothing when clean (it also lists other
-worktrees' fixtures). Clean only this worktree's with `just kill-fixtures`; never `pkill -f`.
+On macOS `just test-integration` and `just test-values` run nextest under `ferros-dev reap
+--watch`, which reports and kills any fixture the run leaked and then exits 86. After any other
+run, check for leaked fixtures. It prints nothing when clean (it also lists other worktrees'
+fixtures). Clean only this worktree's with `just kill-fixtures`; never `pkill -f`.
 
 ```sh
 pgrep -fl ferros-fixture-

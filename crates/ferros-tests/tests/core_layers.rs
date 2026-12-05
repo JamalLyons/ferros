@@ -100,11 +100,174 @@ fn group_heads(body: &str) -> Vec<&str>
     heads
 }
 
+fn push_masked(text: &str, out: &mut String)
+{
+    for c in text.chars() {
+        out.push(if c == '\n' { '\n' } else { ' ' });
+    }
+}
+
+fn raw_string_end(bytes: &[u8], start: usize) -> Option<usize>
+{
+    let mut j = start;
+    if matches!(bytes.get(j), Some(b'b' | b'c')) {
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'r') {
+        return None;
+    }
+    j += 1;
+    let mut hashes = 0usize;
+    while bytes.get(j) == Some(&b'#') {
+        hashes += 1;
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'"') {
+        return None;
+    }
+    j += 1;
+    while j < bytes.len() {
+        if bytes[j] == b'"' && bytes[j + 1..].iter().take(hashes).filter(|&&b| b == b'#').count() == hashes {
+            return Some(j + 1 + hashes);
+        }
+        j += 1;
+    }
+    Some(bytes.len())
+}
+
+/// Replace non-doc comments (`//`, `/* */`) and string/char literals with spaces,
+/// preserving newlines so line numbers stay exact and doc comments (`///`, `//!`, `/**`, `/*!`)
+/// remain visible to path scanning.
+fn mask_non_doc_comments_and_strings(text: &str) -> String
+{
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"//") {
+            let end = bytes[i..].iter().position(|&b| b == b'\n').map_or(bytes.len(), |p| i + p);
+            let is_doc =
+                bytes[i..].starts_with(b"//!") || (bytes[i..].starts_with(b"///") && bytes.get(i + 3) != Some(&b'/'));
+            if is_doc {
+                out.push_str(&text[i..end]);
+            } else {
+                push_masked(&text[i..end], &mut out);
+            }
+            i = end;
+            continue;
+        }
+        if bytes[i..].starts_with(b"/*") {
+            let is_doc = bytes[i..].starts_with(b"/*!")
+                || (bytes[i..].starts_with(b"/**") && !matches!(bytes.get(i + 3), Some(b'*' | b'/')));
+            let mut j = i + 2;
+            let mut depth = 1usize;
+            while j < bytes.len() && depth > 0 {
+                if bytes[j..].starts_with(b"/*") {
+                    depth += 1;
+                    j += 2;
+                } else if bytes[j..].starts_with(b"*/") {
+                    depth -= 1;
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            if is_doc {
+                out.push_str(&text[i..j]);
+            } else {
+                push_masked(&text[i..j], &mut out);
+            }
+            i = j;
+            continue;
+        }
+        let prev_is_ident = text[..i].chars().next_back().is_some_and(ident_char);
+        if !prev_is_ident && let Some(end) = raw_string_end(bytes, i) {
+            push_masked(&text[i..end], &mut out);
+            i = end;
+            continue;
+        }
+        if bytes[i] == b'"' || (!prev_is_ident && matches!(bytes[i], b'b' | b'c') && bytes.get(i + 1) == Some(&b'"')) {
+            let mut j = if bytes[i] == b'"' { i + 1 } else { i + 2 };
+            while j < bytes.len() {
+                if bytes[j] == b'\\' {
+                    j += 1;
+                    if j < bytes.len() {
+                        j += text[j..].chars().next().map_or(1, char::len_utf8);
+                    }
+                } else if bytes[j] == b'"' {
+                    j += 1;
+                    break;
+                } else {
+                    j += text[j..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            push_masked(&text[i..j], &mut out);
+            i = j;
+            continue;
+        }
+        if bytes[i] == b'\'' {
+            if bytes.get(i + 1) == Some(&b'\\') {
+                let limit = (i + 12).min(bytes.len());
+                if let Some(rel_end) = bytes[i + 2..limit].iter().position(|&b| b == b'\'' || b == b'\n')
+                    && bytes[i + 2 + rel_end] == b'\''
+                {
+                    let end = i + 2 + rel_end + 1;
+                    push_masked(&text[i..end], &mut out);
+                    i = end;
+                    continue;
+                }
+            } else if let Some(ch) = text[i + 1..].chars().next()
+                && ch != '\''
+                && ch != '\n'
+            {
+                let close = i + 1 + ch.len_utf8();
+                if bytes.get(close) == Some(&b'\'') {
+                    let end = close + 1;
+                    push_masked(&text[i..end], &mut out);
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Consume a leading `crate::` or `self::`/`super::` chain at the start of `rest`
+/// and return its byte length if it resolves to the crate root.
+fn crate_root_prefix_len(rest: &str, depth: usize) -> Option<usize>
+{
+    if rest.starts_with("crate::") {
+        return Some("crate::".len());
+    }
+    if depth == 0 || (!rest.starts_with("self::") && !rest.starts_with("super::")) {
+        return None;
+    }
+    let mut len = 0;
+    let mut supers = 0usize;
+    loop {
+        let tail = &rest[len..];
+        if tail.starts_with("self::") {
+            len += "self::".len();
+        } else if tail.starts_with("super::") {
+            len += "super::".len();
+            supers += 1;
+        } else {
+            break;
+        }
+    }
+    (supers == depth).then_some(len)
+}
+
 /// Every crate-root name `text` refers to, with its 1-based line: the first segment
-/// after `crate::`, or after a `super::` chain of length `depth`, expanded through
-/// `{...}` groups.
+/// after `crate::`, or after a `self::`/`super::` chain that climbs `depth` levels to
+/// the crate root, expanded through `{...}` groups.
 fn root_names(text: &str, depth: usize) -> Vec<(usize, String)>
 {
+    let text = mask_non_doc_comments_and_strings(text);
     let mut names = Vec::new();
     let mut at = 0;
     while at < text.len() {
@@ -112,13 +275,8 @@ fn root_names(text: &str, depth: usize) -> Vec<(usize, String)>
         let before = text[..at].chars().next_back();
         let prefix = if before.is_some_and(|c| ident_char(c) || c == ':') {
             None
-        } else if rest.starts_with("crate::") {
-            Some("crate::".len())
-        } else if depth > 0 && rest.starts_with(&"super::".repeat(depth)) {
-            let len = "super::".len() * depth;
-            (!rest[len..].starts_with("super::")).then_some(len)
         } else {
-            None
+            crate_root_prefix_len(rest, depth)
         };
         let Some(len) = prefix else {
             at += rest.chars().next().map_or(1, char::len_utf8);
@@ -139,22 +297,26 @@ fn root_names(text: &str, depth: usize) -> Vec<(usize, String)>
     names
 }
 
-/// The names `lib.rs` re-exports at the crate root from `module` (`pub use module::...;`).
+/// The names `lib.rs` re-exports at the crate root from `module`
+/// (`pub use module::...;` or `pub use crate::module::...;`).
 fn root_reexports(lib: &str, module: &str) -> Vec<String>
 {
+    let lib = mask_non_doc_comments_and_strings(lib);
     let mut names = Vec::new();
-    let needle = format!("pub use {module}::");
-    for line_start in lib.match_indices(&needle).map(|(at, _)| at) {
-        let statement = &lib[line_start + needle.len()..];
-        let statement = &statement[..statement.find(';').unwrap_or(statement.len())];
-        let mut rest = statement;
-        while let Some(start) = rest.find(|c: char| c.is_alphabetic() || c == '_') {
-            let ident = leading_ident(&rest[start..]);
-            let after = rest[start + ident.len()..].trim_start();
-            if !after.starts_with(':') && !matches!(ident, "as" | "self") {
-                names.push(ident.to_owned());
+    let needles = [format!("pub use {module}::"), format!("pub use crate::{module}::")];
+    for needle in &needles {
+        for line_start in lib.match_indices(needle).map(|(at, _)| at) {
+            let statement = &lib[line_start + needle.len()..];
+            let statement = &statement[..statement.find(';').unwrap_or(statement.len())];
+            let mut rest = statement;
+            while let Some(start) = rest.find(|c: char| c.is_alphabetic() || c == '_') {
+                let ident = leading_ident(&rest[start..]);
+                let after = rest[start + ident.len()..].trim_start();
+                if !after.starts_with(':') && !matches!(ident, "as" | "self") {
+                    names.push(ident.to_owned());
+                }
+                rest = &rest[start + ident.len()..];
             }
-            rest = &rest[start + ident.len()..];
         }
     }
     names
@@ -226,7 +388,8 @@ fn core_modules_respect_their_layers()
 #[test]
 fn layer_check_flags_each_way_of_naming_a_higher_module()
 {
-    const LIB: &str = "pub mod symbols;\npub use symbols::{SymbolCache, SymbolFrame};\npub use types::Address;\n";
+    const LIB: &str = "pub mod symbols;\npub use symbols::{SymbolCache, SymbolFrame};\npub use \
+                       crate::symbols::CrateReexport;\npub use types::Address;\n";
     const FILES: &[(&str, &str)] = &[
         ("types/a.rs", "use crate::symbols::image::BinaryImage;\n"),
         (
@@ -234,17 +397,36 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
             "use crate::{\n    objfile::LoadInputs,\n    types::Address,\n};\n",
         ),
         ("types/c.rs", "use super::super::symbols::SymbolCache;\n"),
+        (
+            "types/via_self.rs",
+            "use self::super::super::symbols::SymbolCache as ViaSelf;\n",
+        ),
+        (
+            "types/grouped_comment.rs",
+            "use crate::{\n    // note\n    symbols::SymbolCache,\n};\n",
+        ),
+        (
+            "types/grouped_block_comment.rs",
+            "use crate::{\n    /* note, {fake} */\n    objfile::ObjectFormat,\n};\n",
+        ),
         ("types/d.rs", "/// [`ObjectFormat`](crate::objfile::ObjectFormat)\n"),
         ("types/mod.rs", "fn f(_: &super::objfile::ImageMapping) {}\n"),
         ("objfile/e.rs", "fn f(_: crate::SymbolCache) {}\n"),
+        ("objfile/crate_reexport.rs", "fn f(_: crate::CrateReexport) {}\n"),
         (
             "objfile/f.rs",
             "use crate::{error::Result, symbols::{ImageId, BinaryImage}};\n",
         ),
         // Allowed: lower modules, a submodule that shares a higher module's name, another
-        // crate's path, and a module outside the table.
+        // crate's path, plain comments, string literals, and a module outside the table.
         ("types/stack.rs", "use super::symbols::SymbolName;\nuse super::Address;\n"),
         ("types/other.rs", "use self::symbols::X;\nuse my_crate::symbols::Y;\n"),
+        (
+            "types/comments_and_strings.rs",
+            "// crate::symbols::SymbolCache\n/* crate::objfile::ObjectFormat */\nlet s = \
+             \"crate::objfile::ObjectFormat\";\nlet r = r#\"crate::symbols::SymbolCache\"#;\nlet q = '\"';\nlet t = \
+             \"crate::objfile::ObjectFormat\";\n",
+        ),
         (
             "objfile/g.rs",
             "use crate::types::{Address, BuildIdentity};\nuse super::LoadInputs;\n",
@@ -265,9 +447,13 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
             "crates/ferros-core/src/types/a.rs:1: `types` must not name `symbols` (via `symbols`)",
             "crates/ferros-core/src/types/b.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/types/c.rs:1: `types` must not name `symbols` (via `symbols`)",
+            "crates/ferros-core/src/types/via_self.rs:1: `types` must not name `symbols` (via `symbols`)",
+            "crates/ferros-core/src/types/grouped_comment.rs:1: `types` must not name `symbols` (via `symbols`)",
+            "crates/ferros-core/src/types/grouped_block_comment.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/types/d.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/types/mod.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/objfile/e.rs:1: `objfile` must not name `symbols` (via `SymbolCache`)",
+            "crates/ferros-core/src/objfile/crate_reexport.rs:1: `objfile` must not name `symbols` (via `CrateReexport`)",
             "crates/ferros-core/src/objfile/f.rs:1: `objfile` must not name `symbols` (via `symbols`)",
         ]
     );

@@ -42,7 +42,9 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `format.rs`: text for `locals`, `print`, and `globals` (`ferros/src/repl/commands/`).
 - `tree.rs`: value-tree nodes and paged children.
 - `statics.rs`: static index (fixed-address variables, not thread-locals).
-- `path.rs`: `print <path>` parsing.
+- `path/mod.rs`: parsed `print <path>` (`Path`, `PathError`).
+- `path/parse.rs`: path grammar and parser.
+- `path/eval.rs`: path evaluation against a stopped program.
 - `release.rs`: rustc release window for std layouts (`OLDEST_SUPPORTED`).
 - `pretty/mod.rs`: `PrettyPrinter` and `PRINTERS`.
 - `pretty/enums.rs`: enum printers.

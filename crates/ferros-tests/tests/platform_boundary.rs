@@ -1499,7 +1499,149 @@ fn controller_core_types() -> BTreeSet<String>
         .collect()
 }
 
-/// The last segment of every `ferros_core::` path in `text`, `use` groups included.
+/// Find the byte index of the matching `}` for the `{` at `text.as_bytes()[open]`.
+fn matching_brace(text: &str, open: usize) -> usize
+{
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                i += 2;
+                let mut comment_depth = 1usize;
+                while i + 1 < bytes.len() && comment_depth > 0 {
+                    if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                        comment_depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                        comment_depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'"' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    panic!("unclosed brace in source");
+}
+
+/// Remove inline `#[cfg(test)] mod <name> { ... }` blocks while keeping `mod <name>;`
+/// declarations and any production code that follows them.
+fn strip_inline_test_modules(text: &str) -> String
+{
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some(rel) = text[cursor..].find("#[cfg(test)]") {
+        let attr_start = cursor + rel;
+        let after_attr = attr_start + "#[cfg(test)]".len();
+        let rest = &text[after_attr..];
+        let trimmed_ws = rest.trim_start_matches(char::is_whitespace);
+        if let Some(after_mod) = trimmed_ws.strip_prefix("mod")
+            && after_mod.starts_with(char::is_whitespace)
+        {
+            let after_mod_ws = after_mod.trim_start_matches(char::is_whitespace);
+            let ident_len = after_mod_ws
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(after_mod_ws.len());
+            let after_ident = after_mod_ws[ident_len..].trim_start_matches(char::is_whitespace);
+            if ident_len > 0 && after_ident.starts_with('{') {
+                let open = text.len() - after_ident.len();
+                let close = matching_brace(text, open);
+                out.push_str(&text[cursor..attr_start]);
+                cursor = close + 1;
+                continue;
+            }
+        }
+        out.push_str(&text[cursor..after_attr]);
+        cursor = after_attr;
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+/// Collect imported item names from the body of a `use` group `{ ... }`, handling nested
+/// groups.
+fn collect_use_group_names(prefix_last: Option<&str>, body: &str, names: &mut BTreeSet<String>)
+{
+    let mut depth = 0usize;
+    let mut item_start = 0;
+    for (idx, ch) in body.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                collect_use_group_item(prefix_last, &body[item_start..idx], names);
+                item_start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    collect_use_group_item(prefix_last, &body[item_start..], names);
+}
+
+fn collect_use_group_item(prefix_last: Option<&str>, raw: &str, names: &mut BTreeSet<String>)
+{
+    let item = raw.trim();
+    if item.is_empty() {
+        return;
+    }
+    if let Some(open) = item.find('{') {
+        let close = matching_brace(item, open);
+        let sub_prefix = item[..open].trim().trim_end_matches("::");
+        let sub_last = sub_prefix
+            .rsplit("::")
+            .next()
+            .filter(|segment| !segment.is_empty())
+            .or(prefix_last);
+        collect_use_group_names(sub_last, &item[open + 1..close], names);
+        return;
+    }
+    let item = item.split(" as ").next().unwrap_or(item).trim();
+    if item == "self" {
+        if let Some(name) = prefix_last {
+            names.insert(name.to_owned());
+        }
+        return;
+    }
+    if let Some(name) = item.rsplit("::").next().filter(|name| !name.is_empty()) {
+        names.insert(name.to_owned());
+    }
+}
+
+/// The last segment of every `ferros_core::` path in `text`, nested `use` groups included.
 fn core_names(text: &str) -> BTreeSet<String>
 {
     let mut names = BTreeSet::new();
@@ -1509,19 +1651,15 @@ fn core_names(text: &str) -> BTreeSet<String>
             .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
             .unwrap_or(rest.len());
         let path = &rest[..path_end];
+        let segments = path.split("::").filter(|s| !s.is_empty()).collect::<Vec<_>>();
         if rest[path_end..].starts_with('{') {
-            let body = &rest[path_end + 1..rest.find('}').expect("closed use group")];
-            for item in body.split(',') {
-                let item = item.split(" as ").next().unwrap_or(item).trim();
-                if let Some(name) = item.rsplit("::").next().filter(|name| !name.is_empty()) {
-                    names.insert(name.to_owned());
-                }
-            }
+            let close = matching_brace(rest, path_end);
+            let body = &rest[path_end + 1..close];
+            collect_use_group_names(segments.last().copied(), body, &mut names);
             continue;
         }
         // `ferros_core::backend::ProcessGroup` names `ProcessGroup`; a variant or method
         // path (`DebuggerError::Backend`) names its type.
-        let segments = path.split("::").filter(|s| !s.is_empty()).collect::<Vec<_>>();
         if let Some(name) = segments
             .iter()
             .find(|segment| segment.chars().next().is_some_and(char::is_uppercase))
@@ -1544,12 +1682,13 @@ fn cli_core_imports_are_controller_api_types()
     rust_files(&src, &mut files);
     let mut offending = Vec::new();
     for path in files {
-        if path.file_name().is_some_and(|name| name == "tests.rs") {
+        let relative = path.strip_prefix(&src).unwrap_or(&path);
+        if is_test_module(relative) {
             continue;
         }
         let text = read_text(&path);
-        let code = text.find("#[cfg(test)]\nmod tests").map_or(text.as_str(), |at| &text[..at]);
-        for name in core_names(code) {
+        let code = strip_inline_test_modules(&text);
+        for name in core_names(&code) {
             if !allowed.contains(&name) {
                 offending.push(format!("{}: ferros_core::{name}", path.display()));
             }
@@ -1566,12 +1705,45 @@ fn cli_core_imports_are_controller_api_types()
 #[test]
 fn core_names_reads_paths_and_groups()
 {
-    const EXPECTED: &[&str] = &["DebuggerError", "DetachMode", "Result", "StdioSpec"];
+    const EXPECTED: &[&str] = &[
+        "DebuggerError",
+        "DetachMode",
+        "LaunchSpec",
+        "Result",
+        "StdioSpec",
+        "SymbolCache",
+    ];
     let names = core_names(
-        "use ferros_core::backend::{DetachMode, StdioSpec as Spec};\nlet e = ferros_core::DebuggerError::Backend(x);\nfn \
-         f() -> ferros_core::Result<()> {}",
+        "use ferros_core::backend::{DetachMode, StdioSpec as Spec};\nuse ferros_core::{backend::{LaunchSpec}, \
+         symbols::SymbolCache};\nlet e = ferros_core::DebuggerError::Backend(x);\nfn f() -> ferros_core::Result<()> {}",
     );
     assert_eq!(names, EXPECTED.iter().map(|name| (*name).to_owned()).collect());
+}
+
+#[test]
+fn strip_inline_test_modules_keeps_code_after_mod_decl_and_inline_block()
+{
+    let src = "\
+#[cfg(test)]
+mod tests;
+
+use ferros_core::symbols::SymbolCache;
+
+#[cfg(test)]
+mod inline_tests {
+    use ferros_core::backend::mock::MockBackend;
+    fn helper() {
+        let _ = \"}\";
+    }
+}
+
+use ferros_core::Session;
+";
+    let stripped = strip_inline_test_modules(src);
+    let names = core_names(&stripped);
+    assert!(names.contains("SymbolCache"), "{names:?}");
+    assert!(names.contains("Session"), "{names:?}");
+    assert!(!names.contains("MockBackend"), "{names:?}");
 }
 
 #[test]

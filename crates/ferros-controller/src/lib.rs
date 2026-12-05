@@ -73,7 +73,7 @@
 //! it unless it was dropped by the queue bound, in which case a
 //! [`ControllerEvent::OutputDropped`] marker sits where it was;
 //! each wait is bounded by [`ControllerOptions::output_drain_timeout`]. The platform
-//! makes the OS endpoints; `controller/stdio.rs` has the details.
+//! makes the OS endpoints; `stdio.rs` has the details.
 //!
 //! ## Shutdown
 //!
@@ -109,7 +109,7 @@
 //!     Ok(Some(ControllerEvent::Exited(StopEvent::Exited { code: 0 })))
 //! ));
 //! ```
-//!//! ## Core types in this API
+//! ## Core types in this API
 //!
 //! The controller's requests, responses and events carry `ferros-core` types; a front
 //! end names them from `ferros_core` directly. These are the ones its API exposes, by

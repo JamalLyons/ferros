@@ -202,7 +202,7 @@ Session and backend operations return the crate result type. The error types are
 
 #### Stop channel
 
-A stop is synchronous. `Session::wait` returns a [`StopEvent`](../crates/ferros-core/src/backend/types.rs) (`Breakpoint`, `SingleStep`, `Signal`, `Fault`, `Interrupted`, `Exited`, `Killed`, or `Other`). Backends produce that enum. The [controller](../crates/ferros-core/src/controller/) publishes it to front ends as `Stopped`/`Exited` events, and [`ferros-protocol`](../crates/ferros-protocol/) turns it into JSON contract v1 `stop` objects.
+A stop is synchronous. `Session::wait` returns a [`StopEvent`](../crates/ferros-core/src/backend/types.rs) (`Breakpoint`, `SingleStep`, `Signal`, `Fault`, `Interrupted`, `Exited`, `Killed`, or `Other`). Backends produce that enum. The [controller](../crates/ferros-controller/src/) publishes it to front ends as `Stopped`/`Exited` events, and [`ferros-protocol`](../crates/ferros-protocol/) turns it into JSON contract v1 `stop` objects.
 
 #### Breakpoint Management
 

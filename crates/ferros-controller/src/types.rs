@@ -64,7 +64,7 @@ pub struct ControllerOptions
     pub wait_slice: Duration,
     /// Longest wait for captured output before an event that must follow it: until the
     /// streams reach end of file before [`ControllerEvent::Exited`], until they are
-    /// settled before [`ControllerEvent::Stopped`] (`controller/stdio.rs` has the rules).
+    /// settled before [`ControllerEvent::Stopped`] (`stdio.rs` has the rules).
     /// Unused without capture. Default [`OUTPUT_DRAIN_TIMEOUT`].
     pub output_drain_timeout: Duration,
     /// Approximate maximum total memory of unread [`ControllerEvent::Output`] events kept
@@ -485,7 +485,7 @@ pub enum ControllerEvent
     WaitFailed(DebuggerError),
     /// The launched program wrote to a captured stream ([`Controller::spawn_capturing`]).
     /// Published in the order read, before the [`Exited`](Self::Exited) of its process
-    /// unless dropped by the queue bound (see `controller/stdio.rs`).
+    /// unless dropped by the queue bound (see `stdio.rs`).
     Output(Output),
     /// Queued [`Output`](Self::Output) was dropped at this position in the event stream
     /// because the queue reached [`ControllerOptions::max_queued_output_bytes`].

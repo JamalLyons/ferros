@@ -1,0 +1,68 @@
+(lldb) target create "/Users/me/ferros/target/tmp/ferros-oracle/76734-3020687667/ferros-fixture-threads"
+Current executable set to '/Users/me/ferros/target/tmp/ferros-oracle/76734-3020687667/ferros-fixture-threads' (arm64).
+(lldb) breakpoint set -f "/Users/me/ferros/crates/ferros-tests/fixtures/threads.rs" -l 29
+Breakpoint 1: where = ferros-fixture-threads`ferros_fixture_threads::worker_body + 16 at threads.rs:29:17, address = 0x0000000100009c00
+(lldb) run
+Process 76785 launched: '/Users/me/ferros/target/tmp/ferros-oracle/76734-3020687667/ferros-fixture-threads' (arm64)
+Process 76785 stopped
+* thread #2, name = 'fixture-worker-1', stop reason = breakpoint 1.1
+      frame #0: 0x0000000100009c00 ferros-fixture-threads`ferros_fixture_threads::worker_body(id=1) at threads.rs:29:17
+   26  	#[inline(never)]
+   27  	fn worker_body(id: u64) -> u64
+   28  	{
+-> 29  	    let input = std::hint::black_box(id); // BREAK: worker_body
+    	                ^
+   30  	    thread::sleep(Duration::from_millis(WORKER_SLEEP_MS.load(Ordering::Relaxed)));
+   31  	    std::hint::black_box(input.wrapping_mul(10))
+   32  	}
+  thread #3, name = 'fixture-worker-2', stop reason = breakpoint 1.1
+      frame #0: 0x0000000100009c00 ferros-fixture-threads`ferros_fixture_threads::worker_body(id=2) at threads.rs:29:17
+   26  	#[inline(never)]
+   27  	fn worker_body(id: u64) -> u64
+   28  	{
+-> 29  	    let input = std::hint::black_box(id); // BREAK: worker_body
+    	                ^
+   30  	    thread::sleep(Duration::from_millis(WORKER_SLEEP_MS.load(Ordering::Relaxed)));
+   31  	    std::hint::black_box(input.wrapping_mul(10))
+   32  	}
+Target 0: (ferros-fixture-threads) stopped.
+(lldb) script exec("p = lldb.process\nprint('ORACLE-STATE|%s' % lldb.SBDebugger.StateAsCString(p.GetState()))\nfor t in p:\n  if t.GetStopReason() != lldb.eStopReasonBreakpoint: continue\n  print('ORACLE-THREAD|%d|%s' % (t.GetIndexID(), t.GetName() or ''))\n  for f in t:\n    e = f.GetLineEntry()\n    v = e.IsValid() and e.GetFileSpec().IsValid()\n    print('ORACLE-FRAME|%d|%s|%s|%s|%s' % (f.GetFrameID(), 'inlined' if f.IsInlined() else '', e.GetLine() if v else '', f.GetFunctionName() or '', e.GetFileSpec().fullpath if v else ''))")
+ORACLE-STATE|stopped
+ORACLE-THREAD|2|fixture-worker-1
+ORACLE-FRAME|0||29|ferros_fixture_threads::worker_body|/Users/me/ferros/crates/ferros-tests/fixtures/threads.rs
+ORACLE-FRAME|1||60|ferros_fixture_threads::main::{closure#2}|/Users/me/ferros/crates/ferros-tests/fixtures/threads.rs
+ORACLE-FRAME|2||166|std::sys::backtrace::__rust_begin_short_backtrace::<ferros_fixture_threads::main::{closure#2}, u64>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/sys/backtrace.rs
+ORACLE-FRAME|3||70|std::thread::lifecycle::spawn_unchecked::<ferros_fixture_threads::main::{closure#2}, u64>::{closure#1}::{closure#0}|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/thread/lifecycle.rs
+ORACLE-FRAME|4||275|<core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#2}, u64>::{closure#1}::{closure#0}> as core::ops::function::FnOnce<()>>::call_once|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/core/src/panic/unwind_safe.rs
+ORACLE-FRAME|5||573|std::panicking::catch_unwind::do_call::<core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#2}, u64>::{closure#1}::{closure#0}>, u64>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/panicking.rs
+ORACLE-FRAME|6|||__rust_try|
+ORACLE-FRAME|7|inlined|541|std::panicking::catch_unwind::<u64, core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#2}, u64>::{closure#1}::{closure#0}>>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/panicking.rs
+ORACLE-FRAME|8|inlined|359|std::panic::catch_unwind::<core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#2}, u64>::{closure#1}::{closure#0}>, u64>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/panic.rs
+ORACLE-FRAME|9||68|std::thread::lifecycle::spawn_unchecked::<ferros_fixture_threads::main::{closure#2}, u64>::{closure#1}|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/thread/lifecycle.rs
+ORACLE-FRAME|10||250|<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#2}, u64>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/core/src/ops/function.rs
+ORACLE-FRAME|11|||<std::sys::thread::unix::Thread>::new::thread_start|
+ORACLE-FRAME|12|||_pthread_start|
+ORACLE-THREAD|3|fixture-worker-2
+ORACLE-FRAME|0||29|ferros_fixture_threads::worker_body|/Users/me/ferros/crates/ferros-tests/fixtures/threads.rs
+ORACLE-FRAME|1||70|ferros_fixture_threads::main::{closure#3}|/Users/me/ferros/crates/ferros-tests/fixtures/threads.rs
+ORACLE-FRAME|2||166|std::sys::backtrace::__rust_begin_short_backtrace::<ferros_fixture_threads::main::{closure#3}, u64>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/sys/backtrace.rs
+ORACLE-FRAME|3||70|std::thread::lifecycle::spawn_unchecked::<ferros_fixture_threads::main::{closure#3}, u64>::{closure#1}::{closure#0}|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/thread/lifecycle.rs
+ORACLE-FRAME|4||275|<core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#3}, u64>::{closure#1}::{closure#0}> as core::ops::function::FnOnce<()>>::call_once|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/core/src/panic/unwind_safe.rs
+ORACLE-FRAME|5||573|std::panicking::catch_unwind::do_call::<core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#3}, u64>::{closure#1}::{closure#0}>, u64>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/panicking.rs
+ORACLE-FRAME|6|||__rust_try|
+ORACLE-FRAME|7|inlined|541|std::panicking::catch_unwind::<u64, core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#3}, u64>::{closure#1}::{closure#0}>>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/panicking.rs
+ORACLE-FRAME|8|inlined|359|std::panic::catch_unwind::<core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#3}, u64>::{closure#1}::{closure#0}>, u64>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/panic.rs
+ORACLE-FRAME|9||68|std::thread::lifecycle::spawn_unchecked::<ferros_fixture_threads::main::{closure#3}, u64>::{closure#1}|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/thread/lifecycle.rs
+ORACLE-FRAME|10||250|<std::thread::lifecycle::spawn_unchecked<ferros_fixture_threads::main::{closure#3}, u64>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/core/src/ops/function.rs
+ORACLE-FRAME|11|||<std::sys::thread::unix::Thread>::new::thread_start|
+ORACLE-FRAME|12|||_pthread_start|
+(lldb) image list -u -f
+[  0] 14EA3B57-084C-3C61-97D9-5544E837892B /Users/me/ferros/target/tmp/ferros-oracle/76734-3020687667/ferros-fixture-threads
+[  1] D8104ED6-185E-3A2F-AD71-B91EDDBE2598 /usr/lib/dyld
+[  2] DEAF2098-8EDD-3E5D-A821-F63A14D6C055 /usr/lib/libSystem.B.dylib
+[ 32] FDF30FD1-5E97-3348-BEE7-BA386574A75F /usr/lib/system/libsystem_platform.dylib
+[ 40] 5C834D15-B729-3F75-AFDA-30B19B63DC44 /usr/lib/libRosetta.dylib
+[ 44] D5E656B3-84B5-368D-A6E7-CCC1A736FB75 /usr/lib/system/libsystem_pthread.dylib
+(lldb) process kill
+Process 76785 exited with status = 9 (0x00000009) killed
+warning: This version of LLDB has no plugin for the language "rust". Inspection of frame variables will be limited.

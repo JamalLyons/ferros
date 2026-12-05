@@ -397,6 +397,30 @@ log-capture *ARGS:
 doctor *ARGS:
     @sh tools/ferros-dev/run.sh doctor "$@"
 
+# Cross-check ferros against lldb: backtrace (function, file:line, inlined) and image UUIDs
+# at a fixture marker. `just oracle` runs the fixtures below; `just oracle <fixture> <marker>`
+# runs one. Prints `match` or a diff; exits 1 when any differs, 2 on a setup error. Not a CI gate.
+# `ferros-dev oracle`; normalization rules in `tools/ferros-dev/run.sh oracle --help`.
+# Cross-check ferros backtraces and image UUIDs against lldb
+[positional-arguments]
+oracle *ARGS:
+    #!/usr/bin/env sh
+    set -eu
+    if [ "$#" -gt 0 ]; then
+        exec sh tools/ferros-dev/run.sh oracle "$@"
+    fi
+    cargo nextest run --cargo-quiet -p ferros-tests --no-run
+    status=0
+    # plain frames; an inlined frame in the fixture; an inlined std frame under __rust_try;
+    # frames in dyld shared-cache libraries; two threads at one breakpoint, below _pthread_start
+    for case in "nested_calls in_c" "symbols in_inline_child" "caught_panic in_inner" \
+        "pthread_once in_init" "threads worker_body"; do
+        # shellcheck disable=SC2086
+        # Keep the worst status: 2 (setup error) over 1 (difference).
+        sh tools/ferros-dev/run.sh oracle $case || { rc=$?; [ "$rc" -gt "$status" ] && status=$rc; }
+    done
+    exit "$status"
+
 # Worktree disk usage: `just storage` reports; `just storage clean --all --apply` cleans.
 # `ferros-dev storage` (tools/ferros-dev, Foundation only); see CONTRIBUTING.md, Disk usage.
 # tools/ferros-dev/run.sh rebuilds the tool only when its sources changed, then runs it.

@@ -1,0 +1,46 @@
+(lldb) target create "/Users/me/ferros/target/tmp/ferros-oracle/77097-1763582430/ferros-fixture-caught_panic"
+Current executable set to '/Users/me/ferros/target/tmp/ferros-oracle/77097-1763582430/ferros-fixture-caught_panic' (arm64).
+(lldb) breakpoint set -f "/Users/me/ferros/crates/ferros-tests/fixtures/caught_panic.rs" -l 9
+Breakpoint 1: where = ferros-fixture-caught_panic`ferros_fixture_caught_panic::inner + 56 at caught_panic.rs:9:9, address = 0x0000000100000d24
+(lldb) run
+Process 77134 launched: '/Users/me/ferros/target/tmp/ferros-oracle/77097-1763582430/ferros-fixture-caught_panic' (arm64)
+Process 77134 stopped
+* thread #1, name = 'main', queue = 'com.apple.main-thread', stop reason = breakpoint 1.1
+      frame #0: 0x0000000100000d24 ferros-fixture-caught_panic`ferros_fixture_caught_panic::inner(value=5) at caught_panic.rs:9:9
+   6   	fn inner(value: u64) -> u64
+   7   	{
+   8   	    if std::hint::black_box(value) > 0 {
+-> 9   	        std::panic::panic_any(value); // BREAK: in_inner
+    	        ^
+   10  	    }
+   11  	    value
+   12  	}
+Target 0: (ferros-fixture-caught_panic) stopped.
+(lldb) script exec("p = lldb.process\nprint('ORACLE-STATE|%s' % lldb.SBDebugger.StateAsCString(p.GetState()))\nfor t in p:\n  if t.GetStopReason() != lldb.eStopReasonBreakpoint: continue\n  print('ORACLE-THREAD|%d|%s' % (t.GetIndexID(), t.GetName() or ''))\n  for f in t:\n    e = f.GetLineEntry()\n    v = e.IsValid() and e.GetFileSpec().IsValid()\n    print('ORACLE-FRAME|%d|%s|%s|%s|%s' % (f.GetFrameID(), 'inlined' if f.IsInlined() else '', e.GetLine() if v else '', f.GetFunctionName() or '', e.GetFileSpec().fullpath if v else ''))")
+ORACLE-STATE|stopped
+ORACLE-THREAD|1|main
+ORACLE-FRAME|0||9|ferros_fixture_caught_panic::inner|/Users/me/ferros/crates/ferros-tests/fixtures/caught_panic.rs
+ORACLE-FRAME|1||17|ferros_fixture_caught_panic::middle|/Users/me/ferros/crates/ferros-tests/fixtures/caught_panic.rs
+ORACLE-FRAME|2||25|ferros_fixture_caught_panic::main::{closure#1}|/Users/me/ferros/crates/ferros-tests/fixtures/caught_panic.rs
+ORACLE-FRAME|3||573|std::panicking::catch_unwind::do_call::<ferros_fixture_caught_panic::main::{closure#1}, u64>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/panicking.rs
+ORACLE-FRAME|4|||__rust_try|
+ORACLE-FRAME|5|inlined|541|std::panicking::catch_unwind::<u64, ferros_fixture_caught_panic::main::{closure#1}>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/panicking.rs
+ORACLE-FRAME|6||359|std::panic::catch_unwind::<ferros_fixture_caught_panic::main::{closure#1}, u64>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/panic.rs
+ORACLE-FRAME|7||25|ferros_fixture_caught_panic::main|/Users/me/ferros/crates/ferros-tests/fixtures/caught_panic.rs
+ORACLE-FRAME|8||250|<fn() as core::ops::function::FnOnce<()>>::call_once|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/core/src/ops/function.rs
+ORACLE-FRAME|9||166|std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/sys/backtrace.rs
+ORACLE-FRAME|10||206|std::rt::lang_start::<()>::{closure#0}|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/rt.rs
+ORACLE-FRAME|11|||std::rt::lang_start_internal|
+ORACLE-FRAME|12||205|std::rt::lang_start::<()>|/opt/homebrew/Cellar/rust/1.100.0/lib/rustlib/src/rust/library/std/src/rt.rs
+ORACLE-FRAME|13|||main|
+ORACLE-FRAME|14|||start|
+(lldb) image list -u -f
+[  0] 4E444BA1-6D6D-3187-AAC6-016C3AED4E62 /Users/me/ferros/target/tmp/ferros-oracle/77097-1763582430/ferros-fixture-caught_panic
+[  1] D8104ED6-185E-3A2F-AD71-B91EDDBE2598 /usr/lib/dyld
+[  2] DEAF2098-8EDD-3E5D-A821-F63A14D6C055 /usr/lib/libSystem.B.dylib
+[ 34] FDF30FD1-5E97-3348-BEE7-BA386574A75F /usr/lib/system/libsystem_platform.dylib
+[ 40] D5E656B3-84B5-368D-A6E7-CCC1A736FB75 /usr/lib/system/libsystem_pthread.dylib
+[ 42] 5C834D15-B729-3F75-AFDA-30B19B63DC44 /usr/lib/libRosetta.dylib
+(lldb) process kill
+Process 77134 exited with status = 9 (0x00000009) killed
+warning: This version of LLDB has no plugin for the language "rust". Inspection of frame variables will be limited.

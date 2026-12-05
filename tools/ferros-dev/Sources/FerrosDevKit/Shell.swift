@@ -8,6 +8,8 @@ public struct Output {
     public let stderr: String
     /// Raw stdout bytes, for output that may not be UTF-8 (patches).
     public var data = Data()
+    /// `run(_:_:timeout:)` killed the child's process group at the timeout.
+    public var timedOut = false
 
     public var ok: Bool { status == 0 }
     public var text: String { stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -25,8 +27,12 @@ private func withArgv<R>(_ args: [String], _ body: (UnsafePointer<UnsafeMutableP
 /// `POSIX_SPAWN_CLOEXEC_DEFAULT` gives the child only stdin (`/dev/null`) and the two
 /// pipes. Without it, a child spawned on one thread inherits another thread's pipe ends
 /// and holds them open, so that reader never sees end-of-file.
+///
+/// With `timeout` (seconds), the child runs in its own process group, and the whole group
+/// gets SIGKILL when the timeout passes; the status is then 128 + SIGKILL and `timedOut`
+/// is set.
 @discardableResult
-public func run(_ executable: String, _ args: [String]) -> Output {
+public func run(_ executable: String, _ args: [String], timeout: Double? = nil) -> Output {
     var outPipe: [Int32] = [-1, -1]
     var errPipe: [Int32] = [-1, -1]
     guard pipe(&outPipe) == 0, pipe(&errPipe) == 0 else {
@@ -41,7 +47,8 @@ public func run(_ executable: String, _ args: [String]) -> Output {
     var attr: posix_spawnattr_t?
     posix_spawnattr_init(&attr)
     defer { posix_spawnattr_destroy(&attr) }
-    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | (timeout == nil ? 0 : POSIX_SPAWN_SETPGROUP)))
+    if timeout != nil { posix_spawnattr_setpgroup(&attr, 0) }
 
     var pid = pid_t()
     let rc = withArgv([executable] + args) { posix_spawnp(&pid, executable, &actions, &attr, $0, environ) }
@@ -60,9 +67,30 @@ public func run(_ executable: String, _ args: [String]) -> Output {
     let chunk = UnsafeMutableRawPointer.allocate(byteCount: 65536, alignment: 1)
     defer { chunk.deallocate() }
     var open = 2
+    let deadline = timeout.map { Date().addingTimeInterval($0) }
+    var timedOut = false
     while open > 0 {
-        if poll(&fds, 2, -1) < 0 {
+        var wait: Int32 = -1
+        if let deadline, !timedOut {
+            let left = deadline.timeIntervalSinceNow
+            if left <= 0 {
+                // The group is the child's pid (POSIX_SPAWN_SETPGROUP with pgroup 0).
+                killpg(pid, SIGKILL)
+                timedOut = true
+                wait = 5000
+            } else {
+                wait = Int32(min(left * 1000 + 1, 60_000))
+            }
+        }
+        let ready = poll(&fds, 2, wait)
+        if ready < 0 {
             if errno == EINTR { continue }
+            break
+        }
+        // A process outside the killed group (a grandchild that left it) still holds a
+        // pipe 5 s after the kill: stop reading rather than wait for it forever.
+        if ready == 0 && timedOut {
+            for i in 0..<2 where fds[i].fd >= 0 { close(fds[i].fd); fds[i].fd = -1 }
             break
         }
         for i in 0..<2 where fds[i].fd >= 0 && fds[i].revents != 0 {
@@ -81,7 +109,7 @@ public func run(_ executable: String, _ args: [String]) -> Output {
     // WIFEXITED / WEXITSTATUS: low 7 bits zero means a normal exit.
     let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
     return Output(status: code, stdout: String(decoding: data[0], as: UTF8.self),
-                  stderr: String(decoding: data[1], as: UTF8.self), data: data[0])
+                  stderr: String(decoding: data[1], as: UTF8.self), data: data[0], timedOut: timedOut)
 }
 
 /// Starts `executable args...` in its own session with stdio on `/dev/null` and does

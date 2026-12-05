@@ -35,13 +35,13 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `tests/symbol_tables.rs`: symbol-table unit tests.
 
 ## `src/values/`
-- `mod.rs`: value-reading module root.
+- `mod.rs`: value-reading module root; `ImageValues`, the per-image types and statics kept in `BinaryImage`'s extension slot.
 - `scope.rs`: DWARF scopes for a logical frame.
 - `location.rs`: storage locations from frame registers and target memory.
-- `types.rs`: per-image types (`BinaryImage::types`).
+- `types.rs`: per-image types (`BinaryImage::types`, defined here, not in `symbols`).
 - `format.rs`: text for `locals`, `print`, and `globals` (`ferros/src/repl/commands/`).
 - `tree.rs`: value-tree nodes and paged children.
-- `statics.rs`: static index (fixed-address variables, not thread-locals).
+- `statics.rs`: static index (fixed-address variables, not thread-locals) and `BinaryImage::statics`.
 - `path/mod.rs`: parsed `print <path>` (`Path`, `PathError`).
 - `path/parse.rs`: path grammar and parser.
 - `path/eval.rs`: path evaluation against a stopped program.
@@ -90,7 +90,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 
 ## `src/symbols/`
 - `mod.rs`: DWARF and symbol module root.
-- `image.rs`: `BinaryImage` through `ObjectFormat`.
+- `image.rs`: `BinaryImage` through `ObjectFormat`, and its opaque extension slot (`BinaryImage::extension`). `symbols` never names `values` (`tests/core_layers.rs`).
 - `cache.rs`: per-session symbol cache and address symbolication.
 - `lines.rs`: line tables (`file:line` to addresses and back).
 - `functions.rs`: function name to entry and post-prologue address.

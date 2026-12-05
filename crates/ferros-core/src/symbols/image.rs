@@ -7,7 +7,9 @@
 //! - DWARF section access (`.debug_info`, `.debug_line`, etc.) by [`SectionId`]
 //! - Address relocation (mapping runtime addresses to file addresses)
 //! - Symbolication (mapping addresses to function names and source locations)
-//! - Type information extraction
+//! - An opaque per-image extension slot, where higher layers keep their own indexes of
+//!   the image's DWARF (the value reader's types and statics) without this module
+//!   naming them
 //!
 //! The container itself (headers, segments, where the sections are, companion debug
 //! files) is the format's business; this module never parses it.
@@ -30,10 +32,11 @@
 //! - `---- ImageDescriptor ----`: what a caller supplies to load an image.
 //! - `---- ImageId ----`: stable identity of a loaded image.
 //! - `---- BinaryImage ----`: construction (`from_contents`), layout queries, call frame sections
-//!   (`eh_frame_section`, `debug_frame_section`), `unwind_hints`, `symbolicate`, and
-//!   `types` (the image's [`TypeTable`]), `statics` (its `StaticIndex`). Line and function lookups on `BinaryImage` live
-//!   in `lines.rs` and `functions.rs`.
+//!   (`eh_frame_section`, `debug_frame_section`), `unwind_hints`, `symbolicate`, `load_dwarf`
+//!   (a fresh DWARF handle for an index that owns one), and `extension` (the opaque per-image
+//!   slot). Line and function lookups on `BinaryImage` live in `lines.rs` and `functions.rs`.
 
+use std::any::Any;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,8 +54,6 @@ use crate::objfile::{
     DebugInfoRetry, DebugSections, ImageContents, ImageMapping, ImageSlice, LoadInputs, SectionData, UnwindHints,
 };
 use crate::types::{Address, Architecture};
-use crate::values::statics::StaticIndex;
-use crate::values::types::TypeTable;
 
 // ---- ImageDescriptor ----
 /// Describes a binary image mapped in the debuggee's address space.
@@ -164,7 +165,6 @@ impl ImageId
 /// for:
 ///
 /// - Address symbolication (mapping addresses to function names and source locations)
-/// - Type information extraction
 /// - Unwind information access (`.eh_frame`, `.debug_frame`)
 ///
 /// ## Caching
@@ -186,18 +186,16 @@ pub struct BinaryImage
     retry_debug: Option<DebugInfoRetry>,
     dwarf_cache: OnceCell<OwnedDwarf>,
     frame_index: OnceCell<gimli::Result<FrameIndex>>,
-    /// Built on the first type lookup (see `values::types`); a failure to load the DWARF
-    /// sections is cached too.
-    types: OnceCell<std::result::Result<Arc<TypeTable>, SourceLookupError>>,
     /// Built on the first source lookup (see `symbols::lines`); a failure to load the
     /// DWARF sections is cached too.
     line_index: OnceCell<std::result::Result<LineIndex, SourceLookupError>>,
     /// Built on the first function lookup (see `symbols::functions`); a failure to load the
     /// DWARF sections is cached too.
     function_index: OnceCell<std::result::Result<FunctionIndex, SourceLookupError>>,
-    /// Built on the first static lookup (see `values::statics`); a failure to load the
-    /// DWARF sections is cached too.
-    statics: OnceCell<std::result::Result<StaticIndex, SourceLookupError>>,
+    /// Indexes a higher layer keeps of this image's DWARF (see [`Self::extension`]). Like
+    /// the indexes above it belongs to this `BinaryImage`, so it is dropped with it and
+    /// starts empty in the image [`Self::retry_debug_info`] returns.
+    extension: OnceCell<Box<dyn Any + Send + Sync>>,
 }
 
 struct ExecutableImage
@@ -245,10 +243,9 @@ impl BinaryImage
             retry_debug,
             dwarf_cache: OnceCell::new(),
             frame_index: OnceCell::new(),
-            types: OnceCell::new(),
             line_index: OnceCell::new(),
             function_index: OnceCell::new(),
-            statics: OnceCell::new(),
+            extension: OnceCell::new(),
         }
     }
 
@@ -617,61 +614,37 @@ impl BinaryImage
         })
     }
 
-    /// The image's types, resolved from its DWARF on demand (see
-    /// `values/types.rs`). The name index is built on the first call
-    /// and cached, and so is a failure to load the DWARF sections.
+    /// A fresh handle on the image's DWARF, for an index that takes ownership of one.
+    /// The sections are shared, not copied; only the section readers are new.
     ///
     /// # Errors
     ///
     /// [`SourceLookupError::DebugInfo`] when the image has no debug information or its
     /// DWARF sections cannot be loaded.
+    pub(crate) fn load_dwarf(&self) -> std::result::Result<OwnedDwarf, SourceLookupError>
+    {
+        let sections = self
+            .debug_sections()
+            .map_err(|error| SourceLookupError::DebugInfo(error.to_string()))?;
+        Dwarf::load(|section| Ok::<_, gimli::Error>(self.section_reader(sections, section)))
+            .map_err(|error| SourceLookupError::DebugInfo(format!("failed to load DWARF: {error}")))
+    }
+
+    /// The image's extension slot: a `T` that a higher layer keeps alongside this image,
+    /// created with `T::default()` on the first call and returned by every later one.
     ///
-    /// Public only with the `test-util` feature, because [`TypeTable`] is nameable
-    /// outside the crate only through `test_util`; crate-internal otherwise.
-    #[cfg(any(test, feature = "test-util"))]
-    pub fn types(&self) -> std::result::Result<&TypeTable, SourceLookupError>
+    /// This module never names `T`. The slot holds exactly one type for the life of the
+    /// image, so each caller must ask for the same `T`; the value reader is the only one
+    /// (its per-image types and statics).
+    ///
+    /// # Panics
+    ///
+    /// When called with a different `T` than the call that filled the slot.
+    pub(crate) fn extension<T: Any + Default + Send + Sync>(&self) -> &T
     {
-        self.type_table().map(Arc::as_ref)
-    }
-
-    /// The image's types; see the `test-util` build of this method.
-    #[cfg(not(any(test, feature = "test-util")))]
-    pub(crate) fn types(&self) -> std::result::Result<&TypeTable, SourceLookupError>
-    {
-        self.type_table().map(Arc::as_ref)
-    }
-
-    pub(crate) fn type_table(&self) -> std::result::Result<&Arc<TypeTable>, SourceLookupError>
-    {
-        self.types
-            .get_or_init(|| {
-                let sections = self
-                    .debug_sections()
-                    .map_err(|error| SourceLookupError::DebugInfo(error.to_string()))?;
-                let dwarf = Dwarf::load(|section| Ok::<_, gimli::Error>(self.section_reader(sections, section)))
-                    .map_err(|error| SourceLookupError::DebugInfo(format!("failed to load DWARF: {error}")))?;
-                let table = TypeTable::build(dwarf, self.executable.endian);
-                super::lines::warn_skipped(self, "type", table.skipped());
-                Ok(Arc::new(table))
-            })
-            .as_ref()
-            .map_err(Clone::clone)
-    }
-
-    /// The image's statics (see [`values::statics`](crate::values::statics)), indexed on
-    /// the first call and cached, and so is a failure to load the DWARF sections.
-    pub(crate) fn statics(&self) -> std::result::Result<&StaticIndex, SourceLookupError>
-    {
-        self.statics
-            .get_or_init(|| {
-                let dwarf = self
-                    .dwarf()
-                    .map_err(|error| SourceLookupError::DebugInfo(error.to_string()))?;
-                let index = StaticIndex::build(dwarf);
-                super::lines::warn_skipped(self, "static", index.skipped());
-                Ok(index)
-            })
-            .as_ref()
-            .map_err(Clone::clone)
+        self.extension
+            .get_or_init(|| Box::new(T::default()))
+            .downcast_ref()
+            .expect("BinaryImage::extension is used with a single type")
     }
 }

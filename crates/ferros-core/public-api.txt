@@ -1069,7 +1069,6 @@ pub fn ferros_core::symbols::BinaryImage::path(&self) -> &std::path::Path
 pub fn ferros_core::symbols::BinaryImage::pointer_size(&self) -> u8
 pub fn ferros_core::symbols::BinaryImage::runtime_address(&self, u64) -> core::option::Option<ferros_core::Address>
 pub fn ferros_core::symbols::BinaryImage::symbolicate(&self, ferros_core::Address) -> core::option::Option<ferros_core::Symbolication>
-pub fn ferros_core::symbols::BinaryImage::types(&self) -> core::result::Result<&ferros_core::test_util::TypeTable, ferros_core::symbols::SourceLookupError>
 impl ferros_core::symbols::BinaryImage
 pub fn ferros_core::symbols::BinaryImage::function_addresses(&self, &str) -> core::result::Result<alloc::vec::Vec<ferros_core::symbols::FunctionAddress>, ferros_core::symbols::SourceLookupError>
 pub fn ferros_core::symbols::BinaryImage::function_containing(&self, ferros_core::Address) -> core::result::Result<core::option::Option<ferros_core::symbols::FunctionAddress>, ferros_core::symbols::SourceLookupError>
@@ -1078,6 +1077,8 @@ pub fn ferros_core::symbols::BinaryImage::line_addresses(&self, &str, u32) -> co
 pub fn ferros_core::symbols::BinaryImage::line_at_address(&self, ferros_core::Address) -> core::result::Result<core::option::Option<ferros_core::symbols::AddressLine>, ferros_core::symbols::SourceLookupError>
 pub fn ferros_core::symbols::BinaryImage::skipped_debug_info(&self) -> core::result::Result<alloc::vec::Vec<ferros_core::symbols::SkippedDebugInfo>, ferros_core::symbols::SourceLookupError>
 pub fn ferros_core::symbols::BinaryImage::statement_at_address(&self, ferros_core::Address) -> core::result::Result<core::option::Option<ferros_core::symbols::AddressLine>, ferros_core::symbols::SourceLookupError>
+impl ferros_core::symbols::BinaryImage
+pub fn ferros_core::symbols::BinaryImage::types(&self) -> core::result::Result<&ferros_core::test_util::TypeTable, ferros_core::symbols::SourceLookupError>
 pub struct ferros_core::symbols::FunctionAddress
 pub ferros_core::symbols::FunctionAddress::after_prologue: ferros_core::Address
 pub ferros_core::symbols::FunctionAddress::end: ferros_core::Address

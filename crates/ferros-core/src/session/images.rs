@@ -91,7 +91,9 @@ pub(super) struct SessionImage
     /// `failed_load` says why not, its source debug information, once loaded. The cache keys
     /// images by canonical path, load address and the slice known at parse time
     /// ([`ImageId`]). Retention uses this id because a relative loader path may stop
-    /// resolving later (#99).
+    /// resolving later (#99). The entry's extension slot also holds the value reader's
+    /// type table and static index (`values::ImageValues`), so they are reused while the
+    /// entry is and dropped with it, by the same [`same_build`] rule.
     symbols: Option<ImageId>,
     /// Why the image or its source debug information could not be read, and its inputs.
     /// With `symbols` set, the cache still holds a usable executable.

@@ -16,7 +16,7 @@
 
 use std::fmt;
 
-use ferros_core::controller::ResumeMode;
+use ferros_controller::ResumeMode;
 use ferros_core::{Address, DebuggerError};
 use ferros_protocol::{ErrorCode, ErrorObject, ResponseData};
 

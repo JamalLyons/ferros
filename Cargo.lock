@@ -321,6 +321,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "ctrlc",
+ "ferros-controller",
  "ferros-core",
  "ferros-macos",
  "ferros-protocol",
@@ -329,6 +330,14 @@ dependencies = [
  "rustyline",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ferros-controller"
+version = "0.0.0"
+dependencies = [
+ "ferros-core",
+ "tracing",
 ]
 
 [[package]]
@@ -366,6 +375,7 @@ version = "0.0.0"
 name = "ferros-protocol"
 version = "0.0.0"
 dependencies = [
+ "ferros-controller",
  "ferros-core",
  "serde",
  "serde_json",
@@ -376,6 +386,7 @@ name = "ferros-tests"
 version = "0.0.0"
 dependencies = [
  "dispatch2",
+ "ferros-controller",
  "ferros-core",
  "ferros-macos",
  "ferros-protocol",

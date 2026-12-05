@@ -1,0 +1,18 @@
+# ferros-controller map
+
+The `Controller` front ends (REPL, JSON-lines, `ferros rpc`, `ferros dap`) hold instead of a `Session`. Depends on `ferros-core` only; no platform crate depends on it. Root [`AGENTS.md`](../../AGENTS.md) Conventions bind here: `just check-boundary` holds this crate to core's rules (no OS crate, no OS `cfg`, no `unsafe`, no object-file format). This file only says where each file is. Module docs carry the contracts.
+
+Open first: `src/lib.rs` (policy, events, and the `ferros-core` types the API exposes), then `src/handle.rs` (`Controller`).
+
+## `src/`
+- `lib.rs`: crate docs (policy, events, captured output, shutdown), the "Core types in this API" list that `platform_boundary.rs` checks the CLI's `ferros_core` imports against, and the re-exports.
+- `types.rs`: `Target`, `ControllerOptions`, `ResumeMode`, `Released`, `BreakpointEdits`, `Status`, `SessionTask` (`test-util`), `Request`, `Stamped`, `Response`, `ControllerEvent`.
+- `handle.rs`: `Controller`, `Interrupter`, `Requester`, and the request channel. `with_session` is `test-util` only.
+- `worker.rs`: worker thread that owns `Session`.
+- `inspect.rs`: typed inspect and edit payloads (`RenderedValue`, `Evaluation`, `StopDetails`).
+- `events.rs`: bounded event queue.
+- `stdio.rs`: reader threads for captured program output (`Output`, `OutputStream`). The traits a platform implements (`StdioCapture`, `StreamProbe`) are in `ferros-core/src/backend/capture.rs` and re-exported here.
+- `breakpoints.rs`: breakpoint edits while the target runs.
+
+## Snapshots
+- `public-api.txt` and `public-api.default.txt`: this crate's public API, checked by `just public-api`.

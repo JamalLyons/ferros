@@ -1,5 +1,5 @@
 //! The command loop: one [`Session`], owned by a controller thread
-//! ([`ferros_core::controller`]), driven by lines of commands.
+//! ([`ferros_controller`]), driven by lines of commands.
 //!
 //! Commands come from one of three [`Input`] sources:
 //!
@@ -42,9 +42,9 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use ferros_controller::Target;
+use ferros_controller::{Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture};
 use ferros_core::backend::ProcessGroup;
-pub use ferros_core::controller::Target;
-use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture};
 use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent};
 use ferros_protocol::payloads::Quit;
 use ferros_protocol::{ErrorCode, ResponseData, Stop};

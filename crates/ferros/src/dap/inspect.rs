@@ -36,8 +36,8 @@
 //! - `evaluate`: a value path in a frame, looked up as `print` looks it up (a local of
 //!   the frame, then a static); without a `frameId`, in the selected frame.
 
+use ferros_controller::{Controller, NodeEvaluation, Stamped, Status};
 use ferros_core::ThreadId;
-use ferros_core::controller::{Controller, NodeEvaluation, Stamped, Status};
 use ferros_core::types::{Architecture, FrameKind, FrameRegisters, Registers};
 use ferros_core::values::{ChildKind, MAX_PAGE, Path, ValueHandle, ValueNode};
 use ferros_protocol::dap::events::core_thread;

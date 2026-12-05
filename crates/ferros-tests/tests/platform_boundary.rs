@@ -227,6 +227,53 @@ fn is_platform_crate(name: &str) -> bool
     PLATFORM_CRATES.contains(&name)
 }
 
+/// The rule texts of one portable crate. Each portable crate holds the same rules as
+/// `ferros-core` (ADR 0001): no OS crate, no OS `cfg`, no `unsafe`, no object-file
+/// parser, no Mach-O or macOS runtime text. The texts name the crate so a report says
+/// which one broke them.
+struct PortableRules
+{
+    platform_dependency: &'static str,
+    os_dependency: &'static str,
+    format_dependency: &'static str,
+    target_os: &'static str,
+    os_cfg: &'static str,
+    os_std_module: &'static str,
+    unsafe_code: &'static str,
+    missing_forbid: &'static str,
+}
+
+macro_rules! portable_rules {
+    ($name:literal) => {
+        PortableRules {
+            platform_dependency: concat!($name, " must not depend on a platform crate"),
+            os_dependency: concat!($name, " must not depend on OS crates"),
+            format_dependency: concat!($name, " must not depend on an object-file parser"),
+            target_os: concat!($name, " must not contain target_os"),
+            os_cfg: concat!($name, " must not contain an OS cfg"),
+            os_std_module: concat!($name, " must not name an OS-specific std module"),
+            unsafe_code: concat!($name, " must not contain unsafe code"),
+            missing_forbid: concat!($name, " must forbid unsafe code: missing #![forbid(unsafe_code)]"),
+        }
+    };
+}
+
+/// Portable crates held to core's rules: `ferros-core` and `ferros-controller` (#526),
+/// which front ends use instead of a session. A new portable engine crate is added here.
+const PORTABLE_CRATES: &[(&str, PortableRules)] = &[
+    ("ferros-core", portable_rules!("ferros-core")),
+    ("ferros-controller", portable_rules!("ferros-controller")),
+];
+
+/// The rules of `name` if it is a portable crate.
+fn portable_rules(name: &str) -> Option<&'static PortableRules>
+{
+    PORTABLE_CRATES
+        .iter()
+        .find(|(crate_name, _)| *crate_name == name)
+        .map(|(_, rules)| rules)
+}
+
 fn packages(metadata: &Value) -> &[Value]
 {
     metadata["packages"].as_array().expect("metadata packages")
@@ -260,11 +307,22 @@ fn check_platform_edges(metadata: &Value) -> Vec<DependencyViolation<'_>>
             // declared edge counts, including optional, target-specific, build and dev edges.
             let name = package_name(dependency);
             let platform = is_platform_crate(name);
+            let portable = portable_rules(owner_name);
             let rule = match owner_name {
-                "ferros-core" if platform => "ferros-core must not depend on a platform crate",
-                "ferros-core" if OS_DEPENDENCIES.contains(&name) => "ferros-core must not depend on OS crates",
-                "ferros-core" if FORMAT_DEPENDENCIES.contains(&name) => {
-                    "ferros-core must not depend on an object-file parser"
+                _ if let Some(rules) = portable
+                    && platform =>
+                {
+                    rules.platform_dependency
+                }
+                _ if let Some(rules) = portable
+                    && OS_DEPENDENCIES.contains(&name) =>
+                {
+                    rules.os_dependency
+                }
+                _ if let Some(rules) = portable
+                    && FORMAT_DEPENDENCIES.contains(&name) =>
+                {
+                    rules.format_dependency
                 }
                 "ferros" if platform && dependency["rename"].is_string() => "the CLI must not rename a platform dependency",
                 _ if platform && owner_name != name && is_platform_crate(owner_name) => {
@@ -395,28 +453,28 @@ fn cli_violation<'a>(path: &Path, line: &str, cli_platform_names: &'a BTreeSet<S
         .map(|name| ("only platform.rs may name a platform crate in the CLI", name.as_str()))
 }
 
-/// An OS `cfg` or OS-specific standard-library path on a `ferros-core` line.
+/// An OS `cfg` or OS-specific standard-library path on a portable crate's line.
 ///
 /// `target_os` anywhere on the line, including a comment. `unix` and `windows` only as
 /// predicates of `cfg`, `cfg!` or `cfg_attr`, so a feature named `"unix"` and prose about
 /// a timestamp stay legal. `std::os::unix` and `std::os::windows` are the modules those
 /// predicates were importing.
-fn core_os_violation(line: &str) -> Option<(&'static str, &'static str)>
+fn core_os_violation(rules: &PortableRules, line: &str) -> Option<(&'static str, &'static str)>
 {
     if line.contains(OS_SWITCH) {
-        return Some(("ferros-core must not contain target_os", OS_SWITCH));
+        return Some((rules.target_os, OS_SWITCH));
     }
     for marker in ["target_family", "target_vendor", "target_env"] {
         if line.contains(marker) {
-            return Some(("ferros-core must not contain an OS cfg", marker));
+            return Some((rules.os_cfg, marker));
         }
     }
     for marker in ["std::os::unix", "std::os::windows"] {
         if line.contains(marker) {
-            return Some(("ferros-core must not name an OS-specific std module", marker));
+            return Some((rules.os_std_module, marker));
         }
     }
-    cfg_os_predicate(line).map(|marker| ("ferros-core must not contain an OS cfg", marker))
+    cfg_os_predicate(line).map(|marker| (rules.os_cfg, marker))
 }
 
 /// `unix` or `windows` used as a predicate inside `cfg(...)`, `cfg!(...)` or
@@ -542,19 +600,19 @@ fn source_violation<'a>(
     cli_platform_names: &'a BTreeSet<String>,
 ) -> Option<(&'static str, &'a str)>
 {
-    match owner {
-        "ferros" => return cli_violation(path, line, cli_platform_names),
-        "ferros-core" => {
-            if let Some((rule, marker)) = core_os_violation(line) {
-                return Some((rule, marker));
-            }
-            if unsafe_on_code_line(line) {
-                return Some(("ferros-core must not contain unsafe code", "unsafe"));
-            }
-        }
-        _ => {}
+    if owner == "ferros" {
+        return cli_violation(path, line, cli_platform_names);
     }
-    if owner == "ferros-core" {
+    let portable = portable_rules(owner);
+    if let Some(rules) = portable {
+        if let Some((rule, marker)) = core_os_violation(rules, line) {
+            return Some((rule, marker));
+        }
+        if unsafe_on_code_line(line) {
+            return Some((rules.unsafe_code, "unsafe"));
+        }
+    }
+    if portable.is_some() {
         if let Some(marker) = mach_o_marker(line) {
             return Some(("Mach-O knowledge belongs in ferros-macos", marker));
         }
@@ -671,13 +729,11 @@ fn check_sources(
     for (path, text) in files {
         let file = path.strip_prefix(root).unwrap_or(path).display();
         let relative = path.strip_prefix(package_dir).expect("source path relative to its crate");
-        if owner == "ferros-core"
+        if let Some(rules) = portable_rules(owner)
             && relative == Path::new("src/lib.rs")
             && !text.lines().any(|line| line.starts_with("#![forbid(unsafe_code)]"))
         {
-            offending.push(format!(
-                "{file}:1: ferros-core must forbid unsafe code: missing #![forbid(unsafe_code)]"
-            ));
+            offending.push(format!("{file}:1: {}", rules.missing_forbid));
         }
         for (index, line) in text.lines().enumerate() {
             if let Some((rule, marker)) = source_violation(owner, relative, line, cli_platform_names) {
@@ -711,7 +767,7 @@ fn check_workspace(root: &Path, metadata: &Value) -> Vec<String>
 
     for package in packages(metadata) {
         let owner = package_name(package);
-        if !matches!(owner, "ferros-core" | "ferros") && !is_platform_crate(owner) {
+        if owner != "ferros" && portable_rules(owner).is_none() && !is_platform_crate(owner) {
             continue;
         }
         let package_dir = manifest_path(package).parent().expect("manifest directory");
@@ -1343,6 +1399,385 @@ fn core_example_bench_and_test_roots_are_checked()
     ];
     let report = synthetic_report("ferros-core", "crates/ferros-core", FILES);
     assert_eq!(report.len(), 3, "{report:?}");
+}
+
+/// `ferros-controller` (#526) is held to core's rules: every line core rejects, it rejects
+/// too, with its own name in the report; its `lib.rs` must forbid unsafe code; and it must
+/// not depend on an OS crate, an object-file parser or a platform crate.
+#[test]
+fn controller_is_held_to_core_rules()
+{
+    const FILES: &[(&str, &str)] = &[
+        ("src/lib.rs", "pub mod worker;\n"),
+        ("src/worker.rs", "#[cfg(target_os = \"macos\")]\nfn f() { unsafe { g() } }\n"),
+    ];
+    const DEPENDENCY_RULES: &[(&str, &str)] = &[
+        ("libc", "ferros-controller must not depend on OS crates"),
+        ("object", "ferros-controller must not depend on an object-file parser"),
+        ("ferros-macos", "ferros-controller must not depend on a platform crate"),
+    ];
+    let cli_platform_names = BTreeSet::new();
+    let path = Path::new("src/worker.rs");
+    for line in SOURCE_LINES_FORBIDDEN
+        .iter()
+        .chain(MACH_O_LINES_FORBIDDEN)
+        .chain(MACOS_RUNTIME_LINES_FORBIDDEN)
+        .chain(["    #[cfg(unix)]", "use std::os::unix::io::AsRawFd;", "    unsafe { run() }"].iter())
+    {
+        let violation = source_violation("ferros-controller", path, line, &cli_platform_names);
+        assert!(violation.is_some(), "not recognised in ferros-controller: {line}");
+    }
+    for line in SOURCE_LINES_ALLOWED
+        .iter()
+        .chain(MACH_O_LINES_ALLOWED)
+        .chain(MACOS_RUNTIME_LINES_ALLOWED)
+    {
+        assert_eq!(
+            source_violation("ferros-controller", path, line, &cli_platform_names),
+            None,
+            "wrongly flagged in ferros-controller: {line}"
+        );
+    }
+
+    let report = synthetic_report("ferros-controller", "crates/ferros-controller", FILES);
+    assert_eq!(
+        report,
+        [
+            "crates/ferros-controller/src/lib.rs:1: ferros-controller must forbid unsafe code: missing \
+             #![forbid(unsafe_code)]",
+            "crates/ferros-controller/src/worker.rs:1: ferros-controller must not contain target_os (target_os): \
+             #[cfg(target_os = \"macos\")]",
+            "crates/ferros-controller/src/worker.rs:2: ferros-controller must not contain unsafe code (unsafe): fn f() { \
+             unsafe { g() } }",
+        ]
+    );
+
+    let metadata = json!({
+        "version": 1,
+        "packages": [
+            {"name": "ferros-controller", "dependencies": [
+                {"name": "ferros-core"},
+                {"name": "libc"},
+                {"name": "object", "kind": "dev"},
+                {"name": "ferros-macos", "target": "cfg(target_os = \"macos\")"},
+            ]},
+        ],
+    });
+    let rules = check_platform_edges(&metadata)
+        .iter()
+        .map(|violation| (package_name(violation.dependency), violation.rule))
+        .collect::<Vec<_>>();
+    assert_eq!(rules, DEPENDENCY_RULES);
+}
+
+/// The workspace check reaches every portable crate: a crate renamed or dropped from the
+/// workspace would otherwise pass `workspace_boundary` by not being checked at all.
+#[test]
+fn portable_crates_are_workspace_members()
+{
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
+    let metadata = cargo_metadata(root);
+    let members = packages(&metadata).iter().map(package_name).collect::<BTreeSet<_>>();
+    for (name, _) in PORTABLE_CRATES {
+        assert!(members.contains(name), "{name} is not a workspace member");
+    }
+}
+
+/// The names in `ferros-controller`'s "Core types in this API" list (#526).
+fn controller_core_types() -> BTreeSet<String>
+{
+    let text = include_str!("../../ferros-controller/src/lib.rs");
+    let start = text.find("<!-- core-types:start -->").expect("core-types start marker");
+    let end = text.find("<!-- core-types:end -->").expect("core-types end marker");
+    text[start..end]
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|name| name.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Find the byte index of the matching `}` for the `{` at `text.as_bytes()[open]`.
+fn matching_brace(text: &str, open: usize) -> usize
+{
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                i += 2;
+                let mut comment_depth = 1usize;
+                while i + 1 < bytes.len() && comment_depth > 0 {
+                    if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                        comment_depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                        comment_depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'"' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            // A character literal (`'{'`, `b'}'`, `'\''`); a lifetime (`'a`) has no closing
+            // quote within reach and is left alone.
+            b'\'' => {
+                let end = if bytes.get(i + 1) == Some(&b'\\') {
+                    bytes[i + 2..].iter().take(10).position(|&b| b == b'\'').map(|at| i + 2 + at)
+                } else {
+                    text[i + 1..]
+                        .chars()
+                        .next()
+                        .map(|c| i + 1 + c.len_utf8())
+                        .filter(|&at| bytes.get(at) == Some(&b'\''))
+                };
+                i = end.map_or(i + 1, |at| at + 1);
+            }
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    panic!("unclosed brace in source");
+}
+
+/// Remove inline `#[cfg(test)] mod <name> { ... }` blocks while keeping `mod <name>;`
+/// declarations and any production code that follows them.
+fn strip_inline_test_modules(text: &str) -> String
+{
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some(rel) = text[cursor..].find("#[cfg(test)]") {
+        let attr_start = cursor + rel;
+        let after_attr = attr_start + "#[cfg(test)]".len();
+        let rest = &text[after_attr..];
+        let trimmed_ws = rest.trim_start_matches(char::is_whitespace);
+        if let Some(after_mod) = trimmed_ws.strip_prefix("mod")
+            && after_mod.starts_with(char::is_whitespace)
+        {
+            let after_mod_ws = after_mod.trim_start_matches(char::is_whitespace);
+            let ident_len = after_mod_ws
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(after_mod_ws.len());
+            let after_ident = after_mod_ws[ident_len..].trim_start_matches(char::is_whitespace);
+            if ident_len > 0 && after_ident.starts_with('{') {
+                let open = text.len() - after_ident.len();
+                let close = matching_brace(text, open);
+                out.push_str(&text[cursor..attr_start]);
+                cursor = close + 1;
+                continue;
+            }
+        }
+        out.push_str(&text[cursor..after_attr]);
+        cursor = after_attr;
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+/// Collect imported item names from the body of a `use` group `{ ... }`, handling nested
+/// groups.
+fn collect_use_group_names(prefix_last: Option<&str>, body: &str, names: &mut BTreeSet<String>)
+{
+    let mut depth = 0usize;
+    let mut item_start = 0;
+    for (idx, ch) in body.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                collect_use_group_item(prefix_last, &body[item_start..idx], names);
+                item_start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    collect_use_group_item(prefix_last, &body[item_start..], names);
+}
+
+fn collect_use_group_item(prefix_last: Option<&str>, raw: &str, names: &mut BTreeSet<String>)
+{
+    let item = raw.trim();
+    if item.is_empty() {
+        return;
+    }
+    if let Some(open) = item.find('{') {
+        let close = matching_brace(item, open);
+        let sub_prefix = item[..open].trim().trim_end_matches("::");
+        let sub_last = sub_prefix
+            .rsplit("::")
+            .next()
+            .filter(|segment| !segment.is_empty())
+            .or(prefix_last);
+        collect_use_group_names(sub_last, &item[open + 1..close], names);
+        return;
+    }
+    let item = item.split(" as ").next().unwrap_or(item).trim();
+    if item == "self" {
+        if let Some(name) = prefix_last {
+            names.insert(name.to_owned());
+        }
+        return;
+    }
+    if let Some(name) = item.rsplit("::").next().filter(|name| !name.is_empty()) {
+        names.insert(name.to_owned());
+    }
+}
+
+/// The last segment of every `ferros_core::` path in `text`, nested `use` groups included.
+fn core_names(text: &str) -> BTreeSet<String>
+{
+    let mut names = BTreeSet::new();
+    for (at, _) in text.match_indices("ferros_core::") {
+        let rest = &text[at + "ferros_core::".len()..];
+        let path_end = rest
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+            .unwrap_or(rest.len());
+        let path = &rest[..path_end];
+        let segments = path.split("::").filter(|s| !s.is_empty()).collect::<Vec<_>>();
+        if rest[path_end..].starts_with('{') {
+            let close = matching_brace(rest, path_end);
+            let body = &rest[path_end + 1..close];
+            collect_use_group_names(segments.last().copied(), body, &mut names);
+            continue;
+        }
+        // `ferros_core::backend::ProcessGroup` names `ProcessGroup`; a variant or method
+        // path (`DebuggerError::Backend`) names its type.
+        if let Some(name) = segments
+            .iter()
+            .find(|segment| segment.chars().next().is_some_and(char::is_uppercase))
+            .or(segments.last())
+        {
+            names.insert((*name).to_owned());
+        }
+    }
+    names
+}
+
+/// The CLI's only `ferros-core` imports outside its unit tests are types the controller
+/// API exposes, as `ferros-controller` lists them (#526). Test modules may use the mocks.
+#[test]
+fn cli_core_imports_are_controller_api_types()
+{
+    let allowed = controller_core_types();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ferros/src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let mut offending = Vec::new();
+    for path in files {
+        let relative = path.strip_prefix(&src).unwrap_or(&path);
+        if is_test_module(relative) {
+            continue;
+        }
+        let text = read_text(&path);
+        let code = strip_inline_test_modules(&text);
+        for name in core_names(&code) {
+            if !allowed.contains(&name) {
+                offending.push(format!("{}: ferros_core::{name}", path.display()));
+            }
+        }
+    }
+    assert!(
+        offending.is_empty(),
+        "the CLI names ferros-core items the controller API does not list (add them to the \"Core types in this API\" list \
+         in ferros-controller/src/lib.rs if the API exposes them):\n{}",
+        offending.join("\n")
+    );
+}
+
+#[test]
+fn core_names_reads_paths_and_groups()
+{
+    const EXPECTED: &[&str] = &[
+        "DebuggerError",
+        "DetachMode",
+        "LaunchSpec",
+        "Result",
+        "StdioSpec",
+        "SymbolCache",
+    ];
+    let names = core_names(
+        "use ferros_core::backend::{DetachMode, StdioSpec as Spec};\nuse ferros_core::{backend::{LaunchSpec}, \
+         symbols::SymbolCache};\nlet e = ferros_core::DebuggerError::Backend(x);\nfn f() -> ferros_core::Result<()> {}",
+    );
+    assert_eq!(names, EXPECTED.iter().map(|name| (*name).to_owned()).collect());
+}
+
+#[test]
+fn strip_inline_test_modules_keeps_code_after_mod_decl_and_inline_block()
+{
+    let src = "\
+#[cfg(test)]
+mod tests;
+
+use ferros_core::symbols::SymbolCache;
+
+#[cfg(test)]
+mod inline_tests {
+    use ferros_core::backend::mock::MockBackend;
+    fn helper() {
+        let _ = \"}\";
+    }
+}
+
+use ferros_core::Session;
+";
+    let stripped = strip_inline_test_modules(src);
+    let names = core_names(&stripped);
+    assert!(names.contains("SymbolCache"), "{names:?}");
+    assert!(names.contains("Session"), "{names:?}");
+    assert!(!names.contains("MockBackend"), "{names:?}");
+}
+
+#[test]
+fn strip_inline_test_modules_skips_brace_char_literals()
+{
+    let src = "\
+#[cfg(test)]
+mod tests {
+    const OPEN: char = '{';
+    const QUOTE: char = '\\'';
+    fn f<'a>(_: &'a str) {}
+}
+
+const LEFT: u8 = b'{';
+use ferros_core::symbols::SymbolCache;
+const RIGHT: char = '}';
+";
+    let stripped = strip_inline_test_modules(src);
+    let names = core_names(&stripped);
+    assert!(names.contains("SymbolCache"), "{names:?}");
 }
 
 #[test]

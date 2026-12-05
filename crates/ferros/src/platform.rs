@@ -6,8 +6,8 @@
 
 use std::io;
 
+use ferros_controller::StdioCapture;
 use ferros_core::Session;
-use ferros_core::controller::StdioCapture;
 
 use crate::repl::TerminalSignals;
 use crate::repl::jobs::JobControl;

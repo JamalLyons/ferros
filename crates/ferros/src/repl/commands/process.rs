@@ -1,7 +1,7 @@
 //! Process control: `run`, `continue`, `interrupt`, `kill`, `status`, `quit`.
 
 use ferros_core::SessionState;
-use ferros_core::controller::ResumeMode;
+use ferros_controller::ResumeMode;
 use ferros_protocol::ResponseData;
 use ferros_protocol::payloads::Started;
 

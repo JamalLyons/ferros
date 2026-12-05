@@ -61,18 +61,11 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `pretty/newtypes.rs`: newtype printers.
 - `pretty/dyn_trait.rs`: `dyn` trait printers.
 
-## `src/controller/`
-- `mod.rs`: `Controller`, `Request`, `Interrupter`, `Requester`. `with_session` is `test-util` only.
-- `inspect.rs`: typed inspect and edit requests.
-- `worker.rs`: worker thread that owns `Session`.
-- `events.rs`: bounded event queue.
-- `stdio.rs`: captured program output (`StdioCapture`, `StreamProbe`).
-- `breakpoints.rs`: breakpoint edits while the target runs.
-
 ## `src/backend/`
 - `mod.rs`: `Backend` trait.
 - `types.rs`: `StopEvent`, `LaunchSpec`, `LoadedImage`, `ResumeRequest`.
 - `error.rs`: `BackendError`.
+- `capture.rs`: `StdioCapture`, `StreamProbe`, `CapturedStream`, `CaptureEndpoints`: the per-launch output endpoints a platform makes for `ferros-controller`.
 - `mock/mod.rs`: `MockBackend`, `MockState`, `MockRegisters`, `arm64_registers` (`test-util`).
 - `mock/calls.rs`: `MockCall`, `MockCallKind`.
 - `mock/memory.rs`: mock memory map and byte read/write helpers.

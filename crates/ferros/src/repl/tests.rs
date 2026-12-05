@@ -485,7 +485,7 @@ fn interrupt_flag_interrupts_a_running_process()
     .expect("start");
     debugger
         .controller
-        .resume(ferros_core::controller::ResumeMode::Continue)
+        .resume(ferros_controller::ResumeMode::Continue)
         .expect("resume");
     let flag = AtomicBool::new(true);
     let event =
@@ -766,10 +766,10 @@ fn every_command_returns_its_structured_payload()
 #[test]
 fn wait_for_stop_prints_output_dropped_notice()
 {
-    use ferros_core::backend::StdioSpec;
-    use ferros_core::controller::{
+    use ferros_controller::{
         CaptureEndpoints, CapturedStream, Controller, ControllerOptions, OUTPUT_EVENT_OVERHEAD, ResumeMode, StdioCapture,
     };
+    use ferros_core::backend::StdioSpec;
 
     struct CursorCapture;
     impl StdioCapture for CursorCapture

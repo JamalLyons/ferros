@@ -1,6 +1,6 @@
 //! Source and instruction stepping.
 
-use ferros_core::controller::ResumeMode;
+use ferros_controller::ResumeMode;
 use ferros_protocol::ErrorCode;
 
 use super::{CommandError, CommandResult, ReplCommand, no_args, run_resuming};

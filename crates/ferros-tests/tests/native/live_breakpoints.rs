@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
+use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent};
 use ferros_tests::{fixture, harness};
 

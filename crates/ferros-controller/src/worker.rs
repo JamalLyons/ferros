@@ -6,18 +6,20 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Instant;
 
+use ferros_core::backend::{StdioCapture, StopEvent};
+use ferros_core::error::{DebuggerError, Result};
+use ferros_core::session::{ProcessOwnership, Session, SessionState};
+
 use super::events::EventSender;
-use super::stdio::{OutputStream, Readers, StdioCapture};
+use super::stdio::{OutputStream, Readers};
 use super::{ControllerEvent, ControllerOptions, Message, Released, Request, Response, ResumeMode, Status, Target, inspect};
-use crate::backend::StopEvent;
-use crate::error::{DebuggerError, Result};
-use crate::session::{ProcessOwnership, Session, SessionState};
 
 /// Most requests already queued that the worker serves after one wait slice before it
 /// waits again, so a stream of requests cannot hold back the program's stop.
 const QUEUED_PER_SLICE: usize = 16;
 
 /// State of the controller thread.
+#[expect(clippy::struct_excessive_bools, reason = "independent flags of the worker's run state")]
 pub(super) struct Worker
 {
     session: Session,
@@ -412,7 +414,7 @@ impl Worker
 
     /// Launch `spec`, with its stdout and stderr captured when the controller captures
     /// output. The readers start once the launch succeeded.
-    fn launch(&mut self, spec: &crate::backend::LaunchSpec) -> Result<crate::types::ProcessId>
+    fn launch(&mut self, spec: &ferros_core::backend::LaunchSpec) -> Result<ferros_core::types::ProcessId>
     {
         let Some(capture) = &mut self.capture else {
             return self.session.launch(spec);
@@ -511,10 +513,10 @@ impl Worker
     /// Resume after an internal interrupt. No [`ControllerEvent::Continued`]: the front
     /// end was not told about the stop.
     ///
-    /// [`Session::resume_with_signal`](crate::session::Session::resume_with_signal) carries
+    /// [`Session::resume_with_signal`](ferros_core::session::Session::resume_with_signal) carries
     /// a signal only from a signal stop. The internal stop is
     /// [`StopEvent::Interrupted`], so this injects nothing. A signal still held for a
-    /// thread that stayed suspended is passed on; [`Session::resume`](crate::session::Session::resume)
+    /// thread that stayed suspended is passed on; [`Session::resume`](ferros_core::session::Session::resume)
     /// would discard it. A signal the user already continued past was consumed then.
     fn resume_quietly(&mut self) -> Result<()>
     {

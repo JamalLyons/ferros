@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ferros_core::controller::{Controller, ControllerEvent};
+use ferros_controller::{Controller, ControllerEvent};
 use ferros_core::{Result, StopEvent};
 use ferros_utils::warn;
 

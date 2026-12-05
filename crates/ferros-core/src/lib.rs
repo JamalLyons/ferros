@@ -35,9 +35,11 @@
 //!
 //! ## Controller
 //!
-//! [`controller::Controller`] is the handle front ends use instead of a session: a
-//! worker thread owns the [`session::Session`], serves launch, attach, resume, step,
-//! interrupt, kill and detach requests, and publishes stops as events.
+//! Front ends do not hold a [`session::Session`]. The `ferros-controller` crate, built on
+//! this one, runs a worker thread that owns the session, serves launch, attach, resume,
+//! step, interrupt, kill and detach requests, and publishes stops as events. The capture
+//! traits it reads a launched program's output through ([`backend::StdioCapture`]) live
+//! in [`backend`], so a platform crate implements them without depending on it.
 //!
 //! ## Object-file boundary
 //!
@@ -59,7 +61,6 @@
 pub mod arch;
 pub mod backend;
 pub mod breakpoints;
-pub mod controller;
 pub mod error;
 pub mod objfile;
 pub mod runtime;
@@ -71,7 +72,7 @@ pub mod values;
 /// Engine internals that tests in other workspace crates drive directly: the DWARF type
 /// table, the value formatter and its printer trait, the release window, and the stack
 /// unwinder over a synthetic image. Built only with the `test-util` feature; front ends use
-/// [`session::Session`] and [`controller::Controller`] instead.
+/// [`session::Session`] (through `ferros-controller`) instead.
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_util
 {

@@ -32,7 +32,7 @@
 //! `false`): such a breakpoint is reported unverified and never set, since trapping
 //! unconditionally would stop where the client asked not to.
 
-use ferros_core::controller::Controller;
+use ferros_controller::Controller;
 use ferros_core::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId};
 use ferros_protocol::dap::{
     Breakpoint, BreakpointEventBody, BreakpointEventReason, OutputCategory, OutputEventBody, Request,

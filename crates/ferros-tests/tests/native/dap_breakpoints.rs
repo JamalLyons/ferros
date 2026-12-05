@@ -281,7 +281,7 @@ fn function_breakpoints_stop_at_the_function()
 #[test]
 fn controller_steps_the_named_thread_not_the_selected_one()
 {
-    use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
+    use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
     use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent};
 
     const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -336,7 +336,7 @@ fn controller_steps_the_named_thread_not_the_selected_one()
 
         // Step into, with `main` selected again: the worker enters the atomic load on
         // the next line (a step over would stay in `worker_body`).
-        let in_worker_body = |details: &ferros_core::controller::StopDetails| {
+        let in_worker_body = |details: &ferros_controller::StopDetails| {
             details
                 .position
                 .function

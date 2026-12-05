@@ -51,7 +51,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
-use ferros_core::controller::{Controller, ControllerEvent, StdioCapture};
+use ferros_controller::{Controller, ControllerEvent, StdioCapture};
 use ferros_core::{Session, StopEvent, ThreadId};
 use ferros_protocol::dap::events::thread_id;
 use ferros_protocol::dap::{

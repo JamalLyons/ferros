@@ -477,8 +477,8 @@ fn help_lists_no_stub_subcommands()
 #[test]
 fn controller_interrupt_from_another_thread_stops_the_running_debuggee()
 {
+    use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
     use ferros_core::backend::StdioSpec;
-    use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
     use ferros_core::{LaunchSpec, SessionState, StopEvent};
 
     run(|t| {

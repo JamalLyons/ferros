@@ -4,12 +4,12 @@
 
 use std::time::Duration;
 
-use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockState, MockStop};
-use ferros_core::backend::{LaunchSpec, ResumeRequest, StdioSpec, StopEvent};
-use ferros_core::controller::{
+use ferros_controller::{
     CaptureEndpoints, CapturedStream, Controller, ControllerEvent, ControllerOptions, Output, OutputStream, Released,
     Request, ResumeMode, StdioCapture, StreamProbe, Target,
 };
+use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockState, MockStop};
+use ferros_core::backend::{LaunchSpec, ResumeRequest, StdioSpec, StopEvent};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::ProcessId;
 use ferros_core::{DebuggerError, Session, SessionState};
@@ -372,7 +372,7 @@ fn a_request_from_inside_a_task_fails_instead_of_deadlocking()
 #[allow(clippy::too_many_lines, reason = "one walk through every typed inspection request")]
 fn each_typed_inspection_request_is_served()
 {
-    use ferros_core::controller::{Evaluation, ValueOrigin};
+    use ferros_controller::{Evaluation, ValueOrigin};
     use ferros_core::types::Address;
     use ferros_core::values::Path;
     use ferros_core::{BreakpointLocation, ThreadId};
@@ -496,7 +496,7 @@ fn each_typed_inspection_request_is_served()
 #[test]
 fn frame_values_report_their_scope_and_address()
 {
-    use ferros_core::controller::{Evaluation, ValueOrigin};
+    use ferros_controller::{Evaluation, ValueOrigin};
     use ferros_core::types::Address;
     use ferros_core::values::Path;
     use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
@@ -729,7 +729,7 @@ fn a_detached_launch_neither_delays_the_next_nor_publishes_its_output()
     let started = std::time::Instant::now();
     controller.start(launch()).expect("second launch");
     assert!(
-        started.elapsed() < ferros_core::controller::OUTPUT_DRAIN_TIMEOUT,
+        started.elapsed() < ferros_controller::OUTPUT_DRAIN_TIMEOUT,
         "the second launch waited {:?} for the detached program's streams",
         started.elapsed()
     );
@@ -1094,7 +1094,7 @@ fn the_configured_drain_timeout_bounds_the_exit_drain()
     assert!(matches!(exit, ControllerEvent::Exited(_)), "{exit:?}");
     assert!(waited >= drain, "Exited after {waited:?}, before the drain timeout");
     assert!(
-        waited < ferros_core::controller::OUTPUT_DRAIN_TIMEOUT,
+        waited < ferros_controller::OUTPUT_DRAIN_TIMEOUT,
         "Exited after {waited:?}: the configured {drain:?} was not used"
     );
 }
@@ -1126,7 +1126,7 @@ fn unread_output_is_bounded_and_never_drops_or_reorders_stops()
     mock.script(MockStop::new(second_stop.clone()));
     mock.script(MockStop::new(exit_stop.clone()));
 
-    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_core::controller::OUTPUT_DRAIN_TIMEOUT);
+    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_controller::OUTPUT_DRAIN_TIMEOUT);
     controller.start(launch()).expect("launch");
 
     let chunk = vec![b'a'; 700 * 1024];
@@ -1154,9 +1154,9 @@ fn unread_output_is_bounded_and_never_drops_or_reorders_stops()
         })
         .sum();
     assert!(
-        queued_bytes <= ferros_core::controller::DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
+        queued_bytes <= ferros_controller::DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
         "queued output {queued_bytes} exceeded default bound {}",
-        ferros_core::controller::DEFAULT_MAX_QUEUED_OUTPUT_BYTES
+        ferros_controller::DEFAULT_MAX_QUEUED_OUTPUT_BYTES
     );
     assert!(queued_bytes > 0, "expected some recent output to remain queued");
     let dropped = controller.dropped_output_bytes();
@@ -1199,7 +1199,7 @@ fn bounded_output_keeps_newest_tail_and_valid_utf8_across_stops()
         session,
         ControllerOptions {
             wait_slice: Duration::from_millis(5),
-            max_queued_output_bytes: ferros_core::controller::OUTPUT_EVENT_OVERHEAD + 16,
+            max_queued_output_bytes: ferros_controller::OUTPUT_EVENT_OVERHEAD + 16,
             ..ControllerOptions::default()
         },
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
@@ -1258,7 +1258,7 @@ fn bounded_output_trims_inside_multibyte_char_to_valid_utf8()
         session,
         ControllerOptions {
             wait_slice: Duration::from_millis(5),
-            max_queued_output_bytes: ferros_core::controller::OUTPUT_EVENT_OVERHEAD + 16,
+            max_queued_output_bytes: ferros_controller::OUTPUT_EVENT_OVERHEAD + 16,
             ..ControllerOptions::default()
         },
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
@@ -1300,7 +1300,7 @@ fn bounded_output_coalesces_many_small_writes_on_same_stream()
     let exit_event = StopEvent::Exited { code: 0 };
     mock.script(MockStop::new(exit_event.clone()));
 
-    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_core::controller::OUTPUT_DRAIN_TIMEOUT);
+    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_controller::OUTPUT_DRAIN_TIMEOUT);
     controller.start(launch()).expect("launch");
     stdout.change(|state| state.released = true);
 
@@ -1348,7 +1348,7 @@ fn bounded_output_places_drop_marker_before_affected_stop()
         session,
         ControllerOptions {
             wait_slice: Duration::from_millis(5),
-            max_queued_output_bytes: ferros_core::controller::OUTPUT_EVENT_OVERHEAD + 16,
+            max_queued_output_bytes: ferros_controller::OUTPUT_EVENT_OVERHEAD + 16,
             ..ControllerOptions::default()
         },
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
@@ -1435,7 +1435,7 @@ fn bounded_output_alternating_tiny_chunks_stay_within_memory_bound()
             queued_text_bytes += output.text.len();
         }
     }
-    let approx_memory = queued_events * ferros_core::controller::OUTPUT_EVENT_OVERHEAD + queued_text_bytes;
+    let approx_memory = queued_events * ferros_controller::OUTPUT_EVENT_OVERHEAD + queued_text_bytes;
     assert!(approx_memory <= cap, "approximate memory {approx_memory} exceeded cap {cap}");
     assert!(
         queued_events < 50,

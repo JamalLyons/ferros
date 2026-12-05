@@ -1,0 +1,497 @@
+//! The controller's public data: options, targets, requests, responses and events.
+//!
+//! What a front end sends ([`Request`]) and gets back ([`Response`], [`ControllerEvent`]),
+//! and the settings fixed at spawn ([`ControllerOptions`]). The handle that sends them is in
+//! `handle.rs`; the crate docs describe the policy. Everything here is re-exported at the
+//! crate root.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Constants ----`: `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`.
+//! - `---- Spawn and status ----`: `Target`, `ControllerOptions`, `ResumeMode`, `Released`,
+//!   `BreakpointEdits`, `Status`, `SessionTask`.
+//! - `---- Requests, responses and events ----`: `Request`, `Stamped`, `Response`,
+//!   `ControllerEvent`.
+
+#[cfg(any(test, feature = "test-util"))]
+use std::fmt;
+use std::time::Duration;
+
+use ferros_core::backend::{DetachMode, LaunchSpec, LoadedImage, StopEvent};
+use ferros_core::error::DebuggerError;
+#[cfg(any(doc, test, feature = "test-util"))]
+use ferros_core::session::Session;
+use ferros_core::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, SessionState};
+use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
+use ferros_core::values::{Path, ValueHandle, ValueNode};
+
+#[cfg(doc)]
+use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD};
+use crate::{Evaluation, NodeEvaluation, Output, RenderedValue, StopDetails, stdio};
+
+// ---- Constants ----
+/// Default length of each [`Session::wait`] slice while the program runs.
+pub const DEFAULT_WAIT_SLICE: Duration = Duration::from_millis(50);
+
+/// Default of [`ControllerOptions::max_queued_output_bytes`]: 1 MiB of approximate
+/// queued [`ControllerEvent::Output`] memory (text plus [`OUTPUT_EVENT_OVERHEAD`] per
+/// event) kept before oldest output is dropped.
+pub const DEFAULT_MAX_QUEUED_OUTPUT_BYTES: usize = 1024 * 1024;
+
+// ---- Spawn and status ----
+/// How the session got its process, and how [`Request::Relaunch`] starts it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target
+{
+    /// Started from this spec; it can be launched again after it ended.
+    Launch(LaunchSpec),
+    /// Attached to this pid; it cannot be restarted.
+    Attach(ProcessId),
+}
+
+/// Settings of a [`Controller`], fixed when it is spawned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControllerOptions
+{
+    /// Signals that [`ResumeMode::Continue`] does not pass back to the program when the
+    /// last stop was one of them (for example the platform's terminal interrupt and
+    /// terminal stop signals). Any other held signal is passed on.
+    pub suppress_on_continue: Vec<i32>,
+    /// Longest single [`Session::wait`] while the program runs; requests (an interrupt)
+    /// are served between slices.
+    pub wait_slice: Duration,
+    /// Longest wait for captured output before an event that must follow it: until the
+    /// streams reach end of file before [`ControllerEvent::Exited`], until they are
+    /// settled before [`ControllerEvent::Stopped`] (`stdio.rs` has the rules).
+    /// Unused without capture. Default [`OUTPUT_DRAIN_TIMEOUT`].
+    pub output_drain_timeout: Duration,
+    /// Approximate maximum total memory of unread [`ControllerEvent::Output`] events kept
+    /// in the event queue, counting [`OUTPUT_EVENT_OVERHEAD`] per queued `Output` event
+    /// plus its text bytes. When new output would exceed this bound, the oldest queued
+    /// output is dropped and replaced with [`ControllerEvent::OutputDropped`]; non-output
+    /// events ([`ControllerEvent::Stopped`], [`ControllerEvent::Exited`],
+    /// [`ControllerEvent::Continued`], [`ControllerEvent::WaitFailed`]) and drop markers
+    /// are never dropped. Default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`].
+    pub max_queued_output_bytes: usize,
+}
+
+impl Default for ControllerOptions
+{
+    fn default() -> Self
+    {
+        Self {
+            suppress_on_continue: Vec::new(),
+            wait_slice: DEFAULT_WAIT_SLICE,
+            output_drain_timeout: stdio::OUTPUT_DRAIN_TIMEOUT,
+            max_queued_output_bytes: DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
+        }
+    }
+}
+
+/// How a [`Request::Resume`] lets the program run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ResumeMode
+{
+    /// Resume every thread. A held signal is passed on unless it is in
+    /// [`ControllerOptions::suppress_on_continue`]; a fault holds none.
+    Continue,
+    /// Execute one instruction of this thread ([`Session::step_instruction`]).
+    StepInstruction(ThreadId),
+    /// One source line over calls ([`Session::step_over`]).
+    StepOver,
+    /// One source line into calls ([`Session::step_into`]).
+    StepInto,
+    /// Run to the caller of the current frame ([`Session::step_out`]).
+    StepOut,
+    /// One source line of this thread over calls ([`Session::step_over_for`]). The
+    /// selected thread is unchanged until the stop selects the thread that stopped.
+    StepOverThread(ThreadId),
+    /// One source line of this thread into calls ([`Session::step_into_for`]).
+    StepIntoThread(ThreadId),
+    /// Run this thread to the caller of its innermost frame ([`Session::step_out_for`]).
+    StepOutThread(ThreadId),
+}
+
+/// What [`Request::Release`] did to the process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Released
+{
+    /// The launched process with this pid was killed.
+    Killed(ProcessId),
+    /// The attached process with this pid was detached and keeps running.
+    Detached(ProcessId),
+}
+
+/// The answer to [`Request::EditBreakpoints`]: one result per deletion and per addition,
+/// in request order. One failing part does not stop the others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BreakpointEdits
+{
+    /// Per deletion: `None` when deleted, else why not.
+    pub deleted: Vec<Option<String>>,
+    /// Per addition: the new breakpoint, or why it was not set.
+    pub added: Vec<std::result::Result<LogicalBreakpoint, String>>,
+}
+
+/// A snapshot of the controller and its session, answered by [`Request::Status`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status
+{
+    /// The session's state.
+    pub state: SessionState,
+    /// The process, if there is one.
+    pub pid: Option<ProcessId>,
+    /// Whether the process was launched or attached.
+    pub ownership: Option<ProcessOwnership>,
+    /// The target of the last successful start, if any.
+    pub target: Option<Target>,
+    /// The process is at its initial stop and has never run.
+    pub at_entry: bool,
+    /// A resume succeeded and its stop has not been published yet.
+    pub running: bool,
+    /// The last stop of the process, if any ([`Session::last_stop`]).
+    pub last_stop: Option<StopEvent>,
+    /// The selected thread ([`Session::selected_thread`]).
+    pub selected_thread: Option<ThreadId>,
+    /// Index of the selected frame on the selected thread ([`Session::selected_frame`]).
+    pub selected_frame: usize,
+    /// The current stop's number ([`Session::stop_generation`]). It changes with every
+    /// stop, including internal ones that publish no event, so a front end that keys
+    /// its own stop-scoped ids by it never answers with an earlier stop's data.
+    pub stop_generation: u64,
+}
+
+/// Work run on the controller thread with the session ([`Request::WithSession`]).
+///
+/// Only with the `test-util` feature: front ends use the typed requests, which the
+/// controller can check. A task reads the session or edits it while the program is stopped. It must not resume,
+/// wait for, or interrupt the program (use the [`Controller`] requests), and must not move
+/// the session out or to another thread. A request sent from inside a task to its own
+/// controller fails instead of deadlocking. A task that panics is answered with an error
+/// and ends the controller: the process is released as on drop.
+#[cfg(any(test, feature = "test-util"))]
+pub struct SessionTask(pub(crate) Box<dyn FnOnce(&mut Session) + Send>);
+
+#[cfg(any(test, feature = "test-util"))]
+impl SessionTask
+{
+    /// Wrap `task`.
+    pub fn new(task: impl FnOnce(&mut Session) + Send + 'static) -> Self
+    {
+        Self(Box::new(task))
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl fmt::Debug for SessionTask
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        f.write_str("SessionTask")
+    }
+}
+
+// ---- Requests, responses and events ----
+/// A request to the controller thread. Each is answered with one [`Response`] (or an
+/// error) in the order sent.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Request
+{
+    /// Launch or attach. Answered with [`Response::Started`].
+    Start(Target),
+    /// Launch the [`Target::Launch`] program again after it ended. Answered with
+    /// [`Response::Started`].
+    Relaunch,
+    /// Let the stopped program run. Answered with [`Response::Resumed`] once it runs;
+    /// its stop is published as an event.
+    Resume(ResumeMode),
+    /// Ask a running program to stop; does nothing while it is stopped. Answered with
+    /// [`Response::Done`]; the stop is published as an event.
+    Interrupt,
+    /// Terminate the program. Answered with [`Response::Killed`]; also published as
+    /// [`ControllerEvent::Exited`].
+    Kill,
+    /// Detach from the stopped program, leaving it running or stopped as the mode says
+    /// ([`Session::detach_with`]). Answered with [`Response::Done`].
+    Detach(DetachMode),
+    /// Kill a launched process or detach a stopped attached one. Answered with
+    /// [`Response::Released`].
+    Release,
+    /// Answered with [`Response::Status`].
+    Status,
+    /// Add a breakpoint ([`Session::set_breakpoint`]). Answered with
+    /// [`Response::Breakpoint`].
+    SetBreakpoint(BreakpointLocation),
+    /// Remove a breakpoint ([`Session::delete_breakpoint`]). Answered with
+    /// [`Response::Done`].
+    DeleteBreakpoint(LogicalBreakpointId),
+    /// Re-arm a breakpoint ([`Session::enable_logical_breakpoint`]). Answered with
+    /// [`Response::Done`].
+    EnableBreakpoint(LogicalBreakpointId),
+    /// Stop trapping at a breakpoint ([`Session::disable_logical_breakpoint`]). Answered
+    /// with [`Response::Done`].
+    DisableBreakpoint(LogicalBreakpointId),
+    /// Delete some breakpoints and add others as one edit: while the program runs, under
+    /// one interrupt and one resume, so no moment exists with the old traps gone and the
+    /// new ones not yet planted. Answered with [`Response::BreakpointEdits`].
+    EditBreakpoints
+    {
+        /// Breakpoints to delete, in order.
+        delete: Vec<LogicalBreakpointId>,
+        /// Locations to add, in order.
+        add: Vec<BreakpointLocation>,
+    },
+    /// Every breakpoint ([`Session::logical_breakpoints`]). Answered with
+    /// [`Response::Breakpoints`].
+    Breakpoints,
+    /// The threads and the selected one. Answered with [`Response::Threads`].
+    Threads,
+    /// Select a thread ([`Session::select_thread`]). Answered with [`Response::Done`].
+    SelectThread(ThreadId),
+    /// The selected thread's frames, at most `limit`, and the selected frame's index.
+    /// Answered with [`Response::Backtrace`].
+    Backtrace
+    {
+        /// Most frames returned.
+        limit: usize,
+    },
+    /// Select a frame ([`Session::select_frame`]). Answered with [`Response::Frame`].
+    SelectFrame(usize),
+    /// The selected frame ([`Session::selected_stack_frame`]). Answered with
+    /// [`Response::Frame`].
+    SelectedFrame,
+    /// The selected thread's registers ([`Session::read_registers`]). Answered with
+    /// [`Response::Registers`].
+    Registers,
+    /// Read memory ([`Session::read_memory`]). Answered with [`Response::Memory`].
+    ReadMemory
+    {
+        /// First byte.
+        address: Address,
+        /// Bytes to read.
+        len: usize,
+    },
+    /// The loaded images ([`Session::images`]). Answered with [`Response::Images`].
+    Images,
+    /// The selected frame's arguments and locals, rendered. Answered with
+    /// [`Response::Values`].
+    Locals,
+    /// The main executable's statics, rendered, whose qualified name contains the filter
+    /// ([`Session::statics`]). Answered with [`Response::Values`].
+    Globals(Option<String>),
+    /// Evaluate a path from a local of the selected frame or, when none has its root's
+    /// name, a static. Answered with [`Response::Evaluation`].
+    Evaluate(Path),
+    /// What the session knows about a stop: the breakpoint hit, the pc and its source
+    /// position. Answered with [`Response::StopDetails`].
+    StopDetails(StopEvent),
+    /// At most `limit` frames of `thread`, with their registers
+    /// ([`Session::stack_trace_with_registers_for`]). The selection is unchanged.
+    /// Answered with [`Response::StackTrace`].
+    StackTrace
+    {
+        /// The thread to unwind.
+        thread: ThreadId,
+        /// Most frames returned.
+        limit: usize,
+    },
+    /// `thread`'s registers ([`Session::read_registers_for`]). Answered with
+    /// [`Response::Registers`].
+    ThreadRegisters(ThreadId),
+    /// The registers known for frame `index` of `thread`
+    /// ([`Session::frame_registers_for`]). Answered with [`Response::FrameRegisters`].
+    FrameRegisters
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// Value-tree nodes for the arguments and locals of frame `index` of `thread`
+    /// ([`Session::frame_variables_for`], [`Session::variable_node`]). Answered with
+    /// [`Response::ValueNodes`].
+    FrameNodes
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// Value-tree nodes for statics `start..start + count` of the main executable, and
+    /// how many it has ([`Session::statics_page`]). Only that slice is read. Answered
+    /// with [`Response::StaticNodes`].
+    StaticNodes
+    {
+        /// First static, in [`Session::statics`] order.
+        start: usize,
+        /// Most statics; `0` answers only the total.
+        count: usize,
+    },
+    /// Children `start..start + count` of a value-tree node ([`Session::expand_value`]).
+    /// Answered with [`Response::ValueNodes`].
+    ExpandValue
+    {
+        /// The node's children handle, from the current stop.
+        handle: ValueHandle,
+        /// First child.
+        start: u64,
+        /// Most children.
+        count: usize,
+    },
+    /// Evaluate a path to a value-tree node from a local of frame `index` of `thread`
+    /// or, when none has its root's name, a static ([`Session::path_node`]). Answered
+    /// with [`Response::NodeEvaluation`].
+    EvaluateNode
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+        /// The path.
+        path: Path,
+    },
+    /// Serve an inspection read ([`Request::StackTrace`], [`Request::ThreadRegisters`],
+    /// [`Request::FrameRegisters`], [`Request::FrameNodes`], [`Request::StaticNodes`],
+    /// [`Request::ExpandValue`] or [`Request::EvaluateNode`]) and stamp its answer with
+    /// the stop it was served in. Answered with [`Response::Stamped`]; any other request
+    /// is refused with [`DebuggerError::InvalidArgument`].
+    Stamped(Box<Request>),
+    /// Run a task with the session ([`SessionTask`] lists what a task must not do).
+    /// Answered with [`Response::Done`] after it ran. Only with the `test-util` feature.
+    #[cfg(any(test, feature = "test-util"))]
+    WithSession(SessionTask),
+}
+
+/// A read's answer and the stop it was served in.
+///
+/// `stop_generation` is [`Session::stop_generation`] sampled in the same worker turn as
+/// the read, so it names the stop the answer describes even when the program stopped
+/// between an earlier [`Controller::status`] and the read. A front end that keys its
+/// stop-scoped ids by generation files the ids it makes from `value` under this one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stamped<T>
+{
+    /// The answer.
+    pub value: T,
+    /// The stop the answer belongs to.
+    pub stop_generation: u64,
+}
+
+impl<T> Stamped<T>
+{
+    /// The answer, without its stop.
+    pub fn into_value(self) -> T
+    {
+        self.value
+    }
+}
+
+/// The answer to a [`Request`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum Response
+{
+    /// The process was launched or attached.
+    Started(ProcessId),
+    /// The program runs; its stop will be published.
+    Resumed,
+    /// The program was killed; the event that records it.
+    Killed(StopEvent),
+    /// What a release did, or `None` when it did nothing: no process, or an attached
+    /// process that is running (the session's drop interrupts and detaches it).
+    Released(Option<Released>),
+    /// The snapshot asked for.
+    Status(Status),
+    /// The breakpoint just added.
+    Breakpoint(LogicalBreakpoint),
+    /// Every breakpoint, in id order.
+    Breakpoints(Vec<LogicalBreakpoint>),
+    /// What each part of a [`Request::EditBreakpoints`] did.
+    BreakpointEdits(BreakpointEdits),
+    /// The threads of the process.
+    Threads
+    {
+        /// Every thread, in the backend's order.
+        threads: Vec<ThreadId>,
+        /// The selected thread.
+        selected: Option<ThreadId>,
+    },
+    /// The selected thread's frames.
+    Backtrace
+    {
+        /// Innermost first.
+        frames: Vec<StackFrame>,
+        /// Index of the selected frame.
+        selected: usize,
+    },
+    /// One frame.
+    Frame(StackFrame),
+    /// The selected thread's registers.
+    Registers(Registers),
+    /// Bytes read from memory.
+    Memory(Vec<u8>),
+    /// The loaded images.
+    Images(Vec<LoadedImage>),
+    /// Rendered variables.
+    Values(Vec<RenderedValue>),
+    /// The result of evaluating a path.
+    Evaluation(Evaluation),
+    /// What the session knows about a stop.
+    StopDetails(StopDetails),
+    /// A thread's frames and their registers.
+    StackTrace(StackTrace),
+    /// The registers of one frame, or `None` past the end of the stack.
+    FrameRegisters(Option<FrameRegisters>),
+    /// Value-tree nodes.
+    ValueNodes(Vec<ValueNode>),
+    /// How many statics the main executable has, and the nodes of the slice asked for.
+    StaticNodes
+    {
+        /// Every static of the main executable.
+        total: usize,
+        /// The slice asked for.
+        nodes: Vec<ValueNode>,
+    },
+    /// The node a path evaluated to.
+    NodeEvaluation(NodeEvaluation),
+    /// The answer to the read of a [`Request::Stamped`], and the stop it was served in.
+    Stamped(Stamped<Box<Response>>),
+    /// The request was carried out.
+    Done,
+}
+
+/// Something the target did, published asynchronously by the controller thread.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ControllerEvent
+{
+    /// A resume succeeded: the program runs.
+    Continued
+    {
+        /// The one thread a step resumed, its peers left suspended; `None` when every
+        /// thread resumed ([`ResumeMode::Continue`]).
+        thread: Option<ThreadId>,
+    },
+    /// The program stopped (breakpoint, step, signal, fault, interrupt).
+    Stopped(StopEvent),
+    /// The program ended ([`StopEvent::is_terminal`]), on its own or by a kill.
+    Exited(StopEvent),
+    /// Waiting for the running program failed; the controller stops waiting until the
+    /// next resume.
+    WaitFailed(DebuggerError),
+    /// The launched program wrote to a captured stream ([`Controller::spawn_capturing`]).
+    /// Published in the order read, before the [`Exited`](Self::Exited) of its process
+    /// unless dropped by the queue bound (see `stdio.rs`).
+    Output(Output),
+    /// Queued [`Output`](Self::Output) was dropped at this position in the event stream
+    /// because the queue reached [`ControllerOptions::max_queued_output_bytes`].
+    OutputDropped
+    {
+        /// Number of output text bytes dropped at this point.
+        bytes: u64,
+    },
+}

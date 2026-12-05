@@ -107,6 +107,7 @@
 
 #![forbid(unsafe_code)]
 
+mod capture;
 mod error;
 #[cfg(any(test, feature = "test-util"))]
 pub mod mock;
@@ -115,6 +116,7 @@ mod types;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use capture::{CaptureEndpoints, CapturedStream, StdioCapture, StreamProbe};
 pub use error::{BackendError, BackendResult};
 pub use types::{
     DetachMode, Environment, FaultKind, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec,

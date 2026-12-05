@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
+use ferros_controller::{self as controller, ControllerEvent, Released, RenderedValue, StopDetails, ValueOrigin};
 use ferros_core::backend::{ImageRole as CoreImageRole, LoadedImage};
-use ferros_core::controller::{self, ControllerEvent, Released, RenderedValue, StopDetails, ValueOrigin};
 use ferros_core::{
     Address, Architecture, BackendError, BreakpointHit, BuildId, BuildIdentity, DebuggerError, FaultKind as CoreFaultKind,
     FrameId, FrameKind as CoreFrameKind, FrameStatus as CoreFrameStatus, LogicalBreakpoint, LogicalBreakpointId, Registers,

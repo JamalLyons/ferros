@@ -16,7 +16,7 @@
 //!
 //! A resume forgets the stop's frame ids and variable references ([`super::handles`]).
 
-use ferros_core::controller::{Controller, ResumeMode};
+use ferros_controller::{Controller, ResumeMode};
 use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{ContinueResponseBody, Request, ThreadArguments};
 

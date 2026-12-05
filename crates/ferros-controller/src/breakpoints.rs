@@ -3,7 +3,7 @@
 //! [`Request::EditBreakpoints`] is one edit however many parts it has: one interrupt,
 //! every deletion and addition applied at that stop, one resume.
 //!
-//! [`Session`](crate::session::Session) refuses to add, remove, enable or disable a
+//! [`Session`](ferros_core::session::Session) refuses to add, remove, enable or disable a
 //! breakpoint while the program is running. A front end sends those edits anyway.
 //!
 //! While a continue is in progress the worker interrupts, applies the edit, then
@@ -37,10 +37,11 @@ use std::collections::VecDeque;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use ferros_core::backend::StopEvent;
+use ferros_core::error::{DebuggerError, Result};
+use ferros_core::session::Session;
+
 use super::{Message, Request, Response, inspect};
-use crate::backend::StopEvent;
-use crate::error::{DebuggerError, Result};
-use crate::session::Session;
 
 /// How many wait slices an interrupt's stop is given before the edit fails.
 const INTERRUPT_WAIT_SLICES: u32 = 8;

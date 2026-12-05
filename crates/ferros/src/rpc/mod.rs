@@ -47,8 +47,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
+use ferros_controller::{ControllerEvent, ResumeMode};
 use ferros_core::StopEvent;
-use ferros_core::controller::{ControllerEvent, ResumeMode};
 use ferros_protocol::payloads::{Exited, State};
 use ferros_protocol::{ErrorCode, ErrorObject, EventData, ResponseData, Stop};
 use ferros_utils::warn;

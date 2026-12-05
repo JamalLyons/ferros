@@ -1,6 +1,6 @@
 //! Statics of the main executable: `globals`.
 
-use ferros_core::controller::ValueOrigin;
+use ferros_controller::ValueOrigin;
 use ferros_protocol::ResponseData;
 use ferros_protocol::payloads::{Globals as GlobalsData, StaticEntry};
 

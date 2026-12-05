@@ -5,8 +5,9 @@
 //! (named by its `event`). Constructors take the `ferros-core` and controller types the
 //! front ends already hold.
 
+use ferros_controller as controller;
+use ferros_controller::{Released, RenderedValue};
 use ferros_core::backend::LoadedImage;
-use ferros_core::controller::{self, Released, RenderedValue};
 use ferros_core::{
     Architecture, BuildIdentity, LogicalBreakpointId, ProcessId, Registers, SessionState, StopEvent, ThreadId,
 };

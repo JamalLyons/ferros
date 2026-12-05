@@ -10,19 +10,20 @@ Cargo workspace members under `crates/`, one purpose each:
 
 - `ferros`: CLI: REPL (`src/repl/`), JSON-lines and `ferros rpc` (`src/rpc/`), `ferros dap` (`src/dap/`). Names a platform crate only in `crates/ferros/src/platform.rs`.
 - `ferros-core`: portable engine. No OS API, no object-file format, no OS `cfg`, no `unsafe`.
+- `ferros-controller`: the `Controller` front ends hold: a worker thread that owns the `Session`. Depends on `ferros-core` only; held to core's rules (no OS, no format, no `unsafe`).
 - `ferros-macos`: macOS `Backend` and all Mach-O knowledge. The only crate allowed to use `unsafe`.
 - `ferros-tests`: fixture binaries, integration harness, tests that debug real processes.
 - `ferros-utils`: shared logging (`tracing`).
-- `ferros-protocol`: JSON contract v1 (envelopes, `stop`, `error`, payloads) and hand-written DAP types (`src/dap/`). Depends only on `ferros-core`, `serde`, `serde_json`.
+- `ferros-protocol`: JSON contract v1 (envelopes, `stop`, `error`, payloads) and hand-written DAP types (`src/dap/`). Depends only on `ferros-core`, `ferros-controller`, `serde`, `serde_json`.
 - `ferros-mir`: empty member, reserved for a future compiler-IR crate.
 - `ferros-ui`: parked TUI. Excluded from the workspace (root `Cargo.toml` `exclude`); does not build against the current engine.
 
 There is no `ferros-linux` or `ferros-windows` crate.
 
-Per-crate module maps (where each file is, which to open first): [`crates/ferros-core/AGENTS.md`](crates/ferros-core/AGENTS.md), [`crates/ferros-macos/AGENTS.md`](crates/ferros-macos/AGENTS.md), [`crates/ferros-tests/AGENTS.md`](crates/ferros-tests/AGENTS.md). They add no rules; Conventions below stay the contract.
+Per-crate module maps (where each file is, which to open first): [`crates/ferros-core/AGENTS.md`](crates/ferros-core/AGENTS.md), [`crates/ferros-controller/AGENTS.md`](crates/ferros-controller/AGENTS.md), [`crates/ferros-macos/AGENTS.md`](crates/ferros-macos/AGENTS.md), [`crates/ferros-tests/AGENTS.md`](crates/ferros-tests/AGENTS.md). They add no rules; Conventions below stay the contract.
 
 ## Key interfaces
-Read before changing engine behavior; module docs carry the contracts. One line each. File maps: [`crates/ferros-core/AGENTS.md`](crates/ferros-core/AGENTS.md), [`crates/ferros-macos/AGENTS.md`](crates/ferros-macos/AGENTS.md). Paths under `crates/`.
+Read before changing engine behavior; module docs carry the contracts. One line each. File maps: [`crates/ferros-core/AGENTS.md`](crates/ferros-core/AGENTS.md), [`crates/ferros-controller/AGENTS.md`](crates/ferros-controller/AGENTS.md), [`crates/ferros-macos/AGENTS.md`](crates/ferros-macos/AGENTS.md). Paths under `crates/`.
 
 | Interface | Path | What it is |
 |---|---|---|
@@ -35,7 +36,8 @@ Read before changing engine behavior; module docs carry the contracts. One line 
 | `session::location` | `ferros-core/src/session/location.rs` | `BreakpointLocation` to sites in the main executable. |
 | `session::stack` | `ferros-core/src/session/stack.rs` | `Session::stack_trace_with_registers`. |
 | `session::variables` and `values` | `ferros-core/src/session/variables.rs`, `ferros-core/src/values/` | Arguments, locals, typed values, value trees. |
-| `controller` | `ferros-core/src/controller/` | Worker owns `Session`. Drop kills a launch and detaches a stopped attach; a running attach is interrupted and detached by `Session`'s drop. |
+| `Controller` | `ferros-controller/src/` | Worker owns `Session`. Drop kills a launch and detaches a stopped attach; a running attach is interrupted and detached by `Session`'s drop. |
+| Output capture | `ferros-core/src/backend/capture.rs` | `StdioCapture` and `StreamProbe`: a platform's per-launch output endpoints, read by `ferros-controller`. |
 | `ferros-protocol` | `ferros-protocol/src/` | JSON contract v1 and hand-written DAP types. |
 | `ferros::rpc` | `ferros/src/rpc/` | JSON-lines and `ferros rpc` over `Controller`. |
 | `ferros::dap` | `ferros/src/dap/` | DAP server (`ferros dap`) over `Controller`. |
@@ -75,13 +77,13 @@ just test-crate ferros-core   # one crate
 just fmt-check
 just lint                     # clippy, warnings denied
 just check-boundary
-just public-api               # ferros-core's public API against crates/ferros-core/public-api.txt and public-api.default.txt
+just public-api               # ferros-core's and ferros-controller's public API against crates/<crate>/public-api.txt and public-api.default.txt
 just check                    # the six pre-commit checks below; changes no tracked file
 ```
 
 `just test`, `just test-integration`, and `just check` are quiet by default: passing tests print no per-test lines (doctests still print their short `running N tests` / `test result:` summary), and `just check` prints one line per step and saves each step's log as `target/check-logs/<step>.log`. If a step fails, it prints that log's last lines. Set `VERBOSE=1` for full output. Without it, `NEXTEST_PROFILE` selects the nextest profile for `just test` and `just test-integration`.
 
-Before committing, all six must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`, `just public-api`. `just check` runs exactly those six and changes no tracked file. A deliberate change to ferros-core's public API (`brew install cargo-public-api`) updates both snapshots with `just public-api bless` in the same commit.
+Before committing, all six must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`, `just public-api`. `just check` runs exactly those six and changes no tracked file. A deliberate change to ferros-core's or ferros-controller's public API (`brew install cargo-public-api`) updates that crate's two snapshots with `just public-api bless` in the same commit.
 
 Targeted loop while iterating (the `just` recipes take no filter). A bare filter matches any test whose name contains it; `-E 'test(=<area>::<name>)'` selects one test exactly:
 ```sh
@@ -124,7 +126,7 @@ Agents work in parallel git worktrees. A worktree not made by `wt switch -c` has
 Shared skills are the `vendor/agent-skills` submodule (`.claude/skills/<name>` symlinks). Do not commit a `just skills-sync` dirty submodule. Repo-local skills are `.agents/skills/<name>/SKILL.md`, invoked by `name`. Upkeep: [Agent skills](CONTRIBUTING.md#agent-skills).
 
 ## Conventions
-- Platform and format boundary: `crates/ferros-core` is platform-neutral and format-neutral: no OS dependency (`mach2`, `libproc`, `libc`), no OS `cfg` (`target_os`, `target_family`, `target_vendor`, `target_env`, a `unix`/`windows` predicate in `cfg`, `cfg!` or `cfg_attr`, or `std::os::unix` / `std::os::windows`), no `unsafe`, no object-file format knowledge. All macOS code, including Mach-O (`MH_MAGIC` scanning, `LC_SYMTAB`, compact unwind, `LC_UUID`), lives only in `crates/ferros-macos`. A future `ferros-linux` (ELF) or `ferros-windows` (PE/COFF) crate keeps its own OS and format code; it never enters `ferros-core` or the other platform crate. DWARF consumption stays in `ferros-core` behind a format-neutral trait. `ferros-core` sees images only through `objfile::ObjectFormat` and does not depend on the `object` crate. `just check-boundary` and `crates/ferros-tests/tests/platform_boundary.rs` enforce both halves per accepted [ADR 0001](docs/adr/0001-object-file-boundary.md): no OS crate, no OS `cfg`, no `unsafe`, no object-file parser dependency, no Mach-O text in core sources, comments included (`MH_MAGIC`, `LC_*`, `macho`/`Mach-O`, `nlist`, `__LINKEDIT`, `__unwind_info`, compact unwind, `dSYM`, and similar), and no macOS runtime text (`dylib`, `dyld`, `libunwind`, `libsystem_`, `unw_resume`, `__longjmp`, `xnu`, `_sigtramp`, `ucontext`, `mcontext`, `sigframe`, `uc_mcsize`): system libraries and signal frames come from `runtime::TargetRuntime`. The only `cfg(target_os)` switch outside the platform and test crates is `crates/ferros/src/platform.rs`.
+- Platform and format boundary: `crates/ferros-core` and `crates/ferros-controller` are platform-neutral and format-neutral (the rules below name core; `platform_boundary.rs` applies each to both): no OS dependency (`mach2`, `libproc`, `libc`), no OS `cfg` (`target_os`, `target_family`, `target_vendor`, `target_env`, a `unix`/`windows` predicate in `cfg`, `cfg!` or `cfg_attr`, or `std::os::unix` / `std::os::windows`), no `unsafe`, no object-file format knowledge. All macOS code, including Mach-O (`MH_MAGIC` scanning, `LC_SYMTAB`, compact unwind, `LC_UUID`), lives only in `crates/ferros-macos`. A future `ferros-linux` (ELF) or `ferros-windows` (PE/COFF) crate keeps its own OS and format code; it never enters `ferros-core` or the other platform crate. DWARF consumption stays in `ferros-core` behind a format-neutral trait. `ferros-core` sees images only through `objfile::ObjectFormat` and does not depend on the `object` crate. `just check-boundary` and `crates/ferros-tests/tests/platform_boundary.rs` enforce both halves per accepted [ADR 0001](docs/adr/0001-object-file-boundary.md): no OS crate, no OS `cfg`, no `unsafe`, no object-file parser dependency, no Mach-O text in core sources, comments included (`MH_MAGIC`, `LC_*`, `macho`/`Mach-O`, `nlist`, `__LINKEDIT`, `__unwind_info`, compact unwind, `dSYM`, and similar), and no macOS runtime text (`dylib`, `dyld`, `libunwind`, `libsystem_`, `unw_resume`, `__longjmp`, `xnu`, `_sigtramp`, `ucontext`, `mcontext`, `sigframe`, `uc_mcsize`): system libraries and signal frames come from `runtime::TargetRuntime`. The only `cfg(target_os)` switch outside the platform and test crates is `crates/ferros/src/platform.rs`.
 - `unsafe`: forbidden workspace-wide via `unsafe_code = "forbid"` in the root `Cargo.toml`. Only `crates/ferros-macos` permits it, for raw Mach FFI bindings.
 - Formatting: Governed by `rustfmt.toml`. Format all code with `just fmt`.
 - File maps: an implementation file under `crates/*/src/` longer than 1,000 lines (unit-test modules excepted) has a `Map of this file` heading (any level) in its leading `//!` docs. Any file with that heading lists `---- <section> ----` markers and their items in source order, matched by `// ---- <section> ----` lines in the file; `just check-boundary` fails otherwise.

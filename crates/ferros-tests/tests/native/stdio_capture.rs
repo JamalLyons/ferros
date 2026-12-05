@@ -7,10 +7,10 @@
 use std::io::Read;
 use std::time::Duration;
 
-use ferros_core::backend::StdioSpec;
-use ferros_core::controller::{
+use ferros_controller::{
     CaptureEndpoints, Controller, ControllerEvent, ControllerOptions, OutputStream, ResumeMode, StdioCapture, Target,
 };
+use ferros_core::backend::StdioSpec;
 use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent};
 use ferros_macos::launch::PipeCapture;
 use ferros_tests::transcript::{self, normalize};
@@ -330,7 +330,7 @@ fn probe_blocks_while_idle_and_wakes_on_data_and_eof()
         .write(true)
         .open(format!("/dev/fd/{fd}"))
         .expect("writer");
-    let probe: Arc<dyn ferros_core::controller::StreamProbe> = Arc::from(endpoints.stdout.probe.take().expect("probe"));
+    let probe: Arc<dyn ferros_controller::StreamProbe> = Arc::from(endpoints.stdout.probe.take().expect("probe"));
     assert_eq!(probe.unread().expect("unread"), 0);
 
     // Waiting on an idle stream stays blocked past the old 10 ms poll slice.

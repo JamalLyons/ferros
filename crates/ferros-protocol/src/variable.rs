@@ -5,7 +5,7 @@
 //! `children_handle`, `older_release_note`) stay `null` until the value-tree work fills
 //! them; they are in the contract already so adding them later does not change `version`.
 
-use ferros_core::controller::{RenderedValue, ValueOrigin};
+use ferros_controller::{RenderedValue, ValueOrigin};
 use serde::{Deserialize, Serialize};
 
 use crate::hex::HexAddress;

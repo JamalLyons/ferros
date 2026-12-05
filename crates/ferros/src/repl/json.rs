@@ -5,8 +5,8 @@
 
 use std::io::{self, Write};
 
+use ferros_controller::ControllerEvent;
 use ferros_core::ProcessId;
-use ferros_core::controller::ControllerEvent;
 use ferros_protocol::payloads::Started;
 use ferros_protocol::{ErrorEnvelope, ErrorObject, Event, EventData, Message, Response, ResponseData};
 

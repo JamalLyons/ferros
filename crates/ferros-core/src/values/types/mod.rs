@@ -56,9 +56,13 @@ use std::sync::{Arc, RwLock};
 
 use gimli::{DebuggingInformationEntry, EntriesTreeNode, RunTimeEndian};
 
+// Used only by `crate::test_util`; gated so a default build does not warn on them.
+#[cfg(any(test, feature = "test-util"))]
 pub use self::model::{
-    ArrayType, BaseEncoding, Composite, DieOffset, Discriminant, DiscriminantRange, Enumeration, Enumerator, FunctionType,
-    Member, PointerKind, PointerType, Qualifier, RustEnum, TemplateParam, Type, TypeId, TypeKind, Variant,
+    ArrayType, Composite, DiscriminantRange, Enumeration, Enumerator, FunctionType, Qualifier, TemplateParam,
+};
+pub use self::model::{
+    BaseEncoding, DieOffset, Discriminant, Member, PointerKind, PointerType, RustEnum, Type, TypeId, TypeKind, Variant,
 };
 use super::ImageValues;
 use super::release::RustRelease;

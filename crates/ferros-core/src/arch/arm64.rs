@@ -1,7 +1,7 @@
 //! 64-bit ARM (AArch64).
 
 use super::{Arch, UndefinedReturnAddress};
-use crate::backend::{BackendError, BackendResult};
+use crate::error::backend::{BackendError, BackendResult};
 use crate::types::{Address, Architecture, Registers};
 
 /// AArch64 architecture knowledge.

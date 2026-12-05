@@ -9,8 +9,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::{ExitSource, SignalContext, TargetRuntime, TrampolineFrame};
-use crate::symbols::unwind::MemoryAccess;
+use super::{ExitSource, MemoryAccess, SignalContext, TargetRuntime, TrampolineFrame};
 use crate::types::{Address, Architecture};
 
 /// The made-up runtime of the [module documentation](self).

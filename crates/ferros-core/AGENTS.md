@@ -5,13 +5,13 @@ Portable engine. Root [`AGENTS.md`](../../AGENTS.md) Conventions bind here (plat
 Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backend`).
 
 ## `src/`
-- `error.rs`: `DebuggerError`, and `SourceLookupError` (public as `symbols::SourceLookupError`; kept here so `error` names no module above it).
+- `error.rs`: `DebuggerError`, `BackendError` (public as `backend::BackendError`), and `SourceLookupError` (public as `symbols::SourceLookupError`); both kept here so `error` names no module above it.
 - `lib.rs`: module list, root re-exports, and `test_util` (`test-util` only): the type table, value formatter, printer trait, release window and stack unwinder that tests in other crates drive directly. `symbols/` and `values/` export only their `mod.rs` re-exports; their files are crate-internal.
 
 ## `src/session/`
 - `mod.rs`: `Session` and the process state machine.
 - `lifecycle.rs`: `launch`, `attach`, `detach`, `resume`, `kill`, `wait`.
-- `breakpoints.rs`: software-breakpoint table (file, function, address).
+- `breakpoints.rs`: software-breakpoint table (file, function, address), and `BreakpointBuilder::install`.
 - `stepping.rs`: step-over of software breakpoints.
 - `line_stepping.rs`: source-line step over, into, and out.
 - `location.rs`: `BreakpointLocation` to sites in the main executable.
@@ -64,7 +64,6 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 ## `src/backend/`
 - `mod.rs`: `Backend` trait.
 - `types.rs`: `StopEvent`, `LaunchSpec`, `LoadedImage`, `ResumeRequest`.
-- `error.rs`: `BackendError`.
 - `capture.rs`: `StdioCapture`, `StreamProbe`, `CapturedStream`, `CaptureEndpoints`: the per-launch output endpoints a platform makes for `ferros-controller`.
 - `mock/mod.rs`: `MockBackend`, `MockState`, `MockRegisters`, `arm64_registers` (`test-util`).
 - `mock/calls.rs`: `MockCall`, `MockCallKind`.
@@ -81,7 +80,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `mock.rs`: `MockObjectFormat` (`test-util`).
 
 ## `src/runtime/`
-- `mod.rs`: `TargetRuntime`. Set with `Session::with_runtime`; without one nothing is trapped.
+- `mod.rs`: `TargetRuntime`, and `MemoryAccess` (the unwinder's memory reader). Set with `Session::with_runtime`; without one nothing is trapped.
 - `mock.rs`: `MockRuntime` (`test-util`).
 
 ## `src/symbols/`
@@ -91,7 +90,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `lines.rs`: line tables (`file:line` to addresses and back).
 - `functions.rs`: function name to entry and post-prologue address.
 - `frames.rs`: compilation unit and logical frames for a lookup.
-- `unwind/mod.rs`: stack unwinder (`StackUnwinder`, `MemoryAccess`, outer walk, and register helpers).
+- `unwind/mod.rs`: stack unwinder (`StackUnwinder`, outer walk, and register helpers).
 - `unwind/cfi.rs`: DWARF CFI (`.eh_frame`, `.debug_frame`) evaluation.
 - `unwind/walk.rs`: unwind hints, instruction analysis, frame-pointer chain, and signal trampolines.
 - `demangle.rs`: Rust and C++ demangling.
@@ -104,7 +103,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 
 ## `src/breakpoints/`
 - `mod.rs`: breakpoint and watchpoint bookkeeping (`Session` owns the store).
-- `builder.rs`: breakpoint builder.
+- `builder.rs`: `BreakpointBuilder` (its `install` is in `session/breakpoints.rs`).
 
 ## `src/types/`
 - `mod.rs`: shared type re-exports.

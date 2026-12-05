@@ -8,7 +8,6 @@
 
 use crate::breakpoints::{BreakpointRequest, WatchpointAccess};
 use crate::error::{DebuggerError, Result};
-use crate::session::Session;
 use crate::types::{Address, Registers, ThreadId};
 
 /// Type alias for breakpoint condition functions.
@@ -264,49 +263,15 @@ impl BreakpointBuilder
         self
     }
 
-    /// Install the breakpoint using the configured options.
+    /// The request [`install`](Self::install) plants, once no option it cannot honor is set.
+    /// `install` is defined in `session` (`session/breakpoints.rs`), so this module names
+    /// no module above it (#549).
     ///
-    /// This method creates the breakpoint request and installs it with
-    /// [`Session::add_breakpoint`].
+    /// # Errors
     ///
-    /// A hit count, condition, thread filter, or command is not honored by the
-    /// breakpoint hit handler yet. If any is set, this returns an error before
-    /// anything is written to the target, instead of planting a breakpoint that
-    /// stops on every hit.
-    ///
-    /// ## Parameters
-    ///
-    /// - `session`: The session that owns the breakpoint table.
-    ///
-    /// ## Returns
-    ///
-    /// The `BreakpointId` of the newly installed breakpoint.
-    ///
-    /// ## Errors
-    ///
-    /// Returns an error if:
-    /// - A hit count, condition, thread filter, or command is set
-    ///   ([`DebuggerError::InvalidArgument`] naming the option)
-    /// - The session has no stopped process
-    /// - The request is a hardware breakpoint or watchpoint, which `Session` does not
-    ///   support yet
-    /// - Reading or writing the target's memory fails
-    ///
-    /// ## Example
-    ///
-    /// ```rust,no_run
-    /// use ferros_core::Session;
-    /// use ferros_core::breakpoints::builder::BreakpointBuilder;
-    /// use ferros_core::types::Address;
-    /// # fn example(session: &mut Session) -> ferros_core::Result<()> {
-    ///
-    /// # session.attach(ferros_core::types::ProcessId::from(12345))?;
-    /// let bp_id = BreakpointBuilder::software(Address::from(0x1000)).install(session)?;
-    /// println!("Installed breakpoint with ID: {}", bp_id.raw());
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn install(self, session: &mut Session) -> Result<crate::breakpoints::BreakpointId>
+    /// [`DebuggerError::InvalidArgument`] naming the first option set: a hit count, a
+    /// condition, a thread filter, or commands.
+    pub(crate) fn supported_request(&self) -> Result<BreakpointRequest>
     {
         let unsupported = [
             ("hit count", self.hit_count.is_some()),
@@ -319,7 +284,7 @@ impl BreakpointBuilder
                 "breakpoint {option} is not supported yet; install would ignore it"
             )));
         }
-        session.add_breakpoint(self.request)
+        Ok(self.request)
     }
 
     /// Get the underlying breakpoint request.

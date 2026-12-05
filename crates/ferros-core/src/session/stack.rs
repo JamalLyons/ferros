@@ -10,9 +10,10 @@ use super::images::SessionSymtab;
 use crate::backend::Backend;
 use crate::error::{DebuggerError, Result};
 use crate::objfile::{ImageProbe, MappedSymbols, ObjectFormat, TargetMemory};
+use crate::runtime::MemoryAccess;
 use crate::symbols::Symbolication;
 use crate::symbols::demangle::make_symbol_name;
-use crate::symbols::unwind::{MemoryAccess, StackUnwinder};
+use crate::symbols::unwind::StackUnwinder;
 use crate::types::{Address, FrameRegisters, MemoryRegion, StackFrame, StackTrace, SymbolName, SymbolSource, ThreadId};
 
 /// Cached stack trace for one thread within a single stop.

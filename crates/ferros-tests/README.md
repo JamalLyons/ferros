@@ -256,7 +256,7 @@ Environment switches:
 
 If a test fails with "task_for_pid was denied", the test executable is not signed with the
 entitlement. Run through `just test-integration` (or sign it with the `codesign` command the
-failure prints). If it is signed and still denied, check `DevToolsSecurity -status`.
+failure prints). If it is signed and still denied, run `just doctor`.
 
 ## Debuggee toolchains
 

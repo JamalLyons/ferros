@@ -248,11 +248,11 @@ Speed: a full scan of about 80 worktrees (280k files) takes about 1.8 s cold and
 <a id="developer-tools"></a>
 ### Developer tools
 
-`tools/ferros-dev` is one Swift package using system frameworks only (Foundation, and OSLog for `log-capture`; no package dependencies, so building needs no network): `ferros-dev <subcommand> [args]`, and `ferros-dev help` lists the subcommands. `just` recipes run it through `tools/ferros-dev/run.sh`, which builds the release binary only when it is missing or older than a file or directory under `tools/ferros-dev/Sources` or `Package.swift` (so deleting or renaming a source also rebuilds), then runs it; with nothing changed it starts in a few milliseconds.
+`tools/ferros-dev` is one Swift package using system frameworks only (Foundation, OSLog for `log-capture`, and Security for `doctor`; no package dependencies, so building needs no network): `ferros-dev <subcommand> [args]`, and `ferros-dev help` lists the subcommands. `just` recipes run it through `tools/ferros-dev/run.sh`, which builds the release binary only when it is missing or older than a file or directory under `tools/ferros-dev/Sources` or `Package.swift` (so deleting or renaming a source also rebuilds), then runs it; with nothing changed it starts in a few milliseconds.
 
 - `Sources/FerrosDevKit/`: shared helpers (process running, terminal output and tables, worktree discovery) and the router.
 - `Sources/ferros-dev/main.swift`: the subcommand table. A new subcommand is one file under `Sources/ferros-dev/Commands/` plus one line in that table; its tests go in `Tests/ferros-devTests/<Name>Tests.swift`.
-- Subcommands: `storage` (disk usage; see [Disk usage](#disk-usage)) and `reap` (`just kill-fixtures`: SIGKILL fixture processes whose executable is under this worktree's `target/`, or `--prefix <dir>`; `--dry-run` lists them). `reap` reads the process table (`proc_listallpids`, `proc_pidpath`), so worktree paths with spaces work, and a sibling worktree whose name shares a prefix (`wt` and `wt2`) is never matched. `log-capture` (`just log-capture`; see [Troubleshooting](#log-capture)) collects unified-log entries and crash reports for an integration run's time window.
+- Subcommands: `storage` (disk usage; see [Disk usage](#disk-usage)) and `reap` (`just kill-fixtures`: SIGKILL fixture processes whose executable is under this worktree's `target/`, or `--prefix <dir>`; `--dry-run` lists them). `reap` reads the process table (`proc_listallpids`, `proc_pidpath`), so worktree paths with spaces work, and a sibling worktree whose name shares a prefix (`wt` and `wt2`) is never matched. `log-capture` (`just log-capture`; see [Troubleshooting](#log-capture)) collects unified-log entries and crash reports for an integration run's time window. `doctor` (`just doctor`; see [Troubleshooting](#doctor)) checks signing, the debugger entitlement, task_for_pid access and toolchains.
 - `just test-tools` runs `swift test --package-path tools/ferros-dev` (XCTest). CI runs it in the `tools-macos` job.
 
 ---
@@ -289,6 +289,16 @@ Repo-local skills are not part of that submodule. They live in `.agents/skills/<
 ---
 
 ## 🩺 Troubleshooting
+
+<a id="doctor"></a>
+Start with `just doctor` (`ferros-dev doctor`). It checks, without sudo and without changing anything, and prints `pass`, `fail`, `warn` or `skip` per check with the command that fixes it:
+- `debugger-signature`, `debugger-entitlement`: `target/debug/ferros` has a valid signature (ad-hoc is fine) carrying the key in `crates/ferros-macos/ferros.entitlements`. A plain `cargo build` relinks it without the entitlement; fix: `just sign-debugger target/debug/ferros`. Skipped with a `just build` hint when it is not built.
+- `runner-copies`: the cargo runner's live cached signed copies (`<exe dir>/.ferros-runner/<exe>/signed/`, see below: the copy the cache's `.stamp` names, for executables that still exist) carry the entitlement. Skipped when there are none yet.
+- `taskport-rule`: the `system.privilege.taskport` authorization rule task_for_pid consults, read with `AuthorizationRightGet`. Passes for `allow` (what CI writes), for a rule that admits `_developer` members without a prompt, and for the macOS default (class `user`, group `_developer`, `authenticate-user`) in a session with a screen, where you approve the "Developer Tools Access" dialog once. Warns for that default in a session without a screen (SSH, CI): launches hang there. Fails for `deny`.
+- `devtools-security`, `developer-group`: `DevToolsSecurity -status` reports enabled, and you are in the group the taskport rule names (`_developer` by default).
+- `rustup`, `rust-toolchain` (the channel and components in `rust-toolchain.toml`), `nightly-rustfmt`, `cargo-nextest`, `just`, and `cargo-public-api` (a warning only): what `just setup` installs. Nothing is downloaded or built.
+
+It exits 1 when any check fails (warnings and skips do not), and also prints the macOS version and architecture. `just doctor --json` prints `{"checks":[{"detail","fix","id","status"}],"ok","schema","system":{"arch","os"}}` with sorted keys (`fix` is `null` when there is nothing to run); `--skip <id>` leaves a check out. The `integration-macos` CI job runs it as its "Debugging permission status" step.
 
 If a test fails with "task_for_pid was denied":
 - If not signed: run through `just test-integration` so the cargo runner signs the executable automatically.

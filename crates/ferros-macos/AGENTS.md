@@ -2,10 +2,11 @@
 
 macOS `Backend`, runtime, and all Mach-O knowledge. The only crate that allows `unsafe`. Root [`AGENTS.md`](../../AGENTS.md) Conventions bind here; this file only says where things are. The crate is `#![cfg(target_os = "macos")]`: it compiles empty elsewhere.
 
-Open first: `src/lib.rs` (launch, stops, resume, permissions), then `src/task/mod.rs`.
+Open first: `src/lib.rs` (`new_session` pairs `MachOFormat` with `MacOSBackend`; launch, stops, resume, permissions), then `src/task/mod.rs`.
 
 ## Modules (`src/`)
-- `task/`: `MacOSBackend`. `mod.rs`: struct and inherent API; `backend.rs`: `Backend` impl and `Drop`; `handler.rs`, `thread_actions.rs`, `ptrace.rs`, `state.rs`: helpers.
+- `lib.rs`: `new_session`.
+- `task/`: `MacOSBackend`. `mod.rs`: struct and inherent API; `backend.rs`: `Backend` impl and `Drop`; `handler.rs`, `thread_actions.rs`, `ptrace.rs`, `state.rs`: helpers. Mach task ports and exception messages live here; `posix_spawn` is `launch.rs`. `Backend::images` is `images.rs` (the dyld image list, not only the main executable).
 - `exception/`: the Mach exception loop. `run.rs`: loop and release of held exceptions; `messages.rs`: exception-port messages and replies; `stops.rs`: exceptions to stop records; `event.rs`: exception to `StopEvent`; `suspend.rs`: batches held behind a failed `task_suspend`; `fault_injector.rs`: test-only faults.
 - `birth.rs`: holds threads born during a resume (pthread entry traps).
 - `memory.rs`: `vm_read`/`vm_write`, regions, protection.

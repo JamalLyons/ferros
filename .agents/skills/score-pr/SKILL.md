@@ -44,7 +44,7 @@ Lead with the verdict (any fail is fail, else any review is review, else pass), 
 
 Evidence is a file and line, a command with its exit status and the head SHA, or a CI URL. Mark every status you changed from the script's `review` as "(judged)".
 
-During the first five scored PRs the verdict is advisory: report it, don't block on it. After that, a fail blocks merge until fixed or a reviewer records why it does not apply.
+During the first five scored PRs the verdict is advisory: report it, don't block on it. After that, a fail blocks merge until fixed or a reviewer records why it does not apply. `just test-scripts` tests the scorer.
 
 ## 4. Add a rule when the rubric missed something
 

@@ -2,7 +2,7 @@
 
 Integration test fixtures and test harness helpers for Ferros.
 
-## Quickstart
+## Minimal example
 
 Enough for the common case: one test that debugs a real fixture process. Read the reference
 sections below only when this does not cover your test.

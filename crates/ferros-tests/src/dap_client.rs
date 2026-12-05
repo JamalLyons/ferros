@@ -16,6 +16,7 @@
 //! tracks only fixtures, so the server is not registered with it.
 //!
 //! [`harness::run`]: crate::harness::run
+//! [`Tag`]: crate::harness::Tag
 //!
 //! ```ignore
 //! let _ = transcript::ferros_bin(); // build outside the deadline

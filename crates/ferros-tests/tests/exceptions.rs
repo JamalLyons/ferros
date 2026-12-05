@@ -478,26 +478,12 @@ fn failed_exception_suspend_during_detach_fails_detach_promptly()
     });
 }
 
-/// The `ps` state of `pid` (for example `S`, `R`, `T`, or `SX` while traced), empty if
-/// it does not exist.
-fn process_state(pid: u32) -> String
-{
-    let output = std::process::Command::new("/bin/ps")
-        .arg("-o")
-        .arg("stat=")
-        .arg("-p")
-        .arg(pid.to_string())
-        .output()
-        .expect("ps");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
 /// `pid` is alive, not stopped, not traced, and neither its task nor any of its
 /// threads is left suspended, sampled after a short while.
 fn assert_runs(pid: u32)
 {
     std::thread::sleep(Duration::from_millis(200));
-    let stat = process_state(pid);
+    let stat = harness::process_state(pid);
     assert!(!stat.is_empty(), "the target died");
     assert!(!stat.starts_with('T'), "the target was left stopped: {stat}");
     assert!(!stat.contains('X'), "the target was left traced: {stat}");

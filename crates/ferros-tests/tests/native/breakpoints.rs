@@ -10,7 +10,6 @@
 //! Acceptance criteria of issue #33 (AC1-AC8) are named in each test's doc comment.
 #![cfg(target_os = "macos")]
 
-use std::process::Command;
 use std::time::Duration;
 
 use ferros_core::{Address, BreakpointId, BreakpointRequest, DebuggerError, Session, SessionState, StopEvent, ThreadId};
@@ -102,24 +101,11 @@ fn run_to_exit(session: &mut Session)
     assert_eq!(session.state(), SessionState::Exited);
 }
 
-/// The `ps` state of `pid` (for example `S`, `R`, `T` or `Z`), empty if it does not exist.
-fn process_state(pid: u32) -> String
-{
-    let output = Command::new("/bin/ps")
-        .arg("-o")
-        .arg("stat=")
-        .arg("-p")
-        .arg(pid.to_string())
-        .output()
-        .expect("ps");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
 /// The process exists and is not stopped, sampled a few times.
 fn assert_running(pid: u32, what: &str)
 {
     for _ in 0..5 {
-        let state = process_state(pid);
+        let state = harness::process_state(pid);
         assert!(
             !state.is_empty() && !state.starts_with('T') && !state.starts_with('Z'),
             "{what}: the process is stopped or gone (state {state:?})"

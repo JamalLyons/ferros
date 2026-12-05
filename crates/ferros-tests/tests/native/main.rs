@@ -6,7 +6,8 @@
 //! its own `#![cfg(target_os = "macos")]`.
 //!
 //! `tests/exceptions.rs` stays a separate binary: two of its tests count this process's
-//! whole IPC space and would see the ports of tests in other modules.
+//! whole IPC space and would see the ports of tests in other modules. `tests/images.rs`
+//! does too: it clears and counts `ferros-macos`'s process-wide mapped UUID cache.
 
 mod backtrace;
 mod breakpoints;
@@ -24,7 +25,6 @@ mod fixture_staging;
 mod fixtures;
 mod frames;
 mod harness;
-mod images;
 mod lifecycle;
 mod live_breakpoints;
 mod macos_crate;

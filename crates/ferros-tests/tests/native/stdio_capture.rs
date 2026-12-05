@@ -469,7 +469,7 @@ fn a_detached_captured_program_keeps_writing()
         // Dozens of lines are written in this time; the first after the reader closed
         // would end the program.
         std::thread::sleep(Duration::from_millis(500));
-        let state = process_state(pid);
+        let state = harness::process_state(pid);
         assert!(
             !state.is_empty() && !state.starts_with('Z'),
             "the detached program died writing to its captured stdout (state {state:?})"
@@ -522,15 +522,4 @@ fn a_maximal_wait_slice_and_drain_timeout_run_a_captured_program_to_its_exit()
         );
         assert!(collected.stdout.ends_with("\nout: last line\n"));
     });
-}
-
-/// The `ps` state of `pid` (for example `S` or `Z`), empty if it does not exist.
-fn process_state(pid: u32) -> String
-{
-    let output = std::process::Command::new("/bin/ps")
-        .args(["-o", "stat=", "-p"])
-        .arg(pid.to_string())
-        .output()
-        .expect("ps");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }

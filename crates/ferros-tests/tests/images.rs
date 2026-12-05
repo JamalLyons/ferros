@@ -1,5 +1,10 @@
 //! Loader-reported image identity: the Mach-O UUID next to path and load address
 //! (issue #121), the mapped-header UUID cache (issue #182), and path aliasing (#347).
+//!
+//! Its own binary, not an area of `tests/native/`: the tests clear and count
+//! `ferros-macos`'s process-wide mapped UUID cache and header-read counter, which every
+//! other test that lists images also uses. Under plain `cargo test` those would share one
+//! process and race (issue #530).
 #![cfg(target_os = "macos")]
 
 use std::fmt::Write;

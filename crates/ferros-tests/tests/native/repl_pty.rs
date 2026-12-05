@@ -572,25 +572,13 @@ fn sigint_sent_directly_to_the_debuggee_remains_a_signal_stop()
 /// Ctrl-Z typed at a terminal.
 const CTRL_Z: &[u8] = b"\x1a";
 
-/// The `ps` state letters of `pid` (`T` means stopped), or `None` once it is gone.
-fn process_state(pid: u32) -> Option<String>
-{
-    let output = std::process::Command::new("/bin/ps")
-        .args(["-o", "state=", "-p"])
-        .arg(pid.to_string())
-        .output()
-        .expect("run ps");
-    let state = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (!state.is_empty()).then_some(state)
-}
-
 /// Wait until `ps` reports `pid` in a state starting with `letter`.
 fn wait_for_state(pid: u32, letter: char, text: impl Fn() -> String)
 {
     let deadline = Instant::now() + STEP_TIMEOUT;
     loop {
-        let state = process_state(pid);
-        if state.as_deref().is_some_and(|state| state.starts_with(letter)) {
+        let state = harness::process_state(pid);
+        if state.starts_with(letter) {
             return;
         }
         if Instant::now() >= deadline {

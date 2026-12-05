@@ -51,7 +51,7 @@ fn assert_failed_logical_release_rolls_back(delete: bool)
         } else {
             session.disable_logical_breakpoint(id)
         };
-        assert!(result.is_err());
+        assert!(matches!(result, Err(ferros_core::DebuggerError::Backend(error)) if error == write_error()));
         assert_eq!(session.logical_breakpoints(), logical_before);
         let after = session.breakpoints();
         assert_eq!(after.len(), before.len());

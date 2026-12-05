@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::arch::Arm64;
 use ferros_core::backend::{Backend, BackendError, ResumeRequest};
-use ferros_core::{BreakpointLocation, LaunchSpec, ProcessOwnership, SessionState, StopEvent};
+use ferros_core::{BreakpointLocation, DebuggerError, LaunchSpec, ProcessOwnership, SessionState, StopEvent};
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::{fixture, harness};
 
@@ -64,7 +64,11 @@ fn controller_drop_releases_a_running_attached_target()
 
         let interrupter = controller.interrupter();
         drop(controller);
-        assert!(interrupter.interrupt().is_err());
+        let after_drop = interrupter.interrupt();
+        assert!(
+            matches!(&after_drop, Err(DebuggerError::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe),
+            "{after_drop:?}"
+        );
 
         assert!(!harness::process_is_gone(pid.0), "target exited on controller drop");
         assert_eq!(target.try_wait().expect("check target status"), None);

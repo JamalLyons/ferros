@@ -562,25 +562,12 @@ fn line_in_an_inlined_function_names_that_function()
 /// Iterations for a `loop_counter` that must outlive the test (10 ms each).
 const LONG_LOOP: &str = "100000";
 
-/// The `ps` state of `pid`, or an empty string when it is gone.
-fn process_state(pid: u32) -> String
-{
-    let output = std::process::Command::new("/bin/ps")
-        .arg("-o")
-        .arg("stat=")
-        .arg("-p")
-        .arg(pid.to_string())
-        .output()
-        .expect("ps");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
 /// The process exists and is not stopped, sampled over a few `tick` calls: a trap left
 /// in `tick` would stop or kill it.
 fn assert_running(pid: u32, what: &str)
 {
     for _ in 0..5 {
-        let state = process_state(pid);
+        let state = harness::process_state(pid);
         assert!(
             !state.is_empty() && !state.starts_with('T') && !state.starts_with('Z'),
             "{what}: the process is stopped or gone (state {state:?})"

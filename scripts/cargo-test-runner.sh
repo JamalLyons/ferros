@@ -26,8 +26,16 @@
 #   FERROS_TEST_UNSIGNED=1  Run without the debugger entitlement. If the Cargo
 #                           artifact already has it, make a separate ad-hoc
 #                           signed copy without it.
+#   FERROS_RUNNER_SKIP=1    Exec the executable as Cargo built it, before any
+#                           signature check. `just test` sets it: those tests
+#                           need no entitlement, and checking costs about 30 ms
+#                           per test process (issue #530).
 
 set -eu
+
+if [ "${FERROS_RUNNER_SKIP:-}" = "1" ] && [ "$#" -ge 1 ] && [ "$1" != --prepare ]; then
+    exec "$@"
+fi
 
 if [ "$#" -lt 1 ]; then
     echo "cargo-test-runner: usage: $0 <executable> [args...]" >&2

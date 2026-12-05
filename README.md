@@ -148,6 +148,6 @@ Ferros draws inspiration from:
 
 **Ferros** — built from the same element as Rust.
 
-[⭐ Star us on GitHub](https://github.com/jamallyons/ferros) • [📖 Read the Docs](./docs) • [🐛 Report Issues](https://github.com/jamallyons/ferros/issues)
+[⭐ Star us on GitHub](https://github.com/jamallyons/ferros) • [Read the Docs](./docs) • [Report Issues](https://github.com/jamallyons/ferros/issues)
 
 </div>

@@ -213,11 +213,18 @@ test:
 # FERROS_BIN, so the tests that drive the CLI do not each run cargo and codesign
 # (`ferros_tests::transcript::ferros_bin`). A FERROS_BIN already set is used as is.
 # The start time (epoch seconds) goes to target/test-integration.start for `just log-capture`.
+# On macOS nextest runs under `ferros-dev reap --watch`: a fixture still running when it
+# exits is reported (pid, parent, start time, path), killed, and the recipe exits 86;
+# otherwise it exits with nextest's status. See "Leaked processes" in AGENTS.md.
 # Run the integration tests (real fixture processes, signed runner)
 test-integration:
     #!/usr/bin/env sh
     set -eu
     mkdir -p target && date +%s > target/test-integration.start
+    watch() { "$@"; }
+    if [ "$(uname -s)" = Darwin ]; then
+        watch() { sh tools/ferros-dev/run.sh reap --watch --prefix "${CARGO_TARGET_DIR:-target}" -- "$@"; }
+    fi
     if [ "$(uname -s)" = Darwin ] && [ -z "${FERROS_BIN:-}" ]; then
         # Ask cargo for the path, so a custom target dir or build target still works.
         exe=$(cargo build --quiet --package=ferros --bin=ferros --message-format=json \
@@ -237,7 +244,7 @@ test-integration:
     fi
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running integration tests..."
-        cargo nextest run -p ferros-tests
+        watch cargo nextest run -p ferros-tests
     else
         : "${NEXTEST_PROFILE:=quiet}"
         export NEXTEST_PROFILE
@@ -247,7 +254,7 @@ test-integration:
         else
             echo "Running integration tests..."
         fi
-        cargo nextest run $quiet_flag -p ferros-tests
+        watch cargo nextest run $quiet_flag -p ferros-tests
     fi
 
 # Debuggee releases the value formatters are tested against. The window runs from
@@ -261,6 +268,7 @@ fixture_older := "1.91"
 # Run the value integration areas with fixtures built by another debuggee toolchain:
 # oldest, middle, pinned, stable (newest), older (below the window: `values_release` only),
 # or a rustup toolchain name for Rust 1.85 or newer. The debugger uses rust-toolchain.toml.
+# Runs under `ferros-dev reap --watch` on macOS, as `test-integration` does.
 test-values WHICH="pinned":
     #!/usr/bin/env sh
     set -eu
@@ -275,8 +283,14 @@ test-values WHICH="pinned":
     esac
     rustup toolchain install "$toolchain" --profile minimal --no-self-update
     echo "Value areas ($filter) with a separate fixture build for rustup toolchain $toolchain..."
+    watch() { "$@"; }
+    if [ "$(uname -s)" = Darwin ]; then
+        watch() { sh tools/ferros-dev/run.sh reap --watch --prefix "${CARGO_TARGET_DIR:-target}" -- "$@"; }
+    fi
     # Keep Cargo's shared target cache. Each test binary embeds its own fixture build path.
-    FERROS_FIXTURE_TOOLCHAIN="$toolchain" cargo nextest run -p ferros-tests --test native "$filter"
+    FERROS_FIXTURE_TOOLCHAIN="$toolchain"
+    export FERROS_FIXTURE_TOOLCHAIN
+    watch cargo nextest run -p ferros-tests --test native "$filter"
 
 # Move the primary checkout's vendor/agent-skills submodule to the latest origin/trunk and run
 # its install.sh, which links every skill into the global skill directories (Claude Code,

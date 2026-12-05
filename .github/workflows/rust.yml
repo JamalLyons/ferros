@@ -220,11 +220,15 @@ jobs:
         name: integration-log-capture
         path: target/log-capture/
         if-no-files-found: warn
+    # The recipes above run nextest under `ferros-dev reap --watch`, which reports and kills
+    # a leaked fixture and fails the step (exit 86). This backstop covers a test step that
+    # timed out or was cancelled before its watcher could: kill what is left and fail.
     - name: No fixture process left behind
       if: always()
       run: |
-        if leaked=$(pgrep -fl ferros-fixture-); then
-          echo "Found leaked fixture processes:" >&2
+        leaked=$(sh tools/ferros-dev/run.sh reap)
+        if [ -n "$leaked" ]; then
+          echo "::error title=leaked fixtures::fixture processes outlived the test step"
           printf '%s\n' "$leaked" >&2
           exit 1
         fi
@@ -270,11 +274,15 @@ jobs:
     - name: Below the window
       if: matrix.fixture == 'oldest'
       run: just test-values older
+    # The recipes above run nextest under `ferros-dev reap --watch`, which reports and kills
+    # a leaked fixture and fails the step (exit 86). This backstop covers a test step that
+    # timed out or was cancelled before its watcher could: kill what is left and fail.
     - name: No fixture process left behind
       if: always()
       run: |
-        if leaked=$(pgrep -fl ferros-fixture-); then
-          echo "Found leaked fixture processes:" >&2
+        leaked=$(sh tools/ferros-dev/run.sh reap)
+        if [ -n "$leaked" ]; then
+          echo "::error title=leaked fixtures::fixture processes outlived the test step"
           printf '%s\n' "$leaked" >&2
           exit 1
         fi

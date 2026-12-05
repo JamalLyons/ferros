@@ -20,6 +20,7 @@ extension Commands {
 enum Reap {
     static let usage = """
         usage: ferros-dev reap [--prefix <dir>] [--dry-run]
+               ferros-dev reap --watch [--prefix <dir>] -- <command> [args...]
 
         Kills (SIGKILL) every process whose executable path starts with <dir> and contains
         /ferros-fixture-, printing `killed <pid> <path>` for each. Exits 0 when nothing
@@ -31,6 +32,8 @@ enum Reap {
                           Matched as a whole directory: /a/wt/target never matches
                           /a/wt2/target. Symlinks are resolved, as the process table does.
           --dry-run       print `would kill <pid> <path>` instead of killing
+          --watch         run <command>, then report and kill the fixtures it leaked;
+                          see `ferros-dev reap --watch --help`
         """
 
     struct Options: Equatable {
@@ -133,6 +136,7 @@ enum Reap {
     }
 
     static func main(_ args: [String]) -> Int32 {
+        if Watch.requested(args) { return Watch.main(args) }
         let o: Options
         do {
             o = try parse(args)

@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🦀 Ferros
+# Ferros
 
 **A Rust-native debugger built from the same element as Rust itself.**
 

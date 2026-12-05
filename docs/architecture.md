@@ -292,7 +292,7 @@ registers read through the `Backend`. It never runs target code.
   only for releases from `OLDEST_SUPPORTED` (about one year back) to the newest stable. A
   standard library value from a unit an older rustc compiled shows its raw fields and a
   note naming that release instead of a possibly wrong pretty form.
-- **Paths** ([`values/path.rs`](../crates/ferros-core/src/values/path.rs)): parses
+- **Paths** ([`values/path/`](../crates/ferros-core/src/values/path/mod.rs)): parses
   `print <path>` (fields, `.0`, enum variant fields, `[n]` and map-key indexes, `*`,
   parentheses, qualified static names) and evaluates it to a typed place, from memory
   where it can, so paths into large values work. Lookup compares target bytes and is

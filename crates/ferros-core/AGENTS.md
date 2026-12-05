@@ -42,7 +42,9 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `format.rs`: text for `locals`, `print`, and `globals` (`ferros/src/repl/commands/`).
 - `tree.rs`: value-tree nodes and paged children.
 - `statics.rs`: static index (fixed-address variables, not thread-locals).
-- `path.rs`: `print <path>` parsing.
+- `path/mod.rs`: parsed `print <path>` (`Path`, `PathError`).
+- `path/parse.rs`: path grammar and parser.
+- `path/eval.rs`: path evaluation against a stopped program.
 - `release.rs`: rustc release window for std layouts (`OLDEST_SUPPORTED`).
 - `pretty/mod.rs`: `PrettyPrinter` and `PRINTERS`.
 - `pretty/enums.rs`: enum printers.
@@ -68,7 +70,12 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `mod.rs`: `Backend` trait.
 - `types.rs`: `StopEvent`, `LaunchSpec`, `LoadedImage`, `ResumeRequest`.
 - `error.rs`: `BackendError`.
-- `mock.rs`: `MockBackend` (`test-util`).
+- `mock/mod.rs`: `MockBackend`, `MockState`, `MockRegisters`, `arm64_registers` (`test-util`).
+- `mock/calls.rs`: `MockCall`, `MockCallKind`.
+- `mock/memory.rs`: mock memory map and byte read/write helpers.
+- `mock/script.rs`: `MockStop`, scripted stop effects, races, interrupts, and injected failures.
+- `mock/backend.rs`: `Backend` implementation for `MockBackend`.
+- `mock/tests.rs`: `MockBackend` unit tests.
 
 ## `src/objfile/`
 - `mod.rs`: `ObjectFormat` (ADR 0001).

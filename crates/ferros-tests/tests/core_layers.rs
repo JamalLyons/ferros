@@ -6,7 +6,8 @@
 //! files a load reads (`LoadInputs`). `symbols` (DWARF) sits on both. `values` (types,
 //! statics, value formatting) sits on `symbols`: it keeps its per-image indexes in the
 //! image's opaque extension slot, so `symbols` never names it. Each row of [`LAYERS`]
-//! names a module and the modules it must not name.
+//! names a module and the modules it must not name. `error`, `backend` and `arch` sit below
+//! `objfile` (it returns `error` results), so they must not reach `objfile` or above (#545).
 //!
 //! A module is named by a `crate::` path (including a `use crate::{...}` group and an
 //! intra-doc link), by a `super::` chain that climbs to the crate root, or by a crate-root
@@ -25,7 +26,44 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("types", &["objfile", "symbols", "values"]),
     ("objfile", &["symbols", "values"]),
     ("symbols", &["values"]),
+    // `objfile` uses `error`, `error` uses `backend`, and `backend` and `arch` use each
+    // other and `types`. None of them may reach back up to `objfile` or above. `error` still
+    // links `session` in its docs, so `session` is left out of its row (#545).
+    (
+        "error",
+        &["objfile", "symbols", "values", "runtime", "breakpoints", "controller"],
+    ),
+    (
+        "backend",
+        &[
+            "error",
+            "symbols",
+            "values",
+            "runtime",
+            "breakpoints",
+            "session",
+            "controller",
+        ],
+    ),
+    (
+        "arch",
+        &[
+            "error",
+            "symbols",
+            "values",
+            "runtime",
+            "breakpoints",
+            "session",
+            "controller",
+        ],
+    ),
 ];
+
+/// Whether `relative` (a path under `src/`) is in module `module`: `module/...` or `module.rs`.
+fn in_module(relative: &Path, module: &str) -> bool
+{
+    relative.starts_with(module) || relative == Path::new(&format!("{module}.rs"))
+}
 
 fn core_src() -> PathBuf
 {
@@ -378,8 +416,7 @@ fn layer_violations(lib: &str, files: &[(PathBuf, String)]) -> Vec<String>
             .flat_map(|&module| root_reexports(lib, module).into_iter().map(move |name| (name, module)))
             .collect();
         for (relative, text) in files {
-            let in_lower = relative.starts_with(lower) || relative == Path::new(&format!("{lower}.rs"));
-            if !in_lower {
+            if !in_module(relative, lower) {
                 continue;
             }
             for (line, name) in root_names(text, depth(relative)) {
@@ -418,7 +455,7 @@ fn core_modules_respect_their_layers()
         .collect();
     for &(lower, _) in LAYERS {
         assert!(
-            files.iter().any(|(relative, _)| relative.starts_with(lower)),
+            files.iter().any(|(relative, _)| in_module(relative, lower)),
             "no files found for layer `{lower}`"
         );
     }
@@ -560,6 +597,53 @@ fn layer_check_flags_symbols_naming_values()
             "crates/ferros-core/src/symbols/doc_link.rs:1: `symbols` must not name `values` (via `values`)",
             "crates/ferros-core/src/symbols/climb.rs:1: `symbols` must not name `values` (via `values`)",
             "crates/ferros-core/src/symbols/reexport.rs:1: `symbols` must not name `values` (via `FormatOptions`)",
+        ]
+    );
+}
+
+#[test]
+fn layer_check_flags_error_naming_a_higher_module()
+{
+    const LIB: &str =
+        "pub mod error;\npub mod symbols;\npub use symbols::SymbolCache;\npub use error::{DebuggerError, Result};\n";
+    const FILES: &[(&str, &str)] = &[
+        (
+            "error.rs",
+            "use crate::symbols::SourceLookupError;\nfn f(_: crate::SymbolCache) {}\n",
+        ),
+        (
+            "error.rs",
+            "/// [`ObjectFormat`](crate::objfile::ObjectFormat)\nuse crate::values::Path;\n",
+        ),
+        (
+            "backend/error.rs",
+            "use crate::error::DebuggerError;\nuse super::super::runtime::TargetRuntime;\n",
+        ),
+        ("arch/mod.rs", "use super::session::Session;\n"),
+        // Allowed: `error` naming `backend`, a doc link to `session`, its own submodule,
+        // and `objfile` and `symbols` naming `error`.
+        (
+            "error.rs",
+            "use crate::backend::BackendError;\n/// [`Session`](crate::session::Session)\nuse \
+             self::source_lookup::SourceLookupError;\n",
+        ),
+        ("objfile/mapping.rs", "use crate::error::{DebuggerError, Result};\n"),
+        ("symbols/mod.rs", "pub use crate::error::source_lookup::SourceLookupError;\n"),
+    ];
+    let files: Vec<(PathBuf, String)> = FILES
+        .iter()
+        .map(|&(path, text)| (PathBuf::from(path), text.to_owned()))
+        .collect();
+    assert_eq!(
+        layer_violations(LIB, &files),
+        vec![
+            "crates/ferros-core/src/error.rs:1: `error` must not name `symbols` (via `symbols`)",
+            "crates/ferros-core/src/error.rs:2: `error` must not name `symbols` (via `SymbolCache`)",
+            "crates/ferros-core/src/error.rs:1: `error` must not name `objfile` (via `objfile`)",
+            "crates/ferros-core/src/error.rs:2: `error` must not name `values` (via `values`)",
+            "crates/ferros-core/src/backend/error.rs:1: `backend` must not name `error` (via `error`)",
+            "crates/ferros-core/src/backend/error.rs:2: `backend` must not name `runtime` (via `runtime`)",
+            "crates/ferros-core/src/arch/mod.rs:1: `arch` must not name `session` (via `session`)",
         ]
     );
 }

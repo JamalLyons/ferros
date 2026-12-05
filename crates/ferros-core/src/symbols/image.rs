@@ -47,8 +47,8 @@ use once_cell::sync::OnceCell;
 use super::cache::Symbolication;
 use super::frames::{DwarfFrames, FrameIndex};
 use super::functions::FunctionIndex;
-use super::lines::{LineIndex, SourceLookupError};
-use super::{OwnedDwarf, OwnedReader};
+use super::lines::LineIndex;
+use super::{OwnedDwarf, OwnedReader, SourceLookupError};
 use crate::error::{DebuggerError, Result};
 use crate::objfile::{
     DebugInfoRetry, DebugSections, ImageContents, ImageMapping, ImageSlice, LoadInputs, SectionData, UnwindHints,

@@ -204,7 +204,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     ///
     /// For the return-address column, `SameValue` means "still in `x30`", and so does
     /// `Undefined` when the target's
-    /// [`undefined_return_address`](Arch::undefined_return_address) is
+    /// [`undefined_return_address`](crate::arch::Arch::undefined_return_address) is
     /// [`LinkRegister`](UndefinedReturnAddress::LinkRegister) (toolchains whose CIEs leave
     /// that column undefined in the initial row): before the prologue saves it the return
     /// address is the link register, if this frame's `x30` is known (the innermost frame).

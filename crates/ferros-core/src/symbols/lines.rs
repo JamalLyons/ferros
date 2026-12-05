@@ -38,12 +38,13 @@
 //!
 //! # Map of this file
 //!
-//! - `---- Errors and skips ----`: `SourceLookupError`, `SkippedDebugInfo`, `merge_skipped`, `warn_skipped`.
+//! - `---- Errors and skips ----`: `SourceLookupError`, `SkippedDebugInfo`.
 //! - `---- Results ----`: `LineAddresses`, `AddressLine`.
 //! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build`; `row_at`.
 //! - `---- Path rendering and normalization ----`: `render_file`, `normalize_path`.
 //! - `---- impl BinaryImage ----`: `line_index`, `skipped_debug_info`, `line_addresses`,
-//!   `line_at_address`, `statement_at_address`.
+//!   `line_at_address`, `statement_at_address`; then the skip helpers `merge_skipped`,
+//!   `warn_skipped`.
 //! - `---- Synthetic DWARF and tests ----`: synthetic DWARF writer for tests, then `mod tests`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

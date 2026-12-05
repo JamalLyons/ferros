@@ -17,11 +17,12 @@
 //! In source order:
 //!
 //! - `---- MemoryCache ----`: page cache over `read_memory`; `invalidate_range` after writes.
-//! - `---- Reads ----`: `read_memory`, `read_memory_into`, `read_checked_span`.
+//! - `---- Reads ----`: `read_memory`.
 //! - `---- Writes ----`: `write_memory`, `write_memory_all_or_nothing`, then the `write_with_*` /
 //!   `write_restoring*` / `restore_failed_write` helpers that make text writable, write, restore
 //!   protection, and roll back a partial write; `flush_caches` after a code write.
-//! - `---- get_memory_regions ----`: the region map.
+//! - `---- get_memory_regions ----`: the region map, then the read helpers `read_memory_into`
+//!   and `read_checked_span`.
 //! - `---- Hexdump and search ----`: `format_hexdump`, `hexdump_memory`, `find_pattern`.
 //! - `---- MemoryProtectionGuard ----`: RAII protection change (`make_writable`, `with_protection`, `restore`).
 //! - `---- Region checks ----`: `ensure_readable_span`, `ensure_range*`, `region_for_address`, region names.

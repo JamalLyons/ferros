@@ -103,14 +103,6 @@ fn group_items(body: &str) -> Vec<&str>
     items
 }
 
-/// The first segment of each top-level item of a `use` group body.
-fn group_heads(body: &str) -> Vec<&str>
-{
-    let mut heads: Vec<&str> = group_items(body).into_iter().map(leading_ident).collect();
-    heads.retain(|head| !head.is_empty());
-    heads
-}
-
 fn push_masked(text: &str, out: &mut String)
 {
     for c in text.chars() {
@@ -280,18 +272,18 @@ fn heads_after(path: &str, climbed: Option<usize>, depth: usize, out: &mut Vec<S
             (&path[len..], climbed + supers)
         }
     };
-    if climbed == depth {
-        if path.starts_with('{') {
-            out.extend(group_heads(group_body(path)).into_iter().map(str::to_owned));
-        } else {
-            let head = leading_ident(path);
-            if !head.is_empty() {
-                out.push(head.to_owned());
-            }
-        }
-    } else if climbed < depth && path.starts_with('{') {
+    if climbed > depth {
+        return;
+    }
+    if path.starts_with('{') {
+        // Each item continues the climb: `self::` stays, `super::` climbs further.
         for item in group_items(group_body(path)) {
             heads_after(item, Some(climbed), depth, out);
+        }
+    } else {
+        let head = leading_ident(path);
+        if climbed == depth && !head.is_empty() {
+            out.push(head.to_owned());
         }
     }
 }
@@ -451,6 +443,10 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
             "use crate::{\n    /* note, {fake} */\n    objfile::ObjectFormat,\n};\n",
         ),
         ("types/split_climb.rs", "use super::{super::symbols::X};\n"),
+        (
+            "types/self_in_group.rs",
+            "use super::super::{self::symbols::X};\nuse crate::{self::objfile::Y};\n",
+        ),
         ("types/d.rs", "/// [`ObjectFormat`](crate::objfile::ObjectFormat)\n"),
         ("types/mod.rs", "fn f(_: &super::objfile::ImageMapping) {}\n"),
         ("objfile/e.rs", "fn f(_: crate::SymbolCache) {}\n"),
@@ -500,6 +496,8 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
             "crates/ferros-core/src/types/grouped_comment.rs:1: `types` must not name `symbols` (via `symbols`)",
             "crates/ferros-core/src/types/grouped_block_comment.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/types/split_climb.rs:1: `types` must not name `symbols` (via `symbols`)",
+            "crates/ferros-core/src/types/self_in_group.rs:1: `types` must not name `symbols` (via `symbols`)",
+            "crates/ferros-core/src/types/self_in_group.rs:2: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/types/d.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/types/mod.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/objfile/e.rs:1: `objfile` must not name `symbols` (via `SymbolCache`)",

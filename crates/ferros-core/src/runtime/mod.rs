@@ -35,10 +35,9 @@ use std::sync::Arc;
 use crate::error::Result;
 use crate::types::{Address, Architecture};
 
-/// Minimal memory accessor required for stack unwinding and for reading a signal frame.
-///
-/// Defined here, below `symbols`, so the unwinder and [`TargetRuntime`] share it without
-/// `runtime` naming `symbols` (#549).
+// Defined here, below `symbols`, so the unwinder and `TargetRuntime` share it without
+// `runtime` naming `symbols` (#549).
+/// Minimal memory accessor required for stack unwinding.
 ///
 /// Implementations return an error for unreadable addresses rather than panicking.
 pub trait MemoryAccess

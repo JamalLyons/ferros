@@ -605,6 +605,74 @@ fn core_module_graph_has_no_cycles()
     );
     let report = cycle_report(&edges);
     assert!(report.is_empty(), "\nferros-core module cycles:\n{}", report.join("\n"));
+    let upward = upward_edges(&edges, LAYER_ORDER);
+    assert!(
+        upward.is_empty(),
+        "\nferros-core imports against the layer order:\n{}",
+        upward.join("\n")
+    );
+}
+
+/// ferros-core's top-level modules, lowest first. A module imports only modules before it.
+const LAYER_ORDER: &[&str] = &[
+    "types",
+    "error",
+    "arch",
+    "backend",
+    "objfile",
+    "runtime",
+    "symbols",
+    "values",
+    "breakpoints",
+    "session",
+];
+
+/// Every edge whose target is not below its source in `order`, with its `file:line`.
+fn upward_edges(edges: &[Edge], order: &[&str]) -> Vec<String>
+{
+    let rank = |module: &str| order.iter().position(|&layer| layer == module);
+    edges
+        .iter()
+        .filter(|edge| match (rank(&edge.from), rank(&edge.to)) {
+            (Some(from), Some(to)) => to >= from,
+            _ => true,
+        })
+        .map(|edge| {
+            // Built in pieces: one `format!` with every argument trips `large_stack_arrays`.
+            let mut line = format!("{} -> {} (crates/ferros-core/src/{})", edge.from, edge.to, edge.at);
+            write!(line, ": `{}` is not below `{}`", edge.to, edge.from).expect("write diagnostic");
+            line
+        })
+        .collect()
+}
+
+#[test]
+fn layer_order_lists_every_module_and_flags_an_upward_edge()
+{
+    let lib = fs::read_to_string(core_src().join("lib.rs")).expect("read lib.rs");
+    let mut listed: Vec<&str> = LAYER_ORDER.to_vec();
+    listed.sort_unstable();
+    assert_eq!(
+        listed.join(" "),
+        top_modules(&lib).join(" "),
+        "LAYER_ORDER and lib.rs modules differ"
+    );
+    let edges = vec![
+        Edge {
+            from: "objfile".into(),
+            to: "error".into(),
+            at: "objfile/mapping.rs:5".into(),
+        },
+        Edge {
+            from: "arch".into(),
+            to: "objfile".into(),
+            at: "arch/mod.rs:9".into(),
+        },
+    ];
+    assert_eq!(
+        upward_edges(&edges, LAYER_ORDER),
+        vec!["arch -> objfile (crates/ferros-core/src/arch/mod.rs:9): `objfile` is not below `arch`"]
+    );
 }
 
 #[test]

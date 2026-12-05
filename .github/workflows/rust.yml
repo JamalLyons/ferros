@@ -197,10 +197,27 @@ jobs:
         name: integration-junit
         path: target/nextest/ci/junit.xml
         if-no-files-found: warn
-    - name: Authorization log
+    # Unified-log entries of taskgated, taskgated-helper, authd, SecurityAgent and amfid, and
+    # ferros/fixture crash reports, for exactly the test window (`just test-integration` wrote
+    # its start to target/test-integration.start). tools/ferros-dev/run.sh builds the tool
+    # with the runner's Xcode swift. A partial capture warns instead of failing the job.
+    - name: Capture authorization log and crash reports
       if: always()
       run: |
-        log show --last 3m --style compact --predicate 'process == "taskgated" OR process == "taskgated-helper" OR process == "authd" OR process == "SecurityAgent"' | tail -n 40 || true
+        if ! just log-capture; then
+          echo "::warning title=log-capture::log capture failed or was partial; see this step's output and target/log-capture/capture.txt"
+        fi
+        if [ -f target/log-capture/log.txt ]; then
+          echo "Last 40 entries:"
+          tail -n 40 target/log-capture/log.txt
+        fi
+    - name: Upload log capture
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: integration-log-capture
+        path: target/log-capture/
+        if-no-files-found: warn
     - name: No fixture process left behind
       if: always()
       run: |

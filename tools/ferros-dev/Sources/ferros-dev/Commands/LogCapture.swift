@@ -63,7 +63,10 @@ enum LogCapture {
     /// Crash report directories, the user's first. The system one is readable by members
     /// of _analyticsusers (administrators); unreadable directories are skipped.
     static var reportDirectories: [String] {
-        [NSHomeDirectory() + "/Library/Logs/DiagnosticReports", "/Library/Logs/DiagnosticReports"]
+        // Retired/ too: macOS may move a report there before the capture runs; the
+        // modification-time window still keeps older retired reports out.
+        ["\(NSHomeDirectory())/Library/Logs/DiagnosticReports", "/Library/Logs/DiagnosticReports"]
+            .flatMap { [$0, $0 + "/Retired"] }
     }
 
     enum Source: String, Equatable {
@@ -310,6 +313,7 @@ enum LogCapture {
         let predicate = NSPredicate(format: "process IN %@", processes)
         var result: [Entry] = []
         for e in try store.getEntries(at: store.position(date: since), matching: predicate) {
+            if e.date > until { break } // entries come in time order
             guard let p = e as? OSLogEntryFromProcess, inWindow(e.date, since: since, until: until) else { continue }
             var kind = "log", level = "", subsystem = "", category = ""
             switch e {

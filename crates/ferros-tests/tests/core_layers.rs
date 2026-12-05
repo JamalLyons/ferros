@@ -320,7 +320,15 @@ fn root_names(text: &str, depth: usize) -> Vec<(usize, String)>
             Some(_) => heads_after(rest, Some(0), depth, &mut heads),
         }
         names.extend(heads.into_iter().map(|head| (line, head)));
-        at += len;
+        // Skip a following `{...}` group too: `heads_after` already followed the climb into
+        // it, and rescanning an inner `super::` chain from zero would misreport it.
+        let after = &rest[len..];
+        at += len
+            + if after.starts_with('{') {
+                group_body(after).len() + 2
+            } else {
+                0
+            };
     }
     names
 }
@@ -444,6 +452,10 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
         ),
         ("types/split_climb.rs", "use super::{super::symbols::X};\n"),
         (
+            "types/inner_chain.rs",
+            "use super::{super::super::symbols::Overshoot};\nuse self::{super::super::symbols::Once};\n",
+        ),
+        (
             "types/self_in_group.rs",
             "use super::super::{self::symbols::X};\nuse crate::{self::objfile::Y};\n",
         ),
@@ -496,6 +508,7 @@ fn layer_check_flags_each_way_of_naming_a_higher_module()
             "crates/ferros-core/src/types/grouped_comment.rs:1: `types` must not name `symbols` (via `symbols`)",
             "crates/ferros-core/src/types/grouped_block_comment.rs:1: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/types/split_climb.rs:1: `types` must not name `symbols` (via `symbols`)",
+            "crates/ferros-core/src/types/inner_chain.rs:2: `types` must not name `symbols` (via `symbols`)",
             "crates/ferros-core/src/types/self_in_group.rs:1: `types` must not name `symbols` (via `symbols`)",
             "crates/ferros-core/src/types/self_in_group.rs:2: `types` must not name `objfile` (via `objfile`)",
             "crates/ferros-core/src/types/d.rs:1: `types` must not name `objfile` (via `objfile`)",

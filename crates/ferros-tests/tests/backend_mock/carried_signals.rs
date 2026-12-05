@@ -337,7 +337,10 @@ fn unstarted_step_over_elsewhere_keeps_a_stopped_handlers_rendezvous()
                     message: "step failed".into(),
                 },
             );
-            assert!(session.resume().is_err());
+            assert!(matches!(
+                session.resume(),
+                Err(ferros_core::DebuggerError::Backend(BackendError::Os { code: 5, .. }))
+            ));
             assert_eq!(session.state(), SessionState::Stopped);
         }
         assert_eq!(mock.peek_memory(elsewhere, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));

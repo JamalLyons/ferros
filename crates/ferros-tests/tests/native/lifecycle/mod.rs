@@ -36,15 +36,4 @@ pub(crate) fn assert_reaped(pid: u32)
     );
 }
 
-/// The `ps` state of `pid` (for example `S`, `R` or `T`), empty if it does not exist.
-pub(crate) fn process_state(pid: u32) -> String
-{
-    let output = Command::new("/bin/ps")
-        .arg("-o")
-        .arg("stat=")
-        .arg("-p")
-        .arg(pid.to_string())
-        .output()
-        .expect("ps");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
+pub(crate) use ferros_tests::harness::process_state;

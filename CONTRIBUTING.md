@@ -289,6 +289,7 @@ If a test fails with "task_for_pid was denied":
 
 Two environment switches are available for diagnostic and harness verification:
 - `FERROS_TEST_UNSIGNED=1`: runs without the debugger entitlement to verify the permission-failure path.
+- `FERROS_RUNNER_SKIP=1`: execs the Cargo artifact unchanged, with no signature check. `just test` sets it, since unit tests need no entitlement; it saves about 30 ms per test process.
 - `FERROS_TEST_FORCE_FAIL=1`: triggers an intentional harness test failure with a running fixture to verify process cleanup.
 
 When the runner needs to change a signature, it executes a cached copy alongside the Cargo artifact. A `.stamp` file there records the file identity the copy was made from, so the one-process-per-test runs under nextest skip re-checking signatures until the executable or the entitlements file changes. A full `cargo clean` removes these copies. Use `just sign-debugger` to sign an artifact for direct execution.

@@ -274,7 +274,7 @@ stable (1.100.1 at the time of writing). CI tests it in the `values-toolchains` 
 |---|---|---|
 | `oldest` | `fixture_oldest` in `JustFile` (1.92) | lower bound of the window |
 | `middle` | `fixture_middle` (1.97) | `MaybeDangling` in `ManuallyDrop` (1.94–1.99), element-typed unsized payloads (before 1.98), v0 symbol names (from 1.97) |
-| `pinned` | `rust-toolchain.toml` | what `just test-integration` uses |
+| `pinned` | `rust-toolchain.toml` | what `just test-integration` uses; CI covers it there, not in `values-toolchains` |
 | `stable` | newest stable | upper bound |
 | `older` | `fixture_older` (1.91) | below the window; runs only `values_release` |
 

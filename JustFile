@@ -181,6 +181,9 @@ lint-fix:
 test:
     #!/usr/bin/env sh
     set -eu
+    # These tests need no debugger entitlement: skip the runner's signature checks.
+    FERROS_RUNNER_SKIP=1
+    export FERROS_RUNNER_SKIP
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running tests..."
         cargo nextest run --workspace --exclude ferros-tests --all-features

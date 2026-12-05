@@ -61,7 +61,25 @@ pub fn kill_tagged(tag: &str) -> Vec<u32>
 #[must_use]
 pub fn process_is_gone(pid: u32) -> bool
 {
-    let Ok(output) = Command::new("/bin/ps")
+    ps_stat(pid).is_some_and(|state| state.is_empty())
+}
+
+/// The `ps` state of `pid` (for example `S`, `R`, `T`, `Z`, with `X` when traced), empty
+/// if it does not exist.
+///
+/// # Panics
+///
+/// If `ps` cannot be run.
+#[must_use]
+pub fn process_state(pid: u32) -> String
+{
+    ps_stat(pid).expect("run /bin/ps")
+}
+
+/// `ps -o stat=` for `pid`, trimmed; `None` when `ps` itself could not run.
+fn ps_stat(pid: u32) -> Option<String>
+{
+    let output = Command::new("/bin/ps")
         .arg("-o")
         .arg("stat=")
         .arg("-p")
@@ -69,12 +87,8 @@ pub fn process_is_gone(pid: u32) -> bool
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-    else {
-        return false;
-    };
-    let state = String::from_utf8_lossy(&output.stdout);
-    let state = state.trim();
-    state.is_empty()
+        .ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 /// Waits up to `timeout` for [`process_is_gone`] to report `true`.

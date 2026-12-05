@@ -6,7 +6,7 @@ use ferros_core::backend::mock::{MockBackend, MockCallKind, MockState, MockStop,
 use ferros_core::backend::{BackendError, LaunchSpec, ResumeRequest, StopEvent};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::Address;
-use ferros_core::{Session, SessionState};
+use ferros_core::{DebuggerError, Session, SessionState};
 
 use crate::helpers::*;
 
@@ -94,7 +94,10 @@ fn failed_plain_resume_drops_held_signals()
     let (mock, mut session, second) = defer_simultaneous_signal_stops();
     assert_eq!(session.wait(None).expect("wait"), Some(second.clone()));
     mock.fail_next(MockCallKind::Resume, BackendError::Unsupported("resume failed".into()));
-    assert!(session.resume().is_err());
+    assert!(matches!(
+        session.resume(),
+        Err(DebuggerError::Backend(BackendError::Unsupported(message))) if message == "resume failed"
+    ));
     assert_eq!(session.last_stop(), Some(&second));
     assert_eq!(mock.state(), MockState::Stopped);
     assert_eq!(resumes(&mock), vec![ResumeRequest::continue_all()]);
@@ -115,7 +118,10 @@ fn source_step_register_failure_still_delivers_the_signal()
         MockCallKind::ReadRegisters,
         BackendError::Unsupported("register read failed".into()),
     );
-    assert!(session.step_over().is_err());
+    assert!(matches!(
+        session.step_over(),
+        Err(DebuggerError::Backend(BackendError::Unsupported(message))) if message == "register read failed"
+    ));
     assert_eq!(session.state(), SessionState::Stopped);
     assert_eq!(resumes(&mock), Vec::<ResumeRequest>::new());
 
@@ -154,7 +160,10 @@ fn failed_final_continue_retries_only_the_signal_for_the_suspended_thread()
         MockCallKind::Resume,
         BackendError::Unsupported("final continue failed".into()),
     );
-    assert!(session.wait(None).is_err());
+    assert!(matches!(
+        session.wait(None),
+        Err(DebuggerError::Backend(BackendError::Unsupported(message))) if message == "final continue failed"
+    ));
     assert_eq!(session.state(), SessionState::Stopped);
     let peer_only = ResumeRequest::continue_all().with_signal(SIGNAL_THREAD, 6);
     assert_eq!(resumes(&mock).as_slice(), std::slice::from_ref(&peer_only));

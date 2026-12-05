@@ -44,6 +44,16 @@ fn launch() -> Target
     Target::Launch(LaunchSpec::new("/bin/prog"))
 }
 
+/// A handle call made after the worker ended reports the broken pipe, not another error.
+#[track_caller]
+fn assert_worker_stopped<T: std::fmt::Debug>(result: &Result<T, DebuggerError>)
+{
+    assert!(
+        matches!(result, Err(DebuggerError::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe),
+        "{result:?}"
+    );
+}
+
 fn next(controller: &Controller) -> ControllerEvent
 {
     controller
@@ -258,7 +268,7 @@ fn dropping_the_handle_kills_a_running_launched_process()
     assert_eq!(mock.state(), MockState::NoProcess);
     assert!(mock.calls().iter().any(|call| call.kind() == MockCallKind::Kill));
     // The worker is gone; a leftover interrupter reports it instead of hanging.
-    assert!(interrupter.interrupt().is_err());
+    assert_worker_stopped(&interrupter.interrupt());
 }
 
 #[test]
@@ -296,7 +306,7 @@ fn dropping_the_handle_interrupts_and_detaches_a_running_attached_process()
         .expect("mock recorded detach");
     assert!(interrupt_pos < detach_pos, "interrupt must precede detach: {kinds:?}");
     assert!(!kinds.contains(&MockCallKind::Kill), "{kinds:?}");
-    assert!(interrupter.interrupt().is_err());
+    assert_worker_stopped(&interrupter.interrupt());
 }
 
 #[test]
@@ -350,7 +360,7 @@ fn a_panicking_task_is_answered_with_an_error_and_releases_the_process()
     );
     // The worker released the launched process and ended.
     assert_eq!(mock.state(), MockState::NoProcess);
-    assert!(controller.status().is_err());
+    assert_worker_stopped(&controller.status());
 }
 
 #[test]
@@ -401,7 +411,10 @@ fn each_typed_inspection_request_is_served()
     // Threads, selection, registers, memory, images.
     assert_eq!(controller.threads().expect("threads"), (vec![THREAD], Some(THREAD)));
     controller.select_thread(THREAD).expect("select thread");
-    assert!(controller.select_thread(ThreadId(99)).is_err());
+    assert!(matches!(
+        controller.select_thread(ThreadId(99)),
+        Err(DebuggerError::ThreadNotFound(99))
+    ));
     assert_eq!(controller.registers().expect("registers").pc, Address::new(PC));
     assert_eq!(controller.read_memory(limit, 1).expect("memory"), vec![42]);
     let images = controller.images().expect("images");
@@ -413,7 +426,7 @@ fn each_typed_inspection_request_is_served()
     assert_eq!(selected, 0);
     assert_eq!(frames[0].pc, Address::new(PC));
     assert_eq!(controller.select_frame(0).expect("select frame").pc, Address::new(PC));
-    assert!(controller.select_frame(99).is_err());
+    assert!(matches!(controller.select_frame(99), Err(DebuggerError::InvalidArgument(_))));
     assert_eq!(controller.selected_frame().expect("selected frame").index, 0);
     let status = controller.status().expect("status");
     assert_eq!((status.selected_thread, status.selected_frame), (Some(THREAD), 0));
@@ -465,7 +478,10 @@ fn each_typed_inspection_request_is_served()
     controller.enable_breakpoint(spare.id).expect("enable");
     assert!(controller.breakpoints().expect("list")[1].enabled);
     controller.delete_breakpoint(spare.id).expect("delete");
-    assert!(controller.delete_breakpoint(spare.id).is_err());
+    assert!(matches!(
+        controller.delete_breakpoint(spare.id),
+        Err(DebuggerError::BreakpointIdNotFound(_))
+    ));
     assert_eq!(controller.breakpoints().expect("list"), vec![breakpoint.clone()]);
 
     // Stop details: a single step, then a hit of the breakpoint.

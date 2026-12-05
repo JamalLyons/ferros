@@ -32,7 +32,7 @@ Phase 3's design is [`docs/design/interface-layer.md`](https://github.com/JamalL
 | Hardware single-step and per-thread stepping | `tests/native/single_step/` |
 | Source step over, into, and out | `tests/native/stepping.rs` |
 | Unwinding: compact unwind, DWARF CFI, prologue and epilogue analysis, signal frames, inlined frames | `tests/native/backtrace.rs`, `tests/unwind_eh_frame.rs` |
-| Symbols, DWARF, dSYM loading, loader-reported images, universal slices | `tests/native/symbols.rs`, `debuginfo.rs`, `images.rs`, `universal_images.rs` |
+| Symbols, DWARF, dSYM loading, loader-reported images, universal slices | `tests/native/symbols.rs`, `debuginfo.rs`, `universal_images.rs`, `tests/images.rs` |
 | REPL in interactive, piped, and batch modes | `tests/native/cli.rs`, `tests/native/repl_pty.rs`, `crates/ferros/src/repl/tests.rs` |
 | Frames, locals, `print` paths, statics, types, pretty-printers, the release window | `tests/native/frames.rs`, `values*.rs`, `types.rs` |
 | Platform boundary | `scripts/check-boundary.sh`, `tests/platform_boundary.rs` |

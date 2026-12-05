@@ -60,7 +60,7 @@ use std::time::Duration;
 
 pub use self::context::{Spawned, Tag, TestContext};
 pub use self::debuggee::Debuggee;
-pub use self::process::{kill_tagged, process_is_gone, tagged_pids, wait_until_gone};
+pub use self::process::{kill_tagged, process_is_gone, process_state, tagged_pids, wait_until_gone};
 pub use self::run::{run, run_with_timeout};
 
 /// Deadline applied by [`run`] to a whole test body.

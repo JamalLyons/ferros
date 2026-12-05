@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 #[cfg(doc)]
 use super::MockBackend;
 use super::memory::write_bytes;
-use super::{Inner, MockCallKind, MockState, invalid_state};
-use crate::backend::{BackendError, BackendResult, ResumeRequest, StopEvent};
+use super::{Inner, MockState, invalid_state};
+use crate::backend::{BackendResult, ResumeRequest, StopEvent};
 use crate::types::{Address, Registers, ThreadId};
 
 /// A change to the mock process applied when a [`MockStop`] is delivered.
@@ -208,43 +208,10 @@ impl Inner
         Ok(())
     }
 
-    pub(super) fn script_simultaneous(&mut self, stops: impl IntoIterator<Item = MockStop>)
-    {
-        let stops: Vec<MockStop> = stops.into_iter().collect();
-        if !stops.is_empty() {
-            self.script.push_back(stops);
-        }
-    }
-
     pub(super) fn die(&mut self, event: StopEvent)
     {
         assert!(event.is_terminal(), "die: {event:?} is not a terminal event");
         assert_eq!(self.state, MockState::Stopped, "die: the mock is not stopped");
         self.pending.push_back(event);
-    }
-
-    pub(super) fn stop_before_nth_resume(&mut self, nth: usize, stops: impl IntoIterator<Item = MockStop>)
-    {
-        assert!(nth > 0, "resume index must be one-based");
-        let stops: Vec<MockStop> = stops.into_iter().collect();
-        if !stops.is_empty() {
-            self.racing.push_back((nth, Race::Stops(stops)));
-        }
-    }
-
-    pub(super) fn die_refusing_nth_resume(&mut self, nth: usize, event: StopEvent, delay: Duration)
-    {
-        assert!(nth > 0, "resume index must be one-based");
-        assert!(
-            event.is_terminal(),
-            "die_refusing_nth_resume: {event:?} is not a terminal event"
-        );
-        self.racing.push_back((nth, Race::Death(event, delay)));
-    }
-
-    pub(super) fn fail_on_nth(&mut self, kind: MockCallKind, nth: usize, error: BackendError)
-    {
-        assert!(nth > 0, "failure index must be one-based");
-        self.failures.push_back((kind, nth, error));
     }
 }

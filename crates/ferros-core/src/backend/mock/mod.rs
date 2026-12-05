@@ -348,7 +348,13 @@ impl MockBackend
     #[must_use]
     pub fn with_region(self, start: Address, permissions: &str, bytes: impl Into<Vec<u8>>) -> Self
     {
-        memory::insert_region(&mut self.lock().memory, start, permissions, bytes.into());
+        let bytes = bytes.into();
+        let start_value = start.value();
+        assert!(!bytes.is_empty(), "mock region at {start_value:#x} is empty");
+        let end = start_value
+            .checked_add(bytes.len() as u64)
+            .unwrap_or_else(|| panic!("mock region at {start_value:#x} overflows the address space"));
+        memory::insert_region(&mut self.lock().memory, start_value, end, permissions, bytes);
         self
     }
 
@@ -400,7 +406,10 @@ impl MockBackend
     /// An empty group is ignored.
     pub fn script_simultaneous(&self, stops: impl IntoIterator<Item = MockStop>)
     {
-        self.lock().script_simultaneous(stops);
+        let stops: Vec<MockStop> = stops.into_iter().collect();
+        if !stops.is_empty() {
+            self.lock().script.push_back(stops);
+        }
     }
 
     /// Make the next `count` [`Backend::wait`] calls while running return `Ok(None)`
@@ -480,7 +489,11 @@ impl MockBackend
     /// Panics if `nth` is zero.
     pub fn stop_before_nth_resume(&self, nth: usize, stops: impl IntoIterator<Item = MockStop>)
     {
-        self.lock().stop_before_nth_resume(nth, stops);
+        assert!(nth > 0, "resume index must be one-based");
+        let stops: Vec<MockStop> = stops.into_iter().collect();
+        if !stops.is_empty() {
+            self.lock().racing.push_back((nth, Race::Stops(stops)));
+        }
     }
 
     /// Simulate a target that dies right after a stop refused one of its resumes: the
@@ -503,7 +516,12 @@ impl MockBackend
     /// If `nth` is zero or `event` is not terminal.
     pub fn die_refusing_nth_resume(&self, nth: usize, event: StopEvent, delay: Duration)
     {
-        self.lock().die_refusing_nth_resume(nth, event, delay);
+        assert!(nth > 0, "resume index must be one-based");
+        assert!(
+            event.is_terminal(),
+            "die_refusing_nth_resume: {event:?} is not a terminal event"
+        );
+        self.lock().racing.push_back((nth, Race::Death(event, delay)));
     }
 
     /// Make the next call of `kind` fail with `error`, after it is recorded and before
@@ -525,7 +543,8 @@ impl MockBackend
     /// Panics if `nth` is zero.
     pub fn fail_on_nth(&self, kind: MockCallKind, nth: usize, error: BackendError)
     {
-        self.lock().fail_on_nth(kind, nth, error);
+        assert!(nth > 0, "failure index must be one-based");
+        self.lock().failures.push_back((kind, nth, error));
     }
 
     /// Forget every injected failure that has not fired yet.

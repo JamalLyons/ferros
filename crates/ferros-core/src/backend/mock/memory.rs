@@ -61,13 +61,8 @@ pub(super) fn write_bytes(memory: &mut BTreeMap<u64, Region>, address: Address, 
     Ok(())
 }
 
-pub(super) fn insert_region(memory: &mut BTreeMap<u64, Region>, start: Address, permissions: &str, bytes: Vec<u8>)
+pub(super) fn insert_region(memory: &mut BTreeMap<u64, Region>, start: u64, end: u64, permissions: &str, bytes: Vec<u8>)
 {
-    let start = start.value();
-    assert!(!bytes.is_empty(), "mock region at {start:#x} is empty");
-    let end = start
-        .checked_add(bytes.len() as u64)
-        .unwrap_or_else(|| panic!("mock region at {start:#x} overflows the address space"));
     let overlaps = memory
         .iter()
         .any(|(&s, region)| s < end && start < s + region.bytes.len() as u64);

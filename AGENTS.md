@@ -94,7 +94,7 @@ just check-boundary
 just check                    # the five pre-commit checks below; changes no tracked file
 ```
 
-`just test`, `just test-integration`, and `just check` are quiet by default: passing tests print nothing, and `just check` prints one line per step and saves each step's log as `target/check-logs/<step>.log`. If a step fails, it prints that log's last lines. Set `VERBOSE=1` for full output. Without it, `NEXTEST_PROFILE` selects the nextest profile for `just test` and `just test-integration`.
+`just test`, `just test-integration`, and `just check` are quiet by default: passing tests print no per-test lines (doctests still print a one-line summary), and `just check` prints one line per step and saves each step's log as `target/check-logs/<step>.log`. If a step fails, it prints that log's last lines. Set `VERBOSE=1` for full output. Without it, `NEXTEST_PROFILE` selects the nextest profile for `just test` and `just test-integration`.
 
 Before committing, all five must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`. `just check` runs exactly those five and changes no tracked file.
 

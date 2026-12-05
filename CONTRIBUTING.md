@@ -166,8 +166,8 @@ Tests run under [cargo-nextest](https://nexte.st) (`brew install cargo-nextest`)
 
 - **Run integration tests** (launches real fixture processes):
   ```bash
-  just test-integration
-  # or: cargo nextest run -p ferros-tests
+  just test-integration   # quiet; VERBOSE=1 just test-integration for every test line
+  # or (default nextest profile, prints every test; does not prebuild and sign FERROS_BIN): cargo nextest run -p ferros-tests
   ```
   On arm64 macOS, `scripts/cargo-test-runner.sh` automatically signs the test executable with `crates/ferros-macos/ferros.entitlements` (`com.apple.security.cs.debugger`). No `sudo` is required.
 

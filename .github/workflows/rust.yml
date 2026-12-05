@@ -129,6 +129,10 @@ jobs:
     - uses: Swatinem/rust-cache@v2.9.3
       with:
         key: integration-macos
+    # rust-cache restores target/ with fixture executables pruned, leaving staged fixture
+    # directories without their executable; staging then fails (os error 66).
+    - name: Drop cached fixture copies
+      run: rm -rf target/tmp/ferros-fixtures
     - name: Install just
       run: brew install just
     - name: Debugging permission status
@@ -206,6 +210,10 @@ jobs:
     - uses: Swatinem/rust-cache@v2.9.3
       with:
         key: values-${{ matrix.fixture }}
+    # rust-cache restores target/ with fixture executables pruned, leaving staged fixture
+    # directories without their executable; staging then fails (os error 66).
+    - name: Drop cached fixture copies
+      run: rm -rf target/tmp/ferros-fixtures
     - name: Install just
       run: brew install just
     # Same runner setup as integration-macos; the tests still run without sudo.

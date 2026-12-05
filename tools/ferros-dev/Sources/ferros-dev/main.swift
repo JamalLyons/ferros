@@ -8,6 +8,7 @@ import Foundation
 enum Commands {
     static let all: [Command] = [
         storage,
+        reap,
     ]
 }
 

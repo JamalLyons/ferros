@@ -1,6 +1,8 @@
 # Ferros Architecture Guide
 
-This document provides a comprehensive guide to Ferros' architecture, designed to help new contributors understand how the debugger works from the ground up. Read this document from top to bottom to build a complete mental model of the system.
+For agents: read [Platform Boundary](#platform-boundary) for the crate split and what must not enter `ferros-core`, [Core Components](#core-components) for `Session`, `Backend`, the CLI, RPC, and DAP, [Data Flow](#data-flow) for launch, attach, and quit, and [Future Architecture](#future-architecture) for ownership, lifetimes, and MIR (goals, not current behavior). Day-to-day rules are in [`AGENTS.md`](../AGENTS.md).
+
+This document is the long-form narrative of how the debugger is built.
 
 ## Table of Contents
 

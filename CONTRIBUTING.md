@@ -8,7 +8,7 @@ We’re excited that you’re interested in contributing! This document outlines
 ## 🧭 Project Overview
 
 **Ferros** is an open-source debugger built for Rust developers.
-Its goal is to provide a first-class debugging experience that understands Rust’s unique semantics — ownership, lifetimes, and MIR.
+Ownership, lifetimes, and MIR are goals, not current behavior. The engine launches, stops, steps, prints a backtrace, and reads values in a selected frame.
 
 Our architecture includes:
 - `crates/ferros`: Command-line interface.
@@ -176,10 +176,21 @@ Tests run under [cargo-nextest](https://nexte.st) (`brew install cargo-nextest`)
   just test-crate ferros-core
   ```
 
-- **Integration test fixtures**: Fixture source files are in `crates/ferros-tests/fixtures/` and integration tests are in `crates/ferros-tests/tests/`.
+- **Integration test fixtures**: Fixture source files are in `crates/ferros-tests/fixtures/` and integration tests are in `crates/ferros-tests/tests/`. The smallest real-process test is the [minimal example](crates/ferros-tests/README.md#minimal-example).
+
+<a id="off-macos"></a>
+### Off macOS
+
+Off macOS (a Linux VM) `ferros-macos` compiles empty and every `#![cfg(target_os = "macos")]` test compiles empty and passes, so a pass proves nothing about them. The loop that does run there: `just test-crate ferros-core`, `just check-boundary`, and `cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary`. macOS failures are not reproducible there, and `#![warn(missing_docs)]` failures show only in `just lint` on macOS.
+
+<a id="mutation-testing"></a>
+### Mutation testing
+
+To confirm a new test fails without its change, run `just mutants [BASE]` (`brew install cargo-mutants`; BASE defaults to `trunk`). It mutates only the lines in `git diff BASE...HEAD` and runs the whole workspace's tests under nextest against each mutant; config is `.cargo/mutants.toml`. A `MISSED` mutant is a changed line no test notices. The report is in `mutants.out/` (gitignored). It is on demand, not a CI gate: each mutant rebuilds and re-runs the signed integration tests (about a minute each). cargo-mutants builds in a scratch copy of the tree; the copy's `.cargo/config.toml` points at its own `scripts/cargo-test-runner.sh`, so test binaries still get the debugger entitlement, and the recipe kills any fixture left running from the copy. The unmutated baseline runs only the mutated package's tests, so an integration test already failing on the base shows up as caught mutants, not as a baseline failure: run `just test-integration` first. Extra arguments go to cargo-mutants (`just mutants trunk --list` lists mutants without testing them). Do not fix surviving mutants outside the PR's scope; file them.
 
 ---
 
+<a id="parallel-worktrees"></a>
 ## 🌳 Parallel Worktrees
 
 Agents and contributors can work in parallel git worktrees. [Worktrunk](https://worktrunk.dev) (`brew install worktrunk`, command `wt`) runs the project hooks in `.config/wt.toml`; the first run asks you to approve them.
@@ -198,7 +209,10 @@ T3 Code creates its worktrees without `wt`, so these hooks do not run there. Eac
 | Warm build cache | `wt step copy-ignored --require-include` | Run automatically on worktree creation; Wait for it to finish before the agent starts |
 | Kill fixtures | `just kill-fixtures` | Run in the thread's worktree when the thread settles |
 
+<a id="disk-usage"></a>
 ### Disk usage
+
+`just storage` reports worktree and `target/` usage; `just storage clean --sweep --apply` deletes stale Cargo units. Never pass `--worktrees`, `--targets`, or `--discard-dirty` unless the user asks: they delete other agents' worktrees, caches, and uncommitted work. Always pass `--ignore "$(basename "$PWD")"` (run from the worktree root) so your own worktree is left alone.
 
 Each worktree's `target/` starts as an APFS clone of the primary checkout's cache and costs almost nothing, but grows to several GB as it rebuilds. Cargo never deletes a build unit it stopped using (old `target/debug/build/<crate>/<hash>` and `target/debug/incremental/<crate>-<hash>` directories; each `ferros-tests` build-script run keeps its compiled fixtures), and nothing removes a worktree after its branch merges.
 
@@ -229,6 +243,37 @@ Speed: a full scan of about 80 worktrees (280k files) takes about 1.8 s cold and
 
 ---
 
+<a id="code-navigation"></a>
+## Code navigation
+
+In Claude Code, the `LSP` tool (rust-analyzer) answers semantic questions. Load it first with `ToolSearch` query `select:LSP`. Use `rg` for text, comments, and non-Rust files.
+
+| Question | `operation` |
+|---|---|
+| Where is this defined? | `goToDefinition` |
+| Who uses this? (before renaming or changing a signature) | `findReferences` |
+| Who implements this trait (`Backend`, `ObjectFormat`, `TargetRuntime`)? | `goToImplementation` |
+| What is this type / what does it return? | `hover` |
+| Who calls this function? | `prepareCallHierarchy`, then `incomingCalls` |
+| What is in this file? | `documentSymbol` |
+| Find a symbol by name | `workspaceSymbol` (pass `query`) |
+
+`line` and `character` are 1-based and must point at the symbol's name. Right after a session starts, rust-analyzer is still indexing the workspace: an empty `workspaceSymbol` or `findReferences` result then means "not indexed yet", not "unused". Retry, or confirm with `rg`, before deleting or renaming anything. Other agents (Codex, Cursor) have no `LSP` tool; use `rg` and the per-crate `AGENTS.md` maps.
+
+---
+
+<a id="agent-skills"></a>
+## Agent skills
+
+Shared agent skills come from the `vendor/agent-skills` submodule ([Agent-Skills](https://github.com/JamalLyons/Agent-Skills)); `.claude/skills/<name>` are relative symlinks into it.
+After cloning, run `git submodule update --init`. Cargo and CI do not need it.
+Update the pin with `git submodule update --remote vendor/agent-skills`, then commit the new pointer. A new upstream skill needs a matching `.claude/skills/<name>` symlink.
+`just skills-sync` (run by the Claude Code `SessionStart` hook in `.claude/settings.json`) moves the primary checkout's submodule to the latest `origin/trunk` and runs its `install.sh --replace-links`, which links every skill into `~/.claude/skills`, `~/.agents/skills` and `~/.gemini/config/skills` for any agent. It never changes the committed pin, so the primary checkout shows `M vendor/agent-skills` while it is ahead; do not commit that by accident. Agents without the hook still read the global links from the last sync.
+
+Repo-local skills are not part of that submodule. They live in `.agents/skills/<name>/SKILL.md` (provider-neutral; Codex reads this directory). `.claude/skills/<name>` and `.cursor/skills/<name>` are relative symlinks to that directory for the local skill, so Claude Code and Cursor load the same file. Invoke a skill by its `name`.
+
+---
+
 ## 🩺 Troubleshooting
 
 If a test fails with "task_for_pid was denied":
@@ -244,6 +289,15 @@ Two environment switches are available for diagnostic and harness verification:
 - `FERROS_TEST_FORCE_FAIL=1`: triggers an intentional harness test failure with a running fixture to verify process cleanup.
 
 When the runner needs to change a signature, it executes a cached copy alongside the Cargo artifact. A `.stamp` file there records the file identity the copy was made from, so the one-process-per-test runs under nextest skip re-checking signatures until the executable or the entitlements file changes. A full `cargo clean` removes these copies. Use `just sign-debugger` to sign an artifact for direct execution.
+
+<a id="signing-a-binary"></a>
+### Signing a binary by hand
+
+```sh
+just sign-debugger target/debug/ferros
+```
+
+Raw invocation: `codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - <binary>`.
 
 Leaked fixtures: after an interrupted run, `pgrep -fl ferros-fixture-` lists orphans (also from other worktrees); `just kill-fixtures` kills only this worktree's. Do not use `pkill -f ferros-fixture-`.
 

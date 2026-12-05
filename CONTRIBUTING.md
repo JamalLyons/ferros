@@ -159,8 +159,8 @@ Tests run under [cargo-nextest](https://nexte.st) (`brew install cargo-nextest`)
 
 - **Run unit tests and doctests** (requires no special permissions):
   ```bash
-  just test
-  # or: cargo nextest run --workspace --exclude ferros-tests --all-features
+  just test   # quiet; VERBOSE=1 just test for every test line
+  # or (default nextest profile, prints every test): cargo nextest run --workspace --exclude ferros-tests --all-features
   #     cargo test --workspace --exclude ferros-tests --all-features --doc
   ```
 

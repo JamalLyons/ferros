@@ -232,7 +232,7 @@ line numbers to set breakpoints precisely without hardcoding line numbers in tes
 ## Running the integration tests
 
 ```sh
-just test-integration    # cargo nextest run -p ferros-tests
+just test-integration    # quiet profile; VERBOSE=1 or `cargo nextest run -p ferros-tests` prints every test
 ```
 
 Nextest settings are in `.config/nextest.toml`. A test fails if a child it started still holds

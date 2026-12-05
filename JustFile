@@ -1,7 +1,8 @@
 # Justfile for Ferros development
 # Run `just setup` to get started
 
-# Quiet by default for agents; set VERBOSE=1 (or NEXTEST_PROFILE=default) for full output.
+# Quiet by default for agents; set VERBOSE=1 for full output. Without VERBOSE,
+# NEXTEST_PROFILE picks the nextest profile for `test` and `test-integration`.
 export VERBOSE := env("VERBOSE", "")
 
 # Default recipe - show available commands
@@ -139,6 +140,8 @@ test:
         if [ "$NEXTEST_PROFILE" = "quiet" ]; then
             quiet_flag="--cargo-quiet"
             doc_quiet_flag="--quiet"
+        else
+            echo "Running tests..."
         fi
         cargo nextest run $quiet_flag --workspace --exclude ferros-tests --all-features
         cargo test $doc_quiet_flag --workspace --exclude ferros-tests --all-features --doc
@@ -182,6 +185,8 @@ test-integration:
         quiet_flag=""
         if [ "$NEXTEST_PROFILE" = "quiet" ]; then
             quiet_flag="--cargo-quiet"
+        else
+            echo "Running integration tests..."
         fi
         cargo nextest run $quiet_flag -p ferros-tests
     fi
@@ -350,7 +355,8 @@ score-pr PR *ARGS:
 test-scripts:
     @sh scripts/tests/score-pr.sh
 
-# Run the five pre-commit checks from AGENTS.md (read-only; use `just fmt` to format)
+# Run the five pre-commit checks from AGENTS.md (changes no tracked file; step logs
+# go to target/check-logs/; use `just fmt` to format)
 check:
     #!/usr/bin/env sh
     set -eu

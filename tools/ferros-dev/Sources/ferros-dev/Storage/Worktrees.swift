@@ -1,4 +1,5 @@
 import Darwin
+import FerrosDevKit
 import Foundation
 
 /// One entry of `git worktree list`, plus what this tool learned about it.
@@ -17,13 +18,13 @@ final class Worktree {
     var layout: TargetLayout?
     var stale: [Unit] = []
 
-    init(path: String, head: String, branch: String, primary: Bool, current: Bool, exists: Bool) {
-        self.path = path
-        self.head = head
-        self.branch = branch
-        self.primary = primary
-        self.current = current
-        self.exists = exists
+    init(_ entry: WorktreeEntry) {
+        path = entry.path
+        head = entry.head
+        branch = entry.branch
+        primary = entry.primary
+        current = entry.current
+        exists = entry.exists
     }
 
     var name: String { (path as NSString).lastPathComponent }
@@ -39,52 +40,8 @@ final class Worktree {
     }
 }
 
-func resolved(_ path: String) -> String {
-    URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
-}
-
-func isDirectory(_ path: String) -> Bool {
-    var st = stat()
-    return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
-}
-
-func modified(_ path: String) -> Date? {
-    var st = stat()
-    guard lstat(path, &st) == 0 else { return nil }
-    return Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
-}
-
 func listWorktrees(repo: String, here: String) -> [Worktree] {
-    let out = git(repo, "worktree", "list", "--porcelain")
-    guard out.ok else {
-        warn(out.stderr)
-        return []
-    }
-    var result: [Worktree] = []
-    var block: [String: String] = [:]
-    let hereResolved = resolved(here)
-    for line in out.stdout.components(separatedBy: "\n") + [""] {
-        if !line.isEmpty {
-            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
-            block[parts[0]] = parts.count > 1 ? parts[1] : ""
-            continue
-        }
-        if let path = block["worktree"] {
-            var branch = block["branch"] ?? ""
-            if branch.hasPrefix("refs/heads/") { branch.removeFirst("refs/heads/".count) }
-            result.append(
-                Worktree(
-                    path: path,
-                    head: block["HEAD"] ?? "",
-                    branch: branch,
-                    primary: result.isEmpty,
-                    current: resolved(path) == hereResolved,
-                    exists: isDirectory(path) && block["prunable"] == nil
-                ))
-        }
-        block = [:]
-    }
-    return result
+    worktreeEntries(repo: repo, here: here).map(Worktree.init)
 }
 
 /// Marks worktrees whose HEAD is an ancestor of `base`, with one `git rev-list` for all
@@ -124,16 +81,6 @@ func runningFixtures() -> [String] {
     return result
 }
 
-/// The worktree's private git directory, read from its `.git` file without running git.
-func gitDir(_ wt: Worktree) -> String? {
-    let dotGit = wt.path + "/.git"
-    if isDirectory(dotGit) { return dotGit }
-    guard let text = try? String(contentsOfFile: dotGit, encoding: .utf8),
-          let line = text.split(separator: "\n").first, line.hasPrefix("gitdir: ") else { return nil }
-    let dir = String(line.dropFirst("gitdir: ".count))
-    return dir.hasPrefix("/") ? dir : wt.path + "/" + dir
-}
-
 /// Newest of: HEAD reflog (creation, commit, checkout, reset) and the files git reports
 /// as changed.
 ///
@@ -142,7 +89,7 @@ func gitDir(_ wt: Worktree) -> String? {
 /// including long-merged ones.
 func lastActive(_ wt: Worktree, changed: [String]) -> Date? {
     var dates: [Date?] = []
-    if let dir = gitDir(wt) { dates.append(modified(dir + "/logs/HEAD")) }
+    if let dir = gitDir(worktree: wt.path) { dates.append(modified(dir + "/logs/HEAD")) }
     for file in changed { dates.append(modified(wt.path + "/" + file)) }
     return dates.compactMap { $0 }.max()
 }
@@ -170,7 +117,7 @@ func inspect(_ worktrees: [Worktree], repo: String, base: String, staleDays: Dou
     }
     markMerged(worktrees, repo: repo, base: base)
 
-    let progress = Progress("scanning", total: live.count)
+    let progress = ProgressLine("scanning", total: live.count)
     let gitDone = DispatchGroup()
     let gitQueue = DispatchQueue(label: "git", qos: .userInitiated, attributes: .concurrent)
     let gitSlots = DispatchSemaphore(value: 8)

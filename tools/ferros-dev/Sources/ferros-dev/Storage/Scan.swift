@@ -1,4 +1,5 @@
 import Darwin
+import FerrosDevKit
 import Foundation
 
 // MARK: - getattrlistbulk walker
@@ -308,7 +309,7 @@ func measure(_ unit: Unit, cache: UnitCache?, buffer: UnsafeMutableRawPointer) {
 
 /// Measures every target: discovery per target, then all units and rest walks across
 /// all cores, largest known first so the long ones do not start last.
-func scanTargets(_ targets: [String], cache: UnitCache?, progress: Progress?) -> [String: TargetLayout] {
+func scanTargets(_ targets: [String], cache: UnitCache?, progress: ProgressLine?) -> [String: TargetLayout] {
     var layouts = [TargetLayout?](repeating: nil, count: targets.count)
     layouts.withUnsafeMutableBufferPointer { out in
         let base = out.baseAddress!

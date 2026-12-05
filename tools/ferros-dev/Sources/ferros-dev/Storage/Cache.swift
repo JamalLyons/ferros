@@ -1,4 +1,5 @@
 import Darwin
+import FerrosDevKit
 import Foundation
 
 /// A directory inside a cached unit and its mtime when the unit was measured.
@@ -8,6 +9,8 @@ struct DirStamp: Codable {
 }
 
 /// Unit sizes from the previous run, in `~/Library/Caches/ferros-storage/units-v1.json`.
+/// The directory keeps the tool's name from before it became `ferros-dev storage`, so an
+/// existing cache stays valid.
 ///
 /// A cached size is reused only when every directory recorded for the unit still has
 /// the same nanosecond mtime. Creating, deleting or renaming any file in a directory

@@ -23,6 +23,8 @@ on:
       # Agent and decision docs: a change to the rules should run the checks that enforce them.
       - '**/AGENTS.md'
       - 'docs/adr/**'
+      # Swift developer tools (tools/ferros-dev); the tools-macos job builds and tests them.
+      - 'tools/**'
   pull_request:
     branches: [ "trunk" ]
     paths:
@@ -45,6 +47,8 @@ on:
       # Agent and decision docs: a change to the rules should run the checks that enforce them.
       - '**/AGENTS.md'
       - 'docs/adr/**'
+      # Swift developer tools (tools/ferros-dev); the tools-macos job builds and tests them.
+      - 'tools/**'
 
 env:
   CARGO_TERM_COLOR: always
@@ -120,6 +124,22 @@ jobs:
       env:
         NEXTEST_PROFILE: ci
       run: just test
+
+  # tools/ferros-dev (`just storage` and the other developer subcommands): a Foundation-only
+  # Swift package, so the build needs no network. The runner's Xcode provides swift.
+  tools-macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v5
+    - name: Swift version
+      run: swift --version
+    - name: Build ferros-dev
+      run: swift build -c release --package-path tools/ferros-dev
+    - name: Test ferros-dev
+      run: swift test --package-path tools/ferros-dev
+    - name: Run ferros-dev help
+      run: tools/ferros-dev/.build/release/ferros-dev help
 
   integration-macos:
     runs-on: macos-15

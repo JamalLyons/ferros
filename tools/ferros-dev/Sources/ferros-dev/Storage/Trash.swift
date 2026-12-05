@@ -1,4 +1,5 @@
 import Darwin
+import FerrosDevKit
 import Foundation
 
 // MARK: - Rename now, delete in the background
@@ -6,7 +7,7 @@ import Foundation
 // Deleting a 5 GB `target/` means unlinking tens of thousands of files. Instead, a clean
 // renames each tree into `<git common dir>/ferros-storage-trash/` (same volume, so the
 // rename is instant and the tree is out of the worktree at once), then a detached
-// `ferros-storage _purge` process deletes the trash with every core while the command
+// `ferros-dev storage _purge` process deletes the trash with every core while the command
 // returns. A purge that is interrupted leaves trash that the next run purges.
 
 /// `<git common dir>/ferros-storage-trash`.
@@ -33,7 +34,7 @@ func trashEntries(_ trash: String) -> [String] {
 @discardableResult
 func spawnPurge(_ trash: String) -> Bool {
     guard !trashEntries(trash).isEmpty, let me = Bundle.main.executablePath else { return false }
-    return spawnDetached(me, ["_purge", trash])
+    return spawnDetached(me, ["storage", "_purge", trash])
 }
 
 /// Deletes everything in the trash with all cores. Only one purge runs at a time per

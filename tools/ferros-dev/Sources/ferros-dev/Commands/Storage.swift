@@ -1,15 +1,27 @@
-// ferros-storage: report and reclaim disk used by ferros worktrees and their Cargo caches.
+// `ferros-dev storage`: report and reclaim disk used by ferros worktrees and their Cargo
+// caches. The scanner, cache, and trash live in ../Storage/.
 //
 // Every worktree (T3 Code, Worktrunk, `git worktree add`) has its own `target/`. A fresh
 // one is an APFS clone of the primary checkout's cache and costs almost nothing, but it
 // diverges as it rebuilds, Cargo never deletes outputs it stopped using, and nothing
 // removes worktrees whose branch already merged. See CONTRIBUTING.md, "Disk usage".
+//
+// On-disk names keep the tool's old name, `ferros-storage`, so state from before the
+// rename into ferros-dev still applies: the size cache `~/Library/Caches/ferros-storage`
+// (Cache.swift) and `<git common dir>/ferros-storage-trash` and `-backups` (here and
+// Trash.swift).
 import Darwin
+import FerrosDevKit
 import Foundation
 
-let usage = """
-    usage: ferros-storage [report]                 sizes, states, and the `clean --all` plan
-           ferros-storage clean <what> [--apply]   prints the plan; --apply does it
+extension Commands {
+    static let storage = Command(
+        name: "storage", summary: "worktree and target/ disk usage; `clean` reclaims it", run: runStorage)
+}
+
+let storageUsage = """
+    usage: ferros-dev storage [report]                 sizes, states, and the `clean --all` plan
+           ferros-dev storage clean <what> [--apply]   prints the plan; --apply does it
 
     what to clean (combine freely):
       --sweep       delete stale build units and incremental sessions (any worktree)
@@ -51,7 +63,7 @@ let usage = """
     --discard-dirty) any worktree with uncommitted or untracked changes.
     """
 
-struct Options {
+struct StorageOptions {
     var command = "report"
     var apply = false
     var sweep = false
@@ -69,20 +81,20 @@ struct Options {
     var discardDirty = false
 }
 
-func fail(_ message: String) -> Never {
-    warn("ferros-storage: \(message)\n\n\(usage)")
+func storageFail(_ message: String) -> Never {
+    warn("ferros-dev storage: \(message)\n\n\(storageUsage)")
     exit(2)
 }
 
-func parse(_ args: [String]) -> Options {
-    var o = Options()
+func parseStorageOptions(_ args: [String]) -> StorageOptions {
+    var o = StorageOptions()
     var rest = args[...]
     func value(_ flag: String) -> String {
-        guard let v = rest.popFirst() else { fail("\(flag) needs a value") }
+        guard let v = rest.popFirst() else { storageFail("\(flag) needs a value") }
         return v
     }
     func number(_ flag: String) -> Double {
-        guard let n = Double(value(flag)), n >= 0 else { fail("\(flag) needs a number") }
+        guard let n = Double(value(flag)), n >= 0 else { storageFail("\(flag) needs a number") }
         return n
     }
     while let arg = rest.popFirst() {
@@ -106,18 +118,18 @@ func parse(_ args: [String]) -> Options {
             o.ignore += value(arg).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
         case "-h", "--help", "help":
-            print(usage)
+            print(storageUsage)
             exit(0)
-        default: fail("unknown argument \(arg)")
+        default: storageFail("unknown argument \(arg)")
         }
     }
     if o.command == "report" {
         (o.sweep, o.targets, o.worktrees) = (true, true, true)
         o.apply = false
     } else if !(o.sweep || o.targets || o.worktrees) {
-        fail("clean needs --sweep, --targets, --worktrees, or --all")
+        storageFail("clean needs --sweep, --targets, --worktrees, or --all")
     }
-    if o.discardDirty && !o.worktrees { fail("--discard-dirty needs --worktrees or --all") }
+    if o.discardDirty && !o.worktrees { storageFail("--discard-dirty needs --worktrees or --all") }
     return o
 }
 
@@ -189,7 +201,7 @@ func matches(_ wt: Worktree, _ pattern: String) -> Bool {
         || (pattern.contains("/") && resolved(pattern) == resolved(wt.path))
 }
 
-func decide(_ wt: Worktree, _ o: Options) -> Action {
+func decide(_ wt: Worktree, _ o: StorageOptions) -> Action {
     if o.ignore.contains(where: { matches(wt, $0) }) {
         return .skip("--ignore")
     }
@@ -211,7 +223,7 @@ func decide(_ wt: Worktree, _ o: Options) -> Action {
     return .keep("nothing to clean")
 }
 
-func makePlan(_ worktrees: [Worktree], _ o: Options) -> Plan {
+func makePlan(_ worktrees: [Worktree], _ o: StorageOptions) -> Plan {
     for pattern in o.ignore where !worktrees.contains(where: { matches($0, pattern) }) {
         warn(Term.yellow("warning: --ignore \(pattern) matches no worktree"))
     }
@@ -222,7 +234,7 @@ func fmtIdle(_ days: Double) -> String {
     days < 1 ? "\(Int(days * 24))h" : "\(Int(days))d"
 }
 
-func printTable(_ plan: Plan, _ o: Options) {
+func printTable(_ plan: Plan, _ o: StorageOptions) {
     var table = Table(header: ["worktree", "branch", "state", "idle", "target", "stale", "action", "frees", "reason"])
     table.shrinkable = [8, 1, 0]
     table.rightAligned = [3, 4, 5, 7]
@@ -271,7 +283,7 @@ func printTable(_ plan: Plan, _ o: Options) {
     print(table.render())
 }
 
-func printSummary(_ worktrees: [Worktree], _ plan: Plan, _ o: Options, free: UInt64?, stats: String) {
+func printSummary(_ worktrees: [Worktree], _ plan: Plan, _ o: StorageOptions, free: UInt64?, stats: String) {
     let total = worktrees.reduce(Usage()) { $0 + $1.targetUsage }
     let stale = worktrees.reduce(Usage()) { $0 + $1.staleUsage }
     print("")
@@ -306,7 +318,7 @@ func execute(_ plan: Plan, repo: String, trash: String, backups: String, branche
     }
     if !plan.prune.isEmpty { ok = git(repo, "worktree", "prune").ok && ok }
     let jobs = plan.remove.count + plan.empty.count + plan.sweep.count
-    let progress = Progress(foreground ? "deleting" : "cleaning", total: jobs)
+    let progress = ProgressLine(foreground ? "deleting" : "cleaning", total: jobs)
     // Removals run git; the others are renames. Both are independent per worktree.
     let lock = NSLock()
     let removeList = plan.remove
@@ -379,50 +391,53 @@ func savePatch(_ wt: Worktree, to backups: String) -> String? {
 
 // MARK: - main
 
-// `_purge <trash>`: the detached background deleter started by a clean.
-if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "_purge" {
-    setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG)
-    purge(CommandLine.arguments[2])
-    exit(0)
+/// `ferros-dev storage [args]`. `args` excludes `storage`. Exits the process on a usage
+/// error (status 2).
+func runStorage(_ args: [String]) -> Int32 {
+    // `_purge <trash>`: the detached background deleter started by a clean (`spawnPurge`).
+    if args.count == 2 && args[0] == "_purge" {
+        setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG)
+        purge(args[1])
+        return 0
+    }
+
+    let options = parseStorageOptions(args)
+    let here = FileManager.default.currentDirectoryPath
+    guard let repository = Repository(here: here) else { storageFail("not inside a git repository: \(here)") }
+    let repo = repository.root
+
+    if options.fetch, let remote = options.base.split(separator: "/").first {
+        let out = git(repo, "fetch", "--quiet", String(remote))
+        if !out.ok { warn("fetch failed: \(out.stderr)") }
+    }
+
+    let trash = trashDir(commonDir: repository.commonDir)
+    let before = freeSpace(repo)
+    // Trash left by an interrupted purge: finish it in the background.
+    spawnPurge(trash)
+
+    let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    let cache = options.cache ? UnitCache() : nil
+    let worktrees = listWorktrees(repo: repo, here: here)
+    inspect(worktrees, repo: repo, base: options.base, staleDays: options.staleDays, cache: cache)
+    cache?.save()
+    let elapsed = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started) / 1e9
+    let files = worktrees.reduce(0) { $0 + $1.targetUsage.files }
+    let stats = String(format: "scanned %d files in %.2f s", files, elapsed)
+        + (cache.map { " (cache: \($0.hits) units reused, \($0.misses) walked)" } ?? " (no cache)")
+
+    let plan = makePlan(worktrees, options)
+    printTable(plan, options)
+    printSummary(worktrees, plan, options, free: before, stats: stats)
+    guard options.apply, !plan.isEmpty else { return 0 }
+
+    let ok = execute(plan, repo: repo, trash: trash, backups: repository.commonDir + "/ferros-storage-backups",
+                     branches: options.branches, foreground: options.foreground, discardDirty: options.discardDirty)
+    cache?.drop()
+    if !options.foreground && spawnPurge(trash) {
+        print(Term.dim("deleting in the background; disk space returns over the next few seconds"))
+    }
+    print("\(ok ? Term.green("done") : Term.red("done with errors"))"
+        + ((before.flatMap { b in freeSpace(repo).map { "   volume free \(human(b)) -> \(Term.bold(human($0)))" } }) ?? ""))
+    return ok ? 0 : 1
 }
-
-let options = parse(Array(CommandLine.arguments.dropFirst()))
-let here = FileManager.default.currentDirectoryPath
-let common = git(here, "rev-parse", "--path-format=absolute", "--git-common-dir")
-guard common.ok else { fail("not inside a git repository: \(here)") }
-let repo = (common.text as NSString).deletingLastPathComponent
-
-if options.fetch, let remote = options.base.split(separator: "/").first {
-    let out = git(repo, "fetch", "--quiet", String(remote))
-    if !out.ok { warn("fetch failed: \(out.stderr)") }
-}
-
-let trash = trashDir(commonDir: common.text)
-let before = freeSpace(repo)
-// Trash left by an interrupted purge: finish it in the background.
-spawnPurge(trash)
-
-let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-let cache = options.cache ? UnitCache() : nil
-let worktrees = listWorktrees(repo: repo, here: here)
-inspect(worktrees, repo: repo, base: options.base, staleDays: options.staleDays, cache: cache)
-cache?.save()
-let elapsed = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started) / 1e9
-let files = worktrees.reduce(0) { $0 + $1.targetUsage.files }
-let stats = String(format: "scanned %d files in %.2f s", files, elapsed)
-    + (cache.map { " (cache: \($0.hits) units reused, \($0.misses) walked)" } ?? " (no cache)")
-
-let plan = makePlan(worktrees, options)
-printTable(plan, options)
-printSummary(worktrees, plan, options, free: before, stats: stats)
-guard options.apply, !plan.isEmpty else { exit(0) }
-
-let ok = execute(plan, repo: repo, trash: trash, backups: common.text + "/ferros-storage-backups",
-                 branches: options.branches, foreground: options.foreground, discardDirty: options.discardDirty)
-cache?.drop()
-if !options.foreground && spawnPurge(trash) {
-    print(Term.dim("deleting in the background; disk space returns over the next few seconds"))
-}
-print("\(ok ? Term.green("done") : Term.red("done with errors"))"
-    + ((before.flatMap { b in freeSpace(repo).map { "   volume free \(human(b)) -> \(Term.bold(human($0)))" } }) ?? ""))
-exit(ok ? 0 : 1)

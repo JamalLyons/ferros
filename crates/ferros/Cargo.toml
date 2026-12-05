@@ -14,6 +14,7 @@ categories = ["development-tools"]
 [dependencies]
 clap = { version = "4.5.51", features = ["derive"] }
 
+ferros-controller = { path = "../ferros-controller" }
 ferros-core = { path = "../ferros-core" }
 ferros-protocol = { path = "../ferros-protocol" }
 ferros-utils = { path = "../ferros-utils" }
@@ -31,6 +32,7 @@ workspace = true
 # The REPL unit tests drive the scripted mock backend. Only the tests enable the
 # feature, so the binary itself is never built with the mock.
 [dev-dependencies]
+ferros-controller = { path = "../ferros-controller", features = ["test-util"] }
 ferros-core = { path = "../ferros-core", features = ["test-util"] }
 # DWARF for the mock image the payload unit test inspects.
 gimli = { version = "=0.32.3", default-features = false, features = ["write"] }

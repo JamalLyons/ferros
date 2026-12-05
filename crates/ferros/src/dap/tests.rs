@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use ferros_controller::{CaptureEndpoints, CapturedStream, StdioCapture};
 use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockStop, arm64_registers};
 use ferros_core::backend::{BackendError, ImageRole, LoadedImage, StdioSpec};
-use ferros_core::controller::{CaptureEndpoints, CapturedStream, StdioCapture};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::BuildIdentity;
 use ferros_core::{Address, ProcessId, Session, StopEvent, ThreadId};

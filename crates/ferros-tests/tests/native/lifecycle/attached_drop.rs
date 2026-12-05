@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
+use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::arch::Arm64;
 use ferros_core::backend::{Backend, BackendError, ResumeRequest};
-use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::{BreakpointLocation, LaunchSpec, ProcessOwnership, SessionState, StopEvent};
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::{fixture, harness};

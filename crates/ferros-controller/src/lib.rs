@@ -1,0 +1,174 @@
+//! # Controller: one thread that owns the [`Session`]
+//!
+//! A front end (the command loop, and later a TUI, JSON or DAP server) does not hold a
+//! [`Session`]. It holds a [`Controller`], a handle to a worker thread that owns the
+//! session and is the only thread that ever calls it, as the
+//! [backend threading rules](ferros_core::backend#threading) require. The handle sends
+//! [`Request`]s and gets one [`Response`] for each; the worker publishes what the
+//! target does on its own as [`ControllerEvent`]s.
+//!
+//! ```text
+//!  front end                         worker thread ("ferros-controller")
+//!  ---------                         -----------------------------------
+//!  Controller::resume  --Request-->  Session::resume ... publishes Continued
+//!                      <-Response--
+//!  Controller::next_event <-------   Session::wait(slice), slice after slice;
+//!  Interrupter::interrupt --Req-->     requests are served between slices
+//!                                    publishes Stopped or Exited
+//! ```
+//!
+//! Concurrency is plain [`std::thread`] and [`std::sync::mpsc`]; there is no async runtime.
+//!
+//! ## Policy kept here
+//!
+//! - **Target**: how the process was obtained ([`Target`]); [`Request::Relaunch`] starts a
+//!   launched program again.
+//! - **At entry**: whether the process is at its initial stop and has never run
+//!   ([`Status::at_entry`]).
+//! - **Signals on continue**: [`ResumeMode::Continue`] passes a held signal back to the
+//!   program, except the ones in [`ControllerOptions::suppress_on_continue`]. The
+//!   numbers are data from the platform; this crate names none.
+//! - **Inspection**: front ends read and edit the stopped program only through typed
+//!   requests (breakpoints, threads, frames, registers, memory, images, values, stop
+//!   details), so the worker can check what each does and a wire protocol can build each
+//!   from a message. The payloads are in `controller/inspect.rs`.
+//! - **Waiting**: while the program runs, the worker waits in slices of
+//!   [`ControllerOptions::wait_slice`] and serves requests between them, so an
+//!   [`Interrupter`] on any thread can stop the program.
+//! - **Breakpoint edits while running**: adding, removing, enabling or disabling a
+//!   breakpoint interrupts a running continue, applies the change and resumes;
+//!   [`Request::EditBreakpoints`] applies several under one interrupt. That
+//!   internal stop and its resume are not published. A real stop or exit that arrives
+//!   instead is published, and the program is not resumed. An interrupt already
+//!   outstanding is not issued again. An edit during a source step or an instruction
+//!   step does not interrupt: it is applied when that step's stop arrives, before the
+//!   stop is published. Queued edits are applied only as a contiguous run at the front
+//!   of the queue, so a later edit is not served ahead of an earlier request.
+//!
+//! ## Events
+//!
+//! Every successful resume publishes [`ControllerEvent::Continued`]. The worker then
+//! publishes one of [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`] or
+//! [`ControllerEvent::WaitFailed`] for that run, unless a [`Request::Kill`] ends it first.
+//! A [`Request::Kill`] always publishes its own [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end
+//! that only cares about the next run can [`drain_events`](Controller::drain_events)
+//! before it resumes. Queued [`ControllerEvent::Output`] memory is bounded by
+//! [`ControllerOptions::max_queued_output_bytes`] (default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`],
+//! approximate total memory counting [`OUTPUT_EVENT_OVERHEAD`] per queued `Output` event
+//! plus its text bytes): consecutive chunks on the same stream are coalesced, and when new
+//! output would exceed the bound, the oldest queued output is dropped and replaced in-place
+//! by a [`ControllerEvent::OutputDropped`] marker (merged with any adjacent marker), while
+//! [`Controller::dropped_output_bytes`] tracks total dropped text bytes. Lifecycle events
+//! ([`ControllerEvent::Continued`], [`ControllerEvent::Stopped`],
+//! [`ControllerEvent::Exited`], [`ControllerEvent::WaitFailed`]) and drop markers are never
+//! dropped and keep their relative order.
+//!
+//! ## Captured output
+//!
+//! A controller made with [`Controller::spawn_capturing`] publishes what a launched
+//! program writes to stdout and stderr as [`ControllerEvent::Output`], on the same
+//! channel. It drains both streams before it publishes that process's
+//! [`ControllerEvent::Exited`], and settles the streams the platform can probe before a
+//! [`ControllerEvent::Stopped`], so output written before a stop or exit arrives before
+//! it unless it was dropped by the queue bound, in which case a
+//! [`ControllerEvent::OutputDropped`] marker sits where it was;
+//! each wait is bounded by [`ControllerOptions::output_drain_timeout`]. The platform
+//! makes the OS endpoints; `controller/stdio.rs` has the details.
+//!
+//! ## Shutdown
+//!
+//! Dropping the [`Controller`] releases the process as [`Request::Release`] does (a
+//! launched process is killed, a stopped attached one is detached; a running attached
+//! one is left to the session's drop, which interrupts and detaches it), then ends and
+//! joins the worker. [`Interrupter`]s that outlive the handle report an error.
+//!
+//! ## Example
+//!
+//! ```
+//! use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
+//! use ferros_core::backend::mock::MockBackend;
+//! use ferros_core::objfile::mock::MockObjectFormat;
+//! use ferros_core::{LaunchSpec, Session, StopEvent};
+//!
+//! let mock = MockBackend::new();
+//! mock.script(ferros_core::backend::mock::MockStop::new(
+//!     StopEvent::Exited { code: 0 },
+//! ));
+//! let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+//! let controller = Controller::spawn(session, ControllerOptions::default());
+//! controller
+//!     .start(Target::Launch(LaunchSpec::new("/bin/prog")))
+//!     .unwrap();
+//! controller.resume(ResumeMode::Continue).unwrap();
+//! assert!(matches!(
+//!     controller.next_event(None),
+//!     Ok(Some(ControllerEvent::Continued { thread: None }))
+//! ));
+//! assert!(matches!(
+//!     controller.next_event(None),
+//!     Ok(Some(ControllerEvent::Exited(StopEvent::Exited { code: 0 })))
+//! ));
+//! ```
+//!//! ## Core types in this API
+//!
+//! The controller's requests, responses and events carry `ferros-core` types; a front
+//! end names them from `ferros_core` directly. These are the ones its API exposes, by
+//! where they appear (each list is matched by a test in `ferros-tests`, which keeps the
+//! CLI's `ferros_core` imports within it):
+//!
+//! <!-- core-types:start -->
+//! - Spawning and errors: `Session`, `DebuggerError`, `Result`, `BackendError`.
+//! - Targets ([`Target::Launch`]): `LaunchSpec`, `StdioSpec`, `Environment`,
+//!   `ProcessGroup`, `ProcessId`, `DetachMode`.
+//! - Status and stops: `SessionState`, `ProcessOwnership`, `StopEvent`, `FaultKind`,
+//!   `ThreadId`, `SourcePosition`.
+//! - Breakpoints: `BreakpointLocation`, `LogicalBreakpoint`, `LogicalBreakpointId`.
+//! - Frames, registers and memory: `StackFrame`, `FrameKind`, `FrameRegisters`,
+//!   `Registers`, `Architecture`, `Address`.
+//! - Values: `Path`, `ValueHandle`, `ValueNode`, `ChildKind`, and `MAX_PAGE` (the most
+//!   children one [`Request::ExpandValue`] returns).
+//! <!-- core-types:end -->
+//!
+//! ## Crate layout
+//!
+//! - `types.rs`: options, targets, requests, responses and events (the data a front end
+//!   exchanges with the worker).
+//! - `handle.rs`: [`Controller`], [`Interrupter`] and [`Requester`], which send requests.
+//! - `worker.rs`: the worker thread that owns the session. `breakpoints.rs` applies
+//!   breakpoint edits while running, `inspect.rs` holds inspection payloads, `events.rs`
+//!   is the bounded event channel and `stdio.rs` reads captured output.
+//!
+//! The capture traits a platform implements ([`StdioCapture`], [`StreamProbe`],
+//! [`CapturedStream`], [`CaptureEndpoints`]) live in `ferros_core::backend`, so a platform
+//! crate never depends on this one; they are re-exported here.
+
+#![warn(missing_docs)]
+#![forbid(unsafe_code)]
+// The derived `Debug` of a struct with many fields (`Status`) builds its field table on
+// the stack and trips this lint inside the macro expansion, not in code here.
+#![allow(clippy::large_stack_arrays)]
+
+#[cfg(doc)]
+use ferros_core::session::Session;
+
+mod breakpoints;
+mod events;
+mod handle;
+mod inspect;
+mod stdio;
+mod types;
+mod worker;
+
+pub use ferros_core::backend::{CaptureEndpoints, CapturedStream, StdioCapture, StreamProbe};
+
+pub use self::events::OUTPUT_EVENT_OVERHEAD;
+use self::handle::Message;
+pub use self::handle::{Controller, Interrupter, Requester};
+pub use self::inspect::{Evaluation, NodeEvaluation, RenderedValue, StopDetails, ValueOrigin};
+pub use self::stdio::{OUTPUT_DRAIN_TIMEOUT, Output, OutputStream};
+#[cfg(any(test, feature = "test-util"))]
+pub use self::types::SessionTask;
+pub use self::types::{
+    BreakpointEdits, ControllerEvent, ControllerOptions, DEFAULT_MAX_QUEUED_OUTPUT_BYTES, DEFAULT_WAIT_SLICE, Released,
+    Request, Response, ResumeMode, Stamped, Status, Target,
+};

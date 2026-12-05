@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ferros_controller::ResumeMode;
 use ferros_core::backend::mock::{MockBackend, MockStop, arm64_registers};
-use ferros_core::controller::ResumeMode;
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::{Address, LaunchSpec, ProcessId, Session, StopEvent, ThreadId};
 use serde_json::Value;

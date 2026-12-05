@@ -7,11 +7,11 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockStop, arm64_registers};
-use ferros_core::backend::{BackendError, LaunchSpec, ResumeRequest, StopEvent};
-use ferros_core::controller::{
+use ferros_controller::{
     Controller, ControllerEvent, ControllerOptions, Released, Request, Response, ResumeMode, SessionTask, Target,
 };
+use ferros_core::backend::mock::{MockBackend, MockCall, MockCallKind, MockStop, arm64_registers};
+use ferros_core::backend::{BackendError, LaunchSpec, ResumeRequest, StopEvent};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::types::{Address, ProcessId};
 use ferros_core::{BreakpointLocation, DebuggerError, Session, SessionState};

@@ -1,10 +1,10 @@
 //! Capture of a launched program's stdout and stderr as [`ControllerEvent::Output`].
 //!
 //! A front end whose own stdout carries protocol messages (JSON, DAP) cannot let the
-//! program write there. It spawns the controller with a [`StdioCapture`]
+//! program write there. It spawns the controller with a [`StdioCapture`](crate::StdioCapture)
 //! ([`Controller::spawn_capturing`](super::Controller::spawn_capturing)); each launch
-//! then asks it for two [`CapturedStream`]s. The platform layer makes the OS endpoints
-//! (pipes, a pty) and hands this crate only a [`StdioSpec`] for the program and a plain
+//! then asks it for two [`CapturedStream`](crate::CapturedStream)s. The platform layer makes the OS endpoints
+//! (pipes, a pty) and hands this crate only a [`StdioSpec`](ferros_core::backend::StdioSpec) for the program and a plain
 //! [`std::io::Read`] for the debugger, so no OS handle type appears here.
 //!
 //! One reader thread per stream forwards each chunk it reads as an [`Output`] event on
@@ -63,9 +63,10 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use ferros_core::backend::{CapturedStream, StreamProbe};
+
 use super::ControllerEvent;
 use super::events::EventSender;
-use crate::backend::StdioSpec;
 
 /// Default of [`ControllerOptions::output_drain_timeout`](super::ControllerOptions::output_drain_timeout):
 /// the longest time the worker waits for captured output before it publishes
@@ -106,69 +107,6 @@ pub struct Output
     pub stream: OutputStream,
     /// The bytes read, as UTF-8; invalid sequences are replaced with U+FFFD.
     pub text: String,
-}
-
-/// One captured stream of a launch: where the program writes and where the debugger reads.
-pub struct CapturedStream
-{
-    /// What the program's descriptor is connected to (`LaunchSpec::stdout` or
-    /// `LaunchSpec::stderr`).
-    pub spec: StdioSpec,
-    /// The debugger's end. It must report end of file once every writer has closed.
-    pub reader: Box<dyn Read + Send>,
-    /// Looks into the same stream as `reader`, so the worker can publish everything
-    /// written before a stop ahead of [`ControllerEvent::Stopped`] (see the module docs).
-    /// `None`: the stream is not settled at stops.
-    pub probe: Option<Box<dyn StreamProbe>>,
-}
-
-/// A view of a captured stream's buffer, from the platform: what lets the worker settle
-/// the stream before it publishes [`ControllerEvent::Stopped`].
-///
-/// Both methods look at the stream [`CapturedStream::reader`] reads; only that reader
-/// consumes it.
-pub trait StreamProbe: Send + Sync
-{
-    /// Bytes written to the stream that no read has taken yet.
-    ///
-    /// # Errors
-    ///
-    /// The OS error asking; the stream is then not settled.
-    fn unread(&self) -> std::io::Result<usize>;
-
-    /// Block until a read of the stream would not block: bytes are waiting, or every
-    /// writer closed (end of file). Returning early with neither is allowed but makes a
-    /// stop wait (at most the drain timeout) for the read it lets start.
-    ///
-    /// # Errors
-    ///
-    /// The OS error waiting; the reader then reads without the probe and the stream is
-    /// no longer settled.
-    fn wait_readable(&self) -> std::io::Result<()>;
-}
-
-/// The endpoints of one launch, from [`StdioCapture::open`].
-pub struct CaptureEndpoints
-{
-    /// The program's stdout.
-    pub stdout: CapturedStream,
-    /// The program's stderr.
-    pub stderr: CapturedStream,
-    /// Kept alive until the launch returned, then dropped: whatever the platform must
-    /// hold while the program opens its ends (for example the pipe write ends, which keep
-    /// a reader from seeing end of file before the program has opened them).
-    pub launch_guard: Box<dyn Send>,
-}
-
-/// Makes the capture endpoints of each launch. Implemented by the platform layer.
-pub trait StdioCapture: Send
-{
-    /// Fresh endpoints for one launch (a relaunch asks again).
-    ///
-    /// # Errors
-    ///
-    /// The OS error making them; the launch then fails with it.
-    fn open(&mut self) -> std::io::Result<CaptureEndpoints>;
 }
 
 /// The reader threads of one launch. Dropping it abandons them: they publish nothing

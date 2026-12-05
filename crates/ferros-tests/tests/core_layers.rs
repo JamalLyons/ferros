@@ -29,34 +29,12 @@ const LAYERS: &[(&str, &[&str])] = &[
     // `objfile` uses `error`, `error` uses `backend`, and `backend` and `arch` use each
     // other and `types`. None of them may reach back up to `objfile` or above. `error` still
     // links `session` in its docs, so `session` is left out of its row (#545).
-    (
-        "error",
-        &["objfile", "symbols", "values", "runtime", "breakpoints", "controller"],
-    ),
+    ("error", &["objfile", "symbols", "values", "runtime", "breakpoints"]),
     (
         "backend",
-        &[
-            "error",
-            "symbols",
-            "values",
-            "runtime",
-            "breakpoints",
-            "session",
-            "controller",
-        ],
+        &["error", "symbols", "values", "runtime", "breakpoints", "session"],
     ),
-    (
-        "arch",
-        &[
-            "error",
-            "symbols",
-            "values",
-            "runtime",
-            "breakpoints",
-            "session",
-            "controller",
-        ],
-    ),
+    ("arch", &["error", "symbols", "values", "runtime", "breakpoints", "session"]),
 ];
 
 /// Whether `relative` (a path under `src/`) is in module `module`: `module/...` or `module.rs`.

@@ -31,7 +31,7 @@ Before contributing, make sure you have the following installed:
 - 🧪 [Git](https://git-scm.com/)
 - ⚡ [`just`](https://github.com/casey/just) task runner (`brew install just` or `cargo install just`)
 - 🧪 [`cargo-nextest`](https://nexte.st) test runner (`brew install cargo-nextest`)
-- 📜 [`cargo-public-api`](https://github.com/cargo-public-api/cargo-public-api) for the `ferros-core` API snapshot (`brew install cargo-public-api`)
+- 📜 [`cargo-public-api`](https://github.com/cargo-public-api/cargo-public-api) for the `ferros-core` and `ferros-controller` API snapshots (`brew install cargo-public-api`)
 - 🍏 macOS (Apple Silicon arm64) for debugging real targets; Linux and Windows are planned
 
 To verify your setup:
@@ -150,7 +150,7 @@ Ensure all six verification checks pass:
 3. `just test` — Workspace unit tests and doctests pass
 4. `just test-integration` — Real process integration tests pass
 5. `just check-boundary` — Platform boundary integrity and ferros-core layering are maintained
-6. `just public-api` — ferros-core's public API matches `crates/ferros-core/public-api.txt` (all features) and `public-api.default.txt` (default features) (`just public-api bless` after a deliberate change; needs `brew install cargo-public-api`)
+6. `just public-api` — the public APIs of ferros-core and ferros-controller match `crates/<crate>/public-api.txt` (all features) and `public-api.default.txt` (default features) (`just public-api bless` after a deliberate change; needs `brew install cargo-public-api`)
 
 ---
 

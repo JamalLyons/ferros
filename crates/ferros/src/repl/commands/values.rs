@@ -1,6 +1,6 @@
 //! Inspect the values visible in the selected frame.
 
-use ferros_core::controller::Evaluation;
+use ferros_controller::Evaluation;
 use ferros_core::values::Path;
 use ferros_protocol::payloads::{Locals as LocalsData, Print as PrintData};
 use ferros_protocol::ResponseData;

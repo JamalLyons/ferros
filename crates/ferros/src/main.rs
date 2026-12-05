@@ -441,7 +441,7 @@ fn run_session(
     target: Target,
     mode: Mode,
     jobs: &mut dyn JobControl,
-    capture: Option<Box<dyn ferros_core::controller::StdioCapture>>,
+    capture: Option<Box<dyn ferros_controller::StdioCapture>>,
     wire: Option<Framing>,
 ) -> bool
 {

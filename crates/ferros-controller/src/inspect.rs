@@ -4,17 +4,13 @@
 //! Each function runs on the controller thread with the session; front ends get plain
 //! data back ([`RenderedValue`], [`Evaluation`], [`NodeEvaluation`], [`StopDetails`], and
 //! session and value types such as [`LogicalBreakpoint`],
-//! [`StackFrame`](crate::types::StackFrame) and [`ValueNode`]).
+//! [`StackFrame`](ferros_core::types::StackFrame) and [`ValueNode`]).
 
-use crate::backend::StopEvent;
-use crate::error::{DebuggerError, Result};
-use crate::session::{BreakpointHit, BreakpointLocation, LogicalBreakpoint, Session, SourcePosition};
-use crate::types::{Address, ThreadId};
-use crate::values::format::FormatOptions;
-use crate::values::location::ValueLocation;
-use crate::values::path::{Path, PathError};
-use crate::values::scope::{Variable, VariableKind};
-use crate::values::tree::ValueNode;
+use ferros_core::backend::StopEvent;
+use ferros_core::error::{DebuggerError, Result};
+use ferros_core::session::{BreakpointHit, BreakpointLocation, LogicalBreakpoint, Session, SourcePosition};
+use ferros_core::types::{Address, ThreadId};
+use ferros_core::values::{FormatOptions, Path, PathError, ValueLocation, ValueNode, Variable, VariableKind};
 
 /// Where a [`RenderedValue`] lives.
 #[derive(Debug, Clone, PartialEq, Eq)]

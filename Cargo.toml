@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/ferros",
+    "crates/ferros-controller",
     "crates/ferros-core",
     "crates/ferros-macos",
     "crates/ferros-mir",

@@ -13,8 +13,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::backend::{DetachMode, Environment, ProcessGroup, StdioSpec};
-use ferros_core::controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::{LaunchSpec, ProcessId, SessionState};
 use ferros_protocol::dap::{
     AttachArguments, Capabilities, DisconnectArguments, InitializeArguments, LaunchArguments, Request, StoppedEventBody,

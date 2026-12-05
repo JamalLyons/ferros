@@ -5,8 +5,8 @@
 //! [`Stop::with_suppressed`] and [`Stop::with_source_line`] add front-end policy and
 //! the source text.
 
+use ferros_controller::StopDetails;
 use ferros_core::StopEvent;
-use ferros_core::controller::StopDetails;
 use serde::{Deserialize, Serialize};
 
 use crate::hex::HexAddress;

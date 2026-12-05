@@ -3,7 +3,7 @@
 //! DAP thread ids are JSON numbers; [`thread_id`] and [`core_thread`] convert between
 //! them and [`ThreadId`] without loss (the raw `u64` is reinterpreted, never truncated).
 
-use ferros_core::controller::{Output, OutputStream};
+use ferros_controller::{Output, OutputStream};
 use ferros_core::{StopEvent, ThreadId};
 use serde::{Deserialize, Serialize};
 

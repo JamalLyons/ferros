@@ -5,7 +5,7 @@
 //! lines are [`Request`]s. Field order on the wire is `version`, `kind`, then the rest, as
 //! the design document shows.
 
-use ferros_core::controller::ControllerEvent;
+use ferros_controller::ControllerEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 

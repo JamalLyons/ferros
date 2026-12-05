@@ -85,6 +85,7 @@ ferros/
 ├── crates/
 │   ├── ferros/          # Command-line interface
 │   ├── ferros-core/     # Portable debugging engine (no OS-specific code)
+│   ├── ferros-controller/ # Controller: worker thread that owns the Session for front ends
 │   ├── ferros-macos/    # macOS implementation (Mach APIs)
 │   ├── ferros-tests/    # Integration test suite, harness, and fixtures
 │   ├── ferros-utils/    # Shared utilities & structured logging
@@ -138,7 +139,6 @@ The `ferros-core` crate contains the portable debugging engine. `Session` applie
 ```
 ferros-core/src/
 ├── lib.rs              # Public API and re-exports, #![forbid(unsafe_code)]
-├── controller/         # Front-end Controller worker thread, live breakpoint edits, stdio capture
 ├── session/            # Session: the portable engine (policy)
 │   ├── mod.rs          # State machine, thread selection, registers, memory
 │   ├── lifecycle.rs    # launch, attach, detach, resume, wait
@@ -411,6 +411,16 @@ The TUI event loop in [`crates/ferros-ui/src/tui.rs`](../crates/ferros-ui/src/tu
 - **`Ctrl+A`**: Attach to process (future)
 
 **Code Reference**: [`crates/ferros-ui/src/app.rs:175-236`](../crates/ferros-ui/src/app.rs#L175-L236)
+
+---
+
+### ferros-controller
+
+**Location**: [`crates/ferros-controller/`](../crates/ferros-controller/)
+
+Front ends do not hold a `Session`. They hold a `Controller`: a handle to a worker thread that owns the session, serves typed requests (launch, attach, resume, step, interrupt, breakpoint edits, inspection) and publishes stops, exits and captured output as events. It depends on `ferros-core` only and is held to core's boundary rules (no OS, no object-file format, no `unsafe`). The traits a platform implements to capture a launched program's output (`StdioCapture`, `StreamProbe`) live in `ferros-core`'s `backend`, so `ferros-macos` does not depend on this crate. `ferros`, `ferros-protocol` and `ferros-tests` do.
+
+**Code Reference**: [`crates/ferros-controller/src/lib.rs`](../crates/ferros-controller/src/lib.rs); file map in [`crates/ferros-controller/AGENTS.md`](../crates/ferros-controller/AGENTS.md)
 
 ---
 

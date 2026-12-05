@@ -1,0 +1,28 @@
+[package]
+name = "ferros-controller"
+version = "0.0.0"
+rust-version.workspace = true
+edition = "2024"
+description = "Controller for Ferros: a worker thread that owns the debugging session and serves front ends."
+license = "Apache-2.0"
+repository = "https://github.com/jamallyons/ferros"
+readme = "README.md"
+keywords = ["debugger", "rust", "debugging"]
+categories = ["development-tools"]
+
+[features]
+# Enables `Request::WithSession` and `Controller::with_session` (and ferros-core's mocks)
+# for tests in dependent crates.
+test-util = ["ferros-core/test-util"]
+
+[dependencies]
+ferros-core = { path = "../ferros-core" }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# Doctests and unit tests use ferros-core's mock backend and object format.
+ferros-core = { path = "../ferros-core", features = ["test-util"] }
+
+# Like ferros-core, no OS-specific code and no `unsafe` (checked by `just check-boundary`).
+[lints]
+workspace = true

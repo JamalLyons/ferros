@@ -443,7 +443,7 @@ pub fn process_group(pid: ferros_core::ProcessId) -> std::io::Result<ferros_core
 }
 
 /// Captures a launched program's stdout and stderr through two anonymous pipes
-/// ([`ferros_core::controller::StdioCapture`]).
+/// ([`ferros_core::backend::StdioCapture`]).
 ///
 /// Each launch opens two OS pipes (`std::io::pipe`). Their descriptors become
 /// close-on-exec only in a second step after `pipe()`; the launch's
@@ -485,18 +485,18 @@ impl PipeCapture
     }
 }
 
-/// The [`StreamProbe`](ferros_core::controller::StreamProbe) of a pipe: a duplicate of
+/// The [`StreamProbe`](ferros_core::backend::StreamProbe) of a pipe: a duplicate of
 /// its read descriptor, asked with `ioctl(FIONREAD)` and a blocking `poll`. It never
 /// reads.
 ///
 /// [`wait_readable`] blocks in `poll` with an infinite timeout (`-1`), so an idle stream
 /// has a 0 Hz wakeup rate (waking only on `POLLIN`, `POLLHUP`, or `EINTR`).
 ///
-/// [`wait_readable`]: ferros_core::controller::StreamProbe::wait_readable
+/// [`wait_readable`]: ferros_core::backend::StreamProbe::wait_readable
 struct PipeProbe
 {
     fd: std::os::fd::OwnedFd,
-    /// How many times `poll` has returned in [`wait_readable`](ferros_core::controller::StreamProbe::wait_readable).
+    /// How many times `poll` has returned in [`wait_readable`](ferros_core::backend::StreamProbe::wait_readable).
     wakeups: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
@@ -559,7 +559,7 @@ where
     Ok(T::from(unsafe { OwnedFd::from_raw_fd(fd) }))
 }
 
-impl ferros_core::controller::StreamProbe for PipeProbe
+impl ferros_core::backend::StreamProbe for PipeProbe
 {
     fn unread(&self) -> std::io::Result<usize>
     {
@@ -601,13 +601,13 @@ impl ferros_core::controller::StreamProbe for PipeProbe
     }
 }
 
-impl ferros_core::controller::StdioCapture for PipeCapture
+impl ferros_core::backend::StdioCapture for PipeCapture
 {
-    fn open(&mut self) -> std::io::Result<ferros_core::controller::CaptureEndpoints>
+    fn open(&mut self) -> std::io::Result<ferros_core::backend::CaptureEndpoints>
     {
         use std::os::fd::AsRawFd as _;
 
-        use ferros_core::controller::{CaptureEndpoints, CapturedStream};
+        use ferros_core::backend::{CaptureEndpoints, CapturedStream};
 
         let (stdout_reader, stdout_writer) = std::io::pipe()?;
         let (stderr_reader, stderr_writer) = std::io::pipe()?;
@@ -640,8 +640,7 @@ mod pipe_tests
 {
     use std::io::{Read as _, Write as _};
 
-    use ferros_core::backend::StdioSpec;
-    use ferros_core::controller::StdioCapture as _;
+    use ferros_core::backend::{StdioCapture as _, StdioSpec};
 
     use super::PipeCapture;
 

@@ -1,6 +1,6 @@
 //! Golden JSON tests of the DAP types: field names are DAP's camelCase spelling.
 
-use ferros_core::controller::{Output, OutputStream};
+use ferros_controller::{Output, OutputStream};
 use ferros_core::{Address, FaultKind, StopEvent, ThreadId};
 use serde_json::json;
 

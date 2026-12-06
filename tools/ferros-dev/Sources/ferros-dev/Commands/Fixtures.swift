@@ -158,13 +158,24 @@ enum Fixtures {
     /// after a timeout), then removes it. Returns the processes killed.
     @discardableResult
     static func cleanUp(_ dir: String) -> [String] {
+        let killed = killProcesses(in: dir)
+        try? FileManager.default.removeItem(atPath: dir)
+        return killed
+    }
+
+    /// SIGKILLs every fixture running from `dir` and waits until none is left (at most about
+    /// a second), so the kernel has released them. Returns the processes killed.
+    @discardableResult
+    static func killProcesses(in dir: String) -> [String] {
         var killed: [String] = []
         for (pid, path) in Reap.processes() where Reap.matches(path: path, prefix: dir) {
             if kill(pid, SIGKILL) == 0 { killed.append("\(pid) \(path)") }
         }
-        // Give the kernel a moment to release the executable before deleting it.
-        if !killed.isEmpty { usleep(200_000) }
-        try? FileManager.default.removeItem(atPath: dir)
+        guard !killed.isEmpty else { return [] }
+        for _ in 0..<50 {
+            usleep(20_000)
+            if !Reap.processes().contains(where: { Reap.matches(path: $0.path, prefix: dir) }) { break }
+        }
         return killed
     }
 }

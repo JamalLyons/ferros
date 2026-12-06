@@ -12,7 +12,8 @@
 //   pass=<SIG>          the fixture stops once for <SIG> before the breakpoint; the signal is
 //                       delivered to the fixture's handler (repeat for several stops)
 //   send=<SIG>@<ms>     the oracle sends <SIG> to the fixture once it has used <ms> ms of CPU
-//                       (it is spinning); needs pass=<SIG>
+//                       (it is spinning; 1 to 3600000, more than its startup before the
+//                       handler is installed); needs pass=<SIG>; at most once per case
 //   exception=<EXC_...> the fixture stops once for this Mach exception (not a signal) before
 //                       the breakpoint; both debuggers continue past it
 //   touch=<f>[,<f>...]  create these empty files in the case directory before each launch
@@ -62,9 +63,15 @@ extension Oracle {
         func matches(reason: String, signal: Int?, detail: String?) -> Bool {
             switch self {
             case .signal(let s): return reason == "signal" && signal == Int(s.number)
-            case .exception(let e): return reason == "other" && (detail ?? "").hasPrefix(e)
+            case .exception(let e): return reason == "other" && exceptionName(detail ?? "") == e
             }
         }
+    }
+
+    /// The exception name a stop description starts with (`EXC_SOFTWARE` in ferros's
+    /// `EXC_SOFTWARE, codes [...]` and lldb's `EXC_SOFTWARE (code=...)`), for an exact match.
+    static func exceptionName(_ description: String) -> String {
+        String(description.prefix(while: { $0 != "," && $0 != " " && $0 != "(" }))
     }
 
     /// One row of the case table.
@@ -104,6 +111,10 @@ extension Oracle {
     /// Default table, relative to the worktree.
     static let casesFile = "tools/ferros-dev/oracle-cases.txt"
 
+    /// Longest `send=` CPU threshold: one hour, far beyond any fixture's startup, and small
+    /// enough that the nanosecond threshold cannot overflow.
+    static let maxSendMillis: UInt64 = 3_600_000
+
     /// Parses the case table. Errors name the line.
     static func parseCases(_ text: String) throws -> [Case] {
         var cases: [Case] = []
@@ -111,60 +122,93 @@ extension Oracle {
             let lineNumber = i + 1
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
-            func fail(_ message: String) -> ParseError { .failed("line \(lineNumber): \(message)") }
-            var words = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)[...]
-            guard let fixture = words.popFirst(), let marker = words.popFirst(), !marker.hasSuffix(":") else {
-                throw fail("expected <fixture> <marker>")
+            do {
+                cases.append(try parseCase(line, lineNumber: lineNumber))
+            } catch let CaseError.invalid(message) {
+                throw ParseError.failed("line \(lineNumber): \(message)")
             }
-            var c = Case(fixture: fixture, marker: marker, line: lineNumber)
-            if words.first == "skip:" {
-                guard let colon = line.range(of: "skip:") else { throw fail("skip: needs a reason") }
-                let reason = line[colon.upperBound...].trimmingCharacters(in: .whitespaces)
-                guard !reason.isEmpty else { throw fail("skip: needs a reason") }
-                c.skip = reason
-                cases.append(c)
-                continue
-            }
-            while let word = words.popFirst() {
-                if word == "--" {
-                    c.programArgs = Array(words)
-                    break
-                }
-                let parts = word.split(separator: "=", maxSplits: 1).map(String.init)
-                guard parts.count == 2, !parts[1].isEmpty else { throw fail("unknown option \(word)") }
-                let value = parts[1]
-                switch parts[0] {
-                case "pass":
-                    guard let s = Signal.named(value) else { throw fail("pass=: unknown or held signal \(value)") }
-                    c.pass.append(s)
-                case "send":
-                    let at = value.split(separator: "@", maxSplits: 1).map(String.init)
-                    guard c.send == nil else { throw fail("send= given twice") }
-                    guard at.count == 2, let s = Signal.named(at[0]), let ms = UInt64(at[1]), ms > 0 else {
-                        throw fail("send= needs <SIG>@<cpu ms>, got \(value)")
-                    }
-                    c.send = Send(signal: s, cpuMillis: ms)
-                case "exception":
-                    guard value.hasPrefix("EXC_"), value.allSatisfy({ $0.isUppercase || $0.isNumber || $0 == "_" }) else {
-                        throw fail("exception= needs an EXC_ name, got \(value)")
-                    }
-                    c.exceptions.append(value)
-                case "touch":
-                    let files = value.split(separator: ",").map(String.init)
-                    guard !files.isEmpty, files.allSatisfy({ !$0.contains("/") && $0 != "." && $0 != ".." }) else {
-                        throw fail("touch= needs file names, got \(value)")
-                    }
-                    c.touch += files
-                default:
-                    throw fail("unknown option \(word)")
-                }
-            }
-            if let send = c.send, !c.pass.contains(send.signal) {
-                throw fail("send=\(send.signal.name) needs pass=\(send.signal.name): the oracle compares at a breakpoint")
-            }
-            cases.append(c)
         }
         return cases
+    }
+
+    /// A case line or command-line case option that is not valid; the message has no position.
+    enum CaseError: Error, Equatable {
+        case invalid(String)
+    }
+
+    /// One table line (already trimmed, not a comment).
+    static func parseCase(_ line: String, lineNumber: Int) throws -> Case {
+        let isSpace: (Character) -> Bool = { $0 == " " || $0 == "\t" }
+        // <fixture> <marker>, then the rest of the line after the marker token.
+        var rest = Substring(line)
+        func token() -> String? {
+            rest = rest.drop(while: isSpace)
+            guard !rest.isEmpty else { return nil }
+            let word = rest.prefix(while: { !isSpace($0) })
+            rest = rest[word.endIndex...]
+            return String(word)
+        }
+        guard let fixture = token(), let marker = token(), !marker.hasSuffix(":") else {
+            throw CaseError.invalid("expected <fixture> <marker>")
+        }
+        var c = Case(fixture: fixture, marker: marker, line: lineNumber)
+        let after = rest.drop(while: isSpace)
+        if after.hasPrefix("skip:") {
+            let reason = after.dropFirst("skip:".count).trimmingCharacters(in: .whitespaces)
+            guard !reason.isEmpty else { throw CaseError.invalid("skip: needs a reason") }
+            c.skip = reason
+            return c
+        }
+        var words = after.split(whereSeparator: isSpace).map(String.init)[...]
+        while let word = words.popFirst() {
+            if word == "--" {
+                c.programArgs = Array(words)
+                break
+            }
+            try applyOption(word, to: &c)
+        }
+        try check(c)
+        return c
+    }
+
+    /// Applies one `name=value` case option (a table word or a command-line option).
+    static func applyOption(_ word: String, to c: inout Case) throws {
+        let parts = word.split(separator: "=", maxSplits: 1).map(String.init)
+        guard parts.count == 2, !parts[1].isEmpty else { throw CaseError.invalid("unknown option \(word)") }
+        let value = parts[1]
+        switch parts[0] {
+        case "pass":
+            guard let s = Signal.named(value) else { throw CaseError.invalid("pass=: unknown or held signal \(value)") }
+            c.pass.append(s)
+        case "send":
+            guard c.send == nil else { throw CaseError.invalid("send= given twice") }
+            let at = value.split(separator: "@", maxSplits: 1).map(String.init)
+            guard at.count == 2, let s = Signal.named(at[0]), let ms = UInt64(at[1]), ms > 0, ms <= maxSendMillis else {
+                throw CaseError.invalid("send= needs <SIG>@<cpu ms> with 1 to \(maxSendMillis) ms, got \(value)")
+            }
+            c.send = Send(signal: s, cpuMillis: ms)
+        case "exception":
+            guard value.count > 4, value.hasPrefix("EXC_"),
+                  value.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber || $0 == "_") }) else {
+                throw CaseError.invalid("exception= needs an EXC_ name, got \(value)")
+            }
+            c.exceptions.append(value)
+        case "touch":
+            let files = value.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard files.allSatisfy({ !$0.isEmpty && !$0.contains("/") && $0 != "." && $0 != ".." }) else {
+                throw CaseError.invalid("touch= needs file names, got \(value)")
+            }
+            c.touch += files
+        default:
+            throw CaseError.invalid("unknown option \(word)")
+        }
+    }
+
+    /// Rules that span options.
+    static func check(_ c: Case) throws {
+        if let send = c.send, !c.pass.contains(send.signal) {
+            throw CaseError.invalid("send=\(send.signal.name) needs pass=\(send.signal.name): the oracle compares at a breakpoint")
+        }
     }
 
     /// The cases to run for the positional arguments: every case (none), a fixture's (one),
@@ -183,17 +227,19 @@ extension Oracle {
     }
 
     /// Python that runs the program and continues past each expected Mach exception stop
-    /// (rule `exception-continue`). Batch lldb treats an exception stop after `-o run` as a
-    /// crash and runs only the `-k` commands, so the run happens inside `script`.
+    /// (rule `exception-continue`), printing `ORACLE-CONTINUE|<name>` for each (`parseLLDB`
+    /// checks them). Batch lldb treats an exception stop after `-o run` as a crash and runs
+    /// only the `-k` commands, so the run happens inside `script`.
     static func lldbRunScript(exceptions: [String]) -> String {
         [
+            "import re",
             "lldb.debugger.SetAsync(False)",
             "lldb.debugger.HandleCommand('run')",
             "p = lldb.debugger.GetSelectedTarget().GetProcess()",
             "for n in [" + exceptions.map { "'\($0)'" }.joined(separator: ", ") + "]:",
             "  if p.GetState() != lldb.eStateStopped: break",
             "  if not [t for t in p if t.GetStopReason() == lldb.eStopReasonException"
-                + " and n in (t.GetStopDescription(256) or '')]: break",
+                + " and re.match(r'[^ ,(]*', t.GetStopDescription(256) or '').group(0) == n]: break",
             "  print('ORACLE-CONTINUE|' + n)",
             "  p.Continue()",
         ].joined(separator: "\n")
@@ -221,6 +267,7 @@ extension Oracle {
                 defer { finished.signal() }
                 var timebase = mach_timebase_info_data_t()
                 mach_timebase_info(&timebase)
+                // cpuMillis <= maxSendMillis (parser), so this cannot overflow.
                 let threshold = send.cpuMillis * 1_000_000
                 while !lock.withLock({ stopping }) {
                     for (pid, path) in Reap.processes() where Reap.matches(path: path, prefix: dir) {
@@ -233,7 +280,12 @@ extension Oracle {
                         guard rc == 0 else { continue }
                         let cpu = Bench.nanos(ticks: info.ri_user_time + info.ri_system_time,
                                               numer: timebase.numer, denom: timebase.denom)
-                        if cpu >= threshold, kill(pid, send.signal.number) == 0 {
+                        guard cpu >= threshold, let seen = Watch.info(pid) else { continue }
+                        // The pid may have been reused since the listing: send only to the same
+                        // process (start time and path) as it is just before the kill.
+                        guard seen.path == path, let now = Watch.info(pid), now.start == seen.start,
+                              now.path == seen.path else { continue }
+                        if kill(pid, send.signal.number) == 0 {
                             lock.withLock { sentTo = pid }
                             return
                         }

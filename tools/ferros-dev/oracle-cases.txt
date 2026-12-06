@@ -7,8 +7,9 @@
 # Options (each is a rule in `tools/ferros-dev/run.sh oracle --help`):
 #   pass=<SIG>          stops once for <SIG> first; the signal reaches the fixture's handler
 #                       (signal-pass)
-#   send=<SIG>@<ms>     the oracle sends <SIG> once the fixture has used <ms> ms of CPU
-#                       (signal-send; needs pass=<SIG>)
+#   send=<SIG>@<ms>     the oracle sends <SIG> once the fixture has used <ms> ms of CPU, more
+#                       than it uses before installing its handler; at most 3600000, once
+#                       per case (signal-send; needs pass=<SIG>)
 #   exception=<EXC_...> stops once for this Mach exception first; both continue past it
 #                       (exception-continue)
 #   touch=<f>[,<f>...]  empty files created in the case directory before each launch

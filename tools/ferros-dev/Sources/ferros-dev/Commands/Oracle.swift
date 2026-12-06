@@ -85,7 +85,9 @@ enum Oracle {
             + "(a missing or extra stop is a setup error); lldb is not checked for them"),
         ("signal-send", "`send=<SIG>@<ms>`: the oracle sends the signal from outside, once, to the staged fixture "
             + "after it has used <ms> ms of CPU (it is spinning; a process stopped by its debugger uses none), once "
-            + "per debugger run; it is then passed as `signal-pass` describes"),
+            + "per debugger run; it is then passed as `signal-pass` describes. <ms> (at most one hour) must exceed "
+            + "the CPU the fixture uses before it installs its handler, or the signal ends it. The pid is checked "
+            + "(path and start time) just before the kill, so a reused pid is never signaled"),
         ("exception-continue", "`exception=<EXC_...>`: a Mach exception that is not a signal stops each debugger "
             + "before the breakpoint and both continue past it (ferros: the stop of reason `other` whose detail "
             + "starts with the name; lldb: `run` inside `script`, then SBProcess.Continue for a thread stopped "
@@ -133,7 +135,7 @@ enum Oracle {
               --cases <file>  read cases from <file> instead of the table
               -v, --verbose   print both normalized backtraces even when they match
 
-            case options (as in the table, one case from the command line; repeatable):
+            case options (as in the table, one case from the command line; all but --send repeatable):
               --pass <SIG>         the fixture stops for <SIG> first; pass it to its handler
               --send <SIG>@<ms>    send <SIG> once the fixture has used <ms> ms of CPU (needs --pass)
               --exception <EXC_..> the fixture stops for this Mach exception first; continue past it
@@ -236,11 +238,16 @@ enum Oracle {
     }
 
     /// The case the command line describes (`adHoc`), checked as a table line would be.
+    /// Errors are `Stop.usage`, without a table line number; option values are not split.
     static func adHocCase(_ o: Options) throws -> Case {
-        let line = ([o.fixture, o.marker] + o.caseOptions).joined(separator: " ")
-        guard var c = try parseCases(line).first else { throw Stop.usage("expected <fixture> <marker>") }
-        c.programArgs = o.programArgs
-        c.line = 0
+        guard !o.fixture.isEmpty, !o.marker.isEmpty else { throw Stop.usage("expected <fixture> <marker>") }
+        var c = Case(fixture: o.fixture, marker: o.marker, programArgs: o.programArgs)
+        do {
+            for option in o.caseOptions { try applyOption(option, to: &c) }
+            try check(c)
+        } catch CaseError.invalid(let message) {
+            throw Stop.usage(message)
+        }
         return c
     }
 
@@ -410,8 +417,16 @@ enum Oracle {
     }
 
     /// Parses lldb's batch output: the `script` section's ORACLE lines and `image list -u -f`.
-    static func parseLLDB(_ output: String) throws -> LLDBCapture {
+    /// `exceptions`: the case's `exception=` stops, which the run script must have reported
+    /// continuing past, in order and by exact name (`ORACLE-CONTINUE|<name>`).
+    static func parseLLDB(_ output: String, exceptions: [String] = []) throws -> LLDBCapture {
         let lines = Fixtures.lines(output)
+        let continued = lines.filter { $0.hasPrefix("ORACLE-CONTINUE|") }.map { String($0.dropFirst("ORACLE-CONTINUE|".count)) }
+        guard continued == exceptions else {
+            let saw = continued.isEmpty ? "none" : continued.joined(separator: ", ")
+            throw ParseError.failed("lldb did not stop for the case's exceptions (expected "
+                + "\(exceptions.isEmpty ? "none" : exceptions.joined(separator: ", ")), continued past \(saw))")
+        }
         // The last `script` echo: a case with `exception=` runs the program in an earlier one.
         guard let script = section(lines, prefix: "script ", last: true) else {
             throw ParseError.failed("lldb printed no oracle script output")
@@ -785,6 +800,10 @@ enum Oracle {
             ferrosArgs(file: file, line: line, program: program, programArgs: c.args(dir: ferrosDir ?? ""),
                        stopsBefore: expected.count),
             send: c.send, staged: staged.dir, timeout: o.timeout)
+        // A fixture ferros left running must not take lldb's outside signal (or its CPU).
+        for leaked in Fixtures.killProcesses(in: staged.dir) {
+            warn("ferros-dev oracle: killed fixture ferros left running \(leaked)")
+        }
         let lldbDir = try caseDirectory(c, staged: staged.dir, side: "lldb")
         let lldbRun = try runDebugger(
             "lldb", "xcrun",
@@ -812,7 +831,7 @@ enum Oracle {
         guard ferrosRun.ok else {
             throw Fixtures.Setup(message: "ferros exited \(ferrosRun.status): \(ferrosRun.stderr.suffix(500))")
         }
-        do { lldbCapture = try parseLLDB(lldbRun.stdout) } catch let e as ParseError {
+        do { lldbCapture = try parseLLDB(lldbRun.stdout, exceptions: c.exceptions) } catch let e as ParseError {
             throw Fixtures.Setup(message: "\(e)\n--- lldb output ---\n\((lldbRun.stdout + lldbRun.stderr).suffix(2000))")
         }
 

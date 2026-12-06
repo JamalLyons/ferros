@@ -424,7 +424,8 @@ oracle *ARGS:
 # Measure ferros's peak RSS and footprint, CPU and wall time on fixed fixture scenarios
 # (launch to a breakpoint, backtrace, steps), median and [min-max] over --runs (default 5);
 # writes target/bench/bench.json and compares with tools/ferros-dev/baselines/bench.json.
-# Regressions are warnings (exit 0). `just bench --update-baseline` rewrites the baseline.
+# Regressions are warnings (exit 0). `just bench --update-baseline` rewrites the baseline
+# from a clean tree (refused with uncommitted tracked changes unless --allow-dirty).
 # `ferros-dev bench`; options in `tools/ferros-dev/run.sh bench --help`.
 # Benchmark ferros resource use against the checked-in baseline
 [positional-arguments]

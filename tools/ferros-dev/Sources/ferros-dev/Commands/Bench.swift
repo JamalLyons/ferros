@@ -14,7 +14,10 @@
 // (model, CPU, CPU count, memory, macOS version) and compared against the checked-in baseline
 // tools/ferros-dev/baselines/bench.json (same format): a median more than `--tolerance`
 // percent (default 25) and more than a small absolute floor (`Metric.floor`) above the
-// baseline's is a regression. `--update-baseline` writes this run as the new baseline.
+// baseline's is a regression. `--update-baseline` writes this run as the new baseline, and
+// refuses (exit 2) when a tracked file other than the baseline has uncommitted changes, or
+// `git status` fails, both before running and again before writing; `--allow-dirty`
+// overrides that and records the commit as `<sha>+dirty`.
 //
 // Regressions are warnings, not failures: the exit status is 0 whether or not one was
 // flagged (2 for a usage or setup error, 1 when a scenario's ferros run failed). Under
@@ -45,7 +48,7 @@ enum Bench {
         let list = scenarios.map { "  \($0.name.padding(toLength: 22, withPad: " ", startingAt: 0))\($0.summary)" }
             .joined(separator: "\n")
         return """
-            usage: ferros-dev bench [--runs <n>] [--out <file>] [--baseline <file>] [--update-baseline]
+            usage: ferros-dev bench [--runs <n>] [--out <file>] [--baseline <file>] [--update-baseline [--allow-dirty]]
                                     [--tolerance <pct>] [--ferros <bin>] [--timeout <s>]
 
             Runs ferros non-interactively (`ferros launch --json -c ...`) through fixed
@@ -63,7 +66,12 @@ enum Bench {
               --runs <n>         timed runs per scenario (default \(defaultRuns))
               --out <file>       JSON result (default <cargo target dir>/bench/bench.json)
               --baseline <file>  baseline to compare with (default \(defaultBaseline))
-              --update-baseline  write this run's result to the baseline file
+              --update-baseline  write this run's result to the baseline file; refused (exit 2)
+                                 when a tracked file other than the baseline has uncommitted
+                                 changes or `git status` fails, checked before running and
+                                 again before writing, so the baseline names the commit it measured
+              --allow-dirty      with --update-baseline, write it from a dirty tree anyway
+                                 (its commit is recorded as <sha>+dirty)
               --tolerance <pct>  a median more than <pct>% above the baseline's (and above
                                  the metric's absolute floor) is a regression (default \(Int(defaultTolerance)))
               --ferros <bin>     ferros binary signed with the debugger entitlement (default:
@@ -147,6 +155,7 @@ enum Bench {
         var out: String?
         var baseline: String?
         var updateBaseline = false
+        var allowDirty = false
         var tolerance = Bench.defaultTolerance
         var ferros: String?
         var timeout = Bench.defaultTimeout
@@ -172,6 +181,7 @@ enum Bench {
             case "--out": o.out = try value(arg, "a file")
             case "--baseline": o.baseline = try value(arg, "a file")
             case "--update-baseline": o.updateBaseline = true
+            case "--allow-dirty": o.allowDirty = true
             case "--tolerance":
                 guard let t = Double(try value(arg, "a percentage")), t.isFinite, t >= 0 else {
                     throw Stop.usage("--tolerance needs a non-negative percentage")
@@ -187,7 +197,43 @@ enum Bench {
             default: throw Stop.usage("unknown argument \(arg)")
             }
         }
+        if o.allowDirty && !o.updateBaseline { throw Stop.usage("--allow-dirty only applies with --update-baseline") }
         return o
+    }
+
+    /// The tracked paths in `git status --porcelain --untracked-files=no` output (repository
+    /// relative; a rename's new path), without `ignoring`: the baseline file, which
+    /// re-recording rewrites and which is not code being measured.
+    static func dirtyPaths(_ porcelain: String, ignoring: String?) -> [String] {
+        porcelain.split(separator: "\n").compactMap { line -> String? in
+            guard line.count > 3 else { return nil }
+            var path = String(line.dropFirst(3))
+            if let arrow = path.range(of: " -> ") { path = String(path[arrow.upperBound...]) }
+            if path.hasPrefix("\""), path.hasSuffix("\""), path.count >= 2 { path = String(path.dropFirst().dropLast()) }
+            return path == ignoring ? nil : path
+        }
+    }
+
+    /// True when the tree cannot be shown to be clean: `git status` failed, or a tracked
+    /// file other than `ignoring` has uncommitted changes.
+    static func isDirty(statusOK: Bool, porcelain: String, ignoring: String?) -> Bool {
+        !statusOK || !dirtyPaths(porcelain, ignoring: ignoring).isEmpty
+    }
+
+    /// Why `--update-baseline` must not write, or nil: a baseline written from a dirty tree
+    /// would name a commit that is not the code it measured, and a failed `git status`
+    /// proves nothing. `porcelain`/`stderr` are `git status --porcelain --untracked-files=no`'s.
+    static func baselineRefusal(_ o: Options, statusOK: Bool, porcelain: String, stderr: String,
+                                ignoring: String?) -> String? {
+        guard o.updateBaseline, !o.allowDirty else { return nil }
+        if !statusOK {
+            return "--update-baseline cannot tell whether the tree is clean (git status failed: "
+                + stderr.trimmingCharacters(in: .whitespacesAndNewlines) + "); pass --allow-dirty to write anyway"
+        }
+        let dirty = dirtyPaths(porcelain, ignoring: ignoring)
+        guard !dirty.isEmpty else { return nil }
+        return "--update-baseline needs a clean tree (commit first, or pass --allow-dirty); uncommitted:\n"
+            + dirty.map { "  " + $0 }.joined(separator: "\n")
     }
 
     // MARK: - Model
@@ -508,6 +554,15 @@ enum Bench {
         let given = Fixtures.givenFerros(o.ferros)
         let outGiven = o.out.map { Reap.canonical($0) }
         let baselinePath = Reap.canonical(o.baseline ?? "\(repo)/\(defaultBaseline)")
+        // The baseline as `git status` names it, when it is inside this repository.
+        let repoDir = Reap.directoryPrefix(Reap.canonical(repo))
+        let baselineInRepo = baselinePath.hasPrefix(repoDir) ? String(baselinePath.dropFirst(repoDir.count)) : nil
+        func refusal() -> String? {
+            let status = git(repo, "status", "--porcelain", "--untracked-files=no")
+            return baselineRefusal(o, statusOK: status.ok, porcelain: status.stdout, stderr: status.stderr,
+                                   ignoring: baselineInRepo)
+        }
+        if let why = refusal() { throw Fixtures.Setup(message: why) }
         // cargo resolves the workspace from the current directory.
         FileManager.default.changeCurrentDirectoryPath(repo)
         let targetDir = try Fixtures.targetDirectory()
@@ -558,7 +613,8 @@ enum Bench {
         progress.finish()
 
         let commit = git(repo, "rev-parse", "--short", "HEAD").text
-        let dirty = git(repo, "status", "--porcelain", "--untracked-files=no").text.isEmpty ? "" : "+dirty"
+        let status = git(repo, "status", "--porcelain", "--untracked-files=no")
+        let dirty = isDirty(statusOK: status.ok, porcelain: status.stdout, ignoring: baselineInRepo) ? "+dirty" : ""
         let report = Report(date: ISO8601DateFormatter().string(from: Date()), commit: commit + dirty,
                             profile: "debug", runs: o.runs, machine: machine(), scenarios: results)
 
@@ -599,6 +655,8 @@ enum Bench {
         }
         print("wrote \(outPath)")
         if o.updateBaseline {
+            // The tree may have changed while the scenarios ran.
+            if let why = refusal() { throw Fixtures.Setup(message: why + "\nbaseline left unchanged") }
             do {
                 try fm.createDirectory(atPath: (baselinePath as NSString).deletingLastPathComponent,
                                        withIntermediateDirectories: true)

@@ -362,7 +362,9 @@ enum Bench {
             for m in Metric.allCases {
                 guard let now = s.stats(m), let was = base.stats(m) else { continue }
                 let delta = now.median - was.median
-                if delta > was.median * tolerance / 100 && delta > Double(m.floor) {
+                // Above the tolerance and the floor, and slower than every baseline run: a
+                // median inside the baseline's own spread is noise, not a regression.
+                if delta > was.median * tolerance / 100 && delta > Double(m.floor) && now.median > was.max {
                     c.regressions.append(Regression(scenario: s.name, metric: m, baseline: was.median, current: now.median))
                 }
             }
@@ -450,11 +452,12 @@ enum Bench {
     }
 
     /// Runs ferros once and samples it before it is reaped.
-    static func measure(ferros: String, args: [String], timeout: Double) -> (Output, Sample?) {
+    static func measure(ferros: String, args: [String], timeout: Double) -> (Output, Sample?, Int32) {
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         var info = rusage_info_v4()
         var sampled = false
+        var sampleErrno: Int32 = 0
         var wall: UInt64 = 0
         let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         let out = run(ferros, args, timeout: timeout) { pid in
@@ -462,11 +465,12 @@ enum Bench {
             sampled = withUnsafeMutablePointer(to: &info) {
                 $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
             } == 0
+            if !sampled { sampleErrno = errno }
         }
-        guard sampled else { return (out, nil) }
+        guard sampled else { return (out, nil, sampleErrno) }
         let cpu = nanos(ticks: info.ri_user_time + info.ri_system_time, numer: timebase.numer, denom: timebase.denom)
         return (out, Sample(rssBytes: UInt64(max(0, out.usage.ru_maxrss)), footprintBytes: info.ri_lifetime_max_phys_footprint,
-                            cpuNs: cpu, wallNs: wall))
+                            cpuNs: cpu, wallNs: wall), 0)
     }
 
     struct RunFailure: Error { let message: String }
@@ -532,7 +536,7 @@ enum Bench {
             var samples: [Sample] = []
             // Run 0 is the untimed warm-up (page cache, dyld closure).
             for i in 0...o.runs {
-                let (out, sample) = measure(ferros: ferros, args: args, timeout: o.timeout)
+                let (out, sample, sampleErrno) = measure(ferros: ferros, args: args, timeout: o.timeout)
                 progress.step(p.0.name)
                 if out.timedOut {
                     progress.finish()
@@ -545,7 +549,7 @@ enum Bench {
                 }
                 guard let sample else {
                     progress.finish()
-                    throw RunFailure(message: "\(p.0.name): proc_pid_rusage failed: \(String(cString: strerror(errno)))")
+                    throw RunFailure(message: "\(p.0.name): proc_pid_rusage failed: \(String(cString: strerror(sampleErrno)))")
                 }
                 if i > 0 { samples.append(sample) }
             }
@@ -584,7 +588,10 @@ enum Bench {
                 print(Term.dim("note: the baseline was recorded on a different machine; compare with care"))
             }
             for r in comparison.regressions { print(Term.yellow("regression: ") + r.text) }
-            if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
+            // Annotate only against a baseline from the same machine model: on another
+            // machine the numbers differ by hardware, not by this commit.
+            let sameMachine = baseline.machine.model == report.machine.model && baseline.machine.cpu == report.machine.cpu
+            if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" && sameMachine {
                 annotations(comparison, tolerance: o.tolerance).forEach { print($0) }
             }
         } else if !o.updateBaseline {

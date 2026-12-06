@@ -94,6 +94,13 @@ final class BenchTests: XCTestCase {
         XCTAssertEqual(Bench.compare(now, baseline: base, tolerance: 25).regressions.map(\.metric), [.footprint])
     }
 
+    func testMedianInsideBaselineSpreadIsNotARegression() {
+        // Baseline median 20 ms but one run took 40 ms: a 30 ms median is noise.
+        let base = report([("a", [sample(cpu: 20_000_000), sample(cpu: 20_000_000), sample(cpu: 40_000_000)])])
+        let now = report([("a", [sample(cpu: 30_000_000)])])
+        XCTAssertTrue(Bench.compare(now, baseline: base, tolerance: 25).regressions.isEmpty)
+    }
+
     func testComparesMediansNotOutliers() {
         let base = report([("a", [sample(cpu: 10_000_000), sample(cpu: 10_000_000), sample(cpu: 10_000_000)])])
         let now = report([("a", [sample(cpu: 10_000_000), sample(cpu: 11_000_000), sample(cpu: 90_000_000)])])
@@ -158,7 +165,8 @@ final class BenchTests: XCTestCase {
         let text = Bench.table(now, comparison: c).render()
         XCTAssertTrue(text.contains("CPU median [min-max]"), text)
         XCTAssertTrue(text.contains("REGRESSION CPU +50%"), text)
-        XCTAssertTrue(text.contains("| ok"), text)
+        // Color-insensitive: with color on, the cell is wrapped in escape codes.
+        XCTAssertTrue(text.contains("ok"), text)
         XCTAssertTrue(text.contains("not in baseline"), text)
         XCTAssertTrue(text.contains("30.0 ms [30.0-30.0]"), text)
     }

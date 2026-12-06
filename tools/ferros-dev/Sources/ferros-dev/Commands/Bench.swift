@@ -45,7 +45,7 @@ enum Bench {
         let list = scenarios.map { "  \($0.name.padding(toLength: 22, withPad: " ", startingAt: 0))\($0.summary)" }
             .joined(separator: "\n")
         return """
-            usage: ferros-dev bench [--runs <n>] [--out <file>] [--baseline <file>] [--update-baseline]
+            usage: ferros-dev bench [--runs <n>] [--out <file>] [--baseline <file>] [--update-baseline [--allow-dirty]]
                                     [--tolerance <pct>] [--ferros <bin>] [--timeout <s>]
 
             Runs ferros non-interactively (`ferros launch --json -c ...`) through fixed
@@ -63,7 +63,11 @@ enum Bench {
               --runs <n>         timed runs per scenario (default \(defaultRuns))
               --out <file>       JSON result (default <cargo target dir>/bench/bench.json)
               --baseline <file>  baseline to compare with (default \(defaultBaseline))
-              --update-baseline  write this run's result to the baseline file
+              --update-baseline  write this run's result to the baseline file; refused (exit 2,
+                                 before anything runs) when tracked files have uncommitted
+                                 changes, so the baseline names the commit it measured
+              --allow-dirty      with --update-baseline, write it from a dirty tree anyway
+                                 (its commit is recorded as <sha>+dirty)
               --tolerance <pct>  a median more than <pct>% above the baseline's (and above
                                  the metric's absolute floor) is a regression (default \(Int(defaultTolerance)))
               --ferros <bin>     ferros binary signed with the debugger entitlement (default:
@@ -147,6 +151,7 @@ enum Bench {
         var out: String?
         var baseline: String?
         var updateBaseline = false
+        var allowDirty = false
         var tolerance = Bench.defaultTolerance
         var ferros: String?
         var timeout = Bench.defaultTimeout
@@ -172,6 +177,7 @@ enum Bench {
             case "--out": o.out = try value(arg, "a file")
             case "--baseline": o.baseline = try value(arg, "a file")
             case "--update-baseline": o.updateBaseline = true
+            case "--allow-dirty": o.allowDirty = true
             case "--tolerance":
                 guard let t = Double(try value(arg, "a percentage")), t.isFinite, t >= 0 else {
                     throw Stop.usage("--tolerance needs a non-negative percentage")
@@ -187,7 +193,17 @@ enum Bench {
             default: throw Stop.usage("unknown argument \(arg)")
             }
         }
+        if o.allowDirty && !o.updateBaseline { throw Stop.usage("--allow-dirty only applies with --update-baseline") }
         return o
+    }
+
+    /// Why `--update-baseline` must not run, or nil. `dirtyFiles` is
+    /// `git status --porcelain --untracked-files=no` output: a baseline written from a
+    /// dirty tree would name a commit that is not the code it measured.
+    static func baselineRefusal(_ o: Options, dirtyFiles: String) -> String? {
+        guard o.updateBaseline, !o.allowDirty, !dirtyFiles.isEmpty else { return nil }
+        return "--update-baseline needs a clean tree (commit first, or pass --allow-dirty); uncommitted:\n"
+            + dirtyFiles
     }
 
     // MARK: - Model
@@ -504,6 +520,9 @@ enum Bench {
 
     static func bench(_ o: Options) throws -> Int32 {
         let repo = try Fixtures.repoRoot()
+        if let why = baselineRefusal(o, dirtyFiles: git(repo, "status", "--porcelain", "--untracked-files=no").text) {
+            throw Fixtures.Setup(message: why)
+        }
         // Relative paths are relative to where the tool was started.
         let given = Fixtures.givenFerros(o.ferros)
         let outGiven = o.out.map { Reap.canonical($0) }

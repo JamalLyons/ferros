@@ -228,5 +228,23 @@ final class BenchTests: XCTestCase {
             XCTAssertThrowsError(try Bench.parse(bad), "\(bad)") { XCTAssertNotEqual($0 as? Bench.Stop, .help) }
         }
         XCTAssertThrowsError(try Bench.parse(["--help"])) { XCTAssertEqual($0 as? Bench.Stop, .help) }
+        XCTAssertThrowsError(try Bench.parse(["--allow-dirty"])) {
+            XCTAssertEqual($0 as? Bench.Stop, .usage("--allow-dirty only applies with --update-baseline"))
+        }
+    }
+
+    func testParseAllowDirty() throws {
+        XCTAssertEqual(try Bench.parse(["--update-baseline", "--allow-dirty"]),
+                       Bench.Options(updateBaseline: true, allowDirty: true))
+    }
+
+    func testBaselineRefusal() throws {
+        let dirty = " M crates/ferros/src/main.rs"
+        let update = try Bench.parse(["--update-baseline"])
+        XCTAssertEqual(Bench.baselineRefusal(update, dirtyFiles: dirty),
+                       "--update-baseline needs a clean tree (commit first, or pass --allow-dirty); uncommitted:\n" + dirty)
+        XCTAssertNil(Bench.baselineRefusal(update, dirtyFiles: ""))
+        XCTAssertNil(Bench.baselineRefusal(try Bench.parse(["--update-baseline", "--allow-dirty"]), dirtyFiles: dirty))
+        XCTAssertNil(Bench.baselineRefusal(Bench.Options(), dirtyFiles: dirty), "a plain run does not care")
     }
 }

@@ -23,12 +23,16 @@ final class ReapSystemTests: XCTestCase {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.path + "/ferros-reap-e2e-\(UUID().uuidString)"
         addTeardownBlock { try? FileManager.default.removeItem(atPath: root) }
-        target = root + "/a b/target"
+        // Reach the fixtures through a symlink of our own (`link` -> `real`), so the prefix
+        // passed to reap is never the path the process table reports, whatever TMPDIR is.
+        try fm.createDirectory(atPath: root + "/real", withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: root + "/link", withDestinationPath: root + "/real")
+        target = root + "/link/a b/target"
         try XCTSkipUnless(fm.fileExists(atPath: "/bin/sleep"), "/bin/sleep missing")
         (fixture, fixturePath) = try start(in: target)
-        (sibling, siblingPath) = try start(in: root + "/a b/target2")
+        (sibling, siblingPath) = try start(in: root + "/link/a b/target2")
         canonicalTarget = try realPath(target)
-        XCTAssertNotEqual(canonicalTarget, target, "temp dir should be reached through a symlink")
+        XCTAssertNotEqual(canonicalTarget, target, "target should be reached through a symlink")
         XCTAssertTrue(fixturePath.hasPrefix(canonicalTarget + "/"), fixturePath)
     }
 
@@ -90,7 +94,7 @@ final class ReapSystemTests: XCTestCase {
         let exe = dir + "/ferros-fixture-x"
         try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: exe)
         let sign = FerrosDevKit.run("codesign", ["--force", "--sign", "-", exe])
-        XCTAssertEqual(sign.status, 0, "codesign: \(sign.stderr)")
+        guard sign.status == 0 else { throw Failure(message: "codesign \(exe): \(sign.stderr)") }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = ["60"]

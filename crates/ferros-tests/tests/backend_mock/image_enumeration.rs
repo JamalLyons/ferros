@@ -187,13 +187,14 @@ fn signal_at_function_entry_is_not_named_as_the_previous_function()
         put(CONTEXT + 8 * index, 0x100 + index);
     }
     put(CONTEXT + MockRuntime::FP, INTERRUPTED_FP);
-    put(CONTEXT + MockRuntime::LR, PREVIOUS + 0x10);
+    put(CONTEXT + MockRuntime::LR, ENTRY);
     put(CONTEXT + MockRuntime::SP, INTERRUPTED_SP);
     put(CONTEXT + MockRuntime::PC, ENTRY);
     // Its caller's return address is also `ENTRY`: the call was the last instruction of
-    // `previous_fn`.
+    // `previous_fn`. On a first instruction the return address is still in the link
+    // register (#576), and `fp` is the caller's, whose record ends the chain.
     put(INTERRUPTED_FP, 0);
-    put(INTERRUPTED_FP + 8, ENTRY);
+    put(INTERRUPTED_FP + 8, 0);
 
     let mut registers = arm64_registers();
     registers.pc = Address::new(PREVIOUS + 0x40);

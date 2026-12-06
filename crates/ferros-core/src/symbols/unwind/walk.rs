@@ -55,6 +55,23 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
         })
     }
 
+    /// The innermost frame's caller in code outside every loaded image, from its
+    /// function's start in a symbol table: the link register on the first instruction,
+    /// else [`code_step`](Self::code_step). `None` for a caller frame or a pc without a
+    /// known start.
+    pub(super) fn symbol_table_step(&self, cursor: &Cursor) -> Option<UnwindStep>
+    {
+        if cursor.is_caller {
+            return None;
+        }
+        let start = *self.function_starts?.get(&cursor.regs.pc)?;
+        if start == cursor.regs.pc {
+            self.entry_step(cursor)
+        } else {
+            self.code_step(cursor, start)
+        }
+    }
+
     /// [`entry_step`](Self::entry_step) when the image has no hint: the entry is
     /// recognized from the DWARF function index.
     pub(super) fn dwarf_entry_step(&self, image: &BinaryImage, cursor: &Cursor) -> Option<UnwindStep>

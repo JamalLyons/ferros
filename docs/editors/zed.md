@@ -1,6 +1,6 @@
 # Zed (`ferros dap`)
 
-> **Status:** Not yet manually smoke-tested (tracked in [#462](https://github.com/JamalLyons/ferros/issues/462)).
+> **Status:** Smoke-tested in Zed 1.31.0 on 2026-12-06: every checklist item passed ([results](https://github.com/JamalLyons/ferros/issues/362#issuecomment-7465750467)). Rerun it with [`tools/zed-e2e`](../../tools/zed-e2e/README.md).
 
 In Zed's `.zed/debug.json`, `adapter` must be a string naming a registered adapter (an object does not deserialize, and Zed never spawns an arbitrary command from `.zed/debug.json`). Until a dedicated Ferros Zed extension exists, the workaround below borrows the registered `"CodeLLDB"` adapter and points its binary at `ferros`. Connecting to `ferros dap --port` with `tcp_connection` does not work with CodeLLDB: Zed's CodeLLDB adapter ignores `tcp_connection` and always spawns its binary on stdio.
 

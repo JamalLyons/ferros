@@ -1,6 +1,6 @@
 # VS Code (`ferros dap`)
 
-> **Status:** Not yet manually smoke-tested (tracked in [#462](https://github.com/JamalLyons/ferros/issues/462)).
+> **Status:** Not yet manually smoke-tested (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
 
 No Ferros VS Code extension is published yet, and `.vscode/launch.json` cannot launch an arbitrary debug adapter binary directly. VS Code starts an adapter from an extension's `contributes.debuggers[]` manifest, so you can use a minimal local extension until an official extension is published.
 

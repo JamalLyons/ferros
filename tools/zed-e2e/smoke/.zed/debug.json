@@ -1,0 +1,17 @@
+[
+  {
+    "label": "Ferros: Launch smoke",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/target/debug/smoke",
+    "args": [],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "stopOnEntry": false
+  },
+  {
+    "label": "Ferros: Attach smoke (edit pid)",
+    "adapter": "CodeLLDB",
+    "request": "attach",
+    "pid": 0
+  }
+]

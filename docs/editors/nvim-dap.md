@@ -1,6 +1,6 @@
 # Neovim / `nvim-dap` (`ferros dap`)
 
-> **Status:** Not yet manually smoke-tested (tracked in [#462](https://github.com/JamalLyons/ferros/issues/462)).
+> **Status:** Not yet manually smoke-tested (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
 
 `nvim-dap` can run `ferros dap` directly as an `executable` adapter over stdio.
 

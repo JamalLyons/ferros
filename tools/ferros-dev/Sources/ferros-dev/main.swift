@@ -11,6 +11,7 @@ enum Commands {
         reap,
         logCapture,
         doctor,
+        oracle,
     ]
 }
 

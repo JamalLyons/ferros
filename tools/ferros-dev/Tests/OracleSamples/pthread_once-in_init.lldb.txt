@@ -1,0 +1,37 @@
+(lldb) target create "/Users/me/ferros/target/tmp/ferros-oracle/76801-3269316730/ferros-fixture-pthread_once"
+Current executable set to '/Users/me/ferros/target/tmp/ferros-oracle/76801-3269316730/ferros-fixture-pthread_once' (arm64).
+(lldb) breakpoint set -f "/Users/me/ferros/crates/ferros-tests/fixtures/c/pthread_once.c" -l 15
+Breakpoint 1: where = ferros-fixture-pthread_once`init_routine at pthread_once.c:15:17, address = 0x0000000100000608
+(lldb) run
+Process 76837 launched: '/Users/me/ferros/target/tmp/ferros-oracle/76801-3269316730/ferros-fixture-pthread_once' (arm64)
+Process 76837 stopped
+* thread #1, queue = 'com.apple.main-thread', stop reason = breakpoint 1.1
+      frame #0: 0x0000000100000608 ferros-fixture-pthread_once`init_routine at pthread_once.c:15:17
+   12  	
+   13  	void init_routine(void)
+   14  	{
+-> 15  	    initialized = 1; // BREAK: in_init
+    	                ^
+   16  	}
+   17  	
+   18  	int main(void)
+Target 0: (ferros-fixture-pthread_once) stopped.
+(lldb) script exec("import json\np = lldb.process\nprint('ORACLE-STATE|%s' % lldb.SBDebugger.StateAsCString(p.GetState()))\nfor t in p:\n  if t.GetStopReason() != lldb.eStopReasonBreakpoint: continue\n  print('ORACLE-THREAD|%d|%s' % (t.GetIndexID(), t.GetName() or ''))\n  for f in t:\n    e = f.GetLineEntry()\n    v = e.IsValid() and e.GetFileSpec().IsValid() and e.GetLine() != 0xffffffff\n    print('ORACLE-FRAME ' + json.dumps({'frame': f.GetFrameID(), 'inlined': bool(f.IsInlined()), 'function': f.GetFunctionName() or None, 'line': e.GetLine() if v else None, 'file': e.GetFileSpec().fullpath if v else None}))")
+ORACLE-STATE|stopped
+ORACLE-THREAD|1|
+ORACLE-FRAME {"frame": 0, "inlined": false, "function": "init_routine", "line": 15, "file": "/Users/me/ferros/crates/ferros-tests/fixtures/c/pthread_once.c"}
+ORACLE-FRAME {"frame": 1, "inlined": false, "function": "__pthread_once_handler", "line": null, "file": null}
+ORACLE-FRAME {"frame": 2, "inlined": false, "function": "_os_once_callout", "line": null, "file": null}
+ORACLE-FRAME {"frame": 3, "inlined": false, "function": "_os_once", "line": null, "file": null}
+ORACLE-FRAME {"frame": 4, "inlined": false, "function": "pthread_once", "line": null, "file": null}
+ORACLE-FRAME {"frame": 5, "inlined": false, "function": "main", "line": 20, "file": "/Users/me/ferros/crates/ferros-tests/fixtures/c/pthread_once.c"}
+ORACLE-FRAME {"frame": 6, "inlined": false, "function": "start", "line": null, "file": null}
+(lldb) image list -u -f
+[  0] F004C90F-2C56-3034-846B-1AD42922F19B /Users/me/ferros/target/tmp/ferros-oracle/76801-3269316730/ferros-fixture-pthread_once
+[  1] D8104ED6-185E-3A2F-AD71-B91EDDBE2598 /usr/lib/dyld
+[  2] DEAF2098-8EDD-3E5D-A821-F63A14D6C055 /usr/lib/libSystem.B.dylib
+[ 39] FDF30FD1-5E97-3348-BEE7-BA386574A75F /usr/lib/system/libsystem_platform.dylib
+[ 40] D5E656B3-84B5-368D-A6E7-CCC1A736FB75 /usr/lib/system/libsystem_pthread.dylib
+[ 51] 5C834D15-B729-3F75-AFDA-30B19B63DC44 /usr/lib/libRosetta.dylib
+(lldb) process kill
+Process 76837 exited with status = 9 (0x00000009) killed

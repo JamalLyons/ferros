@@ -248,7 +248,7 @@ Speed: a full scan of about 80 worktrees (280k files) takes about 1.8 s cold and
 <a id="developer-tools"></a>
 ### Developer tools
 
-`tools/ferros-dev` is one Swift package using system frameworks only (Foundation, OSLog for `log-capture`, and Security for `doctor`; no package dependencies, so building needs no network): `ferros-dev <subcommand> [args]`, and `ferros-dev help` lists the subcommands. `just` recipes run it through `tools/ferros-dev/run.sh`, which builds the release binary only when it is missing or older than a file or directory under `tools/ferros-dev/Sources` or `Package.swift` (so deleting or renaming a source also rebuilds), then runs it; with nothing changed it starts in a few milliseconds.
+`tools/ferros-dev` is one Swift package using system frameworks only (Foundation, OSLog for `log-capture`, and Security for `doctor`; no package dependencies, so building needs no network): `ferros-dev <subcommand> [args]`, and `ferros-dev help` lists the subcommands; [`tools/ferros-dev/README.md`](tools/ferros-dev/README.md) maps the package. `just` recipes run it through `tools/ferros-dev/run.sh`, which builds the release binary only when it is missing or older than a file or directory under `tools/ferros-dev/Sources` or `Package.swift` (so deleting or renaming a source also rebuilds), then runs it; with nothing changed it starts in a few milliseconds.
 
 - `Sources/FerrosDevKit/`: shared helpers (process running, terminal output and tables, worktree discovery) and the router.
 - `Sources/ferros-dev/main.swift`: the subcommand table. A new subcommand is one file under `Sources/ferros-dev/Commands/` plus one line in that table; its tests go in `Tests/ferros-devTests/<Name>Tests.swift`.

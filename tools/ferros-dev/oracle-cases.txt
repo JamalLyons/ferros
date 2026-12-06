@@ -105,8 +105,11 @@ step_races past_header skip: never executed (main only takes the address of past
 # Both workers reach step_site once their run-<slot> files exist.
 step_races step_site touch=run-0,run-1 -- {dir}
 
+step_targets after_add
+step_targets call_add
 step_targets call_closure
 step_targets call_trait
+step_targets in_add
 step_targets in_closure
 step_targets in_trait
 

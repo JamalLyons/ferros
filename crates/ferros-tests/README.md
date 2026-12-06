@@ -137,7 +137,9 @@ table lists every `fixtures/*.rs`; update this list with it.
   first line after `catch_unwind`.
 - `ferros-fixture-step_targets`: Callees whose demangled names do not parse as paths: a trait
   method on `Gate` with a bracket const-generic argument (markers `call_trait`, `in_trait`) and
-  a closure called through `&dyn Fn` (markers `call_closure`, `in_closure`).
+  a closure called through `&dyn Fn` (markers `call_closure`, `in_closure`). Also `with_owner`,
+  whose call of `add` (marker `call_add`, callee line `in_add`, next line `after_add`) is a line
+  with two breakpoint locations, before the call and after its return (issue #580).
 - `ferros-fixture-recursion`: `descend` recurses to the depth given by the first argument (default 60);
   marker `bottom` is reached at the deepest call. Used for deep backtraces.
 - `ferros-fixture-signal_handler`: Installs a SIGCONT observer and reports when it runs (macOS).

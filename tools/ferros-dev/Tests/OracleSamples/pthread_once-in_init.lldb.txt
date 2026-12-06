@@ -16,16 +16,16 @@ Process 76837 stopped
    17  	
    18  	int main(void)
 Target 0: (ferros-fixture-pthread_once) stopped.
-(lldb) script exec("p = lldb.process\nprint('ORACLE-STATE|%s' % lldb.SBDebugger.StateAsCString(p.GetState()))\nfor t in p:\n  if t.GetStopReason() != lldb.eStopReasonBreakpoint: continue\n  print('ORACLE-THREAD|%d|%s' % (t.GetIndexID(), t.GetName() or ''))\n  for f in t:\n    e = f.GetLineEntry()\n    v = e.IsValid() and e.GetFileSpec().IsValid()\n    print('ORACLE-FRAME|%d|%s|%s|%s|%s' % (f.GetFrameID(), 'inlined' if f.IsInlined() else '', e.GetLine() if v else '', f.GetFunctionName() or '', e.GetFileSpec().fullpath if v else ''))")
+(lldb) script exec("import json\np = lldb.process\nprint('ORACLE-STATE|%s' % lldb.SBDebugger.StateAsCString(p.GetState()))\nfor t in p:\n  if t.GetStopReason() != lldb.eStopReasonBreakpoint: continue\n  print('ORACLE-THREAD|%d|%s' % (t.GetIndexID(), t.GetName() or ''))\n  for f in t:\n    e = f.GetLineEntry()\n    v = e.IsValid() and e.GetFileSpec().IsValid() and e.GetLine() != 0xffffffff\n    print('ORACLE-FRAME ' + json.dumps({'frame': f.GetFrameID(), 'inlined': bool(f.IsInlined()), 'function': f.GetFunctionName() or None, 'line': e.GetLine() if v else None, 'file': e.GetFileSpec().fullpath if v else None}))")
 ORACLE-STATE|stopped
 ORACLE-THREAD|1|
-ORACLE-FRAME|0||15|init_routine|/Users/me/ferros/crates/ferros-tests/fixtures/c/pthread_once.c
-ORACLE-FRAME|1|||__pthread_once_handler|
-ORACLE-FRAME|2|||_os_once_callout|
-ORACLE-FRAME|3|||_os_once|
-ORACLE-FRAME|4|||pthread_once|
-ORACLE-FRAME|5||20|main|/Users/me/ferros/crates/ferros-tests/fixtures/c/pthread_once.c
-ORACLE-FRAME|6|||start|
+ORACLE-FRAME {"frame": 0, "inlined": false, "function": "init_routine", "line": 15, "file": "/Users/me/ferros/crates/ferros-tests/fixtures/c/pthread_once.c"}
+ORACLE-FRAME {"frame": 1, "inlined": false, "function": "__pthread_once_handler", "line": null, "file": null}
+ORACLE-FRAME {"frame": 2, "inlined": false, "function": "_os_once_callout", "line": null, "file": null}
+ORACLE-FRAME {"frame": 3, "inlined": false, "function": "_os_once", "line": null, "file": null}
+ORACLE-FRAME {"frame": 4, "inlined": false, "function": "pthread_once", "line": null, "file": null}
+ORACLE-FRAME {"frame": 5, "inlined": false, "function": "main", "line": 20, "file": "/Users/me/ferros/crates/ferros-tests/fixtures/c/pthread_once.c"}
+ORACLE-FRAME {"frame": 6, "inlined": false, "function": "start", "line": null, "file": null}
 (lldb) image list -u -f
 [  0] F004C90F-2C56-3034-846B-1AD42922F19B /Users/me/ferros/target/tmp/ferros-oracle/76801-3269316730/ferros-fixture-pthread_once
 [  1] D8104ED6-185E-3A2F-AD71-B91EDDBE2598 /usr/lib/dyld

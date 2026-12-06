@@ -24,7 +24,8 @@
 //
 // Parsing, normalization and comparison are pure functions (OracleTests covers them with
 // captured output). Every difference the comparison forgives is a named rule in
-// `Oracle.rules`, listed by --help, and each rule that changed something is printed.
+// `Oracle.rules`, listed by --help, and each rule that changed something is printed
+// (`Oracle.alwaysOn` rules describe every run and are not).
 //
 // Exit status: 0 match, 1 difference, 2 usage or setup error (fixture not built, marker
 // missing, a debugger failed or did not stop at the breakpoint).
@@ -42,6 +43,8 @@ extension Commands {
 enum Oracle {
     /// The normalizations applied before comparing, in the order they run. Anything not
     /// listed here is compared exactly.
+    /// `lldb-sb-api`, `pc-not-compared` and `image-order` hold on every run and are never
+    /// reported as fired (`alwaysOn`).
     static let rules: [(id: String, text: String)] = [
         ("lldb-sb-api", "lldb frames are read through its Python SB API (SBFrame.GetFunctionName, "
             + "IsInlined, GetLineEntry), not `bt` text, so lldb's decorations (`frame #N:`, the `*` "
@@ -63,9 +66,12 @@ enum Oracle {
         ("uuid-format", "UUIDs are compared as 32 uppercase hex digits: lldb prints them dashed and uppercase, "
             + "ferros as lowercase hex; ferros's unknown/absent build id and lldb's blank UUID both count as none"),
         ("image-order", "images are compared as a set keyed by path: the two debuggers list them in different orders"),
-        ("image-duplicates", "an image listed twice with the same path and UUID counts once (lldb lists "
-            + "libRosetta.dylib twice)"),
+        ("image-duplicates", "an image lldb lists twice with the same path and UUID counts once (lldb lists "
+            + "libRosetta.dylib twice); a duplicate in ferros's list is a difference"),
     ]
+
+    /// Rules that describe how every comparison is made: never reported as fired.
+    static let alwaysOn: Set<String> = ["lldb-sb-api", "pc-not-compared", "image-order"]
 
     static var usage: String {
         let rulesText = rules.map { rule in
@@ -85,7 +91,7 @@ enum Oracle {
 
             options:
               --ferros <bin>  ferros binary signed with the debugger entitlement (default:
-                              $FERROS_BIN, else `cargo build -p ferros` and a signed copy
+                              $FERROS_BIN, relative to the current directory, else `cargo build -p ferros` and a signed copy
                               <exe>-oracle-signed, as `just test-integration` makes)
               --timeout <s>   seconds each debugger may run before it and its fixture are
                               killed (default \(Int(defaultTimeout)))
@@ -93,8 +99,9 @@ enum Oracle {
                               <dir>/lldb.txt (for a bug report or a parser test sample)
               -v, --verbose   print both normalized backtraces even when they match
 
-            Normalization rules (applied to both sides before comparing; each one that
-            changed something is printed):
+            Normalization rules (applied before comparing; each one that changed something
+            is printed under "rules applied", except lldb-sb-api, pc-not-compared and
+            image-order, which describe how every run is compared and are never printed):
             \(rulesText)
 
             Exit status: 0 match, 1 difference, 2 usage or setup error.
@@ -142,7 +149,7 @@ enum Oracle {
                 guard let v = rest.popFirst(), !v.isEmpty else { throw Stop.usage("--ferros needs a path") }
                 o.ferros = v
             case "--timeout":
-                guard let v = rest.popFirst(), let t = Double(v), t > 0 else {
+                guard let v = rest.popFirst(), let t = Double(v), t.isFinite, t > 0 else {
                     throw Stop.usage("--timeout needs a positive number of seconds")
                 }
                 o.timeout = t
@@ -209,10 +216,7 @@ enum Oracle {
         let target = marker.trimmingCharacters(in: .whitespaces)
         guard !target.isEmpty else { return nil }
         var found: Int?
-        // Lines end at "\n" or "\r\n", as Rust's str::lines splits them. Swift reads "\r\n" as
-        // one Character, so it is a separator of its own.
-        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
-        for (i, line) in lines.enumerated() {
+        for (i, line) in Self.lines(source).enumerated() {
             guard let r = line.range(of: "// BREAK:") else { continue }
             let word = line[r.upperBound...].split(whereSeparator: { $0.isWhitespace }).first
             if word.map(String.init) == target {
@@ -221,6 +225,12 @@ enum Oracle {
             }
         }
         return found
+    }
+
+    /// `text` split at "\n" or "\r\n", as Rust's str::lines splits it. Swift reads "\r\n" as
+    /// one Character, so it is a separator of its own.
+    static func lines(_ text: String) -> [Substring] {
+        text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
     }
 
     // MARK: - ferros (pure)
@@ -280,11 +290,12 @@ enum Oracle {
 
     /// Python run inside lldb (`script`) after the stop: the process state, then for every
     /// thread stopped at a breakpoint its frames from the SB API (SBFrame.IsInlined,
-    /// GetFunctionName, GetLineEntry). Not lldb's `bt` text: its `${function.is-inlined}`
-    /// format variable marks the wrong frame of an inlined chain (see OracleTests).
-    /// Fields are `|`-separated with the file last, so a `|` in a function name cannot
-    /// shift them; a function name holding `|` would still break the parse loudly.
+    /// GetFunctionName, GetLineEntry), one JSON object per frame so no character in a
+    /// function name or path can shift a field. Not lldb's `bt` text: its
+    /// `${function.is-inlined}` format variable marks the wrong frame of an inlined chain
+    /// (see OracleTests). lldb's invalid line (0xffffffff) is written as no location.
     static let lldbScript = [
+        "import json",
         "p = lldb.process",
         "print('ORACLE-STATE|%s' % lldb.SBDebugger.StateAsCString(p.GetState()))",
         "for t in p:",
@@ -292,10 +303,14 @@ enum Oracle {
         "  print('ORACLE-THREAD|%d|%s' % (t.GetIndexID(), t.GetName() or ''))",
         "  for f in t:",
         "    e = f.GetLineEntry()",
-        "    v = e.IsValid() and e.GetFileSpec().IsValid()",
-        "    print('ORACLE-FRAME|%d|%s|%s|%s|%s' % (f.GetFrameID(), 'inlined' if f.IsInlined() else '',"
-            + " e.GetLine() if v else '', f.GetFunctionName() or '', e.GetFileSpec().fullpath if v else ''))",
+        "    v = e.IsValid() and e.GetFileSpec().IsValid() and e.GetLine() != 0xffffffff",
+        "    print('ORACLE-FRAME ' + json.dumps({'frame': f.GetFrameID(), 'inlined': bool(f.IsInlined()),"
+            + " 'function': f.GetFunctionName() or None, 'line': e.GetLine() if v else None,"
+            + " 'file': e.GetFileSpec().fullpath if v else None}))",
     ].joined(separator: "\n")
+
+    /// lldb's line number for "no line" (LLDB_INVALID_LINE_NUMBER).
+    static let lldbInvalidLine = 0xffff_ffff
 
     static func lldbArgs(file: String, line: Int, program: String, programArgs: [String]) -> [String] {
         let script = "script exec(\"" + lldbScript.replacingOccurrences(of: "\\", with: "\\\\")
@@ -323,7 +338,7 @@ enum Oracle {
 
     /// Parses lldb's batch output: the `script` section's ORACLE lines and `image list -u -f`.
     static func parseLLDB(_ output: String) throws -> LLDBCapture {
-        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = Self.lines(output)
         guard let script = section(lines, prefix: "script ") else {
             throw ParseError.failed("lldb printed no oracle script output")
         }
@@ -334,16 +349,21 @@ enum Oracle {
                 state = String(line.dropFirst("ORACLE-STATE|".count))
             } else if line.hasPrefix("ORACLE-THREAD|") {
                 threads.append([])
-            } else if line.hasPrefix("ORACLE-FRAME|") {
-                let fields = line.dropFirst("ORACLE-FRAME|".count)
-                    .split(separator: "|", maxSplits: 4, omittingEmptySubsequences: false)
-                guard fields.count == 5, !threads.isEmpty else {
-                    throw ParseError.failed("lldb frame line is malformed: \(line)")
+            } else if line.hasPrefix("ORACLE-FRAME ") {
+                let json = line.dropFirst("ORACLE-FRAME ".count)
+                guard !threads.isEmpty,
+                      let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+                else { throw ParseError.failed("lldb frame line is malformed: \(line)") }
+                var frame = Frame(function: obj["function"] as? String, file: obj["file"] as? String,
+                                  line: obj["line"] as? Int, inlined: obj["inlined"] as? Bool ?? false)
+                if frame.function?.isEmpty == true { frame.function = nil }
+                if frame.file?.isEmpty == true { frame.file = nil }
+                // Rule lldb-sb-api: lldb's invalid line, or a line without a file, is no location.
+                if frame.line == lldbInvalidLine || frame.file == nil {
+                    frame.line = nil
+                    frame.file = nil
                 }
-                threads[threads.count - 1].append(Frame(
-                    function: fields[3].isEmpty ? nil : String(fields[3]),
-                    file: fields[4].isEmpty ? nil : String(fields[4]),
-                    line: Int(fields[2]), inlined: fields[1] == "inlined"))
+                threads[threads.count - 1].append(frame)
             }
         }
         guard let state else { throw ParseError.failed("lldb's oracle script did not run (no ORACLE-STATE line)") }
@@ -379,7 +399,10 @@ enum Oracle {
     // MARK: - Normalization (pure, given a path resolver)
 
     /// `capture` with every rule applied; `fired` gets each rule id that changed something.
-    static func normalize(_ capture: Capture, canonical: (String) -> String, fired: inout Set<String>) -> Capture {
+    /// `dedupeImages` (rule `image-duplicates`) is for lldb's list only: a duplicate in
+    /// ferros's list stays and shows as a difference.
+    static func normalize(_ capture: Capture, canonical: (String) -> String, dedupeImages: Bool = false,
+                          fired: inout Set<String>) -> Capture {
         var frames: [Frame] = []
         for var f in capture.frames {
             if let name = f.function {
@@ -416,8 +439,9 @@ enum Oracle {
             if let u = i.uuid {
                 let n = u.replacingOccurrences(of: "-", with: "").uppercased()
                 i.uuid = n.isEmpty ? nil : n
+                if i.uuid != u { fired.insert("uuid-format") }
             }
-            if seen.insert(i).inserted {
+            if !dedupeImages || seen.insert(i).inserted {
                 images.append(i)
             } else {
                 fired.insert("image-duplicates")
@@ -453,16 +477,20 @@ enum Oracle {
         for i in ferros.images { ferrosByPath[i.path, default: []].append(i) }
         var imageLines: [String] = []
         for path in Set(lldbByPath.keys).union(ferrosByPath.keys).sorted() {
-            let f = Set((ferrosByPath[path] ?? []).map { $0.uuid ?? "none" })
-            let l = Set((lldbByPath[path] ?? []).map { $0.uuid ?? "none" })
+            // Sorted lists, not sets: an image listed twice on one side is a difference.
+            let f = (ferrosByPath[path] ?? []).map { $0.uuid ?? "none" }.sorted()
+            let l = (lldbByPath[path] ?? []).map { $0.uuid ?? "none" }.sorted()
             if f == l { continue }
             if f.isEmpty {
-                imageLines.append("  only lldb:  \(short(path)) \(l.sorted().joined(separator: ","))")
+                imageLines.append("  only lldb:  \(short(path)) \(l.joined(separator: ","))")
             } else if l.isEmpty {
-                imageLines.append("  only ferros: \(short(path)) \(f.sorted().joined(separator: ","))")
+                imageLines.append("  only ferros: \(short(path)) \(f.joined(separator: ","))")
+            } else if Set(f) == Set(l) {
+                imageLines.append("  listed \(f.count) times by ferros, \(l.count) by lldb: \(short(path)) "
+                    + Set(f).sorted().joined(separator: ","))
             } else {
-                imageLines.append("  uuid differs: \(short(path)) ferros \(f.sorted().joined(separator: ",")) "
-                    + "lldb \(l.sorted().joined(separator: ","))")
+                imageLines.append("  uuid differs: \(short(path)) ferros \(f.joined(separator: ",")) "
+                    + "lldb \(l.joined(separator: ","))")
             }
         }
         if !imageLines.isEmpty {
@@ -549,10 +577,9 @@ enum Oracle {
         throw Setup(message: "marker '\(marker)' not found exactly once in \(tried.joined(separator: " or "))")
     }
 
-    /// FERROS_BIN, else a copy of `cargo build -p ferros`'s binary signed with the
-    /// debugger entitlement (re-signed only when the build is newer than the copy).
+    /// A copy of `cargo build -p ferros`'s binary signed with the debugger entitlement
+    /// (re-signed only when the build is newer than the copy).
     static func signedFerros(repo: String) throws -> String {
-        if let bin = ProcessInfo.processInfo.environment["FERROS_BIN"], !bin.isEmpty { return bin }
         let build = run("cargo", ["build", "--quiet", "--package=ferros", "--bin=ferros", "--message-format=json"])
         guard build.ok else { throw Setup(message: "cargo build -p ferros failed:\n\(build.stderr)") }
         var exe: String?
@@ -653,8 +680,9 @@ enum Oracle {
         let top = git(FileManager.default.currentDirectoryPath, "rev-parse", "--show-toplevel")
         guard top.ok, !top.text.isEmpty else { throw Setup(message: "not inside a ferros worktree") }
         let repo = top.text
-        // A relative --ferros is relative to where the tool was started.
-        let given = o.ferros.map { Reap.canonical($0) }
+        // A relative --ferros or FERROS_BIN is relative to where the tool was started.
+        let env = ProcessInfo.processInfo.environment["FERROS_BIN"].flatMap { $0.isEmpty ? nil : $0 }
+        let given = (o.ferros ?? env).map { Reap.canonical($0) }
         let save = o.save.map { Reap.canonical($0) }
         // cargo resolves the workspace from the current directory.
         FileManager.default.changeCurrentDirectoryPath(repo)
@@ -671,13 +699,13 @@ enum Oracle {
         let ferrosRun = run(ferros, ferrosArgs(file: file, line: line, program: program, programArgs: o.programArgs),
                             timeout: o.timeout)
         guard !ferrosRun.timedOut else {
-            throw Setup(message: "ferros did not finish within \(Int(o.timeout)) s (is the marker line reached?)\n"
+            throw Setup(message: "ferros did not finish within \(String(format: "%g", o.timeout)) s (is the marker line reached?)\n"
                 + "--- ferros stdout ---\n\(ferrosRun.stdout.suffix(2000))")
         }
         let lldbRun = run("xcrun", lldbArgs(file: file, line: line, program: program, programArgs: o.programArgs),
                           timeout: o.timeout)
         guard !lldbRun.timedOut else {
-            throw Setup(message: "lldb did not finish within \(Int(o.timeout)) s (is the marker line reached?)\n"
+            throw Setup(message: "lldb did not finish within \(String(format: "%g", o.timeout)) s (is the marker line reached?)\n"
                 + "--- lldb output ---\n\(lldbRun.stdout.suffix(2000))")
         }
         if let save {
@@ -711,12 +739,13 @@ enum Oracle {
         }
         let chosen = chooseThread(threads, like: f.frames)
         if threads.count > 1 { fired.insert("thread-choice") }
-        let images = normalize(Capture(frames: [], images: lldbCapture.images), canonical: canonicalPath, fired: &fired)
+        let images = normalize(Capture(frames: [], images: lldbCapture.images), canonical: canonicalPath,
+                               dedupeImages: true, fired: &fired)
         let l = Capture(frames: threads[chosen], images: images.images)
         let short: (String) -> String = { $0.hasPrefix(repo + "/") ? String($0.dropFirst(repo.count + 1)) : $0 }
         let lines = diff(ferros: f, lldb: l, short: short)
         let what = "\(o.fixture) \(o.marker) (\((file as NSString).lastPathComponent):\(line))"
-        let rulesFired = rules.map(\.id).filter(fired.contains)
+        let rulesFired = rules.map(\.id).filter { fired.contains($0) && !alwaysOn.contains($0) }
         let rulesNote = rulesFired.isEmpty ? "" : "; rules applied: \(rulesFired.joined(separator: ", "))"
         if lines.isEmpty {
             print("\(Term.green("match")) \(what): \(f.frames.count) frames, \(f.images.count) images\(rulesNote)")

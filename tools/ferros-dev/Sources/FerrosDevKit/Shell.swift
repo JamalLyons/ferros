@@ -22,6 +22,9 @@ private func withArgv<R>(_ args: [String], _ body: (UnsafePointer<UnsafeMutableP
     return argv.withUnsafeBufferPointer { body($0.baseAddress!) }
 }
 
+/// Seconds `run(_:_:timeout:)` keeps reading the pipes after killing a timed-out group.
+public let drainAfterKill = 5.0
+
 /// Runs `executable args...` (found on `PATH`) with `posix_spawnp` and waits for it.
 ///
 /// `POSIX_SPAWN_CLOEXEC_DEFAULT` gives the child only stdin (`/dev/null`) and the two
@@ -30,7 +33,7 @@ private func withArgv<R>(_ args: [String], _ body: (UnsafePointer<UnsafeMutableP
 ///
 /// With `timeout` (seconds), the child runs in its own process group, and the whole group
 /// gets SIGKILL when the timeout passes; the status is then 128 + SIGKILL and `timedOut`
-/// is set.
+/// is set. Output is read for at most `drainAfterKill` seconds after the kill.
 @discardableResult
 public func run(_ executable: String, _ args: [String], timeout: Double? = nil) -> Output {
     var outPipe: [Int32] = [-1, -1]
@@ -69,28 +72,29 @@ public func run(_ executable: String, _ args: [String], timeout: Double? = nil) 
     var open = 2
     let deadline = timeout.map { Date().addingTimeInterval($0) }
     var timedOut = false
+    // Set at the kill: a process outside the killed group (a grandchild that left it) may
+    // hold a pipe and keep writing. Reading stops at this fixed point, however much it writes.
+    var drainDeadline: Date?
     while open > 0 {
         var wait: Int32 = -1
-        if let deadline, !timedOut {
+        if let drainDeadline {
+            let left = drainDeadline.timeIntervalSinceNow
+            if left <= 0 { break }
+            wait = Int32(min(left * 1000 + 1, 60_000))
+        } else if let deadline {
             let left = deadline.timeIntervalSinceNow
             if left <= 0 {
                 // The group is the child's pid (POSIX_SPAWN_SETPGROUP with pgroup 0).
                 killpg(pid, SIGKILL)
                 timedOut = true
-                wait = 5000
-            } else {
-                wait = Int32(min(left * 1000 + 1, 60_000))
+                drainDeadline = Date().addingTimeInterval(drainAfterKill)
+                continue
             }
+            wait = Int32(min(left * 1000 + 1, 60_000))
         }
         let ready = poll(&fds, 2, wait)
         if ready < 0 {
             if errno == EINTR { continue }
-            break
-        }
-        // A process outside the killed group (a grandchild that left it) still holds a
-        // pipe 5 s after the kill: stop reading rather than wait for it forever.
-        if ready == 0 && timedOut {
-            for i in 0..<2 where fds[i].fd >= 0 { close(fds[i].fd); fds[i].fd = -1 }
             break
         }
         for i in 0..<2 where fds[i].fd >= 0 && fds[i].revents != 0 {
@@ -104,6 +108,7 @@ public func run(_ executable: String, _ args: [String], timeout: Double? = nil) 
             }
         }
     }
+    for fd in fds where fd.fd >= 0 { close(fd.fd) }
     var status: Int32 = 0
     while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
     // WIFEXITED / WEXITSTATUS: low 7 bits zero means a normal exit.

@@ -179,6 +179,42 @@ fn finish_returns_to_the_caller()
     });
 }
 
+/// A breakpoint on a call line has a site before the call and one after it returns.
+/// After `step` into the callee and `finish` back, `next` reaches the following line
+/// instead of stopping at the line's second site (issue #580).
+#[test]
+fn next_after_finish_skips_the_call_lines_second_site()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        let id = at(&mut d, &fixture, "call_add");
+        let call_line = fixture.marker_line("call_add");
+        let sites = d
+            .logical_breakpoints()
+            .iter()
+            .find(|breakpoint| breakpoint.id == id)
+            .expect("call breakpoint")
+            .sites
+            .clone();
+        assert_eq!(sites.len(), 2, "a call line with a site on each side of the call: {sites:?}");
+
+        let thread = thread_before_step(&d);
+        d.step_into().expect("step");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("in_add"));
+
+        d.step_out().expect("finish");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), call_line);
+
+        d.step_over().expect("next");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("after_add"));
+        assert_eq!(d.logical_breakpoints()[0].hit_count, 1, "the second site was not a hit");
+    });
+}
+
 #[test]
 fn finish_from_recursive_depth_three_stops_at_depth_two()
 {

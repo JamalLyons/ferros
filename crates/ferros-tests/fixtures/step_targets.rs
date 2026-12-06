@@ -7,6 +7,12 @@
 //!   `call_trait`, first line in the callee `in_trait`).
 //! - A closure defined in `<Gate<'>'>>::run` and called through `&dyn Fn` (marker
 //!   `call_closure`, first line in the callee `in_closure`).
+//!
+//! It also holds a call line with two breakpoint locations (issue #580): in `with_owner`,
+//! the call of `add` (marker `call_add`, first line in the callee `in_add`, next line
+//! `after_add`) passes two struct-field loads while a `String` that needs dropping is live.
+//! A debug build gives that line one row run before the call and another after the
+//! unwind-cleanup block, so a `file:line` breakpoint there resolves to two addresses.
 
 trait Bump
 {
@@ -51,10 +57,33 @@ fn run_trait(target: &mut dyn Bump, by: u64) -> u64
     target.bump(by) // BREAK: call_trait
 }
 
+struct Point
+{
+    x: i32,
+    y: i32,
+}
+
+#[inline(never)]
+fn add(a: i32, b: i32) -> i32
+{
+    let sum = a + b; // BREAK: in_add
+    sum
+}
+
+#[inline(never)]
+fn with_owner()
+{
+    let name = String::from("ferros");
+    let point = Point { x: 3, y: 4 };
+    let r = add(point.x, point.y); // BREAK: call_add
+    println!("add = {r} {name}"); // BREAK: after_add
+}
+
 fn main()
 {
     let mut open = Gate::<'<'>(1);
     let a = run_trait(&mut open, 2);
     let b = Gate::<'>'>(7).run(a);
     println!("step targets: {a} {b}");
+    with_owner();
 }

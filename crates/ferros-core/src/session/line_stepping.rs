@@ -254,6 +254,17 @@ impl Session
         Ok(())
     }
 
+    /// Whether `pc`, reached by an instruction step of `plan`, is still on the statement
+    /// the step started on, in the frame it started in: no call is being entered and the
+    /// step stays inside the starting statement's ranges, which are bounded by its function.
+    fn on_stepped_line(&self, plan: &LinePlan, pc: Address) -> bool
+    {
+        plan.mode != Mode::Out
+            && plan.call.is_none()
+            && plan.prologue_end.is_none()
+            && plan.ranges.iter().any(|range| range.contains(&pc))
+    }
+
     fn line_ranges(&self, pc: Address) -> Vec<Range<Address>>
     {
         self.symbols
@@ -597,9 +608,13 @@ impl Session
         }
         let registers = self.backend.read_registers(plan.thread)?;
         // A single step can land directly on a user trap before executing it. Do
-        // not let the next instruction step silently step over that user site.
+        // not let the next instruction step silently step over that user site, unless
+        // the site is still on the line being stepped, in the same frame: a call line
+        // has a site before the call and one after it returns (#580), and stopping at
+        // the second would end `next` on the line it started from.
         if let Some(id) = self.breakpoints.id_for_kind(registers.pc, BreakpointKind::Software)
             && self.breakpoints.get(id).is_some_and(|entry| entry.info.enabled)
+            && !self.on_stepped_line(plan, registers.pc)
         {
             return Ok(Some(StopEvent::Breakpoint {
                 thread: plan.thread,

@@ -239,12 +239,44 @@ final class BenchTests: XCTestCase {
     }
 
     func testBaselineRefusal() throws {
-        let dirty = " M crates/ferros/src/main.rs"
+        let porcelain = " M crates/ferros/src/main.rs\n"
         let update = try Bench.parse(["--update-baseline"])
-        XCTAssertEqual(Bench.baselineRefusal(update, dirtyFiles: dirty),
-                       "--update-baseline needs a clean tree (commit first, or pass --allow-dirty); uncommitted:\n" + dirty)
-        XCTAssertNil(Bench.baselineRefusal(update, dirtyFiles: ""))
-        XCTAssertNil(Bench.baselineRefusal(try Bench.parse(["--update-baseline", "--allow-dirty"]), dirtyFiles: dirty))
-        XCTAssertNil(Bench.baselineRefusal(Bench.Options(), dirtyFiles: dirty), "a plain run does not care")
+        XCTAssertEqual(Bench.baselineRefusal(update, statusOK: true, porcelain: porcelain, stderr: "", ignoring: nil),
+                       "--update-baseline needs a clean tree (commit first, or pass --allow-dirty); uncommitted:\n"
+                           + "  crates/ferros/src/main.rs")
+        XCTAssertNil(Bench.baselineRefusal(update, statusOK: true, porcelain: "", stderr: "", ignoring: nil))
+        let allow = try Bench.parse(["--update-baseline", "--allow-dirty"])
+        XCTAssertNil(Bench.baselineRefusal(allow, statusOK: true, porcelain: porcelain, stderr: "", ignoring: nil))
+        XCTAssertNil(Bench.baselineRefusal(Bench.Options(), statusOK: true, porcelain: porcelain, stderr: "",
+                                           ignoring: nil), "a plain run does not care")
+    }
+
+    func testBaselineRefusalWhenGitStatusFails() throws {
+        let update = try Bench.parse(["--update-baseline"])
+        let why = Bench.baselineRefusal(update, statusOK: false, porcelain: "",
+                                        stderr: "fatal: Unable to create '.git/index.lock'\n", ignoring: nil)
+        XCTAssertEqual(why, "--update-baseline cannot tell whether the tree is clean (git status failed: "
+            + "fatal: Unable to create '.git/index.lock'); pass --allow-dirty to write anyway")
+        // --allow-dirty writes, but a failed status is never recorded as a clean commit.
+        let allow = try Bench.parse(["--update-baseline", "--allow-dirty"])
+        XCTAssertNil(Bench.baselineRefusal(allow, statusOK: false, porcelain: "", stderr: "x", ignoring: nil))
+        XCTAssertTrue(Bench.isDirty(statusOK: false, porcelain: "", ignoring: nil))
+    }
+
+    func testBaselineFileItselfDoesNotBlockRerecording() throws {
+        let baseline = "tools/ferros-dev/baselines/bench.json"
+        let update = try Bench.parse(["--update-baseline"])
+        XCTAssertNil(Bench.baselineRefusal(update, statusOK: true, porcelain: " M \(baseline)\n", stderr: "",
+                                           ignoring: baseline))
+        XCTAssertFalse(Bench.isDirty(statusOK: true, porcelain: " M \(baseline)\n", ignoring: baseline))
+        XCTAssertNotNil(Bench.baselineRefusal(update, statusOK: true,
+                                              porcelain: " M \(baseline)\nM  tools/ferros-dev/baselines/README.md\n",
+                                              stderr: "", ignoring: baseline))
+    }
+
+    func testDirtyPaths() {
+        XCTAssertEqual(Bench.dirtyPaths(" M a.rs\nM  b.rs\nR  old.rs -> new.rs\n M \"sp ace.rs\"\n", ignoring: "b.rs"),
+                       ["a.rs", "new.rs", "sp ace.rs"])
+        XCTAssertEqual(Bench.dirtyPaths("", ignoring: nil), [])
     }
 }

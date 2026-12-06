@@ -192,6 +192,24 @@ jobs:
           echo "mapped UUID measurement file is missing" >&2
           exit 1
         fi
+    # `just bench` (ferros-dev bench): peak RSS and footprint, CPU and wall time of ferros on
+    # fixed fixture scenarios, compared with tools/ferros-dev/baselines/bench.json. That
+    # baseline was recorded on a developer Mac, not this runner, and hosted runners are noisy:
+    # regressions print as ::warning annotations and the step never fails the job.
+    - name: Benchmark
+      if: always()
+      continue-on-error: true
+      run: |
+        if ! just bench; then
+          echo "::warning title=bench::ferros-dev bench did not complete; see this step's output"
+        fi
+    - name: Upload benchmark JSON
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bench
+        path: target/bench/bench.json
+        if-no-files-found: warn
     - name: Upload JUnit report
       if: always()
       uses: actions/upload-artifact@v4

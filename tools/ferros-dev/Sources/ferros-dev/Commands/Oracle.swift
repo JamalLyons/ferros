@@ -18,7 +18,8 @@
 // Resolution follows the rest of the repository: the fixture binary is
 // `<cargo target dir>/debug/ferros-fixture-<name>` (or the newest build-script copy), as
 // scripts/dwarfdump.sh finds it; the marker line is found as `find_marker` in
-// crates/ferros-tests/src/fixture.rs does, in fixtures/<name>.rs and then fixtures/c/<name>.c.
+// crates/ferros-tests/src/fixture.rs does, in fixtures/<name>.rs and then fixtures/c/<name>.c
+// (Fixtures.swift, shared with `bench`).
 // ferros needs the debugger entitlement: without --ferros or FERROS_BIN, this builds it and
 // signs a copy (`<exe>-oracle-signed`) as `just test-integration` does.
 //
@@ -208,31 +209,6 @@ enum Oracle {
         }
     }
 
-    // MARK: - Markers (pure)
-
-    /// The 1-based line holding `// BREAK: <marker>` (first word after the colon), as
-    /// `find_marker` in crates/ferros-tests/src/fixture.rs: nil when missing or duplicated.
-    static func markerLine(source: String, marker: String) -> Int? {
-        let target = marker.trimmingCharacters(in: .whitespaces)
-        guard !target.isEmpty else { return nil }
-        var found: Int?
-        for (i, line) in Self.lines(source).enumerated() {
-            guard let r = line.range(of: "// BREAK:") else { continue }
-            let word = line[r.upperBound...].split(whereSeparator: { $0.isWhitespace }).first
-            if word.map(String.init) == target {
-                if found != nil { return nil }
-                found = i + 1
-            }
-        }
-        return found
-    }
-
-    /// `text` split at "\n" or "\r\n", as Rust's str::lines splits it. Swift reads "\r\n" as
-    /// one Character, so it is a separator of its own.
-    static func lines(_ text: String) -> [Substring] {
-        text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
-    }
-
     // MARK: - ferros (pure)
 
     /// The ferros commands; `kill` ends the session so no fixture outlives it.
@@ -338,7 +314,7 @@ enum Oracle {
 
     /// Parses lldb's batch output: the `script` section's ORACLE lines and `image list -u -f`.
     static func parseLLDB(_ output: String) throws -> LLDBCapture {
-        let lines = Self.lines(output)
+        let lines = Fixtures.lines(output)
         guard let script = section(lines, prefix: "script ") else {
             throw ParseError.failed("lldb printed no oracle script output")
         }
@@ -531,121 +507,6 @@ enum Oracle {
         return (path as NSString).standardizingPath
     }
 
-    struct Setup: Error { let message: String }
-
-    static func targetDirectory() throws -> String {
-        let out = run("cargo", ["metadata", "--format-version", "1", "--no-deps"])
-        guard out.ok, let obj = try? JSONSerialization.jsonObject(with: out.data) as? [String: Any],
-              let dir = obj["target_directory"] as? String
-        else { throw Setup(message: "cannot resolve the Cargo target directory: \(out.stderr.suffix(300))") }
-        return dir
-    }
-
-    /// `<target>/debug/ferros-fixture-<name>`, else the newest build-script copy, as
-    /// scripts/dwarfdump.sh resolves it.
-    static func fixtureBinary(_ name: String, targetDir: String) throws -> String {
-        let fm = FileManager.default
-        let exe = "ferros-fixture-\(name)"
-        let direct = "\(targetDir)/debug/\(exe)"
-        if fm.isExecutableFile(atPath: direct) { return direct }
-        let build = "\(targetDir)/debug/build"
-        var best: (path: String, date: Date)?
-        for dir in (try? fm.contentsOfDirectory(atPath: build)) ?? [] where dir.hasPrefix("ferros-tests") {
-            for candidate in ["\(build)/\(dir)/out/\(exe)"] + ((try? fm.contentsOfDirectory(atPath: "\(build)/\(dir)"))
-                ?? []).map({ "\(build)/\(dir)/\($0)/out/\(exe)" }) where fm.isExecutableFile(atPath: candidate) {
-                let date = (try? fm.attributesOfItem(atPath: candidate)[.modificationDate] as? Date) ?? .distantPast
-                if best == nil || date > best!.date { best = (candidate, date) }
-            }
-        }
-        guard let best else {
-            throw Setup(message: "fixture '\(name)' is not built (\(exe) not found under \(targetDir)/debug); "
-                + "build it with: cargo nextest run -p ferros-tests --no-run")
-        }
-        return best.path
-    }
-
-    /// The fixture source holding the marker and its line.
-    static func markerSource(_ name: String, marker: String, repo: String) throws -> (file: String, line: Int) {
-        let dir = "\(repo)/crates/ferros-tests/fixtures"
-        var tried: [String] = []
-        for file in ["\(dir)/\(name).rs", "\(dir)/c/\(name).c"] {
-            guard let source = try? String(contentsOfFile: file, encoding: .utf8) else { continue }
-            tried.append(file)
-            if let line = markerLine(source: source, marker: marker) { return (file, line) }
-        }
-        guard !tried.isEmpty else { throw Setup(message: "no fixture source \(dir)/\(name).rs") }
-        throw Setup(message: "marker '\(marker)' not found exactly once in \(tried.joined(separator: " or "))")
-    }
-
-    /// A copy of `cargo build -p ferros`'s binary signed with the debugger entitlement
-    /// (re-signed only when the build is newer than the copy).
-    static func signedFerros(repo: String) throws -> String {
-        let build = run("cargo", ["build", "--quiet", "--package=ferros", "--bin=ferros", "--message-format=json"])
-        guard build.ok else { throw Setup(message: "cargo build -p ferros failed:\n\(build.stderr)") }
-        var exe: String?
-        for line in build.stdout.split(separator: "\n") {
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  let target = obj["target"] as? [String: Any], (target["kind"] as? [String]) == ["bin"],
-                  let path = obj["executable"] as? String else { continue }
-            exe = path
-        }
-        guard let exe else { throw Setup(message: "cargo reported no ferros executable") }
-        let signed = exe + "-oracle-signed"
-        let fm = FileManager.default
-        func mtime(_ p: String) -> Date? { try? fm.attributesOfItem(atPath: p)[.modificationDate] as? Date }
-        if let s = mtime(signed), let e = mtime(exe), s >= e { return signed }
-        let staging = "\(signed).\(getpid()).tmp"
-        defer { try? fm.removeItem(atPath: staging) }
-        try? fm.removeItem(atPath: staging)
-        do { try fm.copyItem(atPath: exe, toPath: staging) } catch {
-            throw Setup(message: "copy \(exe): \(error.localizedDescription)")
-        }
-        let sign = run("codesign", ["--entitlements", "\(repo)/crates/ferros-macos/ferros.entitlements",
-                                    "--force", "--sign", "-", staging])
-        guard sign.ok else { throw Setup(message: "codesign failed:\n\(sign.stderr)") }
-        guard rename(staging, signed) == 0 else {
-            throw Setup(message: "rename \(staging): \(String(cString: strerror(errno)))")
-        }
-        return signed
-    }
-
-    /// Copies `binary` and its `.dSYM` into a fresh directory under `<target>/tmp/ferros-oracle/`,
-    /// as the test harness stages fixtures: a cargo command running meanwhile cannot replace
-    /// them, and every fixture either debugger launched is found by path afterwards.
-    static func stage(_ binary: String, targetDir: String) throws -> (dir: String, binary: String) {
-        let fm = FileManager.default
-        let root = "\(targetDir)/tmp/ferros-oracle"
-        let dir = "\(root)/\(getpid())-\(UInt32.random(in: 0...UInt32.max))"
-        let name = (binary as NSString).lastPathComponent
-        do {
-            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            try fm.copyItem(atPath: binary, toPath: "\(dir)/\(name)")
-            // The uplifted .dSYM is a symlink: copy what it points to.
-            let dsym = binary + ".dSYM"
-            if fm.fileExists(atPath: dsym) {
-                try fm.copyItem(atPath: (dsym as NSString).resolvingSymlinksInPath, toPath: "\(dir)/\(name).dSYM")
-            }
-        } catch {
-            try? fm.removeItem(atPath: dir)
-            throw Setup(message: "stage \(binary) in \(dir): \(error.localizedDescription)")
-        }
-        return (Reap.canonical(dir), Reap.canonical("\(dir)/\(name)"))
-    }
-
-    /// Kills every process running from `dir` (a fixture a debugger left behind, for example
-    /// after a timeout), then removes it. Returns the processes killed.
-    @discardableResult
-    static func cleanUp(_ dir: String) -> [String] {
-        var killed: [String] = []
-        for (pid, path) in Reap.processes() where Reap.matches(path: path, prefix: dir) {
-            if kill(pid, SIGKILL) == 0 { killed.append("\(pid) \(path)") }
-        }
-        // Give the kernel a moment to release the executable before deleting it.
-        if !killed.isEmpty { usleep(200_000) }
-        try? FileManager.default.removeItem(atPath: dir)
-        return killed
-    }
-
     /// Seconds each debugger may take before its process group is killed.
     static let defaultTimeout = 60.0
 
@@ -664,7 +525,7 @@ enum Oracle {
         }
         do {
             return try compare(o)
-        } catch let e as Setup {
+        } catch let e as Fixtures.Setup {
             warn("ferros-dev oracle: \(e.message)")
             return 2
         } catch let e as ParseError {
@@ -677,35 +538,32 @@ enum Oracle {
     }
 
     static func compare(_ o: Options) throws -> Int32 {
-        let top = git(FileManager.default.currentDirectoryPath, "rev-parse", "--show-toplevel")
-        guard top.ok, !top.text.isEmpty else { throw Setup(message: "not inside a ferros worktree") }
-        let repo = top.text
+        let repo = try Fixtures.repoRoot()
         // A relative --ferros or FERROS_BIN is relative to where the tool was started.
-        let env = ProcessInfo.processInfo.environment["FERROS_BIN"].flatMap { $0.isEmpty ? nil : $0 }
-        let given = (o.ferros ?? env).map { Reap.canonical($0) }
+        let given = Fixtures.givenFerros(o.ferros)
         let save = o.save.map { Reap.canonical($0) }
         // cargo resolves the workspace from the current directory.
         FileManager.default.changeCurrentDirectoryPath(repo)
-        let (file, line) = try markerSource(o.fixture, marker: o.marker, repo: repo)
-        let targetDir = try targetDirectory()
-        let built = try fixtureBinary(o.fixture, targetDir: targetDir)
-        let ferros = try given ?? signedFerros(repo: repo)
-        let staged = try stage(built, targetDir: targetDir)
+        let (file, line) = try Fixtures.markerSource(o.fixture, marker: o.marker, repo: repo)
+        let targetDir = try Fixtures.targetDirectory()
+        let built = try Fixtures.fixtureBinary(o.fixture, targetDir: targetDir)
+        let ferros = try given ?? Fixtures.signedFerros(repo: repo, tag: "oracle")
+        let staged = try Fixtures.stage(built, targetDir: targetDir, tag: "oracle")
         defer {
-            for leaked in cleanUp(staged.dir) { warn("ferros-dev oracle: killed leftover fixture \(leaked)") }
+            for leaked in Fixtures.cleanUp(staged.dir) { warn("ferros-dev oracle: killed leftover fixture \(leaked)") }
         }
         let program = staged.binary
 
         let ferrosRun = run(ferros, ferrosArgs(file: file, line: line, program: program, programArgs: o.programArgs),
                             timeout: o.timeout)
         guard !ferrosRun.timedOut else {
-            throw Setup(message: "ferros did not finish within \(String(format: "%g", o.timeout)) s (is the marker line reached?)\n"
+            throw Fixtures.Setup(message: "ferros did not finish within \(String(format: "%g", o.timeout)) s (is the marker line reached?)\n"
                 + "--- ferros stdout ---\n\(ferrosRun.stdout.suffix(2000))")
         }
         let lldbRun = run("xcrun", lldbArgs(file: file, line: line, program: program, programArgs: o.programArgs),
                           timeout: o.timeout)
         guard !lldbRun.timedOut else {
-            throw Setup(message: "lldb did not finish within \(String(format: "%g", o.timeout)) s (is the marker line reached?)\n"
+            throw Fixtures.Setup(message: "lldb did not finish within \(String(format: "%g", o.timeout)) s (is the marker line reached?)\n"
                 + "--- lldb output ---\n\(lldbRun.stdout.suffix(2000))")
         }
         if let save {
@@ -715,21 +573,21 @@ enum Oracle {
                 try ferrosRun.stdout.write(toFile: "\(save)/ferros.jsonl", atomically: true, encoding: .utf8)
                 try (lldbRun.stdout + lldbRun.stderr).write(toFile: "\(save)/lldb.txt", atomically: true, encoding: .utf8)
             } catch {
-                throw Setup(message: "--save \(save): \(error.localizedDescription)")
+                throw Fixtures.Setup(message: "--save \(save): \(error.localizedDescription)")
             }
         }
         let ferrosCapture: Capture
         let lldbCapture: LLDBCapture
         // ferros exits 1 when a command failed; the parse names the command and its error.
         do { ferrosCapture = try parseFerros(ferrosRun.stdout) } catch let e as ParseError {
-            throw Setup(message: "\(e) (ferros exited \(ferrosRun.status))\n--- ferros stdout ---\n"
+            throw Fixtures.Setup(message: "\(e) (ferros exited \(ferrosRun.status))\n--- ferros stdout ---\n"
                 + "\(ferrosRun.stdout.suffix(2000))\n--- ferros stderr ---\n\(ferrosRun.stderr.suffix(500))")
         }
         guard ferrosRun.ok else {
-            throw Setup(message: "ferros exited \(ferrosRun.status): \(ferrosRun.stderr.suffix(500))")
+            throw Fixtures.Setup(message: "ferros exited \(ferrosRun.status): \(ferrosRun.stderr.suffix(500))")
         }
         do { lldbCapture = try parseLLDB(lldbRun.stdout) } catch let e as ParseError {
-            throw Setup(message: "\(e)\n--- lldb output ---\n\((lldbRun.stdout + lldbRun.stderr).suffix(2000))")
+            throw Fixtures.Setup(message: "\(e)\n--- lldb output ---\n\((lldbRun.stdout + lldbRun.stderr).suffix(2000))")
         }
 
         var fired = Set<String>()

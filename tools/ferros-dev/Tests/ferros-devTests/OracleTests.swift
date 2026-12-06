@@ -65,13 +65,13 @@ final class OracleTests: XCTestCase {
                 i(); // BREAK: dup
             }
             """
-        XCTAssertEqual(Oracle.markerLine(source: source, marker: "one"), 2)
-        XCTAssertEqual(Oracle.markerLine(source: source, marker: " one_more "), 3)
-        XCTAssertEqual(Oracle.markerLine(source: source, marker: "two"), 4)
-        XCTAssertNil(Oracle.markerLine(source: source, marker: "dup"), "duplicate")
-        XCTAssertNil(Oracle.markerLine(source: source, marker: "missing"))
-        XCTAssertNil(Oracle.markerLine(source: source, marker: ""))
-        XCTAssertEqual(Oracle.markerLine(source: "a\r\nb // BREAK: m\r\n", marker: "m"), 2)
+        XCTAssertEqual(Fixtures.markerLine(source: source, marker: "one"), 2)
+        XCTAssertEqual(Fixtures.markerLine(source: source, marker: " one_more "), 3)
+        XCTAssertEqual(Fixtures.markerLine(source: source, marker: "two"), 4)
+        XCTAssertNil(Fixtures.markerLine(source: source, marker: "dup"), "duplicate")
+        XCTAssertNil(Fixtures.markerLine(source: source, marker: "missing"))
+        XCTAssertNil(Fixtures.markerLine(source: source, marker: ""))
+        XCTAssertEqual(Fixtures.markerLine(source: "a\r\nb // BREAK: m\r\n", marker: "m"), 2)
     }
 
     // MARK: ferros parser

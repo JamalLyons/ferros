@@ -10,6 +10,8 @@ public struct Output {
     public var data = Data()
     /// `run(_:_:timeout:)` killed the child's process group at the timeout.
     public var timedOut = false
+    /// The child's resource usage from wait4 (`ru_maxrss` is in bytes on macOS).
+    public var usage = rusage()
 
     public var ok: Bool { status == 0 }
     public var text: String { stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -34,8 +36,13 @@ public let drainAfterKill = 5.0
 /// With `timeout` (seconds), the child runs in its own process group, and the whole group
 /// gets SIGKILL when the timeout passes; the status is then 128 + SIGKILL and `timedOut`
 /// is set. Output is read for at most `drainAfterKill` seconds after the kill.
+///
+/// `onExit`, when given, is called with the child's pid once it has exited but before it
+/// is reaped (`waitid` with `WNOWAIT`), so the caller can still read its accounting
+/// (`proc_pid_rusage` works on the zombie).
 @discardableResult
-public func run(_ executable: String, _ args: [String], timeout: Double? = nil) -> Output {
+public func run(_ executable: String, _ args: [String], timeout: Double? = nil,
+                onExit: ((pid_t) -> Void)? = nil) -> Output {
     var outPipe: [Int32] = [-1, -1]
     var errPipe: [Int32] = [-1, -1]
     guard pipe(&outPipe) == 0, pipe(&errPipe) == 0 else {
@@ -109,12 +116,19 @@ public func run(_ executable: String, _ args: [String], timeout: Double? = nil) 
         }
     }
     for fd in fds where fd.fd >= 0 { close(fd.fd) }
+    if let onExit {
+        var info = siginfo_t()
+        while waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR {}
+        onExit(pid)
+    }
     var status: Int32 = 0
-    while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+    var usage = rusage()
+    while wait4(pid, &status, 0, &usage) < 0 && errno == EINTR {}
     // WIFEXITED / WEXITSTATUS: low 7 bits zero means a normal exit.
     let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
     return Output(status: code, stdout: String(decoding: data[0], as: UTF8.self),
-                  stderr: String(decoding: data[1], as: UTF8.self), data: data[0], timedOut: timedOut)
+                  stderr: String(decoding: data[1], as: UTF8.self), data: data[0], timedOut: timedOut,
+                  usage: usage)
 }
 
 /// Starts `executable args...` in its own session with stdio on `/dev/null` and does

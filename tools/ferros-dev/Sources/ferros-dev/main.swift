@@ -12,6 +12,7 @@ enum Commands {
         logCapture,
         doctor,
         oracle,
+        bench,
     ]
 }
 

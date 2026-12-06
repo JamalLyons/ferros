@@ -1,0 +1,191 @@
+{
+  "commit" : "ea62851+dirty",
+  "date" : "2026-12-06T00:28:45Z",
+  "machine" : {
+    "arch" : "arm64",
+    "cpu" : "Apple M4",
+    "cpu_count" : 10,
+    "memory_bytes" : 17179869184,
+    "model" : "Mac16,1",
+    "os" : "macOS 27.2.1 (26B131)"
+  },
+  "profile" : "debug",
+  "runs" : 5,
+  "scenarios" : [
+    {
+      "name" : "launch-to-breakpoint",
+      "samples" : [
+        {
+          "cpu_ns" : 9073708,
+          "footprint_bytes" : 8503848,
+          "rss_bytes" : 20758528,
+          "wall_ns" : 32220000
+        },
+        {
+          "cpu_ns" : 9113208,
+          "footprint_bytes" : 8471080,
+          "rss_bytes" : 20709376,
+          "wall_ns" : 25707875
+        },
+        {
+          "cpu_ns" : 9068541,
+          "footprint_bytes" : 8454672,
+          "rss_bytes" : 20725760,
+          "wall_ns" : 23354084
+        },
+        {
+          "cpu_ns" : 8896666,
+          "footprint_bytes" : 8454696,
+          "rss_bytes" : 20709376,
+          "wall_ns" : 23557917
+        },
+        {
+          "cpu_ns" : 8981625,
+          "footprint_bytes" : 8503848,
+          "rss_bytes" : 20742144,
+          "wall_ns" : 23595292
+        }
+      ],
+      "stats" : {
+        "cpu_ns" : {
+          "max" : 9113208,
+          "median" : 9068541,
+          "min" : 8896666
+        },
+        "footprint_bytes" : {
+          "max" : 8503848,
+          "median" : 8471080,
+          "min" : 8454672
+        },
+        "rss_bytes" : {
+          "max" : 20758528,
+          "median" : 20725760,
+          "min" : 20709376
+        },
+        "wall_ns" : {
+          "max" : 32220000,
+          "median" : 23595292,
+          "min" : 23354084
+        }
+      },
+      "summary" : "nested_calls: break at in_c, continue, kill"
+    },
+    {
+      "name" : "backtrace",
+      "samples" : [
+        {
+          "cpu_ns" : 15833583,
+          "footprint_bytes" : 10895912,
+          "rss_bytes" : 23445504,
+          "wall_ns" : 30566167
+        },
+        {
+          "cpu_ns" : 15807083,
+          "footprint_bytes" : 10699304,
+          "rss_bytes" : 23248896,
+          "wall_ns" : 29365458
+        },
+        {
+          "cpu_ns" : 15351666,
+          "footprint_bytes" : 10748456,
+          "rss_bytes" : 23298048,
+          "wall_ns" : 34602583
+        },
+        {
+          "cpu_ns" : 15700125,
+          "footprint_bytes" : 10781224,
+          "rss_bytes" : 23330816,
+          "wall_ns" : 36579958
+        },
+        {
+          "cpu_ns" : 15642625,
+          "footprint_bytes" : 10617360,
+          "rss_bytes" : 23183360,
+          "wall_ns" : 33068042
+        }
+      ],
+      "stats" : {
+        "cpu_ns" : {
+          "max" : 15833583,
+          "median" : 15700125,
+          "min" : 15351666
+        },
+        "footprint_bytes" : {
+          "max" : 10895912,
+          "median" : 10748456,
+          "min" : 10617360
+        },
+        "rss_bytes" : {
+          "max" : 23445504,
+          "median" : 23298048,
+          "min" : 23183360
+        },
+        "wall_ns" : {
+          "max" : 36579958,
+          "median" : 33068042,
+          "min" : 29365458
+        }
+      },
+      "summary" : "nested_calls: stop at in_c, backtrace, locals, images, kill"
+    },
+    {
+      "name" : "step",
+      "samples" : [
+        {
+          "cpu_ns" : 22703625,
+          "footprint_bytes" : 10846736,
+          "rss_bytes" : 23265280,
+          "wall_ns" : 41876541
+        },
+        {
+          "cpu_ns" : 22908458,
+          "footprint_bytes" : 10895912,
+          "rss_bytes" : 23298048,
+          "wall_ns" : 41694292
+        },
+        {
+          "cpu_ns" : 23045750,
+          "footprint_bytes" : 10895912,
+          "rss_bytes" : 23298048,
+          "wall_ns" : 41430416
+        },
+        {
+          "cpu_ns" : 23039333,
+          "footprint_bytes" : 10830376,
+          "rss_bytes" : 23232512,
+          "wall_ns" : 43212208
+        },
+        {
+          "cpu_ns" : 22723041,
+          "footprint_bytes" : 10895912,
+          "rss_bytes" : 23298048,
+          "wall_ns" : 40954041
+        }
+      ],
+      "stats" : {
+        "cpu_ns" : {
+          "max" : 23045750,
+          "median" : 22908458,
+          "min" : 22703625
+        },
+        "footprint_bytes" : {
+          "max" : 10895912,
+          "median" : 10895912,
+          "min" : 10830376
+        },
+        "rss_bytes" : {
+          "max" : 23298048,
+          "median" : 23298048,
+          "min" : 23232512
+        },
+        "wall_ns" : {
+          "max" : 43212208,
+          "median" : 41694292,
+          "min" : 40954041
+        }
+      },
+      "summary" : "nested_calls: stop at call_a, next, step, next, finish, next, kill"
+    }
+  ],
+  "schema" : 1
+}

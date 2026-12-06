@@ -1,11 +1,19 @@
-// `ferros-dev oracle <fixture> <marker>`: cross-check ferros against lldb at one breakpoint.
+// `ferros-dev oracle [<fixture> [<marker>]]`: cross-check ferros against lldb at fixture breakpoints.
 //
 // Integration tests compare ferros's output with expectations written by hand. This runs
 // both debuggers as subprocesses on the same ferros-tests fixture, stops each at the same
 // `// BREAK: <marker>` line, and compares the stopped thread's backtrace (function name,
 // source file:line, inlined or not, per frame) and the loaded images (path and UUID).
 //
+// Which program arguments, signals and exceptions each marker needs (or why it is
+// skipped) is the case table tools/ferros-dev/oracle-cases.txt (format and parser in
+// OracleCases.swift). With no positional argument every case runs; with a fixture, that
+// fixture's cases; with a marker, that marker's (or, when the table has none, the marker
+// without arguments). Program arguments after `--`, or a case option (`--pass`, `--send`,
+// `--exception`, `--touch`), replace the table with one case built from the command line.
+//
 //   ferros: `ferros launch --json -c "break <file>:<line>" -c continue -c bt -c images -c kill`
+//           (one more `continue` per signal or exception stop the case expects first)
 //   lldb:   `xcrun lldb -x --batch`: `breakpoint set -f -l`, `run`, a Python `script` that prints
 //           every breakpoint-stopped thread's frames from the SB API, `image list -u -f`,
 //           `process kill`
@@ -28,8 +36,9 @@
 // `Oracle.rules`, listed by --help, and each rule that changed something is printed
 // (`Oracle.alwaysOn` rules describe every run and are not).
 //
-// Exit status: 0 match, 1 difference, 2 usage or setup error (fixture not built, marker
-// missing, a debugger failed or did not stop at the breakpoint).
+// Exit status, the worst over the cases run: 0 match (or skip), 1 difference, 2 usage or
+// setup error (fixture not built, marker missing, a debugger failed or did not stop at the
+// breakpoint). A sweep of several cases ends with one summary line of counts.
 import Darwin
 import FerrosDevKit
 import Foundation
@@ -69,6 +78,23 @@ enum Oracle {
         ("image-order", "images are compared as a set keyed by path: the two debuggers list them in different orders"),
         ("image-duplicates", "an image lldb lists twice with the same path and UUID counts once (lldb lists "
             + "libRosetta.dylib twice); a duplicate in ferros's list is a difference"),
+        ("signal-pass", "a case's `pass=<SIG>` signals reach the fixture's own handler on both sides: ferros stops "
+            + "for each and the oracle sends one more `continue` per stop, which passes the signal on; lldb runs "
+            + "`process handle <SIG> -s false -p true -n false` and never stops for it. ferros's command list is "
+            + "fixed, so the number of signal stops before the breakpoint must be exactly what the case table says "
+            + "(a missing or extra stop is a setup error); lldb is not checked for them"),
+        ("signal-send", "`send=<SIG>@<ms>`: the oracle sends the signal from outside, once, to the staged fixture "
+            + "after it has used <ms> ms of CPU (it is spinning; a process stopped by its debugger uses none), once "
+            + "per debugger run; it is then passed as `signal-pass` describes"),
+        ("exception-continue", "`exception=<EXC_...>`: a Mach exception that is not a signal stops each debugger "
+            + "before the breakpoint and both continue past it (ferros: the stop of reason `other` whose detail "
+            + "starts with the name; lldb: `run` inside `script`, then SBProcess.Continue for a thread stopped "
+            + "with that exception, because batch lldb treats an exception stop after `run` as a crash)"),
+        ("case-dir", "`{dir}` in a case's program arguments is a fresh directory per debugger run inside the "
+            + "staging directory, with the case's `touch=` files created empty before the launch, so the two runs "
+            + "never share a fixture's control files"),
+        ("case-skip", "a marker the case table lists with `skip: <reason>` is not compared; the reason is printed "
+            + "and the skip does not change the exit status"),
     ]
 
     /// Rules that describe how every comparison is made: never reported as fired.
@@ -79,8 +105,7 @@ enum Oracle {
             "  " + rule.id + "\n" + wrap(rule.text, width: 84, indent: "      ")
         }.joined(separator: "\n")
         return """
-            usage: ferros-dev oracle [--ferros <bin>] [--timeout <s>] [--save <dir>] [-v] <fixture> <marker>
-                             [-- <program args>...]
+            usage: ferros-dev oracle [options] [<fixture> [<marker>]] [-- <program args>...]
 
             Runs ferros (JSON lines) and `xcrun lldb --batch` on the ferros-tests fixture
             <fixture> (`nested_calls` or `ferros-fixture-nested_calls`), stops both at the line
@@ -90,6 +115,12 @@ enum Oracle {
             `cargo nextest run -p ferros-tests --no-run`. Each debugger launches, stops, and
             kills its own copy of the fixture.
 
+            The case table \(casesFile) gives each marker's program arguments,
+            signals and exceptions, or a `skip: <reason>`. With no <fixture>, every case runs
+            and a summary line follows; with <fixture>, its cases; with <marker>, that marker's
+            cases (a marker the table does not list runs without arguments). Program arguments
+            after `--` or any case option below replace the table with that one case.
+
             options:
               --ferros <bin>  ferros binary signed with the debugger entitlement (default:
                               $FERROS_BIN, relative to the current directory, else `cargo build -p ferros` and a signed copy
@@ -97,15 +128,24 @@ enum Oracle {
               --timeout <s>   seconds each debugger may run before it and its fixture are
                               killed (default \(Int(defaultTimeout)))
               --save <dir>    also write each debugger's raw output to <dir>/ferros.jsonl and
-                              <dir>/lldb.txt (for a bug report or a parser test sample)
+                              <dir>/lldb.txt (for a bug report or a parser test sample); with
+                              several cases, under <dir>/<fixture>-<marker>-<table line>/
+              --cases <file>  read cases from <file> instead of the table
               -v, --verbose   print both normalized backtraces even when they match
+
+            case options (as in the table, one case from the command line; repeatable):
+              --pass <SIG>         the fixture stops for <SIG> first; pass it to its handler
+              --send <SIG>@<ms>    send <SIG> once the fixture has used <ms> ms of CPU (needs --pass)
+              --exception <EXC_..> the fixture stops for this Mach exception first; continue past it
+              --touch <f>[,<f>]    create empty files in the case directory `{dir}` first
 
             Normalization rules (applied before comparing; each one that changed something
             is printed under "rules applied", except lldb-sb-api, pc-not-compared and
             image-order, which describe how every run is compared and are never printed):
             \(rulesText)
 
-            Exit status: 0 match, 1 difference, 2 usage or setup error.
+            Exit status (the worst over the cases): 0 match or skip, 1 difference, 2 usage or
+            setup error.
             """
     }
 
@@ -126,13 +166,23 @@ enum Oracle {
     // MARK: - Arguments
 
     struct Options: Equatable {
+        /// Empty: every case in the table; with `marker` empty: every case of the fixture.
         var fixture = ""
         var marker = ""
         var ferros: String?
         var verbose = false
         var timeout = Oracle.defaultTimeout
         var save: String?
+        var cases: String?
         var programArgs: [String] = []
+        /// `--` was given: the program arguments come from the command line, not the table.
+        var argsGiven = false
+        /// Case options from `--pass`, `--send`, `--exception`, `--touch`, in the table's
+        /// `name=value` form.
+        var caseOptions: [String] = []
+
+        /// The command line names its own case instead of the table's.
+        var adHoc: Bool { argsGiven || !caseOptions.isEmpty }
     }
 
     enum Stop: Error, Equatable {
@@ -157,21 +207,41 @@ enum Oracle {
             case "--save":
                 guard let v = rest.popFirst(), !v.isEmpty else { throw Stop.usage("--save needs a directory") }
                 o.save = v
+            case "--cases":
+                guard let v = rest.popFirst(), !v.isEmpty else { throw Stop.usage("--cases needs a file") }
+                o.cases = v
+            case "--pass", "--send", "--exception", "--touch":
+                guard let v = rest.popFirst(), !v.isEmpty else { throw Stop.usage("\(arg) needs a value") }
+                o.caseOptions.append("\(arg.dropFirst(2))=\(v)")
             case "-v", "--verbose": o.verbose = true
             case "-h", "--help", "help": throw Stop.help
             case "--":
                 o.programArgs = Array(rest)
+                o.argsGiven = true
                 rest = []
             default:
                 if arg.hasPrefix("-") { throw Stop.usage("unknown option \(arg)") }
                 positional.append(arg)
             }
         }
-        guard positional.count == 2 else { throw Stop.usage("expected <fixture> <marker>") }
-        o.fixture = positional[0].hasPrefix("ferros-fixture-")
-            ? String(positional[0].dropFirst("ferros-fixture-".count)) : positional[0]
-        o.marker = positional[1]
+        guard positional.count <= 2 else { throw Stop.usage("expected at most <fixture> <marker>") }
+        if o.adHoc && positional.count != 2 {
+            throw Stop.usage("program arguments and case options need <fixture> <marker>")
+        }
+        if let first = positional.first {
+            o.fixture = first.hasPrefix("ferros-fixture-") ? String(first.dropFirst("ferros-fixture-".count)) : first
+        }
+        if positional.count == 2 { o.marker = positional[1] }
         return o
+    }
+
+    /// The case the command line describes (`adHoc`), checked as a table line would be.
+    static func adHocCase(_ o: Options) throws -> Case {
+        let line = ([o.fixture, o.marker] + o.caseOptions).joined(separator: " ")
+        guard var c = try parseCases(line).first else { throw Stop.usage("expected <fixture> <marker>") }
+        c.programArgs = o.programArgs
+        c.line = 0
+        return c
     }
 
     // MARK: - Model
@@ -211,18 +281,25 @@ enum Oracle {
 
     // MARK: - ferros (pure)
 
-    /// The ferros commands; `kill` ends the session so no fixture outlives it.
-    static func ferrosArgs(file: String, line: Int, program: String, programArgs: [String]) -> [String] {
-        ["launch", "--json", "-c", "break \(file):\(line)", "-c", "continue", "-c", "backtrace", "-c", "images",
-         "-c", "kill", program] + (programArgs.isEmpty ? [] : ["--"] + programArgs)
+    /// The ferros commands; `kill` ends the session so no fixture outlives it. One more
+    /// `continue` per stop the case expects before the breakpoint (rules `signal-pass`,
+    /// `exception-continue`): continuing from a signal stop passes the signal on.
+    static func ferrosArgs(file: String, line: Int, program: String, programArgs: [String],
+                           stopsBefore: Int = 0) -> [String] {
+        ["launch", "--json", "-c", "break \(file):\(line)"]
+            + Array(repeating: ["-c", "continue"], count: 1 + stopsBefore).flatMap { $0 }
+            + ["-c", "backtrace", "-c", "images", "-c", "kill", program]
+            + (programArgs.isEmpty ? [] : ["--"] + programArgs)
     }
 
-    /// Parses `ferros launch --json` output: the `continue` stop must be a breakpoint, then
-    /// the `backtrace` and `images` responses.
-    static func parseFerros(_ output: String) throws -> Capture {
+    /// Parses `ferros launch --json` output: each `continue` stop before the last must be
+    /// one of `expected` (each used once, in any order), the last a breakpoint, then the
+    /// `backtrace` and `images` responses.
+    static func parseFerros(_ output: String, expected: [ExpectedStop] = []) throws -> Capture {
         var frames: [Frame]?
         var images: [Image]?
         var stopped = false
+        var pending = expected
         for line in output.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
                 throw ParseError.failed("ferros printed a line that is not a JSON object: \(line.prefix(200))")
@@ -237,8 +314,21 @@ enum Oracle {
             switch command {
             case "continue":
                 let reason = data["reason"] as? String ?? "?"
+                let signal = data["signal"] as? Int
+                let detail = data["detail"] as? String
+                if !pending.isEmpty {
+                    guard let i = pending.firstIndex(where: { $0.matches(reason: reason, signal: signal, detail: detail) })
+                    else {
+                        throw ParseError.failed("ferros stopped (reason: \(reason)\(signal.map { ", signal \($0)" } ?? "")"
+                            + "\(detail.map { ", \($0)" } ?? "")) where the case expects "
+                            + pending.map(\.description).joined(separator: " or "))
+                    }
+                    pending.remove(at: i)
+                    continue
+                }
                 guard reason == "breakpoint" else {
-                    throw ParseError.failed("ferros did not stop at the breakpoint (stop reason: \(reason))")
+                    let what = signal.map { "\(reason) \($0)" } ?? detail.map { "\(reason): \($0)" } ?? reason
+                    throw ParseError.failed("ferros did not stop at the breakpoint (stop reason: \(what))")
                 }
                 stopped = true
             case "backtrace":
@@ -288,18 +378,25 @@ enum Oracle {
     /// lldb's line number for "no line" (LLDB_INVALID_LINE_NUMBER).
     static let lldbInvalidLine = 0xffff_ffff
 
-    static func lldbArgs(file: String, line: Int, program: String, programArgs: [String]) -> [String] {
-        let script = "script exec(\"" + lldbScript.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\n", with: "\\n").replacingOccurrences(of: "\"", with: "\\\"") + "\")"
-        return ["lldb", "-x", "--batch",
-                "-o", "breakpoint set -f \"\(file)\" -l \(line)",
-                "-o", "run", "-o", script, "-o", "image list -u -f", "-o", "process kill",
-                "-k", "process kill", "--", program] + programArgs
+    /// `pass` signals are handed to the fixture without a stop (rule `signal-pass`);
+    /// `exceptions` are continued past inside `script` (rule `exception-continue`).
+    static func lldbArgs(file: String, line: Int, program: String, programArgs: [String],
+                         pass: [Signal] = [], exceptions: [String] = []) -> [String] {
+        var args = ["lldb", "-x", "--batch"]
+        for signal in Set(pass).sorted(by: { $0.number < $1.number }) {
+            args += ["-o", "process handle \(signal.name) -s false -p true -n false"]
+        }
+        args += ["-o", "breakpoint set -f \"\(file)\" -l \(line)",
+                 "-o", exceptions.isEmpty ? "run" : scriptCommand(lldbRunScript(exceptions: exceptions)),
+                 "-o", scriptCommand(lldbScript), "-o", "image list -u -f", "-o", "process kill",
+                 "-k", "process kill", "--", program]
+        return args + programArgs
     }
 
     /// Lines lldb printed for the command echoed as `(lldb) <command>`, up to the next echo.
-    static func section(_ lines: [Substring], prefix: String) -> [Substring]? {
-        guard let start = lines.firstIndex(where: { $0.hasPrefix("(lldb) " + prefix) }) else { return nil }
+    static func section(_ lines: [Substring], prefix: String, last: Bool = false) -> [Substring]? {
+        let echo: (Substring) -> Bool = { $0.hasPrefix("(lldb) " + prefix) }
+        guard let start = last ? lines.lastIndex(where: echo) : lines.firstIndex(where: echo) else { return nil }
         let rest = lines[(start + 1)...]
         let end = rest.firstIndex(where: { $0.hasPrefix("(lldb) ") }) ?? lines.endIndex
         return Array(lines[(start + 1)..<end])
@@ -315,7 +412,8 @@ enum Oracle {
     /// Parses lldb's batch output: the `script` section's ORACLE lines and `image list -u -f`.
     static func parseLLDB(_ output: String) throws -> LLDBCapture {
         let lines = Fixtures.lines(output)
-        guard let script = section(lines, prefix: "script ") else {
+        // The last `script` echo: a case with `exception=` runs the program in an earlier one.
+        guard let script = section(lines, prefix: "script ", last: true) else {
             throw ParseError.failed("lldb printed no oracle script output")
         }
         var threads: [[Frame]] = []
@@ -523,50 +621,178 @@ enum Oracle {
         } catch {
             return 2
         }
+        let context: Context
+        let cases: [Case]
         do {
-            return try compare(o)
+            (context, cases) = try prepare(o)
         } catch let e as Fixtures.Setup {
             warn("ferros-dev oracle: \(e.message)")
             return 2
-        } catch let e as ParseError {
-            warn("ferros-dev oracle: \(e)")
+        } catch Stop.usage(let message) {
+            warn("ferros-dev oracle: \(message)")
             return 2
         } catch {
             warn("ferros-dev oracle: \(error)")
             return 2
         }
+        var tally = Tally()
+        for c in cases {
+            let status = runCase(c, context: context, options: o, sweep: cases.count > 1)
+            tally.add(status, skipped: c.skip != nil)
+        }
+        if cases.count > 1 { print(tally.summary) }
+        return tally.worst
     }
 
-    static func compare(_ o: Options) throws -> Int32 {
+    /// What every case of one invocation shares.
+    struct Context {
+        var repo: String
+        var targetDir: String
+        var ferros: String
+        var save: String?
+    }
+
+    /// Counts of a run of cases; `worst` is the exit status (2 over 1 over 0).
+    struct Tally: Equatable {
+        var match = 0
+        var diff = 0
+        var skip = 0
+        var error = 0
+        var worst: Int32 = 0
+
+        mutating func add(_ status: Int32, skipped: Bool) {
+            if skipped {
+                skip += 1
+            } else {
+                switch status {
+                case 0: match += 1
+                case 1: diff += 1
+                default: error += 1
+                }
+            }
+            worst = max(worst, status)
+        }
+
+        var summary: String {
+            "oracle: \(match + diff + skip + error) cases: \(match) match, \(diff) diff, \(skip) skipped, \(error) setup errors"
+        }
+    }
+
+    /// Resolves the repository, ferros and the cases to run.
+    static func prepare(_ o: Options) throws -> (Context, [Case]) {
         let repo = try Fixtures.repoRoot()
-        // A relative --ferros or FERROS_BIN is relative to where the tool was started.
+        // A relative --ferros, FERROS_BIN, --save or --cases is relative to where the tool was started.
         let given = Fixtures.givenFerros(o.ferros)
         let save = o.save.map { Reap.canonical($0) }
+        let casesPath = o.cases.map { Reap.canonical($0) } ?? "\(repo)/\(casesFile)"
         // cargo resolves the workspace from the current directory.
         FileManager.default.changeCurrentDirectoryPath(repo)
-        let (file, line) = try Fixtures.markerSource(o.fixture, marker: o.marker, repo: repo)
+        let cases: [Case]
+        if o.adHoc {
+            cases = [try adHocCase(o)]
+        } else {
+            guard let text = try? String(contentsOfFile: casesPath, encoding: .utf8) else {
+                throw Fixtures.Setup(message: "cannot read the case table \(casesPath)")
+            }
+            let table: [Case]
+            do { table = try parseCases(text) } catch let e as ParseError {
+                throw Fixtures.Setup(message: "\(casesPath): \(e)")
+            }
+            if let picked = select(table, fixture: o.fixture, marker: o.marker) {
+                cases = picked
+            } else if !o.marker.isEmpty {
+                // A marker the table does not list runs with no arguments.
+                cases = [Case(fixture: o.fixture, marker: o.marker)]
+            } else {
+                throw Fixtures.Setup(message: "no case for fixture '\(o.fixture)' in \(casesPath)")
+            }
+        }
         let targetDir = try Fixtures.targetDirectory()
-        let built = try Fixtures.fixtureBinary(o.fixture, targetDir: targetDir)
         let ferros = try given ?? Fixtures.signedFerros(repo: repo, tag: "oracle")
-        let staged = try Fixtures.stage(built, targetDir: targetDir, tag: "oracle")
+        return (Context(repo: repo, targetDir: targetDir, ferros: ferros, save: save), cases)
+    }
+
+    /// Runs one case and prints its result; returns 0 match (or skip), 1 difference, 2 setup error.
+    static func runCase(_ c: Case, context: Context, options o: Options, sweep: Bool) -> Int32 {
+        let options = c.summary.isEmpty ? "" : " [\(c.summary)]"
+        if let reason = c.skip {
+            print("\(Term.yellow("skip")) \(c.fixture) \(c.marker): \(reason)")
+            return 0
+        }
+        do {
+            return try compare(c, context: context, options: o, sweep: sweep)
+        } catch let e as Fixtures.Setup {
+            if sweep { print("\(Term.red("error")) \(c.fixture) \(c.marker)\(options)") }
+            warn("ferros-dev oracle: \(c.fixture) \(c.marker): \(e.message)")
+        } catch {
+            if sweep { print("\(Term.red("error")) \(c.fixture) \(c.marker)\(options)") }
+            warn("ferros-dev oracle: \(c.fixture) \(c.marker): \(error)")
+        }
+        return 2
+    }
+
+    /// The case directory for one debugger run (rule `case-dir`), or nil when the case needs none.
+    static func caseDirectory(_ c: Case, staged: String, side: String) throws -> String? {
+        guard c.needsDir else { return nil }
+        let dir = "\(staged)/case-\(side)"
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            for name in c.touch where !fm.createFile(atPath: "\(dir)/\(name)", contents: Data()) {
+                throw Fixtures.Setup(message: "cannot create \(dir)/\(name)")
+            }
+        } catch let e as Fixtures.Setup {
+            throw e
+        } catch {
+            throw Fixtures.Setup(message: "case directory \(dir): \(error.localizedDescription)")
+        }
+        return dir
+    }
+
+    /// Runs one debugger, sending the case's outside signal meanwhile (rule `signal-send`).
+    static func runDebugger(_ name: String, _ executable: String, _ args: [String], send: Send?, staged: String,
+                            timeout: Double) throws -> Output {
+        let sender = send.map { SignalSender($0, dir: staged) }
+        sender?.start()
+        let out = run(executable, args, timeout: timeout)
+        let sentTo = sender?.finish()
+        guard !out.timedOut else {
+            let signalNote = send.map { s in
+                sentTo == nil ? "; \(s.signal.name) was never sent: the fixture did not use \(s.cpuMillis) ms of CPU"
+                    : "; \(s.signal.name) was sent to \(sentTo!)"
+            } ?? ""
+            throw Fixtures.Setup(message: "\(name) did not finish within \(String(format: "%g", timeout)) s "
+                + "(is the marker line reached?\(signalNote))\n--- \(name) output ---\n"
+                + "\((out.stdout + out.stderr).suffix(2000))")
+        }
+        return out
+    }
+
+    static func compare(_ c: Case, context: Context, options o: Options, sweep: Bool) throws -> Int32 {
+        let repo = context.repo
+        let (file, line) = try Fixtures.markerSource(c.fixture, marker: c.marker, repo: repo)
+        let built = try Fixtures.fixtureBinary(c.fixture, targetDir: context.targetDir)
+        let staged = try Fixtures.stage(built, targetDir: context.targetDir, tag: "oracle")
         defer {
             for leaked in Fixtures.cleanUp(staged.dir) { warn("ferros-dev oracle: killed leftover fixture \(leaked)") }
         }
         let program = staged.binary
+        let expected = c.expectedStops
 
-        let ferrosRun = run(ferros, ferrosArgs(file: file, line: line, program: program, programArgs: o.programArgs),
-                            timeout: o.timeout)
-        guard !ferrosRun.timedOut else {
-            throw Fixtures.Setup(message: "ferros did not finish within \(String(format: "%g", o.timeout)) s (is the marker line reached?)\n"
-                + "--- ferros stdout ---\n\(ferrosRun.stdout.suffix(2000))")
-        }
-        let lldbRun = run("xcrun", lldbArgs(file: file, line: line, program: program, programArgs: o.programArgs),
-                          timeout: o.timeout)
-        guard !lldbRun.timedOut else {
-            throw Fixtures.Setup(message: "lldb did not finish within \(String(format: "%g", o.timeout)) s (is the marker line reached?)\n"
-                + "--- lldb output ---\n\(lldbRun.stdout.suffix(2000))")
-        }
-        if let save {
+        let ferrosDir = try caseDirectory(c, staged: staged.dir, side: "ferros")
+        let ferrosRun = try runDebugger(
+            "ferros", context.ferros,
+            ferrosArgs(file: file, line: line, program: program, programArgs: c.args(dir: ferrosDir ?? ""),
+                       stopsBefore: expected.count),
+            send: c.send, staged: staged.dir, timeout: o.timeout)
+        let lldbDir = try caseDirectory(c, staged: staged.dir, side: "lldb")
+        let lldbRun = try runDebugger(
+            "lldb", "xcrun",
+            lldbArgs(file: file, line: line, program: program, programArgs: c.args(dir: lldbDir ?? ""),
+                     pass: c.pass, exceptions: c.exceptions),
+            send: c.send, staged: staged.dir, timeout: o.timeout)
+        if let root = context.save {
+            let save = sweep ? "\(root)/\(c.fixture)-\(c.marker)\(c.line > 0 ? "-\(c.line)" : "")" : root
             let fm = FileManager.default
             do {
                 try fm.createDirectory(atPath: save, withIntermediateDirectories: true)
@@ -579,7 +805,7 @@ enum Oracle {
         let ferrosCapture: Capture
         let lldbCapture: LLDBCapture
         // ferros exits 1 when a command failed; the parse names the command and its error.
-        do { ferrosCapture = try parseFerros(ferrosRun.stdout) } catch let e as ParseError {
+        do { ferrosCapture = try parseFerros(ferrosRun.stdout, expected: expected) } catch let e as ParseError {
             throw Fixtures.Setup(message: "\(e) (ferros exited \(ferrosRun.status))\n--- ferros stdout ---\n"
                 + "\(ferrosRun.stdout.suffix(2000))\n--- ferros stderr ---\n\(ferrosRun.stderr.suffix(500))")
         }
@@ -591,6 +817,10 @@ enum Oracle {
         }
 
         var fired = Set<String>()
+        if !c.pass.isEmpty { fired.insert("signal-pass") }
+        if c.send != nil { fired.insert("signal-send") }
+        if !c.exceptions.isEmpty { fired.insert("exception-continue") }
+        if c.needsDir { fired.insert("case-dir") }
         let f = normalize(ferrosCapture, canonical: canonicalPath, fired: &fired)
         let threads = lldbCapture.threads.map {
             normalize(Capture(frames: $0, images: []), canonical: canonicalPath, fired: &fired).frames
@@ -602,7 +832,8 @@ enum Oracle {
         let l = Capture(frames: threads[chosen], images: images.images)
         let short: (String) -> String = { $0.hasPrefix(repo + "/") ? String($0.dropFirst(repo.count + 1)) : $0 }
         let lines = diff(ferros: f, lldb: l, short: short)
-        let what = "\(o.fixture) \(o.marker) (\((file as NSString).lastPathComponent):\(line))"
+        let options = c.summary.isEmpty ? "" : " [\(c.summary)]"
+        let what = "\(c.fixture) \(c.marker)\(options) (\((file as NSString).lastPathComponent):\(line))"
         let rulesFired = rules.map(\.id).filter { fired.contains($0) && !alwaysOn.contains($0) }
         let rulesNote = rulesFired.isEmpty ? "" : "; rules applied: \(rulesFired.joined(separator: ", "))"
         if lines.isEmpty {

@@ -18,6 +18,7 @@ mod code_writes;
 mod dap;
 mod dap_breakpoints;
 mod dap_inspect;
+mod dap_zed;
 mod debuginfo;
 mod error_codes;
 mod exit_watcher;

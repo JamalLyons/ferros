@@ -1,6 +1,6 @@
 # Editor Configurations (`ferros dap`)
 
-> **Status:** Not yet manually smoke-tested in these editors (tracked in [#462](https://github.com/JamalLyons/ferros/issues/462)).
+> **Status:** Zed is smoke-tested (see [Zed](zed.md)). VS Code and nvim-dap are not yet (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
 
 Ferros ships a built-in Debug Adapter Protocol (DAP) server via `ferros dap` over stdio (or `--port <PORT>` for TCP adapter debugging).
 

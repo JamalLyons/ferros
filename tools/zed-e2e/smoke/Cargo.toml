@@ -1,0 +1,10 @@
+[package]
+name = "smoke"
+version = "0.1.0"
+edition = "2021"
+
+# Standalone: not a member of the ferros workspace.
+[workspace]
+
+[profile.dev]
+debug = 2

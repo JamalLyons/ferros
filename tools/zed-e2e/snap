@@ -1,0 +1,7 @@
+#!/bin/sh
+# snap <name>: capture the Zed window to shots/<name>.png and a 1400px copy at /tmp/snap.png.
+set -eu
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+mkdir -p "$here/shots"
+"$here/.build/zedctl" shot "$here/shots/$1.png"
+sips -Z 1400 "$here/shots/$1.png" --out /tmp/snap.png >/dev/null

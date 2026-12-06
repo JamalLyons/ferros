@@ -398,9 +398,13 @@ doctor *ARGS:
     @sh tools/ferros-dev/run.sh doctor "$@"
 
 # Cross-check ferros against lldb: backtrace (function, file:line, inlined) and image UUIDs
-# at a fixture marker. `just oracle` runs the fixtures below; `just oracle <fixture> <marker>`
-# runs one. Prints `match` or a diff; exits 1 when any differs, 2 on a setup error. Not a CI gate.
-# `ferros-dev oracle`; normalization rules in `tools/ferros-dev/run.sh oracle --help`.
+# at fixture markers. `just oracle` builds the fixtures and runs every case in
+# `tools/ferros-dev/oracle-cases.txt` (one per `// BREAK:` marker: program arguments, signals
+# passed or sent, or a skip reason), then prints the match/diff/skip counts;
+# `just oracle <fixture> [<marker>]` runs that fixture's or marker's cases. Prints `match`, a
+# diff or `skip: <reason>` per case; exits with the worst status: 1 when any differs, 2 on a
+# setup error. Not a CI gate. `ferros-dev oracle`; options and rules in
+# `tools/ferros-dev/run.sh oracle --help`.
 # Cross-check ferros backtraces and image UUIDs against lldb
 [positional-arguments]
 oracle *ARGS:
@@ -410,16 +414,7 @@ oracle *ARGS:
         exec sh tools/ferros-dev/run.sh oracle "$@"
     fi
     cargo nextest run --cargo-quiet -p ferros-tests --no-run
-    status=0
-    # plain frames; an inlined frame in the fixture; an inlined std frame under __rust_try;
-    # frames in dyld shared-cache libraries; two threads at one breakpoint, below _pthread_start
-    for case in "nested_calls in_c" "symbols in_inline_child" "caught_panic in_inner" \
-        "pthread_once in_init" "threads worker_body"; do
-        # shellcheck disable=SC2086
-        # Keep the worst status: 2 (setup error) over 1 (difference).
-        sh tools/ferros-dev/run.sh oracle $case || { rc=$?; [ "$rc" -gt "$status" ] && status=$rc; }
-    done
-    exit "$status"
+    exec sh tools/ferros-dev/run.sh oracle
 
 # Measure ferros's peak RSS and footprint, CPU and wall time on fixed fixture scenarios
 # (launch to a breakpoint, backtrace, steps), median and [min-max] over --runs (default 5);

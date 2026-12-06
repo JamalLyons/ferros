@@ -9,6 +9,8 @@ import XCTest
 /// trimmed to a handful of images and with the worktree path replaced by /Users/me/ferros.
 /// Their ORACLE-FRAME lines were then converted field for field to the JSON form the
 /// current `Oracle.lldbScript` prints (checked against a fresh `--save` run).
+/// soft_faults-after_exception.lldb.txt was captured the same way later (lldb-2103, the
+/// `exception=EXC_SOFTWARE` case, #570) and needed no conversion.
 final class OracleTests: XCTestCase {
     private func sample(_ name: String) throws -> String {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -35,13 +37,46 @@ final class OracleTests: XCTestCase {
         XCTAssertTrue(o.verbose)
         XCTAssertEqual(o.timeout, 5)
         XCTAssertEqual(o.programArgs, ["a", "-b"])
-        XCTAssertThrowsError(try Oracle.parse(["threads"]))
+        XCTAssertTrue(o.adHoc)
+        XCTAssertEqual(try Oracle.parse([]).fixture, "", "no fixture: every case")
+        let fixtureOnly = try Oracle.parse(["threads"])
+        XCTAssertEqual([fixtureOnly.fixture, fixtureOnly.marker], ["threads", ""])
+        XCTAssertFalse(fixtureOnly.adHoc)
+        XCTAssertEqual(try Oracle.parse(["--cases", "c.txt", "threads", "m"]).cases, "c.txt")
+        XCTAssertThrowsError(try Oracle.parse(["a", "b", "c"]))
+        XCTAssertThrowsError(try Oracle.parse(["threads", "--", "x"]), "program arguments need a marker")
+        XCTAssertThrowsError(try Oracle.parse(["--pass", "SIGUSR1"]), "case options need a marker")
         XCTAssertThrowsError(try Oracle.parse(["threads", "m", "--bogus"]))
         XCTAssertThrowsError(try Oracle.parse(["threads", "m", "--timeout", "0"]))
         for bad in ["inf", "nan", "-inf", "1e999"] {
             XCTAssertThrowsError(try Oracle.parse(["threads", "m", "--timeout", bad]), bad)
         }
         XCTAssertThrowsError(try Oracle.parse(["--help"])) { XCTAssertEqual($0 as? Oracle.Stop, .help) }
+    }
+
+    /// Case options on the command line make one case, checked as a table line is.
+    func testAdHocCase() throws {
+        let o = try Oracle.parse(["signal_handler", "in_handler", "--pass", "USR1", "--send", "SIGUSR1@50",
+                                  "--", "--interrupt"])
+        XCTAssertEqual(o.caseOptions, ["pass=USR1", "send=SIGUSR1@50"])
+        let c = try Oracle.adHocCase(o)
+        XCTAssertEqual(c.pass.map(\.name), ["SIGUSR1"])
+        XCTAssertEqual(c.send, Oracle.Send(signal: Oracle.Signal(name: "SIGUSR1", number: SIGUSR1), cpuMillis: 50))
+        XCTAssertEqual(c.programArgs, ["--interrupt"])
+        XCTAssertThrowsError(try Oracle.adHocCase(Oracle.parse(["f", "m", "--send", "SIGUSR1@50"])),
+                             "send without pass")
+        XCTAssertThrowsError(try Oracle.adHocCase(Oracle.parse(["f", "m", "--pass", "SIGINT"])), "held signal")
+        // Command-line errors carry no table line number.
+        XCTAssertThrowsError(try Oracle.adHocCase(Oracle.parse(["f", "m", "--pass", "SIGUSR1", "--send", "USR1@0"]))) {
+            XCTAssertEqual($0 as? Oracle.Stop,
+                           .usage("send= needs <SIG>@<cpu ms> with 1 to 3600000 ms, got USR1@0"))
+        }
+        // An option value is one value: a space in it does not start a second option.
+        XCTAssertEqual(try Oracle.adHocCase(Oracle.parse(["f", "m", "--touch", "a b"])).touch, ["a b"])
+        XCTAssertThrowsError(try Oracle.adHocCase(Oracle.parse(["f", "m", "--pass", "USR1", "--send", "USR1@5 pass=USR2"]))) {
+            XCTAssertEqual($0 as? Oracle.Stop,
+                           .usage("send= needs <SIG>@<cpu ms> with 1 to 3600000 ms, got USR1@5 pass=USR2"))
+        }
     }
 
     func testHelpListsEveryRule() {
@@ -51,6 +86,165 @@ final class OracleTests: XCTestCase {
         XCTAssertTrue(Oracle.alwaysOn.isSubset(of: Set(Oracle.rules.map(\.id))))
         // Named once in the "never printed" note and once in the rule list.
         for id in Oracle.alwaysOn { XCTAssertEqual(Oracle.usage.components(separatedBy: id).count, 3, id) }
+    }
+
+    // MARK: Case table
+
+    func testParseCases() throws {
+        let table = """
+            # comment
+            nested_calls in_c
+
+              loop_counter loop_final -- 3 --progress
+            long_jump in_handler pass=SIGUSR1 -- --handler
+            signal_handler in_handler pass=USR1 send=USR1@200 -- --interrupt
+            soft_faults after_exception exception=EXC_SOFTWARE -- --software-exception
+            step_races step_site touch=run-0,run-1 -- {dir} --block-in-read
+            step_races past_header skip: never executed: only its address is taken
+            """
+        let cases = try Oracle.parseCases(table)
+        XCTAssertEqual(cases.map(\.marker), ["in_c", "loop_final", "in_handler", "in_handler", "after_exception",
+                                             "step_site", "past_header"])
+        XCTAssertEqual(cases.map(\.line), [2, 4, 5, 6, 7, 8, 9])
+        XCTAssertEqual(cases[0], Oracle.Case(fixture: "nested_calls", marker: "in_c", line: 2))
+        XCTAssertEqual(cases[1].programArgs, ["3", "--progress"])
+        XCTAssertEqual(cases[2].pass, [Oracle.Signal(name: "SIGUSR1", number: SIGUSR1)])
+        XCTAssertEqual(cases[2].expectedStops, [.signal(Oracle.Signal(name: "SIGUSR1", number: SIGUSR1))])
+        XCTAssertEqual(cases[3].send?.cpuMillis, 200)
+        XCTAssertEqual(cases[4].exceptions, ["EXC_SOFTWARE"])
+        XCTAssertEqual(cases[4].expectedStops, [.exception("EXC_SOFTWARE")])
+        XCTAssertEqual(cases[5].touch, ["run-0", "run-1"])
+        XCTAssertTrue(cases[5].needsDir)
+        XCTAssertFalse(cases[1].needsDir)
+        XCTAssertEqual(cases[5].args(dir: "/d"), ["/d", "--block-in-read"])
+        XCTAssertEqual(cases[6].skip, "never executed: only its address is taken")
+        XCTAssertEqual(cases[3].summary, "-- --interrupt pass=SIGUSR1 send=SIGUSR1@200")
+        XCTAssertEqual(try Oracle.parseCases("a b\r\nc d -- x\r\n").map(\.programArgs), [[], ["x"]])
+        // `skip:` later in the line (a program argument) is not a skip; a marker spelled
+        // like `skip:x` is a marker.
+        let later = try Oracle.parseCases("f m -- --x skip: y\nf skipper skip:  why  \n")
+        XCTAssertNil(later[0].skip)
+        XCTAssertEqual(later[0].programArgs, ["--x", "skip:", "y"])
+        XCTAssertEqual(later[1].marker, "skipper")
+        XCTAssertEqual(later[1].skip, "why")
+    }
+
+    func testParseCasesRejectsBadLines() {
+        let bad = [
+            "lonely": "line 1: expected <fixture> <marker>",
+            "f skip: why": "line 1: expected <fixture> <marker>",
+            "f m skip:": "line 1: skip: needs a reason",
+            "f m bogus": "line 1: unknown option bogus",
+            "f m pass=": "line 1: unknown option pass=",
+            "f m pass=SIGINT": "line 1: pass=: unknown or held signal SIGINT",
+            "f m pass=SIGKILL": "line 1: pass=: unknown or held signal SIGKILL",
+            "f m pass=SIGUSR1 send=SIGUSR1": "line 1: send= needs <SIG>@<cpu ms> with 1 to 3600000 ms, got SIGUSR1",
+            "f m pass=SIGUSR1 send=SIGUSR1@0": "line 1: send= needs <SIG>@<cpu ms> with 1 to 3600000 ms, got SIGUSR1@0",
+            "f m pass=SIGUSR1 send=SIGUSR1@x": "line 1: send= needs <SIG>@<cpu ms> with 1 to 3600000 ms, got SIGUSR1@x",
+            // Above one hour, and above UInt64.max / 1_000_000 (the nanosecond threshold would overflow).
+            "f m pass=USR1 send=USR1@3600001": "line 1: send= needs <SIG>@<cpu ms> with 1 to 3600000 ms, got USR1@3600001",
+            "f m pass=USR1 send=USR1@18446744073710":
+                "line 1: send= needs <SIG>@<cpu ms> with 1 to 3600000 ms, got USR1@18446744073710",
+            "f m touch=a,,b": "line 1: touch= needs file names, got a,,b",
+            "f m touch=a,": "line 1: touch= needs file names, got a,",
+            "f m touch=,": "line 1: touch= needs file names, got ,",
+            "f m exception=EXC_": "line 1: exception= needs an EXC_ name, got EXC_",
+            "f m send=SIGUSR1@5": "line 1: send=SIGUSR1 needs pass=SIGUSR1: the oracle compares at a breakpoint",
+            // `skip:` counts only right after the marker.
+            "f m pass=USR1 skip: why": "line 1: unknown option skip:",
+            "f m pass=USR2 send=USR1@5": "line 1: send=SIGUSR1 needs pass=SIGUSR1: the oracle compares at a breakpoint",
+            "f m pass=USR1 send=USR1@5 send=USR1@6": "line 1: send= given twice",
+            "f m exception=SOFTWARE": "line 1: exception= needs an EXC_ name, got SOFTWARE",
+            "f m exception=EXC_soft": "line 1: exception= needs an EXC_ name, got EXC_soft",
+            "f m touch=a/b": "line 1: touch= needs file names, got a/b",
+            "f m touch=..": "line 1: touch= needs file names, got ..",
+        ]
+        for (line, message) in bad {
+            XCTAssertThrowsError(try Oracle.parseCases("# first\n" + line), line) {
+                XCTAssertEqual($0 as? Oracle.ParseError, .failed(message.replacingOccurrences(of: "line 1", with: "line 2")),
+                               line)
+            }
+        }
+    }
+
+    func testSignalNames() {
+        XCTAssertEqual(Oracle.Signal.named("SIGUSR1")?.number, SIGUSR1)
+        XCTAssertEqual(Oracle.Signal.named("USR2"), Oracle.Signal(name: "SIGUSR2", number: SIGUSR2))
+        // ferros's `continue` holds SIGINT and SIGTSTP, so `pass=` refuses them.
+        for held in ["SIGINT", "INT", "SIGTSTP", "usr1", ""] { XCTAssertNil(Oracle.Signal.named(held), held) }
+    }
+
+    func testExpectedStopMatchesFerrosStops() {
+        let usr1 = Oracle.ExpectedStop.signal(Oracle.Signal(name: "SIGUSR1", number: SIGUSR1))
+        XCTAssertTrue(usr1.matches(reason: "signal", signal: Int(SIGUSR1), detail: nil))
+        XCTAssertFalse(usr1.matches(reason: "signal", signal: Int(SIGUSR2), detail: nil))
+        XCTAssertFalse(usr1.matches(reason: "breakpoint", signal: nil, detail: nil))
+        let software = Oracle.ExpectedStop.exception("EXC_SOFTWARE")
+        XCTAssertTrue(software.matches(reason: "other", signal: nil, detail: "EXC_SOFTWARE, codes [65538, 0]"))
+        XCTAssertFalse(software.matches(reason: "other", signal: nil, detail: "EXC_BAD_ACCESS"))
+        XCTAssertFalse(software.matches(reason: "signal", signal: 30, detail: "EXC_SOFTWARE"))
+        // Exact names: EXC_BAD does not match EXC_BAD_ACCESS.
+        let bad = Oracle.ExpectedStop.exception("EXC_BAD")
+        XCTAssertFalse(bad.matches(reason: "other", signal: nil, detail: "EXC_BAD_ACCESS, codes [1, 0]"))
+        XCTAssertEqual(Oracle.exceptionName("EXC_SOFTWARE (code=65538, subcode=0x0)"), "EXC_SOFTWARE")
+        XCTAssertEqual(Oracle.exceptionName("EXC_SOFTWARE, codes [65538, 0]"), "EXC_SOFTWARE")
+    }
+
+    func testSelectCases() throws {
+        let cases = try Oracle.parseCases("a x\na y\nb x\na x -- 1\n")
+        XCTAssertEqual(Oracle.select(cases, fixture: "", marker: "")?.count, 4)
+        XCTAssertEqual(Oracle.select(cases, fixture: "a", marker: "")?.map(\.marker), ["x", "y", "x"])
+        XCTAssertEqual(Oracle.select(cases, fixture: "a", marker: "x")?.map(\.programArgs), [[], ["1"]])
+        XCTAssertNil(Oracle.select(cases, fixture: "c", marker: ""))
+        XCTAssertNil(Oracle.select(cases, fixture: "b", marker: "y"))
+    }
+
+    func testTallyKeepsTheWorstStatus() {
+        var t = Oracle.Tally()
+        t.add(0, skipped: false)
+        t.add(1, skipped: false)
+        t.add(0, skipped: true)
+        XCTAssertEqual(t.worst, 1)
+        t.add(2, skipped: false)
+        t.add(0, skipped: false)
+        XCTAssertEqual(t, Oracle.Tally(match: 2, diff: 1, skip: 1, error: 1, worst: 2))
+        XCTAssertEqual(t.summary, "oracle: 5 cases: 2 match, 1 diff, 1 skipped, 1 setup errors")
+    }
+
+    /// The checked-in table parses, names every `// BREAK:` marker in the fixtures at
+    /// least once, and names no marker that is missing; each marker is in its fixture once.
+    func testCheckedInTableCoversEveryMarker() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let cases = try Oracle.parseCases(String(contentsOf: repo.appendingPathComponent(Oracle.casesFile),
+                                                 encoding: .utf8))
+        let fixtures = repo.appendingPathComponent("crates/ferros-tests/fixtures")
+        var markers: [String: Int] = [:]
+        for dir in [fixtures, fixtures.appendingPathComponent("c")] {
+            for name in try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            where name.hasSuffix(".rs") || name.hasSuffix(".c") {
+                let source = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
+                let fixture = (name as NSString).deletingPathExtension
+                for line in Fixtures.lines(source) {
+                    guard let r = line.range(of: "// BREAK:"),
+                          let word = line[r.upperBound...].split(whereSeparator: { $0.isWhitespace }).first
+                    else { continue }
+                    markers["\(fixture) \(word)", default: 0] += 1
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(markers.count, 89)
+        // A marker twice in one fixture has no line (`find_marker` and `markerLine` refuse it).
+        XCTAssertEqual(markers.filter { $0.value != 1 }.keys.sorted(), [], "markers not exactly once per fixture")
+        let listed = Set(cases.map { "\($0.fixture) \($0.marker)" })
+        XCTAssertEqual(Set(markers.keys).subtracting(listed).sorted(), [], "markers missing from the table")
+        XCTAssertEqual(listed.subtracting(markers.keys).sorted(), [], "table cases with no marker")
+        // A marker listed more than once must differ in what it runs, or a line is a copy.
+        var seen = Set<String>()
+        for c in cases {
+            let key = "\(c.fixture) \(c.marker) \(c.summary) \(c.skip ?? "")"
+            XCTAssertTrue(seen.insert(key).inserted, "line \(c.line) repeats an earlier case")
+        }
     }
 
     // MARK: Markers
@@ -218,6 +412,97 @@ final class OracleTests: XCTestCase {
         XCTAssertFalse(script!.contains("\n"))
         XCTAssertTrue(script!.contains(#"\n  if t.GetStopReason()"#))
         XCTAssertEqual(args.suffix(3), ["--", "/p", "--x"])
+        XCTAssertEqual(args.filter { $0 == "run" }.count, 1)
+        XCTAssertFalse(args.contains { $0.hasPrefix("process handle") })
+    }
+
+    /// `pass=` becomes one `process handle` before the launch (rule `signal-pass`);
+    /// `exception=` runs the program inside `script` and continues past it.
+    func testLLDBArgsPassSignalsAndContinuePastExceptions() {
+        let usr1 = Oracle.Signal(name: "SIGUSR1", number: SIGUSR1)
+        let args = Oracle.lldbArgs(file: "/x.c", line: 3, program: "/p", programArgs: [], pass: [usr1, usr1],
+                                   exceptions: ["EXC_SOFTWARE"])
+        let handle = args.indices.filter { args[$0].hasPrefix("process handle") }
+        XCTAssertEqual(handle.map { args[$0] }, ["process handle SIGUSR1 -s false -p true -n false"])
+        let breakpoint = args.firstIndex(of: #"breakpoint set -f "/x.c" -l 3"#)!
+        XCTAssertLessThan(handle[0], breakpoint)
+        XCTAssertFalse(args.contains("run"))
+        let scripts = args.filter { $0.hasPrefix("script exec(") }
+        XCTAssertEqual(scripts.count, 2)
+        XCTAssertTrue(scripts[0].contains(#"HandleCommand('run')"#))
+        XCTAssertTrue(scripts[0].contains("for n in ['EXC_SOFTWARE']:"))
+        XCTAssertTrue(scripts[1].contains("ORACLE-STATE"))
+    }
+
+    /// lldb must report continuing past exactly the case's exceptions, in order; going
+    /// straight to the breakpoint is a setup error, as on the ferros side.
+    func testParseLLDBChecksTheExpectedExceptions() throws {
+        let captured = try sample("soft_faults-after_exception.lldb.txt")
+        XCTAssertEqual(try Oracle.parseLLDB(captured, exceptions: ["EXC_SOFTWARE"]).threads[0].first?.function,
+                       "raise_software_exception")
+        XCTAssertThrowsError(try Oracle.parseLLDB(captured)) {
+            XCTAssertEqual($0 as? Oracle.ParseError, .failed(
+                "lldb did not stop for the case's exceptions (expected none, continued past EXC_SOFTWARE)"))
+        }
+        XCTAssertThrowsError(try Oracle.parseLLDB(captured, exceptions: ["EXC_SOFTWARE", "EXC_SOFTWARE"]))
+        let straight = captured.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.hasPrefix("ORACLE-CONTINUE|") }.joined(separator: "\n")
+        XCTAssertThrowsError(try Oracle.parseLLDB(straight, exceptions: ["EXC_SOFTWARE"])) {
+            XCTAssertEqual($0 as? Oracle.ParseError, .failed(
+                "lldb did not stop for the case's exceptions (expected EXC_SOFTWARE, continued past none)"))
+        }
+        let script = Oracle.lldbRunScript(exceptions: ["EXC_BAD"])
+        XCTAssertTrue(script.contains(".group(0) == n"), "exact name, not a substring")
+    }
+
+    /// The oracle script's output is read from the last `script` echo, after the one that ran
+    /// the program.
+    func testParseLLDBReadsTheLastScriptSection() throws {
+        let out = """
+            (lldb) script exec("lldb.debugger.SetAsync(False)...")
+            * thread #1, stop reason = EXC_SOFTWARE (code=65538, subcode=0x0)
+            ORACLE-CONTINUE|EXC_SOFTWARE
+            """ + "\n" + lldbOutput(frames: [#"{"frame": 0, "inlined": false, "function": "f", "line": 3, "file": "/a.rs"}"#])
+        XCTAssertEqual(try Oracle.parseLLDB(out, exceptions: ["EXC_SOFTWARE"]).threads, [[frame("f", "/a.rs", 3)]])
+    }
+
+    func testFerrosArgsContinuePastEachExpectedStop() {
+        let plain = Oracle.ferrosArgs(file: "/x.rs", line: 2, program: "/p", programArgs: [])
+        XCTAssertEqual(plain, ["launch", "--json", "-c", "break /x.rs:2", "-c", "continue", "-c", "backtrace",
+                               "-c", "images", "-c", "kill", "/p"])
+        let two = Oracle.ferrosArgs(file: "/x.rs", line: 2, program: "/p", programArgs: ["-a"], stopsBefore: 2)
+        XCTAssertEqual(two.filter { $0 == "continue" }.count, 3)
+        XCTAssertEqual(two.suffix(3), ["/p", "--", "-a"])
+    }
+
+    func testParseFerrosContinuesPastExpectedStops() throws {
+        func stop(_ reason: String, signal: Int? = nil, detail: String? = nil) -> String {
+            let data: [String: Any] = ["reason": reason, "signal": signal ?? NSNull(), "detail": detail ?? NSNull()]
+            let obj: [String: Any] = ["version": 1, "kind": "response", "command": "continue", "type": "stop", "data": data]
+            return String(decoding: try! JSONSerialization.data(withJSONObject: obj), as: UTF8.self)
+        }
+        let tail = [#"{"kind":"response","command":"backtrace","data":{"frames":[{"function":"f","kind":"physical"}]}}"#,
+                    #"{"kind":"response","command":"images","data":{"images":[]}}"#]
+        let usr1 = Oracle.ExpectedStop.signal(Oracle.Signal(name: "SIGUSR1", number: SIGUSR1))
+        let software = Oracle.ExpectedStop.exception("EXC_SOFTWARE")
+        let good = ([stop("other", detail: "EXC_SOFTWARE, codes [65538, 0]"), stop("signal", signal: 30),
+                     stop("breakpoint")] + tail).joined(separator: "\n")
+        XCTAssertEqual(try Oracle.parseFerros(good, expected: [usr1, software]).frames, [frame("f")])
+        XCTAssertThrowsError(try Oracle.parseFerros(good, expected: [usr1]), "one stop too many") {
+            XCTAssertEqual($0 as? Oracle.ParseError,
+                           .failed("ferros stopped (reason: other, EXC_SOFTWARE, codes [65538, 0]) where the case expects SIGUSR1"))
+        }
+        XCTAssertThrowsError(try Oracle.parseFerros(good, expected: [])) {
+            XCTAssertEqual($0 as? Oracle.ParseError,
+                           .failed("ferros did not stop at the breakpoint (stop reason: other: EXC_SOFTWARE, codes [65538, 0])"))
+        }
+        let unpassed = ([stop("signal", signal: 30)] + tail).joined(separator: "\n")
+        XCTAssertThrowsError(try Oracle.parseFerros(unpassed)) {
+            XCTAssertEqual($0 as? Oracle.ParseError, .failed("ferros did not stop at the breakpoint (stop reason: signal 30)"))
+        }
+        // An expected stop that never came: the breakpoint stop is taken for it.
+        let early = ([stop("breakpoint")] + tail).joined(separator: "\n")
+        XCTAssertThrowsError(try Oracle.parseFerros(early, expected: [usr1]))
     }
 
     // MARK: Normalization

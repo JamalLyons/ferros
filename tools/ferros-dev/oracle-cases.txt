@@ -1,0 +1,166 @@
+# `ferros-dev oracle` cases: one line per fixture marker (every `// BREAK:` in
+# crates/ferros-tests/fixtures), read by `just oracle` with no arguments.
+#
+#   <fixture> <marker> [option...] [-- <program args>...]
+#   <fixture> <marker> skip: <reason>
+#
+# Options (each is a rule in `tools/ferros-dev/run.sh oracle --help`):
+#   pass=<SIG>          stops once for <SIG> first; the signal reaches the fixture's handler
+#                       (signal-pass)
+#   send=<SIG>@<ms>     the oracle sends <SIG> once the fixture has used <ms> ms of CPU, more
+#                       than it uses before installing its handler; at most 3600000, once
+#                       per case (signal-send; needs pass=<SIG>)
+#   exception=<EXC_...> stops once for this Mach exception first; both continue past it
+#                       (exception-continue)
+#   touch=<f>[,<f>...]  empty files created in the case directory before each launch
+#                       (case-dir); `{dir}` in a program argument is that directory
+#
+# A marker may appear more than once (different arguments reach it on different paths).
+# A marker missing here still runs with `just oracle <fixture> <marker>`, without arguments.
+
+caught_panic after_catch
+caught_panic call_inner
+caught_panic in_inner
+
+exit_code before_exit
+
+frameless_stack frameless_done
+
+hello hello_print
+
+# One thread spinning on one line.
+hot_loop spin_line -- one-line
+
+long_jump after_jump
+long_jump call_jumper
+long_jump call_middle
+# A self-raised SIGUSR1, passed to the handler, which leaves by siglongjmp.
+# Known diff: `__pthread_kill` versus `pthread_kill` below `_sigtramp` (see signal_handler).
+long_jump in_handler pass=SIGUSR1 -- --handler
+long_jump in_jumper
+long_jump raise_again pass=SIGUSR1 -- --handler
+
+loop_counter loop_call
+# A short loop (the default is 3000 iterations of 10 ms).
+loop_counter loop_final -- 3
+loop_counter loop_header
+loop_counter loop_progress
+loop_counter loop_sleep
+loop_counter tick_body
+
+nested_calls after_calls
+nested_calls call_a
+nested_calls call_b
+nested_calls call_c
+nested_calls call_exit
+nested_calls call_leaf
+nested_calls in_a
+nested_calls in_b
+nested_calls in_c
+nested_calls in_leaf
+
+pthread_once call_once
+pthread_once in_init
+
+read_line read_stdin
+
+recursion after_recurse
+recursion bottom
+recursion recurse
+
+# A self-raised SIGUSR1, passed to the handler: the line after it returns.
+signal_handler after_signal pass=SIGUSR1 -- --step-resume
+# --interrupt and --alt-stack spin forever: the breakpoint is on the way in.
+signal_handler call_alt -- --alt-stack
+signal_handler call_spin -- --interrupt
+signal_handler call_spin_alt -- --alt-stack
+# Known diff (suspected ferros bug, found by #570): a self-raised signal interrupts
+# `__pthread_kill` at +8, before its prologue, so its return address is still in lr. The
+# true chain is `__pthread_kill`, `pthread_kill`, `raise`. ferros drops `pthread_kill`
+# (also at the plain SIGUSR1 stop, where lldb lists all three); below `_sigtramp` lldb drops
+# `__pthread_kill` instead. Same for long_jump and soft_faults in_handler.
+signal_handler in_handler pass=SIGUSR1 -- --handler-stop
+signal_handler spin_line -- --interrupt
+# in_handler reached by a SIGUSR1 sent while `spin` runs (`ferros-dev oracle --pass SIGUSR1
+# --send SIGUSR1@200 signal_handler in_handler -- --interrupt`, or `-- --alt-stack`) is a
+# diff caused by lldb: below `_sigtramp` it skips the interrupted `spin` and shows `main` at a
+# line after the call, and on the alternate stack it ends the trace there. ferros's traces
+# (handler, `_sigtramp`, `spin`, callers) are what the two signal-handler tests in
+# crates/ferros-tests/tests/native/backtrace.rs check.
+signal_handler in_handler skip: with a SIGUSR1 sent from outside (--interrupt, --alt-stack), lldb loses the interrupted frame below _sigtramp (reached above with --handler-stop)
+
+# An EXC_SOFTWARE (EXC_UNIX_ABORT) the fixture raises itself; both debuggers continue past it.
+soft_faults after_exception exception=EXC_SOFTWARE -- --software-exception
+# Known diff: `__pthread_kill` versus `pthread_kill` below `_sigtramp` (see signal_handler).
+soft_faults in_handler pass=SIGUSR1 -- --handler-once
+# A store through null: the breakpoint is on that line, before the fault.
+soft_faults null_store -- --null-store
+
+stdio_burst after_burst
+
+stdio_streams after_first_lines
+
+# past_header is never called: main only takes its address, so a test can scan for its code.
+step_races past_header skip: never executed (main only takes the address of past_header)
+# Both workers reach step_site once their run-<slot> files exist.
+step_races step_site touch=run-0,run-1 -- {dir}
+
+step_targets call_closure
+step_targets call_trait
+step_targets in_closure
+step_targets in_trait
+
+symbols after_gap
+symbols before_gap
+symbols call_inline_child
+symbols call_inlined_first
+symbols call_inlined_second
+symbols in_generic
+symbols in_inline_child
+symbols in_inlined
+symbols in_method
+symbols in_module
+symbols one_line_generic
+
+threads after_join
+threads worker_body
+
+values_basic callee_locals
+values_basic caller_call
+values_basic format_locals
+values_basic in_inline
+values_basic later_local
+
+values_collections inspect
+
+values_dyn inspect
+
+values_enums inspect
+
+values_ffi_strings inspect
+
+values_maps inspect
+
+values_misc inspect
+
+values_newtypes inspect
+
+values_packed inspect
+
+values_paths collections
+values_paths inspect
+# Markers reached only in a mode the argument selects.
+values_paths inspect_large_values -- --large-values
+values_paths value_tree
+
+values_shared inspect
+
+values_statics inspect
+
+values_std inspect
+
+values_sync guard_payloads
+values_sync inspect
+values_sync queued_readers -- --queued-rwlock
+
+values_types inspect

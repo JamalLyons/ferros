@@ -73,8 +73,21 @@
 //!
 //! Images whose files could not be loaded (for example system libraries the loader maps
 //! from a shared region rather than from a file) have none of this, and use the
-//! frame-pointer chain. A bare frame record can advance the walk but cannot establish
+//! frame-pointer chain (after instruction analysis in the innermost frame, see *Code
+//! outside loaded images*). A bare frame record can advance the walk but cannot establish
 //! that the function's CFA is exactly above that record.
+//!
+//! ## Code outside loaded images
+//!
+//! Code in no loaded image (a system library the loader maps from a shared region) has
+//! no hints and no call frame information. When the innermost frame (or a frame a signal
+//! interrupted) is there and the session found its function's start in a mapped symbol
+//! table ([`with_function_starts`](StackUnwinder::with_function_starts)), the
+//! instructions are analysed as in *Prologues and epilogues*; on the first instruction
+//! the caller is the link register. A system call stub stopped after its `svc` (a
+//! signal the thread raised at itself) has not built its frame yet, so the caller is
+//! still in the link register; the frame pointer is the caller's, and the chain would
+//! skip it. If analysis fails, the frame-pointer chain.
 //!
 //! Before any of these, a caller frame is checked for a signal trampoline (see
 //! [Signal handler frames](#signal-handler-frames)).
@@ -152,6 +165,8 @@
 mod cfi;
 mod walk;
 
+use std::collections::HashMap;
+
 use gimli::{AArch64, Register};
 
 use self::walk::hinted;
@@ -174,6 +189,8 @@ pub struct StackUnwinder<'a, M>
     symbols: &'a SymbolCache,
     memory: &'a M,
     runtime: &'a dyn TargetRuntime,
+    /// Function starts from symbol tables for pcs in no loaded image, by pc.
+    function_starts: Option<&'a HashMap<Address, Address>>,
 }
 
 /// The runtime of an unwinder that was given none.
@@ -238,6 +255,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
             symbols,
             memory,
             runtime: &NO_RUNTIME,
+            function_starts: None,
         }
     }
 
@@ -247,6 +265,16 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     pub fn with_runtime(mut self, runtime: &'a dyn TargetRuntime) -> Self
     {
         self.runtime = runtime;
+        self
+    }
+
+    /// This unwinder knowing where the functions of some pcs start, for code in no loaded
+    /// image (see "Code outside loaded images" in the module documentation). Keyed by
+    /// the pc of an innermost or signal-interrupted frame.
+    #[must_use]
+    pub(crate) fn with_function_starts(mut self, starts: &'a HashMap<Address, Address>) -> Self
+    {
+        self.function_starts = Some(starts);
         self
     }
 
@@ -357,7 +385,7 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     {
         let step = match self.symbols.image_for_address(lookup) {
             Some(image) => self.image_step(&image, cursor, lookup, cfa),
-            None => self.frame_pointer_step(cursor),
+            None => self.symbol_table_step(cursor).or_else(|| self.frame_pointer_step(cursor)),
         }?;
         self.accept(cursor, step)
     }

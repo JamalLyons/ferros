@@ -1413,3 +1413,73 @@ fn unmapped_local_symbols() -> Option<String>
     }
     None
 }
+
+/// Symbol names of `frames`, `?` for a frame without one.
+fn frame_names(frames: &[StackFrame]) -> Vec<String>
+{
+    frames
+        .iter()
+        .map(|frame| {
+            frame
+                .symbol
+                .as_ref()
+                .map_or_else(|| "?".to_owned(), |symbol| symbol.display_name().to_owned())
+        })
+        .collect()
+}
+
+/// Stopped at the SIGUSR1 that `signal_handler --handler-stop` raises at itself, before
+/// the handler runs, the thread is in `__pthread_kill` right after its `svc`, before its
+/// prologue, so its caller is still in the link register. The trace is `__pthread_kill`,
+/// `pthread_kill`, `raise` (issue #576). `libsystem_kernel` is in no loaded image, so
+/// without its function start from the symbol table the frame-pointer chain is followed,
+/// whose record is `pthread_kill`'s, and `pthread_kill` is skipped. In the handler, the
+/// frame below `_sigtramp` is the same interrupted `__pthread_kill`, with the same caller.
+#[test]
+fn backtrace_at_a_self_raised_signal_lists_pthread_kill()
+{
+    /// `SIGUSR1` on macOS; the test harness uses no raw FFI.
+    const SIGUSR1: i32 = 30;
+    const CHAIN: [&str; 3] = ["__pthread_kill", "pthread_kill", "raise"];
+    harness::run(|t| {
+        let fixture = fixture!("signal_handler");
+        let mut d = t.launch_with_args(&fixture, &["--handler-stop"]);
+        let in_handler = marker_address(&mut d, &fixture, "in_handler");
+        d.add_breakpoint(BreakpointRequest::Software { address: in_handler })
+            .expect("break in the handler");
+        d.resume().expect("resume into the raise");
+        match d.wait(Some(STOP_TIMEOUT)).expect("wait for the signal") {
+            Some(StopEvent::Signal { signal: SIGUSR1, thread }) => {
+                d.select_thread(thread).expect("select the signalled thread");
+            }
+            other => panic!("expected the SIGUSR1 stop, got {other:?}"),
+        }
+
+        let frames = d.stack_trace(MAX_FRAMES).expect("stack trace at the signal");
+        assert_sane(&mut d, &frames);
+        let names = frame_names(&frames);
+        assert!(names.len() > CHAIN.len(), "{names:#?}");
+        assert_eq!(names[..CHAIN.len()], CHAIN, "{names:#?}");
+        assert_eq!(frames[0].sp, frames[1].sp, "nothing was pushed yet: {frames:#?}");
+
+        d.resume_with_signal().expect("deliver SIGUSR1");
+        continue_to_handler(&mut d, in_handler);
+        let frames = d.stack_trace(MAX_FRAMES).expect("stack trace in the handler");
+        assert_sane(&mut d, &frames);
+        let names = frame_names(&frames);
+        assert!(names.len() > 2 + CHAIN.len(), "{names:#?}");
+        assert_eq!(names[2..2 + CHAIN.len()], CHAIN, "below _sigtramp: {names:#?}");
+        d.kill().expect("kill");
+    });
+}
+
+/// Wait for the handler's breakpoint at `address` after a signal was delivered.
+fn continue_to_handler(session: &mut Session, address: Address)
+{
+    match session.wait(Some(STOP_TIMEOUT)).expect("wait for the handler") {
+        Some(StopEvent::Breakpoint { pc, thread }) if pc == address => {
+            session.select_thread(thread).expect("select the handler thread");
+        }
+        other => panic!("expected a stop in the handler, got {other:?}"),
+    }
+}

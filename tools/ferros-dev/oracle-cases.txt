@@ -35,7 +35,7 @@ long_jump after_jump
 long_jump call_jumper
 long_jump call_middle
 # A self-raised SIGUSR1, passed to the handler, which leaves by siglongjmp.
-# Known diff: `__pthread_kill` versus `pthread_kill` below `_sigtramp` (see signal_handler).
+# Known diff: lldb drops `__pthread_kill` below `_sigtramp` (see signal_handler).
 long_jump in_handler pass=SIGUSR1 -- --handler
 long_jump in_jumper
 long_jump raise_again pass=SIGUSR1 -- --handler
@@ -74,11 +74,11 @@ signal_handler after_signal pass=SIGUSR1 -- --step-resume
 signal_handler call_alt -- --alt-stack
 signal_handler call_spin -- --interrupt
 signal_handler call_spin_alt -- --alt-stack
-# Known diff (suspected ferros bug, found by #570): a self-raised signal interrupts
-# `__pthread_kill` at +8, before its prologue, so its return address is still in lr. The
-# true chain is `__pthread_kill`, `pthread_kill`, `raise`. ferros drops `pthread_kill`
-# (also at the plain SIGUSR1 stop, where lldb lists all three); below `_sigtramp` lldb drops
-# `__pthread_kill` instead. Same for long_jump and soft_faults in_handler.
+# Known diff caused by lldb: a self-raised signal interrupts `__pthread_kill` at +8, before
+# its prologue, so its return address is still in lr. The true chain is `__pthread_kill`,
+# `pthread_kill`, `raise`, which ferros lists (fixed in #576; checked by
+# `backtrace_at_a_self_raised_signal_lists_pthread_kill`); below `_sigtramp` lldb drops
+# `__pthread_kill`. Same for long_jump and soft_faults in_handler.
 signal_handler in_handler pass=SIGUSR1 -- --handler-stop
 signal_handler spin_line -- --interrupt
 # in_handler reached by a SIGUSR1 sent while `spin` runs (`ferros-dev oracle --pass SIGUSR1
@@ -91,7 +91,7 @@ signal_handler in_handler skip: with a SIGUSR1 sent from outside (--interrupt, -
 
 # An EXC_SOFTWARE (EXC_UNIX_ABORT) the fixture raises itself; both debuggers continue past it.
 soft_faults after_exception exception=EXC_SOFTWARE -- --software-exception
-# Known diff: `__pthread_kill` versus `pthread_kill` below `_sigtramp` (see signal_handler).
+# Known diff: lldb drops `__pthread_kill` below `_sigtramp` (see signal_handler).
 soft_faults in_handler pass=SIGUSR1 -- --handler-once
 # A store through null: the breakpoint is on that line, before the fault.
 soft_faults null_store -- --null-store

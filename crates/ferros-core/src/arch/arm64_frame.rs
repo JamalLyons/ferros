@@ -20,7 +20,8 @@
 //! Recognized frame instructions include `stp`/`ldp`/`str`/`ldr` with `sp` as base (offset,
 //! pre-index and post-index), `sub`/`add sp, sp, #N`, `add x29, sp, #N` (`mov x29, sp`),
 //! `mov sp, x29` / `sub sp, x29, #N`, `ret`/`retaa`/`retab`, and hints such as `pacibsp`
-//! and `autibsp`. Ordinary data processing and loads into `x0`-`x28` are neutral.
+//! and `autibsp`. Ordinary data processing and loads into `x0`-`x28` are neutral, and so
+//! is `svc`, which writes only `x0` and `x1`.
 
 #![forbid(unsafe_code)]
 
@@ -195,6 +196,14 @@ fn decode_branch_or_system(insn: u32) -> Option<FrameOp>
     // at most the pointer-authentication bits of `x30`, which the unwinder strips.
     if insn & 0xFFFF_F01F == 0xD503_201F {
         return Some(FrameOp::Neutral { writes: [None; 3] });
+    }
+    // `svc #imm`: a system call returns to the next instruction with `sp`, `x29` and
+    // `x30` intact; its results come back in `x0` and `x1`. A syscall stub that is stopped
+    // after its `svc` (a signal it raised at itself) has not built its frame yet.
+    if insn & 0xFFE0_001F == 0xD400_0001 {
+        return Some(FrameOp::Neutral {
+            writes: [Some(0), Some(1), None],
+        });
     }
     None
 }
@@ -632,6 +641,7 @@ mod tests
     const LDR_W0_SP_0XC: u32 = 0xB940_0FE0;
     const ADD_FP_FP_0X10: u32 = 0x9100_43BD;
     const BRK_0: u32 = 0xD420_0000;
+    const SVC_0X80: u32 = 0xD400_1001;
     const CMP_X0_8: u32 = 0xF100_201F;
     const ADRP_X0: u32 = 0x9000_0000;
 
@@ -730,6 +740,16 @@ mod tests
         for insn in [BL, BR_X16, BLR_X8, RET_X1, BRK_0, ADD_FP_FP_0X10] {
             assert_eq!(decode(insn), None, "{insn:#x}");
         }
+    }
+
+    #[test]
+    fn a_system_call_writes_only_its_result_registers()
+    {
+        // `svc #0x80`: the stub before its prologue (`__pthread_kill`) stays analysable.
+        assert_eq!(decode(SVC_0X80), neutral(&[0, 1]));
+        let machine = Machine::new(&[MOV_X8_X0, SVC_0X80, NOP]);
+        let state = machine.prologue(2, &registers(0x1000, 0x2000, 0x4444)).expect("caller");
+        assert_eq!((state.sp, state.x[29], state.x[30]), (0x1000, 0x2000, 0x4444));
     }
 
     /// Code at 0x1000, one instruction per word; the stack as 64-bit words.

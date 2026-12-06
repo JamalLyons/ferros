@@ -142,7 +142,7 @@ As implemented ([#453](https://github.com/JamalLyons/ferros/issues/453)):
 
 ## Command Set and JSON Response Mapping
 
-The REPL command registry in `crates/ferros/src/repl/commands/mod.rs` defines **28 commands** across 11 modules. Task [#455](https://github.com/JamalLyons/ferros/issues/455) decouples command execution (returning `ferros-protocol` result payloads and typed errors) from text rendering in `crates/ferros/src/repl/output.rs`.
+The REPL command registry in `crates/ferros/src/repl/commands/mod.rs` defines **29 commands** across 11 modules. Task [#455](https://github.com/JamalLyons/ferros/issues/455) decouples command execution (returning `ferros-protocol` result payloads and typed errors) from text rendering in `crates/ferros/src/repl/output.rs`.
 
 Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 response `type`:
 
@@ -153,6 +153,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `interrupt` | — | *(none)* | `stop` or `status` | In JSON/RPC while running, interrupts and yields `stop` (a JSON-RPC notification gets no reply; its stop is a `stopped` event); when already stopped, returns `status` (plain REPL prints `the process is already stopped`). |
 | `kill` | — | *(none)* | `stop` | Sends `SIGKILL` and returns the terminal `StopEvent` `Session::kill` returns: usually `reason: "killed"`, but an already-queued `exited` is returned unchanged. `BackendError::KillCleanup` returns `cleanup_failed`. |
 | `status` | — | *(none)* | `status` | Reports `state` (`not_started` \| `stopped` \| `running` \| `exited`), `pid`, `selected_thread`, `at_entry`, and `last_stop`. |
+| `detach` | — | `[--suspended]` | `quit` | Detaches an attached process and ends the session, as `quit` does. Without arguments the process keeps running (`action: "detached"`); with `--suspended` it is left job-control stopped, state `T`, until it gets `SIGCONT` (`action: "detached_suspended"`). The process must be stopped (`not_stopped` otherwise; `interrupt` first). A launched process is refused with `invalid_argument` and the session goes on. JSON lines: `"args": "--suspended"`; `ferros rpc`: `"params": {"args": "--suspended"}` ([#534](https://github.com/JamalLyons/ferros/issues/534)). |
 | `quit` | `q`, `exit` | *(none)* | `quit` | Releases the target (kills launched, detaches attached) and returns what that did; the session loop then ends, even when the release failed. |
 | `next` | `n` | *(none)* | `stop` | Source-line step over calls on selected thread; other threads stay suspended. |
 | `step` | `s` | *(none)* | `stop` | Source-line step into calls with line info; skips calls without line info. |
@@ -483,7 +484,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`exited` (event):** `{ "reason": "exited" | "killed", "exit_code": i32 | null, "signal": i32 | null }`.
 - **`output_dropped` (event):** `{ "bytes": u64 }` (program output dropped at this point in the stream to keep the controller queue within its memory bound).
 - **`status`:** `{ "state": "not_started" | "stopped" | "running" | "exited", "pid": u32 | null, "selected_thread": u64 | null, "at_entry": bool, "last_stop": Stop | null }`.
-- **`quit`:** `{ "action": "killed" | "detached" | "none", "pid": u32 | null }`.
+- **`quit`:** `{ "action": "killed" | "detached" | "detached_suspended" | "none", "pid": u32 | null }` (also the answer to `detach`; only `detach --suspended` gives `detached_suspended`).
 - **`breakpoint_deleted`:** `{ "id": u64 }`.
 - **`breakpoint_toggled`:** `{ "id": u64, "enabled": bool }`.
 - **`breakpoints_list`:** `{ "breakpoints": Breakpoint[] }`.
@@ -537,7 +538,7 @@ Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` ho
 - **Requests:** JSON lines take `args` as the CLI string or `{"args": "..."}`; JSON-RPC takes `params` as `{"args": "..."}`, `["..."]`, `[]` or absent. `method`/`command` is any command name or alias; the reply names the canonical command.
 - **Resuming commands** (`continue`, `run` from the entry stop, `next`, `step`, `finish`, `stepi`) resume and answer at once with a `status` payload (`state: "running"`, `at_entry: false`). Their stop is reported once, as a `stopped` or `exited` event after the answer (no request is waiting on it, per "One stop record per stop").
 - **`interrupt` while running** is answered with the `stop` it caused when that stop arrives (the stop is not also an event); while stopped it answers `status`.
-- **`kill` and `quit`** answer with their `stop` / `quit` payload; the `exited` the controller publishes for them is not repeated as an event. The end of stdin releases the process as `quit` does, with no reply, and an `interrupt` still waiting for its stop gets none either.
+- **`kill`, `quit` and `detach`** answer with their `stop` / `quit` payload; the `exited` the controller publishes for them is not repeated as an event. The end of stdin releases the process as `quit` does, with no reply, and an `interrupt` still waiting for its stop gets none either.
 - **Breakpoint edits during a step:** while a `next`, `step`, `finish` or `stepi` started by the loop is still running, `break`, `delete`, `enable` and `disable` fail at once with `not_stopped`. The controller holds such an edit until the step stops (see Live breakpoint edits), and the loop would wait for that answer, serving no `interrupt` or `quit` meanwhile; a step over a call that blocks may never stop. Send `interrupt` first, or wait for the step's `stopped` event. Under `continue`, edits work while the program runs.
 - **Order:** events published before a request line is served (a stop that arrived meanwhile) are written before that request's reply; events a request caused before its stop (`continued`, output drained by a kill) precede its reply; a stop published after the request follows the reply.
 - **JSON-RPC notifications** (no `id`) run and get no reply, not even an error, including a notification rejected for bad `params`. A notification never owns a stop: the stop or exit an `interrupt` or `kill` notification causes is written as a `stopped` or `exited` event. `"id": null` is a request answered with `id: null`. A non-integer, non-string id is `invalid_request` (`-32600`) with `id: null`, as is any invalid request whose notification status cannot be told (no `"jsonrpc": "2.0"`).

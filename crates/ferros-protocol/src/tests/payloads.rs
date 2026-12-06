@@ -134,6 +134,7 @@ fn quit()
         r#"{"action":"none","pid":null}"#,
     );
     golden(&QuitAction::Detached, r#""detached""#);
+    golden(&QuitAction::DetachedSuspended, r#""detached_suspended""#);
 }
 
 #[test]

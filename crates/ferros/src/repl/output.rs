@@ -133,7 +133,7 @@ fn line(text: &mut String, args: std::fmt::Arguments<'_>)
 }
 
 /// The line for a released process: `killed process <pid>` or `detached from process
-/// <pid>`; `None` when there was none.
+/// <pid>` (with a note when it was left stopped); `None` when there was none.
 #[must_use]
 pub fn released(quit: &Quit) -> Option<String>
 {
@@ -141,6 +141,9 @@ pub fn released(quit: &Quit) -> Option<String>
     match quit.action {
         QuitAction::Killed => Some(format!("killed process {pid}")),
         QuitAction::Detached => Some(format!("detached from process {pid}")),
+        QuitAction::DetachedSuspended => {
+            Some(format!("detached from process {pid}; it stays stopped until it gets SIGCONT"))
+        }
         QuitAction::None => None,
     }
 }

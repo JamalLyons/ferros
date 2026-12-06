@@ -260,7 +260,8 @@ impl From<&controller::Status> for Status
     }
 }
 
-/// What ending the session did to the process (`action` of `quit`).
+/// What ending the session did to the process (`action` of `quit`, also the answer to
+/// `detach`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuitAction
@@ -269,11 +270,14 @@ pub enum QuitAction
     Killed,
     /// The attached process was detached and keeps running.
     Detached,
+    /// The attached process was detached and left job-control stopped (`detach
+    /// --suspended`); it runs again on `SIGCONT`.
+    DetachedSuspended,
     /// There was no process to release.
     None,
 }
 
-/// The session ended (`quit`).
+/// The session ended (`quit` or `detach`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quit
 {

@@ -170,7 +170,7 @@ macro_rules! registry {
 }
 
 registry! {
-    process: [Run, Continue, Interrupt, Kill, Status, Quit],
+    process: [Run, Continue, Interrupt, Kill, Status, Detach, Quit],
     step: [Next, Step, Finish, StepInstruction],
     breakpoints: [Break, Delete, Enable, Disable, Breakpoints],
     inspect: [Registers, Memory],

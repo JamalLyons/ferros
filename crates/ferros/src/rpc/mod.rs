@@ -24,7 +24,7 @@
 //!   which can take forever, and the loop would stop serving `interrupt` and `quit`.
 //! - **Other commands** answer as in batch mode; one that needs a stopped program fails
 //!   with `not_stopped` while it runs.
-//! - **`kill` and `quit`** answer with what they did. The `exited` the controller publishes
+//! - **`kill`, `quit` and `detach`** answer with what they did. The `exited` the controller publishes
 //!   for them is not sent again as an event.
 //! - **A malformed line** gets a `parse_error` (JSON-RPC `-32700`, `id: null`), an invalid
 //!   request an `invalid_request`, and the loop goes on.
@@ -35,7 +35,7 @@
 //! Events the controller published before a request line was taken are written before
 //! that request is served, so a reply never precedes the event of a stop it describes.
 //!
-//! The loop ends at `quit` or the end of stdin (which releases the process as `quit`
+//! The loop ends at `quit`, a successful `detach`, or the end of stdin (which releases the process as `quit`
 //! does, and answers no `interrupt` still waiting for its stop), or when stdout is closed. Ctrl-C while the program runs interrupts it (the stop
 //! is a `stopped` event); it never ends ferros.
 

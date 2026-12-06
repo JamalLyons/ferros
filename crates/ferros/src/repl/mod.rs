@@ -15,7 +15,8 @@
 //! Empty lines and lines starting with `#` are skipped. A failed command prints
 //! `error: <message>` on the error stream and the loop continues; [`run`] reports
 //! whether any command failed. At `quit` or the end of input a launched process is
-//! killed and an attached one is detached.
+//! killed and an attached one is detached; `detach [--suspended]` detaches an attached
+//! one (left stopped with `--suspended`) and ends the loop too.
 //!
 //! By default a launched program shares ferros's stdout and stderr. With a
 //! [`StdioCapture`] ([`Debugger::start`], `launch --capture-output`) its output comes
@@ -225,8 +226,9 @@ pub struct Ctx<'a>
     /// so ferros stops itself once the command's stop is printed. An error is reported
     /// after the stop too.
     pub suspend: Option<io::Result<bool>>,
-    /// Set by `quit` once it starts releasing the process: the loop ends after this
-    /// command, even when the release failed.
+    /// Set by `quit` once it starts releasing the process, and by `detach` once the
+    /// process is released: the loop ends after this command, even when the release
+    /// failed.
     pub quit: bool,
     /// How this session formats its output.
     pub format: OutputFormat,

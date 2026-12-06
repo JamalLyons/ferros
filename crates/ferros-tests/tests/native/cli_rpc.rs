@@ -6,6 +6,9 @@
 //! runs, interrupt the running loop, survive a malformed line, and quit.
 #![cfg(target_os = "macos")]
 
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::transcript::{self, JsonSession};
 use ferros_tests::{Fixture, fixture};
@@ -67,9 +70,23 @@ impl Client
             Framing::JsonRpc => &["rpc", "launch"],
             Framing::Lines => &["launch", "--json"],
         };
+        Self::new(framing, JsonSession::launch(t.tag(), fixture, leading, args))
+    }
+
+    fn attach(t: &TestContext, framing: Framing, pid: u32) -> Self
+    {
+        let leading: &[&str] = match framing {
+            Framing::JsonRpc => &["rpc", "attach"],
+            Framing::Lines => &["attach", "--json"],
+        };
+        Self::new(framing, JsonSession::attach(t.tag(), leading, pid))
+    }
+
+    fn new(framing: Framing, session: JsonSession) -> Self
+    {
         Self {
             framing,
-            session: JsonSession::launch(t.tag(), fixture, leading, args),
+            session,
             next_id: 1,
             log: Vec::new(),
         }
@@ -290,6 +307,106 @@ fn json_rpc_drives_a_session_over_pipes()
 fn json_lines_drives_the_same_session_over_pipes()
 {
     run(|t| scenario(t, Framing::Lines));
+}
+
+/// #534: attach to `loop_counter`, send `detach` with `args`, and check the answer
+/// (`quit` with `action`) and that ferros then exits cleanly with nothing more written.
+/// Returns the target, already past its exit gate when `suspended` is false.
+fn attach_and_detach(
+    t: &TestContext,
+    framing: Framing,
+    args: &str,
+    action: &str,
+) -> (ferros_tests::harness::Spawned, PathBuf)
+{
+    let (_, gate) = t.scratch_file("ferros-rpc-detach", ".gate");
+    let gate_path = gate.to_str().expect("UTF-8 gate path").to_owned();
+    let target = t.spawn(&fixture!("loop_counter"), &["0", "--exit-gate", &gate_path]);
+    let pid = target.pid().0;
+    let mut client = Client::attach(t, framing, pid);
+    let attached = client.expect_event("attached");
+    assert_eq!(attached["pid"], pid, "{attached}");
+
+    let (kind, data) = client.request("detach", args);
+    assert_eq!(kind, "quit", "{data}");
+    assert_eq!((&data["action"], &data["pid"]), (&json!(action), &json!(pid)), "{data}");
+    let stderr = client.session.stderr();
+    let (status, rest) = client.session.wait_exit();
+    assert!(status.success(), "status {status}; stderr: {stderr}");
+    assert!(rest.is_empty(), "lines after detach: {rest:?}");
+    (target, gate)
+}
+
+/// #534: `detach --suspended` over either framing leaves the attached program stopped
+/// (state `T`, no progress past its opened exit gate) after ferros exits; `SIGCONT` then
+/// lets it run to a clean exit.
+fn detach_suspended(t: &TestContext, framing: Framing)
+{
+    use crate::lifecycle::{TIMEOUT, process_state, signal};
+
+    let (mut target, gate) = attach_and_detach(t, framing, "--suspended", "detached_suspended");
+    let pid = target.pid().0;
+    std::fs::write(&gate, b"exit\n").expect("open exit gate");
+    for sample in 0..6 {
+        if sample != 0 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let state = process_state(pid);
+        assert!(
+            state.starts_with('T'),
+            "the detached program is not stopped (state {state:?})"
+        );
+    }
+    assert_eq!(target.try_wait().expect("check target status"), None, "the program ran on");
+
+    signal(pid, "-CONT");
+    let deadline = Instant::now() + TIMEOUT;
+    let status = loop {
+        if let Some(status) = target.try_wait().expect("check target status") {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "SIGCONT did not resume it: state {}",
+            process_state(pid)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "the resumed program exited with {status}");
+}
+
+#[test]
+fn json_rpc_detach_suspended_leaves_an_attached_program_stopped()
+{
+    run(|t| detach_suspended(t, Framing::JsonRpc));
+}
+
+#[test]
+fn json_lines_detach_suspended_leaves_an_attached_program_stopped()
+{
+    run(|t| detach_suspended(t, Framing::Lines));
+}
+
+/// #534: plain `detach` keeps the default: the attached program runs on and exits once
+/// its gate opens, with no `SIGCONT`.
+#[test]
+fn json_rpc_detach_lets_an_attached_program_run_on()
+{
+    use crate::lifecycle::TIMEOUT;
+
+    run(|t| {
+        let (mut target, gate) = attach_and_detach(t, Framing::JsonRpc, "", "detached");
+        std::fs::write(&gate, b"exit\n").expect("open exit gate");
+        let deadline = Instant::now() + TIMEOUT;
+        let status = loop {
+            if let Some(status) = target.try_wait().expect("check target status") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the detached program did not run on");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(status.success(), "the detached program exited with {status}");
+    });
 }
 
 /// The JSON-RPC error object carries the numeric code, and contract v1's code in `data`.

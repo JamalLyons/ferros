@@ -1,9 +1,11 @@
-//! Process control: `run`, `continue`, `interrupt`, `kill`, `status`, `quit`.
+//! Process control: `run`, `continue`, `interrupt`, `kill`, `status`, `detach`, `quit`.
 
-use ferros_core::SessionState;
+use ferros_core::{DetachMode, ProcessOwnership, SessionState};
 use ferros_controller::ResumeMode;
 use ferros_protocol::ResponseData;
-use ferros_protocol::payloads::Started;
+use ferros_protocol::payloads::{Quit as QuitData, QuitAction, Started};
+
+use ferros_protocol::ErrorCode;
 
 use super::{CommandError, CommandResult, ReplCommand, no_args, run_resuming};
 use crate::repl::{Ctx, Target};
@@ -197,6 +199,67 @@ impl ReplCommand for Status
     {
         no_args("status", args)?;
         Ok(ResponseData::Status(ctx.status_data()?))
+    }
+}
+
+/// `detach`: release an attached process and end the session.
+pub struct Detach;
+
+impl ReplCommand for Detach
+{
+    fn names(&self) -> &'static [&'static str]
+    {
+        &["detach"]
+    }
+
+    fn summary(&self) -> &'static str
+    {
+        "release an attached process and end the session ('--suspended' leaves it stopped)"
+    }
+
+    fn help(&self) -> &'static str
+    {
+        "detach [--suspended]\n\nRestore every breakpoint's original bytes, release the attached process \
+         and end the session. The process keeps running, as after 'quit'. With --suspended it stays \
+         job-control stopped (state T) until something sends it SIGCONT (for example 'kill -CONT <pid>'). \
+         Only an attached process can be detached; a launched one is killed by 'kill' or 'quit'."
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
+    {
+        let mode = match args {
+            "" => DetachMode::Resume,
+            "--suspended" => DetachMode::LeaveSuspended,
+            other => {
+                return Err(CommandError::invalid(format!(
+                    "'detach' takes no argument but '--suspended', not '{other}'"
+                )));
+            }
+        };
+        let status = ctx.status()?;
+        let Some(pid) = status.pid else {
+            return Err(CommandError::new(ErrorCode::NotAttached, "there is no process to detach"));
+        };
+        if status.ownership != Some(ProcessOwnership::Attached) {
+            return Err(CommandError::invalid(
+                "only an attached process can be detached ('kill' or 'quit' ends a launched one)",
+            ));
+        }
+        if let Err(error) = ctx.controller().detach_with(mode) {
+            // A cleanup error still released the process; the session then ends as at
+            // `quit`. Any other error (`not_stopped` while it runs) leaves it attached.
+            ctx.quit = ctx.status().is_ok_and(|status| status.pid.is_none());
+            return Err(error.into());
+        }
+        ctx.quit = true;
+        let action = match mode {
+            DetachMode::Resume => QuitAction::Detached,
+            DetachMode::LeaveSuspended => QuitAction::DetachedSuspended,
+        };
+        Ok(ResponseData::Quit(QuitData {
+            action,
+            pid: Some(pid.0),
+        }))
     }
 }
 

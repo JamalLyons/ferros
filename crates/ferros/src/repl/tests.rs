@@ -303,6 +303,87 @@ fn end_of_input_detaches_an_attached_process()
     assert!(!kinds.contains(&MockCallKind::Kill), "{kinds:?}");
 }
 
+/// #534: `detach --suspended` detaches with `DetachMode::LeaveSuspended` and ends the
+/// session; nothing after it runs and the end of input releases nothing more.
+#[test]
+fn detach_suspended_leaves_an_attached_process_stopped()
+{
+    use ferros_core::DetachMode;
+    use ferros_core::backend::mock::MockCall;
+
+    let mock = mock();
+    let t = run_with(
+        &mock,
+        Target::Attach(ProcessId(42)),
+        Input::Lines(["detach --suspended".to_owned(), "status".to_owned()].into()),
+        TEST_TERMINAL_SIGNALS,
+    );
+    assert!(t.ok, "{}", t.err);
+    assert!(
+        t.out
+            .ends_with("detached from process 42; it stays stopped until it gets SIGCONT\n"),
+        "{}",
+        t.out
+    );
+    assert!(!t.out.contains("status:"), "{}", t.out);
+    let detaches: Vec<_> = mock
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::Detach(mode) => Some(mode),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(detaches, [DetachMode::LeaveSuspended]);
+}
+
+/// #534: plain `detach` resumes the process, as `quit` does for an attached one.
+#[test]
+fn detach_without_arguments_resumes_an_attached_process()
+{
+    use ferros_core::DetachMode;
+    use ferros_core::backend::mock::MockCall;
+
+    let mock = mock();
+    let t = run_with(
+        &mock,
+        Target::Attach(ProcessId(42)),
+        Input::Lines(["detach".to_owned()].into()),
+        TEST_TERMINAL_SIGNALS,
+    );
+    assert!(t.ok, "{}", t.err);
+    assert!(t.out.ends_with("detached from process 42\n"), "{}", t.out);
+    let detaches: Vec<_> = mock
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::Detach(mode) => Some(mode),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(detaches, [DetachMode::Resume]);
+}
+
+/// #534: a launched process cannot be detached; the session goes on and the end of
+/// input kills it. A bad argument is refused before anything happens.
+#[test]
+fn detach_refuses_a_launched_process_and_bad_arguments()
+{
+    let mock = mock();
+    let t = batch(&mock, &["detach --suspended", "detach --frozen", "status"]);
+    assert!(!t.ok);
+    assert!(t.err.contains("error: only an attached process can be detached"), "{}", t.err);
+    assert!(
+        t.err.contains("error: 'detach' takes no argument but '--suspended'"),
+        "{}",
+        t.err
+    );
+    assert!(t.out.contains("status: stopped"), "{}", t.out);
+    assert!(t.out.ends_with("killed process 42\n"), "{}", t.out);
+    let kinds: Vec<_> = mock.calls().iter().map(ferros_core::backend::mock::MockCall::kind).collect();
+    assert!(!kinds.contains(&MockCallKind::Detach), "{kinds:?}");
+}
+
 #[test]
 fn piped_input_prints_prompts_and_echoes()
 {
@@ -749,6 +830,8 @@ fn every_command_returns_its_structured_payload()
     assert_eq!((interrupted.signal, interrupted.suppressed), (Some(2), Some(true)));
     assert_eq!(stop(ok(run("kill"))).reason, StopReason::Killed);
     assert!(matches!(ok(run("run")), Data::Launched(started) if started.pid == 42));
+    // Only an attached process detaches (`Quit` payload; tested in the detach tests).
+    assert_eq!(run("detach").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
     assert!(matches!(
         ok(run("quit")),
         Data::Quit(quit) if quit.action == ferros_protocol::payloads::QuitAction::Killed

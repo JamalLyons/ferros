@@ -660,8 +660,29 @@ impl JsonSession
         command_line.push("--".to_owned());
         command_line.extend(args.iter().map(|arg| (*arg).to_owned()));
         command_line.push(tag.as_str().to_owned());
+        Self::spawn(tag, &command_line)
+    }
+
+    /// Start `ferros <leading>... <pid>`, attaching to a running process, where `leading`
+    /// is the subcommand and its options (`["rpc", "attach"]`, `["attach", "--json"]` or
+    /// `["attach"]`). `tag` is held as for [`launch`](Self::launch); the attached process
+    /// is the caller's to clean up.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `ferros` cannot be started.
+    #[must_use]
+    pub fn attach(tag: Tag, leading: &[&str], pid: u32) -> Self
+    {
+        let mut command_line: Vec<String> = leading.iter().map(|arg| (*arg).to_owned()).collect();
+        command_line.push(pid.to_string());
+        Self::spawn(tag, &command_line)
+    }
+
+    fn spawn(tag: Tag, command_line: &[String]) -> Self
+    {
         let mut child = Command::new(ferros_bin())
-            .args(&command_line)
+            .args(command_line)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

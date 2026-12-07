@@ -247,6 +247,33 @@ pub trait SymbolIndex: Send + Sync
     /// # Errors
     /// A description of the failed read. The session retries it on the next lookup.
     fn read_name(&self, memory: &mut dyn TargetMemory, key: SymbolKey) -> Result<Option<String>, String>;
+
+    /// Every code symbol address in this index whose raw name satisfies `predicate`,
+    /// deduplicated in symbol-table order.
+    ///
+    /// The default reads each symbol's name with [`read_name`](Self::read_name). Formats
+    /// whose string table lies in one contiguous region can override this to read the
+    /// table in a single target memory transfer.
+    ///
+    /// # Errors
+    /// A description of a failed target memory read.
+    fn matching_symbols(
+        &self,
+        memory: &mut dyn TargetMemory,
+        predicate: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<Vec<Address>, String>
+    {
+        let mut matched = Vec::new();
+        for (address, key) in self.symbols() {
+            if let Some(name) = self.read_name(memory, key)?
+                && predicate(&name)
+                && !matched.contains(&address)
+            {
+                matched.push(address);
+            }
+        }
+        Ok(matched)
+    }
 }
 
 /// Identifies one symbol of a [`SymbolIndex`], for reading and caching its name. Its

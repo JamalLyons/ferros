@@ -213,3 +213,74 @@ fn a_listed_image_is_named_without_a_header_search()
         .collect();
     assert_eq!(probes, [], "no header probe for a listed image");
 }
+
+#[test]
+fn matching_symbols_reads_string_table_in_one_transfer()
+{
+    use ferros_core::objfile::{ObjectFormat, TargetMemory};
+
+    const IMAGE: u64 = 0x40_0000;
+    // Build a Mach-O image with three symbols in __text: `_foo`, `_bar`, `_rust_panic`.
+    let (mut header, _, _) = image();
+    let mut strings = vec![0u8];
+    let foo_off = strings.len() as u32;
+    strings.extend_from_slice(b"_foo\0");
+    let bar_off = strings.len() as u32;
+    strings.extend_from_slice(b"_bar\0");
+    let panic_off = strings.len() as u32;
+    strings.extend_from_slice(b"_rust_panic\0");
+    let strsize = strings.len() as u32;
+    // Patch LC_SYMTAB nsyms (3) and strsize in the header.
+    let symtab_offset = 32 + (72 + 80) + 72;
+    header[symtab_offset + 12..symtab_offset + 16].copy_from_slice(&3u32.to_le_bytes());
+    header[symtab_offset + 20..symtab_offset + 24].copy_from_slice(&strsize.to_le_bytes());
+
+    let mut nlists = Vec::new();
+    for (strx, offset) in [(foo_off, 0u64), (bar_off, 0x20), (panic_off, 0x40)] {
+        nlists.extend_from_slice(&strx.to_le_bytes());
+        nlists.extend_from_slice(&[0x0f, 1, 0, 0]); // N_SECT | N_EXT, sect 1
+        nlists.extend_from_slice(&(0x1_0000_1000u64 + offset).to_le_bytes());
+    }
+
+    struct CountingMemory
+    {
+        regions: Vec<(u64, Vec<u8>)>,
+        reads: Vec<(Address, usize)>,
+    }
+    impl TargetMemory for CountingMemory
+    {
+        fn read(&mut self, at: Address, len: usize) -> Result<Vec<u8>, String>
+        {
+            self.reads.push((at, len));
+            for (base, bytes) in &self.regions {
+                if at.value() >= *base {
+                    let offset = (at.value() - *base) as usize;
+                    if let Some(slice) = bytes.get(offset..offset + len) {
+                        return Ok(slice.to_vec());
+                    }
+                }
+            }
+            Err(format!("unmapped {at}"))
+        }
+    }
+
+    let mut mem = CountingMemory {
+        regions: vec![(IMAGE, header), (IMAGE + 0x4000, nlists), (IMAGE + 0x5000, strings)],
+        reads: Vec::new(),
+    };
+    let mapped = MachOFormat::new()
+        .mapped_symbols(&mut mem, Address::new(IMAGE))
+        .expect("mapped_symbols");
+    let index = mapped.load(&mut mem).expect("load");
+    mem.reads.clear();
+
+    let found = index
+        .matching_symbols(&mut mem, &mut |name| name == "_rust_panic")
+        .expect("matching_symbols");
+    assert_eq!(found, vec![Address::new(IMAGE + 0x1040)]);
+    assert_eq!(
+        mem.reads,
+        vec![(Address::new(IMAGE + 0x5000), strsize as usize)],
+        "expected a single bulk read of the string table"
+    );
+}

@@ -451,8 +451,6 @@ impl Session
         let event = match event {
             StopEvent::Breakpoint { thread, pc } => {
                 let pc = self.arch().map_or(pc, |arch| arch.pc_after_trap(pc));
-                self.breakpoints.record_hit(pc);
-                self.record_logical_hit(pc);
                 StopEvent::Breakpoint { thread, pc }
             }
             other => other,
@@ -464,6 +462,11 @@ impl Session
             StopEvent::Breakpoint { thread, pc } if self.panic_trap_enabled_at(pc) => {
                 let message = self.read_panic_message(thread);
                 StopEvent::Panic { thread, pc, message }
+            }
+            StopEvent::Breakpoint { thread, pc } => {
+                self.breakpoints.record_hit(pc);
+                self.record_logical_hit(pc);
+                StopEvent::Breakpoint { thread, pc }
             }
             other => other,
         };

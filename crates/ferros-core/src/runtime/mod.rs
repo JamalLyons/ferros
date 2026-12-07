@@ -112,6 +112,14 @@ pub trait TargetRuntime: Send + Sync
         None
     }
 
+    /// Whether this runtime names any panic entry symbols. The default is `false`, so a
+    /// runtime with no panic entries (such as [`NoRuntime`]) skips scanning image symbol
+    /// tables.
+    fn has_panic_entries(&self) -> bool
+    {
+        false
+    }
+
     /// Whether `raw`, a symbol table name with any platform decoration kept, is a panic
     /// entry that the session should trap when break-on-panic is enabled. The default is
     /// `false`: no panic entry is trapped.

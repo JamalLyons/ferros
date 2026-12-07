@@ -91,7 +91,7 @@ impl StoppedEventBody
             StopEvent::Breakpoint { .. } => (StoppedReason::Breakpoint, None),
             StopEvent::Panic { message, .. } => (
                 StoppedReason::Exception,
-                Some(match message {
+                Some(match message.as_deref().filter(|msg| !msg.is_empty()) {
                     Some(msg) => format!("panic: {msg}"),
                     None => "panic".to_owned(),
                 }),

@@ -200,6 +200,11 @@ impl TargetRuntime for MacOSRuntime
         pthread_mutex::state(address.value(), bytes)
     }
 
+    fn has_panic_entries(&self) -> bool
+    {
+        true
+    }
+
     fn is_panic_entry(&self, raw: &str) -> bool
     {
         is_rust_panic_entry(raw)

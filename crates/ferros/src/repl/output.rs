@@ -296,7 +296,7 @@ pub fn describe_stop(stop: &Stop) -> String
             with_position(head, stop)
         }
         StopReason::Panic => {
-            let mut head = match &stop.detail {
+            let mut head = match stop.detail.as_deref().filter(|msg| !msg.is_empty()) {
                 Some(message) => format!("stopped: panic: {message}"),
                 None => "stopped: panic".to_owned(),
             };
@@ -757,6 +757,12 @@ mod tests
         no_message.thread_id = Some(9);
         no_message.location = with_all.location.clone();
         assert_eq!(describe_stop(&no_message), "stopped: panic at /w/panics.rs:14 (thread 9)");
+
+        let mut empty_message = Stop::new(StopReason::Panic);
+        empty_message.thread_id = Some(9);
+        empty_message.detail = Some(String::new());
+        empty_message.location = with_all.location.clone();
+        assert_eq!(describe_stop(&empty_message), "stopped: panic at /w/panics.rs:14 (thread 9)");
 
         let mut bare = Stop::new(StopReason::Panic);
         bare.thread_id = Some(9);

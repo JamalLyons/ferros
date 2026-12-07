@@ -122,19 +122,25 @@ fn decode_string_view(
         return decode_string_view(inner, types, endian, read_memory, depth + 1);
     }
 
-    let (address, len, element) = if ty.name.as_deref() == Some(STRING_NAME) {
+    const MAX_ALLOC: u64 = isize::MAX as u64;
+
+    let (address, len, capacity, element) = if ty.name.as_deref() == Some(STRING_NAME) {
         let vec = field(view, "vec", types).and_then(|vec| vec::layout(vec, types, endian))?;
-        if vec.len > vec.capacity || vec.capacity == u64::MAX {
+        if vec.len > vec.capacity || vec.capacity > MAX_ALLOC {
             return None;
         }
-        (vec.address, vec.len, vec.element)
+        (vec.address, vec.len, Some(vec.capacity), vec.element)
     } else if let Some(vec) = vec::layout(view, types, endian) {
-        if vec.len > vec.capacity || vec.capacity == u64::MAX {
+        if vec.len > vec.capacity || vec.capacity > MAX_ALLOC {
             return None;
         }
-        (vec.address, vec.len, vec.element)
+        (vec.address, vec.len, Some(vec.capacity), vec.element)
     } else {
-        fat_pointer(view, types, endian)?
+        let (address, len, element) = fat_pointer(view, types, endian)?;
+        if len > MAX_ALLOC {
+            return None;
+        }
+        (address, len, None, element)
     };
 
     let element = unsized_element(element, types)?;
@@ -147,6 +153,13 @@ fn decode_string_view(
         return None;
     }
     if len == 0 {
+        if let Some(cap) = capacity {
+            // An empty `String`/`Vec<u8>` either has `cap == 0` with `NonNull::<u8>::dangling()`
+            // (`0x1`), or a live heap buffer (`cap > 0`) whose first byte is readable.
+            let valid_empty = (cap == 0 && address == Address::new(1))
+                || (cap > 0 && read_memory(address, 1).is_some_and(|bytes| bytes.len() == 1));
+            return valid_empty.then(String::new);
+        }
         return Some(String::new());
     }
     let truncated = len > MAX_DECODED_STRING_BYTES;
@@ -361,4 +374,261 @@ fn format_bytes(address: Address, len: u64, formatter: &mut ValueFormatter<'_>) 
         text.push_str(ELLIPSIS);
     }
     text
+}
+
+#[cfg(test)]
+mod tests
+{
+    use gimli::constants::{
+        DW_AT_byte_size, DW_AT_data_member_location, DW_AT_discr, DW_AT_discr_value, DW_AT_encoding, DW_AT_name, DW_AT_type,
+        DW_ATE_unsigned, DW_TAG_base_type, DW_TAG_member, DW_TAG_namespace, DW_TAG_pointer_type, DW_TAG_structure_type,
+        DW_TAG_template_type_parameter, DW_TAG_variant, DW_TAG_variant_part,
+    };
+    use gimli::write::{AttributeValue as W, DwarfUnit, UnitEntryId};
+
+    use super::*;
+    use crate::values::location::tests::{encoding, synthetic_dwarf};
+
+    /// Build a synthetic DWARF `TypeTable` with `&str`, `alloc::string::String`
+    /// (`(cap, ptr, len)` matching Rust's layout), and `core::option::Option<alloc::string::String>`
+    /// (niche `cap == u64::MAX` for `None`).
+    fn string_type_table() -> (TypeTable, TypeId, TypeId, TypeId)
+    {
+        let endian = RunTimeEndian::Little;
+        let mut unit = DwarfUnit::new(encoding(4));
+        let root = unit.unit.root();
+
+        let add_member = |u: &mut gimli::write::Unit, parent: UnitEntryId, name: &str, ty: UnitEntryId, offset: u8| {
+            let m = u.add(parent, DW_TAG_member);
+            let e = u.get_mut(m);
+            e.set(DW_AT_name, W::String(name.as_bytes().to_vec()));
+            e.set(DW_AT_type, W::UnitRef(ty));
+            e.set(DW_AT_data_member_location, W::Data1(offset));
+            m
+        };
+
+        let u8_ty = unit.unit.add(root, DW_TAG_base_type);
+        {
+            let e = unit.unit.get_mut(u8_ty);
+            e.set(DW_AT_name, W::String(b"u8".to_vec()));
+            e.set(DW_AT_encoding, W::Encoding(DW_ATE_unsigned));
+            e.set(DW_AT_byte_size, W::Data1(1));
+        }
+
+        let usize_ty = unit.unit.add(root, DW_TAG_base_type);
+        {
+            let e = unit.unit.get_mut(usize_ty);
+            e.set(DW_AT_name, W::String(b"usize".to_vec()));
+            e.set(DW_AT_encoding, W::Encoding(DW_ATE_unsigned));
+            e.set(DW_AT_byte_size, W::Data1(8));
+        }
+
+        let ptr_u8 = unit.unit.add(root, DW_TAG_pointer_type);
+        {
+            let e = unit.unit.get_mut(ptr_u8);
+            e.set(DW_AT_type, W::UnitRef(u8_ty));
+            e.set(DW_AT_byte_size, W::Data1(8));
+        }
+
+        // `&str { data_ptr: *const u8, length: usize }`
+        let str_ref = unit.unit.add(root, DW_TAG_structure_type);
+        {
+            let e = unit.unit.get_mut(str_ref);
+            e.set(DW_AT_name, W::String(b"&str".to_vec()));
+            e.set(DW_AT_byte_size, W::Data1(16));
+        }
+        add_member(&mut unit.unit, str_ref, "data_ptr", ptr_u8, 0);
+        add_member(&mut unit.unit, str_ref, "length", usize_ty, 8);
+
+        // `alloc::vec::RawVec<u8> { cap: usize @ 0, ptr: *const u8 @ 8 }`
+        let alloc_ns = unit.unit.add(root, DW_TAG_namespace);
+        unit.unit.get_mut(alloc_ns).set(DW_AT_name, W::String(b"alloc".to_vec()));
+        let vec_ns = unit.unit.add(alloc_ns, DW_TAG_namespace);
+        unit.unit.get_mut(vec_ns).set(DW_AT_name, W::String(b"vec".to_vec()));
+
+        let raw_vec = unit.unit.add(vec_ns, DW_TAG_structure_type);
+        {
+            let e = unit.unit.get_mut(raw_vec);
+            e.set(DW_AT_name, W::String(b"RawVec<u8>".to_vec()));
+            e.set(DW_AT_byte_size, W::Data1(16));
+        }
+        add_member(&mut unit.unit, raw_vec, "cap", usize_ty, 0);
+        add_member(&mut unit.unit, raw_vec, "ptr", ptr_u8, 8);
+
+        // `alloc::vec::Vec<u8> { buf: RawVec<u8> @ 0, len: usize @ 16 }`
+        let vec_u8 = unit.unit.add(vec_ns, DW_TAG_structure_type);
+        {
+            let e = unit.unit.get_mut(vec_u8);
+            e.set(DW_AT_name, W::String(b"Vec<u8>".to_vec()));
+            e.set(DW_AT_byte_size, W::Data1(24));
+        }
+        add_member(&mut unit.unit, vec_u8, "buf", raw_vec, 0);
+        add_member(&mut unit.unit, vec_u8, "len", usize_ty, 16);
+        let tparam = unit.unit.add(vec_u8, DW_TAG_template_type_parameter);
+        {
+            let e = unit.unit.get_mut(tparam);
+            e.set(DW_AT_name, W::String(b"T".to_vec()));
+            e.set(DW_AT_type, W::UnitRef(u8_ty));
+        }
+
+        // `alloc::string::String { vec: Vec<u8> @ 0 }`
+        let string_ns = unit.unit.add(alloc_ns, DW_TAG_namespace);
+        unit.unit.get_mut(string_ns).set(DW_AT_name, W::String(b"string".to_vec()));
+        let string_ty = unit.unit.add(string_ns, DW_TAG_structure_type);
+        {
+            let e = unit.unit.get_mut(string_ty);
+            e.set(DW_AT_name, W::String(b"String".to_vec()));
+            e.set(DW_AT_byte_size, W::Data1(24));
+        }
+        add_member(&mut unit.unit, string_ty, "vec", vec_u8, 0);
+
+        // `core::option::Option<alloc::string::String>` with niche `cap == u64::MAX` for `None`.
+        let core_ns = unit.unit.add(root, DW_TAG_namespace);
+        unit.unit.get_mut(core_ns).set(DW_AT_name, W::String(b"core".to_vec()));
+        let opt_ns = unit.unit.add(core_ns, DW_TAG_namespace);
+        unit.unit.get_mut(opt_ns).set(DW_AT_name, W::String(b"option".to_vec()));
+        let opt_ty = unit.unit.add(opt_ns, DW_TAG_structure_type);
+        {
+            let e = unit.unit.get_mut(opt_ty);
+            e.set(DW_AT_name, W::String(b"Option<alloc::string::String>".to_vec()));
+            e.set(DW_AT_byte_size, W::Data1(24));
+        }
+        let vp = unit.unit.add(opt_ty, DW_TAG_variant_part);
+        let discr = unit.unit.add(vp, DW_TAG_member);
+        {
+            let e = unit.unit.get_mut(discr);
+            e.set(DW_AT_type, W::UnitRef(usize_ty));
+            e.set(DW_AT_data_member_location, W::Data1(0));
+        }
+        unit.unit.get_mut(vp).set(DW_AT_discr, W::UnitRef(discr));
+
+        let none_var = unit.unit.add(vp, DW_TAG_variant);
+        unit.unit.get_mut(none_var).set(DW_AT_discr_value, W::Udata(u64::MAX));
+        let none_struct = unit.unit.add(opt_ty, DW_TAG_structure_type);
+        {
+            let e = unit.unit.get_mut(none_struct);
+            e.set(DW_AT_name, W::String(b"None".to_vec()));
+            e.set(DW_AT_byte_size, W::Data1(24));
+        }
+        add_member(&mut unit.unit, none_var, "None", none_struct, 0);
+
+        let some_var = unit.unit.add(vp, DW_TAG_variant);
+        let some_struct = unit.unit.add(opt_ty, DW_TAG_structure_type);
+        {
+            let e = unit.unit.get_mut(some_struct);
+            e.set(DW_AT_name, W::String(b"Some".to_vec()));
+            e.set(DW_AT_byte_size, W::Data1(24));
+        }
+        add_member(&mut unit.unit, some_struct, "__0", string_ty, 0);
+        add_member(&mut unit.unit, some_var, "Some", some_struct, 0);
+
+        let types = TypeTable::build(synthetic_dwarf(unit, endian), endian);
+        let str_id = types.type_named("&str").expect("&str");
+        let string_id = types.type_named("alloc::string::String").expect("String");
+        let opt_id = types
+            .type_named("core::option::Option<alloc::string::String>")
+            .expect("Option<String>");
+        (types, str_id, string_id, opt_id)
+    }
+
+    fn string_bytes(cap: u64, ptr: u64, len: u64) -> [u8; 24]
+    {
+        let mut bytes = [0u8; 24];
+        bytes[0..8].copy_from_slice(&cap.to_le_bytes());
+        bytes[8..16].copy_from_slice(&ptr.to_le_bytes());
+        bytes[16..24].copy_from_slice(&len.to_le_bytes());
+        bytes
+    }
+
+    fn str_ref_bytes(ptr: u64, len: u64) -> [u8; 16]
+    {
+        let mut bytes = [0u8; 16];
+        bytes[0..8].copy_from_slice(&ptr.to_le_bytes());
+        bytes[8..16].copy_from_slice(&len.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn decode_string_handles_option_empty_truncation_and_invalid_inputs()
+    {
+        let (types, str_id, string_id, opt_id) = string_type_table();
+        let endian = RunTimeEndian::Little;
+        let base = Address::new(0x10_0000);
+
+        // Option<String>::None -> None.
+        let none = string_bytes(u64::MAX, 0, 0);
+        assert_eq!(decode_string(&none, opt_id, &types, endian, &mut |_, _| unreachable!()), None);
+
+        // Option<String>::Some("boom 7") -> Some("boom 7").
+        let some = string_bytes(16, base.value(), 6);
+        assert_eq!(
+            decode_string(&some, opt_id, &types, endian, &mut |addr, len| {
+                (addr == base && len == 6).then(|| b"boom 7".to_vec())
+            }),
+            Some("boom 7".to_owned())
+        );
+
+        // Empty String with cap=0, dangling ptr=1 -> Some("") without reading memory.
+        let empty = string_bytes(0, 1, 0);
+        assert_eq!(
+            decode_string(&empty, string_id, &types, endian, &mut |_, _| unreachable!()),
+            Some(String::new())
+        );
+
+        // Empty String with bogus non-dangling ptr and cap=0 -> None (rejects garbage).
+        let bogus_empty = string_bytes(0, 0x10, 0);
+        assert_eq!(decode_string(&bogus_empty, string_id, &types, endian, &mut |_, _| None), None);
+
+        // Truncation at 1024 bytes splitting a 2-byte UTF-8 character ('é' = 0xc3 0xa9)
+        // placed at offset 1023..1025 cuts cleanly at 1023 bytes + "...".
+        let mut long_buf = vec![b'a'; 1023];
+        long_buf.extend_from_slice("étail".as_bytes());
+        let long_str = string_bytes(long_buf.len() as u64, base.value(), long_buf.len() as u64);
+        let decoded = decode_string(&long_str, string_id, &types, endian, &mut |addr, len| {
+            (addr == base).then(|| long_buf[..len].to_vec())
+        });
+        assert_eq!(decoded, Some(format!("{}{ELLIPSIS}", "a".repeat(1023))));
+
+        // Invalid UTF-8 -> None.
+        let invalid = string_bytes(4, base.value(), 4);
+        assert_eq!(
+            decode_string(&invalid, string_id, &types, endian, &mut |_, _| Some(vec![
+                0xff, 0xfe, 0xfd, 0xfc
+            ])),
+            None
+        );
+
+        // len > cap -> None.
+        let len_gt_cap = string_bytes(4, base.value(), 8);
+        assert_eq!(
+            decode_string(&len_gt_cap, string_id, &types, endian, &mut |_, _| unreachable!()),
+            None
+        );
+
+        // cap > isize::MAX -> None.
+        let huge_cap = string_bytes((isize::MAX as u64) + 1, base.value(), 4);
+        assert_eq!(
+            decode_string(&huge_cap, string_id, &types, endian, &mut |_, _| unreachable!()),
+            None
+        );
+
+        // Null pointer -> None (for both String and &str).
+        let null_string = string_bytes(8, 0, 4);
+        assert_eq!(
+            decode_string(&null_string, string_id, &types, endian, &mut |_, _| unreachable!()),
+            None
+        );
+        let null_str = str_ref_bytes(0, 4);
+        assert_eq!(
+            decode_string(&null_str, str_id, &types, endian, &mut |_, _| unreachable!()),
+            None
+        );
+
+        // &str with len > isize::MAX -> None.
+        let huge_str = str_ref_bytes(base.value(), (isize::MAX as u64) + 1);
+        assert_eq!(
+            decode_string(&huge_str, str_id, &types, endian, &mut |_, _| unreachable!()),
+            None
+        );
+    }
 }

@@ -138,6 +138,30 @@ fn stopped_bodies_follow_the_design_mapping()
         }),
         r#"{"reason":"breakpoint","threadId":259,"allThreadsStopped":true}"#,
     );
+    golden(
+        &body(StopEvent::Panic {
+            thread,
+            pc: Address::new(0x2000),
+            message: Some("boom 7".into()),
+        }),
+        r#"{"reason":"exception","threadId":259,"allThreadsStopped":true,"text":"panic: boom 7"}"#,
+    );
+    golden(
+        &body(StopEvent::Panic {
+            thread,
+            pc: Address::new(0x2000),
+            message: None,
+        }),
+        r#"{"reason":"exception","threadId":259,"allThreadsStopped":true,"text":"panic"}"#,
+    );
+    golden(
+        &body(StopEvent::Panic {
+            thread,
+            pc: Address::new(0x2000),
+            message: Some(String::new()),
+        }),
+        r#"{"reason":"exception","threadId":259,"allThreadsStopped":true,"text":"panic"}"#,
+    );
     assert_eq!(body(StopEvent::SingleStep { thread }).reason, StoppedReason::Step);
     golden(
         &body(StopEvent::Signal { thread, signal: 11 }),

@@ -74,6 +74,9 @@ const MAX_FUNCTION_STARTS: u32 = 16 << 20;
 /// function pointers.
 const MAX_UNWIND_SECTION_SIZE: u64 = 16 << 20;
 
+/// Largest string table read in one bulk transfer (`SymtabLayout::string_table_range`).
+const MAX_STRING_TABLE_SIZE: u32 = 64 << 20;
+
 /// Where an image's symbol table lies in the target, and its executable sections.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SymtabLayout
@@ -349,6 +352,14 @@ impl SymtabLayout
             Address::new(self.strings_at.wrapping_add(u64::from(strx))),
             remaining as usize,
         ))
+    }
+
+    /// Runtime address and byte size of the whole string table when it fits within
+    /// [`MAX_STRING_TABLE_SIZE`], for bulk scans.
+    pub(crate) fn string_table_range(&self) -> Option<(Address, usize)>
+    {
+        (self.strings_size > 0 && self.strings_size <= MAX_STRING_TABLE_SIZE)
+            .then_some((Address::new(self.strings_at), self.strings_size as usize))
     }
 
     /// Start of the executable section containing `address`.

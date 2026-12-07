@@ -401,6 +401,7 @@ pub fn ferros_core::objfile::ObjectFormat::unlisted_image_alignment(&self) -> co
 pub trait ferros_core::objfile::SymbolIndex: core::marker::Send + core::marker::Sync
 pub fn ferros_core::objfile::SymbolIndex::lookup(&self, ferros_core::Address) -> core::option::Option<ferros_core::objfile::SymbolKey>
 pub fn ferros_core::objfile::SymbolIndex::lookup_entry(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::Address) -> core::option::Option<ferros_core::objfile::SymbolKey>
+pub fn ferros_core::objfile::SymbolIndex::matching_symbols(&self, &mut dyn ferros_core::objfile::TargetMemory, &mut dyn core::ops::function::FnMut(&str) -> bool) -> core::result::Result<alloc::vec::Vec<ferros_core::Address>, alloc::string::String>
 pub fn ferros_core::objfile::SymbolIndex::read_name(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::objfile::SymbolKey) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
 pub fn ferros_core::objfile::SymbolIndex::symbols(&self) -> alloc::boxed::Box<(dyn core::iter::traits::iterator::Iterator<Item = (ferros_core::Address, ferros_core::objfile::SymbolKey)> + '_)>
 pub trait ferros_core::objfile::TargetMemory
@@ -426,6 +427,7 @@ impl ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::shared() -> alloc::sync::Arc<dyn ferros_core::runtime::TargetRuntime>
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
+pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
@@ -447,11 +449,13 @@ pub fn ferros_core::runtime::MemoryAccess::read_u32(&self, ferros_core::Address)
 pub fn ferros_core::runtime::MemoryAccess::read_u64(&self, ferros_core::Address) -> ferros_core::error::Result<u64>
 pub trait ferros_core::runtime::TargetRuntime: core::marker::Send + core::marker::Sync
 pub fn ferros_core::runtime::TargetRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
+pub fn ferros_core::runtime::TargetRuntime::has_panic_entries(&self) -> bool
 pub fn ferros_core::runtime::TargetRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::TargetRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::TargetRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
+pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>

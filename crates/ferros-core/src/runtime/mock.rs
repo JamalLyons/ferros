@@ -84,6 +84,11 @@ impl TargetRuntime for MockRuntime
         &self.exits
     }
 
+    fn has_panic_entries(&self) -> bool
+    {
+        !self.panic_entries.is_empty()
+    }
+
     fn is_panic_entry(&self, raw: &str) -> bool
     {
         self.panic_entries.iter().any(|entry| entry == raw)

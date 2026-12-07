@@ -327,3 +327,43 @@ fn an_edit_during_a_step_does_not_block_the_loop()
         assert_eq!(reply(3)["result"]["type"], "stop");
     });
 }
+
+/// Mutating `catch` commands during a step fail at once instead of deadlocking the RPC
+/// loop, while a bare `catch` status query still succeeds and `interrupt` is still served.
+#[test]
+fn catch_edit_during_a_step_does_not_block_the_loop()
+{
+    let mock = mock();
+    let mut debugger = debugger(&mock);
+    let (done, finished) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let out = Shared::default();
+            let mut sink = out.clone();
+            let mut state = super::Loop::new(&mut debugger, Framing::JsonRpc, &mut sink);
+            state.serve(r#"{"jsonrpc":"2.0","id":1,"method":"stepi"}"#);
+            state.serve(r#"{"jsonrpc":"2.0","id":2,"method":"catch"}"#);
+            state.serve(r#"{"jsonrpc":"2.0","id":3,"method":"catch","params":["panic"]}"#);
+            state.serve(r#"{"jsonrpc":"2.0","id":4,"method":"catch","params":["panic off"]}"#);
+            state.serve(r#"{"jsonrpc":"2.0","id":5,"method":"interrupt"}"#);
+            pump_until(&mut state, &out, |line| line["id"] == 5);
+            let _ = done.send(out.lines());
+            let _ = state.debugger.controller.interrupt();
+        });
+        let lines = finished
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the loop blocked on a catch edit during step");
+        let reply = |id: u64| {
+            lines
+                .iter()
+                .find(|line| line["id"] == id)
+                .unwrap_or_else(|| panic!("no reply {id}: {lines:#?}"))
+        };
+        assert_eq!(reply(1)["result"]["data"]["state"], "running");
+        assert_eq!(reply(2)["result"]["type"], "catch");
+        assert_eq!(reply(2)["result"]["data"]["panic"], false);
+        assert_eq!(reply(3)["error"]["data"]["code"], "not_stopped");
+        assert_eq!(reply(4)["error"]["data"]["code"], "not_stopped");
+        assert_eq!(reply(5)["result"]["type"], "stop");
+    });
+}

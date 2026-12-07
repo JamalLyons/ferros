@@ -18,7 +18,6 @@ use std::sync::Arc;
 use gimli::RunTimeEndian;
 
 use super::exits::SiteOwner;
-use super::images::same_image;
 use super::stack::BackendTarget;
 use super::{Session, SessionState, SourcePosition};
 use crate::backend::ImageRole;
@@ -28,7 +27,7 @@ use crate::runtime::TargetRuntime;
 use crate::symbols::BinaryImage;
 use crate::symbols::functions::{find_top, group_end};
 use crate::symbols::lines::normalize_path;
-use crate::types::{Address, Architecture, BuildIdentity, StackFrame, ThreadId};
+use crate::types::{Address, Architecture, BuildIdentity, StackFrame, ThreadId, same_build};
 use crate::values::pretty::decode_string;
 
 /// Maximum frames unwound when locating the user frame that triggered a panic.
@@ -44,16 +43,16 @@ const VTABLE_METHOD_SLOTS: usize = 5;
 struct PanicHook
 {
     address: Address,
+    image_load_address: u64,
     id: BreakpointId,
     owner: SiteOwner,
 }
 
-/// Cached panic entry addresses found in one mapped image.
+/// Cached panic entry scan result for one mapped image (empty on no entries or scan error).
 struct ScannedImage
 {
     load_address: u64,
     build_id: BuildIdentity,
-    generation: u64,
     entries: Vec<Address>,
 }
 
@@ -85,7 +84,7 @@ impl PanicHooks
     pub(super) fn demote_owner(&mut self, address: Address, shared_disabled: bool)
     {
         for hook in self.hooks.iter_mut().filter(|hook| hook.address == address) {
-            if matches!(hook.owner, SiteOwner::User) {
+            if matches!(hook.owner, SiteOwner::User | SiteOwner::Disabled) {
                 hook.owner = if shared_disabled {
                     SiteOwner::Disabled
                 } else {
@@ -197,33 +196,101 @@ impl Session
         }
     }
 
-    /// Scan mapped images for panic entries and arm traps at every discovered entry.
+    /// Scan mapped images for panic entries, drop stale hooks from unloaded images, and
+    /// arm traps at every discovered entry.
     fn arm_panic_hooks(&mut self) -> Result<()>
     {
+        if !self.runtime.has_panic_entries() {
+            return Ok(());
+        }
         let entries = self.panic_entry_addresses();
-        for address in entries {
-            if let Some(existing) = self.panic_hooks.hooks.iter().find(|hook| hook.address == address) {
-                // Re-enable if a failed detach disabled traps without clearing the process.
-                let id = existing.id;
-                if self.breakpoints.get(id).is_some_and(|entry| !entry.info.enabled) {
-                    self.enable_breakpoint(id)?;
+        self.prune_stale_panic_hooks(&entries);
+        for (image_load_address, address) in entries {
+            if let Some(pos) = self.panic_hooks.hooks.iter().position(|hook| hook.address == address) {
+                let id = self.panic_hooks.hooks[pos].id;
+                self.panic_hooks.hooks[pos].image_load_address = image_load_address;
+                match self.breakpoints.get(id) {
+                    Some(entry) if entry.info.enabled => {}
+                    Some(_) => {
+                        // Re-enable if a failed detach disabled traps without clearing the
+                        // process, recomputing owner from current logical breakpoints so
+                        // disarm never leaves a trap armed for a disabled user breakpoint.
+                        self.enable_breakpoint(id)?;
+                        let has_enabled_logical = self.logical_breakpoint_at(address).is_some();
+                        let has_any_logical = self.logical.iter().any(|bp| bp.site_at(address).is_some());
+                        let owner = &mut self.panic_hooks.hooks[pos].owner;
+                        if has_enabled_logical {
+                            *owner = SiteOwner::User;
+                        } else if has_any_logical || !matches!(owner, SiteOwner::Private) {
+                            *owner = SiteOwner::Disabled;
+                        }
+                    }
+                    None => {
+                        // The address entry was removed (e.g. via `remove_breakpoint`);
+                        // re-take the site and record its new id and owner.
+                        let (new_id, new_owner) = self.take_site(address)?;
+                        let hook = &mut self.panic_hooks.hooks[pos];
+                        hook.id = new_id;
+                        hook.owner = new_owner;
+                    }
                 }
                 continue;
             }
             let (id, owner) = self.take_site(address)?;
-            self.panic_hooks.hooks.push(PanicHook { address, id, owner });
+            self.panic_hooks.hooks.push(PanicHook {
+                address,
+                image_load_address,
+                id,
+                owner,
+            });
         }
         Ok(())
     }
 
+    /// Drop hooks whose image was unloaded (e.g. `dlclose`) or replaced without touching
+    /// unmapped memory.
+    fn prune_stale_panic_hooks(&mut self, active_entries: &[(u64, Address)])
+    {
+        let mut stale = Vec::new();
+        self.panic_hooks.hooks.retain(|hook| {
+            let keep = active_entries
+                .iter()
+                .any(|&(load, addr)| load == hook.image_load_address && addr == hook.address);
+            if !keep {
+                stale.push((hook.id, hook.address, matches!(hook.owner, SiteOwner::Private)));
+            }
+            keep
+        });
+        for (id, address, is_private) in stale {
+            if is_private && self.logical.iter().all(|bp| bp.site_at(address).is_none()) {
+                self.breakpoints.remove(id);
+            }
+        }
+    }
+
     /// Release every armed panic trap, restoring original bytes when no user breakpoint
-    /// shares the site.
+    /// shares the site. Hooks whose image is no longer mapped are dropped without writing
+    /// to unmapped memory.
     fn disarm_panic_hooks(&mut self) -> Result<()>
     {
+        let mapped_loads: Option<Vec<u64>> = self
+            .load_images()
+            .ok()
+            .map(|()| self.loaded_images.iter().map(|img| img.descriptor_load_address()).collect());
         let hooks = std::mem::take(&mut self.panic_hooks.hooks);
         let mut remaining = Vec::new();
         let mut first_error = Ok(());
         for hook in hooks {
+            if let Some(loads) = &mapped_loads
+                && !loads.contains(&hook.image_load_address)
+            {
+                if matches!(hook.owner, SiteOwner::Private)
+                    && self.logical.iter().all(|bp| bp.site_at(hook.address).is_none())
+                {
+                    self.breakpoints.remove(hook.id);
+                }
+                continue;
+            }
             // `release_site` checks `is_panic_trap`; since `self.panic_hooks.hooks` is
             // empty here, `is_panic_trap` returns false and private traps are restored.
             if let Err(error) = self.release_site(hook.id, &hook.owner) {
@@ -237,9 +304,13 @@ impl Session
         first_error
     }
 
-    /// Discover panic entry addresses across the main executable and any mapped libraries.
-    fn panic_entry_addresses(&mut self) -> Vec<Address>
+    /// Discover panic entry `(image_load_address, entry_address)` pairs across the main
+    /// executable and any mapped libraries.
+    fn panic_entry_addresses(&mut self) -> Vec<(u64, Address)>
     {
+        if !self.runtime.has_panic_entries() {
+            return Vec::new();
+        }
         if let Err(error) = self.load_images() {
             tracing::debug!("no panic hooks: listing images: {error}");
             return Vec::new();
@@ -257,36 +328,39 @@ impl Session
         let runtime = Arc::clone(&self.runtime);
 
         for (load_address, build_id) in candidates {
-            if let Some(index) = previous.iter().position(|cached| {
-                cached.load_address == load_address
-                    && same_image(cached.build_id, cached.generation, build_id, self.stop_generation)
-            }) {
+            if let Some(index) = previous
+                .iter()
+                .position(|cached| cached.load_address == load_address && same_scanned_image(cached.build_id, build_id))
+            {
                 let mut cached = previous.swap_remove(index);
                 cached.build_id = cached.build_id.or_later(build_id);
                 for &address in &cached.entries {
-                    if !addresses.contains(&address) {
-                        addresses.push(address);
+                    if !addresses.iter().any(|&(_, existing)| existing == address) {
+                        addresses.push((load_address, address));
                     }
                 }
                 kept.push(cached);
                 continue;
             }
-            match self.scan_panic_entries(runtime.as_ref(), load_address) {
-                Ok(entries) => {
-                    for &address in &entries {
-                        if !addresses.contains(&address) {
-                            addresses.push(address);
-                        }
-                    }
-                    kept.push(ScannedImage {
-                        load_address,
-                        build_id,
-                        generation: self.stop_generation,
-                        entries,
-                    });
+            let entries = match self.scan_panic_entries(runtime.as_ref(), load_address) {
+                Ok(entries) => entries,
+                Err(detail) => {
+                    tracing::debug!("no panic hooks in image at 0x{load_address:x}: {detail}");
+                    Vec::new()
                 }
-                Err(detail) => tracing::debug!("no panic hooks in image at 0x{load_address:x}: {detail}"),
+            };
+            for &address in &entries {
+                if !addresses.iter().any(|&(_, existing)| existing == address) {
+                    addresses.push((load_address, address));
+                }
             }
+            // Cache empty and failed scans too so `sync_panic_hooks` does not rescan on
+            // every stop while the same image stays loaded.
+            kept.push(ScannedImage {
+                load_address,
+                build_id,
+                entries,
+            });
         }
 
         self.panic_hooks.scanned = kept;
@@ -302,13 +376,8 @@ impl Session
         let mut memory = BackendTarget(self.backend.as_mut());
         let code = self.format.mapped_symbols(&mut memory, Address::new(load_address))?;
         let index = code.load(&mut memory)?;
-        let mut entries = Vec::new();
-        for (address, key) in index.symbols().filter(|&(address, _)| code.contains(address)) {
-            let name = index.read_name(&mut memory, key)?;
-            if name.is_some_and(|name| runtime.is_panic_entry(&name)) && !entries.contains(&address) {
-                entries.push(address);
-            }
-        }
+        let mut entries = index.matching_symbols(&mut memory, &mut |name| runtime.is_panic_entry(name))?;
+        entries.retain(|&address| code.contains(address));
         Ok(entries)
     }
 
@@ -454,15 +523,17 @@ impl Session
                 }
                 let raw_size = usize::try_from(size).ok()?;
                 // `FormatStringPayload` holds `Option<String>` and `&fmt::Arguments`.
-                // Try offset 0 first (rustc's standard layout places the 24-byte
-                // `Option<String>` before the 8-byte reference), then offset `ptr_width`
-                // in case a compiler version orders the reference first.
+                // Probe offset 0 first (rustc's standard layout places `Option<String>`
+                // before the reference), and offset `ptr_width` if a compiler orders the
+                // reference first. Prefer a non-empty decoded string (whose buffer was
+                // actually read and validated as UTF-8) over an empty-string candidate.
                 let mut offsets = vec![0u64];
                 if let Some(alt) = size.checked_add(ptr_width as u64)
                     && payload_size >= alt
                 {
                     offsets.push(ptr_width as u64);
                 }
+                let mut empty_fallback = None;
                 for offset in offsets {
                     let Some(at) = data.checked_add(offset) else {
                         continue;
@@ -473,10 +544,15 @@ impl Session
                     if let Some(message) =
                         decode_string(&bytes, ty, &types, endian, &mut |addr, len| self.read_memory(addr, len).ok())
                     {
-                        return Some(message);
+                        if !message.is_empty() {
+                            return Some(message);
+                        }
+                        if empty_fallback.is_none() {
+                            empty_fallback = Some(message);
+                        }
                     }
                 }
-                None
+                empty_fallback
             }
             PanicPayloadKind::Other => None,
         }
@@ -508,6 +584,14 @@ impl Session
                 .and_then(|id| self.breakpoints.get(id))
                 .is_some_and(|entry| entry.info.enabled)
     }
+}
+
+/// Whether a cached panic-entry scan matches a currently listed image at the same load
+/// address. Images with `Absent` build ids are keyed by load address across stops so
+/// `sync_panic_hooks` does not rescan them on every stop.
+fn same_scanned_image(cached: BuildIdentity, reported: BuildIdentity) -> bool
+{
+    same_build(cached, reported) || (cached == BuildIdentity::Absent && reported == BuildIdentity::Absent)
 }
 
 /// Find the first type matching one of `names` (in priority order) across `images`.

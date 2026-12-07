@@ -702,6 +702,7 @@ impl Session
     fn release_sites(&mut self, owner: LogicalBreakpointId, addresses: &[Address]) -> Result<()>
     {
         let mut released: Vec<(BreakpointEntry, bool)> = Vec::new();
+        let mut demoted_panics: Vec<(Address, bool)> = Vec::new();
         for &address in addresses {
             let others = self
                 .logical
@@ -716,7 +717,7 @@ impl Session
                 continue;
             }
             if self.is_panic_trap(address) {
-                self.panic_hooks.demote_owner(address, shared);
+                demoted_panics.push((address, shared));
                 continue;
             }
             let Some(id) = self.breakpoints.id_for_kind(address, BreakpointKind::Software) else {
@@ -745,6 +746,9 @@ impl Session
             } else {
                 self.breakpoints.remove(entry.info.id);
             }
+        }
+        for (address, shared) in demoted_panics {
+            self.panic_hooks.demote_owner(address, shared);
         }
         Ok(())
     }

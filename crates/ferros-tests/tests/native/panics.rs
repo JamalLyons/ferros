@@ -198,6 +198,39 @@ fn panic_stops_after_user_breakpoint_and_step()
     });
 }
 
+/// Stepping over (`next`) a function call that panics stops with `StopEvent::Panic`
+/// when break-on-panic is enabled.
+#[test]
+fn step_over_panicking_call_stops_with_panic()
+{
+    harness::run(|t| {
+        let fixture = fixture!("panics");
+        let call_line = fixture.marker_line("call_formatted");
+        let panic_line = fixture.marker_line("formatted_panic");
+        let mut d = t.launch_with_args(&fixture, &["--after-breakpoint"]);
+
+        d.set_breakpoint(BreakpointLocation::Line {
+            file: "panics.rs".to_owned(),
+            line: call_line,
+        })
+        .expect("set_breakpoint at call_formatted");
+        d.set_break_on_panic(true).expect("enable break_on_panic");
+
+        d.resume().expect("resume to call_formatted");
+        let stop = d.wait(Some(TIMEOUT)).expect("wait bp").expect("bp stop");
+        assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+
+        d.step_over().expect("step_over panicking call");
+        let panic_stop = d.wait(Some(TIMEOUT)).expect("wait panic").expect("panic stop");
+        let StopEvent::Panic { thread, message, .. } = panic_stop else {
+            panic!("expected StopEvent::Panic while stepping over panicking call, got {panic_stop:?}");
+        };
+        assert_eq!(message.as_deref(), Some("boom 7"));
+        let (_, origin) = d.panic_origin(thread).expect("panic_origin").expect("user origin frame");
+        assert_eq!(origin.line, Some(panic_line), "{origin:?}");
+    });
+}
+
 /// A3: With break-on-panic off (default), caught and uncaught panics run straight to their
 /// normal exit without stopping.
 #[test]

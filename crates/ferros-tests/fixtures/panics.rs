@@ -88,7 +88,7 @@ fn main()
         }
         "--after-breakpoint" => {
             let value = before_panic(7);
-            trigger_formatted(value);
+            trigger_formatted(value); // BREAK: call_formatted
         }
         other => panic!("unknown mode: {other}"),
     }

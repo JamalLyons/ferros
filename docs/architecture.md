@@ -516,13 +516,17 @@ Every initializer installs the tracing subscriber first and the `log` bridge sec
 
 ### Breakpoint Flow
 
-1. **User requests breakpoint**: Via CLI or API
-2. **Create request**: `BreakpointRequest::Software { address }`
-3. **Add breakpoint**: `session.add_breakpoint(request)`
-4. **Session installs**: reads the original instruction with `Backend::read_memory`, writes the trap from `Arch::trap_instruction` with `Backend::write_memory`, and stores the original bytes in its table
-5. **Process hits breakpoint**: the kernel delivers an exception to the backend, which stops every thread
-6. **Session receives event**: `Session::wait` returns `StopEvent::Breakpoint { thread, pc }` and records the hit; memory reads through `Session::read_memory` transparently hide the trap bytes
-7. **Step over on resume**: `Session::resume` coordinates serial step-over (`stepping.rs`), restoring the original bytes, executing one instruction via hardware single-step while keeping other threads suspended, re-arming the trap, and resuming execution
+The path of `break <location>` in the REPL to its `stopped:` banner. Each step names the function where a breakpoint stops on that path. JSON-lines and `ferros rpc` run the same REPL commands (step 1); DAP `setBreakpoints` starts at step 2.
+
+1. **Parse**: `parse_location` ([`repl/commands/breakpoints.rs`](../crates/ferros/src/repl/commands/breakpoints.rs)) turns the text into a `BreakpointLocation` (function, `file:line`, or address).
+2. **Request**: `Controller::set_breakpoint` ([`handle.rs`](../crates/ferros-controller/src/handle.rs)) sends `Request::SetBreakpoint` to the controller's worker thread, which owns the `Session`.
+3. **Resolve**: `Session::set_breakpoint` ([`session/breakpoints.rs`](../crates/ferros-core/src/session/breakpoints.rs)) records a logical breakpoint and calls `resolve_location` ([`session/location.rs`](../crates/ferros-core/src/session/location.rs)), which maps the location to sites (addresses) in the main executable.
+4. **Install**: `insert_sites` calls `add_software_breakpoint` per site: it reads the original instruction with `Backend::read_memory`, writes `Arch::trap_instruction` with `Backend::write_memory`, and stores the original bytes in the `BreakpointStore`. `Session::add_breakpoint(BreakpointRequest::Software { address })` is the raw-address entry to the same function.
+5. **Wait**: on `continue`, the worker resumes the target and waits in `Session::wait`, called from `Worker::wait_slice` ([`worker.rs`](../crates/ferros-controller/src/worker.rs)).
+6. **Trap**: the target executes the trap. On macOS the kernel sends an `EXC_BREAKPOINT` message to the backend's exception thread, where `hold_exception` ([`exception/stops.rs`](../crates/ferros-macos/src/exception/stops.rs)) reads the pc and builds `StopEvent::Breakpoint { thread, pc }`; every thread is stopped. `Session::wait` returns it and records the hit. Memory reads through `Session::read_memory` hide the trap bytes.
+7. **Publish**: `Worker::publish_stop` sends `ControllerEvent::Stopped` to the front ends.
+8. **Banner**: the REPL's `describe_stop` and `with_position` ([`repl/output.rs`](../crates/ferros/src/repl/output.rs)) print `stopped: breakpoint <id> at <pc>`, the function and `file:line`, and the source line.
+9. **Step over on resume**: `Session::resume` coordinates serial step-over (`stepping.rs`), restoring the original bytes, executing one instruction via hardware single-step while keeping other threads suspended, re-arming the trap, and resuming execution
 
 ---
 

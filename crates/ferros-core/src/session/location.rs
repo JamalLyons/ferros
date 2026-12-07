@@ -1,9 +1,10 @@
 //! Breakpoint locations: what a user asks for, and the addresses it resolves to.
 //!
 //! A [`BreakpointLocation`] is a source line, a function name or a raw address. The
-//! session resolves it against the main executable's debug info (the image the backend
-//! marks as the main executable, wherever it is listed, which is where a Rust program's own
-//! code and its statically linked `std` live) into one [`BreakpointSite`] per address:
+//! session resolves it against the debug info of every loaded image that has some into
+//! one [`BreakpointSite`] per address. The main executable (the image the backend marks as
+//! the main executable, wherever it is listed, which is where a Rust program's own code and
+//! its statically linked `std` live) is searched first, then each library in list order:
 //!
 //! - `file:line` takes every statement address of the first line at or after `line` that
 //!   has code ([`BinaryImage::line_addresses`]). The line used is reported, so a line with
@@ -11,6 +12,24 @@
 //! - A function name takes the post-prologue address of every matching function
 //!   ([`BinaryImage::function_addresses`]), one per generic instantiation.
 //! - An address is used as is.
+//!
+//! Matches in several images are one result, by the rules of a single image: a query that
+//! matches two different source files, or two different function paths, across images is
+//! ambiguous (unless one of the paths is the whole function name), and the error lists
+//! every candidate. One file or function path found in several images resolves in the main
+//! executable alone when it is one of them: a library's copy of the program's code (a
+//! statically linked `std`, a source file compiled into both) does not add sites to a
+//! breakpoint the program already resolves, so what resolves in the main executable is
+//! unchanged by the libraries it loads. Otherwise every library holding it gets its sites.
+//! Each site names the library it is in ([`BreakpointSite::image`]); a site in the main
+//! executable names none.
+//!
+//! A library is searched only when its mapped header was read and its file has source
+//! debug information. Each library is loaded through the same per-image cache as a
+//! backtrace (kept while the same build stays mapped, see `session/images.rs`), so a
+//! library without debug info is read once and then skipped, and an image whose header
+//! the format could not map (system libraries in a shared region) is never read. The
+//! search is per image, so it can be repeated for one image the loader adds later.
 //!
 //! A list that marks no image as the main executable resolves no file or function
 //! location: a library is never searched in its place.
@@ -23,13 +42,16 @@
 //! function location reads the image list once: its sites are positioned in the symbol
 //! request that found them, without enumerating the images again per site.
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::Session;
 use crate::error::{DebuggerError, Result};
+use crate::symbols::functions::normalized_path;
 use crate::symbols::lines::normalize_path;
-use crate::symbols::{BinaryImage, SymbolFrame};
+use crate::symbols::{BinaryImage, LineAddresses, SourceLookupError, SymbolFrame};
 use crate::types::Address;
 
 /// Where a user asked for a breakpoint.
@@ -84,6 +106,17 @@ pub struct BreakpointSite
     pub address: Address,
     /// Function and source line of `address`.
     pub position: SourcePosition,
+    /// The library holding `address`, by the path the backend lists it under. `None` in
+    /// the main executable, or when no listed image holds the address.
+    pub image: Option<PathBuf>,
+}
+
+/// An image a file or function location is searched in: its symbols, and the path of the
+/// library it is (`None` for the main executable).
+struct SearchedImage
+{
+    library: Option<PathBuf>,
+    symbols: Arc<BinaryImage>,
 }
 
 impl Session
@@ -92,44 +125,51 @@ impl Session
     ///
     /// # Errors
     ///
-    /// [`DebuggerError::SourceLookup`] for an unknown or ambiguous file or function, a
-    /// line past the file's last line with code, or unreadable debug info; the main
-    /// image's symbol-loading error ([`DebuggerError::NoDebugInfo`],
-    /// [`DebuggerError::SymbolLoad`], [`DebuggerError::ImageMapping`]); or
-    /// [`DebuggerError::InvalidArgument`] when the process marks no image as its main
-    /// executable.
+    /// [`DebuggerError::SourceLookup`] for an unknown or ambiguous file or function (in
+    /// one image or across images), a line past the file's last line with code, or the main
+    /// image's unreadable debug info; the main image's symbol-loading error
+    /// ([`DebuggerError::NoDebugInfo`], [`DebuggerError::SymbolLoad`],
+    /// [`DebuggerError::ImageMapping`]); or [`DebuggerError::InvalidArgument`] when the
+    /// process marks no image as its main executable. A library's errors are never
+    /// reported: the library is skipped.
     pub(super) fn resolve_location(&mut self, location: &BreakpointLocation) -> Result<Vec<BreakpointSite>>
     {
         let mut sites = match location {
-            BreakpointLocation::Address(address) => vec![BreakpointSite {
-                address: *address,
-                position: self.position_at(*address, None),
-            }],
+            BreakpointLocation::Address(address) => {
+                let position = self.position_at(*address, None);
+                vec![BreakpointSite {
+                    address: *address,
+                    position,
+                    image: self.library_containing(*address),
+                }]
+            }
             BreakpointLocation::Line { file, line } => {
-                let found = self.main_image()?.line_addresses(file, *line)?;
-                found
-                    .addresses
-                    .iter()
-                    .map(|&address| {
+                let images = self.searched_images()?;
+                let found = line_addresses(&images, file, *line)?;
+                let mut sites = Vec::new();
+                for (library, found) in found {
+                    for &address in &found.addresses {
                         let position = self.position_in_request(address, Some((&found.file, found.line)));
-                        BreakpointSite { address, position }
-                    })
-                    .collect()
+                        sites.push(BreakpointSite {
+                            address,
+                            position,
+                            image: library.clone(),
+                        });
+                    }
+                }
+                sites
             }
             BreakpointLocation::Function(name) => {
-                let mut addresses: Vec<Address> = self
-                    .main_image()?
-                    .function_addresses(name)?
-                    .into_iter()
-                    .map(|function| function.after_prologue)
-                    .collect();
+                let images = self.searched_images()?;
+                let mut addresses = function_addresses(&images, name)?;
                 addresses.sort_unstable();
                 addresses.dedup();
                 addresses
                     .into_iter()
-                    .map(|address| BreakpointSite {
+                    .map(|(address, library)| BreakpointSite {
                         address,
                         position: self.position_in_request(address, None),
+                        image: library,
                     })
                     .collect()
             }
@@ -137,6 +177,43 @@ impl Session
         sites.sort_by_key(|site| site.address);
         sites.dedup_by_key(|site| site.address);
         Ok(sites)
+    }
+
+    /// The images a file or function location is searched in: the main executable
+    /// ([`main_image`](Self::main_image), whose errors are the caller's), then every
+    /// library with a mapped header and source debug information, in list order. All in
+    /// the one symbol request `main_image` starts.
+    fn searched_images(&mut self) -> Result<Vec<SearchedImage>>
+    {
+        let mut images = vec![SearchedImage {
+            library: None,
+            symbols: self.main_image()?,
+        }];
+        for (load_address, path) in self.library_images() {
+            if let Some(symbols) = self.library_debug_info(load_address, &path) {
+                images.push(SearchedImage {
+                    library: Some(path),
+                    symbols,
+                });
+            }
+        }
+        Ok(images)
+    }
+
+    /// The symbols of the library whose header is mapped at `load_address`, when its file
+    /// has source debug information; `None` otherwise, without an error. The file is
+    /// loaded at most once while the same build stays mapped (a failure is kept with the
+    /// stamp of its inputs, see `session/images.rs`), so a library without debug info is
+    /// not read again by the next location.
+    pub(super) fn library_debug_info(&mut self, load_address: Address, path: &std::path::Path) -> Option<Arc<BinaryImage>>
+    {
+        if let Err(error) = self.load_executable_for_address(load_address) {
+            tracing::debug!("not searching {} for breakpoints: {error}", path.display());
+            return None;
+        }
+        self.symbols
+            .image_for_address(load_address)
+            .filter(|symbols| symbols.has_debug_info())
     }
 
     /// The main executable's symbols (the image the backend marks as the main executable).
@@ -206,6 +283,126 @@ impl Session
             .map_or_else(SourcePosition::default, |symbolication| {
                 position_from(&symbolication.frames, prefer)
             })
+    }
+}
+
+/// Every statement address of `file:line` in `images` (the main executable first), per
+/// image with its library path, as [`BinaryImage::line_addresses`] finds them in one.
+///
+/// The images are one search: `file` must name one source path across them all; two
+/// different paths are [`SourceLookupError::AmbiguousFile`], like two in one image. The
+/// path's sites are the main executable's when it has the path, else those of every
+/// library that has it. An
+/// image where `file` names no path is skipped, and so is a library whose debug info cannot
+/// be read. When no image has code at or after `line`, the first such image's
+/// [`SourceLookupError::NoCodeAtOrAfterLine`] is returned.
+fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec<(Option<PathBuf>, LineAddresses)>>
+{
+    let mut found = Vec::new();
+    let mut paths = BTreeSet::new();
+    let mut no_code = None;
+    for image in images {
+        match image.symbols.line_addresses(file, line) {
+            Ok(addresses) => {
+                paths.insert(addresses.file.clone());
+                found.push((image.library.clone(), addresses));
+            }
+            Err(SourceLookupError::UnknownFile { .. }) => {}
+            Err(SourceLookupError::AmbiguousFile { candidates, .. }) => paths.extend(candidates),
+            Err(SourceLookupError::NoCodeAtOrAfterLine {
+                file: path,
+                line,
+                last_line,
+            }) => {
+                paths.insert(path.clone());
+                no_code.get_or_insert(SourceLookupError::NoCodeAtOrAfterLine {
+                    file: path,
+                    line,
+                    last_line,
+                });
+            }
+            Err(error) if image.library.is_none() => return Err(error.into()),
+            Err(error) => skip_library(image, &error),
+        }
+    }
+    if paths.len() > 1 {
+        return Err(SourceLookupError::AmbiguousFile {
+            query: file.to_owned(),
+            candidates: paths.into_iter().collect(),
+        }
+        .into());
+    }
+    if found.is_empty() {
+        let error = no_code.unwrap_or_else(|| SourceLookupError::UnknownFile { query: file.to_owned() });
+        return Err(error.into());
+    }
+    prefer_main_executable(&mut found, |(library, _)| library.is_none());
+    Ok(found)
+}
+
+/// The post-prologue address of every function matching `name` in `images` (the main
+/// executable first), with the library path of each, as
+/// [`BinaryImage::function_addresses`] finds them in one.
+///
+/// The images are one search: matches with more than one distinct path across them are
+/// [`SourceLookupError::AmbiguousFunction`] unless one of the paths is the whole of `name`,
+/// which is then kept alone, as in one image. The path's sites are the main executable's
+/// when it has the path, else those of every library that has it. An image where
+/// nothing matches is skipped, and so is a library whose debug info cannot be read.
+fn function_addresses(images: &[SearchedImage], name: &str) -> Result<Vec<(Address, Option<PathBuf>)>>
+{
+    let mut found = Vec::new();
+    let mut paths = BTreeSet::new();
+    for image in images {
+        match image.symbols.function_addresses(name) {
+            Ok(functions) => {
+                for function in functions {
+                    paths.insert(function.path.clone());
+                    found.push((function, image.library.clone()));
+                }
+            }
+            Err(SourceLookupError::UnknownFunction { .. }) => {}
+            Err(SourceLookupError::AmbiguousFunction { candidates, .. }) => paths.extend(candidates),
+            Err(error) if image.library.is_none() => return Err(error.into()),
+            Err(error) => skip_library(image, &error),
+        }
+    }
+    if paths.len() > 1 {
+        let wanted = normalized_path(name).filter(|wanted| paths.contains(wanted));
+        let Some(wanted) = wanted else {
+            return Err(SourceLookupError::AmbiguousFunction {
+                query: name.to_owned(),
+                candidates: paths.into_iter().collect(),
+            }
+            .into());
+        };
+        found.retain(|(function, _)| function.path == wanted);
+    }
+    if found.is_empty() {
+        return Err(SourceLookupError::UnknownFunction { query: name.to_owned() }.into());
+    }
+    prefer_main_executable(&mut found, |(_, library)| library.is_none());
+    Ok(found
+        .into_iter()
+        .map(|(function, library)| (function.after_prologue, library))
+        .collect())
+}
+
+/// Keep only the main executable's matches when there are any (see the module
+/// documentation): `found` holds matches of one path, and `in_main` tells which are the
+/// main executable's.
+fn prefer_main_executable<T>(found: &mut Vec<T>, in_main: impl Fn(&T) -> bool)
+{
+    if found.iter().any(&in_main) {
+        found.retain(in_main);
+    }
+}
+
+/// Log why a library is left out of a location's search.
+fn skip_library(image: &SearchedImage, error: &SourceLookupError)
+{
+    if let Some(library) = &image.library {
+        tracing::debug!("not searching {} for breakpoints: {error}", library.display());
     }
 }
 

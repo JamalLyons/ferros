@@ -78,6 +78,10 @@ pub struct BreakpointSite
     pub file: Option<String>,
     /// Its 1-based line, when known.
     pub line: Option<u32>,
+    /// The library holding it, by its loader-reported path. Absent for a site in the main
+    /// executable (added after v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 impl From<&ferros_core::BreakpointSite> for BreakpointSite
@@ -89,6 +93,7 @@ impl From<&ferros_core::BreakpointSite> for BreakpointSite
             function: site.position.function.clone(),
             file: site.position.file.clone(),
             line: site.position.line,
+            image: site.image.as_ref().map(|path| path.display().to_string()),
         }
     }
 }

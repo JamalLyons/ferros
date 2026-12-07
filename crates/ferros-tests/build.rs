@@ -1,6 +1,6 @@
 //! Builds the assembly and C code linked into individual arm64 macOS fixtures, plus
 //! the dynamic library loaded by the `dyld_aliases` fixture, the standalone packed-DWARF fixture,
-//! and the optimized `inlined_calls` fixture.
+//! the optimized `inlined_calls` fixture, and the `shared_lib` fixture with its Rust library.
 //!
 //! It also selects the compiler that builds the value fixtures, the debuggees of the
 //! formatter tests. Cargo builds every fixture with the pinned toolchain. With
@@ -73,6 +73,12 @@ const INLINED_FLAGS: &[&str] = &[
     "-Csplit-debuginfo=packed",
 ];
 
+const SHARED_LIB_LIBRARY_SOURCE: &str = "fixtures/shared_lib/lib.rs";
+const SHARED_LIB_MAIN_SOURCE: &str = "fixtures/shared_lib/main.rs";
+/// Flags for both halves of the `shared_lib` fixture: unoptimized, DWARF in a dSYM next to
+/// each file, so the session finds the library's debug info as it finds the program's.
+const SHARED_LIB_FLAGS: &[&str] = &["--edition", "2024", "-g", "-Copt-level=0", "-Csplit-debuginfo=packed"];
+
 /// Value-named fixtures that always use the pinned toolchain. The packed-DWARF fixture
 /// tests one rustc's compilation-unit layout (#415), not the formatters.
 const PINNED_FIXTURES: &[&str] = &["values_packed"];
@@ -122,6 +128,8 @@ fn main()
     println!("cargo::rerun-if-changed={ALIAS_LIBRARY_SOURCE}");
     println!("cargo::rerun-if-changed={PACKED_SOURCE}");
     println!("cargo::rerun-if-changed={INLINED_SOURCE}");
+    println!("cargo::rerun-if-changed={SHARED_LIB_LIBRARY_SOURCE}");
+    println!("cargo::rerun-if-changed={SHARED_LIB_MAIN_SOURCE}");
     println!("cargo::rerun-if-env-changed={TOOLCHAIN_VAR}");
     println!("cargo::rustc-check-cfg=cfg(fixture_rustc_at_least, values(any()))");
 
@@ -144,6 +152,7 @@ fn main()
     if os == "macos" {
         build_rustc_fixture(&out_dir, "values_packed", PACKED_SOURCE, PACKED_FLAGS);
         build_rustc_fixture(&out_dir, "inlined_calls", INLINED_SOURCE, INLINED_FLAGS);
+        build_shared_lib_fixture(&out_dir);
     }
     if os != "macos" || arch != "aarch64" {
         if toolchain.is_some() {
@@ -220,6 +229,56 @@ fn build_rustc_fixture(out_dir: &Path, name: &str, source: &str, flags: &[&str])
         .unwrap_or_else(|err| panic!("run rustc to build {source}: {err}"));
     assert!(status.success(), "rustc failed to build {source}: {status}");
     println!("cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-{name}={}", binary.display());
+}
+
+/// Build the `shared_lib` fixture (#598): `fixtures/shared_lib/lib.rs` as the `cdylib`
+/// `libshared_lib.dylib`, and `fixtures/shared_lib/main.rs` linked against it, both with
+/// the pinned `rustc`. The library lives in its own directory of `OUT_DIR`, which the
+/// program names as its run path; the program is staged like any fixture, the library is
+/// loaded where it was built. Each gets its dSYM next to it.
+fn build_shared_lib_fixture(out_dir: &Path)
+{
+    let rustc = env::var_os("RUSTC").expect("RUSTC is set by cargo");
+    let target = env::var_os("TARGET").expect("TARGET is set by cargo");
+    let library_dir = out_dir.join("shared_lib");
+    fs::create_dir_all(&library_dir).unwrap_or_else(|err| panic!("create {}: {err}", library_dir.display()));
+    let library = library_dir.join("libshared_lib.dylib");
+    let status = Command::new(&rustc)
+        .arg("--target")
+        .arg(&target)
+        .args(["--crate-type", "cdylib", "--crate-name", "shared_lib"])
+        .args(SHARED_LIB_FLAGS)
+        .arg("-Clink-arg=-Wl,-install_name,@rpath/libshared_lib.dylib")
+        .arg(SHARED_LIB_LIBRARY_SOURCE)
+        .arg("-o")
+        .arg(&library)
+        .status()
+        .unwrap_or_else(|err| panic!("run rustc to build {SHARED_LIB_LIBRARY_SOURCE}: {err}"));
+    assert!(
+        status.success(),
+        "rustc failed to build {SHARED_LIB_LIBRARY_SOURCE}: {status}"
+    );
+
+    let binary = out_dir.join("ferros-fixture-shared_lib");
+    let status = Command::new(&rustc)
+        .arg("--target")
+        .arg(&target)
+        .args(["--crate-type", "bin", "--crate-name", "shared_lib_main"])
+        .args(SHARED_LIB_FLAGS)
+        .arg("-L")
+        .arg(&library_dir)
+        .args(["-l", "dylib=shared_lib"])
+        .arg(format!("-Clink-arg=-Wl,-rpath,{}", library_dir.display()))
+        .arg(SHARED_LIB_MAIN_SOURCE)
+        .arg("-o")
+        .arg(&binary)
+        .status()
+        .unwrap_or_else(|err| panic!("run rustc to build {SHARED_LIB_MAIN_SOURCE}: {err}"));
+    assert!(status.success(), "rustc failed to build {SHARED_LIB_MAIN_SOURCE}: {status}");
+    println!(
+        "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-shared_lib={}",
+        binary.display()
+    );
 }
 
 /// A `rustc` release, as `rustc -vV` reports it.

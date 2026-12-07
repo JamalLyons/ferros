@@ -61,7 +61,7 @@
 //! - `---- FunctionAddress ----`: a lookup result.
 //! - `---- FunctionIndex ----`: built by `FunctionIndex::build` from `index_die`, `resolve_name`,
 //!   `function_code`, `entry_base`, and `after_prologue`.
-//! - `---- Name normalization ----`: `normalize`, `normalize_type`, `split_top`, `strip_generics`.
+//! - `---- Name normalization ----`: `normalized_path`, `normalize`, `normalize_type`, `split_top`, `strip_generics`.
 //! - `---- impl BinaryImage ----`: `function_name_at`, `function_index`, `function_addresses`, `function_containing`.
 //! - `---- Tests ----`: tests in `mod tests`.
 
@@ -608,6 +608,14 @@ fn after_prologue(lines: &LineIndex, entry: u64, end: u64) -> u64
 }
 
 // ---- Name normalization ----
+/// `name` normalized as a query is (see the module documentation), segments joined with
+/// `::`: the spelling of [`FunctionAddress::path`] that matches the whole of `name`. `None`
+/// for an empty or malformed name.
+pub(crate) fn normalized_path(name: &str) -> Option<String>
+{
+    normalize(name).map(|path| path.join("::"))
+}
+
 /// Normalize a demangled function name or a query to path segments (see the module
 /// documentation). `None` for an empty or malformed name: an empty segment, unbalanced
 /// brackets, or nothing left after removing generic arguments.

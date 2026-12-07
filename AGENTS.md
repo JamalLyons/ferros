@@ -33,7 +33,7 @@ Read before changing engine behavior; module docs carry the contracts. One line 
 | `session::breakpoints` | `ferros-core/src/session/breakpoints.rs` | Software breakpoints (file, function, address). |
 | `session::stepping` | `ferros-core/src/session/stepping.rs` | Serial step-over of software breakpoints. |
 | `session::line_stepping` | `ferros-core/src/session/line_stepping.rs` | Source-line step over, into, out. |
-| `session::location` | `ferros-core/src/session/location.rs` | `BreakpointLocation` to sites in the main executable. |
+| `session::location` | `ferros-core/src/session/location.rs` | `BreakpointLocation` to sites in the main executable and loaded libraries with debug info. |
 | `session::stack` | `ferros-core/src/session/stack.rs` | `Session::stack_trace_with_registers`. |
 | `session::variables` and `values` | `ferros-core/src/session/variables.rs`, `ferros-core/src/values/` | Arguments, locals, typed values, value trees. |
 | `Controller` | `ferros-controller/src/` | Worker owns `Session`. Drop kills a launch and detaches a stopped attach; a running attach is interrupted and detached by `Session`'s drop. |

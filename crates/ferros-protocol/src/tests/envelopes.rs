@@ -61,6 +61,7 @@ fn response_breakpoint()
                 function: Some("demo::main".into()),
                 file: Some("/abs/src/main.rs".into()),
                 line: Some(42),
+                image: None,
             }],
         }),
     );

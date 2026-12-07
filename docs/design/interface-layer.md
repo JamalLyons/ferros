@@ -354,7 +354,7 @@ Mirrors `LogicalBreakpoint`, `BreakpointLocation`, and `BreakpointSite` (`crates
 | `enabled` | `bool` | Whether the breakpoint is enabled (armed once resolved if pending). `false` after a failed re-arm may leave some sites still trapping. |
 | `hit_count` | `u64` | Total stops across its sites while enabled. |
 | `pending` | `string \| null` | `null` when resolved; reason string when unresolved. |
-| `sites` | `BreakpointSite[]` | Resolved traps: `{ "address": string, "function": string \| null, "file": string \| null, "line": u32 \| null }`. |
+| `sites` | `BreakpointSite[]` | Resolved traps: `{ "address": string, "function": string \| null, "file": string \| null, "line": u32 \| null, "image"?: string }`. `image` (added by #598) is the loader path of the library holding a site and is absent for a site in the main executable. |
 
 ```json
 {

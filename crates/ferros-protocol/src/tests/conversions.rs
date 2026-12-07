@@ -122,6 +122,7 @@ fn stop_with_details_and_policy()
             site: ferros_core::BreakpointSite {
                 address: Address::new(0x1_0000_3e20),
                 position: position(),
+                image: None,
             },
         }),
         pc: None,
@@ -327,12 +328,21 @@ fn breakpoint_from_logical_breakpoint()
         sites: vec![ferros_core::BreakpointSite {
             address: Address::new(0x1_0000_3e10),
             position: position(),
+            image: None,
         }],
         pending: None,
     };
     golden(
         &Breakpoint::from(&logical),
         r#"{"id":2,"location":{"kind":"function","function":"demo::compute"},"enabled":true,"hit_count":1,"pending":null,"sites":[{"address":"0x100003e10","function":"demo::compute","file":"/src/main.rs","line":42}]}"#,
+    );
+    // Issue #598: a site in a library names it; one in the main executable (above) has no
+    // `image` key, so v1 output is unchanged.
+    let mut in_library = logical.clone();
+    in_library.sites[0].image = Some("/app/libshared.so".into());
+    golden(
+        &Breakpoint::from(&in_library),
+        r#"{"id":2,"location":{"kind":"function","function":"demo::compute"},"enabled":true,"hit_count":1,"pending":null,"sites":[{"address":"0x100003e10","function":"demo::compute","file":"/src/main.rs","line":42,"image":"/app/libshared.so"}]}"#,
     );
     for location in [
         ferros_core::BreakpointLocation::Line {

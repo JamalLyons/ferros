@@ -14,7 +14,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `breakpoints.rs`: software-breakpoint table (file, function, address), and `BreakpointBuilder::install`.
 - `stepping.rs`: step-over of software breakpoints.
 - `line_stepping.rs`: source-line step over, into, and out.
-- `location.rs`: `BreakpointLocation` to sites in the main executable.
+- `location.rs`: `BreakpointLocation` to sites in the main executable and loaded libraries with debug info.
 - `stack.rs`: `Session::stack_trace_with_registers`.
 - `frames.rs`: selected frame (`Session::select_frame`, `Session::select_frame_at`).
 - `variables.rs`: `Session::frame_variables` and `Session::selected_frame_variables`.

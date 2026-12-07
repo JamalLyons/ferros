@@ -283,6 +283,35 @@ impl Session
         }
     }
 
+    /// Load addresses and loader-reported paths of the libraries a source location is
+    /// searched in besides the main executable, in list order, after
+    /// [`load_images`](Self::load_images): every image not marked as the main executable
+    /// whose mapped header was read.
+    ///
+    /// An image whose header could not be mapped is left out without reading its file. On
+    /// a platform whose system libraries share one mapped region, those have no mapping
+    /// here (see [`load_images`](Self::load_images)), so they cost nothing.
+    pub(super) fn library_images(&self) -> Vec<(Address, PathBuf)>
+    {
+        self.loaded_images
+            .iter()
+            .filter(|image| image.role != ImageRole::MainExecutable && image.mapping.is_ok())
+            .map(|image| (Address::new(image.descriptor.load_address), image.descriptor.path.clone()))
+            .collect()
+    }
+
+    /// The loader-reported path of the library whose mapped segments hold `address`, after
+    /// [`load_images`](Self::load_images). `None` in the main executable, or outside every
+    /// mapped image.
+    pub(super) fn library_containing(&self, address: Address) -> Option<PathBuf>
+    {
+        self.loaded_images
+            .iter()
+            .find(|image| image.mapping.as_ref().is_ok_and(|mapping| mapping.contains(address)))
+            .filter(|image| image.role != ImageRole::MainExecutable)
+            .map(|image| image.descriptor.path.clone())
+    }
+
     /// Refresh mappings without requesting DWARF or reading image files. Images whose
     /// mapped header has no segment at file offset zero (for example system libraries the
     /// loader maps from a shared region) stay unmapped, which is harmless here.

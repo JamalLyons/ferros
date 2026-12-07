@@ -493,7 +493,8 @@ pub struct LoadedImage
     pub build_id: BuildIdentity,
     /// Whether the adapter knows this image is the main executable. File and function
     /// breakpoints resolve in the image marked [`ImageRole::MainExecutable`], wherever
-    /// it appears in the list; a list without one resolves none.
+    /// it appears in the list, and in the libraries with debug info after it; a list
+    /// without one resolves none.
     pub role: ImageRole,
 }
 

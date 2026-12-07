@@ -8,7 +8,7 @@
 # `.dSYM` bundle that Cargo writes next to the binary. This script dumps the bundle's
 # DWARF file when one exists, and otherwise dumps the binary with a note on stderr.
 # Fixtures are Cargo bin targets under the target directory (from `cargo metadata`);
-# `values_packed` and `inlined_calls` are built by build.rs into Cargo's build-script OUT_DIR instead.
+# `values_packed`, `inlined_calls` and `shared_lib` are built by build.rs into Cargo's build-script OUT_DIR instead.
 #
 # Usage: scripts/dwarfdump.sh TARGET [llvm-dwarfdump args...]
 

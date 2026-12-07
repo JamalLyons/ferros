@@ -224,7 +224,8 @@ fn breakpoints(text: &mut String, breakpoints: &[Breakpoint])
     }
 }
 
-/// One line for a site: `<address>` followed by `: <position>` when that is known.
+/// One line for a site: `<address>` followed by `: <position>` when that is known, and
+/// ` in <library file name>` for a site outside the main executable.
 fn site_line(site: &BreakpointSite) -> String
 {
     let position = SourcePosition {
@@ -233,11 +234,19 @@ fn site_line(site: &BreakpointSite) -> String
         line: site.line,
     };
     let described = describe_position(&position);
-    if described.is_empty() {
+    let mut text = if described.is_empty() {
         site.address.to_string()
     } else {
         format!("{}: {described}", site.address)
+    };
+    if let Some(image) = &site.image {
+        let name = std::path::Path::new(image)
+            .file_name()
+            .map_or_else(|| image.clone(), |name| name.to_string_lossy().into_owned());
+        text.push_str(" in ");
+        text.push_str(&name);
     }
+    text
 }
 
 /// `<function> at <file>:<line>`, or the parts of it that are known; empty when none is.

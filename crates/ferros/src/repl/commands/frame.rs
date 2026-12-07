@@ -32,8 +32,8 @@ impl ReplCommand for Frame
     {
         "frame [n]\n\nWith no argument, print the selected frame. With n, select that frame (0 is the innermost; inline \
          frames count, as in 'backtrace') and print it. The line matches one 'backtrace' line, including the '*' that marks \
-         the selected frame. A stop selects the frame of the function its banner names: frame 0, or the first frame after \
-         the callees inlined at the pc. Continue, a step, and 'thread' return the selection to frame 0."
+         the selected frame. A stop selects the frame of the function its banner names: frame 0, or the frame behind \
+         the callees inlined in front of it at the pc. Continue, a step, and 'thread' return the selection to frame 0."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult

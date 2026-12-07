@@ -318,7 +318,7 @@ and `static_variable` in [`session/statics.rs`](../crates/ferros-core/src/sessio
 Frame selection ([`session/frames.rs`](../crates/ferros-core/src/session/frames.rs):
 `select_frame`, back to frame 0 after each stop, resume and thread switch, and
 `select_frame_at`, which the controller calls on each stop it publishes to select the frame
-the stop's position names, after any inlined callees) picks the frame they read.
+the stop's position names, behind any callees inlined in front of it) picks the frame they read.
 The REPL's `frame`, `up`, `down`, `locals`, `print` and `globals` commands
 (`crates/ferros/src/repl/commands/frame.rs`, `values.rs`, `globals.rs`) only call these;
 [`walkthrough.md`](walkthrough.md) shows them on a real program.

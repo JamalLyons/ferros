@@ -94,7 +94,7 @@ integration tests to verify debugger functionality against real processes.
 ## Fixtures
 
 The crate defines thirty-eight fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
-`values_packed`, which `build.rs` compiles with `rustc` (see the value fixtures at the end).
+`values_packed` and `inlined_calls`, which `build.rs` compiles with `rustc` (see their entries).
 `fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture
 table lists every `fixtures/*.rs`; update this list with it.
 
@@ -221,7 +221,7 @@ just dwarfdump values_basic --name=main      # one DIE
 
 `TARGET` is a fixture name (`values_basic` or `ferros-fixture-values_basic`), or a path to a binary or `.dSYM`.
 Linked binaries keep only a debug map to their object files, so the script dumps the DWARF inside the `.dSYM` next to the binary (Cargo writes it); without one it warns and dumps the binary.
-It finds binaries through `cargo metadata`, including `values_packed`, which `build.rs` writes into the build-script output directory (the newest copy wins).
+It finds binaries through `cargo metadata`, including `values_packed` and `inlined_calls`, which `build.rs` writes into the build-script output directory (the newest copy wins).
 An unbuilt fixture exits non-zero naming `cargo test -p ferros-tests --no-run` (`cargo nextest run` with `--no-run` builds the same fixtures).
 The fixtures `FERROS_FIXTURE_TOOLCHAIN` builds are not covered; pass their path.
 

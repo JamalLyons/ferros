@@ -22,6 +22,11 @@ use crate::types::StackFrame;
 /// its physical frame. A longer chain is searched only as far as this.
 const INLINE_CHAIN_LIMIT: usize = 64;
 
+/// Logical frames read first when looking for a position's frame. Most inline chains end in
+/// their physical frame within this many; a longer one is read again with twice as many,
+/// up to [`INLINE_CHAIN_LIMIT`], so a stop does not walk the callers' frames.
+const INLINE_CHAIN_FIRST: usize = 8;
+
 impl Session
 {
     /// Forget a frame chosen for the previous stop or thread.
@@ -83,7 +88,15 @@ impl Session
     {
         self.require_stopped()?;
         self.selected_or_error()?;
-        let frames = self.stack_trace(INLINE_CHAIN_LIMIT)?;
+        let mut limit = INLINE_CHAIN_FIRST;
+        let frames = loop {
+            let frames = self.stack_trace(limit)?;
+            let chain_ends = frames.iter().any(|frame| !frame.is_inlined());
+            if chain_ends || frames.len() < limit || limit >= INLINE_CHAIN_LIMIT {
+                break frames;
+            }
+            limit = limit.saturating_mul(2).min(INLINE_CHAIN_LIMIT);
+        };
         let index = frame_at(&frames, position).unwrap_or(0);
         self.selected_frame = index;
         Ok(index)

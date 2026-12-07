@@ -235,7 +235,11 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 
     let (script, mut target, stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
-        Commands::Dap { port } => return run_dap(logging, level, format, port),
+        Commands::Dap { port } => {
+            // Before any client `launch` or `attach`, and on stderr so DAP stdout stays a protocol stream.
+            platform::warn_if_missing_debugger_entitlement();
+            return run_dap(logging, level, format, port);
+        }
         command => session_parts(command, json),
     };
 
@@ -470,6 +474,8 @@ fn run_session(
     // At the prompt Ctrl-C is a raw-mode key, handled by the editor itself.
     let interrupt = repl::interrupt::install();
     let launched = matches!(target, Target::Launch(_));
+    // Before `task_for_pid`. Stderr only: `--json` and `ferros rpc` keep stdout for the wire format.
+    platform::warn_if_missing_debugger_entitlement();
     let started =
         create_session().and_then(|session| Debugger::start(session, target, platform::terminal_signals(), capture));
     let (mut debugger, message) = match started {

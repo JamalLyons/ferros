@@ -5,6 +5,28 @@ Rust toolchain and Xcode command-line tools available. Cargo's configured runner
 ad-hoc signs Ferros with its debugger entitlement; no sudo is needed. Developer
 Tools access must already be enabled (see the repository's contributor guide).
 
+`cargo run` below works because that runner signs a private copy and executes
+the copy. The copy is not `target/debug/ferros`. Any rebuild, including
+`cargo run -p ferros`, replaces `target/debug/ferros` with a binary whose
+signature has no `com.apple.security.cs.debugger` entitlement. Starting that
+file directly fails with `task_for_pid() failed with KERN_FAILURE`.
+
+Editor configs start a binary by path, so install a signed release build and
+point them at that path. A later debug rebuild does not replace it:
+
+```sh
+just install
+# default: ~/.cargo/bin/ferros
+# override: just install /other/path/ferros
+# or: FERROS_INSTALL_PATH=/other/path/ferros just install
+```
+
+To run the debug build directly instead, sign it again after each rebuild:
+
+```sh
+just sign-debugger target/debug/ferros
+```
+
 ## Build a small example project
 
 Create a standalone project in a fresh temporary directory. Packed debug information
@@ -173,7 +195,11 @@ executable's statics: `print GREETING` prints
 the statics whose qualified name contains the filter, with their runtime addresses.
 
 `down` returns to `add_one`, where `print value` shows the argument again. Any stop,
-`continue` or step resets the selection to frame 0. The last `continue` prints
+`continue` or step resets the selection. A stop selects the frame of the function its banner
+names: frame 0 here. In optimized code (`opt-level = 1` or more), frame 0 at a stop is often
+a callee inlined into that function, such as `core::hint::black_box` or an iterator's
+`next`. `backtrace` still lists it, marked `[inlined]`, and the `*` sits on the banner's
+function, the frame `locals` and `print` read. `down` selects the inlined callee. The last `continue` prints
 `hello 4 two 20 36 -1` and the exit status.
 
 `help print` lists the full path syntax: enum variant fields, indexes written as `0x10`

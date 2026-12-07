@@ -234,6 +234,20 @@ pub(super) fn evaluate_node(session: &mut Session, thread: ThreadId, index: usiz
     })
 }
 
+/// Select the frame that `event`'s reported position names ([`stop_details`]), so the
+/// variables a front end shows next are those of the function its stop banner names
+/// (#586). Best effort: a stop with no function, or an unwind that fails, leaves frame `0`.
+pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
+{
+    let position = stop_details(session, event).position;
+    if position.function.is_none() {
+        return;
+    }
+    if let Err(error) = session.select_frame_at(&position) {
+        tracing::debug!("no frame selected for the stop's position: {error}");
+    }
+}
+
 /// What the session knows about `event`.
 pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDetails
 {

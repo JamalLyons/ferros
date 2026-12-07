@@ -30,6 +30,7 @@ fn all_fixtures() -> Vec<Fixture>
         fixture!("hello"),
         fixture!("hot_loop"),
         fixture!("join_worker"),
+        fixture!("inlined_calls"),
         fixture!("long_jump"),
         fixture!("loop_counter"),
         fixture!("nested_calls"),
@@ -214,10 +215,18 @@ fn fixture_table_covers_every_source()
     assert_eq!(table, sources, "all_fixtures() must list every fixtures/*.rs");
 }
 
+/// Fixtures built optimized (`inlined_calls`, at `opt-level = 1`): their line table keeps
+/// rows of inlined `std` code at most pcs, so a marker's own line can have no row.
+const OPTIMIZED_FIXTURES: &[&str] = &["inlined_calls"];
+
+/// Every marker of an unoptimized fixture has rows on its own line, inside its function.
 #[test]
 fn every_marker_resolves_inside_its_function_and_maps_back()
 {
-    for fixture in all_fixtures() {
+    for fixture in all_fixtures()
+        .into_iter()
+        .filter(|fixture| !OPTIMIZED_FIXTURES.contains(&fixture.name()))
+    {
         let image = load(&fixture);
         let text = source(&fixture);
         let query = source_query(&fixture);

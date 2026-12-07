@@ -760,6 +760,7 @@ pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usiz
 pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::select_frame(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackFrame>
+pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::SourcePosition) -> ferros_core::error::Result<usize>
 pub fn ferros_core::session::Session::selected_frame(&self) -> usize
 pub fn ferros_core::session::Session::selected_stack_frame(&mut self) -> ferros_core::error::Result<ferros_core::StackFrame>
 impl ferros_core::session::Session
@@ -1709,6 +1710,7 @@ pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usiz
 pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::select_frame(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackFrame>
+pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::SourcePosition) -> ferros_core::error::Result<usize>
 pub fn ferros_core::session::Session::selected_frame(&self) -> usize
 pub fn ferros_core::session::Session::selected_stack_frame(&mut self) -> ferros_core::error::Result<ferros_core::StackFrame>
 impl ferros_core::session::Session

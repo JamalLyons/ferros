@@ -4,25 +4,24 @@
 
 `nvim-dap` can run `ferros dap` directly as an `executable` adapter over stdio.
 
-## 1. Build and Sign `ferros`
+## 1. Install a signed `ferros`
 
-The binary must carry the macOS debugger entitlement:
+Editors start the binary directly, so it needs the macOS debugger entitlement on that file. `just install` builds a release binary, signs it, and installs it to `~/.cargo/bin/ferros` (override with `just install /other/path` or `FERROS_INSTALL_PATH`). A later `cargo build` does not replace that copy. `target/debug/ferros` loses the entitlement on every rebuild; sign it with `just sign-debugger target/debug/ferros` only if you point Neovim at the debug build.
 
 ```sh
-cargo build -p ferros
-just sign-debugger target/debug/ferros
+just install
 ```
 
 ## 2. Configure `nvim-dap`
 
-Add the adapter and Rust configurations to your Neovim configuration, replacing `/path/to/ferros` with the path to your signed `ferros` binary:
+Add the adapter and Rust configurations to your Neovim configuration. Set `command` to the absolute path `just install` wrote (`echo ~/.cargo/bin/ferros`); a `~` in this string is not expanded:
 
 ```lua
 local dap = require("dap")
 
 dap.adapters.ferros = {
   type = "executable",
-  command = "/path/to/ferros",
+  command = "/Users/you/.cargo/bin/ferros",
   args = { "dap" },
 }
 

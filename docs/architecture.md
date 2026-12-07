@@ -149,7 +149,7 @@ ferros-core/src/
 │   ├── stack.rs        # Stack traces and symbolication
 │   ├── images.rs       # Loading the backend's image list into the symbol cache
 │   ├── exits.rs        # Non-local exits (panic landing pads, longjmp)
-│   ├── frames.rs       # Selected frame: select_frame, reset on stop and resume
+│   ├── frames.rs       # Selected frame: select_frame, select_frame_at, reset on stop and resume
 │   ├── variables.rs    # frame_variables, format_variable, format_path
 │   ├── value_tree.rs   # Value-tree nodes and per-stop handles: variable_node, expand_value
 │   └── statics.rs      # statics (globals) and static_variable (print fallback)
@@ -269,9 +269,11 @@ registers read through the `Backend`. It never runs target code.
   evaluates each variable's DWARF location expression or location list against the
   frame's `FrameRegisters` (the registers and canonical frame address that
   `Session::stack_trace_with_registers` recovered for that frame) and target memory. A
-  value it cannot read carries an `Unavailable` reason (optimized out, register unknown,
-  frame base unknown, unsupported DWARF location, a read over the 1 MiB raw limit, and so
-  on), which prints as `<unavailable: reason>`.
+  value it cannot read carries an `Unavailable` reason (optimized out, a register not
+  saved in this frame, frame base unknown, unsupported DWARF location, a read over the
+  1 MiB raw limit, and so on), which prints as `<unavailable: reason>`. An unrecovered
+  AArch64 register is named (`register x0 not saved in this frame`); a DWARF number this
+  engine does not name stays numeric (`DWARF register N not saved in this frame`).
 - **Type layer** ([`values/types/`](../crates/ferros-core/src/values/types/mod.rs)):
   one `TypeTable` per image, built on the first call to `BinaryImage::types` (defined in
   `values`, kept in the image's extension slot and dropped with the image). Building it
@@ -316,8 +318,9 @@ registers read through the `Backend`. It never runs target code.
 [`session/variables.rs`](../crates/ferros-core/src/session/variables.rs), and `statics`
 and `static_variable` in [`session/statics.rs`](../crates/ferros-core/src/session/statics.rs).
 Frame selection ([`session/frames.rs`](../crates/ferros-core/src/session/frames.rs):
-`select_frame`, back to frame 0 after each stop, resume and thread switch) picks the
-frame they read.
+`select_frame`, back to frame 0 after each stop, resume and thread switch, and
+`select_frame_at`, which the controller calls on each stop it publishes to select the frame
+the stop's position names, behind any callees inlined in front of it) picks the frame they read.
 The REPL's `frame`, `up`, `down`, `locals`, `print` and `globals` commands
 (`crates/ferros/src/repl/commands/frame.rs`, `values.rs`, `globals.rs`) only call these;
 [`walkthrough.md`](walkthrough.md) shows them on a real program.

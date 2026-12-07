@@ -32,6 +32,13 @@
 //!   requests (breakpoints, threads, frames, registers, memory, images, values, stop
 //!   details), so the worker can check what each does and a wire protocol can build each
 //!   from a message. The payloads are in `controller/inspect.rs`.
+//! - **Selected frame at a stop**: before it publishes a [`ControllerEvent::Stopped`], the
+//!   worker selects the frame of the function that stop's position names (the position
+//!   [`Request::StopDetails`] answers), with
+//!   [`Session::select_frame_at`](ferros_core::session::Session::select_frame_at). In
+//!   optimized code frame `0` is often an inlined callee; the front end's stop banner and
+//!   its `locals` and `print` then read the same frame. [`Status::selected_frame`] is that
+//!   index; backtraces still list every frame from `0`.
 //! - **Waiting**: while the program runs, the worker waits in slices of
 //!   [`ControllerOptions::wait_slice`] and serves requests between them, so an
 //!   [`Interrupter`] on any thread can stop the program.

@@ -332,7 +332,7 @@ After an integration run, `just log-capture` collects what macOS logged about it
 just sign-debugger target/debug/ferros
 ```
 
-Raw invocation: `codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - <binary>`.
+`just install` builds a release binary, signs the installed copy, and writes it to `~/.cargo/bin/ferros` (`just install /other/path`, or `FERROS_INSTALL_PATH`, overrides the path). A debug rebuild does not replace that file. Raw invocation: `codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - <binary>`.
 
 Leaked fixtures: after an interrupted run, `pgrep -fl ferros-fixture-` lists orphans (also from other worktrees); `just kill-fixtures` kills only this worktree's. Do not use `pkill -f ferros-fixture-`.
 

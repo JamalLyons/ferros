@@ -16,7 +16,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `line_stepping.rs`: source-line step over, into, and out.
 - `location.rs`: `BreakpointLocation` to sites in the main executable.
 - `stack.rs`: `Session::stack_trace_with_registers`.
-- `frames.rs`: selected frame (`Session::select_frame`).
+- `frames.rs`: selected frame (`Session::select_frame`, `Session::select_frame_at`).
 - `variables.rs`: `Session::frame_variables` and `Session::selected_frame_variables`.
 - `statics.rs`: `Session::statics` and `Session::static_variable`.
 - `images.rs`: `Backend::images` into the symbol cache (`types::same_build`).

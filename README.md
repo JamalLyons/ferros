@@ -93,20 +93,32 @@ Other threads stay suspended during stepping. Any user breakpoint ends the step.
 See the [complete walkthrough](./docs/walkthrough.md) to build a small standalone
 example and run a full session, interactively or through a batch file.
 
+`cargo run` works because the repository runner signs a private copy. That copy is
+not `target/debug/ferros`: any rebuild leaves that file without the debugger
+entitlement, and starting it directly fails with `task_for_pid`. Install a signed
+binary that rebuilds do not replace:
+
+```bash
+just install
+# ~/.cargo/bin/ferros
+# override: just install /other/path
+# or: FERROS_INSTALL_PATH=/other/path just install
+```
+
 ### Requirements
 
 - **Rust**: 1.100.0 or newer, Edition 2024; version 1.100.0 is selected automatically by [`rust-toolchain.toml`](./rust-toolchain.toml)
 - **macOS** (Apple Silicon is what CI and development use): the only supported platform today
 - **Linux / Windows**: not implemented
 
-> **Note**: On macOS, debugging other processes needs the binary to be code-signed with the debugger entitlement. Ad-hoc signing with `crates/ferros-macos/ferros.entitlements` is the verified path.
+> **Note**: On macOS, debugging other processes needs the binary to be code-signed with the debugger entitlement. `just install` ad-hoc signs a release build with `crates/ferros-macos/ferros.entitlements` and installs it to `~/.cargo/bin/ferros`. To run `target/debug/ferros` itself, sign it after each build with `just sign-debugger target/debug/ferros`.
 
 ---
 
 ### Agent & Editor Integration
 
 - **Agents & scripts (`--json` and `ferros rpc`):** Run `ferros launch --json -c 'break main' -c continue -c locals -c quit <prog>` for batch JSON-lines, `ferros launch --json <prog>` for interactive JSON-lines, or `ferros rpc launch <prog>` for JSON-RPC 2.0 on stdio. See [crates/ferros/README.md](./crates/ferros/README.md#agent-usage---json-and-ferros-rpc) and [docs/design/interface-layer.md](./docs/design/interface-layer.md).
-- **Editors (`ferros dap`):** Sign `ferros` with `just sign-debugger target/debug/ferros` and configure your editor to run `ferros dap`. See [docs/editors/README.md](./docs/editors/README.md) for VS Code, Zed, and `nvim-dap` configs (not yet manually smoke-tested; tracked in [#462](https://github.com/JamalLyons/ferros/issues/462)).
+- **Editors (`ferros dap`):** Run `just install` and point the editor at `~/.cargo/bin/ferros` (the absolute path; editor configs do not expand `~`) with argument `dap`. See [docs/editors/README.md](./docs/editors/README.md) for VS Code, Zed, and `nvim-dap` configs (not yet manually smoke-tested; tracked in [#462](https://github.com/JamalLyons/ferros/issues/462)).
 
 ---
 

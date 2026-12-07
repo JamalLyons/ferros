@@ -34,7 +34,11 @@
 //!   pointee). `filter: "indexed"` returns only elements and entries, `"named"` only the
 //!   rest.
 //! - `evaluate`: a value path in a frame, looked up as `print` looks it up (a local of
-//!   the frame, then a static); without a `frameId`, in the selected frame.
+//!   the frame, then a static); without a `frameId`, in the selected frame. After a stop
+//!   that is the frame of the function the stop's description names, which can come after
+//!   inlined callees (#586). `stackTrace` still lists every frame from the innermost, as
+//!   DAP has no field for a selected frame; a client that focuses the top frame shows the
+//!   innermost inlined callee, and its requests name frames by id.
 
 use ferros_controller::{Controller, NodeEvaluation, Stamped, Status};
 use ferros_core::ThreadId;

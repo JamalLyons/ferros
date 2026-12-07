@@ -40,6 +40,23 @@ impl Arm64
     /// DWARF register number for SP.
     pub(crate) const STACK_POINTER_DWARF_REGISTER: usize = 31;
 
+    /// DWARF register number for the program counter.
+    pub(crate) const PROGRAM_COUNTER_DWARF_REGISTER: usize = 32;
+
+    /// Name of AArch64 DWARF register `number`: `x0`–`x30`, then `sp` and `pc`.
+    ///
+    /// Numbers this engine does not name (vector registers, system registers, and
+    /// anything past the program counter) return `None`.
+    #[must_use]
+    pub(crate) fn dwarf_register_name(number: u16) -> Option<&'static str>
+    {
+        static NAMES: [&str; Arm64::PROGRAM_COUNTER_DWARF_REGISTER + 1] = [
+            "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16",
+            "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp", "pc",
+        ];
+        NAMES.get(usize::from(number)).copied()
+    }
+
     /// X19, the first callee-saved general register.
     pub(crate) const FIRST_CALLEE_SAVED_INDEX: u8 = 19;
 
@@ -377,6 +394,35 @@ mod tests
             Err(BackendError::Unsupported(_))
         ));
         assert_eq!(regs.general, vec![7; 30]);
+    }
+
+    #[test]
+    fn dwarf_register_names_are_x0_through_x30_sp_and_pc()
+    {
+        for number in 0..Arm64::GENERAL_REGISTER_COUNT {
+            let number = u16::try_from(number).expect("general register index fits in u16");
+            let expected = format!("x{number}");
+            assert_eq!(Arm64::dwarf_register_name(number), Some(expected.as_str()));
+        }
+        assert_eq!(
+            Arm64::dwarf_register_name(u16::try_from(Arm64::STACK_POINTER_DWARF_REGISTER).expect("sp fits")),
+            Some("sp")
+        );
+        assert_eq!(
+            Arm64::dwarf_register_name(u16::try_from(Arm64::PROGRAM_COUNTER_DWARF_REGISTER).expect("pc fits")),
+            Some("pc")
+        );
+        assert_eq!(gimli::AArch64::X0.0, 0);
+        assert_eq!(
+            gimli::AArch64::SP.0,
+            u16::try_from(Arm64::STACK_POINTER_DWARF_REGISTER).expect("sp fits")
+        );
+        assert_eq!(
+            gimli::AArch64::PC.0,
+            u16::try_from(Arm64::PROGRAM_COUNTER_DWARF_REGISTER).expect("pc fits")
+        );
+        assert_eq!(Arm64::dwarf_register_name(gimli::AArch64::V0.0), None);
+        assert_eq!(Arm64::dwarf_register_name(u16::MAX), None);
     }
 
     #[test]

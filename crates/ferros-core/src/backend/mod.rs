@@ -117,8 +117,8 @@ use std::time::Duration;
 
 pub use capture::{CaptureEndpoints, CapturedStream, StdioCapture, StreamProbe};
 pub use types::{
-    DetachMode, Environment, FaultKind, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec,
-    StopEvent, ThreadAction,
+    DetachMode, Environment, FaultKind, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest,
+    StdioSpec, StopEvent, ThreadAction,
 };
 
 use crate::arch::Arch;
@@ -429,6 +429,24 @@ pub trait Backend: Send
     /// - [`BackendError::Unsupported`] if the OS gives no way to enumerate images.
     /// - [`BackendError::Os`] if enumeration fails.
     fn images(&mut self) -> BackendResult<Vec<LoadedImage>>;
+
+    /// Where the dynamic loader reports newly loaded images in the current stopped
+    /// process, or `None` when the backend does not expose an image-load hook.
+    ///
+    /// The default returns `Ok(None)`.
+    ///
+    /// # Preconditions
+    ///
+    /// The target is *Stopped*.
+    ///
+    /// # Errors
+    ///
+    /// - [`BackendError::InvalidState`] with no process or while running.
+    /// - [`BackendError::Os`] if reading the loader's state fails.
+    fn image_load_notifier(&mut self) -> BackendResult<Option<ImageLoadNotifier>>
+    {
+        Ok(None)
+    }
 
     /// Architecture of the target, or of the host before a target exists.
     ///

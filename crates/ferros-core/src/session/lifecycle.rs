@@ -58,6 +58,7 @@ impl Session
         self.ownership = Some(ProcessOwnership::Launched);
         self.resolve_logical_breakpoints();
         self.sync_panic_hooks();
+        self.sync_image_load_hook();
         Ok(pid)
     }
 
@@ -77,6 +78,7 @@ impl Session
         self.ownership = Some(ProcessOwnership::Attached);
         self.resolve_logical_breakpoints();
         self.sync_panic_hooks();
+        self.sync_image_load_hook();
         Ok(())
     }
 
@@ -289,7 +291,8 @@ impl Session
                 self.interrupt_requested = self.step_plan.is_some()
                     || self.line_plan.is_some()
                     || self.handler_return.is_some()
-                    || self.has_conditional_breakpoints();
+                    || self.has_conditional_breakpoints()
+                    || self.image_load_hook.is_some();
                 Ok(())
             }
             SessionState::NotStarted | SessionState::Exited => Err(DebuggerError::NotAttached),
@@ -426,10 +429,13 @@ impl Session
                 Ok(Some(event)) => return Ok(Some(self.handle_stop(event))),
                 Ok(None) => {
                     self.interrupt_requested = false;
-                    // A logpoint printed while the program ran on: let a caller with a
-                    // timeout publish it now instead of at the end of its wait.
+                    // A logpoint printed or a pending breakpoint resolved while the
+                    // program ran on: let a caller with a timeout publish it now instead
+                    // of at the end of its wait.
                     if timeout.is_some()
-                        && (!self.logpoint_messages.is_empty() || started.elapsed() >= timeout.unwrap_or_default())
+                        && (!self.logpoint_messages.is_empty()
+                            || !self.breakpoint_changes.is_empty()
+                            || started.elapsed() >= timeout.unwrap_or_default())
                     {
                         return Ok(None);
                     }
@@ -483,6 +489,7 @@ impl Session
         };
         self.last_stop = Some(event.clone());
         self.sync_panic_hooks();
+        self.sync_image_load_hook();
         event
     }
 }

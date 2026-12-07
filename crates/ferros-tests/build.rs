@@ -75,6 +75,8 @@ const INLINED_FLAGS: &[&str] = &[
 
 const SHARED_LIB_LIBRARY_SOURCE: &str = "fixtures/shared_lib/lib.rs";
 const SHARED_LIB_MAIN_SOURCE: &str = "fixtures/shared_lib/main.rs";
+const DLOPEN_LIB_LIBRARY_SOURCE: &str = "fixtures/dlopen_lib/lib.rs";
+const DLOPEN_LIB_MAIN_SOURCE: &str = "fixtures/dlopen_lib/main.rs";
 /// Flags for both halves of the `shared_lib` fixture: unoptimized, DWARF in a dSYM next to
 /// each file, so the session finds the library's debug info as it finds the program's.
 const SHARED_LIB_FLAGS: &[&str] = &["--edition", "2024", "-g", "-Copt-level=0", "-Csplit-debuginfo=packed"];
@@ -130,6 +132,8 @@ fn main()
     println!("cargo::rerun-if-changed={INLINED_SOURCE}");
     println!("cargo::rerun-if-changed={SHARED_LIB_LIBRARY_SOURCE}");
     println!("cargo::rerun-if-changed={SHARED_LIB_MAIN_SOURCE}");
+    println!("cargo::rerun-if-changed={DLOPEN_LIB_LIBRARY_SOURCE}");
+    println!("cargo::rerun-if-changed={DLOPEN_LIB_MAIN_SOURCE}");
     println!("cargo::rerun-if-env-changed={TOOLCHAIN_VAR}");
     println!("cargo::rustc-check-cfg=cfg(fixture_rustc_at_least, values(any()))");
 
@@ -153,6 +157,7 @@ fn main()
         build_rustc_fixture(&out_dir, "values_packed", PACKED_SOURCE, PACKED_FLAGS);
         build_rustc_fixture(&out_dir, "inlined_calls", INLINED_SOURCE, INLINED_FLAGS);
         build_shared_lib_fixture(&out_dir);
+        build_dlopen_lib_fixture(&out_dir);
     }
     if os != "macos" || arch != "aarch64" {
         if toolchain.is_some() {
@@ -277,6 +282,50 @@ fn build_shared_lib_fixture(out_dir: &Path)
     assert!(status.success(), "rustc failed to build {SHARED_LIB_MAIN_SOURCE}: {status}");
     println!(
         "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-shared_lib={}",
+        binary.display()
+    );
+}
+
+/// Build the `dlopen_lib` fixture (#599): `fixtures/dlopen_lib/lib.rs` as the `cdylib`
+/// `libdlopen_lib.dylib`, and `fixtures/dlopen_lib/main.rs` (unlinked) which loads it at
+/// runtime via `dlopen` using `FERROS_DLOPEN_LIB_PATH`.
+fn build_dlopen_lib_fixture(out_dir: &Path)
+{
+    let rustc = env::var_os("RUSTC").expect("RUSTC is set by cargo");
+    let target = env::var_os("TARGET").expect("TARGET is set by cargo");
+    let library_dir = out_dir.join("dlopen_lib");
+    fs::create_dir_all(&library_dir).unwrap_or_else(|err| panic!("create {}: {err}", library_dir.display()));
+    let library = library_dir.join("libdlopen_lib.dylib");
+    let status = Command::new(&rustc)
+        .arg("--target")
+        .arg(&target)
+        .args(["--crate-type", "cdylib", "--crate-name", "dlopen_lib"])
+        .args(SHARED_LIB_FLAGS)
+        .arg(DLOPEN_LIB_LIBRARY_SOURCE)
+        .arg("-o")
+        .arg(&library)
+        .status()
+        .unwrap_or_else(|err| panic!("run rustc to build {DLOPEN_LIB_LIBRARY_SOURCE}: {err}"));
+    assert!(
+        status.success(),
+        "rustc failed to build {DLOPEN_LIB_LIBRARY_SOURCE}: {status}"
+    );
+
+    let binary = out_dir.join("ferros-fixture-dlopen_lib");
+    let status = Command::new(&rustc)
+        .arg("--target")
+        .arg(&target)
+        .args(["--crate-type", "bin", "--crate-name", "dlopen_lib_main"])
+        .args(SHARED_LIB_FLAGS)
+        .env("FERROS_DLOPEN_LIB_PATH", &library)
+        .arg(DLOPEN_LIB_MAIN_SOURCE)
+        .arg("-o")
+        .arg(&binary)
+        .status()
+        .unwrap_or_else(|err| panic!("run rustc to build {DLOPEN_LIB_MAIN_SOURCE}: {err}"));
+    assert!(status.success(), "rustc failed to build {DLOPEN_LIB_MAIN_SOURCE}: {status}");
+    println!(
+        "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-dlopen_lib={}",
         binary.display()
     );
 }

@@ -284,6 +284,10 @@ impl EventData
             ControllerEvent::Output(output) => Some(Self::Output(Output::from(output))),
             ControllerEvent::OutputDropped { bytes } => Some(Self::OutputDropped(OutputDropped { bytes: *bytes })),
             ControllerEvent::Log(message) => Some(Self::Log(Log::from(message))),
+            ControllerEvent::BreakpointChanged(breakpoint) => Some(Self::Breakpoint(BreakpointEvent {
+                reason: crate::payloads::BreakpointEventReason::Changed,
+                breakpoint: crate::breakpoint::Breakpoint::from(breakpoint.as_ref()),
+            })),
             _ => None,
         }
     }

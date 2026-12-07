@@ -80,6 +80,7 @@ mod breakpoints;
 mod conditions;
 mod exits;
 mod frames;
+mod image_loads;
 mod images;
 mod lifecycle;
 mod line_stepping;
@@ -159,6 +160,9 @@ pub struct Session
     exit_images: Vec<exits::ExitImage>,
     /// Opt-in traps on the target runtime's panic entry (see `panics`).
     panic_hooks: panics::PanicHooks,
+    /// Internal trap on the dynamic loader's image-load notifier while pending
+    /// breakpoints exist (see `image_loads`).
+    image_load_hook: Option<image_loads::ImageLoadHook>,
     interrupt_requested: bool,
     /// Whether source steps keep every other thread suspended while running over a call
     /// (see [`Session::set_scheduler_locking`]).
@@ -208,6 +212,9 @@ pub struct Session
     logpoint_messages: Vec<LogpointMessage>,
     /// Logpoint messages dropped since the last one queued.
     dropped_logs: u64,
+    /// Pending logical breakpoints that resolved since the last call to
+    /// [`Session::take_breakpoint_changes`].
+    breakpoint_changes: Vec<LogicalBreakpoint>,
 }
 
 /// How the session got its process, which decides what dropping the session does.
@@ -376,6 +383,7 @@ impl Session
             handler_exits: None,
             exit_images: Vec::new(),
             panic_hooks: panics::PanicHooks::default(),
+            image_load_hook: None,
             interrupt_requested: false,
             scheduler_locking: false,
             deferred_error: None,
@@ -397,6 +405,7 @@ impl Session
             judged: None,
             logpoint_messages: Vec::new(),
             dropped_logs: 0,
+            breakpoint_changes: Vec::new(),
         }
     }
 
@@ -605,6 +614,8 @@ impl Session
         self.handler_exits = None;
         self.exit_images.clear();
         self.panic_hooks.clear_process();
+        self.image_load_hook = None;
+        self.breakpoint_changes.clear();
         self.interrupt_requested = false;
         self.deferred_error = None;
         self.stale_step = None;

@@ -394,6 +394,13 @@ impl Server
                 }
                 self.console(&format!("{}\n", message.text))
             }
+            ControllerEvent::BreakpointChanged(logical) => {
+                if let Some(body) = breakpoints::update(&mut self.breakpoints, &logical) {
+                    self.send_event("breakpoint", Some(body))
+                } else {
+                    Ok(())
+                }
+            }
             other => {
                 debug!("dap: no DAP event for {other:?}");
                 Ok(())

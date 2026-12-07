@@ -70,12 +70,12 @@
 //! - `---- Remote reads ----`: `read_target`, `array_header`, `remote_path`; the executable's path from
 //!   `vnode_path` or `exec_path` (`parse_exec_path`).
 //! - `---- Header checks ----`: `is_header_of_type`, `is_executable_header`.
-//! - `---- dyld_all_image_infos fields ----`: the offset constants, `dyld_fields`, `uuid_array_fields`,
-//!   `image_list_timestamp`, `decode_uuid_infos`, `image_uuids`.
+//! - `---- dyld_all_image_infos fields ----`: the offset constants, `dyld_fields`, `notification_field`,
+//!   `uuid_array_fields`, `image_list_timestamp`, `decode_uuid_infos`, `image_uuids`.
 //! - `---- Mapped-UUID cache ----`: `UuidLookup`, `MappedUuidRead`, `MappedUuidCache`, then `mapped_uuid`,
 //!   `resolve_mapped_uuid`, `build_identity`, `assign_cached_uuids`, `fill_uuids`.
 //! - `---- The list ----`: `dyld_image`, `bootstrap_images`, `loaded_images`, `loaded_images_with`,
-//!   `finish_image_list`.
+//!   `finish_image_list`, `image_load_notifier`, `main_entry_address`, `main_entry_offset`.
 //! - `---- Measurement hooks ----`: thread-local hooks for integration tests (`UuidLookupGuard`,
 //!   `without_mapped_uuid_reads`, `reread_mapped_uuids`, `invalidate_mapped_uuid_cache`,
 //!   `mapped_uuid_header_reads`).
@@ -87,7 +87,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-use ferros_core::backend::{ImageRole, LoadedImage};
+use ferros_core::backend::{ImageLoadNotifier, ImageRole, LoadedImage};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::types::{Address, BuildId, BuildIdentity, ProcessId};
 use libc::mach_port_t;
@@ -241,6 +241,9 @@ fn is_executable_header(task: mach_port_t, address: Address) -> bool
 }
 
 // ---- dyld_all_image_infos fields ----
+/// Offset of `notification` (`dyld_image_notifier`) in the 64-bit `dyld_all_image_infos` (version 1+).
+const NOTIFICATION_OFFSET: usize = 16;
+
 /// Offset of `dyldImageLoadAddress` in the 64-bit `dyld_all_image_infos` (version 2+).
 const DYLD_LOAD_ADDRESS_OFFSET: usize = 32;
 
@@ -290,6 +293,17 @@ fn dyld_fields(bytes: &[u8]) -> Option<(u64, u64)>
         0
     };
     Some((load_address, path))
+}
+
+/// `dyld_all_image_infos.notification`, when `bytes` is long enough and the pointer is non-null.
+fn notification_field(bytes: &[u8]) -> Option<u64>
+{
+    let version = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?);
+    if version < 1 || bytes.len() < NOTIFICATION_OFFSET + 8 {
+        return None;
+    }
+    let address = word(bytes, NOTIFICATION_OFFSET);
+    (address != 0).then_some(address)
 }
 
 /// `uuidArrayCount` and `uuidArray` in a prefix of the 64-bit `dyld_all_image_infos`.
@@ -793,6 +807,91 @@ fn finish_image_list(images: Vec<LoadedImage>) -> Result<Vec<LoadedImage>>
         )));
     }
     Ok(images)
+}
+
+/// `LC_MAIN` load command tag.
+const LC_MAIN: u32 = 0x8000_0028;
+
+/// Where dyld reports image loads in `task`: `dyld_all_image_infos.notification` once
+/// dyld has initialized it, or the main executable's `LC_MAIN` entry point at the
+/// bootstrap stop before dyld has run.
+pub(crate) fn image_load_notifier(task: mach_port_t, pid: ProcessId) -> Result<Option<ImageLoadNotifier>>
+{
+    let mut info = task_dyld_info::default();
+    let mut count = TASK_DYLD_INFO_COUNT;
+    // SAFETY: info is initialized and writable for TASK_DYLD_INFO_COUNT natural_t
+    // words. The kernel fills it; it contains integer target addresses, not local pointers.
+    let result = unsafe { task_info(task, TASK_DYLD_INFO, (&raw mut info).cast(), &mut count) };
+    if result != KERN_SUCCESS {
+        return Err(DebuggerError::Os {
+            code: i64::from(result),
+            message: "task_info(TASK_DYLD_INFO) failed".into(),
+        });
+    }
+    if info.all_image_info_addr != 0
+        && info.all_image_info_format == 1
+        && info.all_image_info_size >= (NOTIFICATION_OFFSET + 8) as u64
+    {
+        let prefix = read_target(task, Address::new(info.all_image_info_addr), NOTIFICATION_OFFSET + 8)?;
+        // Before dyld populates `infoArray` (`infoArrayCount == 0`, e.g. at
+        // `POSIX_SPAWN_START_SUSPENDED`), dyld may still relocate itself into the shared
+        // cache, changing `notification` to a different address. Use the `LC_MAIN`
+        // bootstrap site until dyld has published its initial image list.
+        if let Ok((count, _)) = array_header(&prefix[..16])
+            && count > 0
+            && let Some(notifier) = notification_field(&prefix)
+        {
+            return Ok(Some(ImageLoadNotifier::Notifier(Address::new(notifier))));
+        }
+    }
+    Ok(main_entry_address(task, pid).map(ImageLoadNotifier::Bootstrap))
+}
+
+/// The main executable's `LC_MAIN` entry point address in `task`, if readable.
+fn main_entry_address(task: mach_port_t, pid: ProcessId) -> Option<Address>
+{
+    let images = loaded_images(task, pid).ok()?;
+    let main = images.iter().find(|image| image.role == ImageRole::MainExecutable)?;
+    let load = main.load_address;
+    let header = read_target(task, load, crate::macho::MACH_HEADER_SIZE).ok()?;
+    if header.get(..4) != Some(&0xfeed_facf_u32.to_le_bytes()) {
+        return None;
+    }
+    let ncmds = u32::from_le_bytes(header.get(16..20)?.try_into().ok()?) as usize;
+    let sizeofcmds = u32::from_le_bytes(header.get(20..24)?.try_into().ok()?) as usize;
+    let total = crate::macho::MACH_HEADER_SIZE.checked_add(sizeofcmds)?;
+    let bytes = read_target(task, load, total).ok()?;
+    let entryoff = main_entry_offset(&bytes, ncmds, sizeofcmds)?;
+    load.checked_add(entryoff)
+}
+
+/// Extract `entryoff` from `LC_MAIN` in a 64-bit Mach-O header plus load commands.
+fn main_entry_offset(bytes: &[u8], ncmds: usize, sizeofcmds: usize) -> Option<u64>
+{
+    let start = crate::macho::MACH_HEADER_SIZE;
+    let end = start.checked_add(sizeofcmds)?;
+    if bytes.len() < end {
+        return None;
+    }
+    let mut offset = start;
+    for _ in 0..ncmds {
+        if offset.checked_add(8)? > end {
+            return None;
+        }
+        let cmd = u32::from_le_bytes(bytes[offset..offset + 4].try_into().ok()?);
+        let cmdsize = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().ok()?) as usize;
+        if cmdsize < 8 || offset.checked_add(cmdsize)? > end {
+            return None;
+        }
+        if cmd == LC_MAIN {
+            if cmdsize < 16 {
+                return None;
+            }
+            return Some(word(bytes, offset + 8));
+        }
+        offset += cmdsize;
+    }
+    None
 }
 
 // ---- Measurement hooks ----

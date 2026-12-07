@@ -78,7 +78,7 @@ pub use self::script::MockStop;
 use self::script::Race;
 #[cfg(doc)]
 use super::{Backend, ResumeRequest};
-use super::{BackendError, BackendResult, LoadedImage, StopEvent};
+use super::{BackendError, BackendResult, ImageLoadNotifier, LoadedImage, StopEvent};
 use crate::arch::Arch;
 #[cfg(doc)]
 use crate::arch::Arm64;
@@ -152,6 +152,8 @@ struct Inner
     threads: BTreeMap<u64, Registers>,
     memory: BTreeMap<u64, Region>,
     images: Vec<LoadedImage>,
+    /// Where the mock dynamic loader reports image loads, if configured.
+    image_load_notifier: Option<ImageLoadNotifier>,
     /// One entry per future resume; each entry is one or more simultaneous stops.
     script: VecDeque<Vec<MockStop>>,
     /// Events of the last stop not yet returned by `wait`.
@@ -272,6 +274,7 @@ impl MockBackend
                 threads: BTreeMap::new(),
                 memory: BTreeMap::new(),
                 images: Vec::new(),
+                image_load_notifier: None,
                 script: VecDeque::new(),
                 pending: VecDeque::new(),
                 racing: VecDeque::new(),
@@ -370,6 +373,20 @@ impl MockBackend
     pub fn set_images(&self, images: Vec<LoadedImage>)
     {
         self.lock().images = images;
+    }
+
+    /// Configure the mock dynamic loader's image-load notifier site.
+    #[must_use]
+    pub fn with_image_load_notifier(self, notifier: ImageLoadNotifier) -> Self
+    {
+        self.lock().image_load_notifier = Some(notifier);
+        self
+    }
+
+    /// Replace the mock dynamic loader's image-load notifier site.
+    pub fn set_image_load_notifier(&self, notifier: Option<ImageLoadNotifier>)
+    {
+        self.lock().image_load_notifier = notifier;
     }
 
     /// Remove the region mapped at `start`.

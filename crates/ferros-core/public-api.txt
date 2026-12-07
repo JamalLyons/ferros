@@ -138,6 +138,7 @@ pub fn ferros_core::backend::mock::MockBackend::script(&self, ferros_core::backe
 pub fn ferros_core::backend::mock::MockBackend::script_len(&self) -> usize
 pub fn ferros_core::backend::mock::MockBackend::script_simultaneous(&self, impl core::iter::traits::collect::IntoIterator<Item = ferros_core::backend::mock::MockStop>)
 pub fn ferros_core::backend::mock::MockBackend::script_wins_over_interrupt(&self)
+pub fn ferros_core::backend::mock::MockBackend::set_image_load_notifier(&self, core::option::Option<ferros_core::backend::ImageLoadNotifier>)
 pub fn ferros_core::backend::mock::MockBackend::set_images(&self, alloc::vec::Vec<ferros_core::backend::LoadedImage>)
 pub fn ferros_core::backend::mock::MockBackend::state(&self) -> ferros_core::backend::mock::MockState
 pub fn ferros_core::backend::mock::MockBackend::stop_before_next_resume(&self, impl core::iter::traits::collect::IntoIterator<Item = ferros_core::backend::mock::MockStop>)
@@ -147,6 +148,7 @@ pub fn ferros_core::backend::mock::MockBackend::unmap_region(&self, ferros_core:
 pub fn ferros_core::backend::mock::MockBackend::with_arch(self, impl ferros_core::arch::Arch + 'static) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_architecture(self, ferros_core::Architecture) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_image(self, ferros_core::backend::LoadedImage) -> Self
+pub fn ferros_core::backend::mock::MockBackend::with_image_load_notifier(self, ferros_core::backend::ImageLoadNotifier) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_pid(self, ferros_core::ProcessId) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_region(self, ferros_core::Address, &str, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_thread(self, ferros_core::ThreadId, ferros_core::Registers) -> Self
@@ -158,6 +160,7 @@ pub fn ferros_core::backend::mock::MockBackend::architecture(&self) -> ferros_co
 pub fn ferros_core::backend::mock::MockBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
 pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
 pub fn ferros_core::backend::mock::MockBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::kill(&mut self) -> ferros_core::BackendResult<()>
@@ -178,11 +181,13 @@ impl core::convert::From<ferros_core::Registers> for ferros_core::backend::mock:
 pub fn ferros_core::backend::mock::MockRegisters::from(ferros_core::Registers) -> Self
 pub struct ferros_core::backend::mock::MockStop
 impl ferros_core::backend::mock::MockStop
+pub fn ferros_core::backend::mock::MockStop::add_image(self, ferros_core::backend::LoadedImage) -> Self
 pub fn ferros_core::backend::mock::MockStop::add_thread(self, ferros_core::ThreadId, ferros_core::Registers) -> Self
 pub fn ferros_core::backend::mock::MockStop::event(&self) -> &ferros_core::StopEvent
 pub fn ferros_core::backend::mock::MockStop::expect_resume(self, ferros_core::ResumeRequest) -> Self
 pub fn ferros_core::backend::mock::MockStop::new(ferros_core::StopEvent) -> Self
 pub fn ferros_core::backend::mock::MockStop::remove_thread(self, ferros_core::ThreadId) -> Self
+pub fn ferros_core::backend::mock::MockStop::set_image_load_notifier(self, core::option::Option<ferros_core::backend::ImageLoadNotifier>) -> Self
 pub fn ferros_core::backend::mock::MockStop::set_pc(self, ferros_core::ThreadId, ferros_core::Address) -> Self
 pub fn ferros_core::backend::mock::MockStop::set_registers(self, ferros_core::ThreadId, ferros_core::Registers) -> Self
 pub fn ferros_core::backend::mock::MockStop::write_memory(self, ferros_core::Address, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
@@ -210,6 +215,11 @@ pub ferros_core::backend::FaultKind::MemoryAccess
 pub ferros_core::backend::FaultKind::Other
 impl core::fmt::Display for ferros_core::FaultKind
 pub fn ferros_core::FaultKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ferros_core::backend::ImageLoadNotifier
+pub ferros_core::backend::ImageLoadNotifier::Bootstrap(ferros_core::Address)
+pub ferros_core::backend::ImageLoadNotifier::Notifier(ferros_core::Address)
+impl ferros_core::backend::ImageLoadNotifier
+pub const fn ferros_core::backend::ImageLoadNotifier::address(self) -> ferros_core::Address
 pub enum ferros_core::backend::ImageRole
 pub ferros_core::backend::ImageRole::Library
 pub ferros_core::backend::ImageRole::MainExecutable
@@ -312,6 +322,7 @@ pub fn ferros_core::backend::Backend::architecture(&self) -> ferros_core::Archit
 pub fn ferros_core::backend::Backend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::backend::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
 pub fn ferros_core::backend::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
 pub fn ferros_core::backend::Backend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::kill(&mut self) -> ferros_core::BackendResult<()>
@@ -330,6 +341,7 @@ pub fn ferros_core::backend::mock::MockBackend::architecture(&self) -> ferros_co
 pub fn ferros_core::backend::mock::MockBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
 pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
 pub fn ferros_core::backend::mock::MockBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::kill(&mut self) -> ferros_core::BackendResult<()>
@@ -602,11 +614,13 @@ pub const ferros_core::runtime::mock::MockRuntime::SP: u64
 pub fn ferros_core::runtime::mock::MockRuntime::into_shared(self) -> alloc::sync::Arc<dyn ferros_core::runtime::TargetRuntime>
 pub fn ferros_core::runtime::mock::MockRuntime::new() -> Self
 pub fn ferros_core::runtime::mock::MockRuntime::with_exit_source(self, ferros_core::runtime::ExitSource) -> Self
+pub fn ferros_core::runtime::mock::MockRuntime::with_image_load_mode(self, u64) -> Self
 pub fn ferros_core::runtime::mock::MockRuntime::with_panic_entry(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ferros_core::runtime::mock::MockRuntime::with_signal_trampoline(self, core::ops::range::Range<u64>) -> Self
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::mock::MockRuntime
 pub fn ferros_core::runtime::mock::MockRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::mock::MockRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::mock::MockRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::mock::MockRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
@@ -627,6 +641,7 @@ pub fn ferros_core::runtime::NoRuntime::shared() -> alloc::sync::Arc<dyn ferros_
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::NoRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
@@ -649,18 +664,21 @@ pub fn ferros_core::runtime::MemoryAccess::read_u64(&self, ferros_core::Address)
 pub trait ferros_core::runtime::TargetRuntime: core::marker::Send + core::marker::Sync
 pub fn ferros_core::runtime::TargetRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::TargetRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::TargetRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::TargetRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::TargetRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::TargetRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::NoRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::mock::MockRuntime
 pub fn ferros_core::runtime::mock::MockRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
 pub fn ferros_core::runtime::mock::MockRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::mock::MockRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::mock::MockRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::mock::MockRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
@@ -824,6 +842,8 @@ pub fn ferros_core::session::Session::step_over(&mut self) -> ferros_core::error
 pub fn ferros_core::session::Session::step_over_for(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::symbolicate(&mut self, ferros_core::Address) -> ferros_core::error::Result<core::option::Option<ferros_core::Symbolication>>
+impl ferros_core::session::Session
+pub fn ferros_core::session::Session::take_breakpoint_changes(&mut self) -> alloc::vec::Vec<ferros_core::LogicalBreakpoint>
 impl core::fmt::Debug for ferros_core::session::Session
 pub fn ferros_core::session::Session::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_core::session::Session
@@ -1829,6 +1849,8 @@ pub fn ferros_core::session::Session::step_over(&mut self) -> ferros_core::error
 pub fn ferros_core::session::Session::step_over_for(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::symbolicate(&mut self, ferros_core::Address) -> ferros_core::error::Result<core::option::Option<ferros_core::Symbolication>>
+impl ferros_core::session::Session
+pub fn ferros_core::session::Session::take_breakpoint_changes(&mut self) -> alloc::vec::Vec<ferros_core::LogicalBreakpoint>
 impl core::fmt::Debug for ferros_core::session::Session
 pub fn ferros_core::session::Session::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_core::session::Session
@@ -1944,6 +1966,7 @@ pub fn ferros_core::Backend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::Backend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::Backend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::Backend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
 pub fn ferros_core::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
 pub fn ferros_core::Backend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::Backend::kill(&mut self) -> ferros_core::BackendResult<()>
@@ -1962,6 +1985,7 @@ pub fn ferros_core::backend::mock::MockBackend::architecture(&self) -> ferros_co
 pub fn ferros_core::backend::mock::MockBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
 pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
 pub fn ferros_core::backend::mock::MockBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::kill(&mut self) -> ferros_core::BackendResult<()>

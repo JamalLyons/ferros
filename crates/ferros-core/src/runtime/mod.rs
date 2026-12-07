@@ -37,7 +37,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::error::Result;
-use crate::types::{Address, Architecture};
+use crate::types::{Address, Architecture, Registers};
 
 // Defined here, below `symbols`, so the unwinder and `TargetRuntime` share it without
 // `runtime` naming `symbols` (#549).
@@ -127,6 +127,16 @@ pub trait TargetRuntime: Send + Sync
     {
         let _ = raw;
         false
+    }
+
+    /// Whether a stop at the dynamic loader's persistent image-load notifier with
+    /// `registers` represents images being added (as opposed to removed or metadata-only
+    /// updates). The default is `true`, so runtimes that do not inspect the notifier's
+    /// arguments refresh the image list on every notification.
+    fn is_image_load_event(&self, registers: &Registers) -> bool
+    {
+        let _ = registers;
+        true
     }
 }
 

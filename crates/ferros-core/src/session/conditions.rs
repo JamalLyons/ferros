@@ -216,7 +216,7 @@ impl Session
 
     /// Run `f` with the session stopped: the process is stopped while `wait` judges a
     /// hit, but the session is still running until the stop is reported.
-    fn with_stopped_process<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R
+    pub(super) fn with_stopped_process<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R
     {
         let state = self.state;
         self.state = SessionState::Stopped;

@@ -84,7 +84,7 @@ use std::sync::{Arc, LazyLock};
 
 use ferros_core::arch::Arm64;
 use ferros_core::runtime::{ExitSource, LockState, MemoryAccess, SignalContext, TargetRuntime, TrampolineFrame};
-use ferros_core::types::{Address, Architecture};
+use ferros_core::types::{Address, Architecture, Registers};
 
 /// Functions through which the unwinder transfers control to a landing pad, without
 /// their leading underscores.
@@ -208,6 +208,16 @@ impl TargetRuntime for MacOSRuntime
     fn is_panic_entry(&self, raw: &str) -> bool
     {
         is_rust_panic_entry(raw)
+    }
+
+    fn is_image_load_event(&self, registers: &Registers) -> bool
+    {
+        // `dyld_image_notifier(enum dyld_image_mode mode, uint32_t infoCount, const struct dyld_image_info info[])`
+        // passes `mode` in x0 on arm64: `dyld_image_adding == 0`.
+        match registers.architecture() {
+            Architecture::Arm64 => registers.general.first().is_none_or(|&mode| mode == 0),
+            _ => true,
+        }
     }
 }
 
@@ -522,5 +532,18 @@ mod tests
         ] {
             assert!(!runtime.is_panic_entry(name), "{name}");
         }
+    }
+
+    #[test]
+    fn image_load_event_matches_only_dyld_image_adding()
+    {
+        let runtime = MacOSRuntime;
+        let mut regs = Registers::new().with_arch(Architecture::Arm64);
+        regs.general = vec![0];
+        assert!(runtime.is_image_load_event(&regs), "mode 0 = dyld_image_adding");
+        regs.general = vec![1];
+        assert!(!runtime.is_image_load_event(&regs), "mode 1 = dyld_image_removing");
+        regs.general = vec![2];
+        assert!(!runtime.is_image_load_event(&regs), "mode 2 = dyld_image_info_change");
     }
 }

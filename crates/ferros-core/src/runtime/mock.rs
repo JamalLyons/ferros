@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::{ExitSource, MemoryAccess, SignalContext, TargetRuntime, TrampolineFrame};
-use crate::types::{Address, Architecture};
+use crate::types::{Address, Architecture, Registers};
 
 /// The made-up runtime of the [module documentation](self).
 #[derive(Debug, Clone, Default)]
@@ -19,6 +19,8 @@ pub struct MockRuntime
     exits: Vec<ExitSource>,
     trampoline: Option<Range<u64>>,
     panic_entries: Vec<String>,
+    /// When set, `is_image_load_event` checks that `general[0]` equals this value.
+    image_load_mode: Option<u64>,
 }
 
 impl MockRuntime
@@ -69,6 +71,15 @@ impl MockRuntime
         self
     }
 
+    /// Require `registers.general[0] == mode` for [`TargetRuntime::is_image_load_event`]
+    /// to return `true`.
+    #[must_use]
+    pub fn with_image_load_mode(mut self, mode: u64) -> Self
+    {
+        self.image_load_mode = Some(mode);
+        self
+    }
+
     /// This runtime as a session holds it.
     #[must_use]
     pub fn into_shared(self) -> Arc<dyn TargetRuntime>
@@ -92,6 +103,12 @@ impl TargetRuntime for MockRuntime
     fn is_panic_entry(&self, raw: &str) -> bool
     {
         self.panic_entries.iter().any(|entry| entry == raw)
+    }
+
+    fn is_image_load_event(&self, registers: &Registers) -> bool
+    {
+        self.image_load_mode
+            .is_none_or(|mode| registers.general.first().copied() == Some(mode))
     }
 
     fn signal_context(&self, memory: &dyn MemoryAccess, frame: &TrampolineFrame) -> Option<SignalContext>

@@ -1,7 +1,8 @@
 //! Bounded event channel for [`Controller`](super::Controller).
 //!
 //! Non-output events ([`ControllerEvent::Continued`], [`ControllerEvent::Stopped`],
-//! [`ControllerEvent::Exited`], [`ControllerEvent::WaitFailed`], and
+//! [`ControllerEvent::Exited`], [`ControllerEvent::WaitFailed`],
+//! [`ControllerEvent::Log`], [`ControllerEvent::BreakpointChanged`], and
 //! [`ControllerEvent::OutputDropped`]) are never dropped and keep their relative order.
 //! [`ControllerEvent::Output`] is bounded by approximate total queued memory: each
 //! queued `Output` event charges [`OUTPUT_EVENT_OVERHEAD`] plus its text length against

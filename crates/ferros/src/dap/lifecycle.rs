@@ -170,7 +170,16 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
         Some(capture) => Controller::spawn_capturing(session, options, capture),
         None => Controller::spawn(session, options),
     };
-    let pid = controller.start(target).map_err(|error| error.to_string())?;
+    // Install breakpoints the client set before the process existed so unresolved ones
+    // stay pending in the session and resolve when libraries load later.
+    let panics = super::breakpoints::install_before_start(&mut server.breakpoints, &controller);
+    let pid = match controller.start(target) {
+        Ok(pid) => pid,
+        Err(error) => {
+            server.breakpoints.clear_logical();
+            return Err(error.to_string());
+        }
+    };
     ferros_utils::info!("dap: {} process {}", if launched { "launched" } else { "attached to" }, pid.0);
     server.handles.invalidate();
     server.debuggee = Some(Debuggee {
@@ -179,8 +188,7 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
         stop_on_entry,
         configured: false,
     });
-    // Breakpoints the client set before the process existed.
-    super::breakpoints::install(server);
+    super::breakpoints::finish_install(server, panics);
     if server.configuration_done
         && let Err(error) = begin(server)
     {

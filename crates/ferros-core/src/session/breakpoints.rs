@@ -243,6 +243,9 @@ impl Session
             exits.claim_site(id);
         }
         self.panic_hooks.claim_site(id);
+        if let Some(hook) = &mut self.image_load_hook {
+            hook.claim_site(id);
+        }
         Ok(id)
     }
 
@@ -631,6 +634,9 @@ impl Session
         let addresses = self.site_addresses(index);
         self.release_sites(id, &addresses)?;
         self.logical.remove(index);
+        if self.state == super::SessionState::Stopped {
+            self.sync_image_load_hook();
+        }
         Ok(())
     }
 
@@ -660,6 +666,7 @@ impl Session
             let breakpoint = &mut self.logical[index];
             breakpoint.sites = sites;
             breakpoint.pending = None;
+            self.sync_image_load_hook();
         }
         self.logical[index].enabled = true;
         Ok(())
@@ -811,7 +818,7 @@ impl Session
 
     /// Insert (or re-enable) a trap at every site. All or nothing: on an error, the traps
     /// this call inserted or enabled are taken out again.
-    fn insert_sites(&mut self, sites: &[BreakpointSite]) -> Result<()>
+    pub(super) fn insert_sites(&mut self, sites: &[BreakpointSite]) -> Result<()>
     {
         let mut added = Vec::new();
         let mut enabled = Vec::new();
@@ -854,6 +861,7 @@ impl Session
     {
         let mut released: Vec<(BreakpointEntry, bool)> = Vec::new();
         let mut demoted_panics: Vec<(Address, bool)> = Vec::new();
+        let mut demoted_image_loads: Vec<(Address, bool)> = Vec::new();
         for &address in addresses {
             let others = self
                 .logical
@@ -867,8 +875,16 @@ impl Session
             if enabled {
                 continue;
             }
+            let mut held_internally = false;
             if self.is_panic_trap(address) {
                 demoted_panics.push((address, shared));
+                held_internally = true;
+            }
+            if self.is_image_load_trap(address) {
+                demoted_image_loads.push((address, shared));
+                held_internally = true;
+            }
+            if held_internally {
                 continue;
             }
             let Some(id) = self.breakpoints.id_for_kind(address, BreakpointKind::Software) else {
@@ -900,6 +916,11 @@ impl Session
         }
         for (address, shared) in demoted_panics {
             self.panic_hooks.demote_owner(address, shared);
+        }
+        for (address, shared) in demoted_image_loads {
+            if let Some(hook) = &mut self.image_load_hook {
+                hook.demote_owner(address, shared);
+            }
         }
         Ok(())
     }

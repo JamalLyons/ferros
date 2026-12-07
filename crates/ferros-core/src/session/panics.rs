@@ -203,8 +203,12 @@ impl Session
         if !self.runtime.has_panic_entries() {
             return Ok(());
         }
-        let entries = self.panic_entry_addresses();
-        self.prune_stale_panic_hooks(&entries);
+        // A failed image listing is no evidence that any image was unloaded: keep every
+        // hook and try again at the next stop.
+        let Some(entries) = self.panic_entry_addresses() else {
+            return Ok(());
+        };
+        self.prune_stale_panic_hooks();
         for (image_load_address, address) in entries {
             if let Some(pos) = self.panic_hooks.hooks.iter().position(|hook| hook.address == address) {
                 let id = self.panic_hooks.hooks[pos].id;
@@ -247,15 +251,16 @@ impl Session
         Ok(())
     }
 
-    /// Drop hooks whose image was unloaded (e.g. `dlclose`) or replaced without touching
-    /// unmapped memory.
-    fn prune_stale_panic_hooks(&mut self, active_entries: &[(u64, Address)])
+    /// Drop hooks whose image is no longer mapped (e.g. `dlclose`), without touching
+    /// unmapped memory. Call only after a successful `load_images`. A hook whose image is
+    /// still mapped stays even when a rescan of that image failed, so its trap is never
+    /// orphaned in the debuggee's code.
+    fn prune_stale_panic_hooks(&mut self)
     {
+        let mapped: Vec<u64> = self.loaded_images.iter().map(|img| img.descriptor_load_address()).collect();
         let mut stale = Vec::new();
         self.panic_hooks.hooks.retain(|hook| {
-            let keep = active_entries
-                .iter()
-                .any(|&(load, addr)| load == hook.image_load_address && addr == hook.address);
+            let keep = mapped.contains(&hook.image_load_address);
             if !keep {
                 stale.push((hook.id, hook.address, matches!(hook.owner, SiteOwner::Private)));
             }
@@ -305,15 +310,15 @@ impl Session
     }
 
     /// Discover panic entry `(image_load_address, entry_address)` pairs across the main
-    /// executable and any mapped libraries.
-    fn panic_entry_addresses(&mut self) -> Vec<(u64, Address)>
+    /// executable and any mapped libraries. `None` when the image list could not be read.
+    fn panic_entry_addresses(&mut self) -> Option<Vec<(u64, Address)>>
     {
         if !self.runtime.has_panic_entries() {
-            return Vec::new();
+            return Some(Vec::new());
         }
         if let Err(error) = self.load_images() {
             tracing::debug!("no panic hooks: listing images: {error}");
-            return Vec::new();
+            return None;
         }
         let candidates: Vec<(u64, BuildIdentity)> = self
             .loaded_images
@@ -364,7 +369,7 @@ impl Session
         }
 
         self.panic_hooks.scanned = kept;
-        addresses
+        Some(addresses)
     }
 
     fn scan_panic_entries(

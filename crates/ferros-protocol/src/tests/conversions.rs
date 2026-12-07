@@ -102,6 +102,12 @@ fn stop_from_every_stop_event()
         (panic.reason, panic.pc, panic.detail.as_deref()),
         (StopReason::Panic, Some(HexAddress(0x2000)), Some("boom 7"))
     );
+    let empty = Stop::from(StopEvent::Panic {
+        thread: THREAD,
+        pc: Address::new(0x2000),
+        message: Some(String::new()),
+    });
+    assert_eq!(empty.detail, None, "an empty panic message is no detail");
     let signal = Stop::from(StopEvent::Signal {
         thread: THREAD,
         signal: 2,

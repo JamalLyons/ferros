@@ -425,6 +425,50 @@ fn unloaded_library_drops_stale_panic_hook()
 }
 
 #[test]
+fn failed_image_listing_at_a_stop_keeps_panic_hooks_and_restores_on_disarm()
+{
+    // A stop while the loader is changing the image list makes `images()` fail. That is
+    // no evidence any image was unloaded: dropping the hook would orphan its trap in the
+    // code, and the next arm would record the trap as the "original" instruction.
+    let mock = panic_mock();
+    let runtime = MockRuntime::new().with_panic_entry(PANIC_SYMBOL).into_shared();
+    let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared()).with_runtime(runtime);
+    session.launch(&LaunchSpec::new("/mock/prog")).expect("launch");
+    session.set_break_on_panic(true).expect("arm");
+    assert_eq!(session.breakpoints().len(), 1);
+
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 5,
+    }));
+    session.resume().expect("resume");
+    mock.fail_next(
+        MockCallKind::Images,
+        BackendError::Os {
+            code: 5,
+            message: "loader is modifying the image list".into(),
+        },
+    );
+    let _ = session.wait(None).expect("wait");
+    assert!(
+        session.breakpoints().len() == 1,
+        "a failed image listing must not drop the panic hook"
+    );
+
+    // The next stop lists images normally; the hook is still owned and disarm restores
+    // the original instruction instead of writing the trap back.
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 5,
+    }));
+    session.resume().expect("resume");
+    let _ = session.wait(None).expect("wait");
+    session.set_break_on_panic(false).expect("disarm");
+    assert_eq!(mock.peek_memory(Address::new(PANIC_ENTRY), 4).expect("entry bytes"), NOP);
+    assert!(session.breakpoints().is_empty());
+}
+
+#[test]
 fn no_runtime_skips_scanning_and_absent_or_failed_images_cache_across_stops()
 {
     const UNREADABLE_BASE: u64 = 0x7_0000_0000;

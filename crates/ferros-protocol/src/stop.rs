@@ -217,7 +217,7 @@ impl From<&StopEvent> for Stop
             },
             StopEvent::Panic { pc, message, .. } => Self {
                 pc: Some(HexAddress::from(*pc)),
-                detail: message.clone(),
+                detail: message.clone().filter(|message| !message.is_empty()),
                 ..Self::new(StopReason::Panic)
             },
             StopEvent::SingleStep { .. } => Self::new(StopReason::SingleStep),

@@ -104,11 +104,13 @@ Only the selected thread returning to its own frame ends the step: another threa
 passing the same return address is stepped past it silently. A user breakpoint,
 signal or other exception of any thread ends the current step and is reported; a
 process exit is reported as an exit. A `next` on a line that never ends
-(`loop {}`) keeps stepping; Ctrl-C interrupts it. An embedder that needs today's
-other threads frozen for the whole step calls `Session::set_scheduler_locking(true)`
-(not yet a REPL command); a call that waits on a frozen thread then blocks until
-interrupted. `finish` distinguishes recursive frames by
-their stack pointer, even when their return addresses are identical.
+(`loop {}`) keeps stepping; Ctrl-C interrupts it. A peer that still holds an
+undelivered signal stays suspended, so the signal is not discarded. An embedder
+that needs every other thread frozen for the whole step calls
+`Session::set_scheduler_locking(true)` (not yet a REPL command); a call that
+waits on a frozen thread then blocks until interrupted. `finish` distinguishes
+recursive frames by their stack pointer, even when their return addresses are
+identical.
 
 For an interactive session, omit `--batch` and type the same commands at the prompt.
 

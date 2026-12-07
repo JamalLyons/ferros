@@ -7,9 +7,17 @@
 //! thread runs over the call never sees it return (issue #585).
 //!
 //! With `--shared-return`, a worker calls `hop` in a loop while `main` calls it once.
-//! Only `main`'s call reaches `gate` (marker `in_gate`), and then `leaf` sleeps before
-//! returning, so the worker passes `hop`'s return address from `leaf` (marker
-//! `after_leaf`) many times while `main` is still inside `leaf`.
+//! Only `main`'s call reaches `gate` (marker `in_gate`). `leaf` then waits until the
+//! worker executes `hop`'s return from `leaf` (marker `after_leaf`) again, so `finish`
+//! out of `leaf` cannot return on a pass that happened before the step. The wait gives
+//! up after three seconds and parks, so a worker that never arrives cannot let the step
+//! succeed.
+//!
+//! With `--dying-peer`, `recur` (markers `call_recur`, `after_recur`) calls itself.
+//! A peer thread and a joiner exist before the outer call. The innermost call waits
+//! until the joiner has joined the peer (that thread is gone), then returns. The
+//! inner return hits the outer frame's private return trap and the run-over continues;
+//! the peer is already dead.
 //!
 //! Functions:
 //! - `main`
@@ -17,6 +25,7 @@
 //! - `join_spawned`
 //! - `worker_sum`
 //! - `hop`, `leaf`, `gate`
+//! - `recur`
 //!
 //! Markers:
 //! - `call_scope` (the call of `run_on_worker` in `main`)
@@ -29,14 +38,44 @@
 //! - `call_leaf` (the call of `leaf` in `hop`)
 //! - `after_leaf`
 //! - `in_gate`
+//! - `call_recur` (the recursive call in `recur`)
+//! - `after_recur`
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAIN_HOP: u64 = 7;
 
 static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Times the worker has executed the instruction `hop` returns to from `leaf`.
+static PASSED_RETURN: AtomicU64 = AtomicU64::new(0);
+
+/// `0` until the innermost `recur` is entered, then `1`, which releases the peer and
+/// the joiner.
+static PEER_PHASE: AtomicU64 = AtomicU64::new(0);
+
+/// Set once the joiner has joined the short-lived peer, so that thread is gone.
+static PEER_DONE: AtomicU64 = AtomicU64::new(0);
+
+/// Spin until `flag` changes from the value it has now, then return. After three seconds
+/// park instead of returning: a caller that is a stepped frame must not leave it when
+/// the handshake never happens, or the step can succeed without the peer having done
+/// its part during the wait.
+fn wait_for_increase(flag: &AtomicU64)
+{
+    let seen = flag.load(Ordering::Acquire);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while flag.load(Ordering::Acquire) == seen {
+        if Instant::now() >= deadline {
+            loop {
+                thread::park();
+            }
+        }
+        thread::yield_now();
+    }
+}
 
 #[inline(never)]
 fn worker_sum(limit: u64) -> u64
@@ -73,7 +112,10 @@ fn leaf(value: u64) -> u64
 {
     if std::hint::black_box(value) == MAIN_HOP {
         let gated = gate(value);
-        thread::sleep(Duration::from_millis(100));
+        // The worker increments `PASSED_RETURN` only after it has executed this
+        // function's return into `hop`. Waiting here keeps `finish` inside `leaf`
+        // until that has happened.
+        wait_for_increase(&PASSED_RETURN);
         return gated;
     }
     value.wrapping_mul(3)
@@ -83,7 +125,13 @@ fn leaf(value: u64) -> u64
 fn hop(value: u64) -> u64
 {
     let result = leaf(std::hint::black_box(value)); // BREAK: call_leaf
-    std::hint::black_box(result.wrapping_add(1)) // BREAK: after_leaf
+    let result = std::hint::black_box(result.wrapping_add(1)); // BREAK: after_leaf
+    if value != MAIN_HOP {
+        // This runs only after the return from `leaf`, the address `finish` out of
+        // `leaf` traps for every thread.
+        PASSED_RETURN.fetch_add(1, Ordering::Release);
+    }
+    result
 }
 
 fn shared_return()
@@ -92,21 +140,54 @@ fn shared_return()
         let mut calls = 0_u64;
         while !STOP.load(Ordering::Relaxed) {
             calls = calls.wrapping_add(hop(calls % 4));
-            thread::sleep(Duration::from_millis(1));
         }
         calls
     });
-    thread::sleep(Duration::from_millis(20));
     let result = hop(MAIN_HOP);
     STOP.store(true, Ordering::Relaxed);
     let calls = worker.join().expect("worker panicked");
     println!("shared_return: {result} {}", std::hint::black_box(calls) > 0);
 }
 
+#[inline(never)]
+fn recur(n: u64) -> u64
+{
+    if n == 0 {
+        PEER_PHASE.store(1, Ordering::Release);
+        wait_for_increase(&PEER_DONE);
+        return std::hint::black_box(1);
+    }
+    let part = recur(std::hint::black_box(n - 1)); // BREAK: call_recur
+    std::hint::black_box(part.wrapping_add(1)) // BREAK: after_recur
+}
+
+fn dying_peer()
+{
+    let peer = thread::spawn(|| {
+        while PEER_PHASE.load(Ordering::Acquire) < 1 {
+            thread::yield_now();
+        }
+    });
+    let joiner = thread::spawn(move || {
+        while PEER_PHASE.load(Ordering::Acquire) < 1 {
+            thread::yield_now();
+        }
+        let _ = peer.join();
+        PEER_DONE.store(1, Ordering::Release);
+    });
+    let result = recur(2);
+    let _ = joiner.join();
+    println!("dying_peer: {}", std::hint::black_box(result));
+}
+
 fn main()
 {
     if std::env::args().any(|arg| arg == "--shared-return") {
         shared_return();
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--dying-peer") {
+        dying_peer();
         return;
     }
     let scoped = run_on_worker(100); // BREAK: call_scope

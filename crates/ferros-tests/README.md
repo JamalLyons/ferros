@@ -145,9 +145,10 @@ table lists every `fixtures/*.rs`; update this list with it.
   `in_join`, called at `call_join`, next line `after_join`) through `thread::spawn` and `join`;
   both workers run `worker_sum` (marker `in_worker`). With `--shared-return`, a worker calls
   `hop` in a loop while `main` calls it once; only `main`'s call reaches `gate` (marker
-  `in_gate`), after which `leaf` sleeps, so the worker keeps passing `hop`'s return address from
-  `leaf` (marker `after_leaf`). Used for `next` and `finish` over calls that wait on another
-  thread (issue #585).
+  `in_gate`), after which `leaf` waits until the worker executes `hop`'s return from `leaf`
+  (marker `after_leaf`). With `--dying-peer`, `recur` (markers `call_recur`, `after_recur`) calls
+  itself while a joiner reaps a peer thread before the innermost call returns. Used for `next`
+  and `finish` over calls that wait on another thread (issue #585).
 - `ferros-fixture-recursion`: `descend` recurses to the depth given by the first argument (default 60);
   marker `bottom` is reached at the deepest call. Used for deep backtraces.
 - `ferros-fixture-signal_handler`: Installs a SIGCONT observer and reports when it runs (macOS).

@@ -788,6 +788,7 @@ fn scheduler_locking_keeps_a_joined_worker_suspended()
         );
         d.interrupt().expect("interrupt");
         assert!(matches!(stop(&mut d), StopEvent::Interrupted { .. }));
+        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
     });
 }
 
@@ -837,6 +838,24 @@ fn finish_ignores_another_thread_at_its_return_address()
             "stopped in the worker's hop: {names:?}"
         );
         assert_eq!(line(&mut d), fixture.marker_line("call_leaf"));
+        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// `next` over a recursive call hits its private return trap once in a deeper frame,
+/// so the run-over continues. A peer that existed at the start of the step has exited
+/// by then. That continue must not read the dead thread (issue #585).
+#[test]
+fn next_over_recursion_continues_after_a_peer_exits()
+{
+    harness::run(|t| {
+        let fixture = fixture!("join_worker");
+        let mut d = t.launch_with_args(&fixture, &["--dying-peer"]);
+        start(&mut d, &fixture, "call_recur");
+        let thread = thread_before_step(&d);
+        d.step_over().expect("next over the recursive call");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("after_recur"));
         assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
     });
 }

@@ -492,6 +492,14 @@ impl Session
     /// behind another thread's stop there.
     fn run_on(&mut self, plan: &mut LinePlan) -> Result<Option<StopEvent>>
     {
+        // Peers were running, so one that `self.threads` still names may have exited.
+        // The continue reads every thread it would resume; a dead thread fails that read
+        // and aborts the step. With peers locked only the stepping thread is resumed, so
+        // a dead peer is never read.
+        if !plan.lock_peers {
+            let threads = self.backend.threads()?;
+            self.update_threads(threads);
+        }
         match self.continue_line_thread(plan.thread, plan.lock_peers)? {
             Some(event) => self.line_stopped(plan, event),
             None => Ok(None),
@@ -616,7 +624,12 @@ impl Session
             return Ok(None);
         }
         // Another thread, running while this one runs over a call, reached one of the
-        // plan's private traps: step it over (`start_continue` does) and run on.
+        // plan's private traps: step it over (`start_continue` does) and run on. While
+        // the stepping thread is tracing a non-local exit, that continue would resume it
+        // freely and run past the landing. The peer stays where it stopped; the trace
+        // goes on, and the run-over that follows the trace steps the peer off the trap.
+        // This stop is already taken, so `step_instruction` does not see it queued and
+        // defer it again.
         if let StopEvent::Breakpoint { thread, pc } = event
             && thread != plan.thread
             && plan.private_site_at(self.arch()?.pc_after_trap(pc))
@@ -625,10 +638,15 @@ impl Session
                 return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
             }
             // A thread born during the run is not in the list yet; `start_continue` steps
-            // over traps only for the threads it knows.
-            if !self.threads.contains(&thread) {
+            // over traps only for the threads it knows. `run_on` refreshes when peers
+            // were running; a locked step does not.
+            if plan.lock_peers && !self.threads.contains(&thread) {
                 let threads = self.backend.threads()?;
                 self.update_threads(threads);
+            }
+            if plan.exits.as_ref().is_some_and(ExitHooks::leaving) {
+                self.step_instruction(plan.thread)?;
+                return Ok(None);
             }
             return self.run_on(plan);
         }

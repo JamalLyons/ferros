@@ -31,13 +31,23 @@
 //! Conditions, hit conditions and log messages are not supported (their capabilities are
 //! `false`): such a breakpoint is reported unverified and never set, since trapping
 //! unconditionally would stop where the client asked not to.
+//!
+//! ## Exception filters
+//!
+//! The one filter offered is [`RUST_PANIC_FILTER`] ("Rust panic"): while it is on, the
+//! controller's break-on-panic stops the program when a panic begins, caught or not, and
+//! the stop is a `stopped` event with reason `exception` and the panic message in its
+//! `text`. Like the breakpoints, the choice is kept in the [`Table`] across launches and
+//! applied to each new controller by [`install`]. `exceptionInfo` describes the current
+//! stop's panic, signal or fault.
 
 use ferros_controller::Controller;
-use ferros_core::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId};
+use ferros_core::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, StopEvent};
+use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{
-    Breakpoint, BreakpointEventBody, BreakpointEventReason, OutputCategory, OutputEventBody, Request,
-    SetBreakpointsArguments, SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments,
-    Source,
+    Breakpoint, BreakpointEventBody, BreakpointEventReason, ExceptionBreakMode, ExceptionInfoArguments,
+    ExceptionInfoResponseBody, OutputCategory, OutputEventBody, RUST_PANIC_FILTER, Request, SetBreakpointsArguments,
+    SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments, Source, StoppedEventBody,
 };
 
 use super::lifecycle::arguments;
@@ -53,6 +63,7 @@ pub(super) fn handler(command: &str) -> Option<Handler>
         "setBreakpoints" => set_breakpoints,
         "setFunctionBreakpoints" => set_function_breakpoints,
         "setExceptionBreakpoints" => set_exception_breakpoints,
+        "exceptionInfo" => exception_info,
         _ => return None,
     })
 }
@@ -105,6 +116,8 @@ pub(super) struct Table
 {
     entries: Vec<Entry>,
     next_id: i64,
+    /// The [`RUST_PANIC_FILTER`] exception filter is on.
+    break_on_panic: bool,
 }
 
 impl Default for Table
@@ -114,6 +127,7 @@ impl Default for Table
         Self {
             entries: Vec::new(),
             next_id: 1,
+            break_on_panic: false,
         }
     }
 }
@@ -525,21 +539,60 @@ fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
     Ok(Some(to_value(report(server, edited))))
 }
 
-/// No exception filters are offered: an empty list (editors send it at every startup) is
-/// accepted, any filter is refused.
-fn set_exception_breakpoints(_server: &mut Server, request: &Request) -> Reply
+/// Turn the [`RUST_PANIC_FILTER`] exception filter on or off: on when `filters` names
+/// it, off for an empty list (editors send one at every startup). Any other filter is
+/// refused and changes nothing. With a process, the controller's break-on-panic is set
+/// at once (under an interrupt and resume while it runs); before one, [`install`] sets
+/// it.
+fn set_exception_breakpoints(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: SetExceptionBreakpointsArguments = arguments(request)?;
-    if let Some(filter) = arguments.filters.first() {
+    if let Some(filter) = arguments.filters.iter().find(|filter| *filter != RUST_PANIC_FILTER) {
         return Err(format!("unknown exception filter: {filter}"));
     }
+    let enabled = !arguments.filters.is_empty();
+    if let Some(debuggee) = &server.debuggee {
+        server.edit_during_step("setExceptionBreakpoints")?;
+        debuggee
+            .controller
+            .set_break_on_panic(enabled)
+            .map_err(|error| format!("cannot turn break-on-panic {}: {error}", if enabled { "on" } else { "off" }))?;
+    }
+    server.breakpoints.break_on_panic = enabled;
     Ok(None)
+}
+
+/// Describe the exception the program stopped at on `threadId`: a panic (with its
+/// message), a signal or a fault. Fails when the current stop is not one of those on that
+/// thread.
+fn exception_info(server: &mut Server, request: &Request) -> Reply
+{
+    let arguments: ExceptionInfoArguments = arguments(request)?;
+    let debuggee = server.debuggee.as_ref().ok_or("there is no process")?;
+    let status = debuggee.controller.status().map_err(|error| error.to_string())?;
+    let stop = status
+        .last_stop
+        .filter(|_| !status.running)
+        .filter(|stop| stop.thread() == Some(core_thread(arguments.thread_id)));
+    let (exception_id, break_mode) = match &stop {
+        Some(StopEvent::Panic { .. }) => (RUST_PANIC_FILTER, ExceptionBreakMode::Always),
+        Some(StopEvent::Signal { .. }) => ("signal", ExceptionBreakMode::Unhandled),
+        Some(StopEvent::Fault { .. }) => ("fault", ExceptionBreakMode::Unhandled),
+        _ => return Err(format!("thread {} is not stopped at an exception", arguments.thread_id)),
+    };
+    let description = stop.as_ref().and_then(StoppedEventBody::from_stop).and_then(|body| body.text);
+    Ok(Some(to_value(ExceptionInfoResponseBody {
+        exception_id: exception_id.to_owned(),
+        description,
+        break_mode,
+    })))
 }
 
 /// Set every entry in the new process's controller, which is stopped at its start, and
 /// queue a `breakpoint` event (`reason: "changed"`) for each whose report changed (a
 /// breakpoint asked for before the start that now resolved). Logical ids of an earlier
-/// controller are dropped.
+/// controller are dropped. An enabled [`RUST_PANIC_FILTER`] turns on break-on-panic; a
+/// failure to do so is written to the Debug Console.
 pub(super) fn install(server: &mut Server)
 {
     let Some(debuggee) = &server.debuggee else {
@@ -554,8 +607,22 @@ pub(super) fn install(server: &mut Server)
             changed.push(entry.reported.clone());
         }
     }
+    let panics = if server.breakpoints.break_on_panic {
+        debuggee.controller.set_break_on_panic(true)
+    } else {
+        Ok(())
+    };
     for breakpoint in changed {
         server.queue_event("breakpoint", Some(changed_event(breakpoint)));
+    }
+    if let Err(error) = panics {
+        server.queue_event(
+            "output",
+            Some(OutputEventBody {
+                category: OutputCategory::Console,
+                output: format!("ferros dap: cannot stop on panics: {error}\n"),
+            }),
+        );
     }
 }
 

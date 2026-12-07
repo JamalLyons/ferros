@@ -58,3 +58,4 @@ Zed's CodeLLDB adapter still edits the request before sending it: it adds `name`
 - `ferros dap` requires `linesStartAt1: true` and `columnsStartAt1: true` in `initialize`.
 - Supported inspection scopes: `Locals`, `Statics`, and `Registers`, with paged `variables` and `evaluate` (including hovers).
 - Function breakpoints are supported; conditional breakpoints, hit counts, and logpoints are not.
+- Enable the **Rust panic** exception breakpoint (the `rust-panic` filter) to stop when the program panics; the stop shows the panic message.

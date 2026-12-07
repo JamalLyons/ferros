@@ -572,11 +572,11 @@ Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` ho
 | `supportsReadMemoryRequest` | `false` | Deferred past Phase 3 (available in JSON CLI). |
 | `supportsWriteMemoryRequest` | `false` | Deferred past Phase 3. |
 | `supportsSteppingGranularity` | `false` | Line-level DAP stepping in Phase 3 (`stepi` in CLI/JSON). |
-| `supportsExceptionInfoRequest` | `false` | Deferred past Phase 3. |
+| `supportsExceptionInfoRequest` | `true` | Describes the current stop's panic (`exceptionId: "rust-panic"`, `breakMode: "always"`), signal or fault (`"signal"`/`"fault"`, `breakMode: "unhandled"`), with the `stopped` event's `text` as `description` ([#592](https://github.com/JamalLyons/ferros/issues/592)). |
 | `supportSuspendDebuggee` | `true` | `disconnect` with `suspendDebuggee` detaches the process and leaves it job-control stopped ([#531](https://github.com/JamalLyons/ferros/issues/531)). A launched one too ([#535](https://github.com/JamalLyons/ferros/issues/535)): `launch` starts it in a session of its own (`ProcessGroup::NewSession`), so the adapter's exit does not orphan its group and the kernel sends it no `SIGHUP`. |
 
 There is no adapter capability for paging `variables`: `supportsVariablePaging` is a client capability sent in `initialize`. The adapter always honours `start` and `count`, and an omitted or zero `count` returns every child, as the spec requires. Values with children, and the Statics scope, report their child count in `indexedVariables` or `namedVariables` so a client can page.
-| `exceptionBreakpointFilters` | `[]` | No exception breakpoint filters in Phase 3. |
+| `exceptionBreakpointFilters` | `[{"filter": "rust-panic", "label": "Rust panic"}]` | Maps to `Controller::set_break_on_panic` ([#592](https://github.com/JamalLyons/ferros/issues/592)). |
 
 ### Requests and Events by Epic Task
 
@@ -606,7 +606,7 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#452](https:/
 - **Requests:**
   - `setBreakpoints`: DAP sends the complete breakpoint list for one `Source.path`. The adapter diffs that list against the controller's existing `LogicalBreakpoint`s for that path—removing deleted lines and adding new `file:line` breakpoints (the DAP `column` is ignored: `BreakpointLocation::Line` has no column) (using the controller's live interrupt-apply-resume path if running)—and returns each DAP `Breakpoint` with `id`, `verified`, resolved `line`, and `message` if pending.
   - `setFunctionBreakpoints`: replaces function breakpoints by diffing `LogicalBreakpoint`s for `BreakpointLocation::Function` and returning `verified` status.
-  - `setExceptionBreakpoints`: accepts empty `filters: []` as a no-op (editors send this unconditionally during startup); rejects non-empty filters.
+  - `setExceptionBreakpoints`: `filters: ["rust-panic"]` turns break-on-panic on, `filters: []` (editors send this unconditionally during startup) turns it off; any other filter is rejected and changes nothing. Kept across launches and applied to each new controller; refused while a step runs, like a breakpoint edit ([#592](https://github.com/JamalLyons/ferros/issues/592)).
   - `continue`: resumes all threads and emits `continued`.
   - `next`: calls explicit-`ThreadId` `step_over` ([#449](https://github.com/JamalLyons/ferros/issues/449)) for `arguments.threadId`.
   - `stepIn`: calls explicit-`ThreadId` `step_into` ([#449](https://github.com/JamalLyons/ferros/issues/449)) for `arguments.threadId`.
@@ -619,6 +619,7 @@ Requires [#449](https://github.com/JamalLyons/ferros/issues/449), [#452](https:/
   - `StopEvent::SingleStep` → `"step"`
   - `StopEvent::Interrupted` → `"pause"`
   - `StopEvent::Signal` / `StopEvent::Fault` → `"exception"` (with `text` describing the signal or `FaultKind`)
+  - `StopEvent::Panic` → `"exception"` (with `text` `"panic: <message>"`, or `"panic"` without a decoded message)
   - Initial `stopOnEntry` stop → `"entry"`
   - `StopEvent::Other` → `"pause"`, with the raw reason string in `text`
 
@@ -666,7 +667,7 @@ The following items are explicitly excluded from Phase 3 ([#362](https://github.
 - **Custom desktop GUI:** Out of scope.
 - **Full Rust expression evaluation:** Operators, function calls, and MIR interpretation wait for the `ferros-mir` epic; Phase 3 evaluates `values::Path` only.
 - **Advanced breakpoints:** Conditional breakpoints, hit-count conditions, logpoints, hardware breakpoints, and data breakpoints/watchpoints.
-- **DAP inspection/mutation extras:** `setVariable`, `setExpression`, `disassemble`, `readMemory`, `writeMemory`, `restart`, `stepBack`, and `exceptionInfo`.
+- **DAP inspection/mutation extras:** `setVariable`, `setExpression`, `disassemble`, `readMemory`, `writeMemory`, `restart`, and `stepBack`.
 - **Target `stdin` forwarding from editors/RPC:** Launched debuggees in JSON/RPC/DAP modes use `StdioSpec::Null` or `--stdin FILE`; interactive terminal input stays `--terminal` in the plain REPL.
 - **TCP transport for JSON-RPC:** `ferros rpc` is stdio-only (`ferros dap` allows optional `--port` for adapter debugging).
 - **Linux and Windows backends:** `ferros-core` and `ferros-protocol` stay OS-neutral, while macOS remains the only implemented backend in Phase 3.

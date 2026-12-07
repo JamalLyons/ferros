@@ -17,8 +17,8 @@ use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMo
 use ferros_core::backend::{DetachMode, Environment, ProcessGroup, StdioSpec};
 use ferros_core::{LaunchSpec, ProcessId, SessionState};
 use ferros_protocol::dap::{
-    AttachArguments, Capabilities, DisconnectArguments, InitializeArguments, LaunchArguments, Request, StoppedEventBody,
-    Thread, ThreadsResponseBody,
+    AttachArguments, Capabilities, DisconnectArguments, ExceptionBreakpointsFilter, InitializeArguments, LaunchArguments,
+    RUST_PANIC_FILTER, Request, StoppedEventBody, Thread, ThreadsResponseBody,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -54,6 +54,11 @@ pub(super) fn capabilities() -> Capabilities
         supports_terminate_request: true,
         supports_evaluate_for_hovers: true,
         support_suspend_debuggee: true,
+        supports_exception_info_request: true,
+        exception_breakpoint_filters: vec![ExceptionBreakpointsFilter {
+            filter: RUST_PANIC_FILTER.to_owned(),
+            label: "Rust panic".to_owned(),
+        }],
         ..Capabilities::default()
     }
 }

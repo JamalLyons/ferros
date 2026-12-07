@@ -30,7 +30,7 @@ pub enum StoppedReason
     Step,
     /// A breakpoint trapped.
     Breakpoint,
-    /// A signal or fault.
+    /// A panic, signal or fault.
     Exception,
     /// The debuggee was paused (or stopped for a reason DAP has no name for).
     Pause,

@@ -1,6 +1,7 @@
 //! Breakpoint and execution-control types: the arguments of `setBreakpoints`,
 //! `setFunctionBreakpoints`, `setExceptionBreakpoints`, `continue`, `next`, `stepIn`,
-//! `stepOut` and `pause`, their response bodies, and the `breakpoint` event body.
+//! `stepOut` and `pause`, their response bodies, the `breakpoint` event body, and
+//! `exceptionInfo`'s arguments and body.
 
 use serde::{Deserialize, Serialize};
 
@@ -93,8 +94,12 @@ pub struct SetFunctionBreakpointsArguments
     pub breakpoints: Vec<FunctionBreakpoint>,
 }
 
-/// `setExceptionBreakpoints` arguments. No filters are offered, so only an empty list is
-/// accepted.
+/// The id of the one exception breakpoint filter the adapter offers: stop when the
+/// debuggee panics.
+pub const RUST_PANIC_FILTER: &str = "rust-panic";
+
+/// `setExceptionBreakpoints` arguments. The only filter offered is
+/// [`RUST_PANIC_FILTER`]; an empty list turns it off.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetExceptionBreakpointsArguments
@@ -179,4 +184,42 @@ pub struct ContinueResponseBody
 {
     /// Every thread continued. Always `true`.
     pub all_threads_continued: bool,
+}
+
+/// `exceptionInfo` arguments: the thread whose exception is asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExceptionInfoArguments
+{
+    /// The thread (a DAP thread id).
+    pub thread_id: i64,
+}
+
+/// When an exception stops the program (`exceptionInfo.breakMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExceptionBreakMode
+{
+    /// Never stops.
+    Never,
+    /// Always stops (an enabled filter: a panic, caught or not).
+    Always,
+    /// Stops when nothing handles it (a signal or fault the program does not catch).
+    Unhandled,
+    /// Stops when user code does not handle it.
+    UserUnhandled,
+}
+
+/// Body of the `exceptionInfo` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExceptionInfoResponseBody
+{
+    /// What kind of exception: [`RUST_PANIC_FILTER`], `signal` or `fault`.
+    pub exception_id: String,
+    /// Its description: the panic message, the signal, or the fault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// When it stops the program.
+    pub break_mode: ExceptionBreakMode,
 }

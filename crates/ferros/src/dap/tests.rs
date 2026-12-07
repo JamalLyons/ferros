@@ -215,7 +215,11 @@ fn initialize_reports_capabilities_then_initialized()
     assert_eq!(initialize["body"]["supportsEvaluateForHovers"], true);
     assert_eq!(initialize["body"]["supportSuspendDebuggee"], true);
     assert_eq!(initialize["body"]["supportsSingleThreadExecutionRequests"], false);
-    assert_eq!(initialize["body"]["exceptionBreakpointFilters"], json!([]));
+    assert_eq!(
+        initialize["body"]["exceptionBreakpointFilters"],
+        json!([{"filter": "rust-panic", "label": "Rust panic"}])
+    );
+    assert_eq!(initialize["body"]["supportsExceptionInfoRequest"], true);
     assert_eq!(messages[1]["event"], "initialized", "{messages:#?}");
     let seqs: Vec<_> = messages.iter().map(|message| message["seq"].as_i64().unwrap()).collect();
     assert_eq!(seqs, [1, 2]);
@@ -424,6 +428,49 @@ fn a_breakpoint_stop_is_reported_and_terminate_kills()
     assert_eq!(events(&messages, "terminated").len(), 1, "{messages:#?}");
 }
 
+/// The `rust-panic` filter set before `launch` is accepted; a panic stop is an
+/// `exception` with the message, and `exceptionInfo` describes it. `exceptionInfo` for
+/// another thread fails.
+#[test]
+fn a_panic_stop_is_an_exception_and_exception_info_describes_it()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Panic {
+        thread: THREAD,
+        pc: Address::new(CODE),
+        message: Some("boom 7".to_owned()),
+    }));
+    let messages = serve_paced(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("setExceptionBreakpoints", json!({"filters": ["rust-panic"]})),
+            ("launch", json!({"program": "/bin/prog"})),
+            ("configurationDone", Value::Null),
+        ]),
+        "\"stopped\"",
+        requests(vec![
+            ("exceptionInfo", json!({"threadId": 7})),
+            ("exceptionInfo", json!({"threadId": 8})),
+            ("terminate", Value::Null),
+        ]),
+    );
+    assert_eq!(response(&messages, "setExceptionBreakpoints")["success"], true);
+    let stopped = events(&messages, "stopped");
+    assert_eq!(stopped[0]["body"]["reason"], "exception", "{messages:#?}");
+    assert_eq!(stopped[0]["body"]["text"], "panic: boom 7", "{messages:#?}");
+    let infos: Vec<_> = messages
+        .iter()
+        .filter(|message| message["command"] == "exceptionInfo")
+        .collect();
+    assert_eq!(
+        infos[0]["body"],
+        json!({"exceptionId": "rust-panic", "description": "panic: boom 7", "breakMode": "always"})
+    );
+    assert_eq!(infos[1]["success"], false, "{messages:#?}");
+    assert_eq!(infos[1]["message"], "thread 8 is not stopped at an exception");
+}
+
 #[test]
 fn disconnect_detaches_an_attached_process()
 {
@@ -516,8 +563,8 @@ fn disconnect_with_suspend_debuggee_leaves_a_launched_process_stopped()
 }
 
 /// Before `launch` breakpoints are kept unverified with their client ids; conditions are
-/// refused per breakpoint; an empty exception filter list is accepted and a filter is
-/// not; a step or continue without a process fails.
+/// refused per breakpoint; an empty exception filter list and `rust-panic` are accepted,
+/// an unknown filter is not; a step or continue without a process fails.
 #[test]
 fn breakpoints_before_launch_are_pending_and_execution_needs_a_process()
 {

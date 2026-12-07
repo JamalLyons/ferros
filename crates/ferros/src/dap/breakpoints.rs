@@ -16,8 +16,9 @@
 //! controller edit ([`Controller::edit_breakpoints`]).
 //!
 //! Before `launch` or `attach` there is no controller: entries are kept unverified, and
-//! [`install`] adds them to the controller once the process is stopped at its start,
-//! reporting each one that resolved with a `breakpoint` event (`reason: "changed"`).
+//! [`install_before_start`] adds them to the controller before the process starts,
+//! then [`finish_install`] reports each one that resolved with a `breakpoint` event
+//! (`reason: "changed"`).
 //! While the program runs, that edit interrupts it once, applies every change and
 //! resumes it without a stop the client sees (`docs/design/interface-layer.md`).
 //! While a step (`next`, `stepIn`, `stepOut`) is still outstanding the edit is refused
@@ -40,7 +41,7 @@
 //! controller's break-on-panic stops the program when a panic begins, caught or not, and
 //! the stop is a `stopped` event with reason `exception` and the panic message in its
 //! `text`. Like the breakpoints, the choice is kept in the [`Table`] across launches and
-//! applied to each new controller by [`install`]. `exceptionInfo` describes the current
+//! applied to each new controller by [`install_before_start`]. `exceptionInfo` describes the current
 //! stop's panic, signal or fault.
 
 use ferros_controller::{BreakpointEdits, BreakpointSpec, Controller};
@@ -186,6 +187,15 @@ impl Default for Table
 
 impl Table
 {
+    /// Drop every logical breakpoint id (used when a start fails before the controller is
+    /// kept).
+    pub(super) fn clear_logical(&mut self)
+    {
+        for entry in &mut self.entries {
+            entry.logical = None;
+        }
+    }
+
     /// The DAP id of the entry whose logical breakpoint is `logical`.
     pub(super) fn dap_id(&self, logical: LogicalBreakpointId) -> Option<i64>
     {
@@ -469,32 +479,6 @@ fn plan(entries: &[Entry], started: bool, same_kind: &impl Fn(&Key) -> bool, wan
     plan
 }
 
-/// Set `entry` in `controller`, recording the logical breakpoint or why it failed.
-fn set(controller: &Controller, entry: &mut Entry)
-{
-    let Options::Valid(conditions) = &entry.options else {
-        if let Options::Invalid(reason) = &entry.options {
-            entry.reported = unverified(entry.id, &entry.key, reason);
-        }
-        return;
-    };
-    match controller.set_conditional_breakpoint(
-        entry.key.location(),
-        conditions.hit_condition,
-        conditions.condition.clone(),
-        conditions.log_message.clone(),
-    ) {
-        Ok(logical) => {
-            entry.logical = Some(logical.id);
-            entry.reported = resolved(entry.id, &entry.key, &logical);
-        }
-        Err(error) => {
-            entry.logical = None;
-            entry.reported = unverified(entry.id, &entry.key, &error.to_string());
-        }
-    }
-}
-
 /// The report of a breakpoint that has no logical breakpoint, for `reason`.
 fn unverified(id: i64, key: &Key, reason: &str) -> Breakpoint
 {
@@ -657,7 +641,7 @@ fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
 /// Turn the [`RUST_PANIC_FILTER`] exception filter on or off: on when `filters` names
 /// it, off for an empty list (editors send one at every startup). Any other filter is
 /// refused and changes nothing. With a process, the controller's break-on-panic is set
-/// at once (under an interrupt and resume while it runs); before one, [`install`] sets
+/// at once (under an interrupt and resume while it runs); before one, [`install_before_start`] sets
 /// it.
 fn set_exception_breakpoints(server: &mut Server, request: &Request) -> Reply
 {
@@ -703,32 +687,46 @@ fn exception_info(server: &mut Server, request: &Request) -> Reply
     })))
 }
 
-/// Set every entry in the new process's controller, which is stopped at its start, and
-/// queue a `breakpoint` event (`reason: "changed"`) for each whose report changed (a
-/// breakpoint asked for before the start that now resolved). Logical ids of an earlier
-/// controller are dropped. An enabled [`RUST_PANIC_FILTER`] turns on break-on-panic; a
-/// failure to do so is written to the Debug Console.
-pub(super) fn install(server: &mut Server)
+/// Set every pre-launch entry in `controller` before `controller.start` runs, so locations
+/// that cannot resolve at launch (for example in a library loaded later with `dlopen`)
+/// stay pending in the session and keep their logical ids. Also applies the
+/// [`RUST_PANIC_FILTER`] setting.
+pub(super) fn install_before_start(table: &mut Table, controller: &Controller) -> Result<(), String>
 {
-    let Some(debuggee) = &server.debuggee else {
-        return;
-    };
-    let mut changed = Vec::new();
-    for entry in &mut server.breakpoints.entries {
+    for entry in &mut table.entries {
         entry.logical = None;
-        let before = entry.reported.clone();
-        set(&debuggee.controller, entry);
-        if entry.reported != before {
-            changed.push(entry.reported.clone());
+        let Options::Valid(conditions) = &entry.options else {
+            if let Options::Invalid(reason) = &entry.options {
+                entry.reported = unverified(entry.id, &entry.key, reason);
+            }
+            continue;
+        };
+        match controller.set_conditional_breakpoint(
+            entry.key.location(),
+            conditions.hit_condition,
+            conditions.condition.clone(),
+            conditions.log_message.clone(),
+        ) {
+            Ok(logical) => entry.logical = Some(logical.id),
+            Err(error) => {
+                entry.logical = None;
+                entry.reported = unverified(entry.id, &entry.key, &error.to_string());
+            }
         }
     }
-    let panics = if server.breakpoints.break_on_panic {
-        debuggee.controller.set_break_on_panic(true)
+    if table.break_on_panic {
+        controller.set_break_on_panic(true).map_err(|error| error.to_string())
     } else {
         Ok(())
-    };
-    for breakpoint in changed {
-        server.queue_event("breakpoint", Some(changed_event(breakpoint)));
+    }
+}
+
+/// Queue a `breakpoint` event (`reason: "changed"`) for every entry whose report changed
+/// when the process started, and report a failed break-on-panic setup to the Debug Console.
+pub(super) fn finish_install(server: &mut Server, panics: Result<(), String>)
+{
+    for changed in refresh(server) {
+        server.queue_event("breakpoint", Some(changed));
     }
     if let Err(error) = panics {
         server.queue_event(
@@ -739,6 +737,20 @@ pub(super) fn install(server: &mut Server)
             }),
         );
     }
+}
+
+/// Apply one asynchronous [`LogicalBreakpoint`] update (for example a pending breakpoint
+/// that resolved when a shared library loaded) and return a `breakpoint` event if its
+/// reported state changed.
+pub(super) fn update(table: &mut Table, logical: &LogicalBreakpoint) -> Option<BreakpointEventBody>
+{
+    let entry = table.entries.iter_mut().find(|entry| entry.logical == Some(logical.id))?;
+    let report = resolved(entry.id, &entry.key, logical);
+    if report == entry.reported {
+        return None;
+    }
+    entry.reported = report.clone();
+    Some(changed_event(report))
 }
 
 /// The reports of entries whose logical breakpoint changed since it was last reported (a

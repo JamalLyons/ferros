@@ -674,6 +674,24 @@ fn events_from_controller_events()
         &crate::Event::new(log),
         r#"{"version":1,"kind":"event","event":"log","data":{"breakpoint_id":3,"thread_id":259,"text":"i=7","dropped_before":0}}"#,
     );
+    let resolved = LogicalBreakpoint {
+        id: LogicalBreakpointId::from_raw(4),
+        location: ferros_core::BreakpointLocation::Function("dlopen_lib::loaded_fn".into()),
+        enabled: true,
+        hit_count: 0,
+        hit_condition: None,
+        condition: None,
+        log_message: None,
+        sites: Vec::new(),
+        pending: None,
+    };
+    assert_eq!(
+        EventData::from_controller(&ControllerEvent::BreakpointChanged(Box::new(resolved.clone()))),
+        Some(EventData::Breakpoint(crate::payloads::BreakpointEvent {
+            reason: crate::payloads::BreakpointEventReason::Changed,
+            breakpoint: crate::breakpoint::Breakpoint::from(&resolved),
+        }))
+    );
     assert_eq!(
         EventData::from_controller(&ControllerEvent::WaitFailed(DebuggerError::NotAttached)),
         None

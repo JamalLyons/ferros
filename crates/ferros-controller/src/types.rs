@@ -575,6 +575,9 @@ pub enum ControllerEvent
     /// A logpoint was hit and printed its message; the program did not stop. Published
     /// in hit order, before the stop or exit that follows the hits.
     Log(LogpointMessage),
+    /// A pending logical breakpoint resolved (for example when a shared library loaded).
+    /// Published in id order, before any stop or exit that follows.
+    BreakpointChanged(Box<LogicalBreakpoint>),
     /// The launched program wrote to a captured stream ([`Controller::spawn_capturing`]).
     /// Published in the order read, before the [`Exited`](Self::Exited) of its process
     /// unless dropped by the queue bound (see `stdio.rs`).

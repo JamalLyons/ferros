@@ -670,6 +670,22 @@ impl Backend for MacOSBackend
         images::loaded_images_with(self.task, self.pid, &mut self.mapped_uuids, lookup).map_err(backend_error)
     }
 
+    fn image_load_notifier(&mut self) -> BackendResult<Option<ferros_core::backend::ImageLoadNotifier>>
+    {
+        self.require_stopped("image_load_notifier")?;
+        let notifier = images::image_load_notifier(self.task, self.pid).map_err(backend_error)?;
+        let arch = self.arch()?;
+        Ok(notifier.map(|notifier| match notifier {
+            ferros_core::backend::ImageLoadNotifier::Bootstrap(address) => {
+                ferros_core::backend::ImageLoadNotifier::Bootstrap(arch.strip_pointer_auth(address))
+            }
+            ferros_core::backend::ImageLoadNotifier::Notifier(address) => {
+                ferros_core::backend::ImageLoadNotifier::Notifier(arch.strip_pointer_auth(address))
+            }
+            other => other,
+        }))
+    }
+
     fn architecture(&self) -> Architecture
     {
         self.architecture

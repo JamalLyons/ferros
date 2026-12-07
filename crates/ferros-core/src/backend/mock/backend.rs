@@ -318,6 +318,13 @@ impl Backend for MockBackend
         Ok(inner.images.clone())
     }
 
+    fn image_load_notifier(&mut self) -> BackendResult<Option<crate::backend::ImageLoadNotifier>>
+    {
+        let inner = self.lock();
+        inner.require_stopped("image_load_notifier")?;
+        Ok(inner.image_load_notifier)
+    }
+
     fn architecture(&self) -> Architecture
     {
         self.lock().architecture

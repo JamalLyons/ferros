@@ -160,8 +160,8 @@ impl Session
         let Some(address) = self.breakpoints.get(id).map(|entry| entry.info.address) else {
             return Ok(());
         };
-        // An enabled logical breakpoint or panic trap can claim the still-armed site while cleanup is pending.
-        if self.logical_breakpoint_at(address).is_some() || self.is_panic_trap(address) {
+        // An enabled logical breakpoint, panic trap, or image-load hook can claim the still-armed site while cleanup is pending.
+        if self.logical_breakpoint_at(address).is_some() || self.is_panic_trap(address) || self.is_image_load_trap(address) {
             return Ok(());
         }
         match owner {

@@ -627,7 +627,7 @@ impl Session
                 return Ok(Some(event));
             };
             let address = self.arch()?.pc_after_trap(pc);
-            if !self.swallow_breakpoint_hit(thread, address) {
+            if !self.swallow_image_load_hit(thread, address) && !self.swallow_breakpoint_hit(thread, address) {
                 return Ok(Some(event));
             }
             if self.interrupt_requested {

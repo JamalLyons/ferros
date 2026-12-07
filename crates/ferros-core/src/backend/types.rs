@@ -524,3 +524,28 @@ pub enum ImageRole
     /// A library, the program loader, or an image the adapter cannot tell is the program.
     Library,
 }
+
+/// Where the dynamic loader reports newly loaded images to a debugger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ImageLoadNotifier
+{
+    /// A one-shot bootstrap site (such as the executable's entry point) reached once the
+    /// dynamic loader has mapped startup images and initialized its persistent notifier.
+    Bootstrap(Address),
+    /// The dynamic loader's persistent image-notification entry point, called whenever
+    /// images are added or removed.
+    Notifier(Address),
+}
+
+impl ImageLoadNotifier
+{
+    /// The runtime address to trap.
+    #[must_use]
+    pub const fn address(self) -> Address
+    {
+        match self {
+            Self::Bootstrap(address) | Self::Notifier(address) => address,
+        }
+    }
+}

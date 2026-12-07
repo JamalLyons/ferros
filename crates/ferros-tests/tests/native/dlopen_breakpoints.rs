@@ -1,0 +1,327 @@
+//! Pending breakpoints resolving when a shared library is loaded after launch via
+//! `dlopen` (issue #599).
+//!
+//! Uses the `dlopen_lib` fixture (`fixtures/dlopen_lib/main.rs` + `lib.rs`): `main.rs`
+//! does not link `libdlopen_lib.dylib` and loads it at runtime via `dlopen`, then calls
+//! `dlopen_lib_entry` -> `dlopen_lib::loaded_fn`.
+#![cfg(target_os = "macos")]
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
+use ferros_core::backend::LaunchSpec;
+use ferros_core::{BreakpointLocation, StopEvent};
+use ferros_tests::dap_client::DapClient;
+use ferros_tests::harness::{self, TestContext};
+use ferros_tests::{find_marker, fixture, transcript};
+use serde_json::{Value, json};
+
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+const LIBRARY_FILE: &str = "libdlopen_lib.dylib";
+
+fn source(file: &str) -> PathBuf
+{
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/dlopen_lib").join(file)
+}
+
+fn marker(file: &str, name: &str) -> u32
+{
+    let path = source(file);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    find_marker(&text, name).unwrap_or_else(|error| panic!("{name} in {}: {error}", path.display()))
+}
+
+fn launch_spec(fixture: &ferros_tests::Fixture, tag: &str) -> LaunchSpec
+{
+    LaunchSpec::new(fixture.path()).arg(tag)
+}
+
+/// Wait for the next stop event, collecting any `breakpoint_changes` delivered early
+/// while the program kept running.
+fn wait_for_stop(session: &mut ferros_core::Session) -> (StopEvent, Vec<ferros_core::LogicalBreakpoint>)
+{
+    let deadline = std::time::Instant::now() + STOP_TIMEOUT;
+    let mut changes = Vec::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!remaining.is_zero(), "timed out waiting for stop");
+        let stop = session.wait(Some(remaining)).expect("wait");
+        changes.extend(session.take_breakpoint_changes());
+        if let Some(stop) = stop {
+            return (stop, changes);
+        }
+    }
+}
+
+/// A function breakpoint set before launch on a function in a `dlopen`'d library stays
+/// pending at launch, resolves automatically when `dlopen` loads the library, queues a
+/// breakpoint-changed record, and stops when the function is called.
+#[test]
+fn pending_function_breakpoint_resolves_and_stops_on_dlopen()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let fixture = fixture!("dlopen_lib");
+        let in_loaded = marker("lib.rs", "in_loaded");
+        let mut session = ferros_macos::new_session().expect("session");
+
+        let id = session
+            .set_breakpoint(BreakpointLocation::Function("dlopen_lib::loaded_fn".into()))
+            .expect("set pending function breakpoint before launch");
+        assert!(session.logical_breakpoints()[0].pending.is_some());
+        assert_eq!(session.logical_breakpoints()[0].sites.len(), 0);
+
+        session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
+        assert!(
+            session.logical_breakpoints()[0].pending.is_some(),
+            "library is not loaded yet at launch stop"
+        );
+
+        session.resume().expect("resume");
+        let (stop, changes) = wait_for_stop(&mut session);
+        assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+
+        assert_eq!(changes.len(), 1, "expected one breakpoint change: {changes:#?}");
+        assert_eq!(changes[0].id, id);
+        assert!(changes[0].pending.is_none(), "{changes:#?}");
+        assert!(!changes[0].sites.is_empty(), "{changes:#?}");
+
+        let hit = session.breakpoint_hit().expect("logical breakpoint hit");
+        assert_eq!(hit.id, id);
+        assert_eq!(hit.site.position.function.as_deref(), Some("dlopen_lib::loaded_fn"));
+        assert_eq!(hit.site.position.line, Some(in_loaded));
+        let (owner, _) = session
+            .file_address(hit.site.address)
+            .expect("file_address")
+            .expect("site in an image");
+        assert!(owner.ends_with(LIBRARY_FILE), "site in {}", owner.display());
+
+        session.delete_breakpoint(id).expect("delete breakpoint");
+        session.resume().expect("resume to exit");
+        let exit = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
+        assert!(matches!(exit, StopEvent::Exited { code: 0 }), "got {exit:?}");
+    });
+}
+
+/// A `file:line` breakpoint set before launch in a `dlopen`'d library's source file
+/// resolves automatically when the library loads and stops at that line.
+#[test]
+fn pending_line_breakpoint_resolves_and_stops_on_dlopen()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let fixture = fixture!("dlopen_lib");
+        let in_loaded = marker("lib.rs", "in_loaded");
+        let mut session = ferros_macos::new_session().expect("session");
+
+        let id = session
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "dlopen_lib/lib.rs".into(),
+                line: in_loaded,
+            })
+            .expect("set pending line breakpoint before launch");
+        assert!(session.logical_breakpoints()[0].pending.is_some());
+
+        session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
+        assert!(session.logical_breakpoints()[0].pending.is_some());
+
+        session.resume().expect("resume");
+        let (stop, changes) = wait_for_stop(&mut session);
+        assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+        assert_eq!(changes.len(), 1, "expected one breakpoint change: {changes:#?}");
+        assert_eq!(changes[0].id, id);
+
+        let hit = session.breakpoint_hit().expect("logical breakpoint hit");
+        assert_eq!(hit.id, id);
+        assert_eq!(hit.site.position.line, Some(in_loaded));
+        assert!(
+            hit.site
+                .position
+                .file
+                .as_deref()
+                .is_some_and(|file| file.ends_with("fixtures/dlopen_lib/lib.rs")),
+            "{hit:?}"
+        );
+
+        session.delete_breakpoint(id).expect("delete breakpoint");
+        session.resume().expect("resume to exit");
+        let exit = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
+        assert!(matches!(exit, StopEvent::Exited { code: 0 }), "got {exit:?}");
+    });
+}
+
+/// `Controller` publishes `ControllerEvent::BreakpointChanged` when a pending breakpoint
+/// resolves on `dlopen`, before the `ControllerEvent::Stopped` event when it is hit.
+#[test]
+fn controller_publishes_breakpoint_changed_event_on_dlopen()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let fixture = fixture!("dlopen_lib");
+        let session = ferros_macos::new_session().expect("session");
+        let controller = Controller::spawn(session, ControllerOptions::default());
+
+        let pending = controller
+            .set_breakpoint(BreakpointLocation::Function("dlopen_lib::loaded_fn".into()))
+            .expect("set pending breakpoint");
+        assert!(pending.pending.is_some());
+
+        controller
+            .start(Target::Launch(launch_spec(&fixture, tag.as_str())))
+            .expect("start");
+        controller.resume(ResumeMode::Continue).expect("resume");
+
+        let mut resolved_event = None;
+        let mut stopped_event = None;
+        for _ in 0..16 {
+            let Some(event) = controller.next_event(Some(STOP_TIMEOUT)).expect("next_event") else {
+                break;
+            };
+            match event {
+                ControllerEvent::BreakpointChanged(bp) => {
+                    assert!(stopped_event.is_none(), "BreakpointChanged must precede Stopped");
+                    resolved_event = Some(bp);
+                }
+                ControllerEvent::Stopped(stop) => {
+                    stopped_event = Some(stop);
+                    break;
+                }
+                ControllerEvent::Continued { .. } => {}
+                other => panic!("unexpected controller event: {other:?}"),
+            }
+        }
+
+        let bp = resolved_event.expect("expected ControllerEvent::BreakpointChanged");
+        assert_eq!(bp.id, pending.id);
+        assert!(bp.pending.is_none(), "{bp:?}");
+        assert!(!bp.sites.is_empty(), "{bp:?}");
+        assert!(
+            matches!(stopped_event, Some(StopEvent::Breakpoint { .. })),
+            "{stopped_event:?}"
+        );
+
+        controller.delete_breakpoint(pending.id).expect("delete");
+        controller.resume(ResumeMode::Continue).expect("resume to exit");
+        loop {
+            match controller.next_event(Some(STOP_TIMEOUT)).expect("next_event") {
+                Some(ControllerEvent::Exited(StopEvent::Exited { code: 0 })) => break,
+                Some(ControllerEvent::Continued { .. }) => {}
+                other => panic!("expected clean exit, got {other:?}"),
+            }
+        }
+    });
+}
+
+/// DAP receives a `breakpoint` event with `reason: "changed"` and `verified: true` when a
+/// pre-launch function breakpoint resolves on `dlopen`, then stops at it with its DAP id.
+#[test]
+fn dap_receives_verified_breakpoint_event_on_dlopen()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let fixture = fixture!("dlopen_lib");
+        let in_loaded = marker("lib.rs", "in_loaded");
+        let mut dap = DapClient::start();
+
+        let init = dap.request("initialize", json!({"adapterID": "ferros"}));
+        assert_eq!(init["success"], true, "{init}");
+
+        let response = dap.request(
+            "setFunctionBreakpoints",
+            json!({"breakpoints": [{"name": "dlopen_lib::loaded_fn"}]}),
+        );
+        assert_eq!(response["success"], true, "{response}");
+        let bps = response["body"]["breakpoints"].as_array().expect("breakpoints");
+        assert_eq!(bps.len(), 1);
+        assert_eq!(bps[0]["verified"], false, "{bps:?}");
+        let id = bps[0]["id"].as_i64().expect("dap breakpoint id");
+
+        let launch = dap.request("launch", json!({"program": fixture.path(), "args": [tag.as_str()]}));
+        assert_eq!(launch["success"], true, "{launch}");
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+
+        // Wait for a `breakpoint` event with `verified == true` (skipping any earlier
+        // `verified == false` reason update at launch).
+        let verified_event = loop {
+            let event = dap.wait_event("breakpoint");
+            assert_eq!(event["body"]["reason"], "changed", "{event}");
+            assert_eq!(event["body"]["breakpoint"]["id"], id, "{event}");
+            if event["body"]["breakpoint"]["verified"] == true {
+                break event;
+            }
+        };
+        assert_eq!(verified_event["body"]["breakpoint"]["line"], in_loaded, "{verified_event}");
+
+        let stopped = dap.wait_event("stopped")["body"].clone();
+        assert_eq!(stopped["reason"], "breakpoint", "{stopped}");
+        assert_eq!(stopped["hitBreakpointIds"], json!([id]), "{stopped}");
+        let thread_id = stopped["threadId"].as_i64().expect("threadId");
+
+        assert_eq!(
+            dap.request("setFunctionBreakpoints", json!({"breakpoints": []}))["success"],
+            true
+        );
+        assert_eq!(dap.request("continue", json!({"threadId": thread_id}))["success"], true);
+        let exited = dap.wait_event("exited");
+        assert_eq!(exited["body"]["exitCode"], 0, "{exited}");
+        dap.wait_event("terminated");
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}
+
+/// A function breakpoint set before launch on a statically linked shared library
+/// (`shared_lib`) also resolves automatically at startup without needing an explicit
+/// breakpoint in `main`.
+#[test]
+fn pending_function_breakpoint_resolves_for_linked_shared_library()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let fixture = fixture!("shared_lib");
+        let mut session = ferros_macos::new_session().expect("session");
+
+        let id = session
+            .set_breakpoint(BreakpointLocation::Function("shared_lib::exported_fn".into()))
+            .expect("set pending breakpoint before launch");
+        assert!(session.logical_breakpoints()[0].pending.is_some());
+
+        session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
+        session.resume().expect("resume");
+        let (stop, changes) = wait_for_stop(&mut session);
+        assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+        assert_eq!(changes.len(), 1, "expected one breakpoint change: {changes:#?}");
+        assert_eq!(changes[0].id, id);
+
+        let hit = session.breakpoint_hit().expect("logical breakpoint hit");
+        assert_eq!(hit.id, id);
+        assert_eq!(hit.site.position.function.as_deref(), Some("shared_lib::exported_fn"));
+
+        session.delete_breakpoint(id).expect("delete");
+        session.resume().expect("resume to exit");
+        let exit = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
+        assert!(matches!(exit, StopEvent::Exited { code: 0 }), "got {exit:?}");
+    });
+}
+
+/// Without pending breakpoints, no image-load notifier trap is armed at launch, so
+/// programs pay no extra stops.
+#[test]
+fn no_notifier_trap_is_armed_without_pending_breakpoints()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let fixture = fixture!("hello");
+        let mut session = ferros_macos::new_session().expect("session");
+        session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
+        assert!(
+            session.breakpoints().is_empty(),
+            "no internal trap should be armed without pending breakpoints: {:?}",
+            session.breakpoints()
+        );
+        session.resume().expect("resume");
+        let exit = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
+        assert!(matches!(exit, StopEvent::Exited { code: 0 }), "got {exit:?}");
+    });
+}

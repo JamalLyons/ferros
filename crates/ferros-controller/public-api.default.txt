@@ -5,6 +5,7 @@ pub use ferros_controller::CapturedStream
 pub use ferros_controller::StdioCapture
 pub use ferros_controller::StreamProbe
 #[non_exhaustive] pub enum ferros_controller::ControllerEvent
+pub ferros_controller::ControllerEvent::BreakpointChanged(alloc::boxed::Box<ferros_core::session::breakpoints::LogicalBreakpoint>)
 pub ferros_controller::ControllerEvent::Continued
 pub ferros_controller::ControllerEvent::Continued::thread: core::option::Option<ferros_core::types::process::ThreadId>
 pub ferros_controller::ControllerEvent::Exited(ferros_core::backend::types::StopEvent)

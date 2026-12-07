@@ -524,7 +524,10 @@ fn emit_queued_json(controller: &Controller, out: &mut dyn Write)
     for event in controller.drain_events() {
         if matches!(
             event,
-            ControllerEvent::Output(_) | ControllerEvent::OutputDropped { .. } | ControllerEvent::Log(_)
+            ControllerEvent::Output(_)
+                | ControllerEvent::OutputDropped { .. }
+                | ControllerEvent::Log(_)
+                | ControllerEvent::BreakpointChanged(_)
         ) {
             let _ = json::write_controller_event(out, &event);
         }

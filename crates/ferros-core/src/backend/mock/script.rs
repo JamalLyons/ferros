@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use super::MockBackend;
 use super::memory::write_bytes;
 use super::{Inner, MockState, invalid_state};
-use crate::backend::{BackendResult, ResumeRequest, StopEvent};
+use crate::backend::{BackendResult, ImageLoadNotifier, LoadedImage, ResumeRequest, StopEvent};
 use crate::types::{Address, Registers, ThreadId};
 
 /// A change to the mock process applied when a [`MockStop`] is delivered.
@@ -16,6 +16,8 @@ enum Effect
     AddThread(ThreadId, Registers),
     RemoveThread(ThreadId),
     WriteMemory(Address, Vec<u8>),
+    AddImage(LoadedImage),
+    SetImageLoadNotifier(Option<ImageLoadNotifier>),
 }
 
 /// One scripted stop: the event `wait` returns, plus what changed in the process.
@@ -90,6 +92,22 @@ impl MockStop
     pub fn write_memory(mut self, address: Address, data: impl Into<Vec<u8>>) -> Self
     {
         self.effects.push(Effect::WriteMemory(address, data.into()));
+        self
+    }
+
+    /// Add `image` to the mock's loaded image list when the stop is delivered.
+    #[must_use]
+    pub fn add_image(mut self, image: LoadedImage) -> Self
+    {
+        self.effects.push(Effect::AddImage(image));
+        self
+    }
+
+    /// Set the mock's image-load notifier when the stop is delivered.
+    #[must_use]
+    pub fn set_image_load_notifier(mut self, notifier: Option<ImageLoadNotifier>) -> Self
+    {
+        self.effects.push(Effect::SetImageLoadNotifier(notifier));
         self
     }
 
@@ -172,6 +190,8 @@ impl Inner
         }
         let mut threads = self.threads.clone();
         let mut memory = self.memory.clone();
+        let mut images = self.images.clone();
+        let mut notifier = self.image_load_notifier;
         for effect in stops.iter().flat_map(|stop| &stop.effects) {
             let script_error = |what: String| invalid_state(format!("mock script error: {what}"));
             match effect {
@@ -201,10 +221,18 @@ impl Inner
                     write_bytes(&mut memory, *address, data)
                         .map_err(|error| script_error(format!("write_memory effect: {error}")))?;
                 }
+                Effect::AddImage(image) => {
+                    images.push(image.clone());
+                }
+                Effect::SetImageLoadNotifier(next) => {
+                    notifier = *next;
+                }
             }
         }
         self.threads = threads;
         self.memory = memory;
+        self.images = images;
+        self.image_load_notifier = notifier;
         Ok(())
     }
 

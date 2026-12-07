@@ -586,7 +586,10 @@ impl Session
         let arch = self.arch()?;
         let address = arch.pc_after_trap(pc);
         if let Some(id) = self.breakpoints.id_for_kind(address, BreakpointKind::Software) {
-            if self.logical_breakpoint_at(address).is_some() || self.is_panic_trap(address) {
+            if self.logical_breakpoint_at(address).is_some()
+                || self.is_panic_trap(address)
+                || self.is_image_load_trap(address)
+            {
                 return Ok(false);
             }
             if self.line_plan.as_ref().is_some_and(|plan| plan.cleanup_pending_at(id)) {
@@ -678,7 +681,10 @@ impl Session
                 self.advance_line(plan)?;
                 return Ok(None);
             } else if let StopEvent::Breakpoint { thread, pc } = event
-                && self.swallow_breakpoint_hit(thread, self.arch()?.pc_after_trap(pc))
+                && {
+                    let address = self.arch()?.pc_after_trap(pc);
+                    self.swallow_image_load_hit(thread, address) || self.swallow_breakpoint_hit(thread, address)
+                }
             {
                 if self.interrupt_requested {
                     return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
@@ -716,6 +722,7 @@ impl Session
         if let Some(id) = self.breakpoints.id_for_kind(registers.pc, BreakpointKind::Software)
             && self.breakpoints.get(id).is_some_and(|entry| entry.info.enabled)
             && !self.on_stepped_line(plan, registers.pc)
+            && !self.swallow_image_load_hit(plan.thread, registers.pc)
             && !self.swallow_breakpoint_hit(plan.thread, registers.pc)
         {
             return Ok(Some(StopEvent::Breakpoint {

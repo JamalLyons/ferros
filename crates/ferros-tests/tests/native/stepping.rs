@@ -524,12 +524,14 @@ fn finish_reports_a_user_breakpoint_at_its_return_address()
     });
 }
 
+/// With scheduler locking on, `next` keeps every other thread suspended, over calls too.
 #[test]
 fn next_holds_other_threads_even_when_their_pc_is_a_user_breakpoint()
 {
     harness::run(|t| {
         let fixture = fixture!("threads");
         let mut d = t.launch(&fixture);
+        d.set_scheduler_locking(true);
         let main = d.selected_thread().expect("main thread");
         start(&mut d, &fixture, "worker_body");
         // Both workers may have hit the initial trap in the same exception batch.
@@ -699,5 +701,161 @@ fn non_selected_thread_can_be_inspected_and_stepped_by_thread_id()
             main_after_out.sp, main_before.sp,
             "selected main thread changed frame on step_out"
         );
+    });
+}
+
+/// The stack's function names, innermost first, for the frames that have one.
+fn functions(session: &mut Session) -> Vec<String>
+{
+    session
+        .stack_trace(64)
+        .expect("trace")
+        .iter()
+        .filter_map(|frame| frame.symbol.as_ref().map(|symbol| symbol.display_name().to_owned()))
+        .collect()
+}
+
+/// `next` over a call that waits for a worker (`std::thread::scope`, then `spawn` and
+/// `join`) lets the worker run, so the call returns and the step stops on the next line
+/// (issue #585).
+#[test]
+fn next_over_a_call_that_joins_a_worker_stops_on_the_next_line()
+{
+    harness::run(|t| {
+        let fixture = fixture!("join_worker");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_scope");
+        let thread = thread_before_step(&d);
+        d.step_over().expect("next over the scoped worker");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("after_scope"));
+        d.step_over().expect("next");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("call_join"));
+        d.step_over().expect("next over the joined worker");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("after_join"));
+        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// Each joining function's line inside it, the line of its call, and its name.
+const JOINING_CALLS: &[(&str, &str, &str)] = &[
+    ("in_scope", "call_scope", "::run_on_worker"),
+    ("in_join", "call_join", "::join_spawned"),
+];
+
+/// `finish` out of a function that waits for a worker returns to its caller (issue #585).
+#[test]
+fn finish_out_of_a_call_that_joins_a_worker_returns_to_the_caller()
+{
+    harness::run(|t| {
+        let fixture = fixture!("join_worker");
+        let mut d = t.launch(&fixture);
+        for &(inside, call, function) in JOINING_CALLS {
+            start(&mut d, &fixture, inside);
+            assert!(functions(&mut d)[0].ends_with(function));
+            let thread = thread_before_step(&d);
+            d.step_out().expect("finish");
+            stepped(&mut d, thread);
+            assert!(
+                functions(&mut d)[0].ends_with("::main"),
+                "not back in main: {:?}",
+                functions(&mut d)
+            );
+            assert_eq!(line(&mut d), fixture.marker_line(call));
+        }
+        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// With scheduler locking on, the worker stays suspended and the call cannot return: the
+/// step runs until interrupted.
+#[test]
+fn scheduler_locking_keeps_a_joined_worker_suspended()
+{
+    harness::run(|t| {
+        let fixture = fixture!("join_worker");
+        let mut d = t.launch(&fixture);
+        d.set_scheduler_locking(true);
+        assert!(d.scheduler_locking());
+        start(&mut d, &fixture, "call_scope");
+        d.step_over().expect("next over the scoped worker");
+        assert_eq!(
+            d.wait(Some(Duration::from_millis(500))).expect("wait"),
+            None,
+            "the call returned with its worker suspended"
+        );
+        d.interrupt().expect("interrupt");
+        assert!(matches!(stop(&mut d), StopEvent::Interrupted { .. }));
+        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// A worker that hits a user breakpoint while `next` runs over a call ends the step with
+/// that breakpoint's stop, on the worker.
+#[test]
+fn a_worker_breakpoint_during_next_is_reported()
+{
+    harness::run(|t| {
+        let fixture = fixture!("join_worker");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_scope");
+        let main = thread_before_step(&d);
+        let id = d.set_breakpoint(location(&fixture, "in_worker")).expect("worker breakpoint");
+        d.step_over().expect("next over the scoped worker");
+        let event = stop(&mut d);
+        let StopEvent::Breakpoint { thread, .. } = event else {
+            panic!("expected the worker's breakpoint, got {event:?}");
+        };
+        assert_ne!(thread, main, "the breakpoint is the worker's");
+        assert_eq!(d.breakpoint_hit().expect("user breakpoint hit").id, id);
+        assert_eq!(d.breakpoints().len(), 1, "private return breakpoint leaked");
+    });
+}
+
+/// Another thread passing the step's private return trap is stepped over it unreported:
+/// only the stepping thread's own return ends `finish` (issue #585).
+#[test]
+fn finish_ignores_another_thread_at_its_return_address()
+{
+    harness::run(|t| {
+        let fixture = fixture!("join_worker");
+        let mut d = t.launch_with_args(&fixture, &["--shared-return"]);
+        start(&mut d, &fixture, "in_gate");
+        let thread = thread_before_step(&d);
+        d.step_out().expect("finish out of gate");
+        stepped(&mut d, thread);
+        assert!(functions(&mut d)[0].ends_with("::leaf"));
+        // `leaf` now sleeps while the worker keeps returning from its own `leaf` calls to
+        // the address this `finish` waits at.
+        d.step_out().expect("finish out of leaf");
+        stepped(&mut d, thread);
+        let names = functions(&mut d);
+        assert!(names[0].ends_with("::hop"), "not back in hop: {names:?}");
+        assert!(
+            names[1].ends_with("::shared_return"),
+            "stopped in the worker's hop: {names:?}"
+        );
+        assert_eq!(line(&mut d), fixture.marker_line("call_leaf"));
+        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// `next` over a recursive call hits its private return trap once in a deeper frame,
+/// so the run-over continues. A peer that existed at the start of the step has exited
+/// by then. That continue must not read the dead thread (issue #585).
+#[test]
+fn next_over_recursion_continues_after_a_peer_exits()
+{
+    harness::run(|t| {
+        let fixture = fixture!("join_worker");
+        let mut d = t.launch_with_args(&fixture, &["--dying-peer"]);
+        start(&mut d, &fixture, "call_recur");
+        let thread = thread_before_step(&d);
+        d.step_over().expect("next over the recursive call");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("after_recur"));
+        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
     });
 }

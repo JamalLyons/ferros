@@ -704,14 +704,15 @@ fn line_stepping_for_explicit_thread_checks_thread_and_steps_target()
     let mut r2_after = regs_at(0x1014);
     r2_after.sp = caller_sp;
 
-    // step_out_for(T2) unwinds T2's stack (return pc 0x1014), suspends T1, and steps T2.
+    // step_out_for(T2) unwinds T2's stack (return pc 0x1014) and runs every thread until
+    // T2 returns to it (#585).
     mock.script(
         MockStop::new(StopEvent::Breakpoint {
             thread: T2,
             pc: Address::new(0x1014),
         })
         .set_registers(T2, r2_after)
-        .expect_resume(ResumeRequest::all(ThreadAction::Suspend).with_thread(T2, ThreadAction::Continue)),
+        .expect_resume(ResumeRequest::continue_all()),
     );
     session.step_out_for(T2).expect("step_out_for T2");
     assert!(matches!(session.step_over_for(T2), Err(DebuggerError::NotStopped)));

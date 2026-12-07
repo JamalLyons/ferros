@@ -93,7 +93,7 @@ integration tests to verify debugger functionality against real processes.
 
 ## Fixtures
 
-The crate defines thirty-eight fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
+The crate defines thirty-nine fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
 `values_packed`, `inlined_calls` and `shared_lib`, which `build.rs` compiles with `rustc` (see their
 entries). `fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture
 table lists every `fixtures/*.rs`; update this list with it (`shared_lib` lives in its own
@@ -151,6 +151,15 @@ directory, so the table does not list it).
   a closure called through `&dyn Fn` (markers `call_closure`, `in_closure`). Also `with_owner`,
   whose call of `add` (marker `call_add`, callee line `in_add`, next line `after_add`) is a line
   with two breakpoint locations, before the call and after its return (issue #580).
+- `ferros-fixture-join_worker`: `run_on_worker` (marker `in_scope`, called at `call_scope`, next
+  line `after_scope`) waits for a worker through `std::thread::scope`; `join_spawned` (marker
+  `in_join`, called at `call_join`, next line `after_join`) through `thread::spawn` and `join`;
+  both workers run `worker_sum` (marker `in_worker`). With `--shared-return`, a worker calls
+  `hop` in a loop while `main` calls it once; only `main`'s call reaches `gate` (marker
+  `in_gate`), after which `leaf` waits until the worker executes `hop`'s return from `leaf`
+  (marker `after_leaf`). With `--dying-peer`, `recur` (markers `call_recur`, `after_recur`) calls
+  itself while a joiner reaps a peer thread before the innermost call returns. Used for `next`
+  and `finish` over calls that wait on another thread (issue #585).
 - `ferros-fixture-recursion`: `descend` recurses to the depth given by the first argument (default 60);
   marker `bottom` is reached at the deepest call. Used for deep backtraces.
 - `ferros-fixture-signal_handler`: Installs a SIGCONT observer and reports when it runs (macOS).

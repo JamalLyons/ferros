@@ -118,11 +118,21 @@ can include runtime frames with unknown names. `break main.rs:9` is an alternati
 source-line breakpoint; `breakpoints`, `disable <id>`, `enable <id>` and
 `delete <id>` inspect or manage it. `stepi` (`si`) executes one machine instruction.
 
-All stepping commands hold other threads suspended, including while running over
-a call or back to a caller. A call that needs a suspended thread can block, and a
-`next` on a line that never ends (`loop {}`) keeps stepping; Ctrl-C interrupts either. A user breakpoint, signal or other exception ends the current step;
-a process exit is reported as an exit. `finish` distinguishes recursive frames by
-their stack pointer, even when their return addresses are identical.
+`stepi` and the instruction steps inside `next`, `step` and `finish` run the
+selected thread alone. While `next` (or `step`) runs over a call, and while `finish`
+runs back to the caller, every other thread runs too, as in lldb and gdb, so a call
+that waits on another thread (a join, a thread pool such as rayon, a channel) returns.
+Only the selected thread returning to its own frame ends the step: another thread
+passing the same return address is stepped past it silently. A user breakpoint,
+signal or other exception of any thread ends the current step and is reported; a
+process exit is reported as an exit. A `next` on a line that never ends
+(`loop {}`) keeps stepping; Ctrl-C interrupts it. A peer that still holds an
+undelivered signal stays suspended, so the signal is not discarded. An embedder
+that needs every other thread frozen for the whole step calls
+`Session::set_scheduler_locking(true)` (not yet a REPL command); a call that
+waits on a frozen thread then blocks until interrupted. `finish` distinguishes
+recursive frames by their stack pointer, even when their return addresses are
+identical.
 
 For an interactive session, omit `--batch` and type the same commands at the prompt.
 

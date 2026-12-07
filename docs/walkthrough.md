@@ -163,7 +163,11 @@ executable's statics: `print GREETING` prints
 the statics whose qualified name contains the filter, with their runtime addresses.
 
 `down` returns to `add_one`, where `print value` shows the argument again. Any stop,
-`continue` or step resets the selection to frame 0. The last `continue` prints
+`continue` or step resets the selection. A stop selects the frame of the function its banner
+names: frame 0 here. In optimized code (`opt-level = 1` or more), frame 0 at a stop is often
+a callee inlined into that function, such as `core::hint::black_box` or an iterator's
+`next`. `backtrace` still lists it, marked `[inlined]`, and the `*` sits on the banner's
+function, the frame `locals` and `print` read. `down` selects the inlined callee. The last `continue` prints
 `hello 4 two 20 36 -1` and the exit status.
 
 `help print` lists the full path syntax: enum variant fields, indexes written as `0x10`

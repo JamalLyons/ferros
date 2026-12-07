@@ -94,13 +94,16 @@ integration tests to verify debugger functionality against real processes.
 ## Fixtures
 
 The crate defines thirty-eight fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
-`values_packed`, which `build.rs` compiles with `rustc` (see the value fixtures at the end).
+`values_packed` and `inlined_calls`, which `build.rs` compiles with `rustc` (see their entries).
 `fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture
 table lists every `fixtures/*.rs`; update this list with it.
 
 - `ferros-fixture-hello`: Prints a greeting line and exits normally with status 0.
 - `ferros-fixture-exit_code`: Exits immediately with non-zero exit status 7.
 - `ferros-fixture-loop_counter`: Iterates a counter in a loop with small sleeps, printing the final count.
+- `ferros-fixture-inlined_calls`: Built by `build.rs` at `opt-level = 1` (#586), so every pc of
+  `caller` is in an inlined `black_box`, and the call at marker `call_scaled` also in the
+  `#[inline(always)]` `scaled` (marker `in_scaled`). Its markers' own lines can have no line rows.
 - `ferros-fixture-nested_calls`: Executes nested non-inlined function calls and prints the computed result.
   Markers `call_a`, `call_b` and `call_c` sit on the call lines, for backtrace call-site checks.
   `leaf_mix` is a frameless leaf (compact unwind `MODE_FRAMELESS`, no `__eh_frame` FDE) called
@@ -218,7 +221,7 @@ just dwarfdump values_basic --name=main      # one DIE
 
 `TARGET` is a fixture name (`values_basic` or `ferros-fixture-values_basic`), or a path to a binary or `.dSYM`.
 Linked binaries keep only a debug map to their object files, so the script dumps the DWARF inside the `.dSYM` next to the binary (Cargo writes it); without one it warns and dumps the binary.
-It finds binaries through `cargo metadata`, including `values_packed`, which `build.rs` writes into the build-script output directory (the newest copy wins).
+It finds binaries through `cargo metadata`, including `values_packed` and `inlined_calls`, which `build.rs` writes into the build-script output directory (the newest copy wins).
 An unbuilt fixture exits non-zero naming `cargo test -p ferros-tests --no-run` (`cargo nextest run` with `--no-run` builds the same fixtures).
 The fixtures `FERROS_FIXTURE_TOOLCHAIN` builds are not covered; pass their path.
 

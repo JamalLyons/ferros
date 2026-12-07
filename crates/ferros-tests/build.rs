@@ -1,5 +1,6 @@
 //! Builds the assembly and C code linked into individual arm64 macOS fixtures, plus
-//! the dynamic library loaded by the `dyld_aliases` fixture, and the standalone packed-DWARF fixture.
+//! the dynamic library loaded by the `dyld_aliases` fixture, the standalone packed-DWARF fixture,
+//! and the optimized `inlined_calls` fixture.
 //!
 //! It also selects the compiler that builds the value fixtures, the debuggees of the
 //! formatter tests. Cargo builds every fixture with the pinned toolchain. With
@@ -59,6 +60,19 @@ const TOOLCHAIN_VAR: &str = "FERROS_FIXTURE_TOOLCHAIN";
 /// Fixtures whose source file name starts with this are built by [`TOOLCHAIN_VAR`].
 const VALUE_FIXTURE_PREFIX: &str = "values_";
 
+const INLINED_SOURCE: &str = "fixtures/inlined_calls.rs";
+/// `inlined_calls` is built at `opt-level = 1` (#586), which Cargo cannot set for one binary
+/// of a package: its calls are inlined the way an optimized dev profile inlines them.
+const INLINED_FLAGS: &[&str] = &[
+    "--crate-name",
+    "inlined_calls",
+    "--edition",
+    "2024",
+    "-g",
+    "-Copt-level=1",
+    "-Csplit-debuginfo=packed",
+];
+
 /// Value-named fixtures that always use the pinned toolchain. The packed-DWARF fixture
 /// tests one rustc's compilation-unit layout (#415), not the formatters.
 const PINNED_FIXTURES: &[&str] = &["values_packed"];
@@ -107,6 +121,7 @@ fn main()
     }
     println!("cargo::rerun-if-changed={ALIAS_LIBRARY_SOURCE}");
     println!("cargo::rerun-if-changed={PACKED_SOURCE}");
+    println!("cargo::rerun-if-changed={INLINED_SOURCE}");
     println!("cargo::rerun-if-env-changed={TOOLCHAIN_VAR}");
     println!("cargo::rustc-check-cfg=cfg(fixture_rustc_at_least, values(any()))");
 
@@ -127,7 +142,8 @@ fn main()
     body.push_str("}\n");
     fs::write(&pad, body).unwrap_or_else(|err| panic!("write {}: {err}", pad.display()));
     if os == "macos" {
-        build_packed_fixture(&out_dir);
+        build_rustc_fixture(&out_dir, "values_packed", PACKED_SOURCE, PACKED_FLAGS);
+        build_rustc_fixture(&out_dir, "inlined_calls", INLINED_SOURCE, INLINED_FLAGS);
     }
     if os != "macos" || arch != "aarch64" {
         if toolchain.is_some() {
@@ -185,25 +201,25 @@ fn main()
     debuggee.emit_debuggee();
 }
 
-fn build_packed_fixture(out_dir: &Path)
+/// Build fixture `name` from `source` with the pinned `rustc` and `flags`, outside Cargo,
+/// and point `CARGO_BIN_EXE_ferros-fixture-<name>` at it.
+///
+/// `values_packed` uses the standalone rustc layout from #415: Cargo's incremental build
+/// partitions the source differently and did not reproduce the CU overlap.
+fn build_rustc_fixture(out_dir: &Path, name: &str, source: &str, flags: &[&str])
 {
-    // Use the standalone rustc layout from #415. Cargo's incremental build
-    // partitions the source differently and did not reproduce the CU overlap.
-    let packed = out_dir.join("ferros-fixture-values_packed");
+    let binary = out_dir.join(format!("ferros-fixture-{name}"));
     let status = Command::new(env::var_os("RUSTC").expect("RUSTC is set by cargo"))
         .arg("--target")
         .arg(env::var_os("TARGET").expect("TARGET is set by cargo"))
-        .args(PACKED_FLAGS)
-        .arg(PACKED_SOURCE)
+        .args(flags)
+        .arg(source)
         .arg("-o")
-        .arg(&packed)
+        .arg(&binary)
         .status()
-        .expect("run rustc to build the packed-DWARF fixture");
-    assert!(status.success(), "rustc failed to build {PACKED_SOURCE}: {status}");
-    println!(
-        "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-values_packed={}",
-        packed.display()
-    );
+        .unwrap_or_else(|err| panic!("run rustc to build {source}: {err}"));
+    assert!(status.success(), "rustc failed to build {source}: {status}");
+    println!("cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-{name}={}", binary.display());
 }
 
 /// A `rustc` release, as `rustc -vV` reports it.

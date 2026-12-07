@@ -119,6 +119,35 @@ fn is_long_jump(raw: &str) -> bool
     raw == "__longjmp"
 }
 
+/// Whether `raw` is Rust `std`'s `rust_panic` entry symbol in a Mach-O symbol table.
+///
+/// `rust_panic` runs after the panic hook (so formatted panic payloads have already been
+/// materialized into their `String` buffer) and is reached for both uncaught panics and
+/// panics caught by `catch_unwind`.
+///
+/// Matches both legacy symbol mangling (`_rust_panic`, with Mach-O's leading `_`) and
+/// Rust v0 symbol mangling (`__RNvCs<disambiguator>_7___rustc10rust_panic`, or without
+/// a disambiguator).
+fn is_rust_panic_entry(raw: &str) -> bool
+{
+    if raw == "_rust_panic" {
+        return true;
+    }
+    let Some(rest) = raw.strip_prefix("__RNvC") else {
+        return false;
+    };
+    let Some(disambiguator) = rest.strip_suffix("7___rustc10rust_panic") else {
+        return false;
+    };
+    if disambiguator.is_empty() {
+        return true;
+    }
+    disambiguator
+        .strip_prefix('s')
+        .and_then(|s| s.strip_suffix('_'))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 static EXIT_SOURCES: LazyLock<[ExitSource; 2]> = LazyLock::new(|| {
     [
         ExitSource::new(UNWINDER_IMAGE, is_unwinder_resume),
@@ -169,6 +198,11 @@ impl TargetRuntime for MacOSRuntime
     fn system_mutex_state(&self, address: Address, bytes: &[u8]) -> Option<LockState>
     {
         pthread_mutex::state(address.value(), bytes)
+    }
+
+    fn is_panic_entry(&self, raw: &str) -> bool
+    {
+        is_rust_panic_entry(raw)
     }
 }
 
@@ -459,6 +493,29 @@ mod tests
         assert!(platform.is_entry("__longjmp"));
         for name in ["_longjmp", "_siglongjmp", "_longjmperror"] {
             assert!(!platform.is_entry(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn panic_entry_matches_legacy_and_v0_rust_panic()
+    {
+        let runtime = MacOSRuntime;
+        for name in [
+            "_rust_panic",
+            "__RNvCs2WTG5ncMvhU_7___rustc10rust_panic",
+            "__RNvC7___rustc10rust_panic",
+        ] {
+            assert!(runtime.is_panic_entry(name), "{name}");
+        }
+        for name in [
+            "rust_panic",
+            "__rust_start_panic",
+            "__RNvCs2WTG5ncMvhU_7___rustc18___rust_start_panic",
+            "__RNvCs2WTG5ncMvhU_7___rustc17___rust_drop_panic",
+            "__RNvNtCsix6edEI2Fxm_3std9panicking15panic_with_hook",
+            "__RNvCs_7___rustc10rust_panic",
+        ] {
+            assert!(!runtime.is_panic_entry(name), "{name}");
         }
     }
 }

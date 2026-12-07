@@ -10,8 +10,8 @@
 use std::fmt::Write as _;
 
 use ferros_protocol::payloads::{
-    Backtrace, BreakpointToggled, Globals, Help, ImagesList, Locals, Memory, Print, Quit, QuitAction, RegisterSet, Started,
-    State, Status, ThreadSelected, ThreadsList,
+    Backtrace, BreakpointToggled, Catch, Globals, Help, ImagesList, Locals, Memory, Print, Quit, QuitAction, RegisterSet,
+    Started, State, Status, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
     Breakpoint, BreakpointLocation, BreakpointSite, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
@@ -59,6 +59,10 @@ impl Text<'_>
                 line(&mut text, format_args!("{verb} breakpoint {id}"));
             }
             ResponseData::BreakpointsList(list) => breakpoints(&mut text, &list.breakpoints),
+            ResponseData::Catch(Catch { panic }) => {
+                let state = if *panic { "on" } else { "off" };
+                line(&mut text, format_args!("catch panic: {state}"));
+            }
             ResponseData::Registers(registers) => text.push_str(&format_registers(registers)),
             ResponseData::Memory(memory) => text.push_str(&hexdump_memory(memory)),
             ResponseData::ThreadsList(list) => threads(&mut text, list),
@@ -290,6 +294,28 @@ pub fn describe_stop(stop: &Stop) -> String
                 None => on_thread(format!("stopped: trap at {pc}")),
             };
             with_position(head, stop)
+        }
+        StopReason::Panic => {
+            let mut head = match &stop.detail {
+                Some(message) => format!("stopped: panic: {message}"),
+                None => "stopped: panic".to_owned(),
+            };
+            if let Some(position) = &stop.location
+                && let Some(file) = &position.file
+            {
+                head.push_str(" at ");
+                head.push_str(file);
+                if let Some(line) = position.line {
+                    let _ = write!(head, ":{line}");
+                }
+            }
+            let mut text = on_thread(head);
+            if let Some(position) = &stop.location
+                && let (Some(line), Some(source)) = (position.line, &stop.source_line)
+            {
+                let _ = write!(text, "\n  {line}  {source}");
+            }
+            text
         }
         // After a source-level step, show where it landed, as a breakpoint stop does.
         StopReason::SingleStep => match stop.pc {
@@ -707,5 +733,33 @@ mod tests
             rendered.starts_with("stopped: signal 22 (thread 7)\n  the program used the terminal"),
             "{rendered}"
         );
+    }
+
+    #[test]
+    fn panic_stops_render_message_location_and_fallback()
+    {
+        let mut with_all = Stop::new(StopReason::Panic);
+        with_all.thread_id = Some(9);
+        with_all.pc = Some(HexAddress(0x100));
+        with_all.detail = Some("boom 7".into());
+        with_all.location = Some(SourcePosition {
+            function: Some("app::boom".into()),
+            file: Some("/w/panics.rs".into()),
+            line: Some(14),
+        });
+        with_all.source_line = Some("panic!(\"boom {}\", 7);".into());
+        assert_eq!(
+            describe_stop(&with_all),
+            "stopped: panic: boom 7 at /w/panics.rs:14 (thread 9)\n  14  panic!(\"boom {}\", 7);"
+        );
+
+        let mut no_message = Stop::new(StopReason::Panic);
+        no_message.thread_id = Some(9);
+        no_message.location = with_all.location.clone();
+        assert_eq!(describe_stop(&no_message), "stopped: panic at /w/panics.rs:14 (thread 9)");
+
+        let mut bare = Stop::new(StopReason::Panic);
+        bare.thread_id = Some(9);
+        assert_eq!(describe_stop(&bare), "stopped: panic (thread 9)");
     }
 }

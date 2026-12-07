@@ -18,6 +18,8 @@ pub enum StopReason
 {
     /// A software breakpoint trapped.
     Breakpoint,
+    /// The target entered a Rust panic while break-on-panic was enabled.
+    Panic,
     /// One instruction executed.
     SingleStep,
     /// A signal is held for delivery.
@@ -137,7 +139,7 @@ pub struct Stop
     pub fault_kind: Option<FaultKind>,
     /// For `exited`: the exit status.
     pub exit_code: Option<i32>,
-    /// For `fault` and `other`: the raw description.
+    /// For `fault`, `other`, and `panic`: the description or decoded panic message.
     pub detail: Option<String>,
     /// The function and source line of the pc, when known.
     pub location: Option<SourcePosition>,
@@ -212,6 +214,11 @@ impl From<&StopEvent> for Stop
             StopEvent::Breakpoint { pc, .. } => Self {
                 pc: Some(HexAddress::from(*pc)),
                 ..Self::new(StopReason::Breakpoint)
+            },
+            StopEvent::Panic { pc, message, .. } => Self {
+                pc: Some(HexAddress::from(*pc)),
+                detail: message.clone(),
+                ..Self::new(StopReason::Panic)
             },
             StopEvent::SingleStep { .. } => Self::new(StopReason::SingleStep),
             StopEvent::Signal { signal, .. } => Self {

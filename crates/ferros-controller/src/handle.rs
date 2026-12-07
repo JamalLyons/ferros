@@ -359,6 +359,31 @@ impl Controller
         }
     }
 
+    /// Enable or disable stopping when the debuggee panics
+    /// ([`Request::SetBreakOnPanic`]). While the program runs, applied under an internal
+    /// interrupt and resume like a breakpoint edit.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn set_break_on_panic(&self, enabled: bool) -> Result<()>
+    {
+        self.done(Request::SetBreakOnPanic(enabled))
+    }
+
+    /// Whether stopping when the debuggee panics is enabled ([`Request::BreakOnPanic`]).
+    ///
+    /// # Errors
+    ///
+    /// The controller thread has stopped.
+    pub fn break_on_panic(&self) -> Result<bool>
+    {
+        match self.request(Request::BreakOnPanic)? {
+            Response::BreakOnPanic(enabled) => Ok(enabled),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// The threads and the selected one ([`Request::Threads`]).
     ///
     /// # Errors

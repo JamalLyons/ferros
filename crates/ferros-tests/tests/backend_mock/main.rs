@@ -18,6 +18,7 @@ mod lifecycle;
 mod line_breakpoints;
 mod live_breakpoints;
 mod logical_breakpoints;
+mod panics;
 mod run_over;
 mod stale_return_traps;
 mod step_out_traps;

@@ -239,6 +239,18 @@ pub(super) fn evaluate_node(session: &mut Session, thread: ThreadId, index: usiz
 /// (#586). Best effort: a stop with no function, or an unwind that fails, leaves frame `0`.
 pub(super) fn select_stop_frame(session: &mut Session, event: &StopEvent)
 {
+    if let StopEvent::Panic { thread, .. } = event {
+        match session.panic_origin(*thread) {
+            Ok(Some((index, _))) => {
+                if let Err(error) = session.select_frame(index) {
+                    tracing::debug!("no frame selected for the panic's origin: {error}");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => tracing::debug!("could not find the panic's origin frame: {error}"),
+        }
+        return;
+    }
     let position = stop_details(session, event).position;
     if position.function.is_none() {
         return;
@@ -261,6 +273,18 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
             StopDetails {
                 breakpoint,
                 pc: None,
+                position,
+            }
+        }
+        StopEvent::Panic { thread, pc, .. } => {
+            let position = session
+                .panic_origin(*thread)
+                .ok()
+                .flatten()
+                .map_or_default(|(_, position)| position);
+            StopDetails {
+                breakpoint: None,
+                pc: Some(*pc),
                 position,
             }
         }

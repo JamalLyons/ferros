@@ -6,12 +6,15 @@
 
 use std::fmt::Write as _;
 
-use super::{BOX_NAME, PrettyPrinter, fat_pointer, field, raw_layout, vec};
+use gimli::RunTimeEndian;
+
+use super::{BOX_NAME, PrettyPrinter, enums, fat_pointer, field, raw_layout, vec};
 use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView, unavailable};
 use crate::values::types::{BaseEncoding, Type, TypeId, TypeKind, TypeTable};
 
 const MAX_STRING_BYTES: u64 = 256;
+const MAX_DECODED_STRING_BYTES: u64 = 1024;
 const STRING_NAME: &str = "alloc::string::String";
 
 pub(super) struct StringPrinter;
@@ -66,6 +69,101 @@ impl PrettyPrinter for StringPrinter
         }
         format_string(address, len, formatter)
     }
+}
+
+/// Decode the UTF-8 text of a `String`, `Vec<u8>`, `&str`, `Option<String>`, or
+/// `Option<&str>` value from `bytes` using its DWARF type `ty`.
+///
+/// Returns `None` when `ty` does not describe a supported string layout, when an
+/// `Option` holds `None`, when pointer/length invariants fail, or when the bytes are not
+/// valid UTF-8.
+pub(crate) fn decode_string(
+    bytes: &[u8],
+    ty: TypeId,
+    types: &TypeTable,
+    endian: RunTimeEndian,
+    read_memory: &mut dyn FnMut(Address, usize) -> Option<Vec<u8>>,
+) -> Option<String>
+{
+    let ty = types.strip_aliases(ty);
+    let view = ValueView {
+        ty,
+        bytes,
+        address: None,
+    };
+    decode_string_view(view, types, endian, read_memory, 0)
+}
+
+fn decode_string_view(
+    view: ValueView<'_>,
+    types: &TypeTable,
+    endian: RunTimeEndian,
+    read_memory: &mut dyn FnMut(Address, usize) -> Option<Vec<u8>>,
+    depth: usize,
+) -> Option<String>
+{
+    if depth >= MAX_INNER_DEPTH {
+        return None;
+    }
+    let ty_id = types.strip_aliases(view.ty);
+    let ty = types.get(ty_id)?;
+    let view = ValueView { ty: ty_id, ..view };
+    if let TypeKind::Enum(layout) = &ty.kind {
+        let variant = enums::active_variant(view, layout, types, endian).ok()?;
+        if variant.name.as_deref() == Some("None") {
+            return None;
+        }
+        let inner = if let Some(payload) = enums::variant_payload(variant, ty.name.as_deref(), types) {
+            let payload_view = view.member(payload.member, types)?;
+            payload_view.member(payload.fields().first()?, types)?
+        } else {
+            view.member(variant.members.first()?, types)?
+        };
+        return decode_string_view(inner, types, endian, read_memory, depth + 1);
+    }
+
+    let (address, len, element) = if ty.name.as_deref() == Some(STRING_NAME) {
+        let vec = field(view, "vec", types).and_then(|vec| vec::layout(vec, types, endian))?;
+        if vec.len > vec.capacity || vec.capacity == u64::MAX {
+            return None;
+        }
+        (vec.address, vec.len, vec.element)
+    } else if let Some(vec) = vec::layout(view, types, endian) {
+        if vec.len > vec.capacity || vec.capacity == u64::MAX {
+            return None;
+        }
+        (vec.address, vec.len, vec.element)
+    } else {
+        fat_pointer(view, types, endian)?
+    };
+
+    let element = unsized_element(element, types)?;
+    let is_byte = types.get(element).is_some_and(|ty| {
+        ty.name.as_deref() == Some("u8")
+            && ty.size == Some(1)
+            && matches!(ty.kind, TypeKind::Base(BaseEncoding::Unsigned | BaseEncoding::UnsignedChar))
+    });
+    if !is_byte || address == Address::ZERO {
+        return None;
+    }
+    if len == 0 {
+        return Some(String::new());
+    }
+    let truncated = len > MAX_DECODED_STRING_BYTES;
+    let read_len = usize::try_from(len.min(MAX_DECODED_STRING_BYTES)).ok()?;
+    let raw = read_memory(address, read_len)?;
+    if raw.len() != read_len {
+        return None;
+    }
+    let text = match std::str::from_utf8(&raw) {
+        Err(error) if truncated && error.error_len().is_none() => std::str::from_utf8(&raw[..error.valid_up_to()]).ok()?,
+        result => result.ok()?,
+    };
+    Some(if truncated {
+        format!("{text}{ELLIPSIS}")
+    } else {
+        text.to_owned()
+    })
 }
 
 pub(super) fn format_string(address: Address, len: u64, formatter: &mut ValueFormatter<'_>) -> String

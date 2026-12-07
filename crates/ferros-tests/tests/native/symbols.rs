@@ -34,6 +34,7 @@ fn all_fixtures() -> Vec<Fixture>
         fixture!("long_jump"),
         fixture!("loop_counter"),
         fixture!("nested_calls"),
+        fixture!("panics"),
         fixture!("pthread_once"),
         fixture!("read_line"),
         fixture!("recursion"),

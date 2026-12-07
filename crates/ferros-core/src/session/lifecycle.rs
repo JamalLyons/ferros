@@ -57,6 +57,7 @@ impl Session
         self.begin_process(pid);
         self.ownership = Some(ProcessOwnership::Launched);
         self.resolve_logical_breakpoints();
+        self.sync_panic_hooks();
         Ok(pid)
     }
 
@@ -75,6 +76,7 @@ impl Session
         self.begin_process(pid);
         self.ownership = Some(ProcessOwnership::Attached);
         self.resolve_logical_breakpoints();
+        self.sync_panic_hooks();
         Ok(())
     }
 
@@ -456,9 +458,17 @@ impl Session
             other => other,
         };
         self.state = SessionState::Stopped;
-        self.last_stop = Some(event.clone());
         self.last_signal_taken = false;
         self.sync_threads(event.thread());
+        let event = match event {
+            StopEvent::Breakpoint { thread, pc } if self.panic_trap_enabled_at(pc) => {
+                let message = self.read_panic_message(thread);
+                StopEvent::Panic { thread, pc, message }
+            }
+            other => other,
+        };
+        self.last_stop = Some(event.clone());
+        self.sync_panic_hooks();
         event
     }
 }

@@ -248,6 +248,13 @@ pub enum Request
     /// Every breakpoint ([`Session::logical_breakpoints`]). Answered with
     /// [`Response::Breakpoints`].
     Breakpoints,
+    /// Enable or disable stopping when the debuggee panics
+    /// ([`Session::set_break_on_panic`]). Applied like a breakpoint edit while the
+    /// program runs. Answered with [`Response::Done`].
+    SetBreakOnPanic(bool),
+    /// Whether stopping when the debuggee panics is enabled
+    /// ([`Session::break_on_panic`]). Answered with [`Response::BreakOnPanic`].
+    BreakOnPanic,
     /// The threads and the selected one. Answered with [`Response::Threads`].
     Threads,
     /// Select a thread ([`Session::select_thread`]). Answered with [`Response::Done`].
@@ -412,6 +419,8 @@ pub enum Response
     Breakpoints(Vec<LogicalBreakpoint>),
     /// What each part of a [`Request::EditBreakpoints`] did.
     BreakpointEdits(BreakpointEdits),
+    /// Whether stopping on panics is enabled.
+    BreakOnPanic(bool),
     /// The threads of the process.
     Threads
     {

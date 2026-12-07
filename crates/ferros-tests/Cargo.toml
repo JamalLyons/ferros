@@ -155,6 +155,11 @@ path = "fixtures/caught_panic.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-panics"
+path = "fixtures/panics.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-frameless_stack"
 path = "fixtures/frameless_stack.rs"
 test = false

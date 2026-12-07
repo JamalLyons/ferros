@@ -268,6 +268,12 @@ fn every_response_type()
             format!(r#"{{"breakpoints":[{PENDING_JSON}]}}"#),
         ),
         (
+            "catch",
+            ResponseData::Catch(crate::payloads::Catch { panic: true }),
+            "catch",
+            r#"{"panic":true}"#.into(),
+        ),
+        (
             "registers",
             ResponseData::Registers(RegisterSet {
                 thread_id: 5,
@@ -394,7 +400,7 @@ fn every_response_type()
         ),
     ];
     let tags: std::collections::HashSet<_> = cases.iter().map(|case| case.2).collect();
-    assert_eq!(tags.len(), 20, "one case per ResponseData variant");
+    assert_eq!(tags.len(), 21, "one case per ResponseData variant");
     for (command, data, type_name, json) in cases {
         golden(
             &Response::new(Some(RequestId::Number(1)), command, data),

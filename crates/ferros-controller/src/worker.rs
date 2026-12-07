@@ -301,8 +301,10 @@ impl Worker
             | Request::DeleteBreakpoint(_)
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)
+            | Request::SetBreakOnPanic(_)
             | Request::EditBreakpoints { .. }) => self.edit_breakpoint(request),
             Request::Breakpoints => Ok(Response::Breakpoints(self.session.logical_breakpoints().to_vec())),
+            Request::BreakOnPanic => Ok(Response::BreakOnPanic(self.session.break_on_panic())),
             Request::Threads => Ok(Response::Threads {
                 threads: self.session.threads()?,
                 selected: self.session.selected_thread(),

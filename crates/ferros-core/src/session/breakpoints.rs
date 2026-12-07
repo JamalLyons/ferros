@@ -158,6 +158,7 @@ impl Session
         if let Some(exits) = &mut self.handler_exits {
             exits.claim_site(id);
         }
+        self.panic_hooks.claim_site(id);
         Ok(id)
     }
 
@@ -712,6 +713,10 @@ impl Session
                 enabled |= other.enabled;
             }
             if enabled {
+                continue;
+            }
+            if self.is_panic_trap(address) {
+                self.panic_hooks.demote_owner(address, shared);
                 continue;
             }
             let Some(id) = self.breakpoints.id_for_kind(address, BreakpointKind::Software) else {

@@ -342,6 +342,14 @@ pub struct BreakpointsList
     pub breakpoints: Vec<Breakpoint>,
 }
 
+/// Catchpoint settings (`catch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Catch
+{
+    /// Whether stopping on Rust panics is enabled.
+    pub panic: bool,
+}
+
 impl From<&[ferros_core::LogicalBreakpoint]> for BreakpointsList
 {
     fn from(breakpoints: &[ferros_core::LogicalBreakpoint]) -> Self

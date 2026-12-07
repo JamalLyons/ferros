@@ -83,6 +83,7 @@ mod images;
 mod lifecycle;
 mod line_stepping;
 mod location;
+mod panics;
 mod stack;
 mod statics;
 mod stepping;
@@ -154,6 +155,8 @@ pub struct Session
     handler_exits: Option<exits::ExitHooks>,
     /// Exit images found in this process (see `exits`), each read once.
     exit_images: Vec<exits::ExitImage>,
+    /// Opt-in traps on the target runtime's panic entry (see `panics`).
+    panic_hooks: panics::PanicHooks,
     interrupt_requested: bool,
     /// Whether source steps keep every other thread suspended while running over a call
     /// (see [`Session::set_scheduler_locking`]).
@@ -364,6 +367,7 @@ impl Session
             handler_return: None,
             handler_exits: None,
             exit_images: Vec::new(),
+            panic_hooks: panics::PanicHooks::default(),
             interrupt_requested: false,
             scheduler_locking: false,
             deferred_error: None,
@@ -396,6 +400,7 @@ impl Session
     {
         self.runtime = runtime;
         self.exit_images.clear();
+        self.panic_hooks.clear_cache();
         self.invalidate_stack_cache();
         self
     }
@@ -588,6 +593,7 @@ impl Session
         self.handler_return = None;
         self.handler_exits = None;
         self.exit_images.clear();
+        self.panic_hooks.clear_process();
         self.interrupt_requested = false;
         self.deferred_error = None;
         self.stale_step = None;

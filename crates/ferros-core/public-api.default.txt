@@ -123,6 +123,10 @@ pub ferros_core::backend::StopEvent::Killed::signal: i32
 pub ferros_core::backend::StopEvent::Other
 pub ferros_core::backend::StopEvent::Other::reason: alloc::string::String
 pub ferros_core::backend::StopEvent::Other::thread: core::option::Option<ferros_core::ThreadId>
+pub ferros_core::backend::StopEvent::Panic
+pub ferros_core::backend::StopEvent::Panic::message: core::option::Option<alloc::string::String>
+pub ferros_core::backend::StopEvent::Panic::pc: ferros_core::Address
+pub ferros_core::backend::StopEvent::Panic::thread: ferros_core::ThreadId
 pub ferros_core::backend::StopEvent::Signal
 pub ferros_core::backend::StopEvent::Signal::signal: i32
 pub ferros_core::backend::StopEvent::Signal::thread: ferros_core::ThreadId
@@ -422,6 +426,7 @@ impl ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::shared() -> alloc::sync::Arc<dyn ferros_core::runtime::TargetRuntime>
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
+pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 pub struct ferros_core::runtime::SignalContext
@@ -442,10 +447,12 @@ pub fn ferros_core::runtime::MemoryAccess::read_u32(&self, ferros_core::Address)
 pub fn ferros_core::runtime::MemoryAccess::read_u64(&self, ferros_core::Address) -> ferros_core::error::Result<u64>
 pub trait ferros_core::runtime::TargetRuntime: core::marker::Send + core::marker::Sync
 pub fn ferros_core::runtime::TargetRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
+pub fn ferros_core::runtime::TargetRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::TargetRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::TargetRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
 pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
+pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
 pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
 pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
 pub mod ferros_core::session
@@ -527,6 +534,10 @@ pub fn ferros_core::session::Session::launch(&mut self, &ferros_core::LaunchSpec
 pub fn ferros_core::session::Session::resume(&mut self) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::resume_with_signal(&mut self) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::StopEvent>>
+impl ferros_core::session::Session
+pub fn ferros_core::session::Session::break_on_panic(&self) -> bool
+pub fn ferros_core::session::Session::panic_origin(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<core::option::Option<(usize, ferros_core::SourcePosition)>>
+pub fn ferros_core::session::Session::set_break_on_panic(&mut self, bool) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::breakpoint_hit(&self) -> core::option::Option<ferros_core::BreakpointHit>
 pub fn ferros_core::session::Session::delete_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
@@ -1088,6 +1099,10 @@ pub ferros_core::StopEvent::Killed::signal: i32
 pub ferros_core::StopEvent::Other
 pub ferros_core::StopEvent::Other::reason: alloc::string::String
 pub ferros_core::StopEvent::Other::thread: core::option::Option<ferros_core::ThreadId>
+pub ferros_core::StopEvent::Panic
+pub ferros_core::StopEvent::Panic::message: core::option::Option<alloc::string::String>
+pub ferros_core::StopEvent::Panic::pc: ferros_core::Address
+pub ferros_core::StopEvent::Panic::thread: ferros_core::ThreadId
 pub ferros_core::StopEvent::Signal
 pub ferros_core::StopEvent::Signal::signal: i32
 pub ferros_core::StopEvent::Signal::thread: ferros_core::ThreadId
@@ -1312,6 +1327,10 @@ pub fn ferros_core::session::Session::launch(&mut self, &ferros_core::LaunchSpec
 pub fn ferros_core::session::Session::resume(&mut self) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::resume_with_signal(&mut self) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::StopEvent>>
+impl ferros_core::session::Session
+pub fn ferros_core::session::Session::break_on_panic(&self) -> bool
+pub fn ferros_core::session::Session::panic_origin(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<core::option::Option<(usize, ferros_core::SourcePosition)>>
+pub fn ferros_core::session::Session::set_break_on_panic(&mut self, bool) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::breakpoint_hit(&self) -> core::option::Option<ferros_core::BreakpointHit>
 pub fn ferros_core::session::Session::delete_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>

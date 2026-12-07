@@ -18,6 +18,10 @@
 //! - **System locks.** A language runtime may keep a lock in the operating system's own
 //!   lock object, whose layout is private to the system library. Whether such a lock is
 //!   held is the platform's knowledge: [`TargetRuntime::system_mutex_state`].
+//! - **Panic entry.** When break-on-panic is enabled, the session traps the language
+//!   runtime's panic entry symbol. Which raw symbol table names are panic entries (with
+//!   any platform symbol decoration kept) is the platform's knowledge:
+//!   [`TargetRuntime::is_panic_entry`].
 //!
 //! [`TargetRuntime`] is that question set. Each platform crate implements it and the
 //! session is given one ([`Session::with_runtime`](crate::Session::with_runtime)). It is
@@ -106,6 +110,15 @@ pub trait TargetRuntime: Send + Sync
     {
         let _ = (address, bytes);
         None
+    }
+
+    /// Whether `raw`, a symbol table name with any platform decoration kept, is a panic
+    /// entry that the session should trap when break-on-panic is enabled. The default is
+    /// `false`: no panic entry is trapped.
+    fn is_panic_entry(&self, raw: &str) -> bool
+    {
+        let _ = raw;
+        false
     }
 }
 

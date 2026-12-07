@@ -255,6 +255,26 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
                 .collect();
             Ok(Response::BreakpointEdits(super::BreakpointEdits { deleted, added }))
         }
+        Request::EditConditionalBreakpoints { delete, add } => {
+            let deleted = delete
+                .into_iter()
+                .map(|id| session.delete_breakpoint(id).err().map(|error| error.to_string()))
+                .collect();
+            let added = add
+                .into_iter()
+                .map(|spec| {
+                    inspect::set_conditional_breakpoint(
+                        session,
+                        spec.location,
+                        spec.hit_condition,
+                        spec.condition,
+                        spec.log_message,
+                    )
+                    .map_err(|error| error.to_string())
+                })
+                .collect();
+            Ok(Response::BreakpointEdits(super::BreakpointEdits { deleted, added }))
+        }
         _ => Err(DebuggerError::InvalidArgument(
             "internal error: not a breakpoint edit".to_owned(),
         )),
@@ -276,6 +296,7 @@ pub(super) fn is_edit(request: &Request) -> bool
             | Request::DisableBreakpoint(_)
             | Request::SetBreakOnPanic(_)
             | Request::EditBreakpoints { .. }
+            | Request::EditConditionalBreakpoints { .. }
     )
 }
 

@@ -333,7 +333,8 @@ impl Worker
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)
             | Request::SetBreakOnPanic(_)
-            | Request::EditBreakpoints { .. }) => self.edit_breakpoint(request),
+            | Request::EditBreakpoints { .. }
+            | Request::EditConditionalBreakpoints { .. }) => self.edit_breakpoint(request),
             Request::Breakpoints => Ok(Response::Breakpoints(self.session.logical_breakpoints().to_vec())),
             Request::BreakOnPanic => Ok(Response::BreakOnPanic(self.session.break_on_panic())),
             Request::Threads => Ok(Response::Threads {

@@ -28,9 +28,11 @@
 //! the breakpoints asked for, so each such entry is announced with a `breakpoint` event
 //! (`reason: "new"`) under its DAP id, and the failure is written to the Debug Console.
 //!
-//! Conditions, hit conditions and log messages are not supported (their capabilities are
-//! `false`): such a breakpoint is reported unverified and never set, since trapping
-//! unconditionally would stop where the client asked not to.
+//! Breakpoints may carry a value `condition` (`<path> <op> <literal>`), a
+//! `hitCondition` (`<n>`, `== <n>`, `>= <n>`, or `% <n>`), and (on source breakpoints) a
+//! `logMessage` (`text {path} text`, emitted as a console `output` event). A breakpoint
+//! whose condition, hit condition or log message fails to parse is reported unverified
+//! with the parser's message and never set.
 //!
 //! ## Exception filters
 //!
@@ -41,8 +43,9 @@
 //! applied to each new controller by [`install`]. `exceptionInfo` describes the current
 //! stop's panic, signal or fault.
 
-use ferros_controller::Controller;
-use ferros_core::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, StopEvent};
+use ferros_controller::{BreakpointEdits, BreakpointSpec, Controller};
+use ferros_core::values::{LogMessage, ValueCondition};
+use ferros_core::{BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, StopEvent};
 use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{
     Breakpoint, BreakpointEventBody, BreakpointEventReason, ExceptionBreakMode, ExceptionInfoArguments,
@@ -95,6 +98,55 @@ impl Key
     }
 }
 
+/// Parsed conditions for a breakpoint (all `None` for an unconditional breakpoint).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Conditions
+{
+    hit_condition: Option<HitCondition>,
+    condition: Option<ValueCondition>,
+    log_message: Option<LogMessage>,
+}
+
+impl Conditions
+{
+    fn spec(&self, key: &Key) -> BreakpointSpec
+    {
+        BreakpointSpec {
+            location: key.location(),
+            hit_condition: self.hit_condition,
+            condition: self.condition.clone(),
+            log_message: self.log_message.clone(),
+        }
+    }
+}
+
+/// The parsed options of a requested breakpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Options
+{
+    /// Valid (possibly empty) conditions: the breakpoint can be set.
+    Valid(Conditions),
+    /// An unparsable condition, hit condition or log message: reported unverified with
+    /// this message and never set.
+    Invalid(String),
+}
+
+impl Options
+{
+    fn is_invalid(&self) -> bool
+    {
+        matches!(self, Self::Invalid(_))
+    }
+
+    fn invalid_reason(&self) -> Option<&str>
+    {
+        match self {
+            Self::Valid(_) => None,
+            Self::Invalid(reason) => Some(reason),
+        }
+    }
+}
+
 /// One breakpoint the client asked for.
 #[derive(Debug)]
 struct Entry
@@ -104,8 +156,8 @@ struct Entry
     key: Key,
     /// Its logical breakpoint in the controller, once one was set.
     logical: Option<LogicalBreakpointId>,
-    /// Why it is not set: an unsupported condition. Such an entry is never set.
-    unsupported: Option<&'static str>,
+    /// Parsed conditions, or why the breakpoint cannot be set.
+    options: Options,
     /// What was last reported for it.
     reported: Breakpoint,
 }
@@ -152,22 +204,11 @@ impl Table
         &mut self,
         controller: Option<&Controller>,
         same_kind: impl Fn(&Key) -> bool,
-        wanted: &[(Key, Option<&'static str>)],
+        wanted: &[(Key, Options)],
     ) -> Result<Edited, String>
     {
         let plan = plan(&self.entries, controller.is_some(), &same_kind, wanted);
-        let (deleted, added) = match controller {
-            Some(controller) if !plan.delete.is_empty() || !plan.set.is_empty() => {
-                let delete = plan.delete.iter().filter_map(|&index| self.entries[index].logical).collect();
-                let add = plan.set.iter().map(|&slot| plan.new[slot].0.location()).collect();
-                // A failed edit changed nothing: the table stays as it was.
-                let edits = controller
-                    .edit_breakpoints(delete, add)
-                    .map_err(|error| format!("cannot change breakpoints: {error}"))?;
-                (edits.deleted, edits.added)
-            }
-            _ => (Vec::new(), Vec::new()),
-        };
+        let BreakpointEdits { deleted, added } = apply_edit(controller, &self.entries, &plan)?;
 
         // An entry whose deletion failed stays, so its trap keeps its DAP id. The
         // other deletions and the additions have already been applied.
@@ -194,7 +235,7 @@ impl Table
             .collect();
         let mut added = added.into_iter();
         let mut new_entries = Vec::with_capacity(plan.new.len());
-        for (key, unsupported) in plan.new {
+        for (key, options) in plan.new {
             let id = if let Some(position) = free_ids.iter().position(|(free, _)| *free == key) {
                 free_ids.remove(position).1
             } else {
@@ -202,14 +243,16 @@ impl Table
                 self.next_id += 1;
                 id
             };
+            let reported = unverified(id, &key, options.invalid_reason().unwrap_or(NOT_STARTED));
+            let invalid = options.is_invalid();
             let mut entry = Entry {
                 id,
-                reported: unverified(id, &key, unsupported.unwrap_or(NOT_STARTED)),
+                reported,
                 key,
                 logical: None,
-                unsupported,
+                options,
             };
-            if controller.is_some() && unsupported.is_none() {
+            if controller.is_some() && !invalid {
                 match added.next() {
                     Some(Ok(logical)) => {
                         entry.logical = Some(logical.id);
@@ -264,6 +307,30 @@ impl Table
             .collect();
         Ok(Edited { reported, kept, notes })
     }
+}
+
+/// Apply `plan`'s deletions and additions to `controller` as one edit.
+fn apply_edit(controller: Option<&Controller>, entries: &[Entry], plan: &Plan) -> Result<BreakpointEdits, String>
+{
+    let Some(controller) = controller.filter(|_| !plan.delete.is_empty() || !plan.set.is_empty()) else {
+        return Ok(BreakpointEdits {
+            deleted: Vec::new(),
+            added: Vec::new(),
+        });
+    };
+    let delete = plan.delete.iter().filter_map(|&index| entries[index].logical).collect();
+    let add = plan
+        .set
+        .iter()
+        .map(|&slot| match &plan.new[slot] {
+            (key, Options::Valid(conditions)) => conditions.spec(key),
+            (_, Options::Invalid(_)) => unreachable!("only valid entries are scheduled in plan.set"),
+        })
+        .collect();
+    // A failed edit changed nothing: the table stays as it was.
+    controller
+        .edit_conditional_breakpoints(delete, add)
+        .map_err(|error| format!("cannot change breakpoints: {error}"))
 }
 
 /// The controller's breakpoints after an edit. The edit is applied, so a failed read
@@ -355,8 +422,8 @@ struct Plan
     keep: Vec<usize>,
     /// Indexes of existing entries of the request's kind that go.
     delete: Vec<usize>,
-    /// New entries: what was asked and why it is not set.
-    new: Vec<(Key, Option<&'static str>)>,
+    /// New entries: what was asked and its parsed options (or parse error).
+    new: Vec<(Key, Options)>,
     /// Indexes into `new` of entries to set in the controller.
     set: Vec<usize>,
     /// Per wanted breakpoint, its entry.
@@ -364,38 +431,36 @@ struct Plan
 }
 
 /// Which entries of the kind `same_kind` stay for `wanted`. An entry is kept only when it
-/// is asked for again with the same options (the same `unsupported` reason) and is in
-/// force: set in the controller, never to be set (an unsupported option), or waiting for
-/// the start (`started` false). Any other entry for that location is replaced, so a
-/// changed condition takes effect and a failed set is tried again. Duplicates share an
-/// entry only when their options match too.
-fn plan(entries: &[Entry], started: bool, same_kind: &impl Fn(&Key) -> bool, wanted: &[(Key, Option<&'static str>)])
--> Plan
+/// is asked for again with the same options and is in force: set in the controller, never
+/// to be set (invalid options), or waiting for the start (`started` false). Any other
+/// entry for that location is replaced, so a changed condition takes effect and a failed
+/// set is tried again. Duplicates share an entry only when their options match too.
+fn plan(entries: &[Entry], started: bool, same_kind: &impl Fn(&Key) -> bool, wanted: &[(Key, Options)]) -> Plan
 {
     let mut plan = Plan::default();
-    for (key, unsupported) in wanted {
-        let same = |other: &Key, reason: Option<&'static str>| other == key && reason == *unsupported;
+    for (key, options) in wanted {
+        let same = |other: &Key, other_options: &Options| other == key && other_options == options;
         let earlier = plan.slots.iter().copied().find(|slot| match *slot {
-            Slot::Kept(index) => same(&entries[index].key, entries[index].unsupported),
-            Slot::New(index) => same(&plan.new[index].0, plan.new[index].1),
+            Slot::Kept(index) => same(&entries[index].key, &entries[index].options),
+            Slot::New(index) => same(&plan.new[index].0, &plan.new[index].1),
         });
         if let Some(slot) = earlier {
             plan.slots.push(slot);
             continue;
         }
-        let in_force = |entry: &Entry| entry.logical.is_some() || entry.unsupported.is_some() || !started;
+        let in_force = |entry: &Entry| entry.logical.is_some() || entry.options.is_invalid() || !started;
         let existing = entries.iter().enumerate().position(|(index, entry)| {
-            same_kind(&entry.key) && same(&entry.key, entry.unsupported) && in_force(entry) && !plan.keep.contains(&index)
+            same_kind(&entry.key) && same(&entry.key, &entry.options) && in_force(entry) && !plan.keep.contains(&index)
         });
         if let Some(index) = existing {
             plan.keep.push(index);
             plan.slots.push(Slot::Kept(index));
         } else {
-            if unsupported.is_none() {
+            if !options.is_invalid() {
                 plan.set.push(plan.new.len());
             }
             plan.slots.push(Slot::New(plan.new.len()));
-            plan.new.push((key.clone(), *unsupported));
+            plan.new.push((key.clone(), options.clone()));
         }
     }
     plan.delete = (0..entries.len())
@@ -407,11 +472,18 @@ fn plan(entries: &[Entry], started: bool, same_kind: &impl Fn(&Key) -> bool, wan
 /// Set `entry` in `controller`, recording the logical breakpoint or why it failed.
 fn set(controller: &Controller, entry: &mut Entry)
 {
-    if let Some(reason) = entry.unsupported {
-        entry.reported = unverified(entry.id, &entry.key, reason);
+    let Options::Valid(conditions) = &entry.options else {
+        if let Options::Invalid(reason) = &entry.options {
+            entry.reported = unverified(entry.id, &entry.key, reason);
+        }
         return;
-    }
-    match controller.set_breakpoint(entry.key.location()) {
+    };
+    match controller.set_conditional_breakpoint(
+        entry.key.location(),
+        conditions.hit_condition,
+        conditions.condition.clone(),
+        conditions.log_message.clone(),
+    ) {
         Ok(logical) => {
             entry.logical = Some(logical.id);
             entry.reported = resolved(entry.id, &entry.key, &logical);
@@ -468,22 +540,65 @@ fn resolved(id: i64, key: &Key, logical: &LogicalBreakpoint) -> Breakpoint
     }
 }
 
-/// Why a breakpoint with these options cannot be set.
-fn unsupported(
-    condition: Option<&String>,
-    hit_condition: Option<&String>,
-    log_message: Option<&String>,
-) -> Option<&'static str>
+/// Parse a DAP `hitCondition`: `<n>`, `== <n>`, `>= <n>`, or `% <n>`.
+fn parse_hit_condition(text: &str) -> Result<HitCondition, String>
 {
-    if condition.is_some_and(|text| !text.is_empty()) {
-        Some("conditional breakpoints are not supported")
-    } else if hit_condition.is_some_and(|text| !text.is_empty()) {
-        Some("hit count conditions are not supported")
-    } else if log_message.is_some_and(|text| !text.is_empty()) {
-        Some("logpoints are not supported")
+    let text = text.trim();
+    let (op, rest) = if let Some(rest) = text.strip_prefix("==") {
+        ("==", rest)
+    } else if let Some(rest) = text.strip_prefix(">=") {
+        (">=", rest)
+    } else if let Some(rest) = text.strip_prefix('%') {
+        ("%", rest)
     } else {
-        None
+        ("==", text)
+    };
+    let count = rest
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("invalid hit condition `{text}`: expected <n>, == <n>, >= <n>, or % <n>"))?;
+    match op {
+        "==" => Ok(HitCondition::Equal(count)),
+        ">=" => Ok(HitCondition::GreaterOrEqual(count)),
+        "%" => {
+            if count == 0 {
+                return Err("hit condition modulo must be at least 1".to_owned());
+            }
+            Ok(HitCondition::Multiple(count))
+        }
+        _ => unreachable!(),
     }
+}
+
+/// Parse a breakpoint's optional `condition`, `hitCondition`, and `logMessage`.
+fn parse_options(condition: Option<&str>, hit_condition: Option<&str>, log_message: Option<&str>) -> Options
+{
+    let condition = match condition.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => match ValueCondition::parse(text) {
+            Ok(parsed) => Some(parsed),
+            Err(error) => return Options::Invalid(error),
+        },
+        None => None,
+    };
+    let hit_condition = match hit_condition.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => match parse_hit_condition(text) {
+            Ok(parsed) => Some(parsed),
+            Err(error) => return Options::Invalid(error),
+        },
+        None => None,
+    };
+    let log_message = match log_message.filter(|text| !text.is_empty()) {
+        Some(text) => match LogMessage::parse(text) {
+            Ok(parsed) => Some(parsed),
+            Err(error) => return Options::Invalid(error),
+        },
+        None => None,
+    };
+    Options::Valid(Conditions {
+        hit_condition,
+        condition,
+        log_message,
+    })
 }
 
 fn set_breakpoints(server: &mut Server, request: &Request) -> Reply
@@ -503,12 +618,12 @@ fn set_breakpoints(server: &mut Server, request: &Request) -> Reply
             path: path.clone(),
             line,
         };
-        let reason = unsupported(
-            breakpoint.condition.as_ref(),
-            breakpoint.hit_condition.as_ref(),
-            breakpoint.log_message.as_ref(),
+        let options = parse_options(
+            breakpoint.condition.as_deref(),
+            breakpoint.hit_condition.as_deref(),
+            breakpoint.log_message.as_deref(),
         );
-        wanted.push((key, reason));
+        wanted.push((key, options));
     }
     server.edit_during_step("setBreakpoints")?;
     let controller = server.debuggee.as_ref().map(|debuggee| &debuggee.controller);
@@ -527,8 +642,8 @@ fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
         .breakpoints
         .iter()
         .map(|breakpoint| {
-            let reason = unsupported(breakpoint.condition.as_ref(), breakpoint.hit_condition.as_ref(), None);
-            (Key::Function(breakpoint.name.clone()), reason)
+            let options = parse_options(breakpoint.condition.as_deref(), breakpoint.hit_condition.as_deref(), None);
+            (Key::Function(breakpoint.name.clone()), options)
         })
         .collect();
     server.edit_during_step("setFunctionBreakpoints")?;
@@ -667,7 +782,11 @@ fn changed_event(breakpoint: Breakpoint) -> BreakpointEventBody
 #[cfg(test)]
 mod tests
 {
-    use super::{Entry, Key, LogicalBreakpointId, Slot, plan, unverified};
+    use ferros_core::HitCondition;
+
+    use super::{
+        Conditions, Entry, Key, LogicalBreakpointId, Options, Slot, parse_hit_condition, parse_options, plan, unverified,
+    };
 
     fn line(line: u32) -> Key
     {
@@ -677,25 +796,28 @@ mod tests
         }
     }
 
-    fn entry(id: i64, key: Key, logical: Option<u64>, unsupported: Option<&'static str>) -> Entry
+    fn plain() -> Options
+    {
+        Options::Valid(Conditions::default())
+    }
+
+    fn entry(id: i64, key: Key, logical: Option<u64>, options: Options) -> Entry
     {
         Entry {
             id,
             reported: unverified(id, &key, "x"),
             key,
             logical: logical.map(LogicalBreakpointId::from_raw),
-            unsupported,
+            options,
         }
     }
-
-    const CONDITION: Option<&str> = Some("conditional breakpoints are not supported");
 
     /// A planted entry asked for again with the same options is kept.
     #[test]
     fn a_planted_entry_asked_again_is_kept()
     {
-        let entries = vec![entry(1, line(10), Some(1), None)];
-        let wanted = vec![(line(10), None)];
+        let entries = vec![entry(1, line(10), Some(1), plain())];
+        let wanted = vec![(line(10), plain())];
         let plan = plan(&entries, true, &|_: &Key| true, &wanted);
         assert_eq!(plan.keep, [0]);
         assert!(plan.delete.is_empty() && plan.new.is_empty());
@@ -705,8 +827,8 @@ mod tests
     #[test]
     fn a_failed_set_is_retried()
     {
-        let entries = vec![entry(1, line(10), None, None)];
-        let wanted = vec![(line(10), None)];
+        let entries = vec![entry(1, line(10), None, plain())];
+        let wanted = vec![(line(10), plain())];
         let plan = plan(&entries, true, &|_: &Key| true, &wanted);
         assert_eq!(plan.delete, [0]);
         assert_eq!(plan.set, [0]);
@@ -714,26 +836,44 @@ mod tests
     }
 
     /// A condition added to a planted breakpoint replaces it (its trap is deleted), and
-    /// a condition removed sets the location.
+    /// an invalid condition is never scheduled for setting.
     #[test]
     fn changed_options_replace_the_entry()
     {
-        let entries = vec![entry(1, line(10), Some(1), None), entry(2, line(20), None, CONDITION)];
-        let wanted = vec![(line(10), CONDITION), (line(20), None)];
+        let cond = parse_options(Some("x == 1"), None, None);
+        let invalid = Options::Invalid("bad condition".to_owned());
+        let entries = vec![
+            entry(1, line(10), Some(1), plain()),
+            entry(2, line(20), None, invalid.clone()),
+        ];
+        let wanted = vec![(line(10), invalid.clone()), (line(20), cond.clone())];
         let plan = plan(&entries, true, &|_: &Key| true, &wanted);
         assert_eq!(plan.delete, [0, 1]);
-        assert_eq!(plan.new, vec![(line(10), CONDITION), (line(20), None)]);
-        assert_eq!(plan.set, [1], "only the plain line is set");
+        assert_eq!(plan.new, vec![(line(10), invalid), (line(20), cond)]);
+        assert_eq!(plan.set, [1], "only the valid entry is set");
     }
 
     /// Before the start an unset entry is in force and kept.
     #[test]
     fn an_entry_waiting_for_the_start_is_kept()
     {
-        let entries = vec![entry(1, line(10), None, None)];
-        let wanted = vec![(line(10), None)];
+        let entries = vec![entry(1, line(10), None, plain())];
+        let wanted = vec![(line(10), plain())];
         let plan = plan(&entries, false, &|_: &Key| true, &wanted);
         assert_eq!(plan.keep, [0]);
         assert_eq!(plan.set, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn hit_condition_parser_accepts_bare_and_operator_forms()
+    {
+        assert_eq!(parse_hit_condition("5"), Ok(HitCondition::Equal(5)));
+        assert_eq!(parse_hit_condition("== 5"), Ok(HitCondition::Equal(5)));
+        assert_eq!(parse_hit_condition("==5"), Ok(HitCondition::Equal(5)));
+        assert_eq!(parse_hit_condition(">= 3"), Ok(HitCondition::GreaterOrEqual(3)));
+        assert_eq!(parse_hit_condition("% 4"), Ok(HitCondition::Multiple(4)));
+        assert!(parse_hit_condition("% 0").is_err());
+        assert!(parse_hit_condition("!= 5").is_err());
+        assert!(parse_hit_condition("bogus").is_err());
     }
 }

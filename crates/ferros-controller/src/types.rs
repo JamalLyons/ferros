@@ -11,7 +11,7 @@
 //!
 //! - `---- Constants ----`: `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`.
 //! - `---- Spawn and status ----`: `Target`, `ControllerOptions`, `ResumeMode`, `Released`,
-//!   `BreakpointEdits`, `Status`, `SessionTask`.
+//!   `BreakpointSpec`, `BreakpointEdits`, `Status`, `SessionTask`.
 //! - `---- Requests, responses and events ----`: `Request`, `Stamped`, `Response`,
 //!   `ControllerEvent`.
 
@@ -128,8 +128,23 @@ pub enum Released
     Detached(ProcessId),
 }
 
-/// The answer to [`Request::EditBreakpoints`]: one result per deletion and per addition,
-/// in request order. One failing part does not stop the others.
+/// One breakpoint to add in [`Request::EditConditionalBreakpoints`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BreakpointSpec
+{
+    /// Where to set the breakpoint.
+    pub location: BreakpointLocation,
+    /// When a hit stops the program; `None` stops on every hit.
+    pub hit_condition: Option<HitCondition>,
+    /// A value comparison a hit must satisfy; `None` for none.
+    pub condition: Option<ValueCondition>,
+    /// A logpoint's message; `None` for a breakpoint that stops.
+    pub log_message: Option<LogMessage>,
+}
+
+/// The answer to [`Request::EditBreakpoints`] and [`Request::EditConditionalBreakpoints`]:
+/// one result per deletion and per addition, in request order. One failing part does not
+/// stop the others.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BreakpointEdits
 {
@@ -298,6 +313,16 @@ pub enum Request
         delete: Vec<LogicalBreakpointId>,
         /// Locations to add, in order.
         add: Vec<BreakpointLocation>,
+    },
+    /// Delete some breakpoints and add others with optional hit conditions, value
+    /// conditions or log messages as one edit: while the program runs, under one
+    /// interrupt and one resume. Answered with [`Response::BreakpointEdits`].
+    EditConditionalBreakpoints
+    {
+        /// Breakpoints to delete, in order.
+        delete: Vec<LogicalBreakpointId>,
+        /// Breakpoints to add, in order.
+        add: Vec<BreakpointSpec>,
     },
     /// Every breakpoint ([`Session::logical_breakpoints`]). Answered with
     /// [`Response::Breakpoints`].

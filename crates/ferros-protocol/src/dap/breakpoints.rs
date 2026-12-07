@@ -44,13 +44,14 @@ pub struct SourceBreakpoint
     /// The column; ignored, a breakpoint is per line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<i64>,
-    /// A condition; not supported.
+    /// A value condition (`<path> <op> <literal>`); stops only when it holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<String>,
-    /// A hit count condition; not supported.
+    /// A hit count condition (`<n>`, `== <n>`, `>= <n>`, or `% <n>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_condition: Option<String>,
-    /// A log message (a logpoint); not supported.
+    /// A logpoint message (`text {path} text`), emitted as a console `output` event
+    /// instead of stopping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_message: Option<String>,
 }
@@ -77,10 +78,10 @@ pub struct FunctionBreakpoint
 {
     /// The function's name (a Rust path, matched on `::` boundaries).
     pub name: String,
-    /// A condition; not supported.
+    /// A value condition (`<path> <op> <literal>`); stops only when it holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<String>,
-    /// A hit count condition; not supported.
+    /// A hit count condition (`<n>`, `== <n>`, `>= <n>`, or `% <n>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_condition: Option<String>,
 }

@@ -22,7 +22,7 @@ Ferros ships a built-in Debug Adapter Protocol (DAP) server via `ferros dap` ove
 - **Breakpoints:**
   - Source line breakpoints (`setBreakpoints`) and function breakpoints (`setFunctionBreakpoints`, `supportsFunctionBreakpoints: true`).
   - Exception breakpoints: one filter, `rust-panic` ("Rust panic"), stops the program when a panic begins, caught by `catch_unwind` or not. The stop is `stopped` with `reason: "exception"` and `text: "panic: <message>"`; `exceptionInfo` (`supportsExceptionInfoRequest: true`) describes it. `filters: []` turns it off; any other filter is rejected. The choice persists across launches.
-  - Conditional breakpoints, hit counts, and logpoints are **not** supported (`supportsConditionalBreakpoints: false`, `supportsHitConditionalBreakpoints: false`, `supportsLogPoints: false`); breakpoints carrying `condition`, `hitCondition`, or `logMessage` are reported unverified.
+  - Conditional breakpoints (`supportsConditionalBreakpoints: true`, `<path> <op> <literal>`), hit counts (`supportsHitConditionalBreakpoints: true`, `<n>`, `== <n>`, `>= <n>`, or `% <n>`), and logpoints (`supportsLogPoints: true`, `text {path} text`, emitted as console `output` events) are supported on source breakpoints (and `condition` / `hitCondition` on function breakpoints). An unparsable condition is reported unverified with the parser's message.
 - **Execution control:** `continue`, `next`, `stepIn`, `stepOut`, `pause`.
 - **Inspection:**
   - `stackTrace` (sliced by `startFrame` / `levels`, including `[inlined]` frames).

@@ -41,6 +41,9 @@ pub ferros_controller::Request::DisableBreakpoint(ferros_core::session::breakpoi
 pub ferros_controller::Request::EditBreakpoints
 pub ferros_controller::Request::EditBreakpoints::add: alloc::vec::Vec<ferros_core::session::location::BreakpointLocation>
 pub ferros_controller::Request::EditBreakpoints::delete: alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>
+pub ferros_controller::Request::EditConditionalBreakpoints
+pub ferros_controller::Request::EditConditionalBreakpoints::add: alloc::vec::Vec<ferros_controller::BreakpointSpec>
+pub ferros_controller::Request::EditConditionalBreakpoints::delete: alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>
 pub ferros_controller::Request::EnableBreakpoint(ferros_core::session::breakpoints::LogicalBreakpointId)
 pub ferros_controller::Request::Evaluate(ferros_core::values::path::Path)
 pub ferros_controller::Request::EvaluateNode
@@ -158,6 +161,11 @@ pub ferros_controller::ValueOrigin::Static::file_address: u64
 pub struct ferros_controller::BreakpointEdits
 pub ferros_controller::BreakpointEdits::added: alloc::vec::Vec<core::result::Result<ferros_core::session::breakpoints::LogicalBreakpoint, alloc::string::String>>
 pub ferros_controller::BreakpointEdits::deleted: alloc::vec::Vec<core::option::Option<alloc::string::String>>
+pub struct ferros_controller::BreakpointSpec
+pub ferros_controller::BreakpointSpec::condition: core::option::Option<ferros_core::values::condition::ValueCondition>
+pub ferros_controller::BreakpointSpec::hit_condition: core::option::Option<ferros_core::session::breakpoints::HitCondition>
+pub ferros_controller::BreakpointSpec::location: ferros_core::session::location::BreakpointLocation
+pub ferros_controller::BreakpointSpec::log_message: core::option::Option<ferros_core::values::condition::LogMessage>
 pub struct ferros_controller::Controller
 impl ferros_controller::Controller
 pub fn ferros_controller::Controller::backtrace(&self, usize) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_core::types::stack::StackFrame>, usize)>
@@ -170,6 +178,7 @@ pub fn ferros_controller::Controller::disable_breakpoint(&self, ferros_core::ses
 pub fn ferros_controller::Controller::drain_events(&self) -> alloc::vec::Vec<ferros_controller::ControllerEvent>
 pub fn ferros_controller::Controller::dropped_output_bytes(&self) -> u64
 pub fn ferros_controller::Controller::edit_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_core::session::location::BreakpointLocation>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
+pub fn ferros_controller::Controller::edit_conditional_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_controller::BreakpointSpec>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
 pub fn ferros_controller::Controller::enable_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Controller::evaluate(&self, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::Evaluation>
 pub fn ferros_controller::Controller::evaluate_node(&self, ferros_core::types::process::ThreadId, usize, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::NodeEvaluation>

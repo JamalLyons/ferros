@@ -21,6 +21,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `statics.rs`: `Session::statics` and `Session::static_variable`.
 - `images.rs`: `Backend::images` into the symbol cache (`types::same_build`).
 - `exits.rs`: non-local exits for step-out (`TargetRuntime`).
+- `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
 - `tests.rs`: shared `Session` unit-test helpers on `MockBackend`.
 - `tests/breakpoints.rs`: breakpoint unit tests.

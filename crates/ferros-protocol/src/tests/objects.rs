@@ -69,6 +69,7 @@ fn stop_reason_and_fault_kind_names()
 {
     let reasons = [
         (StopReason::Breakpoint, "breakpoint"),
+        (StopReason::Panic, "panic"),
         (StopReason::SingleStep, "single_step"),
         (StopReason::Signal, "signal"),
         (StopReason::Fault, "fault"),

@@ -32,6 +32,7 @@ pub ferros_controller::Released::Killed(ferros_core::types::process::ProcessId)
 #[non_exhaustive] pub enum ferros_controller::Request
 pub ferros_controller::Request::Backtrace
 pub ferros_controller::Request::Backtrace::limit: usize
+pub ferros_controller::Request::BreakOnPanic
 pub ferros_controller::Request::Breakpoints
 pub ferros_controller::Request::DeleteBreakpoint(ferros_core::session::breakpoints::LogicalBreakpointId)
 pub ferros_controller::Request::Detach(ferros_core::backend::types::DetachMode)
@@ -70,6 +71,7 @@ pub ferros_controller::Request::Resume(ferros_controller::ResumeMode)
 pub ferros_controller::Request::SelectFrame(usize)
 pub ferros_controller::Request::SelectThread(ferros_core::types::process::ThreadId)
 pub ferros_controller::Request::SelectedFrame
+pub ferros_controller::Request::SetBreakOnPanic(bool)
 pub ferros_controller::Request::SetBreakpoint(ferros_core::session::location::BreakpointLocation)
 pub ferros_controller::Request::StackTrace
 pub ferros_controller::Request::StackTrace::limit: usize
@@ -87,6 +89,7 @@ pub ferros_controller::Request::Threads
 pub ferros_controller::Response::Backtrace
 pub ferros_controller::Response::Backtrace::frames: alloc::vec::Vec<ferros_core::types::stack::StackFrame>
 pub ferros_controller::Response::Backtrace::selected: usize
+pub ferros_controller::Response::BreakOnPanic(bool)
 pub ferros_controller::Response::Breakpoint(ferros_core::session::breakpoints::LogicalBreakpoint)
 pub ferros_controller::Response::BreakpointEdits(ferros_controller::BreakpointEdits)
 pub ferros_controller::Response::Breakpoints(alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpoint>)
@@ -140,6 +143,7 @@ pub ferros_controller::BreakpointEdits::deleted: alloc::vec::Vec<core::option::O
 pub struct ferros_controller::Controller
 impl ferros_controller::Controller
 pub fn ferros_controller::Controller::backtrace(&self, usize) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_core::types::stack::StackFrame>, usize)>
+pub fn ferros_controller::Controller::break_on_panic(&self) -> ferros_core::error::Result<bool>
 pub fn ferros_controller::Controller::breakpoints(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpoint>>
 pub fn ferros_controller::Controller::delete_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Controller::detach(&self) -> ferros_core::error::Result<()>
@@ -175,6 +179,7 @@ pub fn ferros_controller::Controller::resume(&self, ferros_controller::ResumeMod
 pub fn ferros_controller::Controller::select_frame(&self, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackFrame>
 pub fn ferros_controller::Controller::select_thread(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Controller::selected_frame(&self) -> ferros_core::error::Result<ferros_core::types::stack::StackFrame>
+pub fn ferros_controller::Controller::set_break_on_panic(&self, bool) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Controller::set_breakpoint(&self, ferros_core::session::location::BreakpointLocation) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Controller::spawn(ferros_core::session::Session, ferros_controller::ControllerOptions) -> Self
 pub fn ferros_controller::Controller::spawn_capturing(ferros_core::session::Session, ferros_controller::ControllerOptions, alloc::boxed::Box<dyn ferros_core::backend::capture::StdioCapture>) -> Self

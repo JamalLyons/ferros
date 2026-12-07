@@ -13,9 +13,9 @@ use crate::PROTOCOL_VERSION;
 use crate::breakpoint::Breakpoint;
 use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
-    Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Continued, Exited, FrameSelected,
-    Globals, Help, ImagesList, Locals, Memory, Output, OutputDropped, Print, Quit, RegisterSet, Started, Status,
-    ThreadSelected, ThreadsList, ValueChildren,
+    Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
+    FrameSelected, Globals, Help, ImagesList, Locals, Memory, Output, OutputDropped, Print, Quit, RegisterSet, Started,
+    Status, ThreadSelected, ThreadsList, ValueChildren,
 };
 use crate::stop::Stop;
 
@@ -179,6 +179,8 @@ pub enum ResponseData
     BreakpointToggled(BreakpointToggled),
     /// Every breakpoint.
     BreakpointsList(BreakpointsList),
+    /// Catchpoint settings.
+    Catch(Catch),
     /// A thread's registers.
     Registers(RegisterSet),
     /// Bytes read.

@@ -272,7 +272,7 @@ impl<'a> Loop<'a>
         };
         let name = command.names()[0];
         let args = request.args.trim().to_owned();
-        if let Some(error) = self.edit_during_step(name) {
+        if let Some(error) = self.edit_during_step(name, &request.args) {
             self.write_error(Some(&request), Some(name), error);
             return false;
         }
@@ -328,9 +328,11 @@ impl<'a> Loop<'a>
     /// The controller holds an edit sent during a step until the step stops, and this loop
     /// would wait for that answer, serving no `interrupt` or `quit` meanwhile; a step over
     /// a call that blocks may never stop. So the edit is refused at once.
-    fn edit_during_step(&self, name: &str) -> Option<ErrorObject>
+    fn edit_during_step(&self, name: &str, args: &str) -> Option<ErrorObject>
     {
-        if !self.stepping || !matches!(name, "break" | "delete" | "enable" | "disable") {
+        let is_edit =
+            matches!(name, "break" | "delete" | "enable" | "disable") || (name == "catch" && !args.trim().is_empty());
+        if !self.stepping || !is_edit {
             return None;
         }
         // The step may have stopped since its last event was written; then the edit runs.

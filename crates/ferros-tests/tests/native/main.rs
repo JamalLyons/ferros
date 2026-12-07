@@ -32,6 +32,7 @@ mod macos_crate;
 mod memory_reads;
 mod no_debug_info;
 mod non_local_exits;
+mod panics;
 mod process_group;
 mod repl_pty;
 mod shared_lib_breakpoints;

@@ -18,6 +18,7 @@ pub struct MockRuntime
 {
     exits: Vec<ExitSource>,
     trampoline: Option<Range<u64>>,
+    panic_entries: Vec<String>,
 }
 
 impl MockRuntime
@@ -60,6 +61,14 @@ impl MockRuntime
         self
     }
 
+    /// This runtime with `name` among its panic entry symbols.
+    #[must_use]
+    pub fn with_panic_entry(mut self, name: impl Into<String>) -> Self
+    {
+        self.panic_entries.push(name.into());
+        self
+    }
+
     /// This runtime as a session holds it.
     #[must_use]
     pub fn into_shared(self) -> Arc<dyn TargetRuntime>
@@ -73,6 +82,16 @@ impl TargetRuntime for MockRuntime
     fn exit_sources(&self) -> &[ExitSource]
     {
         &self.exits
+    }
+
+    fn has_panic_entries(&self) -> bool
+    {
+        !self.panic_entries.is_empty()
+    }
+
+    fn is_panic_entry(&self, raw: &str) -> bool
+    {
+        self.panic_entries.iter().any(|entry| entry == raw)
     }
 
     fn signal_context(&self, memory: &dyn MemoryAccess, frame: &TrampolineFrame) -> Option<SignalContext>

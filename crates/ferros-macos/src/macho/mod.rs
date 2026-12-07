@@ -419,6 +419,63 @@ impl SymbolIndex for MachOIndex
         }
         Ok(String::from_utf8(bytes).ok().filter(|name| !name.is_empty()))
     }
+
+    /// Read the string table in one transfer and scan every symbol name against
+    /// `predicate`, falling back to [`read_name`](Self::read_name) if the table is too
+    /// large or cannot be read contiguously.
+    fn matching_symbols(
+        &self,
+        memory: &mut dyn TargetMemory,
+        predicate: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<Vec<Address>, String>
+    {
+        let Some((at, size)) = self.layout.string_table_range() else {
+            return self.matching_symbols_slow(memory, predicate);
+        };
+        let Ok(strtab) = memory.read(at, size) else {
+            return self.matching_symbols_slow(memory, predicate);
+        };
+        let mut matched = Vec::new();
+        for (address, strx) in self.table.symbols() {
+            let Some(tail) = strtab.get(strx as usize..) else {
+                continue;
+            };
+            let limit = tail.len().min(MAX_SYMBOL_NAME);
+            let slice = &tail[..limit];
+            let end = slice.iter().position(|&byte| byte == 0).unwrap_or(slice.len());
+            if end == 0 {
+                continue;
+            }
+            if let Ok(name) = std::str::from_utf8(&slice[..end])
+                && predicate(name)
+                && !matched.contains(&address)
+            {
+                matched.push(address);
+            }
+        }
+        Ok(matched)
+    }
+}
+
+impl MachOIndex
+{
+    fn matching_symbols_slow(
+        &self,
+        memory: &mut dyn TargetMemory,
+        predicate: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<Vec<Address>, String>
+    {
+        let mut matched = Vec::new();
+        for (address, key) in self.symbols() {
+            if let Some(name) = self.read_name(memory, key)?
+                && predicate(&name)
+                && !matched.contains(&address)
+            {
+                matched.push(address);
+            }
+        }
+        Ok(matched)
+    }
 }
 
 #[cfg(test)]

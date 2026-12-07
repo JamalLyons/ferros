@@ -168,6 +168,16 @@ impl SessionImage
     {
         self.build_id
     }
+
+    pub(super) fn role(&self) -> ImageRole
+    {
+        self.role
+    }
+
+    pub(super) fn has_mapping(&self) -> bool
+    {
+        self.mapping.is_ok()
+    }
 }
 
 impl Session
@@ -183,6 +193,7 @@ impl Session
         self.format = format;
         self.loaded_images.clear();
         self.exit_images.clear();
+        self.panic_hooks.clear_cache();
         self.entry_names.clear();
         self.invalidate_stack_cache();
         self

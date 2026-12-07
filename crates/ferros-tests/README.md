@@ -93,7 +93,7 @@ integration tests to verify debugger functionality against real processes.
 
 ## Fixtures
 
-The crate defines thirty-nine fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
+The crate defines forty fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
 `values_packed`, `inlined_calls` and `shared_lib`, which `build.rs` compiles with `rustc` (see their
 entries). `fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture
 table lists every `fixtures/*.rs`; update this list with it (`shared_lib` lives in its own
@@ -146,6 +146,9 @@ directory, so the table does not list it).
 - `ferros-fixture-caught_panic`: `inner` panics (marker `in_inner`) and `main`'s `catch_unwind`
   catches it; `middle` (marker `call_inner`) never sees the call return. `after_catch` is the
   first line after `catch_unwind`.
+- `ferros-fixture-panics`: Uncaught and caught Rust panics (`--formatted`, `--static`, `--owned`,
+  `--non-string`, `--caught`, `--caught-twice`, `--after-breakpoint`) with markers on each
+  panicking call, for break-on-panic tests (issue #591).
 - `ferros-fixture-step_targets`: Callees whose demangled names do not parse as paths: a trait
   method on `Gate` with a bracket const-generic argument (markers `call_trait`, `in_trait`) and
   a closure called through `&dyn Fn` (markers `call_closure`, `in_closure`). Also `with_owner`,

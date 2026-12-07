@@ -89,6 +89,13 @@ impl StoppedEventBody
     {
         let (reason, text) = match event {
             StopEvent::Breakpoint { .. } => (StoppedReason::Breakpoint, None),
+            StopEvent::Panic { message, .. } => (
+                StoppedReason::Exception,
+                Some(match message.as_deref().filter(|msg| !msg.is_empty()) {
+                    Some(msg) => format!("panic: {msg}"),
+                    None => "panic".to_owned(),
+                }),
+            ),
             StopEvent::SingleStep { .. } => (StoppedReason::Step, None),
             StopEvent::Signal { signal, .. } => (StoppedReason::Exception, Some(format!("signal {signal}"))),
             StopEvent::Fault { kind, detail, .. } if detail.is_empty() => (StoppedReason::Exception, Some(kind.to_string())),

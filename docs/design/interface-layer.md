@@ -164,6 +164,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `enable` | — | `<id>` | `breakpoint_toggled` | Re-arms all sites of logical breakpoint `<id>`. |
 | `disable` | — | `<id>` | `breakpoint_toggled` | Disarms all sites of logical breakpoint `<id>` while keeping it in the list. |
 | `breakpoints` | `info-breakpoints` | *(none)* | `breakpoints_list` | Lists all `LogicalBreakpoint`s in ID order with `sites`, `enabled`, `hit_count`, and `pending`. |
+| `catch` | — | `[panic [on\|off]]` | `catch` | Shows or toggles stopping when the debuggee panics (`catch panic`, `catch panic off`). Returns `{ "panic": bool }`. |
 | `registers` | `regs` | *(none)* | `registers` | Selected thread's `architecture`, `pc`, `sp`, `fp`, `lr` (arm64), `status` (`cpsr`/`flags`), and general registers (`x0`..`x28` or `r0`..). |
 | `memory` | `x` | `<address> [len]` | `memory` | Reads `len` bytes (default 64, min 1, max 1 MiB = 1048576) at `address` with software traps hidden. |
 | `threads` | — | *(none)* | `threads_list` | Lists target threads with index, `thread_id`, and `selected` flag. |
@@ -258,16 +259,16 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 
 | Field | Type | Description |
 |---|---|---|
-| `reason` | `string` | One of `"breakpoint"`, `"single_step"`, `"signal"`, `"fault"`, `"interrupted"`, `"exited"`, `"killed"`, `"other"`. |
+| `reason` | `string` | One of `"breakpoint"`, `"panic"`, `"single_step"`, `"signal"`, `"fault"`, `"interrupted"`, `"exited"`, `"killed"`, `"other"`. |
 | `terminal` | `bool` | `true` for `"exited"` and `"killed"` (`StopEvent::is_terminal()`), `false` otherwise. |
 | `thread_id` | `u64 \| null` | Stopping thread (`StopEvent::thread()`), if any. |
-| `pc` | `string \| null` | Hex PC at stop. For `Breakpoint` this is the trap address `Session::wait` returns after `Arch::pc_after_trap` (the address `breakpoint_hit` matches), not the raw `Backend::wait` value; for `SingleStep`/`Fault`, the thread's PC when available. |
+| `pc` | `string \| null` | Hex PC at stop. For `Breakpoint` and `Panic` this is the trap address `Session::wait` returns after `Arch::pc_after_trap` (the address `breakpoint_hit` matches), not the raw `Backend::wait` value; for `SingleStep`/`Fault`, the thread's PC when available. |
 | `breakpoint_id` | `u64 \| null` | Logical breakpoint ID from `Session::breakpoint_hit()` when `reason == "breakpoint"` and matched; `null` for raw traps. |
 | `signal` | `i32 \| null` | Signal number for `"signal"` or `"killed"`. |
 | `suppressed` | `bool \| null` | Present on `"signal"` when terminal job-control policy suppresses delivery on continue. |
 | `fault_kind` | `string \| null` | For `"fault"`: `"memory_access"`, `"illegal_instruction"`, `"arithmetic"`, or `"other"` (`FaultKind`). |
 | `exit_code` | `i32 \| null` | Process exit status for `"exited"`. |
-| `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`). |
+| `detail` | `string \| null` | OS/raw description for `"fault"` (`detail`) or `"other"` (`reason`), or the decoded panic message for `"panic"`. |
 | `location` | `SourcePosition \| null` | `{ "function": string \| null, "file": string \| null, "line": u32 \| null }`. |
 | `source_line` | `string \| null` | The raw source line text, trailing whitespace trimmed, when `location.file` is absolute and readable; `null` otherwise. Unlike the REPL, JSON does not prefix the line number. |
 

@@ -16,6 +16,7 @@ pub(super) use self::collections::{CollectionKind, List, Ring, heap_layout, list
 pub(super) use self::enums::{variant_for_tag, variant_payload};
 pub(super) use self::maps::{MapKind, map_entries};
 pub(super) use self::shared::{Pointee as SharedPointee, SharedTarget, follow_shared};
+pub(crate) use self::strings::decode_string;
 pub(crate) use self::sync::LockPrinter;
 pub(super) use self::vec::layout as vec_layout;
 use super::format::{ValueFormatter, ValueView, format_raw, unsigned};

@@ -96,7 +96,7 @@ impl fmt::Display for VariantError
 
 /// The variant `value`, an enum with `layout`, holds: the one its discriminant (an explicit
 /// tag or a niche) selects, or the only variant of an enum without a discriminant.
-fn active_variant<'l>(
+pub(super) fn active_variant<'l>(
     value: ValueView<'_>,
     layout: &'l RustEnum,
     types: &TypeTable,

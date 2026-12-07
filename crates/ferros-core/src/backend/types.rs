@@ -25,6 +25,22 @@ pub enum StopEvent
         pc: Address,
     },
 
+    /// A thread entered the target runtime's panic entry while break-on-panic was enabled.
+    ///
+    /// `pc` is the trap address at the panic entry (already mapped with
+    /// [`Arch::pc_after_trap`](crate::arch::Arch::pc_after_trap)). `message` is the panic
+    /// message decoded from the payload when debug information allowed it, or `None` for
+    /// non-string payloads or when decoding was not possible.
+    Panic
+    {
+        /// Thread that panicked.
+        thread: ThreadId,
+        /// Trap address at the panic entry.
+        pc: Address,
+        /// Decoded panic message, when available.
+        message: Option<String>,
+    },
+
     /// A single-step requested with [`ThreadAction::Step`] completed.
     SingleStep
     {
@@ -100,6 +116,7 @@ impl StopEvent
     {
         match self {
             Self::Breakpoint { thread, .. }
+            | Self::Panic { thread, .. }
             | Self::SingleStep { thread }
             | Self::Signal { thread, .. }
             | Self::Fault { thread, .. } => Some(*thread),

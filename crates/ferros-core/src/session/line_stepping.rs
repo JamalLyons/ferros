@@ -586,7 +586,7 @@ impl Session
         let arch = self.arch()?;
         let address = arch.pc_after_trap(pc);
         if let Some(id) = self.breakpoints.id_for_kind(address, BreakpointKind::Software) {
-            if self.logical_breakpoint_at(address).is_some() {
+            if self.logical_breakpoint_at(address).is_some() || self.is_panic_trap(address) {
                 return Ok(false);
             }
             if self.line_plan.as_ref().is_some_and(|plan| plan.cleanup_pending_at(id)) {

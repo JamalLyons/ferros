@@ -170,23 +170,30 @@ impl Worker
         }
     }
 
-    /// Whether `request` is a breakpoint edit that must wait for an in-progress step.
+    /// Whether the worker is in an uninterrupted step and holding breakpoint edits until
+    /// that step stops.
     ///
-    /// A user interrupt already outstanding is not held: that stop is the one to
-    /// publish, and the edit is applied while it is observed.
+    /// A user interrupt already outstanding stops holding edits: that stop is the one to
+    /// publish, and edits are applied in order while it is observed.
+    fn holding_step_edits(&self) -> bool
+    {
+        self.running && !self.user_interrupt && self.resume_mode.is_some_and(is_step)
+    }
+
+    /// Whether `request` is a breakpoint edit that must wait for an in-progress step.
     fn hold_step_edit(&self, request: &Request) -> bool
     {
-        self.running && !self.user_interrupt && self.resume_mode.is_some_and(is_step) && super::breakpoints::is_edit(request)
+        self.holding_step_edits() && super::breakpoints::is_edit(request)
     }
 
     /// The next deferred message the running loop may serve.
     ///
-    /// Edits held for a step stay queued, in order, until the step stops. A request
-    /// that is not an edit is still served, so the step's wait is not blocked on the
-    /// held edit's reply.
+    /// Edits held for a step stay queued, in order, until the step stops or a user
+    /// interrupt is requested. A request that is not an edit is still served, so the
+    /// step's wait is not blocked on the held edit's reply.
     fn pop_ready(&mut self) -> Option<Message>
     {
-        if self.running && self.resume_mode.is_some_and(is_step) {
+        if self.holding_step_edits() {
             let index = self.deferred.iter().position(|message| !is_edit_message(message))?;
             return self.deferred.remove(index);
         }

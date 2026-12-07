@@ -1570,3 +1570,141 @@ fn kill_and_detach_end_the_stop_generation()
     controller.detach().expect("detach");
     assert_ne!(controller.status().expect("status").stop_generation, before, "detach");
 }
+
+/// Issue #607: when an interrupt arrives mid-step while a breakpoint edit A is held in
+/// `deferred`, A must still be applied before a subsequent edit B.
+#[test]
+fn held_step_edit_is_applied_before_an_edit_sent_after_a_mid_step_interrupt()
+{
+    use ferros_controller::Response;
+    use ferros_core::BreakpointLocation;
+    use ferros_core::types::Address;
+
+    let site = Address::new(0x1_0000_0020);
+    let mock = mock().with_region(Address::new(0x1_0000_0000), "r-x", vec![0; 0x80]);
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn(
+        session,
+        ControllerOptions {
+            wait_slice: Duration::from_secs(30),
+            ..ControllerOptions::default()
+        },
+    );
+    controller.start(launch()).expect("launch");
+    let bp = controller
+        .set_breakpoint(BreakpointLocation::Address(site))
+        .expect("set breakpoint");
+    assert!(bp.enabled);
+
+    // Start a step with no scripted stop so it stays running until interrupted.
+    controller.resume(ResumeMode::StepOver).expect("step over");
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Continued { thread: Some(THREAD) }
+    ));
+
+    // Edit A is held in `deferred` while stepping. `status()` synchronizes with the
+    // worker so A is guaranteed to be deferred before the interrupt is sent.
+    let requester = controller.requester();
+    let edit_a = requester.submit(Request::DisableBreakpoint(bp.id));
+    assert!(controller.status().expect("status while stepping").running);
+
+    // Interrupt mid-step, then send edit B (re-enable the same breakpoint).
+    controller.interrupt().expect("interrupt mid-step");
+    controller.enable_breakpoint(bp.id).expect("edit B after mid-step interrupt");
+
+    assert!(matches!(
+        edit_a.recv_timeout(EVENT_TIMEOUT).expect("edit A answered"),
+        Ok(Response::Done)
+    ));
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Stopped(StopEvent::Interrupted { .. })
+    ));
+
+    // A (disable) must have been applied before B (enable), leaving the breakpoint enabled.
+    let list = controller.breakpoints().expect("breakpoints");
+    assert_eq!(list.len(), 1);
+    assert!(
+        list[0].enabled,
+        "edit A (disable) was applied after edit B (enable), leaving the breakpoint disabled"
+    );
+}
+
+/// Issue #607: when edit A, an interrupt, and edit B are all queued together during a
+/// step, the worker still pops A from `deferred` before taking B from the inbox, so
+/// `coalesce` applies B after A.
+#[test]
+fn held_step_edit_precedes_queued_edit_behind_mid_step_interrupt()
+{
+    use std::sync::mpsc;
+
+    use ferros_controller::{Response, SessionTask};
+    use ferros_core::BreakpointLocation;
+    use ferros_core::types::Address;
+
+    let site = Address::new(0x1_0000_0020);
+    let mock = mock().with_region(Address::new(0x1_0000_0000), "r-x", vec![0; 0x80]);
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn(
+        session,
+        ControllerOptions {
+            wait_slice: Duration::from_secs(30),
+            ..ControllerOptions::default()
+        },
+    );
+    controller.start(launch()).expect("launch");
+    let bp = controller
+        .set_breakpoint(BreakpointLocation::Address(site))
+        .expect("set breakpoint");
+    assert!(bp.enabled);
+
+    controller.resume(ResumeMode::StepOver).expect("step over");
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Continued { thread: Some(THREAD) }
+    ));
+
+    // Hold the worker so edit A, interrupt, and edit B queue together in the inbox.
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let blocker_req = controller.requester();
+    let blocker = std::thread::spawn(move || {
+        let _ = blocker_req.request(Request::WithSession(SessionTask::new(move |_| {
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv();
+        })));
+    });
+    entered_rx.recv_timeout(EVENT_TIMEOUT).expect("worker entered blocker");
+
+    let requester = controller.requester();
+    let edit_a = requester.submit(Request::DisableBreakpoint(bp.id));
+    let interrupt = requester.submit(Request::Interrupt);
+    let edit_b = requester.submit(Request::EnableBreakpoint(bp.id));
+    release_tx.send(()).expect("release worker");
+    blocker.join().expect("blocker thread");
+
+    assert!(matches!(
+        edit_a.recv_timeout(EVENT_TIMEOUT).expect("edit A answered"),
+        Ok(Response::Done)
+    ));
+    assert!(matches!(
+        interrupt.recv_timeout(EVENT_TIMEOUT).expect("interrupt answered"),
+        Ok(Response::Done)
+    ));
+    assert!(matches!(
+        edit_b.recv_timeout(EVENT_TIMEOUT).expect("edit B answered"),
+        Ok(Response::Done)
+    ));
+    assert!(matches!(
+        next(&controller),
+        ControllerEvent::Stopped(StopEvent::Interrupted { .. })
+    ));
+
+    let list = controller.breakpoints().expect("breakpoints");
+    assert_eq!(list.len(), 1);
+    assert!(
+        list[0].enabled,
+        "edit A (disable) was applied after edit B (enable), leaving the breakpoint disabled"
+    );
+}

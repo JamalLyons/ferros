@@ -1,4 +1,5 @@
-//! Selected stack frame through the `frame`, `up`, and `down` commands (issue #382).
+//! Selected stack frame through the `frame`, `up`, and `down` commands (issue #382), and the
+//! frame a stop selects (issue #586).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
@@ -11,7 +12,7 @@ use ferros_tests::transcript::{self, Transcript};
 /// `up` twice from `level_c` selects `level_a` at its call of `level_b`. `down` past
 /// frame 0 is an error and leaves that frame selected. A later `thread`, `next`, and
 /// `continue` (the last reached by `up` from the new stop) each return the selection to
-/// frame 0, and `help` lists the commands.
+/// the stopped function's frame, and `help` lists the commands.
 #[test]
 fn up_selects_the_grandparent_and_the_selection_resets()
 {
@@ -71,9 +72,11 @@ fn up_selects_the_grandparent_and_the_selection_resets()
         assert!(at_thread.contains("::level_c "), "{at_thread}");
         assert!(at_thread.contains(&format!("nested_calls.rs:{in_c}")), "{at_thread}");
 
+        // `next` stops in `level_c`, whose frame it selects: frame 0 when nothing is inlined at
+        // the new pc, else the frame after the inlined std callee (`wrapping_add`) there (#586).
         let after_next = frame_line(&replies, "frame", 3);
-        assert!(after_next.starts_with("#0 "), "{after_next}");
-        assert!(!after_next.contains("::level_a "), "{after_next}");
+        assert!(after_next.starts_with("#0 ") || after_next.starts_with("#1 "), "{after_next}");
+        assert!(after_next.contains("::level_c "), "{after_next}");
 
         // `continue` must clear a frame selected after `next`, not only a selection that is already 0.
         let before_continue = frame_line(&replies, "up", 4);
@@ -96,6 +99,86 @@ fn up_selects_the_grandparent_and_the_selection_resets()
                 "help missing {name}:\n{help}"
             );
         }
+    });
+}
+
+/// Issue #586: in `inlined_calls` (built at `opt-level = 1`) every pc of `caller` is in an
+/// inlined `black_box`, and on the call line also in inlined `scaled`, so frame 0 is an
+/// inlined callee. The stop banner names `caller`; the selected frame is `caller`'s, so
+/// `locals` and `print` read `caller`'s variables and `backtrace` marks that frame while
+/// still listing the inlined ones before it. `down` reaches the inlined `scaled`.
+#[test]
+fn a_stop_selects_the_frame_its_banner_names_in_front_of_inlined_callees()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t: &TestContext| {
+        let fixture = fixture!("inlined_calls");
+        let before_call = fixture.marker_line("before_call");
+        let call_scaled = fixture.marker_line("call_scaled");
+        let in_scaled = fixture.marker_line("in_scaled");
+        let commands = vec![
+            "break caller",
+            "continue",
+            "locals",
+            "next",
+            "backtrace 4",
+            "locals",
+            "print base",
+            "down",
+            "locals",
+        ];
+        let tag = t.tag();
+        let run = transcript::launch_batch(&tag, &fixture, &[], &commands);
+        assert_eq!(run.status.code(), Some(0), "{}", transcript_of(&run));
+        let replies = command_replies(&run.stdout);
+
+        let banner = |command: &str| {
+            let reply = command_reply(&replies, command, 0);
+            reply
+                .lines()
+                .nth(1)
+                .unwrap_or_else(|| panic!("no position: {reply}"))
+                .to_owned()
+        };
+        let at_break = banner("continue");
+        assert!(
+            at_break.contains("::caller at ") && at_break.ends_with(&format!("inlined_calls.rs:{before_call}")),
+            "{}",
+            transcript_of(&run)
+        );
+        let at_call = banner("next");
+        assert!(
+            at_call.contains("::caller at ") && at_call.ends_with(&format!("inlined_calls.rs:{call_scaled}")),
+            "{}",
+            transcript_of(&run)
+        );
+
+        let first_locals = command_reply(&replies, "locals", 0);
+        assert!(first_locals.contains("start: u64 = 4"), "{}", transcript_of(&run));
+        let backtrace = command_reply(&replies, "backtrace 4", 0);
+        assert!(backtrace.starts_with("#0 "), "{}", transcript_of(&run));
+        assert!(
+            backtrace.lines().next().is_some_and(|line| line.ends_with("[inlined]")),
+            "{backtrace}"
+        );
+        let selected = marked_lines(backtrace);
+        assert_eq!(selected.len(), 1, "{backtrace}");
+        assert!(
+            selected[0].contains("::caller at ") && selected[0].ends_with(&format!("inlined_calls.rs:{call_scaled}")),
+            "the banner's function is the selected frame: {backtrace}"
+        );
+        assert!(
+            backtrace.contains("::scaled at ") && backtrace.contains(&format!("inlined_calls.rs:{in_scaled}")),
+            "{backtrace}"
+        );
+        let caller_locals = command_reply(&replies, "locals", 1);
+        assert!(caller_locals.contains("base: u64 = 5"), "{}", transcript_of(&run));
+        assert_eq!(command_reply(&replies, "print base", 0).trim_end(), "base: u64 = 5");
+
+        let down = frame_line(&replies, "down", 0);
+        assert!(down.contains("::scaled at ") && down.ends_with("[inlined]"), "{down}");
+        let scaled_locals = command_reply(&replies, "locals", 2);
+        assert!(scaled_locals.contains("factor: u64 = 3"), "{}", transcript_of(&run));
     });
 }
 

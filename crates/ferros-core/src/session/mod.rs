@@ -51,7 +51,8 @@
 //!   thread no longer exists after a stop, the first thread is selected.
 //! - The selected frame is index 0, the innermost frame, after `launch`, `attach`,
 //!   every resume, every stop, and [`Session::select_thread`].
-//!   [`Session::select_frame`] chooses another frame of that thread. Inline frames
+//!   [`Session::select_frame`] chooses another frame of that thread, and
+//!   [`Session::select_frame_at`] the frame a source position names. Inline frames
 //!   count, as in [`Session::stack_trace`].
 //! - A terminal event ([`StopEvent::is_terminal`]) moves the session to
 //!   [`SessionState::Exited`]: the pid, thread list and selection are cleared and the

@@ -149,7 +149,7 @@ ferros-core/src/
 │   ├── stack.rs        # Stack traces and symbolication
 │   ├── images.rs       # Loading the backend's image list into the symbol cache
 │   ├── exits.rs        # Non-local exits (panic landing pads, longjmp)
-│   ├── frames.rs       # Selected frame: select_frame, reset on stop and resume
+│   ├── frames.rs       # Selected frame: select_frame, select_frame_at, reset on stop and resume
 │   ├── variables.rs    # frame_variables, format_variable, format_path
 │   ├── value_tree.rs   # Value-tree nodes and per-stop handles: variable_node, expand_value
 │   └── statics.rs      # statics (globals) and static_variable (print fallback)
@@ -316,8 +316,9 @@ registers read through the `Backend`. It never runs target code.
 [`session/variables.rs`](../crates/ferros-core/src/session/variables.rs), and `statics`
 and `static_variable` in [`session/statics.rs`](../crates/ferros-core/src/session/statics.rs).
 Frame selection ([`session/frames.rs`](../crates/ferros-core/src/session/frames.rs):
-`select_frame`, back to frame 0 after each stop, resume and thread switch) picks the
-frame they read.
+`select_frame`, back to frame 0 after each stop, resume and thread switch, and
+`select_frame_at`, which the controller calls on each stop it publishes to select the frame
+the stop's position names, after any inlined callees) picks the frame they read.
 The REPL's `frame`, `up`, `down`, `locals`, `print` and `globals` commands
 (`crates/ferros/src/repl/commands/frame.rs`, `values.rs`, `globals.rs`) only call these;
 [`walkthrough.md`](walkthrough.md) shows them on a real program.

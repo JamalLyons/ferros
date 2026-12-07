@@ -5,10 +5,22 @@
 //! [`Session::stack_trace`](super::Session::stack_trace). It is `0` after launch and
 //! attach, after every resume, after every stop, and after
 //! [`Session::select_thread`](super::Session::select_thread).
+//!
+//! A front end that reports a stop at a source position (the function and line its stop
+//! banner names) selects that position's frame with
+//! [`Session::select_frame_at`](super::Session::select_frame_at), so the variables it then
+//! shows are those of the function it named (#586). In optimized code the innermost frame at
+//! a pc is often an inlined callee (`core::hint::black_box`, an iterator adapter) while the
+//! position names the function that owns the code.
 
-use super::Session;
+use super::{Session, SourcePosition};
 use crate::error::{DebuggerError, Result};
+use crate::symbols::lines::normalize_path;
 use crate::types::StackFrame;
+
+/// Logical frames read when looking for a position's frame: the inline chain at one pc and
+/// its physical frame. A longer chain is searched only as far as this.
+const INLINE_CHAIN_LIMIT: usize = 64;
 
 impl Session
 {
@@ -52,6 +64,31 @@ impl Session
         Ok(frames.swap_remove(index))
     }
 
+    /// Select the frame at the selected thread's pc that `position` names, and return its
+    /// index.
+    ///
+    /// The candidates are the innermost physical frame and the frames inlined into it, which
+    /// all share the stopped pc. The frame chosen is the innermost one whose function is
+    /// `position`'s function and whose file and line are `position`'s; else the innermost
+    /// one whose function is `position`'s; else frame `0`. So after a stop reported at
+    /// `position` (a breakpoint site's position, or
+    /// [`source_position`](Self::source_position) of the pc for a step), the selected frame
+    /// is the frame of the function that report names, even when inlined callees sit
+    /// in front of it.
+    ///
+    /// # Errors
+    ///
+    /// As for [`select_frame`](Self::select_frame). On error the selection is unchanged.
+    pub fn select_frame_at(&mut self, position: &SourcePosition) -> Result<usize>
+    {
+        self.require_stopped()?;
+        self.selected_or_error()?;
+        let frames = self.stack_trace(INLINE_CHAIN_LIMIT)?;
+        let index = frame_at(&frames, position).unwrap_or(0);
+        self.selected_frame = index;
+        Ok(index)
+    }
+
     /// The selected frame of the selected thread.
     ///
     /// This is [`stack_trace`](Self::stack_trace)'s frame at
@@ -84,5 +121,130 @@ impl Session
             )));
         }
         Ok(frames)
+    }
+}
+
+/// The index of the frame in `frames` (innermost first) that `position` names: see
+/// [`Session::select_frame_at`].
+fn frame_at(frames: &[StackFrame], position: &SourcePosition) -> Option<usize>
+{
+    let function = position.function.as_deref()?;
+    // The inline chain at the pc ends with the physical frame that owns it.
+    let chain = frames
+        .iter()
+        .position(|frame| !frame.is_inlined())
+        .map_or(frames, |physical| &frames[..=physical]);
+    let named = |frame: &&StackFrame| frame.symbol.as_ref().is_some_and(|symbol| symbol.display_name() == function);
+    let at_line = |frame: &&StackFrame| {
+        frame.location.as_ref().is_some_and(|location| {
+            position.file.as_deref() == Some(normalize_path(&location.file).as_str()) && position.line == location.line
+        })
+    };
+    chain
+        .iter()
+        .filter(named)
+        .find(at_line)
+        .or_else(|| chain.iter().find(named))
+        .map(|frame| frame.index)
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::types::{Address, FrameId, FrameKind, FrameStatus, SourceLocation, SymbolLanguage, SymbolName, ThreadId};
+
+    const THREAD: ThreadId = ThreadId(1);
+
+    /// Frames named `(function, file, line, inlined)`, innermost first.
+    fn frames(specs: &[(&str, &str, u32, bool)]) -> Vec<StackFrame>
+    {
+        let physical = FrameId::new(THREAD, 0, 0, Address::new(0x1000), Address::new(0x2000));
+        specs
+            .iter()
+            .enumerate()
+            .map(|(index, &(function, file, line, inlined))| StackFrame {
+                id: FrameId::new(
+                    THREAD,
+                    0,
+                    u8::try_from(index).unwrap_or(u8::MAX),
+                    Address::new(0x1000),
+                    Address::new(0x2000),
+                ),
+                thread: THREAD,
+                index,
+                kind: if inlined {
+                    FrameKind::Inlined {
+                        physical,
+                        depth: u8::try_from(index).unwrap_or(u8::MAX),
+                    }
+                } else {
+                    FrameKind::Physical
+                },
+                pc: Address::new(0x1000),
+                sp: Address::new(0x2000),
+                fp: Address::new(0x2000),
+                return_address: None,
+                symbol: Some(SymbolName::from_debug_info(function.to_owned(), None, SymbolLanguage::Rust)),
+                location: Some(SourceLocation {
+                    file: file.to_owned(),
+                    line: Some(line),
+                    column: None,
+                }),
+                parameters: Vec::new(),
+                status: FrameStatus::Complete,
+            })
+            .collect()
+    }
+
+    fn position(function: &str, file: &str, line: u32) -> SourcePosition
+    {
+        SourcePosition {
+            function: Some(function.to_owned()),
+            file: Some(file.to_owned()),
+            line: Some(line),
+        }
+    }
+
+    /// #586: an inlined `std` callee in front of the owning function; the position names
+    /// the owner, so the owner's frame is chosen.
+    #[test]
+    fn the_owner_behind_an_inlined_callee()
+    {
+        let frames = frames(&[
+            ("core::hint::black_box", "/std/hint.rs", 491, true),
+            ("app::caller", "/src/main.rs", 12, false),
+            ("app::main", "/src/main.rs", 40, false),
+        ]);
+        assert_eq!(frame_at(&frames, &position("app::caller", "/src/main.rs", 12)), Some(1));
+    }
+
+    /// A function inlined into itself twice: the frame at the position's line wins over an
+    /// inner one of the same name.
+    #[test]
+    fn the_frame_at_the_line_wins_over_an_inner_namesake()
+    {
+        let frames = frames(&[
+            ("app::step", "/src/main.rs", 5, true),
+            ("app::step", "/src/./main.rs", 9, true),
+            ("app::caller", "/src/main.rs", 20, false),
+        ]);
+        assert_eq!(frame_at(&frames, &position("app::step", "/src/main.rs", 9)), Some(1));
+        assert_eq!(frame_at(&frames, &position("app::step", "/src/main.rs", 30)), Some(0));
+    }
+
+    /// Only the inline chain at the pc counts: a caller of the same name is never chosen,
+    /// and a position with no function or an unknown one chooses nothing.
+    #[test]
+    fn only_the_chain_at_the_pc()
+    {
+        let frames = frames(&[
+            ("core::hint::black_box", "/std/hint.rs", 491, true),
+            ("app::recurse", "/src/main.rs", 12, false),
+            ("app::main", "/src/main.rs", 40, false),
+        ]);
+        assert_eq!(frame_at(&frames, &position("app::main", "/src/main.rs", 40)), None);
+        assert_eq!(frame_at(&frames, &SourcePosition::default()), None);
+        assert_eq!(frame_at(&frames, &position("other", "/src/main.rs", 12)), None);
     }
 }

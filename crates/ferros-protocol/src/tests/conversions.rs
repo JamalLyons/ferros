@@ -147,6 +147,7 @@ fn stop_with_details_and_policy()
                 position: position(),
                 image: None,
             },
+            condition_error: None,
         }),
         pc: None,
         position: position(),
@@ -158,6 +159,16 @@ fn stop_with_details_and_policy()
     golden(
         &stop,
         r#"{"reason":"breakpoint","terminal":false,"thread_id":259,"pc":"0x100003e20","breakpoint_id":1,"signal":null,"suppressed":null,"fault_kind":null,"exit_code":null,"detail":null,"location":{"function":"demo::compute","file":"/src/main.rs","line":42},"source_line":"let sum = a + b;"}"#,
+    );
+
+    // Issue #594: a breakpoint whose condition could not be evaluated says why in `detail`.
+    let mut unevaluable = details.clone();
+    if let Some(hit) = &mut unevaluable.breakpoint {
+        hit.condition_error = Some("could not evaluate condition `i == 7`: `i`: optimized out".into());
+    }
+    assert_eq!(
+        Stop::from(&event).with_details(&unevaluable).detail.as_deref(),
+        Some("could not evaluate condition `i == 7`: `i`: optimized out")
     );
 
     // A step takes its pc from the details; empty details add no location.
@@ -349,6 +360,8 @@ fn breakpoint_from_logical_breakpoint()
         enabled: true,
         hit_count: 1,
         hit_condition: None,
+        condition: None,
+        log_message: None,
         sites: vec![ferros_core::BreakpointSite {
             address: Address::new(0x1_0000_3e10),
             position: position(),
@@ -367,6 +380,14 @@ fn breakpoint_from_logical_breakpoint()
     golden(
         &Breakpoint::from(&in_library),
         r#"{"id":2,"location":{"kind":"function","function":"demo::compute"},"enabled":true,"hit_count":1,"pending":null,"sites":[{"address":"0x100003e10","function":"demo::compute","file":"/src/main.rs","line":42,"image":"/app/libshared.so"}]}"#,
+    );
+    // Issue #594: a value condition and a log message serialize as written.
+    let mut logpoint = logical.clone();
+    logpoint.condition = Some(ferros_core::values::ValueCondition::parse("i==7").unwrap());
+    logpoint.log_message = Some(ferros_core::values::LogMessage::parse("i={i}").unwrap());
+    golden(
+        &Breakpoint::from(&logpoint),
+        r#"{"id":2,"location":{"kind":"function","function":"demo::compute"},"enabled":true,"hit_count":1,"condition":"i == 7","log_message":"i={i}","pending":null,"sites":[{"address":"0x100003e10","function":"demo::compute","file":"/src/main.rs","line":42}]}"#,
     );
     // Issue #593: hit_condition is omitted when None and serialized when Some.
     let mut conditional = logical.clone();
@@ -570,6 +591,8 @@ fn payloads_from_core()
         enabled: true,
         hit_count: 0,
         hit_condition: None,
+        condition: None,
+        log_message: None,
         sites: Vec::new(),
         pending: Some("no process".into()),
     };
@@ -639,6 +662,17 @@ fn events_from_controller_events()
     assert_eq!(
         EventData::from_controller(&ControllerEvent::OutputDropped { bytes: 42 }),
         Some(EventData::OutputDropped(OutputDropped { bytes: 42 }))
+    );
+    let log = EventData::from_controller(&ControllerEvent::Log(ferros_core::LogpointMessage {
+        id: LogicalBreakpointId::from_raw(3),
+        thread: THREAD,
+        text: "i=7".into(),
+        dropped_before: 0,
+    }))
+    .expect("a log event");
+    golden(
+        &crate::Event::new(log),
+        r#"{"version":1,"kind":"event","event":"log","data":{"breakpoint_id":3,"thread_id":259,"text":"i=7","dropped_before":0}}"#,
     );
     assert_eq!(
         EventData::from_controller(&ControllerEvent::WaitFailed(DebuggerError::NotAttached)),

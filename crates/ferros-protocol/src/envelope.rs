@@ -14,7 +14,7 @@ use crate::breakpoint::Breakpoint;
 use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
-    FrameSelected, Globals, Help, ImagesList, Locals, Memory, Output, OutputDropped, Print, Quit, RegisterSet, Started,
+    FrameSelected, Globals, Help, ImagesList, Locals, Log, Memory, Output, OutputDropped, Print, Quit, RegisterSet, Started,
     Status, ThreadSelected, ThreadsList, ValueChildren,
 };
 use crate::stop::Stop;
@@ -262,6 +262,8 @@ pub enum EventData
     OutputDropped(OutputDropped),
     /// A breakpoint changed outside a request's own response.
     Breakpoint(BreakpointEvent),
+    /// A logpoint printed its message; the program did not stop.
+    Log(Log),
 }
 
 impl EventData
@@ -281,6 +283,7 @@ impl EventData
             ControllerEvent::Exited(stop) => Exited::from_stop(stop).map(Self::Exited),
             ControllerEvent::Output(output) => Some(Self::Output(Output::from(output))),
             ControllerEvent::OutputDropped { bytes } => Some(Self::OutputDropped(OutputDropped { bytes: *bytes })),
+            ControllerEvent::Log(message) => Some(Self::Log(Log::from(message))),
             _ => None,
         }
     }

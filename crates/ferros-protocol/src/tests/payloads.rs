@@ -23,6 +23,8 @@ pub(super) fn pending_breakpoint() -> Breakpoint
         enabled: true,
         hit_count: 0,
         hit_condition: None,
+        condition: None,
+        log_message: None,
         pending: Some("no process".into()),
         sites: Vec::new(),
     }

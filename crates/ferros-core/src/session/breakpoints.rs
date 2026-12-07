@@ -47,6 +47,9 @@
 //! swallowed: if an interrupt raced, `StopEvent::Interrupted` is reported; if another
 //! stop is already queued in the backend, that stop is evaluated next; otherwise the
 //! thread list is refreshed and execution resumes, stepping over any thread's trap first.
+//!
+//! A logical breakpoint may also carry a value condition ([`ValueCondition`]) and a log
+//! message ([`LogMessage`]); `conditions.rs` judges them with the hit condition.
 
 use std::fmt;
 use std::sync::Arc;
@@ -62,6 +65,7 @@ use crate::breakpoints::{
 };
 use crate::error::{DebuggerError, Result};
 use crate::types::Address;
+use crate::values::{LogMessage, ValueCondition};
 
 /// Identifier of a logical breakpoint (see [`Session::set_breakpoint`]). Numbered from 1,
 /// separately from the ids of the address table.
@@ -153,6 +157,12 @@ pub struct LogicalBreakpoint
     pub hit_count: u64,
     /// When a hit stops the program; `None` stops on every hit.
     pub hit_condition: Option<HitCondition>,
+    /// A value that must satisfy a comparison for a hit to stop (or log); `None` for none.
+    /// Judged only for hits that pass `hit_condition`.
+    pub condition: Option<ValueCondition>,
+    /// A logpoint's message: a hit that passes both conditions prints this and does not
+    /// stop (see [`Session::take_logpoint_messages`]). `None` for a breakpoint that stops.
+    pub log_message: Option<LogMessage>,
     /// The addresses it resolved to in the current process, sorted. Empty while pending.
     pub sites: Vec<BreakpointSite>,
     /// Why it has no sites: `None` once resolved in the current process, otherwise the
@@ -181,6 +191,8 @@ pub struct BreakpointHit
     /// The site it stopped at: its address, function and source line, exactly as the
     /// breakpoint reported them when it was resolved.
     pub site: BreakpointSite,
+    /// Why its value condition could not be judged, when that is why it stopped.
+    pub condition_error: Option<String>,
 }
 
 /// Pending reason of a breakpoint set while there is no process.
@@ -568,6 +580,8 @@ impl Session
             enabled: true,
             hit_count: 0,
             hit_condition,
+            condition: None,
+            log_message: None,
             sites,
             pending,
         });
@@ -705,46 +719,6 @@ impl Session
             })
     }
 
-    /// Whether any enabled logical breakpoint carries a hit condition.
-    pub(super) fn has_conditional_breakpoints(&self) -> bool
-    {
-        self.logical
-            .iter()
-            .any(|breakpoint| breakpoint.enabled && breakpoint.hit_condition.is_some())
-    }
-
-    /// Judge a breakpoint stop at `address` (already mapped with `Arch::pc_after_trap`)
-    /// against every enabled logical breakpoint there.
-    ///
-    /// Returns `true` when the stop is swallowed: it is not a panic trap, at least one
-    /// enabled logical breakpoint has a site at `address`, and none of them matches its
-    /// hit condition for the hit that just occurred. Swallowed hits increment hit counts
-    /// here because `handle_stop` will not run; non-swallowed hits are counted by
-    /// `handle_stop`.
-    pub(super) fn swallow_breakpoint_hit(&mut self, address: Address) -> bool
-    {
-        if self.panic_trap_enabled_at(address) {
-            return false;
-        }
-        let mut any_logical = false;
-        let mut any_match = false;
-        for breakpoint in &self.logical {
-            if breakpoint.enabled && breakpoint.site_at(address).is_some() {
-                any_logical = true;
-                let next_count = breakpoint.hit_count.saturating_add(1);
-                if breakpoint.hit_condition.is_none_or(|condition| condition.matches(next_count)) {
-                    any_match = true;
-                }
-            }
-        }
-        if !any_logical || any_match {
-            return false;
-        }
-        self.breakpoints.record_hit(address);
-        self.record_logical_hit(address);
-        true
-    }
-
     /// The logical breakpoint the last stop belongs to, when it was a breakpoint stop at
     /// one of its sites.
     #[must_use]
@@ -753,11 +727,15 @@ impl Session
         let crate::backend::StopEvent::Breakpoint { thread, pc } = self.last_stop.as_ref()? else {
             return None;
         };
-        let breakpoint = self.logical_breakpoint_at(*pc)?;
+        let (judged, condition_error) = self.judged_hit(*thread, *pc);
+        let breakpoint = judged
+            .and_then(|id| self.logical.iter().find(|breakpoint| breakpoint.id == id))
+            .or_else(|| self.logical_breakpoint_at(*pc))?;
         Some(BreakpointHit {
             id: breakpoint.id,
             thread: *thread,
             site: breakpoint.site_at(*pc)?.clone(),
+            condition_error,
         })
     }
 
@@ -809,7 +787,7 @@ impl Session
         }
     }
 
-    fn require_not_running(&self) -> Result<()>
+    pub(super) fn require_not_running(&self) -> Result<()>
     {
         if self.state == super::SessionState::Running {
             Err(DebuggerError::NotStopped)
@@ -818,7 +796,7 @@ impl Session
         }
     }
 
-    fn logical_index(&self, id: LogicalBreakpointId) -> Result<usize>
+    pub(super) fn logical_index(&self, id: LogicalBreakpointId) -> Result<usize>
     {
         self.logical
             .iter()

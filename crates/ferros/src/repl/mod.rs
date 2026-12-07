@@ -188,12 +188,19 @@ impl Debugger
     }
 }
 
-/// Write a non-terminal controller event in plain-text mode (`Output` and
-/// `OutputDropped`) to `err`.
+/// Write a non-terminal controller event in plain-text mode (`Output`, `OutputDropped`
+/// and logpoint `Log` messages) to `err`.
 fn print_text_event(event: &ControllerEvent, err: &mut dyn Write)
 {
     match event {
         ControllerEvent::Output(output) => print_output(output, err),
+        ControllerEvent::Log(message) => {
+            if message.dropped_before > 0 {
+                let _ = writeln!(err, "[ferros: {} log messages dropped]", message.dropped_before);
+            }
+            let _ = writeln!(err, "log {}: {}", message.id.raw(), message.text);
+            let _ = err.flush();
+        }
         ControllerEvent::OutputDropped { bytes } => {
             let _ = writeln!(err, "[ferros: {bytes} bytes of program output dropped]");
             let _ = err.flush();
@@ -515,7 +522,10 @@ pub fn run_line<'a>(ctx: &mut Ctx<'_>, line: &'a str) -> Option<Ran<'a>>
 fn emit_queued_json(controller: &Controller, out: &mut dyn Write)
 {
     for event in controller.drain_events() {
-        if matches!(event, ControllerEvent::Output(_) | ControllerEvent::OutputDropped { .. }) {
+        if matches!(
+            event,
+            ControllerEvent::Output(_) | ControllerEvent::OutputDropped { .. } | ControllerEvent::Log(_)
+        ) {
             let _ = json::write_controller_event(out, &event);
         }
     }

@@ -56,6 +56,8 @@ fn response_breakpoint()
             enabled: true,
             hit_count: 0,
             hit_condition: None,
+            condition: None,
+            log_message: None,
             pending: None,
             sites: vec![BreakpointSite {
                 address: HexAddress(0x1_0000_3e20),

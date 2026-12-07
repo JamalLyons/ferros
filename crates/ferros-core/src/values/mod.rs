@@ -1,7 +1,8 @@
-//! DWARF types, variable scopes, statics, storage locations, value formatting, value
+//! DWARF types, variable scopes, breakpoint value conditions and log messages, statics, storage locations, value formatting, value
 //! trees whose children load on demand, and the Rust releases whose standard library
 //! layouts the formatter knows.
 
+pub(crate) mod condition;
 pub(crate) mod format;
 pub(crate) mod location;
 pub(crate) mod path;
@@ -30,6 +31,7 @@ pub(crate) struct ImageValues
     statics: OnceCell<std::result::Result<statics::StaticIndex, SourceLookupError>>,
 }
 
+pub use self::condition::{CompareOp, LogMessage, ValueCondition};
 pub use self::format::FormatOptions;
 pub use self::location::{Unavailable, ValueLocation, VariableValue};
 pub use self::path::{Path, PathError};

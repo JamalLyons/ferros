@@ -657,7 +657,7 @@ impl Session
             if let StopEvent::Breakpoint { thread, pc } = event
                 && thread == plan.thread
                 && self.arch()?.pc_after_trap(pc) == site.address
-                && (!matches!(site.owner, SiteOwner::User) || self.swallow_breakpoint_hit(site.address))
+                && (!matches!(site.owner, SiteOwner::User) || self.swallow_breakpoint_hit(thread, site.address))
             {
                 let registers = self.backend.read_registers(thread)?;
                 if registers.sp != site.sp {
@@ -678,7 +678,7 @@ impl Session
                 self.advance_line(plan)?;
                 return Ok(None);
             } else if let StopEvent::Breakpoint { thread, pc } = event
-                && self.swallow_breakpoint_hit(self.arch()?.pc_after_trap(pc))
+                && self.swallow_breakpoint_hit(thread, self.arch()?.pc_after_trap(pc))
             {
                 if self.interrupt_requested {
                     return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
@@ -716,7 +716,7 @@ impl Session
         if let Some(id) = self.breakpoints.id_for_kind(registers.pc, BreakpointKind::Software)
             && self.breakpoints.get(id).is_some_and(|entry| entry.info.enabled)
             && !self.on_stepped_line(plan, registers.pc)
-            && !self.swallow_breakpoint_hit(registers.pc)
+            && !self.swallow_breakpoint_hit(plan.thread, registers.pc)
         {
             return Ok(Some(StopEvent::Breakpoint {
                 thread: plan.thread,

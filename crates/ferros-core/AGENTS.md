@@ -12,6 +12,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `mod.rs`: `Session` and the process state machine.
 - `lifecycle.rs`: `launch`, `attach`, `detach`, `resume`, `kill`, `wait`.
 - `breakpoints.rs`: software-breakpoint table (file, function, address), and `BreakpointBuilder::install`.
+- `conditions.rs`: judging a breakpoint hit: hit conditions, value conditions and logpoints (`LogpointMessage`).
 - `stepping.rs`: step-over of software breakpoints.
 - `line_stepping.rs`: source-line step over, into, and out.
 - `location.rs`: `BreakpointLocation` to sites in the main executable and loaded libraries with debug info.
@@ -47,6 +48,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `tree.rs`: value-tree nodes and paged children.
 - `statics.rs`: static index (fixed-address variables, not thread-locals) and `BinaryImage::statics`.
 - `path/mod.rs`: parsed `print <path>` (`Path`, `PathError`).
+- `condition.rs`: breakpoint value conditions (`ValueCondition`, `CompareOp`) and logpoint templates (`LogMessage`).
 - `path/parse.rs`: path grammar and parser.
 - `path/eval.rs`: path evaluation against a stopped program.
 - `release.rs`: rustc release window for std layouts (`OLDEST_SUPPORTED`).

@@ -139,7 +139,9 @@ pub struct Stop
     pub fault_kind: Option<FaultKind>,
     /// For `exited`: the exit status.
     pub exit_code: Option<i32>,
-    /// For `fault`, `other`, and `panic`: the description or decoded panic message.
+    /// For `fault`, `other`, and `panic`: the description or decoded panic message. For
+    /// `breakpoint`: why the breakpoint's value condition could not be evaluated, when
+    /// that is why it stopped.
     pub detail: Option<String>,
     /// The function and source line of the pc, when known.
     pub location: Option<SourcePosition>,
@@ -176,6 +178,9 @@ impl Stop
     {
         if let Some(hit) = &details.breakpoint {
             self.breakpoint_id = Some(hit.id.raw());
+            if let Some(error) = &hit.condition_error {
+                self.detail = Some(error.clone());
+            }
         }
         if self.pc.is_none() {
             self.pc = details.pc.map(HexAddress::from);

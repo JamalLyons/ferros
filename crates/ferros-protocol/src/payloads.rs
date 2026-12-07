@@ -163,6 +163,33 @@ impl From<&controller::Output> for Output
     }
 }
 
+/// A logpoint's message for one hit (`log` event); the program did not stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Log
+{
+    /// The logpoint's breakpoint id.
+    pub breakpoint_id: u64,
+    /// The thread that hit it.
+    pub thread_id: u64,
+    /// The rendered message.
+    pub text: String,
+    /// Messages dropped just before this one because the queue was full.
+    pub dropped_before: u64,
+}
+
+impl From<&ferros_core::LogpointMessage> for Log
+{
+    fn from(message: &ferros_core::LogpointMessage) -> Self
+    {
+        Self {
+            breakpoint_id: message.id.raw(),
+            thread_id: message.thread.0,
+            text: message.text.clone(),
+            dropped_before: message.dropped_before,
+        }
+    }
+}
+
 /// Program output dropped to keep the controller queue within its memory bound
 /// (`output_dropped` event).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

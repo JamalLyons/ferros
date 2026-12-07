@@ -3,8 +3,10 @@
 //! Breakpoint hit-condition evaluation and silent auto-resume live in [`Session`], not
 //! here: [`Session::wait`] owns hit counts, trap step-over, source-line plans, and
 //! concurrent-stop draining, so swallowed hits never reach the worker and never publish
-//! `Continued`/`Stopped` pairs. Modifying a breakpoint's hit condition is treated as a
-//! breakpoint edit (interrupted quietly while running, held across steps).
+//! `Continued`/`Stopped` pairs. Modifying a breakpoint's hit condition, value condition
+//! or log message is treated as a breakpoint edit (interrupted quietly while running,
+//! held across steps). Logpoint messages the session rendered are published as
+//! [`ControllerEvent::Log`] after each wait, and before any stop.
 
 use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-util"))]
@@ -12,7 +14,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Instant;
 
-use ferros_core::backend::{StdioCapture, StopEvent};
+use ferros_core::backend::{DetachMode, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{ProcessOwnership, Session, SessionState};
 
@@ -232,7 +234,11 @@ impl Worker
     fn wait_slice(&mut self)
     {
         let started = Instant::now();
-        match self.session.wait(Some(self.options.wait_slice)) {
+        let waited = self.session.wait(Some(self.options.wait_slice));
+        let logged = self.publish_logs();
+        match waited {
+            // A wait a logpoint ended early is due again at once.
+            Ok(None) if logged => self.idle_until = Instant::now(),
             // A slice too long to add (`Duration::MAX`) leaves the next wait due at once;
             // that wait blocks for the whole slice anyway.
             Ok(None) => self.idle_until = started.checked_add(self.options.wait_slice).unwrap_or(started),
@@ -251,8 +257,21 @@ impl Worker
         }
     }
 
+    /// Publish the logpoint messages the session rendered while the program ran, and
+    /// say whether there were any.
+    fn publish_logs(&mut self) -> bool
+    {
+        let messages = self.session.take_logpoint_messages();
+        let any = !messages.is_empty();
+        for message in messages {
+            let _ = self.publish.send(ControllerEvent::Log(message));
+        }
+        any
+    }
+
     fn publish_stop(&mut self, event: StopEvent)
     {
+        let _ = self.publish_logs();
         self.held_stop = None;
         self.user_interrupt = false;
         self.interrupt_outstanding = false;
@@ -301,18 +320,15 @@ impl Worker
                 Ok(Response::Done)
             }
             Request::Kill => self.kill().map(Response::Killed),
-            Request::Detach(mode) => {
-                self.session.detach_with(mode)?;
-                self.running = false;
-                self.clear_run();
-                self.abandon_output();
-                Ok(Response::Done)
-            }
+            Request::Detach(mode) => self.detach(mode),
             Request::Release => self.release().map(Response::Released),
             Request::Status => Ok(Response::Status(self.status())),
             request @ (Request::SetBreakpoint(_)
             | Request::SetBreakpointWithCondition { .. }
             | Request::SetBreakpointHitCondition { .. }
+            | Request::SetBreakpointWithConditions { .. }
+            | Request::SetBreakpointCondition { .. }
+            | Request::SetBreakpointLogMessage { .. }
             | Request::DeleteBreakpoint(_)
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)
@@ -585,9 +601,19 @@ impl Worker
         Ok(())
     }
 
+    fn detach(&mut self, mode: DetachMode) -> Result<Response>
+    {
+        self.session.detach_with(mode)?;
+        self.running = false;
+        self.clear_run();
+        self.abandon_output();
+        Ok(Response::Done)
+    }
+
     fn kill(&mut self) -> Result<StopEvent>
     {
         let event = self.session.kill()?;
+        let _ = self.publish_logs();
         self.running = false;
         self.clear_run();
         self.drain_output();

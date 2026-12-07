@@ -360,6 +360,11 @@ impl Session
     /// carries the mapped pc, and a hit is recorded on an enabled breakpoint at that
     /// address.
     ///
+    /// A breakpoint hit that does not stop (a hit or value condition that fails, a
+    /// logpoint) is consumed within this call too; with a timeout, a logpoint message
+    /// ends the call early with `Ok(None)` so the caller can take it
+    /// ([`take_logpoint_messages`](Self::take_logpoint_messages)).
+    ///
     /// Internal breakpoint step completions are consumed within this call. The timeout
     /// covers the whole sequence; a timeout leaves it running for the next `wait`.
     /// Other stops restore the trap and abandon the sequence; terminal events discard
@@ -421,7 +426,11 @@ impl Session
                 Ok(Some(event)) => return Ok(Some(self.handle_stop(event))),
                 Ok(None) => {
                     self.interrupt_requested = false;
-                    if timeout.is_some_and(|limit| started.elapsed() >= limit) {
+                    // A logpoint printed while the program ran on: let a caller with a
+                    // timeout publish it now instead of at the end of its wait.
+                    if timeout.is_some()
+                        && (!self.logpoint_messages.is_empty() || started.elapsed() >= timeout.unwrap_or_default())
+                    {
                         return Ok(None);
                     }
                 }

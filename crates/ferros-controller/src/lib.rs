@@ -130,7 +130,7 @@
 //! - Status and stops: `SessionState`, `ProcessOwnership`, `StopEvent`, `FaultKind`,
 //!   `ThreadId`, `SourcePosition`.
 //! - Breakpoints: `BreakpointLocation`, `HitCondition`, `LogicalBreakpoint`,
-//!   `LogicalBreakpointId`.
+//!   `LogicalBreakpointId`, `LogpointMessage`, `ValueCondition`, `CompareOp`, `LogMessage`.
 //! - Frames, registers and memory: `StackFrame`, `FrameKind`, `FrameRegisters`,
 //!   `Registers`, `Architecture`, `Address`.
 //! - Values: `Path`, `ValueHandle`, `ValueNode`, `ChildKind`, and `MAX_PAGE` (the most

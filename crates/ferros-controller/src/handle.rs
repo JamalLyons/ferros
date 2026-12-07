@@ -19,7 +19,7 @@ use ferros_core::backend::{DetachMode, LoadedImage, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session};
 use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
-use ferros_core::values::{Path, ValueHandle, ValueNode};
+use ferros_core::values::{LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
 #[cfg(any(test, feature = "test-util"))]
 use crate::SessionTask;
@@ -331,6 +331,68 @@ impl Controller
     ) -> Result<LogicalBreakpoint>
     {
         match self.request(Request::SetBreakpointHitCondition { id, condition })? {
+            Response::Breakpoint(breakpoint) => Ok(breakpoint),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Add a breakpoint with any of its conditions in one edit
+    /// ([`Request::SetBreakpointWithConditions`]) and return it.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request; a breakpoint that could not be conditioned is
+    /// not left behind.
+    pub fn set_conditional_breakpoint(
+        &self,
+        location: BreakpointLocation,
+        hit_condition: Option<HitCondition>,
+        condition: Option<ValueCondition>,
+        log_message: Option<LogMessage>,
+    ) -> Result<LogicalBreakpoint>
+    {
+        match self.request(Request::SetBreakpointWithConditions {
+            location,
+            hit_condition,
+            condition,
+            log_message,
+        })? {
+            Response::Breakpoint(breakpoint) => Ok(breakpoint),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Set or clear a breakpoint's value condition ([`Request::SetBreakpointCondition`])
+    /// and return the updated breakpoint.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn set_breakpoint_condition(
+        &self,
+        id: LogicalBreakpointId,
+        condition: Option<ValueCondition>,
+    ) -> Result<LogicalBreakpoint>
+    {
+        match self.request(Request::SetBreakpointCondition { id, condition })? {
+            Response::Breakpoint(breakpoint) => Ok(breakpoint),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Make a breakpoint a logpoint, or with `None` a breakpoint that stops again
+    /// ([`Request::SetBreakpointLogMessage`]), and return the updated breakpoint.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn set_breakpoint_log_message(
+        &self,
+        id: LogicalBreakpointId,
+        message: Option<LogMessage>,
+    ) -> Result<LogicalBreakpoint>
+    {
+        match self.request(Request::SetBreakpointLogMessage { id, message })? {
             Response::Breakpoint(breakpoint) => Ok(breakpoint),
             other => Err(unexpected(&other)),
         }

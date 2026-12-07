@@ -269,9 +269,11 @@ registers read through the `Backend`. It never runs target code.
   evaluates each variable's DWARF location expression or location list against the
   frame's `FrameRegisters` (the registers and canonical frame address that
   `Session::stack_trace_with_registers` recovered for that frame) and target memory. A
-  value it cannot read carries an `Unavailable` reason (optimized out, register unknown,
-  frame base unknown, unsupported DWARF location, a read over the 1 MiB raw limit, and so
-  on), which prints as `<unavailable: reason>`.
+  value it cannot read carries an `Unavailable` reason (optimized out, a register not
+  saved in this frame, frame base unknown, unsupported DWARF location, a read over the
+  1 MiB raw limit, and so on), which prints as `<unavailable: reason>`. An unrecovered
+  AArch64 register is named (`register x0 not saved in this frame`); a DWARF number this
+  engine does not name stays numeric (`DWARF register N not saved in this frame`).
 - **Type layer** ([`values/types/`](../crates/ferros-core/src/values/types/mod.rs)):
   one `TypeTable` per image, built on the first call to `BinaryImage::types` (defined in
   `values`, kept in the image's extension slot and dropped with the image). Building it

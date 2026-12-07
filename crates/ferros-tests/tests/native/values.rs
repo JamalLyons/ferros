@@ -134,7 +134,14 @@ fn caller_saved_location_is_unavailable_in_a_real_caller()
         // UnsupportedLocation indicates clang's DW_OP_entry_value range now covers
         // the lookup PC.
         assert_eq!(argument.value.location, Some(ValueLocation::Register(0)));
-        assert_eq!(argument.value.bytes, Err(Unavailable::RegisterUnknown(0)));
+        let Err(reason) = &argument.value.bytes else {
+            panic!("volatile_arg should be unavailable, got {:?}", argument.value.bytes);
+        };
+        assert_eq!(reason, &Unavailable::RegisterUnknown(0));
+        assert_eq!(
+            format!("<unavailable: {reason}>"),
+            "<unavailable: register x0 not saved in this frame>"
+        );
     });
 }
 

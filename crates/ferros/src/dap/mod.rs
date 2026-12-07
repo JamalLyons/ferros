@@ -388,8 +388,12 @@ impl Server
             ControllerEvent::OutputDropped { bytes } => {
                 self.console(&format!("[ferros: {bytes} bytes of program output dropped]\n"))
             }
-            // DAP's own logpoints are wired in B3; a REPL-set logpoint still shows.
-            ControllerEvent::Log(message) => self.console(&format!("{}\n", message.text)),
+            ControllerEvent::Log(message) => {
+                if message.dropped_before > 0 {
+                    self.console(&format!("[ferros: {} log messages dropped]\n", message.dropped_before))?;
+                }
+                self.console(&format!("{}\n", message.text))
+            }
             other => {
                 debug!("dap: no DAP event for {other:?}");
                 Ok(())

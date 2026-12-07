@@ -24,8 +24,8 @@ use ferros_core::values::{LogMessage, Path, ValueCondition, ValueHandle, ValueNo
 #[cfg(any(test, feature = "test-util"))]
 use crate::SessionTask;
 use crate::{
-    BreakpointEdits, ControllerEvent, ControllerOptions, Evaluation, NodeEvaluation, Released, RenderedValue, Request,
-    Response, ResumeMode, Stamped, Status, StopDetails, Target, events, worker,
+    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NodeEvaluation, Released,
+    RenderedValue, Request, Response, ResumeMode, Stamped, Status, StopDetails, Target, events, worker,
 };
 
 // ---- Request channel ----
@@ -439,6 +439,26 @@ impl Controller
     -> Result<BreakpointEdits>
     {
         match self.request(Request::EditBreakpoints { delete, add })? {
+            Response::BreakpointEdits(edits) => Ok(edits),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Delete `delete` and add `add` (with optional conditions or log messages) as one
+    /// edit ([`Request::EditConditionalBreakpoints`]): while the program runs, under a
+    /// single interrupt and resume.
+    ///
+    /// # Errors
+    ///
+    /// The session's error when the edit could not be applied at all (the interrupt
+    /// failed or never stopped the program). Each part's own failure is in the result.
+    pub fn edit_conditional_breakpoints(
+        &self,
+        delete: Vec<LogicalBreakpointId>,
+        add: Vec<BreakpointSpec>,
+    ) -> Result<BreakpointEdits>
+    {
+        match self.request(Request::EditConditionalBreakpoints { delete, add })? {
             Response::BreakpointEdits(edits) => Ok(edits),
             other => Err(unexpected(&other)),
         }

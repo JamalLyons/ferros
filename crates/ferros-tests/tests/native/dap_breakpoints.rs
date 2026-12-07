@@ -31,7 +31,9 @@ fn initialize(dap: &mut DapClient)
     let initialize = dap.request("initialize", json!({"adapterID": "ferros"}));
     assert_eq!(initialize["success"], true, "{initialize}");
     assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], true, "{initialize}");
-    assert_eq!(initialize["body"]["supportsConditionalBreakpoints"], false, "{initialize}");
+    assert_eq!(initialize["body"]["supportsConditionalBreakpoints"], true, "{initialize}");
+    assert_eq!(initialize["body"]["supportsHitConditionalBreakpoints"], true, "{initialize}");
+    assert_eq!(initialize["body"]["supportsLogPoints"], true, "{initialize}");
 }
 
 /// `launch` `fixture` with `args` (the test's tag last), stopped until
@@ -190,11 +192,11 @@ fn set_breakpoints_while_running_and_pause()
         assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
         dap.wait_event("continued");
 
-        // A function breakpoint with a condition is refused but takes a DAP id and no
-        // engine id, so the ids below differ from the engine's.
+        // A function breakpoint with an unparsable condition is refused but takes a DAP
+        // id and no engine id, so the ids below differ from the engine's.
         let refused = dap.request(
             "setFunctionBreakpoints",
-            json!({"breakpoints": [{"name": "tick", "condition": "counter > 1"}]}),
+            json!({"breakpoints": [{"name": "tick", "condition": "counter >"}]}),
         );
         assert_eq!(refused["body"]["breakpoints"][0]["verified"], false, "{refused}");
 
@@ -436,6 +438,164 @@ fn moving_a_breakpoint_while_running_is_one_edit()
 
         assert_eq!(dap.request("terminate", Value::Null)["success"], true);
         dap.wait_event("terminated");
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}
+
+/// Evaluate `expression` in the top frame of `thread` and return the result text.
+fn evaluate_top(dap: &mut DapClient, thread: i64, expression: &str) -> String
+{
+    let stack = dap.request("stackTrace", json!({"threadId": thread, "levels": 1}));
+    assert_eq!(stack["success"], true, "{stack}");
+    let frame_id = stack["body"]["stackFrames"][0]["id"].as_i64().expect("frame id");
+    let eval = dap.request(
+        "evaluate",
+        json!({"expression": expression, "frameId": frame_id, "context": "watch"}),
+    );
+    assert_eq!(eval["success"], true, "{eval}");
+    eval["body"]["result"].as_str().expect("result string").to_owned()
+}
+
+/// A source breakpoint with `condition` stops only when the condition holds, and an
+/// unparsable condition returns `verified: false` with the parser's message without
+/// trapping.
+#[test]
+fn conditional_breakpoint_stops_when_condition_holds_and_rejects_unparsable()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("loop_counter");
+        let tick_body = fixture.marker_line("tick_body");
+        let mut dap = DapClient::start();
+
+        initialize(&mut dap);
+        launch(&mut dap, &fixture, &["20", tag.as_str()]);
+
+        let response = dap.request(
+            "setBreakpoints",
+            json!({
+                "source": {"path": source(&fixture)},
+                "breakpoints": [
+                    {"line": tick_body, "condition": "counter == 7"},
+                    {"line": fixture.marker_line("loop_sleep"), "condition": "counter =="},
+                ],
+            }),
+        );
+        assert_eq!(response["success"], true, "{response}");
+        let bps = response["body"]["breakpoints"].as_array().expect("breakpoints");
+        assert_eq!(bps[0]["verified"], true, "{response}");
+        assert_eq!(bps[1]["verified"], false, "{response}");
+        assert_eq!(
+            bps[1]["message"],
+            ferros_core::values::ValueCondition::parse("counter ==").unwrap_err(),
+            "{response}"
+        );
+        let id = bps[0]["id"].as_i64().expect("id");
+
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+
+        let hit = stopped(&mut dap);
+        assert_eq!(hit["reason"], "breakpoint", "{hit}");
+        assert_eq!(hit["hitBreakpointIds"], json!([id]), "{hit}");
+        assert_at(&hit, &fixture, "tick", "tick_body");
+        let thread = thread_of(&hit);
+        assert_eq!(evaluate_top(&mut dap, thread, "counter"), "7");
+
+        // No further stop: counter never equals 7 again.
+        assert_eq!(dap.request("continue", json!({"threadId": thread}))["success"], true);
+        let exited = dap.wait_event("exited");
+        assert_eq!(exited["body"]["exitCode"], 0, "{exited}");
+        dap.wait_event("terminated");
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}
+
+/// A breakpoint with `hitCondition` stops on the matching hit count (both source and
+/// function breakpoints).
+#[test]
+fn hit_condition_breakpoint_stops_on_matching_hit()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("loop_counter");
+        let mut dap = DapClient::start();
+
+        initialize(&mut dap);
+        launch(&mut dap, &fixture, &["10", tag.as_str()]);
+
+        // Function breakpoint with `hitCondition`: 5th hit of `tick` has `counter == 4`.
+        let response = dap.request(
+            "setFunctionBreakpoints",
+            json!({"breakpoints": [{"name": "tick", "hitCondition": "== 5"}]}),
+        );
+        assert_eq!(response["success"], true, "{response}");
+        let bps = response["body"]["breakpoints"].as_array().expect("breakpoints");
+        assert_eq!(bps[0]["verified"], true, "{response}");
+        let id = bps[0]["id"].as_i64().expect("id");
+
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+
+        let hit = stopped(&mut dap);
+        assert_eq!(hit["reason"], "breakpoint", "{hit}");
+        assert_eq!(hit["hitBreakpointIds"], json!([id]), "{hit}");
+        assert_at(&hit, &fixture, "tick", "tick_body");
+        let thread = thread_of(&hit);
+        assert_eq!(evaluate_top(&mut dap, thread, "counter"), "4");
+
+        assert_eq!(dap.request("continue", json!({"threadId": thread}))["success"], true);
+        let exited = dap.wait_event("exited");
+        assert_eq!(exited["body"]["exitCode"], 0, "{exited}");
+        dap.wait_event("terminated");
+        assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+    });
+}
+
+/// A source breakpoint with `logMessage` emits DAP console `output` events without
+/// stopping the program.
+#[test]
+fn logpoint_emits_console_output_without_stopping()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("loop_counter");
+        let tick_body = fixture.marker_line("tick_body");
+        let mut dap = DapClient::start();
+
+        initialize(&mut dap);
+        launch(&mut dap, &fixture, &["5", tag.as_str()]);
+
+        let response = dap.request(
+            "setBreakpoints",
+            json!({
+                "source": {"path": source(&fixture)},
+                "breakpoints": [{"line": tick_body, "logMessage": "tick counter={counter}"}],
+            }),
+        );
+        assert_eq!(response["success"], true, "{response}");
+        assert_eq!(response["body"]["breakpoints"][0]["verified"], true, "{response}");
+
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+
+        let exited = dap.wait_event("exited");
+        assert_eq!(exited["body"]["exitCode"], 0, "{exited}");
+        dap.wait_event("terminated");
+
+        let stops: Vec<&Value> = dap
+            .received()
+            .iter()
+            .filter(|message| message["event"] == "stopped")
+            .collect();
+        assert!(stops.is_empty(), "logpoint must not stop the program: {stops:#?}");
+
+        let console: Vec<&str> = dap
+            .received()
+            .iter()
+            .filter(|message| message["event"] == "output" && message["body"]["category"] == "console")
+            .filter_map(|message| message["body"]["output"].as_str())
+            .collect();
+        let expected: Vec<String> = (0..5).map(|n| format!("tick counter={n}\n")).collect();
+        assert_eq!(console, expected, "all received: {:#?}", dap.received());
+
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }

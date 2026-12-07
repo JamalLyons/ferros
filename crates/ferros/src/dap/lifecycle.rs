@@ -51,6 +51,9 @@ pub(super) fn capabilities() -> Capabilities
     Capabilities {
         supports_configuration_done_request: true,
         supports_function_breakpoints: true,
+        supports_conditional_breakpoints: true,
+        supports_hit_conditional_breakpoints: true,
+        supports_log_points: true,
         supports_terminate_request: true,
         supports_evaluate_for_hovers: true,
         support_suspend_debuggee: true,

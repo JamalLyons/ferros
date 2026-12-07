@@ -212,6 +212,9 @@ fn initialize_reports_capabilities_then_initialized()
     assert_eq!(initialize["body"]["supportsConfigurationDoneRequest"], true);
     assert_eq!(initialize["body"]["supportsTerminateRequest"], true);
     assert_eq!(initialize["body"]["supportsFunctionBreakpoints"], true);
+    assert_eq!(initialize["body"]["supportsConditionalBreakpoints"], true);
+    assert_eq!(initialize["body"]["supportsHitConditionalBreakpoints"], true);
+    assert_eq!(initialize["body"]["supportsLogPoints"], true);
     assert_eq!(initialize["body"]["supportsEvaluateForHovers"], true);
     assert_eq!(initialize["body"]["supportSuspendDebuggee"], true);
     assert_eq!(initialize["body"]["supportsSingleThreadExecutionRequests"], false);
@@ -562,9 +565,10 @@ fn disconnect_with_suspend_debuggee_leaves_a_launched_process_stopped()
     }
 }
 
-/// Before `launch` breakpoints are kept unverified with their client ids; conditions are
-/// refused per breakpoint; an empty exception filter list and `rust-panic` are accepted,
-/// an unknown filter is not; a step or continue without a process fails.
+/// Before `launch` valid breakpoints are kept unverified with their client ids;
+/// unparsable conditions are refused per breakpoint with the parser's message; an empty
+/// exception filter list and `rust-panic` are accepted, an unknown filter is not; a step
+/// or continue without a process fails.
 #[test]
 fn breakpoints_before_launch_are_pending_and_execution_needs_a_process()
 {
@@ -574,7 +578,7 @@ fn breakpoints_before_launch_are_pending_and_execution_needs_a_process()
             ("initialize", json!({"adapterID": "ferros"})),
             (
                 "setBreakpoints",
-                json!({"source": {"path": "/src/main.rs"}, "breakpoints": [{"line": 4}, {"line": 9, "condition": "x > 1"}]}),
+                json!({"source": {"path": "/src/main.rs"}, "breakpoints": [{"line": 4}, {"line": 9, "condition": "x >"}]}),
             ),
             ("setFunctionBreakpoints", json!({"breakpoints": [{"name": "main"}]})),
             ("setExceptionBreakpoints", json!({"filters": []})),
@@ -601,7 +605,11 @@ fn breakpoints_before_launch_are_pending_and_execution_needs_a_process()
     assert_eq!(breakpoints[0]["verified"], false);
     assert_eq!(breakpoints[0]["line"], 4);
     assert_eq!(breakpoints[0]["source"]["name"], "main.rs");
-    assert_eq!(breakpoints[1]["message"], "conditional breakpoints are not supported");
+    assert_eq!(breakpoints[1]["verified"], false);
+    assert_eq!(
+        breakpoints[1]["message"],
+        ferros_core::values::ValueCondition::parse("x >").unwrap_err(),
+    );
     let functions = by_seq(3);
     assert_eq!(functions["body"]["breakpoints"][0]["id"], 3, "{functions}");
     assert_eq!(by_seq(4)["success"], true);
@@ -615,8 +623,8 @@ fn breakpoints_before_launch_are_pending_and_execution_needs_a_process()
     assert_eq!(by_seq(8)["message"], "there is no process");
 }
 
-/// A breakpoint asked for again with other options is replaced, keeping its id: a
-/// condition added reports it unsupported, a condition removed sets it again;
+/// A breakpoint asked for again with other options is replaced, keeping its id: an
+/// invalid condition reports the parser's message, removing it marks it pending again;
 /// duplicates with different options get one result each.
 #[test]
 fn breakpoint_options_changed_take_effect()
@@ -636,7 +644,7 @@ fn breakpoint_options_changed_take_effect()
             ),
             (
                 "setBreakpoints",
-                json!({"source": source, "breakpoints": [{"line": 5}, {"line": 5, "logMessage": "hi"}]}),
+                json!({"source": source, "breakpoints": [{"line": 5}, {"line": 5, "logMessage": "hi {x}"}]}),
             ),
         ]),
     );
@@ -647,17 +655,15 @@ fn breakpoint_options_changed_take_effect()
             .unwrap_or_else(|| panic!("no response to {seq}: {messages:#?}"))["body"]["breakpoints"]
             .clone()
     };
+    let expected_err = ferros_core::values::ValueCondition::parse("x").unwrap_err();
     let changed = body(3);
     assert_eq!(changed[0]["id"], 1, "{changed}");
-    assert_eq!(
-        changed[0]["message"], "conditional breakpoints are not supported",
-        "{changed}"
-    );
+    assert_eq!(changed[0]["message"], expected_err, "{changed}");
     assert_eq!(changed[1]["id"], 2, "{changed}");
     assert_eq!(changed[1]["message"], "the program has not started", "{changed}");
     let duplicates = body(4);
     assert_eq!(duplicates[0]["message"], "the program has not started", "{duplicates}");
-    assert_eq!(duplicates[1]["message"], "logpoints are not supported", "{duplicates}");
+    assert_eq!(duplicates[1]["message"], "the program has not started", "{duplicates}");
     assert_ne!(duplicates[0]["id"], duplicates[1]["id"], "{duplicates}");
 }
 

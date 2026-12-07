@@ -177,6 +177,6 @@ pub use self::stdio::{OUTPUT_DRAIN_TIMEOUT, Output, OutputStream};
 #[cfg(any(test, feature = "test-util"))]
 pub use self::types::SessionTask;
 pub use self::types::{
-    BreakpointEdits, ControllerEvent, ControllerOptions, DEFAULT_MAX_QUEUED_OUTPUT_BYTES, DEFAULT_WAIT_SLICE, Released,
-    Request, Response, ResumeMode, Stamped, Status, Target,
+    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
+    DEFAULT_WAIT_SLICE, Released, Request, Response, ResumeMode, Stamped, Status, Target,
 };

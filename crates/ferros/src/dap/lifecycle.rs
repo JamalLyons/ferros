@@ -252,6 +252,11 @@ fn threads(server: &mut Server, _request: &Request) -> Reply
 /// the controller published up to the kill or detach (the program's last output, its
 /// exit) is written, then `terminated`, then the response: a client ends the session at
 /// the response and may not read what follows it.
+///
+/// The server stops only once the kill or detach succeeded. When stopping, killing or
+/// detaching fails, the request fails and the session stays: the client may retry or
+/// terminate. Stopping then would release the debuggee on the way out, and release kills
+/// a launched program the client asked to keep (#609).
 fn disconnect(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: DisconnectArguments = arguments(request)?;
@@ -262,7 +267,6 @@ fn disconnect(server: &mut Server, request: &Request) -> Reply
     let status = debuggee.controller.status().map_err(|error| error.to_string())?;
     let terminate = arguments.terminate_debuggee.unwrap_or(debuggee.launched);
     let suspend = arguments.suspend_debuggee.unwrap_or(false);
-    server.finished = true;
     if status.pid.is_some() {
         if terminate {
             controller(server)?.kill().map_err(|error| error.to_string())?;
@@ -281,6 +285,7 @@ fn disconnect(server: &mut Server, request: &Request) -> Reply
             }
         }
     }
+    server.finished = true;
     server
         .forward_events()
         .and_then(|()| server.terminate_session())

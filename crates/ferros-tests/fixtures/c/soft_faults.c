@@ -20,6 +20,10 @@
 // as a permanent view whose maximum protection is read-only, and prints
 // `read-only page: 0x<view> backing: 0x<ordinary page>`, so a debugger write to the view
 // is refused and its effect on the shared bytes can be read through the ordinary page.
+//
+// With `--unmap-code`, `main` unmaps the page of `unmapped_code` (never called), which
+// sits alone in a segment of its own, prints `unmapped: 0x<address>` and sleeps forever,
+// so a debugger cannot restore a breakpoint it planted there (#609).
 
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
@@ -111,6 +115,27 @@ static int raise_software_exception(void)
     return 0;
 }
 
+// Alone at the start of segment `__UNMAPPED`, so unmapping its page unmaps no other code.
+__attribute__((noinline, used, section("__UNMAPPED,__text,regular,pure_instructions"))) void unmapped_code(void)
+{
+    handler_runs = 0; // BREAK: unmapped_code
+}
+
+static int unmap_code(void)
+{
+    uintptr_t page = (uintptr_t)vm_page_size;
+    void *start = (void *)((uintptr_t)unmapped_code & ~(page - 1));
+    if (munmap(start, page) != 0) {
+        perror("munmap");
+        return 1;
+    }
+    printf("unmapped: 0x%lx\n", (unsigned long)start);
+    fflush(stdout);
+    for (;;) {
+        sleep(1);
+    }
+}
+
 static int hold_read_only_page(void)
 {
     mach_port_t task = mach_task_self();
@@ -164,6 +189,9 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "--read-only-page") == 0) {
         return hold_read_only_page();
     }
+    if (argc > 1 && strcmp(argv[1], "--unmap-code") == 0) {
+        return unmap_code();
+    }
     int readable_tail = argc > 1 && strcmp(argv[1], "--guard-page-with-tail") == 0;
     if (readable_tail || (argc > 1 && strcmp(argv[1], "--guard-page") == 0)) {
         long page = sysconf(_SC_PAGESIZE);
@@ -183,6 +211,6 @@ int main(int argc, char **argv)
             sleep(1);
         }
     }
-    printf("usage: --null-store | --handler-once | --software-exception | --guard-page | --guard-page-with-tail | --read-only-page\n");
+    printf("usage: --null-store | --handler-once | --software-exception | --guard-page | --guard-page-with-tail | --read-only-page | --unmap-code\n");
     return 2;
 }

@@ -1,10 +1,11 @@
-//! Conditional breakpoints: hit-count conditions with silent auto-resume (issue #593).
+//! Conditional breakpoints: hit-count conditions with silent auto-resume (issue #593),
+//! value conditions and logpoints (issue #594).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
 
 use ferros_controller::{Controller, ControllerEvent, ControllerOptions, Evaluation, ResumeMode, Target};
-use ferros_core::values::Path;
+use ferros_core::values::{LogMessage, Path, ValueCondition};
 use ferros_core::{BreakpointLocation, HitCondition, LaunchSpec, StopEvent};
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::{fixture, transcript};
@@ -286,5 +287,236 @@ fn repl_condition_command_and_breakpoints_listing()
             "5th iteration counter should be 5:\n{}",
             run.stdout
         );
+    });
+}
+
+// ---- Value conditions and logpoints (issue #594) ----
+
+fn loop_progress(line: u32) -> BreakpointLocation
+{
+    BreakpointLocation::Line {
+        file: "loop_counter.rs".into(),
+        line,
+    }
+}
+
+/// `if counter == 7` stops once, at the seventh iteration; every hit still counts and the
+/// rest of the loop runs to the exit without another stop.
+#[test]
+fn value_condition_stops_once_when_it_holds()
+{
+    harness::run(|t| {
+        let fixture = fixture!("loop_counter");
+        let tag = t.tag();
+        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("10").arg(tag.as_str())))
+            .expect("launch");
+        let bp = controller
+            .set_conditional_breakpoint(
+                loop_progress(fixture.marker_line("loop_progress")),
+                None,
+                Some(ValueCondition::parse("counter == 7").expect("condition")),
+                None,
+            )
+            .expect("set conditional breakpoint");
+        assert_eq!(
+            bp.condition.as_ref().map(ToString::to_string).as_deref(),
+            Some("counter == 7")
+        );
+
+        controller.resume(ResumeMode::Continue).expect("resume");
+        expect_continued(&controller);
+        let stop = expect_breakpoint_stop(&controller);
+        let hit = controller.stop_details(stop).expect("stop details").breakpoint.expect("hit");
+        assert_eq!(hit.id, bp.id);
+        assert_eq!(hit.condition_error, None);
+        assert_eq!(read_counter(&controller), "7");
+        assert_eq!(controller.breakpoints().expect("breakpoints")[0].hit_count, 7);
+
+        controller.resume(ResumeMode::Continue).expect("resume to exit");
+        expect_continued(&controller);
+        expect_exited(&controller);
+        assert_eq!(controller.breakpoints().expect("breakpoints")[0].hit_count, 10);
+    });
+}
+
+/// A logpoint publishes one rendered message per iteration, in order, and never stops.
+#[test]
+fn logpoint_logs_every_iteration_and_never_stops()
+{
+    harness::run(|t| {
+        let fixture = fixture!("loop_counter");
+        let tag = t.tag();
+        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("5").arg(tag.as_str())))
+            .expect("launch");
+        let bp = controller
+            .set_conditional_breakpoint(
+                loop_progress(fixture.marker_line("loop_progress")),
+                None,
+                None,
+                Some(LogMessage::parse("i={counter}").expect("message")),
+            )
+            .expect("set logpoint");
+
+        controller.resume(ResumeMode::Continue).expect("resume");
+        expect_continued(&controller);
+        let mut logged = Vec::new();
+        loop {
+            match next_event(&controller) {
+                ControllerEvent::Log(message) => {
+                    assert_eq!(message.id, bp.id);
+                    logged.push(message.text);
+                }
+                ControllerEvent::Exited(StopEvent::Exited { code: 0 }) => break,
+                ControllerEvent::Output(_) => {}
+                other => panic!("a logpoint must not stop the program: {other:?}"),
+            }
+        }
+        let expected: Vec<String> = (1..=5).map(|i| format!("i={i}")).collect();
+        assert_eq!(logged, expected);
+        assert_eq!(controller.breakpoints().expect("breakpoints")[0].hit_count, 5);
+    });
+}
+
+/// A condition on a variable whose value is unavailable at the stop (in the optimized
+/// `inlined_calls`, `start` has an entry-value location there) stops instead of guessing,
+/// and the stop says why, in text and in JSON.
+#[test]
+fn unevaluable_condition_stops_and_says_why()
+{
+    run_with_cli(|t| {
+        let fixture = fixture!("inlined_calls");
+        let line = fixture.marker_line("after_call");
+        let condition = format!("break inlined_calls.rs:{line} if start == 4");
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &[&condition, "continue", "continue"]);
+        assert!(run.status.success(), "stderr:\n{}\nstdout:\n{}", run.stderr, run.stdout);
+        assert_eq!(run.stdout.matches("stopped: breakpoint 1").count(), 1, "{}", run.stdout);
+        let reason = run
+            .stdout
+            .lines()
+            .find(|line| line.trim_start().starts_with("could not evaluate condition"))
+            .unwrap_or_else(|| panic!("the stop names why the condition failed:\n{}", run.stdout));
+        assert!(
+            reason.trim() == "could not evaluate condition `start == 4`: `start`: unsupported DWARF location"
+                || reason.contains("optimized out"),
+            "{reason}"
+        );
+
+        let run = transcript::launch_batch_with(&t.tag(), &fixture, &["--json"], &[], &[&condition, "continue"], None);
+        assert!(run.status.success(), "stderr:\n{}\nstdout:\n{}", run.stderr, run.stdout);
+        let stop = run
+            .stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|value| value["type"] == "stop")
+            .unwrap_or_else(|| panic!("no stop:\n{}", run.stdout));
+        assert_eq!(stop["data"]["reason"], "breakpoint", "{stop}");
+        assert_eq!(stop["data"]["breakpoint_id"], 1, "{stop}");
+        assert!(
+            stop["data"]["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.starts_with("could not evaluate condition `start == 4`")),
+            "{stop}"
+        );
+    });
+}
+
+/// A comparison with a value of an unsupported type, or a literal of the wrong kind, is an
+/// evaluation error that stops with the reason.
+#[test]
+fn condition_type_mismatch_stops_with_reason()
+{
+    harness::run(|t| {
+        let fixture = fixture!("loop_counter");
+        let tag = t.tag();
+        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("3").arg(tag.as_str())))
+            .expect("launch");
+        controller
+            .set_conditional_breakpoint(
+                loop_progress(fixture.marker_line("loop_progress")),
+                None,
+                Some(ValueCondition::parse("counter == true").expect("condition")),
+                None,
+            )
+            .expect("set conditional breakpoint");
+        controller.resume(ResumeMode::Continue).expect("resume");
+        expect_continued(&controller);
+        let stop = expect_breakpoint_stop(&controller);
+        let reason = controller
+            .stop_details(stop)
+            .expect("stop details")
+            .breakpoint
+            .and_then(|hit| hit.condition_error)
+            .expect("condition error");
+        assert!(reason.contains("cannot compare u64 with a bool"), "{reason}");
+    });
+}
+
+/// The REPL: `break <line> if counter == 7` stops once with counter 7, `break <line> log
+/// "..."` prints one line per iteration and never stops, and `help break` documents the
+/// grammar.
+#[test]
+fn repl_value_condition_logpoint_and_help()
+{
+    run_with_cli(|t| {
+        let fixture = fixture!("loop_counter");
+        let tag = t.tag();
+        let line = fixture.marker_line("loop_progress");
+        let condition = format!("break loop_counter.rs:{line} if counter == 7");
+        let commands = vec![condition.as_str(), "continue", "print counter", "continue"];
+        let run = transcript::launch_batch(&tag, &fixture, &["10"], &commands);
+        assert!(run.status.success(), "stderr:\n{}\nstdout:\n{}", run.stderr, run.stdout);
+        assert_eq!(run.stdout.matches("stopped: breakpoint 1").count(), 1, "{}", run.stdout);
+        assert!(run.stdout.contains("counter: u64 = 7"), "{}", run.stdout);
+        assert!(run.stdout.contains("(if counter == 7)"), "{}", run.stdout);
+
+        let logpoint = format!(r#"break loop_counter.rs:{line} log "i={{counter}}""#);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &["4"], &[&logpoint, "continue"]);
+        assert!(run.status.success(), "stderr:\n{}\nstdout:\n{}", run.stderr, run.stdout);
+        let all = format!("{}{}", run.stdout, run.stderr);
+        let logs: Vec<&str> = all.lines().filter(|line| line.starts_with("log 1: ")).collect();
+        let expected: Vec<String> = (1..=4).map(|i| format!("log 1: i={i}")).collect();
+        assert_eq!(logs, expected, "{all}");
+        assert!(!all.contains("stopped:"), "{all}");
+
+        let run = transcript::launch_batch(&t.tag(), &fixture, &["1"], &["help break", "help condition"]);
+        let needles = vec![
+            "if <condition>",
+            "log <message>",
+            "== != < <= > >=",
+            "{path}",
+            "optimized-out",
+            "clear if",
+        ];
+        for needle in needles {
+            assert!(run.stdout.contains(needle), "help is missing `{needle}`:\n{}", run.stdout);
+        }
+    });
+}
+
+/// JSON mode: each logpoint hit is a `log` event.
+#[test]
+fn json_logpoint_events()
+{
+    run_with_cli(|t| {
+        let fixture = fixture!("loop_counter");
+        let line = fixture.marker_line("loop_progress");
+        let logpoint = format!(r#"break loop_counter.rs:{line} log "c={{counter}}""#);
+        let run = transcript::launch_batch_with(&t.tag(), &fixture, &["--json"], &["2"], &[&logpoint, "continue"], None);
+        assert!(run.status.success(), "stderr:\n{}\nstdout:\n{}", run.stderr, run.stdout);
+        let logs: Vec<serde_json::Value> = run
+            .stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|value| value["event"] == "log")
+            .collect();
+        let texts: Vec<&str> = logs.iter().filter_map(|value| value["data"]["text"].as_str()).collect();
+        assert_eq!(texts, ["c=1", "c=2"], "{}", run.stdout);
+        assert!(logs.iter().all(|value| value["data"]["breakpoint_id"] == 1));
     });
 }

@@ -12,7 +12,9 @@ use ferros_core::session::{
     BreakpointHit, BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session, SourcePosition,
 };
 use ferros_core::types::{Address, ThreadId};
-use ferros_core::values::{FormatOptions, Path, PathError, ValueLocation, ValueNode, Variable, VariableKind};
+use ferros_core::values::{
+    FormatOptions, LogMessage, Path, PathError, ValueCondition, ValueLocation, ValueNode, Variable, VariableKind,
+};
 
 /// Where a [`RenderedValue`] lives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +144,45 @@ pub(super) fn set_breakpoint_hit_condition(
 ) -> Result<LogicalBreakpoint>
 {
     session.set_breakpoint_hit_condition(id, condition)?;
+    session
+        .logical_breakpoints()
+        .iter()
+        .find(|breakpoint| breakpoint.id == id)
+        .cloned()
+        .ok_or_else(|| DebuggerError::Io(std::io::Error::other("the breakpoint disappeared")))
+}
+
+/// Add a breakpoint with its hit condition, value condition and log message, in one
+/// worker turn, and return its record. A failure to condition it deletes it again.
+pub(super) fn set_conditional_breakpoint(
+    session: &mut Session,
+    location: BreakpointLocation,
+    hit_condition: Option<HitCondition>,
+    condition: Option<ValueCondition>,
+    log_message: Option<LogMessage>,
+) -> Result<LogicalBreakpoint>
+{
+    let id = session.set_breakpoint_with_condition(location, hit_condition)?;
+    let conditioned = session
+        .set_breakpoint_condition(id, condition)
+        .and_then(|()| session.set_breakpoint_log_message(id, log_message));
+    if let Err(error) = conditioned {
+        if let Err(cleanup) = session.delete_breakpoint(id) {
+            tracing::warn!("could not delete breakpoint {} after a failed edit: {cleanup}", id.raw());
+        }
+        return Err(error);
+    }
+    update_breakpoint(session, id, |_| Ok(()))
+}
+
+/// Apply `update` to breakpoint `id` and return its updated record.
+pub(super) fn update_breakpoint(
+    session: &mut Session,
+    id: LogicalBreakpointId,
+    update: impl FnOnce(&mut Session) -> Result<()>,
+) -> Result<LogicalBreakpoint>
+{
+    update(session)?;
     session
         .logical_breakpoints()
         .iter()

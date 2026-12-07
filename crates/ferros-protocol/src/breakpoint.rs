@@ -173,6 +173,14 @@ pub struct Breakpoint
     /// readers of v1 ignore it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_condition: Option<HitCondition>,
+    /// The value condition as written (`i == 7`); absent when there is none (added after
+    /// v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
+    /// A logpoint's message template (`i={i}`); absent for a breakpoint that stops (added
+    /// after v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_message: Option<String>,
     /// `null` when resolved; otherwise why it is not.
     pub pending: Option<String>,
     /// Its resolved traps.
@@ -189,6 +197,8 @@ impl From<&LogicalBreakpoint> for Breakpoint
             enabled: breakpoint.enabled,
             hit_count: breakpoint.hit_count,
             hit_condition: breakpoint.hit_condition.map(HitCondition::from),
+            condition: breakpoint.condition.as_ref().map(ToString::to_string),
+            log_message: breakpoint.log_message.as_ref().map(ToString::to_string),
             pending: breakpoint.pending.clone(),
             sites: breakpoint.sites.iter().map(BreakpointSite::from).collect(),
         }

@@ -183,23 +183,43 @@ fn requested(location: &BreakpointLocation) -> String
     ferros_core::BreakpointLocation::from(location).to_string()
 }
 
-/// `condition`: the updated hit condition on a breakpoint.
+/// `condition`: the conditions a breakpoint now has.
 fn condition_updated(text: &mut String, breakpoint: &Breakpoint)
 {
+    let id = breakpoint.id;
     match breakpoint.hit_condition {
-        Some(condition) => line(text, format_args!("breakpoint {} hit condition: {condition}", breakpoint.id)),
-        None => line(text, format_args!("breakpoint {} hit condition cleared", breakpoint.id)),
+        Some(condition) => line(text, format_args!("breakpoint {id} hit condition: {condition}")),
+        None => line(text, format_args!("breakpoint {id} hit condition cleared")),
     }
+    if let Some(condition) = &breakpoint.condition {
+        line(text, format_args!("breakpoint {id} condition: {condition}"));
+    }
+    if let Some(message) = &breakpoint.log_message {
+        line(text, format_args!("breakpoint {id} logs: {message}"));
+    }
+}
+
+/// The ` (if hits == 5) (if i == 7) (log "i={i}")` suffix naming a breakpoint's conditions.
+fn conditions_suffix(breakpoint: &Breakpoint) -> String
+{
+    let mut suffix = String::new();
+    if let Some(condition) = breakpoint.hit_condition {
+        let _ = write!(suffix, " (if hits {condition})");
+    }
+    if let Some(condition) = &breakpoint.condition {
+        let _ = write!(suffix, " (if {condition})");
+    }
+    if let Some(message) = &breakpoint.log_message {
+        let _ = write!(suffix, " (log {message:?})");
+    }
+    suffix
 }
 
 /// `break`: the new breakpoint and its sites, or why it is pending.
 fn added(text: &mut String, breakpoint: &Breakpoint)
 {
     let id = breakpoint.id;
-    let cond = match breakpoint.hit_condition {
-        Some(condition) => format!(" (if hits {condition})"),
-        None => String::new(),
-    };
+    let cond = conditions_suffix(breakpoint);
     if let Some(reason) = &breakpoint.pending {
         let location = requested(&breakpoint.location);
         let _ = write!(text, "breakpoint {id} at {location}");
@@ -240,6 +260,12 @@ fn breakpoints(text: &mut String, breakpoints: &[Breakpoint])
         let _ = write!(text, "{head} {state} hits={}", breakpoint.hit_count);
         if let Some(condition) = breakpoint.hit_condition {
             let _ = write!(text, " if hits {condition}");
+        }
+        if let Some(condition) = &breakpoint.condition {
+            let _ = write!(text, " if {condition}");
+        }
+        if let Some(message) = &breakpoint.log_message {
+            let _ = write!(text, " log {message:?}");
         }
         text.push('\n');
         if let Some(reason) = &breakpoint.pending {
@@ -320,6 +346,11 @@ pub fn describe_stop(stop: &Stop) -> String
             let head = match stop.breakpoint_id {
                 Some(id) => on_thread(format!("stopped: breakpoint {id} at {pc}")),
                 None => on_thread(format!("stopped: trap at {pc}")),
+            };
+            let head = match stop.detail.as_deref() {
+                // The breakpoint's condition could not be evaluated.
+                Some(reason) => format!("{head}\n  {reason}"),
+                None => head,
             };
             with_position(head, stop)
         }

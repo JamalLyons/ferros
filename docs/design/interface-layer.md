@@ -228,7 +228,7 @@ Every line emitted in JSON-lines mode is tagged by `"version": 1` and `"kind": "
 |---|---|---|---|
 | `version` | `u32` | required | Fixed to `1`. |
 | `kind` | `"event"` | required | Discriminator. |
-| `event` | `string` | required | Event name: `"launched"`, `"attached"`, `"stopped"`, `"continued"`, `"exited"`, `"output"`, `"output_dropped"`, `"breakpoint"`. |
+| `event` | `string` | required | Event name: `"launched"`, `"attached"`, `"stopped"`, `"continued"`, `"exited"`, `"output"`, `"output_dropped"`, `"breakpoint"`, `"log"`. |
 | `data` | `object` | required | Event payload. |
 
 ```json
@@ -484,6 +484,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`continued` (event):** `{ "all_threads": bool, "thread_id": u64 | null }`.
 - **`exited` (event):** `{ "reason": "exited" | "killed", "exit_code": i32 | null, "signal": i32 | null }`.
 - **`output_dropped` (event):** `{ "bytes": u64 }` (program output dropped at this point in the stream to keep the controller queue within its memory bound).
+- **`log` (event):** `{ "breakpoint_id": u64, "thread_id": u64, "text": string, "dropped_before": u64 }` (a logpoint hit; the program did not stop; [#594](https://github.com/JamalLyons/ferros/issues/594)). A `breakpoint` object adds `"condition"` and `"log_message"` strings when set, and a breakpoint stop whose condition could not be evaluated says why in `detail`.
 - **`status`:** `{ "state": "not_started" | "stopped" | "running" | "exited", "pid": u32 | null, "selected_thread": u64 | null, "at_entry": bool, "last_stop": Stop | null }`.
 - **`quit`:** `{ "action": "killed" | "detached" | "detached_suspended" | "none", "pid": u32 | null }` (also the answer to `detach`; only `detach --suspended` gives `detached_suspended`).
 - **`breakpoint_deleted`:** `{ "id": u64 }`.
@@ -529,7 +530,7 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 - **Requests:** `{ "jsonrpc": "2.0", "id": 1, "method": "break", "params": { "args": "main.rs:10" } }` (or `"params"` matching structured command arguments).
 - **Success response:** `{ "jsonrpc": "2.0", "id": 1, "result": { "version": 1, "type": "breakpoint", "data": { ... } } }`.
 - **Error response:** `{ "jsonrpc": "2.0", "id": 1, "error": { "code": -32008, "message": "No breakpoint with id 99", "data": { "version": 1, "code": "breakpoint_not_found", "detail": { "breakpoint_id": 99 } } } }`.
-- **Asynchronous notifications (no `id`):** `{ "jsonrpc": "2.0", "method": "event/stopped", "params": { "version": 1, ...Stop... } }`, and similarly `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`, `event/breakpoint`.
+- **Asynchronous notifications (no `id`):** `{ "jsonrpc": "2.0", "method": "event/stopped", "params": { "version": 1, ...Stop... } }`, and similarly `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`, `event/breakpoint`, `event/log`.
 - **Resilience:** Malformed JSON on stdin returns a `-32700` Parse Error response (`id: null`) and keeps the session alive.
 
 ### 3. As implemented ([#457](https://github.com/JamalLyons/ferros/issues/457))

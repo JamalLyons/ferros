@@ -1,5 +1,6 @@
 //! Breakpoints: `break`, `condition`, `delete`, `enable`, `disable`, `breakpoints`.
 
+use ferros_core::values::{LogMessage, ValueCondition};
 use ferros_core::{BreakpointLocation, HitCondition, LogicalBreakpointId};
 use ferros_protocol::payloads::{BreakpointDeleted, BreakpointToggled, BreakpointsList};
 use ferros_protocol::{Breakpoint, ResponseData};
@@ -48,19 +49,109 @@ fn split_line(text: &str) -> Option<(&str, &str)>
         .then_some((file, line))
 }
 
-/// Split an optional trailing `hits <op> <n>` clause from `break` arguments.
-fn split_hits_clause(text: &str) -> (&str, Option<&str>)
+/// The clauses after a `break` location: `hits <op> <n>`, `if <condition>`, and
+/// `log <message>`, each at most once and in any order.
+#[derive(Debug, Default)]
+struct Clauses<'a>
+{
+    hits: Option<&'a str>,
+    condition: Option<&'a str>,
+    log: Option<&'a str>,
+}
+
+const CLAUSE_WORDS: [&str; 3] = ["hits", "if", "log"];
+
+/// Split `text` at its clause keywords: a whole word `hits`, `if` or `log` outside quotes,
+/// preceded by whitespace. Returns the text before the first keyword and the clauses.
+fn split_clauses(text: &str) -> Result<(&str, Clauses<'_>), CommandError>
 {
     let bytes = text.as_bytes();
-    for (idx, _) in text.match_indices("hits") {
-        let before_ok = idx > 0 && bytes[idx - 1].is_ascii_whitespace();
-        let after_idx = idx + "hits".len();
-        let after_ok = after_idx == bytes.len() || bytes[after_idx].is_ascii_whitespace();
-        if before_ok && after_ok {
-            return (text[..idx].trim(), Some(text[after_idx..].trim()));
+    let mut marks: Vec<(usize, &str)> = Vec::new();
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if let Some(open) = quote {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == open {
+                quote = None;
+            }
+            continue;
+        }
+        if byte == b'"' || byte == b'\'' {
+            quote = Some(byte);
+            continue;
+        }
+        if index == 0 || !bytes[index - 1].is_ascii_whitespace() {
+            continue;
+        }
+        for word in CLAUSE_WORDS {
+            let end = index + word.len();
+            if text[index..].starts_with(word) && (end == bytes.len() || bytes[end].is_ascii_whitespace()) {
+                marks.push((index, word));
+            }
         }
     }
-    (text.trim(), None)
+    let head = marks.first().map_or(text, |&(index, _)| &text[..index]).trim();
+    let mut clauses = Clauses::default();
+    for (position, &(index, word)) in marks.iter().enumerate() {
+        let end = marks.get(position + 1).map_or(text.len(), |&(next, _)| next);
+        let body = text[index + word.len()..end].trim();
+        let slot = match word {
+            "hits" => &mut clauses.hits,
+            "if" => &mut clauses.condition,
+            _ => &mut clauses.log,
+        };
+        if slot.replace(body).is_some() {
+            return Err(CommandError::invalid(format!("'{word}' appears twice")));
+        }
+    }
+    Ok((head, clauses))
+}
+
+/// A `log` clause's message: a double-quoted string (with `\"`, `\\` and `\n` escapes), or
+/// the rest of the line as written.
+fn parse_log_text(text: &str) -> Result<String, CommandError>
+{
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(CommandError::invalid("usage: log \"<message with {path} values>\""));
+    }
+    let Some(inner) = text.strip_prefix('"') else {
+        return Ok(text.to_owned());
+    };
+    let inner = inner
+        .strip_suffix('"')
+        .ok_or_else(|| CommandError::invalid("unterminated log message: missing closing '\"'"))?;
+    let mut message = String::new();
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next() {
+                Some('n') => message.push('\n'),
+                Some('t') => message.push('\t'),
+                Some(ch @ ('"' | '\\')) => message.push(ch),
+                _ => return Err(CommandError::invalid("invalid escape in log message (use \\\", \\\\, \\n or \\t)")),
+            },
+            '"' => return Err(CommandError::invalid("a '\"' inside the log message must be written \\\"")),
+            ch => message.push(ch),
+        }
+    }
+    Ok(message)
+}
+
+/// Parse a value condition (`<path> <op> <literal>`).
+fn parse_value_condition(text: &str) -> Result<ValueCondition, CommandError>
+{
+    ValueCondition::parse(text).map_err(CommandError::invalid)
+}
+
+/// Parse a logpoint message (`text {path} text`).
+fn parse_log_message(text: &str) -> Result<LogMessage, CommandError>
+{
+    LogMessage::parse(&parse_log_text(text)?).map_err(|error| CommandError::invalid(format!("log message: {error}")))
 }
 
 /// Parse a hit condition expression: `== <n>`, `>= <n>`, or `% <n>`.
@@ -94,16 +185,27 @@ pub fn parse_hit_condition(text: &str) -> Result<HitCondition, CommandError>
     }
 }
 
-/// Parse `break` arguments: `<location> [hits <== | >= | %> <n>]`.
-fn parse_break_args(args: &str) -> Result<(BreakpointLocation, Option<HitCondition>), CommandError>
+/// What `break` asks for: where, and its conditions.
+#[derive(Debug, PartialEq, Eq)]
+struct BreakArgs
 {
-    let (location_text, hits_text) = split_hits_clause(args);
-    let location = parse_location(location_text)?;
-    let hit_condition = match hits_text {
-        Some(expr) => Some(parse_hit_condition(expr)?),
-        None => None,
-    };
-    Ok((location, hit_condition))
+    location: BreakpointLocation,
+    hit_condition: Option<HitCondition>,
+    condition: Option<ValueCondition>,
+    log_message: Option<LogMessage>,
+}
+
+/// Parse `break` arguments: `<location> [hits <op> <n>] [if <condition>] [log <message>]`.
+fn parse_break_args(args: &str) -> Result<BreakArgs, CommandError>
+{
+    // A keyword starts a clause only after whitespace, so `break hits` names a function.
+    let (location_text, clauses) = split_clauses(args)?;
+    Ok(BreakArgs {
+        location: parse_location(location_text)?,
+        hit_condition: clauses.hits.map(parse_hit_condition).transpose()?,
+        condition: clauses.condition.map(parse_value_condition).transpose()?,
+        log_message: clauses.log.map(parse_log_message).transpose()?,
+    })
 }
 
 fn parse_id(command: &str, args: &str) -> Result<LogicalBreakpointId, CommandError>
@@ -126,28 +228,50 @@ impl ReplCommand for Break
 
     fn summary(&self) -> &'static str
     {
-        "add a breakpoint: break <file:line | function | *address> [hits <op> <n>]"
+        "add a breakpoint: break <file:line | function | *address> [hits <op> <n>] [if <cond>] [log <msg>]"
     }
 
     fn help(&self) -> &'static str
     {
-        "break <file:line | function | *address> [hits <== | >= | %> <n>] (alias: b)\n\nAdd a breakpoint at:\n  <file>:<line>  a source \
-         line; <file> is a full path or its last components (main.rs, src/main.rs). A line with no code uses the \
-         next line that has code, and says so. A trailing :<column> is accepted and ignored.\n  <function>     a Rust function path (parse, my_crate::parse, \
+        "break <file:line | function | *address> [hits <== | >= | %> <n>] [if <condition>] [log <message>] (alias: \
+         b)\n\nAdd a breakpoint at:\n  <file>:<line>  a source line; <file> is a full path or its last components \
+         (main.rs, src/main.rs). A line with no code uses the next line that has code, and says so. A trailing \
+         :<column> is accepted and ignored.\n  <function>     a Rust function path (parse, my_crate::parse, \
          Counter::bump); the breakpoint is after the function's prologue.\n  *<address>     a runtime address, as \
-         0x-prefixed hex or decimal.\nAppend 'hits == <n>', 'hits >= <n>', or 'hits % <n>' to stop only when the hit \
-         count satisfies that condition (or set it later with 'condition'). One breakpoint can have several locations \
-         (generic instantiations, inlined copies); it stops at each, and is listed, disabled and deleted as one. \
-         Prints 'breakpoint <id> at <address>: <function> at <file>:<line>', or 'breakpoint <id>: <n> locations' \
-         followed by one line per location; a location in a shared library ends with ' in <library>'. Function and \
-         source breakpoints search the main executable first, then loaded shared libraries with debug info. Source \
-         breakpoints are resolved again when the program is relaunched."
+         0x-prefixed hex or decimal.\n\nClauses, in any order (or set them later with 'condition'):\n  hits <op> <n>  \
+         stop only when the hit count satisfies == <n>, >= <n> or % <n>.\n  if <condition>  stop only when \
+         <path> <op> <literal> holds at the hit.\n  log <message>   print <message> at each hit instead of \
+         stopping; it is a \"quoted string\" or the rest of the line, and each {path} in it is replaced by the \
+         value print <path> shows ({{ and }} are literal braces).\n\nCondition grammar: <path> is a print path \
+         (a local, argument or static, then .field, [index] and *deref). <op> is one of == != < <= > >=. <literal> \
+         is an integer (decimal, 0x, 0o, 0b, with _ separators, optionally negative), true or false, a 'c' char, \
+         or a \"string\". Integers compare by value with any integer type, true/false with bool, a char with \
+         char, and a string with String or &str. Function calls, arithmetic, floats and other types are not \
+         supported. Examples: 'break main.rs:12 if i == 7', 'break parse if input.len != 0', 'break main.rs:20 if \
+         name == \"bob\"', 'break main.rs:12 log \"i={i}\"'.\n\nEach hit counts. The hit condition is \
+         checked first, then the value condition, in the frame the breakpoint's line belongs to. A condition that \
+         cannot be evaluated (an optimized-out variable, an unsupported type) stops the program and the stop says \
+         why. A logpoint never stops; its messages print as 'log <id>: <message>' (a 'log' event in JSON mode). \
+         One breakpoint can have several locations (generic instantiations, inlined copies); it stops at each, and \
+         is listed, disabled and deleted as one. Prints 'breakpoint <id> at <address>: <function> at \
+         <file>:<line>', or 'breakpoint <id>: <n> locations' followed by one line per location; a location in a \
+         shared library ends with ' in <library>'. Function and source breakpoints search the main executable \
+         first, then loaded shared libraries with debug info. Source breakpoints are resolved again when the \
+         program is relaunched."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        let (location, hit_condition) = parse_break_args(args)?;
-        let breakpoint = if hit_condition.is_some() {
+        let BreakArgs {
+            location,
+            hit_condition,
+            condition,
+            log_message,
+        } = parse_break_args(args)?;
+        let breakpoint = if condition.is_some() || log_message.is_some() {
+            ctx.controller()
+                .set_conditional_breakpoint(location, hit_condition, condition, log_message)?
+        } else if hit_condition.is_some() {
             ctx.controller().set_breakpoint_with_condition(location, hit_condition)?
         } else {
             ctx.controller().set_breakpoint(location)?
@@ -156,8 +280,12 @@ impl ReplCommand for Break
     }
 }
 
-/// `condition <id> hit <== | >= | %> <n>` or `condition <id> clear`: set or clear a
-/// breakpoint's hit condition.
+const CONDITION_USAGE: &str =
+    "usage: condition <id> hit <op> <n> | condition <id> if <condition> | condition <id> log <message> | condition <id> \
+     clear [hit | if | log]";
+
+/// `condition <id> ...`: set or clear a breakpoint's hit condition, value condition or
+/// log message.
 pub struct Condition;
 
 impl ReplCommand for Condition
@@ -169,44 +297,45 @@ impl ReplCommand for Condition
 
     fn summary(&self) -> &'static str
     {
-        "set or clear a breakpoint hit condition: condition <id> hit <== | >= | %> <n>"
+        "set or clear a breakpoint's conditions: condition <id> <hit <op> <n> | if <cond> | log <msg> | clear>"
     }
 
     fn help(&self) -> &'static str
     {
-        "condition <id> hit <== | >= | %> <n> (alias: cond)\ncondition <id> clear\n\nSet a hit-count condition on \
-         breakpoint <id>:\n  == <n>  stop only on the n-th hit\n  >= <n>  stop on the n-th hit and every hit after\n  \
-         % <n>   stop on every n-th hit (n >= 1)\nUse 'condition <id> clear' (or 'none', or omit the condition) to \
-         stop on every hit again. Changing the condition keeps the current hit count."
+        "condition <id> hit <== | >= | %> <n> (alias: cond)\ncondition <id> if <path> <op> <literal>\ncondition <id> log \
+         <message>\ncondition <id> clear [hit | if | log]\n\nSet a hit-count condition on breakpoint <id>:\n  == <n>  \
+         stop only on the n-th hit\n  >= <n>  stop on the n-th hit and every hit after\n  % <n>   stop on every n-th \
+         hit (n >= 1)\n'if' sets a value condition and 'log' makes the breakpoint a logpoint, as the clauses of \
+         'break' do (see 'help break' for the grammar). 'clear' alone (or 'none', or nothing) removes the hit \
+         condition; 'clear if' the value condition; 'clear log' the message, so the breakpoint stops again. \
+         Changing a condition keeps the current hit count."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let args = args.trim();
         if args.is_empty() {
-            return Err(CommandError::invalid(
-                "usage: condition <id> hit <== | >= | %> <n> | condition <id> clear",
-            ));
+            return Err(CommandError::invalid(CONDITION_USAGE));
         }
         let (id_text, rest) = match args.find(char::is_whitespace) {
             Some(idx) => (&args[..idx], args[idx..].trim()),
             None => (args, ""),
         };
         let id = LogicalBreakpointId::from_raw(parse_number(id_text)?);
-        let condition = if rest.is_empty() || rest == "clear" || rest == "none" {
-            None
-        } else if let Some(expr) = rest
-            .strip_prefix("hits")
-            .or_else(|| rest.strip_prefix("hit"))
-            .filter(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
-        {
-            Some(parse_hit_condition(expr)?)
-        } else {
-            return Err(CommandError::invalid(
-                "usage: condition <id> hit <== | >= | %> <n> | condition <id> clear",
-            ));
+        let (word, body) = match rest.find(char::is_whitespace) {
+            Some(idx) => (&rest[..idx], rest[idx..].trim()),
+            None => (rest, ""),
         };
-        let breakpoint = ctx.controller().set_breakpoint_hit_condition(id, condition)?;
+        let controller = ctx.controller();
+        let breakpoint = match (word, body) {
+            ("" | "none", "") | ("clear", "" | "hit" | "hits") => controller.set_breakpoint_hit_condition(id, None)?,
+            ("clear", "if") => controller.set_breakpoint_condition(id, None)?,
+            ("clear", "log") => controller.set_breakpoint_log_message(id, None)?,
+            ("hit" | "hits", expr) => controller.set_breakpoint_hit_condition(id, Some(parse_hit_condition(expr)?))?,
+            ("if", expr) => controller.set_breakpoint_condition(id, Some(parse_value_condition(expr)?))?,
+            ("log", message) => controller.set_breakpoint_log_message(id, Some(parse_log_message(message)?))?,
+            _ => return Err(CommandError::invalid(CONDITION_USAGE)),
+        };
         Ok(ResponseData::Breakpoint(Breakpoint::from(&breakpoint)))
     }
 }
@@ -426,31 +555,70 @@ mod tests
         assert!(parse_hit_condition("").is_err());
     }
 
+    fn plain(location: BreakpointLocation, hit_condition: Option<HitCondition>) -> BreakArgs
+    {
+        BreakArgs {
+            location,
+            hit_condition,
+            condition: None,
+            log_message: None,
+        }
+    }
+
+    fn line(line: u32) -> BreakpointLocation
+    {
+        BreakpointLocation::Line {
+            file: "loop_counter.rs".into(),
+            line,
+        }
+    }
+
     #[test]
     fn break_args_parse_optional_hits_clause()
     {
         assert_eq!(
             parse_break_args("loop_counter.rs:40 hits == 5"),
-            Ok((
-                BreakpointLocation::Line {
-                    file: "loop_counter.rs".into(),
-                    line: 40,
-                },
-                Some(HitCondition::Equal(5)),
-            ))
+            Ok(plain(line(40), Some(HitCondition::Equal(5))))
         );
         assert_eq!(
             parse_break_args("tick hits >= 3"),
-            Ok((
+            Ok(plain(
                 BreakpointLocation::Function("tick".into()),
-                Some(HitCondition::GreaterOrEqual(3)),
+                Some(HitCondition::GreaterOrEqual(3))
             ))
         );
         assert_eq!(
             parse_break_args("hits"),
-            Ok((BreakpointLocation::Function("hits".into()), None))
+            Ok(plain(BreakpointLocation::Function("hits".into()), None))
         );
         assert!(parse_break_args("loop_counter.rs:40 hits").is_err());
         assert!(parse_break_args("loop_counter.rs:40 hits % 0").is_err());
+    }
+
+    #[test]
+    fn break_args_parse_value_conditions_and_logpoints()
+    {
+        let args = parse_break_args("loop_counter.rs:40 if counter == 7").expect("if");
+        assert_eq!(args.location, line(40));
+        assert_eq!(args.condition.expect("condition").to_string(), "counter == 7");
+        assert!(args.log_message.is_none());
+
+        let args = parse_break_args(r#"loop_counter.rs:40 log "i={counter} if \"x\" log""#).expect("log");
+        assert_eq!(args.log_message.expect("message").to_string(), r#"i={counter} if "x" log"#);
+        assert!(args.condition.is_none());
+
+        let args = parse_break_args("loop_counter.rs:40 log c={counter} hits % 2 if counter >= 3").expect("all");
+        assert_eq!(args.hit_condition, Some(HitCondition::Multiple(2)));
+        assert_eq!(args.condition.expect("condition").to_string(), "counter >= 3");
+        assert_eq!(args.log_message.expect("message").to_string(), "c={counter}");
+
+        let args = parse_break_args("main if name == \"if log\"").expect("quoted keywords");
+        assert_eq!(args.condition.expect("condition").to_string(), "name == \"if log\"");
+
+        assert!(parse_break_args("loop_counter.rs:40 if counter").is_err());
+        assert!(parse_break_args("loop_counter.rs:40 if counter == 1 if counter == 2").is_err());
+        assert!(parse_break_args("loop_counter.rs:40 log").is_err());
+        assert!(parse_break_args("loop_counter.rs:40 log \"{counter\"").is_err());
+        assert!(parse_break_args("loop_counter.rs:40 log \"open").is_err());
     }
 }

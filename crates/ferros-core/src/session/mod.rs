@@ -77,6 +77,7 @@
 #![forbid(unsafe_code)]
 
 mod breakpoints;
+mod conditions;
 mod exits;
 mod frames;
 mod images;
@@ -97,6 +98,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use self::breakpoints::{BreakpointHit, HitCondition, LogicalBreakpoint, LogicalBreakpointId};
+pub use self::conditions::LogpointMessage;
 pub use self::location::{BreakpointLocation, BreakpointSite, SourcePosition};
 use crate::backend::{Backend, StopEvent};
 use crate::breakpoints::BreakpointStore;
@@ -200,6 +202,12 @@ pub struct Session
     stack_cache: HashMap<ThreadId, stack::CachedStack>,
     /// What the value-tree handles of the current stop name (see `value_tree`).
     value_handles: value_tree::Handles,
+    /// The breakpoint the last judged breakpoint stop belongs to (see `conditions`).
+    judged: Option<conditions::Judged>,
+    /// Logpoint messages not yet taken (see `conditions`).
+    logpoint_messages: Vec<LogpointMessage>,
+    /// Logpoint messages dropped since the last one queued.
+    dropped_logs: u64,
 }
 
 /// How the session got its process, which decides what dropping the session does.
@@ -386,6 +394,9 @@ impl Session
             stop_generation: 0,
             stack_cache: HashMap::new(),
             value_handles: value_tree::Handles::default(),
+            judged: None,
+            logpoint_messages: Vec::new(),
+            dropped_logs: 0,
         }
     }
 

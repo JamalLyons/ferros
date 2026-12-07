@@ -139,7 +139,7 @@ impl Session
 
 /// The index of the frame in `frames` (innermost first) that `position` names: see
 /// [`Session::select_frame_at`].
-fn frame_at(frames: &[StackFrame], position: &SourcePosition) -> Option<usize>
+pub(super) fn frame_at(frames: &[StackFrame], position: &SourcePosition) -> Option<usize>
 {
     let function = position.function.as_deref()?;
     // The inline chain at the pc ends with the physical frame that owns it.

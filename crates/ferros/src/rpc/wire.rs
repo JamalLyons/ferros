@@ -199,6 +199,7 @@ fn event_parts(event: &EventData) -> (&'static str, String)
         EventData::Output(output) => ("output", json(output)),
         EventData::OutputDropped(dropped) => ("output_dropped", json(dropped)),
         EventData::Breakpoint(breakpoint) => ("breakpoint", json(breakpoint)),
+        EventData::Log(log) => ("log", json(log)),
     }
 }
 

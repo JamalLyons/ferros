@@ -24,10 +24,11 @@ use ferros_core::error::DebuggerError;
 #[cfg(any(doc, test, feature = "test-util"))]
 use ferros_core::session::Session;
 use ferros_core::session::{
-    BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, SessionState,
+    BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, ProcessOwnership,
+    SessionState,
 };
 use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
-use ferros_core::values::{Path, ValueHandle, ValueNode};
+use ferros_core::values::{LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
 #[cfg(doc)]
 use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD};
@@ -247,6 +248,37 @@ pub enum Request
         id: LogicalBreakpointId,
         /// The new hit condition, or `None` to clear it.
         condition: Option<HitCondition>,
+    },
+    /// Add a breakpoint with any of its conditions in one edit, so no hit runs between
+    /// adding it and conditioning it. Answered with [`Response::Breakpoint`].
+    SetBreakpointWithConditions
+    {
+        /// Where to set the breakpoint.
+        location: BreakpointLocation,
+        /// When a hit stops the program; `None` stops on every hit.
+        hit_condition: Option<HitCondition>,
+        /// A value comparison a hit must satisfy; `None` for none.
+        condition: Option<ValueCondition>,
+        /// A logpoint's message; `None` for a breakpoint that stops.
+        log_message: Option<LogMessage>,
+    },
+    /// Set or clear a breakpoint's value condition
+    /// ([`Session::set_breakpoint_condition`]). Answered with [`Response::Breakpoint`].
+    SetBreakpointCondition
+    {
+        /// The logical breakpoint to update.
+        id: LogicalBreakpointId,
+        /// The new value condition, or `None` to clear it.
+        condition: Option<ValueCondition>,
+    },
+    /// Make a breakpoint a logpoint, or with `None` a breakpoint that stops again
+    /// ([`Session::set_breakpoint_log_message`]). Answered with [`Response::Breakpoint`].
+    SetBreakpointLogMessage
+    {
+        /// The logical breakpoint to update.
+        id: LogicalBreakpointId,
+        /// The message to print at each hit, or `None`.
+        message: Option<LogMessage>,
     },
     /// Remove a breakpoint ([`Session::delete_breakpoint`]). Answered with
     /// [`Response::Done`].
@@ -515,6 +547,9 @@ pub enum ControllerEvent
     /// Waiting for the running program failed; the controller stops waiting until the
     /// next resume.
     WaitFailed(DebuggerError),
+    /// A logpoint was hit and printed its message; the program did not stop. Published
+    /// in hit order, before the stop or exit that follows the hits.
+    Log(LogpointMessage),
     /// The launched program wrote to a captured stream ([`Controller::spawn_capturing`]).
     /// Published in the order read, before the [`Exited`](Self::Exited) of its process
     /// unless dropped by the queue bound (see `stdio.rs`).

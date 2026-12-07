@@ -53,8 +53,13 @@ pub enum Unavailable
     /// The variable has no location at this PC, or a piece is missing.
     #[error("optimized out")]
     OptimizedOut,
-    /// The unwind did not recover the required DWARF register.
-    #[error("register unknown (DWARF register {0})")]
+    /// The frame's recovered registers do not include this DWARF register.
+    ///
+    /// A named AArch64 register prints as `register x0 not saved in this frame`.
+    /// A number this engine does not name prints as `DWARF register N not saved in this frame`.
+    /// Both are the same miss: [`FrameRegisters`](crate::types::FrameRegisters) had no value.
+    /// The evaluator cannot tell a caller-saved register from one the unwinder never tracks.
+    #[error("{}", register_unknown_reason(.0))]
     RegisterUnknown(u16),
     /// The unwind did not recover a canonical frame address.
     #[error("canonical frame address unknown")]
@@ -83,6 +88,15 @@ pub enum Unavailable
     /// The target memory could not supply all bytes of a value.
     #[error("{0}")]
     Memory(String),
+}
+
+/// Plain-language reason for a DWARF register the frame did not recover.
+fn register_unknown_reason(number: &u16) -> String
+{
+    match crate::arch::Arm64::dwarf_register_name(*number) {
+        Some(name) => format!("register {name} not saved in this frame"),
+        None => format!("DWARF register {number} not saved in this frame"),
+    }
 }
 
 // Bound allocations and target reads driven by sizes from debug information.
@@ -629,7 +643,11 @@ pub(super) mod tests
         );
         let reg = evaluator.read_value(expr(&[op::DW_OP_reg0.0], endian), Some(4));
         assert_eq!(reg.location, Some(ValueLocation::Register(0)));
-        assert_eq!(reg.bytes, Err(Unavailable::RegisterUnknown(0)));
+        let Err(reason) = &reg.bytes else {
+            panic!("register value should be unavailable");
+        };
+        assert_eq!(reason, &Unavailable::RegisterUnknown(0));
+        assert_eq!(reason.to_string(), "register x0 not saved in this frame");
         for (ops, expected) in [
             (&[op::DW_OP_breg0.0, 0][..], Unavailable::RegisterUnknown(0)),
             (&[op::DW_OP_call_frame_cfa.0][..], Unavailable::CfaUnknown),
@@ -644,6 +662,24 @@ pub(super) mod tests
         let value = evaluator.read_value(expr(&ops, endian), None);
         assert_eq!(value.location, Some(ValueLocation::Memory(Address::new(0x5020))));
         assert_eq!(value.bytes, Err(Unavailable::SizeUnknown));
+    }
+
+    #[test]
+    fn unavailable_register_reason_names_the_register()
+    {
+        let cases = [
+            (0, "register x0 not saved in this frame"),
+            (30, "register x30 not saved in this frame"),
+            (31, "register sp not saved in this frame"),
+            (32, "register pc not saved in this frame"),
+            (64, "DWARF register 64 not saved in this frame"),
+            (u16::MAX, "DWARF register 65535 not saved in this frame"),
+        ];
+        for (number, text) in cases {
+            let reason = Unavailable::RegisterUnknown(number);
+            assert_eq!(reason.to_string(), text);
+            assert_eq!(format!("<unavailable: {reason}>"), format!("<unavailable: {text}>"));
+        }
     }
 
     #[test]

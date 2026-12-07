@@ -22,6 +22,7 @@ fn unsigned_ferros_warns_before_task_for_pid_fails()
     let dir = std::env::temp_dir().join(format!("ferros-unsigned-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp dir");
+    let _cleanup = RemoveOnDrop(dir.clone());
     let dest = dir.join("ferros");
     std::fs::copy(env!("CARGO_BIN_EXE_ferros"), &dest).expect("copy ferros");
 
@@ -86,5 +87,20 @@ fn unsigned_ferros_warns_before_task_for_pid_fails()
     assert!(warning_line.contains(&dest.display().to_string()), "{warning_line}");
     assert!(stderr.contains("task_for_pid"), "{stderr}");
     assert!(!output.status.success(), "unsigned launch succeeded: {stderr}");
-    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("lacks com.apple.security.cs.debugger"),
+        "warning reached stdout:\n{stdout}"
+    );
+}
+
+/// Removes the test's temp directory even when an assertion panics.
+struct RemoveOnDrop(std::path::PathBuf);
+
+impl Drop for RemoveOnDrop
+{
+    fn drop(&mut self)
+    {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }

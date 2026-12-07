@@ -93,14 +93,25 @@ integration tests to verify debugger functionality against real processes.
 
 ## Fixtures
 
-The crate defines thirty-eight fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
-`values_packed`, which `build.rs` compiles with `rustc` (see the value fixtures at the end).
-`fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture
-table lists every `fixtures/*.rs`; update this list with it.
+The crate defines thirty-nine fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
+`values_packed`, `inlined_calls` and `shared_lib`, which `build.rs` compiles with `rustc` (see their
+entries). `fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture
+table lists every `fixtures/*.rs`; update this list with it (`shared_lib` lives in its own
+directory, so the table does not list it).
 
 - `ferros-fixture-hello`: Prints a greeting line and exits normally with status 0.
 - `ferros-fixture-exit_code`: Exits immediately with non-zero exit status 7.
 - `ferros-fixture-loop_counter`: Iterates a counter in a loop with small sleeps, printing the final count.
+- `ferros-fixture-inlined_calls`: Built by `build.rs` at `opt-level = 1` (#586), so every pc of
+  `caller` is in an inlined `black_box`, and the call at marker `call_scaled` also in the
+  `#[inline(always)]` `scaled` (marker `in_scaled`). Its markers' own lines can have no line rows.
+- `ferros-fixture-shared_lib`: Built by `build.rs` from `fixtures/shared_lib/` (#598): `lib.rs`
+  as the `cdylib` `libshared_lib.dylib` (functions `shared_lib::exported_fn` and the exported
+  `shared_lib_entry`), and `main.rs` linked against it with the library's build directory as its
+  run path. Both have a dSYM next to them. The loader maps the library after the launch stop,
+  so tests run to `main` (marker `before_call`) before breaking in it. `Fixture::marker_line`
+  reads `fixtures/<name>.rs`, so `tests/native/shared_lib_breakpoints.rs` reads these markers
+  itself.
 - `ferros-fixture-nested_calls`: Executes nested non-inlined function calls and prints the computed result.
   Markers `call_a`, `call_b` and `call_c` sit on the call lines, for backtrace call-site checks.
   `leaf_mix` is a frameless leaf (compact unwind `MODE_FRAMELESS`, no `__eh_frame` FDE) called
@@ -140,6 +151,15 @@ table lists every `fixtures/*.rs`; update this list with it.
   a closure called through `&dyn Fn` (markers `call_closure`, `in_closure`). Also `with_owner`,
   whose call of `add` (marker `call_add`, callee line `in_add`, next line `after_add`) is a line
   with two breakpoint locations, before the call and after its return (issue #580).
+- `ferros-fixture-join_worker`: `run_on_worker` (marker `in_scope`, called at `call_scope`, next
+  line `after_scope`) waits for a worker through `std::thread::scope`; `join_spawned` (marker
+  `in_join`, called at `call_join`, next line `after_join`) through `thread::spawn` and `join`;
+  both workers run `worker_sum` (marker `in_worker`). With `--shared-return`, a worker calls
+  `hop` in a loop while `main` calls it once; only `main`'s call reaches `gate` (marker
+  `in_gate`), after which `leaf` waits until the worker executes `hop`'s return from `leaf`
+  (marker `after_leaf`). With `--dying-peer`, `recur` (markers `call_recur`, `after_recur`) calls
+  itself while a joiner reaps a peer thread before the innermost call returns. Used for `next`
+  and `finish` over calls that wait on another thread (issue #585).
 - `ferros-fixture-recursion`: `descend` recurses to the depth given by the first argument (default 60);
   marker `bottom` is reached at the deepest call. Used for deep backtraces.
 - `ferros-fixture-signal_handler`: Installs a SIGCONT observer and reports when it runs (macOS).
@@ -218,7 +238,7 @@ just dwarfdump values_basic --name=main      # one DIE
 
 `TARGET` is a fixture name (`values_basic` or `ferros-fixture-values_basic`), or a path to a binary or `.dSYM`.
 Linked binaries keep only a debug map to their object files, so the script dumps the DWARF inside the `.dSYM` next to the binary (Cargo writes it); without one it warns and dumps the binary.
-It finds binaries through `cargo metadata`, including `values_packed`, which `build.rs` writes into the build-script output directory (the newest copy wins).
+It finds binaries through `cargo metadata`, including `values_packed`, `inlined_calls` and `shared_lib`, which `build.rs` writes into the build-script output directory (the newest copy wins).
 An unbuilt fixture exits non-zero naming `cargo test -p ferros-tests --no-run` (`cargo nextest run` with `--no-run` builds the same fixtures).
 The fixtures `FERROS_FIXTURE_TOOLCHAIN` builds are not covered; pass their path.
 

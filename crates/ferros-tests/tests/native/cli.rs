@@ -537,3 +537,23 @@ fn controller_interrupt_from_another_thread_stops_the_running_debuggee()
         );
     });
 }
+
+/// A signed `ferros` (the entitled copy `transcript` runs) does not print the
+/// missing-entitlement warning (#597): the self-check reads the granted entitlement, so it
+/// stays quiet on a binary that can call `task_for_pid`. The unsigned case is tested in
+/// `crates/ferros/tests/entitlement_warning.rs`.
+#[test]
+fn signed_ferros_prints_no_entitlement_warning()
+{
+    run(|t| {
+        let tag = t.tag();
+        let run = transcript::launch_batch(&tag, &fixture!("hello"), &[], &["continue"]);
+        assert!(run.status.success(), "ferros failed: {}\n{}", run.stdout, run.stderr);
+        assert!(
+            !run.stderr.contains("lacks com.apple.security.cs.debugger"),
+            "a signed ferros warned about its entitlement:\n{}",
+            run.stderr
+        );
+        assert!(run.stdout.contains("launched process "), "{}", run.stdout);
+    });
+}

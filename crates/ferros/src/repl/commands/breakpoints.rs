@@ -80,7 +80,9 @@ impl ReplCommand for Break
          0x-prefixed hex or decimal.\nOne breakpoint can have several locations (generic instantiations, inlined \
          copies); it stops at each, and is listed, disabled and deleted as one. Prints 'breakpoint <id> at \
          <address>: <function> at <file>:<line>', or 'breakpoint <id>: <n> locations' followed by one line per \
-         location. Source breakpoints are resolved again when the program is relaunched."
+         location; a location in a shared library ends with ' in <library>'. Function and source breakpoints \
+         search the main executable first, then loaded shared libraries with debug info. Source breakpoints are \
+         resolved again when the program is relaunched."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult

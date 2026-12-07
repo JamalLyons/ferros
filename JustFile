@@ -623,13 +623,55 @@ website-check:
 
 # macOS-specific commands
 
+# Build a release ferros, sign it with the debugger entitlement, and install that copy.
+# No sudo. The installed file is signed after the copy, so the signature matches it.
+# Usage: just install [DEST]
+# DEST defaults to $FERROS_INSTALL_PATH, or ~/.cargo/bin/ferros when that is unset.
+# A positional DEST wins over FERROS_INSTALL_PATH.
+# Example: just install /tmp/ferros
+install DEST=env_var_or_default("FERROS_INSTALL_PATH", env_var("HOME") + "/.cargo/bin/ferros"):
+    #!/usr/bin/env sh
+    set -eu
+    # Interpolated by just. A shebang recipe does not export parameters as variables.
+    dest={{quote(DEST)}}
+    if [ -z "$dest" ]; then
+        echo "install: destination is empty" >&2
+        exit 1
+    fi
+    case $dest in
+        */)
+            echo "install: destination is a directory: $dest" >&2
+            exit 1
+            ;;
+    esac
+    if [ -d "$dest" ]; then
+        echo "install: destination is a directory: $dest (give the file path, e.g. $dest/ferros)" >&2
+        exit 1
+    fi
+    echo "Building release ferros..."
+    cargo build -p ferros --release
+    src=target/release/ferros
+    if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+        src=${CARGO_TARGET_DIR%/}/release/ferros
+    fi
+    if [ ! -f "$src" ]; then
+        echo "install: release binary not found at $src" >&2
+        exit 1
+    fi
+    mkdir -p -- "$(dirname -- "$dest")"
+    if ! [ "$src" -ef "$dest" ]; then
+        cp -f -- "$src" "$dest"
+    fi
+    just sign-debugger "$dest"
+    echo "Installed signed ferros to $dest"
+
 # Sign debugger binary with entitlements (macOS only)
 # Usage: just sign-debugger [BINARY_PATH]
 # Example: just sign-debugger target/debug/ferros
 sign-debugger BINARY_PATH="target/debug/ferros":
     @echo "Signing debugger binary with entitlements..."
-    @if [ ! -f "{{BINARY_PATH}}" ]; then \
-        echo "Binary not found: {{BINARY_PATH}}"; \
+    @if [ ! -f {{quote(BINARY_PATH)}} ]; then \
+        echo "Binary not found:" {{quote(BINARY_PATH)}}; \
         echo "   Build it first with: cargo build"; \
         exit 1; \
     fi
@@ -637,12 +679,12 @@ sign-debugger BINARY_PATH="target/debug/ferros":
         echo "Entitlements file not found: crates/ferros-macos/ferros.entitlements"; \
         exit 1; \
     fi
-    @codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - "{{BINARY_PATH}}" || { \
+    @codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - {{quote(BINARY_PATH)}} || { \
         echo "Failed to sign binary. Make sure you have a code signing certificate."; \
         echo "   Create one with: Keychain Access > Certificate Assistant > Create a Certificate"; \
         exit 1; \
     }
-    @echo "Binary signed successfully: {{BINARY_PATH}}"
+    @echo "Binary signed successfully:" {{quote(BINARY_PATH)}}
 
 # Build and sign debugger binary (macOS only)
 build-sign:

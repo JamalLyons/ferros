@@ -9,8 +9,9 @@
 //!
 //! `continue` resumes every thread whatever `threadId` names
 //! (`supportsSingleThreadExecutionRequests` is `false`). A step runs the named thread
-//! alone, its peers left suspended, through the controller's explicit-thread step modes,
-//! so the selected thread does not have to be that one. `pause` interrupts a running
+//! through the controller's explicit-thread step modes, so the selected thread does not
+//! have to be that one; its peers stay suspended except while a source step runs over a
+//! call or back to the caller (see `Session::step_over`). `pause` interrupts a running
 //! program; the stop arrives as `stopped` with reason `pause`. A pause of a program that
 //! is already stopped does nothing.
 //!

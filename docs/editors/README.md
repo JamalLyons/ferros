@@ -6,18 +6,15 @@ Ferros ships a built-in Debug Adapter Protocol (DAP) server via `ferros dap` ove
 
 ## Prerequisites
 
-1. **Build `ferros`:**
+1. **Install a signed `ferros`.** Editors start the binary directly, so the file they run needs `com.apple.security.cs.debugger`. `just install` builds a release binary, signs it with `crates/ferros-macos/ferros.entitlements`, and copies it to `~/.cargo/bin/ferros` (no sudo). A debug rebuild does not replace that file.
    ```sh
-   cargo build -p ferros
+   just install
+   # override the path: just install /other/path/ferros
+   # or: FERROS_INSTALL_PATH=/other/path/ferros just install
    ```
-2. **Sign the binary with the debugger entitlement (macOS):**
-   Debugging external processes on macOS requires `com.apple.security.cs.debugger`. Without this entitlement, `launch` and `attach` fail with permission denied:
-   ```sh
-   just sign-debugger target/debug/ferros
-   # or directly:
-   codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - target/debug/ferros
-   ```
-3. **Build your Rust target with debug info** (for example `split-debuginfo = "packed"` or `debug = 2` in `[profile.dev]`).
+   Point the editor at the absolute path of that binary (`echo ~/.cargo/bin/ferros`). Editor settings do not expand `~`.
+   `target/debug/ferros` is a different file. `cargo build` and `cargo run` replace it with a binary that has no debugger entitlement (`cargo run` still works, because it executes a signed private copy). To run the debug build directly, sign it again after every rebuild: `just sign-debugger target/debug/ferros`.
+2. **Build your Rust target with debug info** (for example `split-debuginfo = "packed"` or `debug = 2` in `[profile.dev]`).
 
 ## Supported Capabilities and Requests
 

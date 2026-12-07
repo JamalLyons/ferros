@@ -149,7 +149,7 @@ ferros-core/src/
 │   ├── stack.rs        # Stack traces and symbolication
 │   ├── images.rs       # Loading the backend's image list into the symbol cache
 │   ├── exits.rs        # Non-local exits (panic landing pads, longjmp)
-│   ├── frames.rs       # Selected frame: select_frame, reset on stop and resume
+│   ├── frames.rs       # Selected frame: select_frame, select_frame_at, reset on stop and resume
 │   ├── variables.rs    # frame_variables, format_variable, format_path
 │   ├── value_tree.rs   # Value-tree nodes and per-stop handles: variable_node, expand_value
 │   └── statics.rs      # statics (globals) and static_variable (print fallback)
@@ -269,9 +269,11 @@ registers read through the `Backend`. It never runs target code.
   evaluates each variable's DWARF location expression or location list against the
   frame's `FrameRegisters` (the registers and canonical frame address that
   `Session::stack_trace_with_registers` recovered for that frame) and target memory. A
-  value it cannot read carries an `Unavailable` reason (optimized out, register unknown,
-  frame base unknown, unsupported DWARF location, a read over the 1 MiB raw limit, and so
-  on), which prints as `<unavailable: reason>`.
+  value it cannot read carries an `Unavailable` reason (optimized out, a register not
+  saved in this frame, frame base unknown, unsupported DWARF location, a read over the
+  1 MiB raw limit, and so on), which prints as `<unavailable: reason>`. An unrecovered
+  AArch64 register is named (`register x0 not saved in this frame`); a DWARF number this
+  engine does not name stays numeric (`DWARF register N not saved in this frame`).
 - **Type layer** ([`values/types/`](../crates/ferros-core/src/values/types/mod.rs)):
   one `TypeTable` per image, built on the first call to `BinaryImage::types` (defined in
   `values`, kept in the image's extension slot and dropped with the image). Building it
@@ -316,8 +318,9 @@ registers read through the `Backend`. It never runs target code.
 [`session/variables.rs`](../crates/ferros-core/src/session/variables.rs), and `statics`
 and `static_variable` in [`session/statics.rs`](../crates/ferros-core/src/session/statics.rs).
 Frame selection ([`session/frames.rs`](../crates/ferros-core/src/session/frames.rs):
-`select_frame`, back to frame 0 after each stop, resume and thread switch) picks the
-frame they read.
+`select_frame`, back to frame 0 after each stop, resume and thread switch, and
+`select_frame_at`, which the controller calls on each stop it publishes to select the frame
+the stop's position names, behind any callees inlined in front of it) picks the frame they read.
 The REPL's `frame`, `up`, `down`, `locals`, `print` and `globals` commands
 (`crates/ferros/src/repl/commands/frame.rs`, `values.rs`, `globals.rs`) only call these;
 [`walkthrough.md`](walkthrough.md) shows them on a real program.
@@ -520,7 +523,7 @@ The path of `break <location>` in the REPL to its `stopped:` banner. Each step n
 
 1. **Parse**: `parse_location` ([`repl/commands/breakpoints.rs`](../crates/ferros/src/repl/commands/breakpoints.rs)) turns the text into a `BreakpointLocation` (function, `file:line`, or address).
 2. **Request**: `Controller::set_breakpoint` ([`handle.rs`](../crates/ferros-controller/src/handle.rs)) sends `Request::SetBreakpoint` to the controller's worker thread, which owns the `Session`.
-3. **Resolve**: `Session::set_breakpoint` ([`session/breakpoints.rs`](../crates/ferros-core/src/session/breakpoints.rs)) records a logical breakpoint and calls `resolve_location` ([`session/location.rs`](../crates/ferros-core/src/session/location.rs)), which maps the location to sites (addresses) in the main executable.
+3. **Resolve**: `Session::set_breakpoint` ([`session/breakpoints.rs`](../crates/ferros-core/src/session/breakpoints.rs)) records a logical breakpoint and calls `resolve_location` ([`session/location.rs`](../crates/ferros-core/src/session/location.rs)), which maps the location to sites (addresses) in the main executable and in every loaded library with debug info (a library's site names it; libraries loaded after the location is resolved are #599).
 4. **Install**: `insert_sites` calls `add_software_breakpoint` per site: it reads the original instruction with `Backend::read_memory`, writes `Arch::trap_instruction` with `Backend::write_memory`, and stores the original bytes in the `BreakpointStore`. `Session::add_breakpoint(BreakpointRequest::Software { address })` is the raw-address entry to the same function.
 5. **Wait**: on `continue`, the worker resumes the target and waits in `Session::wait`, called from `Worker::wait_slice` ([`worker.rs`](../crates/ferros-controller/src/worker.rs)).
 6. **Trap**: the target executes the trap. On macOS the kernel sends an `EXC_BREAKPOINT` message to the backend's exception thread, where `hold_exception` ([`exception/stops.rs`](../crates/ferros-macos/src/exception/stops.rs)) reads the pc and builds `StopEvent::Breakpoint { thread, pc }`; every thread is stopped. `Session::wait` returns it and records the hit. Memory reads through `Session::read_memory` hide the trap bytes.

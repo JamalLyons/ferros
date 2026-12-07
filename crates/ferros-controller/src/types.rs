@@ -472,8 +472,9 @@ pub enum ControllerEvent
     /// A resume succeeded: the program runs.
     Continued
     {
-        /// The one thread a step resumed, its peers left suspended; `None` when every
-        /// thread resumed ([`ResumeMode::Continue`]).
+        /// The thread a step resumed; `None` when every thread resumed
+        /// ([`ResumeMode::Continue`]). A source step lets its peers run while it runs
+        /// over a call (see [`Session::step_over`]).
         thread: Option<ThreadId>,
     },
     /// The program stopped (breakpoint, step, signal, fault, interrupt).

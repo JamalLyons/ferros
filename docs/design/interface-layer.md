@@ -155,7 +155,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `status` | — | *(none)* | `status` | Reports `state` (`not_started` \| `stopped` \| `running` \| `exited`), `pid`, `selected_thread`, `at_entry`, and `last_stop`. |
 | `detach` | — | `[--suspended]` | `quit` | Detaches an attached process and ends the session, as `quit` does. Without arguments the process keeps running (`action: "detached"`); with `--suspended` it is left job-control stopped, state `T`, until it gets `SIGCONT` (`action: "detached_suspended"`). The process must be stopped (`not_stopped` otherwise; `interrupt` first). A launched process is refused with `invalid_argument` and the session goes on. JSON lines: `"args": "--suspended"`; `ferros rpc`: `"params": {"args": "--suspended"}` ([#534](https://github.com/JamalLyons/ferros/issues/534)). |
 | `quit` | `q`, `exit` | *(none)* | `quit` | Releases the target (kills launched, detaches attached) and returns what that did; the session loop then ends, even when the release failed. |
-| `next` | `n` | *(none)* | `stop` | Source-line step over calls on selected thread; other threads stay suspended. |
+| `next` | `n` | *(none)* | `stop` | Source-line step over calls on the selected thread. Other threads run while a call runs to its return. |
 | `step` | `s` | *(none)* | `stop` | Source-line step into calls with line info; skips calls without line info. |
 | `finish` | — | *(none)* | `stop` | Step out to caller of selected thread's current frame (including non-local exits). |
 | `stepi` | `si` | *(none)* | `stop` | Execute one machine instruction on selected thread; other threads stay suspended. |
@@ -354,7 +354,7 @@ Mirrors `LogicalBreakpoint`, `BreakpointLocation`, and `BreakpointSite` (`crates
 | `enabled` | `bool` | Whether the breakpoint is enabled (armed once resolved if pending). `false` after a failed re-arm may leave some sites still trapping. |
 | `hit_count` | `u64` | Total stops across its sites while enabled. |
 | `pending` | `string \| null` | `null` when resolved; reason string when unresolved. |
-| `sites` | `BreakpointSite[]` | Resolved traps: `{ "address": string, "function": string \| null, "file": string \| null, "line": u32 \| null }`. |
+| `sites` | `BreakpointSite[]` | Resolved traps: `{ "address": string, "function": string \| null, "file": string \| null, "line": u32 \| null, "image"?: string }`. `image` (added by #598) is the loader path of the library holding a site and is absent for a site in the main executable. |
 
 ```json
 {

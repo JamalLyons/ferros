@@ -16,7 +16,7 @@ Open first: `src/lib.rs` (`new_session` pairs `MachOFormat` with `MacOSBackend`;
 - `registers/`: thread-state access (`arm64.rs`, `x86_64.rs`, `debug.rs` for debug registers).
 - `launch.rs`: `posix_spawn`. `lifecycle.rs`: death notification and reaping. `threads.rs`: thread listing.
 - `breakpoints.rs`: hardware breakpoints/watchpoints. `guards.rs`: RAII guards. `terminal.rs`: job control for the CLI.
-- `ffi.rs`, `constants.rs`, `types.rs`, `error.rs`, `diagnostics.rs`, `file_identity.rs`: bindings and support.
+- `ffi.rs`, `constants.rs`, `types.rs`, `error.rs`, `diagnostics.rs`, `entitlement.rs`, `file_identity.rs`: bindings and support. `entitlement.rs` checks whether this process holds `com.apple.security.cs.debugger`.
 
 ## Loop
 Unit tests: `just test-crate ferros-macos`. Behaviour is proven by `crates/ferros-tests/tests/native/` (`cargo nextest run -p ferros-tests --test native <area>::`). macOS only; a Linux checkout cannot build or test this crate.

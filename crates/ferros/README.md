@@ -14,7 +14,7 @@ Ferros is not published to crates.io yet. Build from source:
 cargo build -p ferros
 ```
 
-On macOS, running or debugging external processes requires the binary to be ad-hoc signed with the debugger entitlement (`crates/ferros-macos/ferros.entitlements`):
+On macOS, running or debugging external processes requires the binary to be ad-hoc signed with the debugger entitlement (`crates/ferros-macos/ferros.entitlements`). `just install` builds a release binary, signs it, and installs it to `~/.cargo/bin/ferros` (`just install /other/path` or `FERROS_INSTALL_PATH` overrides that). A rebuild drops the entitlement from `target/debug/ferros`; sign that file again to run it directly:
 
 ```bash
 just sign-debugger target/debug/ferros
@@ -208,7 +208,7 @@ To give a program input in piped mode, use `--stdin`; in interactive mode, use `
 | `kill` | | Terminate the program with `SIGKILL` |
 | `status` | | `status: stopped (pid <pid>, thread <tid>)` and the last stop, `status: exited` and how, or `status: no process` |
 | `quit` | `q`, `exit` | End the session |
-| `next` | `n` | Advance one source line, stepping over calls; other threads stay suspended |
+| `next` | `n` | Advance one source line, stepping over calls; other threads run while a call runs to its return |
 | `step` | `s` | Enter a call with line information after its prologue; skip calls without it |
 | `finish` | | Run to the caller of the current frame, including under recursion |
 | `stepi` | `si` | Execute one instruction of the selected thread |

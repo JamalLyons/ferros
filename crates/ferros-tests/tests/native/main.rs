@@ -34,6 +34,7 @@ mod no_debug_info;
 mod non_local_exits;
 mod process_group;
 mod repl_pty;
+mod shared_lib_breakpoints;
 mod signal_tracing;
 mod single_step;
 mod smoke;

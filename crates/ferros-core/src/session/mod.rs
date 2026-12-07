@@ -526,10 +526,12 @@ impl Session
         self.stack_cache.clear();
     }
 
-    /// Write raw bytes through the backend and invalidate any cached stack traces.
+    /// Write raw bytes through the backend and invalidate any cached stack traces and value
+    /// handles.
     pub(super) fn write_backend_memory(&mut self, address: Address, data: &[u8]) -> Result<()>
     {
         self.invalidate_stack_cache();
+        self.value_handles.clear();
         Ok(self.backend.write_memory(address, data)?)
     }
 
@@ -727,6 +729,7 @@ impl Session
     {
         self.require_stopped()?;
         self.invalidate_stack_cache();
+        self.value_handles.clear();
         Ok(self.backend.write_registers(thread, registers)?)
     }
 

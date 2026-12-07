@@ -31,6 +31,8 @@ codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign -
 
 `--sign -` makes an ad-hoc signature, so no certificate is needed. Rebuilding replaces the binary, so sign it again after each build. `just build-sign` builds the workspace and signs `target/debug/ferros` in one step.
 
+`just install` avoids that cycle for a binary you start by path. It builds a release `ferros`, signs the installed copy, and writes it to `~/.cargo/bin/ferros` (override with `just install /other/path` or `FERROS_INSTALL_PATH`). A later debug rebuild does not replace that file. Editors should use it.
+
 ## Programs you debug
 
 The entitlement goes on the debugger, not the target. Ferros launches the program with `posix_spawn`, suspended at its entry, or attaches to a process you already started.

@@ -14,7 +14,7 @@ Ferros is not published to crates.io yet. Build from source:
 cargo build -p ferros
 ```
 
-On macOS, running or debugging external processes requires the binary to be ad-hoc signed with the debugger entitlement (`crates/ferros-macos/ferros.entitlements`):
+On macOS, running or debugging external processes requires the binary to be ad-hoc signed with the debugger entitlement (`crates/ferros-macos/ferros.entitlements`). `just install` builds a release binary, signs it, and installs it to `~/.cargo/bin/ferros` (`just install /other/path` or `FERROS_INSTALL_PATH` overrides that). A rebuild drops the entitlement from `target/debug/ferros`; sign that file again to run it directly:
 
 ```bash
 just sign-debugger target/debug/ferros

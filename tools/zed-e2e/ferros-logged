@@ -3,6 +3,8 @@
 # Each session writes <stamp>-<pid>.in (editor -> ferros), .out (ferros -> editor) and
 # .err under $FERROS_DAP_LOG_DIR (default: ./dap-logs next to this script).
 # FERROS_BIN selects the signed ferros binary (default: target/debug/ferros of this repo).
+# A rebuild drops that file's debugger entitlement; re-run `just sign-debugger` on it,
+# or set FERROS_BIN to the binary `just install` wrote (~/.cargo/bin/ferros).
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 ferros=${FERROS_BIN:-$here/../../target/debug/ferros}

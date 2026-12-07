@@ -12,6 +12,21 @@ use ferros_core::Session;
 use crate::repl::TerminalSignals;
 use crate::repl::jobs::JobControl;
 
+/// Print one stderr line when this process lacks the debugger entitlement and is not
+/// root. Launch, attach, `ferros rpc`, and `ferros dap` call this before `task_for_pid`.
+///
+/// An entitled process, root, and any operating system other than macOS print nothing,
+/// so a binary the signing runner executed stays quiet and DAP/RPC stdout is untouched.
+pub fn warn_if_missing_debugger_entitlement()
+{
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(warning) = ferros_macos::entitlement::missing_debugger_entitlement_warning() {
+            eprintln!("{warning}");
+        }
+    }
+}
+
 /// Create a [`Session`] for the current operating system: its backend and the object
 /// format of its images.
 ///

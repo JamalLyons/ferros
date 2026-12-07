@@ -13,6 +13,28 @@ Rust toolchain and Xcode command-line tools available. Cargo's configured runner
 ad-hoc signs Ferros with its debugger entitlement; no sudo is needed. Developer
 Tools access must already be enabled (see the repository's contributor guide).
 
+`cargo run` below works because that runner signs a private copy and executes
+the copy. The copy is not `target/debug/ferros`. Any rebuild, including
+`cargo run -p ferros`, replaces `target/debug/ferros` with a binary whose
+signature has no `com.apple.security.cs.debugger` entitlement. Starting that
+file directly fails with `task_for_pid() failed with KERN_FAILURE`.
+
+Editor configs start a binary by path, so install a signed release build and
+point them at that path. A later debug rebuild does not replace it:
+
+```sh
+just install
+# default: ~/.cargo/bin/ferros
+# override: just install /other/path/ferros
+# or: FERROS_INSTALL_PATH=/other/path/ferros just install
+```
+
+To run the debug build directly instead, sign it again after each rebuild:
+
+```sh
+just sign-debugger target/debug/ferros
+```
+
 ## Build a small example project
 
 Create a standalone project in a fresh temporary directory. Packed debug information

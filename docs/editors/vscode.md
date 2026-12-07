@@ -4,18 +4,17 @@
 
 No Ferros VS Code extension is published yet, and `.vscode/launch.json` cannot launch an arbitrary debug adapter binary directly. VS Code starts an adapter from an extension's `contributes.debuggers[]` manifest, so you can use a minimal local extension until an official extension is published.
 
-## 1. Build and Sign `ferros`
+## 1. Install a signed `ferros`
 
-The binary must carry the macOS debugger entitlement:
+Editors start the binary directly, so it needs the macOS debugger entitlement on that file. `just install` builds a release binary, signs it, and installs it to `~/.cargo/bin/ferros` (override with `just install /other/path` or `FERROS_INSTALL_PATH`). A later `cargo build` does not replace that copy. `target/debug/ferros` loses the entitlement on every rebuild; sign it with `just sign-debugger target/debug/ferros` only if you point VS Code at the debug build.
 
 ```sh
-cargo build -p ferros
-just sign-debugger target/debug/ferros
+just install
 ```
 
 ## 2. Install a Minimal Local Extension
 
-Create a folder (for example `~/.vscode/extensions/ferros-dap/`, or symlink a local folder into `~/.vscode/extensions/`) containing a `package.json` with `engines.vscode` and `contributes.debuggers[]`, replacing `/abs/path/to/ferros` with the path to your signed `ferros` binary:
+Create a folder (for example `~/.vscode/extensions/ferros-dap/`, or symlink a local folder into `~/.vscode/extensions/`) containing a `package.json` with `engines.vscode` and `contributes.debuggers[]`. Set `program` to the absolute path `just install` wrote (`echo ~/.cargo/bin/ferros`); VS Code does not expand `~`:
 
 ```json
 {
@@ -29,7 +28,7 @@ Create a folder (for example `~/.vscode/extensions/ferros-dap/`, or symlink a lo
       {
         "type": "ferros",
         "label": "Ferros",
-        "program": "/abs/path/to/ferros",
+        "program": "/Users/you/.cargo/bin/ferros",
         "args": ["dap"]
       }
     ]

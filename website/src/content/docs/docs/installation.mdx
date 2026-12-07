@@ -27,15 +27,15 @@ Contributors also need [`just`](https://github.com/casey/just), [`cargo-nextest`
    cd ferros
    ```
 
-2. Build the CLI.
+2. Install a signed `ferros` for editors and any direct run. `just install` builds a release binary, signs it with the debugger entitlement, and copies it to `~/.cargo/bin/ferros`. No sudo. A positional path, or `FERROS_INSTALL_PATH`, overrides the destination (`just install /other/path/ferros`).
 
    ```sh
-   cargo build -p ferros
+   just install
    ```
 
-   The binary is `target/debug/ferros`. `just build` builds the whole workspace.
+   Point editors at that absolute path (`echo ~/.cargo/bin/ferros`). Editor settings do not expand `~`.
 
-3. Give it the debugger entitlement. `cargo run` does this for you through the repository's runner. A binary you start directly needs one command:
+3. A debug build is a different file. `cargo build -p ferros` writes `target/debug/ferros`, and every rebuild replaces it with a binary that has no debugger entitlement. `cargo run` still works: the repository runner signs a private copy and executes that copy, leaving `target/debug/ferros` without the debugger entitlement. To run the debug build directly, sign it again after the build:
 
    ```sh
    just sign-debugger target/debug/ferros

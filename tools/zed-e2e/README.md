@@ -15,7 +15,7 @@ First run: 2026-12-06, Zed 1.31.0. Results are on epic [#362](https://github.com
 
 ## Setup
 
-1. Build and sign ferros from the repository root:
+1. Build and sign ferros from the repository root. A rebuild drops the entitlement from `target/debug/ferros`, so sign it again before this smoke test. `FERROS_BIN` can point the shim at the stable binary from `just install` (`~/.cargo/bin/ferros`) instead.
    ```sh
    cargo build -p ferros && just sign-debugger target/debug/ferros
    ```

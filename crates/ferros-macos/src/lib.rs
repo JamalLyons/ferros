@@ -149,6 +149,9 @@
 //! just sign-debugger target/debug/ferros
 //! ```
 //!
+//! `just install` builds a release binary, signs that copy, and installs it
+//! (default `~/.cargo/bin/ferros`). A later debug rebuild does not replace it.
+//!
 //! The same codesign invocation is:
 //!
 //! ```bash
@@ -202,6 +205,7 @@ mod birth;
 pub mod breakpoints;
 pub mod constants;
 pub mod diagnostics;
+pub mod entitlement;
 pub mod error;
 pub mod exception;
 pub mod ffi;

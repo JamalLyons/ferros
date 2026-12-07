@@ -4,24 +4,23 @@
 
 In Zed's `.zed/debug.json`, `adapter` must be a string naming a registered adapter (an object does not deserialize, and Zed never spawns an arbitrary command from `.zed/debug.json`). Until a dedicated Ferros Zed extension exists, the workaround below borrows the registered `"CodeLLDB"` adapter and points its binary at `ferros`. Connecting to `ferros dap --port` with `tcp_connection` does not work with CodeLLDB: Zed's CodeLLDB adapter ignores `tcp_connection` and always spawns its binary on stdio.
 
-## 1. Build and Sign `ferros`
+## 1. Install a signed `ferros`
 
-The binary must carry the macOS debugger entitlement:
+Editors start the binary directly, so it needs the macOS debugger entitlement on that file. `just install` builds a release binary, signs it, and installs it to `~/.cargo/bin/ferros` (override with `just install /other/path` or `FERROS_INSTALL_PATH`). A later `cargo build` does not replace that copy. `target/debug/ferros` loses the entitlement on every rebuild; sign it with `just sign-debugger target/debug/ferros` only if you point Zed at the debug build.
 
 ```sh
-cargo build -p ferros
-just sign-debugger target/debug/ferros
+just install
 ```
 
 ## 2. Override the CodeLLDB Binary in `settings.json`
 
-Point Zed's `dap.CodeLLDB` setting at your signed `ferros` binary in `~/.config/zed/settings.json` (this borrows `"CodeLLDB"` and overrides its binary for Zed until a Ferros extension exists):
+Point Zed's `dap.CodeLLDB` setting at the installed `ferros` in `~/.config/zed/settings.json` (this borrows `"CodeLLDB"` and overrides its binary for Zed until a Ferros extension exists). Use the absolute path from `echo ~/.cargo/bin/ferros`; Zed does not expand `~`:
 
 ```json
 {
   "dap": {
     "CodeLLDB": {
-      "binary": "/abs/path/to/ferros",
+      "binary": "/Users/you/.cargo/bin/ferros",
       "args": ["dap"]
     }
   }
@@ -50,7 +49,7 @@ Then use `"adapter": "CodeLLDB"` in `.zed/debug.json`:
 ]
 ```
 
-`args` replaces the arguments Zed would pass to CodeLLDB, so Zed runs `/abs/path/to/ferros dap` on stdio. This setting applies to every CodeLLDB scenario in Zed, so remove it to debug with CodeLLDB again.
+`args` replaces the arguments Zed would pass to CodeLLDB, so Zed runs `/Users/you/.cargo/bin/ferros dap` on stdio. This setting applies to every CodeLLDB scenario in Zed, so remove it to debug with CodeLLDB again.
 
 Zed's CodeLLDB adapter still edits the request before sending it: it adds `name` from the label, may fill in `cwd` with the worktree root, and adds `sourceLanguages` for programs under `target/debug` or `target/release`. Ferros ignores keys it does not know and reads `program`, `args`, `cwd` and `stopOnEntry` on `launch`, and `pid` on `attach`.
 

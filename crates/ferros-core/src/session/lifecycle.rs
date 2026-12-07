@@ -286,8 +286,10 @@ impl Session
                 // A step plan or a source step may already have an internal stop queued, in
                 // which case the backend does not deliver another; remember the request so
                 // that stop ends the operation instead of starting the next instruction.
-                self.interrupt_requested =
-                    self.step_plan.is_some() || self.line_plan.is_some() || self.handler_return.is_some();
+                self.interrupt_requested = self.step_plan.is_some()
+                    || self.line_plan.is_some()
+                    || self.handler_return.is_some()
+                    || self.has_conditional_breakpoints();
                 Ok(())
             }
             SessionState::NotStarted | SessionState::Exited => Err(DebuggerError::NotAttached),

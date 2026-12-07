@@ -52,6 +52,9 @@ impl Text<'_>
                     line(&mut text, format_args!("{released}"));
                 }
             }
+            ResponseData::Breakpoint(breakpoint) if command == "condition" => {
+                condition_updated(&mut text, breakpoint);
+            }
             ResponseData::Breakpoint(breakpoint) => added(&mut text, breakpoint),
             ResponseData::BreakpointDeleted(deleted) => line(&mut text, format_args!("deleted breakpoint {}", deleted.id)),
             ResponseData::BreakpointToggled(BreakpointToggled { id, enabled }) => {
@@ -180,13 +183,28 @@ fn requested(location: &BreakpointLocation) -> String
     ferros_core::BreakpointLocation::from(location).to_string()
 }
 
+/// `condition`: the updated hit condition on a breakpoint.
+fn condition_updated(text: &mut String, breakpoint: &Breakpoint)
+{
+    match breakpoint.hit_condition {
+        Some(condition) => line(text, format_args!("breakpoint {} hit condition: {condition}", breakpoint.id)),
+        None => line(text, format_args!("breakpoint {} hit condition cleared", breakpoint.id)),
+    }
+}
+
 /// `break`: the new breakpoint and its sites, or why it is pending.
 fn added(text: &mut String, breakpoint: &Breakpoint)
 {
     let id = breakpoint.id;
+    let cond = match breakpoint.hit_condition {
+        Some(condition) => format!(" (if hits {condition})"),
+        None => String::new(),
+    };
     if let Some(reason) = &breakpoint.pending {
         let location = requested(&breakpoint.location);
-        line(text, format_args!("breakpoint {id} at {location} (pending: {reason})"));
+        let _ = write!(text, "breakpoint {id} at {location}");
+        text.push_str(&cond);
+        line(text, format_args!(" (pending: {reason})"));
         return;
     }
     let note = match (&breakpoint.location, breakpoint.sites.first().and_then(|site| site.line)) {
@@ -194,9 +212,15 @@ fn added(text: &mut String, breakpoint: &Breakpoint)
         _ => String::new(),
     };
     match breakpoint.sites.as_slice() {
-        [site] => line(text, format_args!("breakpoint {id} at {}{note}", site_line(site))),
+        [site] => {
+            let _ = write!(text, "breakpoint {id} at {}", site_line(site));
+            text.push_str(&cond);
+            line(text, format_args!("{note}"));
+        }
         sites => {
-            line(text, format_args!("breakpoint {id}: {} locations{note}", sites.len()));
+            let _ = write!(text, "breakpoint {id}: {} locations", sites.len());
+            text.push_str(&cond);
+            line(text, format_args!("{note}"));
             for site in sites {
                 line(text, format_args!("  {}", site_line(site)));
             }
@@ -213,7 +237,11 @@ fn breakpoints(text: &mut String, breakpoints: &[Breakpoint])
     for breakpoint in breakpoints {
         let state = if breakpoint.enabled { "enabled" } else { "disabled" };
         let head = format!("{} {}", breakpoint.id, requested(&breakpoint.location));
-        line(text, format_args!("{head} {state} hits={}", breakpoint.hit_count));
+        let _ = write!(text, "{head} {state} hits={}", breakpoint.hit_count);
+        if let Some(condition) = breakpoint.hit_condition {
+            let _ = write!(text, " if hits {condition}");
+        }
+        text.push('\n');
         if let Some(reason) = &breakpoint.pending {
             line(text, format_args!("  pending: {reason}"));
             continue;

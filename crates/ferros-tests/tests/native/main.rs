@@ -15,6 +15,7 @@ mod cli;
 mod cli_json;
 mod cli_rpc;
 mod code_writes;
+mod conditional_breakpoints;
 mod dap;
 mod dap_breakpoints;
 mod dap_inspect;

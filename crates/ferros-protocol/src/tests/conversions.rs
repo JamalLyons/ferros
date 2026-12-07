@@ -348,6 +348,7 @@ fn breakpoint_from_logical_breakpoint()
         location: ferros_core::BreakpointLocation::Function("demo::compute".into()),
         enabled: true,
         hit_count: 1,
+        hit_condition: None,
         sites: vec![ferros_core::BreakpointSite {
             address: Address::new(0x1_0000_3e10),
             position: position(),
@@ -367,6 +368,21 @@ fn breakpoint_from_logical_breakpoint()
         &Breakpoint::from(&in_library),
         r#"{"id":2,"location":{"kind":"function","function":"demo::compute"},"enabled":true,"hit_count":1,"pending":null,"sites":[{"address":"0x100003e10","function":"demo::compute","file":"/src/main.rs","line":42,"image":"/app/libshared.so"}]}"#,
     );
+    // Issue #593: hit_condition is omitted when None and serialized when Some.
+    let mut conditional = logical.clone();
+    conditional.hit_condition = Some(ferros_core::HitCondition::Equal(5));
+    golden(
+        &Breakpoint::from(&conditional),
+        r#"{"id":2,"location":{"kind":"function","function":"demo::compute"},"enabled":true,"hit_count":1,"hit_condition":{"op":"equal","count":5},"pending":null,"sites":[{"address":"0x100003e10","function":"demo::compute","file":"/src/main.rs","line":42}]}"#,
+    );
+    for condition in [
+        ferros_core::HitCondition::Equal(5),
+        ferros_core::HitCondition::GreaterOrEqual(3),
+        ferros_core::HitCondition::Multiple(4),
+    ] {
+        let proto = crate::HitCondition::from(condition);
+        assert_eq!(ferros_core::HitCondition::from(proto), condition);
+    }
     for location in [
         ferros_core::BreakpointLocation::Line {
             file: "a.rs".into(),
@@ -553,6 +569,7 @@ fn payloads_from_core()
         location: ferros_core::BreakpointLocation::Function("f".into()),
         enabled: true,
         hit_count: 0,
+        hit_condition: None,
         sites: Vec::new(),
         pending: Some("no process".into()),
     };

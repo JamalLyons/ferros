@@ -45,7 +45,7 @@ pub mod variable;
 #[cfg(test)]
 mod tests;
 
-pub use breakpoint::{Breakpoint, BreakpointLocation, BreakpointSite};
+pub use breakpoint::{Breakpoint, BreakpointLocation, BreakpointSite, HitCondition};
 pub use envelope::{
     ErrorEnvelope, ErrorKind, Event, EventData, EventKind, Message, Request, RequestArgs, RequestId, Response, ResponseData,
     ResponseKind,

@@ -737,3 +737,102 @@ fn line_stepping_for_explicit_thread_checks_thread_and_steps_target()
         session.select_thread(T1).expect("reselect T1");
     }
 }
+
+#[test]
+fn conditional_breakpoint_swallows_non_matching_hit_and_reports_concurrent_stop()
+{
+    let mock = process();
+    let mut session = launched(&mock);
+    let bp1 = session
+        .set_breakpoint_with_condition(BreakpointLocation::Address(Address::new(BP)), Some(HitCondition::Equal(3)))
+        .expect("set conditional bp1");
+    let bp2 = session
+        .set_breakpoint(BreakpointLocation::Address(Address::new(BP2)))
+        .expect("set unconditional bp2");
+
+    // T1 hits conditional BP1 (hit 1 != 3 -> swallowed) while T2 simultaneously has a
+    // queued stop at unconditional BP2. BP1's hit is counted and BP2 is reported without
+    // resuming over it.
+    mock.script_simultaneous([
+        MockStop::new(StopEvent::Breakpoint {
+            thread: T1,
+            pc: Address::new(BP),
+        })
+        .set_pc(T1, Address::new(BP))
+        .set_pc(T2, Address::new(BP2)),
+        MockStop::new(StopEvent::Breakpoint {
+            thread: T2,
+            pc: Address::new(BP2),
+        }),
+    ]);
+
+    session.resume().expect("resume");
+    assert_eq!(
+        session.wait(None).expect("wait"),
+        Some(StopEvent::Breakpoint {
+            thread: T2,
+            pc: Address::new(BP2),
+        })
+    );
+
+    let list = session.logical_breakpoints();
+    assert_eq!(list.iter().find(|bp| bp.id == bp1).unwrap().hit_count, 1);
+    assert_eq!(list.iter().find(|bp| bp.id == bp2).unwrap().hit_count, 1);
+    assert_eq!(session.state(), SessionState::Stopped);
+
+    // Resuming steps over both T1 (at BP) and T2 (at BP2) before continuing all threads.
+    step(&mock, T1, BP + 4, ResumeRequest::step(T1));
+    step(&mock, T2, BP2 + 4, ResumeRequest::step(T2));
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }).expect_resume(ResumeRequest::continue_all()));
+    session.resume().expect("resume over both traps");
+    assert_eq!(session.wait(None).expect("wait exit"), Some(StopEvent::Exited { code: 0 }));
+}
+
+#[test]
+fn interrupt_racing_swallowed_conditional_breakpoint_stops_with_interrupted()
+{
+    let mock = process();
+    let mut session = launched(&mock);
+    let bp = session
+        .set_breakpoint_with_condition(BreakpointLocation::Address(Address::new(BP)), Some(HitCondition::Equal(5)))
+        .expect("set conditional bp");
+
+    mock.script(
+        MockStop::new(StopEvent::Breakpoint {
+            thread: T1,
+            pc: Address::new(BP),
+        })
+        .set_pc(T1, Address::new(BP)),
+    );
+
+    session.resume().expect("resume");
+    session.interrupt_requested = true;
+    assert_eq!(
+        session.wait(None).expect("wait"),
+        Some(StopEvent::Interrupted { thread: Some(T1) })
+    );
+    assert_eq!(
+        session.logical_breakpoints().iter().find(|b| b.id == bp).unwrap().hit_count,
+        1
+    );
+    assert_eq!(peek(&mock, BP), TRAP);
+}
+
+#[test]
+fn hit_condition_zero_modulo_is_rejected()
+{
+    let mock = process();
+    let mut session = launched(&mock);
+    assert!(matches!(
+        session
+            .set_breakpoint_with_condition(BreakpointLocation::Address(Address::new(BP)), Some(HitCondition::Multiple(0)),),
+        Err(DebuggerError::InvalidArgument(_))
+    ));
+    let id = session
+        .set_breakpoint(BreakpointLocation::Address(Address::new(BP)))
+        .expect("set bp");
+    assert!(matches!(
+        session.set_breakpoint_hit_condition(id, Some(HitCondition::Multiple(0))),
+        Err(DebuggerError::InvalidArgument(_))
+    ));
+}

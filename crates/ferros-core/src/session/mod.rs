@@ -96,7 +96,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub use self::breakpoints::{BreakpointHit, LogicalBreakpoint, LogicalBreakpointId};
+pub use self::breakpoints::{BreakpointHit, HitCondition, LogicalBreakpoint, LogicalBreakpointId};
 pub use self::location::{BreakpointLocation, BreakpointSite, SourcePosition};
 use crate::backend::{Backend, StopEvent};
 use crate::breakpoints::BreakpointStore;
@@ -552,7 +552,7 @@ impl Session
     }
 
     /// Only a successful thread listing can establish that a held signal's thread exited.
-    fn update_threads(&mut self, threads: Vec<ThreadId>)
+    pub(super) fn update_threads(&mut self, threads: Vec<ThreadId>)
     {
         self.carried_signals.retain(|(thread, _)| threads.contains(thread));
         self.stack_cache.retain(|thread, _| threads.contains(thread));

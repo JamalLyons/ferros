@@ -673,6 +673,14 @@ pub ferros_core::session::BreakpointLocation::Line::file: alloc::string::String
 pub ferros_core::session::BreakpointLocation::Line::line: u32
 impl core::fmt::Display for ferros_core::BreakpointLocation
 pub fn ferros_core::BreakpointLocation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum ferros_core::session::HitCondition
+pub ferros_core::session::HitCondition::Equal(u64)
+pub ferros_core::session::HitCondition::GreaterOrEqual(u64)
+pub ferros_core::session::HitCondition::Multiple(u64)
+impl ferros_core::HitCondition
+pub const fn ferros_core::HitCondition::matches(self, u64) -> bool
+impl core::fmt::Display for ferros_core::HitCondition
+pub fn ferros_core::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::session::ProcessOwnership
 pub ferros_core::session::ProcessOwnership::Attached
 pub ferros_core::session::ProcessOwnership::Launched
@@ -691,6 +699,7 @@ pub ferros_core::session::BreakpointSite::image: core::option::Option<std::path:
 pub ferros_core::session::BreakpointSite::position: ferros_core::SourcePosition
 pub struct ferros_core::session::LogicalBreakpoint
 pub ferros_core::session::LogicalBreakpoint::enabled: bool
+pub ferros_core::session::LogicalBreakpoint::hit_condition: core::option::Option<ferros_core::HitCondition>
 pub ferros_core::session::LogicalBreakpoint::hit_count: u64
 pub ferros_core::session::LogicalBreakpoint::id: ferros_core::LogicalBreakpointId
 pub ferros_core::session::LogicalBreakpoint::location: ferros_core::BreakpointLocation
@@ -755,6 +764,8 @@ pub fn ferros_core::session::Session::enable_logical_breakpoint(&mut self, ferro
 pub fn ferros_core::session::Session::logical_breakpoint_at(&self, ferros_core::Address) -> core::option::Option<&ferros_core::LogicalBreakpoint>
 pub fn ferros_core::session::Session::logical_breakpoints(&self) -> &[ferros_core::LogicalBreakpoint]
 pub fn ferros_core::session::Session::set_breakpoint(&mut self, ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
+pub fn ferros_core::session::Session::set_breakpoint_hit_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::set_breakpoint_with_condition(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::values::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::ValueNode>>
 pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::values::Variable, &ferros_core::values::Path, ferros_core::values::FormatOptions) -> core::result::Result<ferros_core::values::ValueNode, ferros_core::values::PathError>
@@ -1440,6 +1451,14 @@ pub enum ferros_core::FrameStatus
 pub ferros_core::FrameStatus::CfiFallback
 pub ferros_core::FrameStatus::Complete
 pub ferros_core::FrameStatus::InstructionAnalysis
+pub enum ferros_core::HitCondition
+pub ferros_core::HitCondition::Equal(u64)
+pub ferros_core::HitCondition::GreaterOrEqual(u64)
+pub ferros_core::HitCondition::Multiple(u64)
+impl ferros_core::HitCondition
+pub const fn ferros_core::HitCondition::matches(self, u64) -> bool
+impl core::fmt::Display for ferros_core::HitCondition
+pub fn ferros_core::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::ProcessOwnership
 pub ferros_core::ProcessOwnership::Attached
 pub ferros_core::ProcessOwnership::Launched
@@ -1594,6 +1613,7 @@ pub fn ferros_core::LaunchSpec::stdin(self, ferros_core::backend::StdioSpec) -> 
 pub fn ferros_core::LaunchSpec::stdout(self, ferros_core::backend::StdioSpec) -> Self
 pub struct ferros_core::LogicalBreakpoint
 pub ferros_core::LogicalBreakpoint::enabled: bool
+pub ferros_core::LogicalBreakpoint::hit_condition: core::option::Option<ferros_core::HitCondition>
 pub ferros_core::LogicalBreakpoint::hit_count: u64
 pub ferros_core::LogicalBreakpoint::id: ferros_core::LogicalBreakpointId
 pub ferros_core::LogicalBreakpoint::location: ferros_core::BreakpointLocation
@@ -1714,6 +1734,8 @@ pub fn ferros_core::session::Session::enable_logical_breakpoint(&mut self, ferro
 pub fn ferros_core::session::Session::logical_breakpoint_at(&self, ferros_core::Address) -> core::option::Option<&ferros_core::LogicalBreakpoint>
 pub fn ferros_core::session::Session::logical_breakpoints(&self) -> &[ferros_core::LogicalBreakpoint]
 pub fn ferros_core::session::Session::set_breakpoint(&mut self, ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
+pub fn ferros_core::session::Session::set_breakpoint_hit_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::set_breakpoint_with_condition(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::values::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::ValueNode>>
 pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::values::Variable, &ferros_core::values::Path, ferros_core::values::FormatOptions) -> core::result::Result<ferros_core::values::ValueNode, ferros_core::values::PathError>

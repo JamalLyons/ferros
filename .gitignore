@@ -14,3 +14,4 @@
 # cargo-mutants output (`just mutants`)
 mutants.out/
 mutants.out.old/
+/tools/ferros-storage/.build

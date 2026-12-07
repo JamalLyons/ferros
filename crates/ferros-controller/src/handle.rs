@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use ferros_core::backend::{DetachMode, LoadedImage, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
-use ferros_core::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, Session};
+use ferros_core::session::{BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session};
 use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
 use ferros_core::values::{Path, ValueHandle, ValueNode};
 
@@ -295,6 +295,42 @@ impl Controller
     pub fn set_breakpoint(&self, location: BreakpointLocation) -> Result<LogicalBreakpoint>
     {
         match self.request(Request::SetBreakpoint(location))? {
+            Response::Breakpoint(breakpoint) => Ok(breakpoint),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Add a breakpoint at `location` with an optional `hit_condition`
+    /// ([`Request::SetBreakpointWithCondition`]) and return it.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn set_breakpoint_with_condition(
+        &self,
+        location: BreakpointLocation,
+        hit_condition: Option<HitCondition>,
+    ) -> Result<LogicalBreakpoint>
+    {
+        match self.request(Request::SetBreakpointWithCondition { location, hit_condition })? {
+            Response::Breakpoint(breakpoint) => Ok(breakpoint),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Set or clear a breakpoint's hit condition ([`Request::SetBreakpointHitCondition`])
+    /// and return the updated breakpoint.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn set_breakpoint_hit_condition(
+        &self,
+        id: LogicalBreakpointId,
+        condition: Option<HitCondition>,
+    ) -> Result<LogicalBreakpoint>
+    {
+        match self.request(Request::SetBreakpointHitCondition { id, condition })? {
             Response::Breakpoint(breakpoint) => Ok(breakpoint),
             other => Err(unexpected(&other)),
         }

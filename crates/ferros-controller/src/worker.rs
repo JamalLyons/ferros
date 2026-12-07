@@ -1,4 +1,10 @@
 //! The controller thread: owns the [`Session`], serves requests, publishes stops.
+//!
+//! Breakpoint hit-condition evaluation and silent auto-resume live in [`Session`], not
+//! here: [`Session::wait`] owns hit counts, trap step-over, source-line plans, and
+//! concurrent-stop draining, so swallowed hits never reach the worker and never publish
+//! `Continued`/`Stopped` pairs. Modifying a breakpoint's hit condition is treated as a
+//! breakpoint edit (interrupted quietly while running, held across steps).
 
 use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-util"))]
@@ -305,6 +311,8 @@ impl Worker
             Request::Release => self.release().map(Response::Released),
             Request::Status => Ok(Response::Status(self.status())),
             request @ (Request::SetBreakpoint(_)
+            | Request::SetBreakpointWithCondition { .. }
+            | Request::SetBreakpointHitCondition { .. }
             | Request::DeleteBreakpoint(_)
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)

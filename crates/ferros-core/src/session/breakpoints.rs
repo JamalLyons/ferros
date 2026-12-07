@@ -30,7 +30,25 @@
 //! breakpoint is resolved again when a process is launched or attached, at its first stop,
 //! so it holds across runs; a failure leaves it pending with the reason. Address
 //! breakpoints mean nothing in another process and are deleted when the process ends.
+//!
+//! # Hit conditions
+//!
+//! A logical breakpoint may carry an optional [`HitCondition`] (`== N`, `>= N`, `% N`).
+//! Hit-condition evaluation and silent auto-resume live here in [`Session`], not in the
+//! controller worker: `Session` owns hit counts, serial trap step-over (`StepPlan`),
+//! source-line plans (`LinePlan`), and concurrent-stop draining (`pending_event` /
+//! `refusal`). Evaluating inside [`Session::wait`] keeps trap step-over, source-line
+//! stepping (including letting peer threads run during run-over), live breakpoint edits,
+//! and concurrent stops consistent, and guarantees that no `Continued`/`Stopped` pair
+//! reaches front ends for a swallowed hit.
+//!
+//! When a breakpoint stop hits one or more enabled logical breakpoints and none of them
+//! matches its hit condition (and it is not a panic trap), the hit is counted and
+//! swallowed: if an interrupt raced, `StopEvent::Interrupted` is reported; if another
+//! stop is already queued in the backend, that stop is evaluated next; otherwise the
+//! thread list is refreshed and execution resumes, stepping over any thread's trap first.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -67,6 +85,58 @@ impl LogicalBreakpointId
     }
 }
 
+/// When a logical breakpoint's hit stops the program, judged against its 1-based hit
+/// count (after incrementing for the hit that just occurred).
+///
+/// A breakpoint with no hit condition (`None`) stops on every hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HitCondition
+{
+    /// Stop only on the `n`-th hit (`hit_count == n`).
+    Equal(u64),
+    /// Stop on the `n`-th hit and every hit after (`hit_count >= n`).
+    GreaterOrEqual(u64),
+    /// Stop on every `n`-th hit (`hit_count % n == 0`). `n` must be at least 1.
+    Multiple(u64),
+}
+
+impl HitCondition
+{
+    /// Whether `hit_count` (1-based) satisfies this condition.
+    #[must_use]
+    pub const fn matches(self, hit_count: u64) -> bool
+    {
+        match self {
+            Self::Equal(n) => hit_count == n,
+            Self::GreaterOrEqual(n) => hit_count >= n,
+            Self::Multiple(n) => n > 0 && hit_count > 0 && hit_count.is_multiple_of(n),
+        }
+    }
+
+    /// Reject invalid parameters (`Multiple(0)`).
+    pub(super) fn validate(self) -> Result<()>
+    {
+        if matches!(self, Self::Multiple(0)) {
+            return Err(DebuggerError::InvalidArgument(
+                "hit condition modulo must be at least 1".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for HitCondition
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        match self {
+            Self::Equal(n) => write!(f, "== {n}"),
+            Self::GreaterOrEqual(n) => write!(f, ">= {n}"),
+            Self::Multiple(n) => write!(f, "% {n}"),
+        }
+    }
+}
+
 /// A logical breakpoint: one requested location and every address it resolved to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogicalBreakpoint
@@ -81,6 +151,8 @@ pub struct LogicalBreakpoint
     pub enabled: bool,
     /// Stops at any of its sites while it was enabled, over every run.
     pub hit_count: u64,
+    /// When a hit stops the program; `None` stops on every hit.
+    pub hit_condition: Option<HitCondition>,
     /// The addresses it resolved to in the current process, sorted. Empty while pending.
     pub sites: Vec<BreakpointSite>,
     /// Why it has no sites: `None` once resolved in the current process, otherwise the
@@ -452,6 +524,28 @@ impl Session
     /// [`add_breakpoint`](Self::add_breakpoint); traps already inserted are removed).
     pub fn set_breakpoint(&mut self, location: BreakpointLocation) -> Result<LogicalBreakpointId>
     {
+        self.set_breakpoint_with_condition(location, None)
+    }
+
+    /// Add a logical breakpoint at `location` with an optional [`HitCondition`].
+    ///
+    /// Behaves like [`set_breakpoint`](Self::set_breakpoint), rejecting an invalid
+    /// condition (such as [`HitCondition::Multiple`]`(0)`) before resolving or writing
+    /// traps.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::InvalidArgument`] for an invalid hit condition, or any error
+    /// [`set_breakpoint`](Self::set_breakpoint) returns.
+    pub fn set_breakpoint_with_condition(
+        &mut self,
+        location: BreakpointLocation,
+        hit_condition: Option<HitCondition>,
+    ) -> Result<LogicalBreakpointId>
+    {
+        if let Some(condition) = hit_condition {
+            condition.validate()?;
+        }
         let (sites, pending) = match self.state {
             super::SessionState::Running => return Err(DebuggerError::NotStopped),
             super::SessionState::Stopped => {
@@ -473,10 +567,36 @@ impl Session
             location,
             enabled: true,
             hit_count: 0,
+            hit_condition,
             sites,
             pending,
         });
         Ok(id)
+    }
+
+    /// Set or clear the [`HitCondition`] of an existing logical breakpoint.
+    ///
+    /// Pass `None` to clear the condition so every hit stops again. Changing the
+    /// condition does not reset `hit_count`.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::NotStopped`] while running, [`DebuggerError::InvalidArgument`]
+    /// for an invalid condition (such as [`HitCondition::Multiple`]`(0)`), or
+    /// [`DebuggerError::BreakpointIdNotFound`] for an unknown id.
+    pub fn set_breakpoint_hit_condition(
+        &mut self,
+        id: LogicalBreakpointId,
+        hit_condition: Option<HitCondition>,
+    ) -> Result<()>
+    {
+        self.require_not_running()?;
+        if let Some(condition) = hit_condition {
+            condition.validate()?;
+        }
+        let index = self.logical_index(id)?;
+        self.logical[index].hit_condition = hit_condition;
+        Ok(())
     }
 
     /// Delete a logical breakpoint, removing the traps no other logical breakpoint uses.
@@ -563,13 +683,66 @@ impl Session
     }
 
     /// The enabled logical breakpoint with the lowest id that has a site at `address`:
-    /// the one a breakpoint stop at `address` belongs to.
+    /// the one a breakpoint stop at `address` belongs to. When several enabled logical
+    /// breakpoints share `address`, one whose hit condition matches its current
+    /// `hit_count` is preferred.
     #[must_use]
     pub fn logical_breakpoint_at(&self, address: Address) -> Option<&LogicalBreakpoint>
     {
         self.logical
             .iter()
-            .find(|breakpoint| breakpoint.enabled && breakpoint.sites.iter().any(|site| site.address == address))
+            .find(|breakpoint| {
+                breakpoint.enabled
+                    && breakpoint.site_at(address).is_some()
+                    && breakpoint
+                        .hit_condition
+                        .is_none_or(|condition| condition.matches(breakpoint.hit_count))
+            })
+            .or_else(|| {
+                self.logical
+                    .iter()
+                    .find(|breakpoint| breakpoint.enabled && breakpoint.sites.iter().any(|site| site.address == address))
+            })
+    }
+
+    /// Whether any enabled logical breakpoint carries a hit condition.
+    pub(super) fn has_conditional_breakpoints(&self) -> bool
+    {
+        self.logical
+            .iter()
+            .any(|breakpoint| breakpoint.enabled && breakpoint.hit_condition.is_some())
+    }
+
+    /// Judge a breakpoint stop at `address` (already mapped with `Arch::pc_after_trap`)
+    /// against every enabled logical breakpoint there.
+    ///
+    /// Returns `true` when the stop is swallowed: it is not a panic trap, at least one
+    /// enabled logical breakpoint has a site at `address`, and none of them matches its
+    /// hit condition for the hit that just occurred. Swallowed hits increment hit counts
+    /// here because `handle_stop` will not run; non-swallowed hits are counted by
+    /// `handle_stop`.
+    pub(super) fn swallow_breakpoint_hit(&mut self, address: Address) -> bool
+    {
+        if self.panic_trap_enabled_at(address) {
+            return false;
+        }
+        let mut any_logical = false;
+        let mut any_match = false;
+        for breakpoint in &self.logical {
+            if breakpoint.enabled && breakpoint.site_at(address).is_some() {
+                any_logical = true;
+                let next_count = breakpoint.hit_count.saturating_add(1);
+                if breakpoint.hit_condition.is_none_or(|condition| condition.matches(next_count)) {
+                    any_match = true;
+                }
+            }
+        }
+        if !any_logical || any_match {
+            return false;
+        }
+        self.breakpoints.record_hit(address);
+        self.record_logical_hit(address);
+        true
     }
 
     /// The logical breakpoint the last stop belongs to, when it was a breakpoint stop at

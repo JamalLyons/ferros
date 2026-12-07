@@ -602,9 +602,54 @@ impl Session
             }
         };
         match event {
-            Some(event) if self.line_plan.is_none() => self.finish_handler_return(event),
+            Some(event) if self.line_plan.is_none() => match self.finish_handler_return(event)? {
+                Some(event) => self.finish_breakpoint_condition(event),
+                None => Ok(None),
+            },
             Some(event) => self.finish_line_step(event),
             None => Ok(None),
+        }
+    }
+
+    /// Consume a breakpoint stop whose enabled logical breakpoints all carry an
+    /// unsatisfied hit condition: count the hit, refresh the thread list, step over
+    /// the trap, and continue. Returns `Ok(None)` when swallowed and execution resumed,
+    /// or `Ok(Some(event))` for a stop to report (the original stop if any condition
+    /// matched, `Interrupted` if an interrupt raced, or a concurrent stop drained from
+    /// the backend).
+    fn finish_breakpoint_condition(&mut self, mut event: StopEvent) -> Result<Option<StopEvent>>
+    {
+        if self.state != SessionState::Running {
+            return Ok(Some(event));
+        }
+        loop {
+            let StopEvent::Breakpoint { thread, pc } = event else {
+                return Ok(Some(event));
+            };
+            let address = self.arch()?.pc_after_trap(pc);
+            if !self.swallow_breakpoint_hit(address) {
+                return Ok(Some(event));
+            }
+            if self.interrupt_requested {
+                return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
+            }
+            // Other threads' events reported with this stop belong to the caller (or
+            // another conditional breakpoint to evaluate in the next iteration).
+            if let Some(other) = self.pending_event()? {
+                event = other;
+                continue;
+            }
+            // Threads may have been spawned or exited since the last stop; `start_continue`
+            // steps over traps only for the threads in `self.threads` (#585).
+            let threads = self.backend.threads()?;
+            self.update_threads(threads);
+            let resumed = self.retry_refused(|session| {
+                session.start_continue(session.prepare_signals(ResumeRequest::continue_all(), SignalPolicy::Forward))
+            })?;
+            match resumed {
+                None => return Ok(None),
+                Some(other) => event = other,
+            }
         }
     }
 

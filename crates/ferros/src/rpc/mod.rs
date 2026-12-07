@@ -330,8 +330,8 @@ impl<'a> Loop<'a>
     /// a call that blocks may never stop. So the edit is refused at once.
     fn edit_during_step(&self, name: &str, args: &str) -> Option<ErrorObject>
     {
-        let is_edit =
-            matches!(name, "break" | "delete" | "enable" | "disable") || (name == "catch" && !args.trim().is_empty());
+        let is_edit = matches!(name, "break" | "condition" | "delete" | "enable" | "disable")
+            || (name == "catch" && !args.trim().is_empty());
         if !self.stepping || !is_edit {
             return None;
         }

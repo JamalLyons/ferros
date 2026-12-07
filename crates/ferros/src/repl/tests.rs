@@ -798,6 +798,14 @@ fn every_command_returns_its_structured_payload()
 
     let site = IMAGE + 0x110;
     assert!(matches!(ok(run(&format!("break *{site:#x}"))), Data::Breakpoint(breakpoint) if breakpoint.id == 1));
+    assert!(matches!(
+        ok(run("condition 1 hit == 5")),
+        Data::Breakpoint(breakpoint) if breakpoint.id == 1 && breakpoint.hit_condition == Some(ferros_protocol::HitCondition::Equal { count: 5 })
+    ));
+    assert!(matches!(
+        ok(run("condition 1 clear")),
+        Data::Breakpoint(breakpoint) if breakpoint.id == 1 && breakpoint.hit_condition.is_none()
+    ));
     assert!(matches!(ok(run("disable 1")), Data::BreakpointToggled(toggled) if !toggled.enabled));
     assert!(matches!(ok(run("enable 1")), Data::BreakpointToggled(toggled) if toggled.enabled));
     assert!(matches!(ok(run("breakpoints")), Data::BreakpointsList(list) if list.breakpoints.len() == 1));

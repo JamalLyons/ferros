@@ -1,6 +1,6 @@
-//! Breakpoints: `break`, `delete`, `enable`, `disable`, `breakpoints`.
+//! Breakpoints: `break`, `condition`, `delete`, `enable`, `disable`, `breakpoints`.
 
-use ferros_core::{BreakpointLocation, LogicalBreakpointId};
+use ferros_core::{BreakpointLocation, HitCondition, LogicalBreakpointId};
 use ferros_protocol::payloads::{BreakpointDeleted, BreakpointToggled, BreakpointsList};
 use ferros_protocol::{Breakpoint, ResponseData};
 
@@ -48,6 +48,64 @@ fn split_line(text: &str) -> Option<(&str, &str)>
         .then_some((file, line))
 }
 
+/// Split an optional trailing `hits <op> <n>` clause from `break` arguments.
+fn split_hits_clause(text: &str) -> (&str, Option<&str>)
+{
+    let bytes = text.as_bytes();
+    for (idx, _) in text.match_indices("hits") {
+        let before_ok = idx > 0 && bytes[idx - 1].is_ascii_whitespace();
+        let after_idx = idx + "hits".len();
+        let after_ok = after_idx == bytes.len() || bytes[after_idx].is_ascii_whitespace();
+        if before_ok && after_ok {
+            return (text[..idx].trim(), Some(text[after_idx..].trim()));
+        }
+    }
+    (text.trim(), None)
+}
+
+/// Parse a hit condition expression: `== <n>`, `>= <n>`, or `% <n>`.
+pub fn parse_hit_condition(text: &str) -> Result<HitCondition, CommandError>
+{
+    let text = text.trim();
+    let (op, rest) = if let Some(rest) = text.strip_prefix("==") {
+        ("==", rest)
+    } else if let Some(rest) = text.strip_prefix(">=") {
+        (">=", rest)
+    } else if let Some(rest) = text.strip_prefix('%') {
+        ("%", rest)
+    } else {
+        return Err(CommandError::invalid("usage: hit <== | >= | %> <n>"));
+    };
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err(CommandError::invalid("usage: hit <== | >= | %> <n>"));
+    }
+    let count = parse_number(rest)?;
+    match op {
+        "==" => Ok(HitCondition::Equal(count)),
+        ">=" => Ok(HitCondition::GreaterOrEqual(count)),
+        "%" => {
+            if count == 0 {
+                return Err(CommandError::invalid("hit condition modulo must be at least 1"));
+            }
+            Ok(HitCondition::Multiple(count))
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// Parse `break` arguments: `<location> [hits <== | >= | %> <n>]`.
+fn parse_break_args(args: &str) -> Result<(BreakpointLocation, Option<HitCondition>), CommandError>
+{
+    let (location_text, hits_text) = split_hits_clause(args);
+    let location = parse_location(location_text)?;
+    let hit_condition = match hits_text {
+        Some(expr) => Some(parse_hit_condition(expr)?),
+        None => None,
+    };
+    Ok((location, hit_condition))
+}
+
 fn parse_id(command: &str, args: &str) -> Result<LogicalBreakpointId, CommandError>
 {
     if args.is_empty() {
@@ -68,27 +126,87 @@ impl ReplCommand for Break
 
     fn summary(&self) -> &'static str
     {
-        "add a breakpoint: break <file:line | function | *address>"
+        "add a breakpoint: break <file:line | function | *address> [hits <op> <n>]"
     }
 
     fn help(&self) -> &'static str
     {
-        "break <file:line | function | *address> (alias: b)\n\nAdd a breakpoint at:\n  <file>:<line>  a source \
+        "break <file:line | function | *address> [hits <== | >= | %> <n>] (alias: b)\n\nAdd a breakpoint at:\n  <file>:<line>  a source \
          line; <file> is a full path or its last components (main.rs, src/main.rs). A line with no code uses the \
          next line that has code, and says so. A trailing :<column> is accepted and ignored.\n  <function>     a Rust function path (parse, my_crate::parse, \
          Counter::bump); the breakpoint is after the function's prologue.\n  *<address>     a runtime address, as \
-         0x-prefixed hex or decimal.\nOne breakpoint can have several locations (generic instantiations, inlined \
-         copies); it stops at each, and is listed, disabled and deleted as one. Prints 'breakpoint <id> at \
-         <address>: <function> at <file>:<line>', or 'breakpoint <id>: <n> locations' followed by one line per \
-         location; a location in a shared library ends with ' in <library>'. Function and source breakpoints \
-         search the main executable first, then loaded shared libraries with debug info. Source breakpoints are \
-         resolved again when the program is relaunched."
+         0x-prefixed hex or decimal.\nAppend 'hits == <n>', 'hits >= <n>', or 'hits % <n>' to stop only when the hit \
+         count satisfies that condition (or set it later with 'condition'). One breakpoint can have several locations \
+         (generic instantiations, inlined copies); it stops at each, and is listed, disabled and deleted as one. \
+         Prints 'breakpoint <id> at <address>: <function> at <file>:<line>', or 'breakpoint <id>: <n> locations' \
+         followed by one line per location; a location in a shared library ends with ' in <library>'. Function and \
+         source breakpoints search the main executable first, then loaded shared libraries with debug info. Source \
+         breakpoints are resolved again when the program is relaunched."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        let location = parse_location(args)?;
-        let breakpoint = ctx.controller().set_breakpoint(location)?;
+        let (location, hit_condition) = parse_break_args(args)?;
+        let breakpoint = if hit_condition.is_some() {
+            ctx.controller().set_breakpoint_with_condition(location, hit_condition)?
+        } else {
+            ctx.controller().set_breakpoint(location)?
+        };
+        Ok(ResponseData::Breakpoint(Breakpoint::from(&breakpoint)))
+    }
+}
+
+/// `condition <id> hit <== | >= | %> <n>` or `condition <id> clear`: set or clear a
+/// breakpoint's hit condition.
+pub struct Condition;
+
+impl ReplCommand for Condition
+{
+    fn names(&self) -> &'static [&'static str]
+    {
+        &["condition", "cond"]
+    }
+
+    fn summary(&self) -> &'static str
+    {
+        "set or clear a breakpoint hit condition: condition <id> hit <== | >= | %> <n>"
+    }
+
+    fn help(&self) -> &'static str
+    {
+        "condition <id> hit <== | >= | %> <n> (alias: cond)\ncondition <id> clear\n\nSet a hit-count condition on \
+         breakpoint <id>:\n  == <n>  stop only on the n-th hit\n  >= <n>  stop on the n-th hit and every hit after\n  \
+         % <n>   stop on every n-th hit (n >= 1)\nUse 'condition <id> clear' (or 'none', or omit the condition) to \
+         stop on every hit again. Changing the condition keeps the current hit count."
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
+    {
+        let args = args.trim();
+        if args.is_empty() {
+            return Err(CommandError::invalid(
+                "usage: condition <id> hit <== | >= | %> <n> | condition <id> clear",
+            ));
+        }
+        let (id_text, rest) = match args.find(char::is_whitespace) {
+            Some(idx) => (&args[..idx], args[idx..].trim()),
+            None => (args, ""),
+        };
+        let id = LogicalBreakpointId::from_raw(parse_number(id_text)?);
+        let condition = if rest.is_empty() || rest == "clear" || rest == "none" {
+            None
+        } else if let Some(expr) = rest
+            .strip_prefix("hits")
+            .or_else(|| rest.strip_prefix("hit"))
+            .filter(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
+        {
+            Some(parse_hit_condition(expr)?)
+        } else {
+            return Err(CommandError::invalid(
+                "usage: condition <id> hit <== | >= | %> <n> | condition <id> clear",
+            ));
+        };
+        let breakpoint = ctx.controller().set_breakpoint_hit_condition(id, condition)?;
         Ok(ResponseData::Breakpoint(Breakpoint::from(&breakpoint)))
     }
 }
@@ -293,5 +411,46 @@ mod tests
         );
         assert_eq!(parse_location("4096"), Ok(BreakpointLocation::Address(Address::new(4096))));
         assert!(parse_location("2024/x.rs").is_err(), "no line: not a function, not an address");
+    }
+
+    #[test]
+    fn hit_conditions_parse()
+    {
+        assert_eq!(parse_hit_condition("== 5"), Ok(HitCondition::Equal(5)));
+        assert_eq!(parse_hit_condition("==5"), Ok(HitCondition::Equal(5)));
+        assert_eq!(parse_hit_condition(">= 3"), Ok(HitCondition::GreaterOrEqual(3)));
+        assert_eq!(parse_hit_condition("% 4"), Ok(HitCondition::Multiple(4)));
+        assert!(parse_hit_condition("% 0").is_err());
+        assert!(parse_hit_condition("!= 5").is_err());
+        assert!(parse_hit_condition("==").is_err());
+        assert!(parse_hit_condition("").is_err());
+    }
+
+    #[test]
+    fn break_args_parse_optional_hits_clause()
+    {
+        assert_eq!(
+            parse_break_args("loop_counter.rs:40 hits == 5"),
+            Ok((
+                BreakpointLocation::Line {
+                    file: "loop_counter.rs".into(),
+                    line: 40,
+                },
+                Some(HitCondition::Equal(5)),
+            ))
+        );
+        assert_eq!(
+            parse_break_args("tick hits >= 3"),
+            Ok((
+                BreakpointLocation::Function("tick".into()),
+                Some(HitCondition::GreaterOrEqual(3)),
+            ))
+        );
+        assert_eq!(
+            parse_break_args("hits"),
+            Ok((BreakpointLocation::Function("hits".into()), None))
+        );
+        assert!(parse_break_args("loop_counter.rs:40 hits").is_err());
+        assert!(parse_break_args("loop_counter.rs:40 hits % 0").is_err());
     }
 }

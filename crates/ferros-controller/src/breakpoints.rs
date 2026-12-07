@@ -219,6 +219,12 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
 {
     match request {
         Request::SetBreakpoint(location) => inspect::set_breakpoint(session, location).map(Response::Breakpoint),
+        Request::SetBreakpointWithCondition { location, hit_condition } => {
+            inspect::set_breakpoint_with_condition(session, location, hit_condition).map(Response::Breakpoint)
+        }
+        Request::SetBreakpointHitCondition { id, condition } => {
+            inspect::set_breakpoint_hit_condition(session, id, condition).map(Response::Breakpoint)
+        }
         Request::DeleteBreakpoint(id) => session.delete_breakpoint(id).map(|()| Response::Done),
         Request::EnableBreakpoint(id) => session.enable_logical_breakpoint(id).map(|()| Response::Done),
         Request::DisableBreakpoint(id) => session.disable_logical_breakpoint(id).map(|()| Response::Done),
@@ -245,6 +251,8 @@ pub(super) fn is_edit(request: &Request) -> bool
     matches!(
         request,
         Request::SetBreakpoint(_)
+            | Request::SetBreakpointWithCondition { .. }
+            | Request::SetBreakpointHitCondition { .. }
             | Request::DeleteBreakpoint(_)
             | Request::EnableBreakpoint(_)
             | Request::DisableBreakpoint(_)

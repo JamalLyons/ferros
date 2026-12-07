@@ -23,7 +23,9 @@ use ferros_core::backend::{DetachMode, LaunchSpec, LoadedImage, StopEvent};
 use ferros_core::error::DebuggerError;
 #[cfg(any(doc, test, feature = "test-util"))]
 use ferros_core::session::Session;
-use ferros_core::session::{BreakpointLocation, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, SessionState};
+use ferros_core::session::{
+    BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, ProcessOwnership, SessionState,
+};
 use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
 use ferros_core::values::{Path, ValueHandle, ValueNode};
 
@@ -226,6 +228,26 @@ pub enum Request
     /// Add a breakpoint ([`Session::set_breakpoint`]). Answered with
     /// [`Response::Breakpoint`].
     SetBreakpoint(BreakpointLocation),
+    /// Add a breakpoint with an optional hit condition
+    /// ([`Session::set_breakpoint_with_condition`]). Answered with
+    /// [`Response::Breakpoint`].
+    SetBreakpointWithCondition
+    {
+        /// Where to set the breakpoint.
+        location: BreakpointLocation,
+        /// When a hit stops the program; `None` stops on every hit.
+        hit_condition: Option<HitCondition>,
+    },
+    /// Set or clear a breakpoint's hit condition
+    /// ([`Session::set_breakpoint_hit_condition`]). Answered with
+    /// [`Response::Breakpoint`].
+    SetBreakpointHitCondition
+    {
+        /// The logical breakpoint to update.
+        id: LogicalBreakpointId,
+        /// The new hit condition, or `None` to clear it.
+        condition: Option<HitCondition>,
+    },
     /// Remove a breakpoint ([`Session::delete_breakpoint`]). Answered with
     /// [`Response::Done`].
     DeleteBreakpoint(LogicalBreakpointId),

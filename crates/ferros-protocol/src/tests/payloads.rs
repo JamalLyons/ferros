@@ -22,6 +22,7 @@ pub(super) fn pending_breakpoint() -> Breakpoint
         },
         enabled: true,
         hit_count: 0,
+        hit_condition: None,
         pending: Some("no process".into()),
         sites: Vec::new(),
     }

@@ -8,7 +8,9 @@
 
 use ferros_core::backend::StopEvent;
 use ferros_core::error::{DebuggerError, Result};
-use ferros_core::session::{BreakpointHit, BreakpointLocation, LogicalBreakpoint, Session, SourcePosition};
+use ferros_core::session::{
+    BreakpointHit, BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session, SourcePosition,
+};
 use ferros_core::types::{Address, ThreadId};
 use ferros_core::values::{FormatOptions, Path, PathError, ValueLocation, ValueNode, Variable, VariableKind};
 
@@ -113,13 +115,39 @@ pub struct StopDetails
 /// Add a breakpoint and return its record.
 pub(super) fn set_breakpoint(session: &mut Session, location: BreakpointLocation) -> Result<LogicalBreakpoint>
 {
-    let id = session.set_breakpoint(location)?;
+    set_breakpoint_with_condition(session, location, None)
+}
+
+/// Add a breakpoint with an optional hit condition and return its record.
+pub(super) fn set_breakpoint_with_condition(
+    session: &mut Session,
+    location: BreakpointLocation,
+    hit_condition: Option<HitCondition>,
+) -> Result<LogicalBreakpoint>
+{
+    let id = session.set_breakpoint_with_condition(location, hit_condition)?;
     session
         .logical_breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .cloned()
         .ok_or_else(|| DebuggerError::Io(std::io::Error::other("the new breakpoint disappeared")))
+}
+
+/// Update a breakpoint's hit condition and return its updated record.
+pub(super) fn set_breakpoint_hit_condition(
+    session: &mut Session,
+    id: LogicalBreakpointId,
+    condition: Option<HitCondition>,
+) -> Result<LogicalBreakpoint>
+{
+    session.set_breakpoint_hit_condition(id, condition)?;
+    session
+        .logical_breakpoints()
+        .iter()
+        .find(|breakpoint| breakpoint.id == id)
+        .cloned()
+        .ok_or_else(|| DebuggerError::Io(std::io::Error::other("the breakpoint disappeared")))
 }
 
 /// The selected frame's arguments and locals, rendered.

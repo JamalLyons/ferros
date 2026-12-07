@@ -1,5 +1,7 @@
 //! The `breakpoint` object, built from a `LogicalBreakpoint`.
 
+use std::fmt;
+
 use ferros_core::LogicalBreakpoint;
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +100,63 @@ impl From<&ferros_core::BreakpointSite> for BreakpointSite
     }
 }
 
+/// A hit-count condition on a breakpoint (`hit_condition`), tagged by `op`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum HitCondition
+{
+    /// Stop only on hit `count` (`== count`).
+    Equal
+    {
+        /// The target hit count.
+        count: u64,
+    },
+    /// Stop on hit `count` and every hit after (`>= count`).
+    GreaterOrEqual
+    {
+        /// The minimum hit count.
+        count: u64,
+    },
+    /// Stop on every `count`-th hit (`% count`).
+    Multiple
+    {
+        /// The divisor (at least 1).
+        count: u64,
+    },
+}
+
+impl From<ferros_core::HitCondition> for HitCondition
+{
+    fn from(condition: ferros_core::HitCondition) -> Self
+    {
+        match condition {
+            ferros_core::HitCondition::Equal(count) => Self::Equal { count },
+            ferros_core::HitCondition::GreaterOrEqual(count) => Self::GreaterOrEqual { count },
+            ferros_core::HitCondition::Multiple(count) => Self::Multiple { count },
+        }
+    }
+}
+
+impl From<HitCondition> for ferros_core::HitCondition
+{
+    fn from(condition: HitCondition) -> Self
+    {
+        match condition {
+            HitCondition::Equal { count } => Self::Equal(count),
+            HitCondition::GreaterOrEqual { count } => Self::GreaterOrEqual(count),
+            HitCondition::Multiple { count } => Self::Multiple(count),
+        }
+    }
+}
+
+impl fmt::Display for HitCondition
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        ferros_core::HitCondition::from(*self).fmt(f)
+    }
+}
+
 /// A logical breakpoint (`breakpoint`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Breakpoint
@@ -110,6 +169,10 @@ pub struct Breakpoint
     pub enabled: bool,
     /// Stops across its sites while enabled.
     pub hit_count: u64,
+    /// When a hit stops the program; absent when every hit stops (added after v1 shipped;
+    /// readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_condition: Option<HitCondition>,
     /// `null` when resolved; otherwise why it is not.
     pub pending: Option<String>,
     /// Its resolved traps.
@@ -125,6 +188,7 @@ impl From<&LogicalBreakpoint> for Breakpoint
             location: BreakpointLocation::from(&breakpoint.location),
             enabled: breakpoint.enabled,
             hit_count: breakpoint.hit_count,
+            hit_condition: breakpoint.hit_condition.map(HitCondition::from),
             pending: breakpoint.pending.clone(),
             sites: breakpoint.sites.iter().map(BreakpointSite::from).collect(),
         }

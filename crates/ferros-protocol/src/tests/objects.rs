@@ -172,6 +172,7 @@ fn breakpoint_object()
         },
         enabled: true,
         hit_count: 1,
+        hit_condition: None,
         pending: None,
         sites: vec![BreakpointSite {
             address: HexAddress(0x1_0000_3e10),
@@ -206,6 +207,7 @@ fn breakpoint_object()
         },
         enabled: true,
         hit_count: 0,
+        hit_condition: None,
         pending: Some("no process".into()),
         sites: Vec::new(),
     };
@@ -213,6 +215,12 @@ fn breakpoint_object()
         &pending,
         r#"{"id":3,"location":{"kind":"line","file":"lib.rs","line":1},"enabled":true,"hit_count":0,"pending":"no process","sites":[]}"#,
     );
+    golden(&crate::HitCondition::Equal { count: 5 }, r#"{"op":"equal","count":5}"#);
+    golden(
+        &crate::HitCondition::GreaterOrEqual { count: 3 },
+        r#"{"op":"greater_or_equal","count":3}"#,
+    );
+    golden(&crate::HitCondition::Multiple { count: 4 }, r#"{"op":"multiple","count":4}"#);
 }
 
 fn sample_frame() -> Frame

@@ -705,8 +705,10 @@ pub fn ferros_core::session::Session::pid(&self) -> core::option::Option<ferros_
 pub fn ferros_core::session::Session::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<u8>>
 pub fn ferros_core::session::Session::read_registers(&mut self) -> ferros_core::error::Result<ferros_core::Registers>
 pub fn ferros_core::session::Session::read_registers_for(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<ferros_core::Registers>
+pub fn ferros_core::session::Session::scheduler_locking(&self) -> bool
 pub fn ferros_core::session::Session::select_thread(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::selected_thread(&self) -> core::option::Option<ferros_core::ThreadId>
+pub fn ferros_core::session::Session::set_scheduler_locking(&mut self, bool)
 pub fn ferros_core::session::Session::state(&self) -> ferros_core::session::SessionState
 pub fn ferros_core::session::Session::stop_generation(&self) -> u64
 pub fn ferros_core::session::Session::threads(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ThreadId>>
@@ -1652,8 +1654,10 @@ pub fn ferros_core::session::Session::pid(&self) -> core::option::Option<ferros_
 pub fn ferros_core::session::Session::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<u8>>
 pub fn ferros_core::session::Session::read_registers(&mut self) -> ferros_core::error::Result<ferros_core::Registers>
 pub fn ferros_core::session::Session::read_registers_for(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<ferros_core::Registers>
+pub fn ferros_core::session::Session::scheduler_locking(&self) -> bool
 pub fn ferros_core::session::Session::select_thread(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::selected_thread(&self) -> core::option::Option<ferros_core::ThreadId>
+pub fn ferros_core::session::Session::set_scheduler_locking(&mut self, bool)
 pub fn ferros_core::session::Session::state(&self) -> ferros_core::session::SessionState
 pub fn ferros_core::session::Session::stop_generation(&self) -> u64
 pub fn ferros_core::session::Session::threads(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ThreadId>>

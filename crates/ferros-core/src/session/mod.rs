@@ -154,6 +154,9 @@ pub struct Session
     /// Exit images found in this process (see `exits`), each read once.
     exit_images: Vec<exits::ExitImage>,
     interrupt_requested: bool,
+    /// Whether source steps keep every other thread suspended while running over a call
+    /// (see [`Session::set_scheduler_locking`]).
+    scheduler_locking: bool,
     /// A backend `wait` error met while `resume` drove a step-over, returned by the
     /// next `wait`.
     deferred_error: Option<DebuggerError>,
@@ -361,6 +364,7 @@ impl Session
             handler_exits: None,
             exit_images: Vec::new(),
             interrupt_requested: false,
+            scheduler_locking: false,
             deferred_error: None,
             stale_step: None,
             carried_signals: Vec::new(),
@@ -393,6 +397,28 @@ impl Session
         self.exit_images.clear();
         self.invalidate_stack_cache();
         self
+    }
+
+    /// Keep every other thread suspended for the whole of a source step (`on`), or only
+    /// during its instruction steps (`off`, the default).
+    ///
+    /// By default [`step_over`](Self::step_over), [`step_into`](Self::step_into) and
+    /// [`step_out`](Self::step_out) let every other thread run while the stepping thread
+    /// runs over a call or back to its caller, so a call that waits for another thread
+    /// returns. With locking on, the other threads stay where they are, and a call that
+    /// waits for one of them blocks until [`interrupt`](Self::interrupt). The setting
+    /// applies to source steps started after it changes, and survives a new process.
+    pub fn set_scheduler_locking(&mut self, on: bool)
+    {
+        self.scheduler_locking = on;
+    }
+
+    /// Whether source steps keep every other thread suspended throughout (see
+    /// [`set_scheduler_locking`](Self::set_scheduler_locking)).
+    #[must_use]
+    pub fn scheduler_locking(&self) -> bool
+    {
+        self.scheduler_locking
     }
 
     /// The current stop's number: raised by every stop the backend reports, internal

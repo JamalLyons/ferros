@@ -263,12 +263,11 @@ pub(crate) fn handler_stopped_process() -> MockBackend
         .with_region(INTERRUPTED, "r-x", vec![0; 64])
 }
 
-/// The continue `step_out` from `in_callee` issues: only the stepping thread runs.
+/// The continue `step_out` from `in_callee` issues: every thread runs while the stepping
+/// thread runs back to its caller (#585).
 pub(crate) fn step_out_continue() -> ResumeRequest
 {
-    use ferros_core::backend::ThreadAction;
-
-    ResumeRequest::all(ThreadAction::Suspend).with_thread(THREAD, ThreadAction::Continue)
+    ResumeRequest::continue_all()
 }
 
 /// A breakpoint stop of `thread` at `pc`, where no trap is armed: a private trap that an

@@ -35,6 +35,9 @@ pub(super) struct LinePlan
     call: Option<(Address, Address)>,
     prologue_end: Option<Address>,
     run_to: Option<RunTo>,
+    /// Whether other threads stay suspended while the thread runs to a return trap
+    /// ([`Session::set_scheduler_locking`]), fixed when the step starts.
+    lock_peers: bool,
     /// Traps on non-local exits, armed while a call runs to its return.
     exits: Option<ExitHooks>,
     /// The step ended but some sites still need restoring.
@@ -51,6 +54,18 @@ impl LinePlan
                 .as_ref()
                 .is_some_and(|site| site.id == id && !matches!(site.owner, SiteOwner::User))
                 || self.exits.as_ref().is_some_and(|exits| exits.cleanup_pending_at(id)))
+    }
+
+    /// Whether `address` is one of this plan's private traps (not a user breakpoint's
+    /// site): the return trap or an exit trap.
+    fn private_site_at(&self, address: Address) -> bool
+    {
+        !self.cleanup_pending
+            && (self
+                .run_to
+                .as_ref()
+                .is_some_and(|site| site.address == address && !matches!(site.owner, SiteOwner::User))
+                || self.exits.as_ref().is_some_and(|exits| exits.private_hook_at(address)))
     }
 
     pub(super) fn claim_site(&mut self, id: BreakpointId)
@@ -70,9 +85,16 @@ impl Session
 {
     /// Advance the selected thread to the next source line, stepping over calls.
     ///
-    /// Other threads remain suspended for the entire operation, including while a
-    /// temporary return breakpoint runs the selected thread freely. Calls that wait
-    /// for another thread can therefore block; use [`interrupt`](Self::interrupt).
+    /// Instruction steps run the selected thread alone. While a temporary return
+    /// breakpoint runs it over a call, every other thread runs too (threads created
+    /// meanwhile included), so a call that waits for another thread (a join, a thread
+    /// pool, a channel) returns. A peer whose held signal is still undelivered stays
+    /// suspended. Only the stepping thread at its own frame ends the run: another thread
+    /// that reaches the return or exit traps is stepped over them, unreported. Any other
+    /// stop of any thread (a user breakpoint, a signal, a fault) ends the step and is
+    /// reported. With [`set_scheduler_locking`](Self::set_scheduler_locking) every other
+    /// thread stays suspended throughout, and a call that waits for one of them blocks
+    /// until [`interrupt`](Self::interrupt).
     /// The session becomes running; [`wait`](Self::wait) reports `SingleStep` at the
     /// new line, a user breakpoint, another intervening stop, or process exit.
     /// Without line information at the starting pc this executes one instruction.
@@ -104,8 +126,7 @@ impl Session
         self.step_over_for(thread)
     }
 
-    /// Advance `thread` to the next source line, stepping over calls, leaving every other
-    /// thread suspended.
+    /// Advance `thread` to the next source line, stepping over calls.
     ///
     /// Follows the same policy as [`step_over`](Self::step_over), except that `thread`
     /// rather than the selected thread is stepped. `thread`'s held signal is discarded once
@@ -126,8 +147,9 @@ impl Session
     ///
     /// Stops after the callee's prologue, found from the function whose code holds the
     /// callee's first instruction (so trait methods and closures are entered too). Calls
-    /// without line information are run to their return address. Other threads stay suspended, with the same blocking,
-    /// stop reporting and no-line fallback policy as [`step_over`](Self::step_over).
+    /// without line information are run to their return address. Other threads run
+    /// only while a call is run to its return, with the same thread, stop reporting and
+    /// no-line fallback policy as [`step_over`](Self::step_over).
     ///
     /// # Errors
     ///
@@ -139,8 +161,7 @@ impl Session
         self.step_into_for(thread)
     }
 
-    /// Advance `thread` into a call that has source information, leaving every other
-    /// thread suspended.
+    /// Advance `thread` into a call that has source information.
     ///
     /// Follows the same policy as [`step_into`](Self::step_into), except that `thread`
     /// rather than the selected thread is stepped.
@@ -157,8 +178,9 @@ impl Session
     /// recursive invocations of the same return address. Inside an inlined frame this
     /// returns to the physical caller, past the inlined function's own caller.
     ///
-    /// Other threads stay suspended. [`wait`](Self::wait) reports `SingleStep` at
-    /// the return pc, a user breakpoint, another intervening stop, or process exit.
+    /// Other threads run meanwhile, as while [`step_over`](Self::step_over) runs over a
+    /// call. [`wait`](Self::wait) reports `SingleStep` at the return pc, a user
+    /// breakpoint, another intervening stop, or process exit.
     ///
     /// # Errors
     ///
@@ -171,7 +193,7 @@ impl Session
         self.step_out_for(thread)
     }
 
-    /// Run `thread` to its caller, leaving every other thread suspended.
+    /// Run `thread` to its caller.
     ///
     /// Follows the same policy as [`step_out`](Self::step_out), except that `thread`
     /// rather than the selected thread is stepped out.
@@ -227,6 +249,7 @@ impl Session
             call: None,
             prologue_end: None,
             run_to: None,
+            lock_peers: self.scheduler_locking,
             exits: None,
             cleanup_pending: false,
         };
@@ -311,9 +334,9 @@ impl Session
                 self.arm_exit_hooks(&mut plan.exits, plan.thread)?;
             }
             // start_continue also executes a restored instruction if the call itself is
-            // at a user breakpoint. Its final request still holds every peer thread.
-            let started = self
-                .start_continue(ResumeRequest::all(ThreadAction::Suspend).with_thread(plan.thread, ThreadAction::Continue));
+            // at a user breakpoint (or a running peer is at one), each alone.
+            let request = self.run_over_request(plan.thread, plan.lock_peers);
+            let started = self.start_continue(request);
             match started {
                 Err(error) if super::stepping::is_stop_pending(&error) => {
                     // A stop arrived after the drain above and nothing ran: put the plan
@@ -352,20 +375,36 @@ impl Session
         Ok(())
     }
 
-    /// Continue `thread` alone, the other threads suspended, while a line step waits for
-    /// its return trap: `None` once the continue starts, or the stop to report instead.
+    /// The resume that runs `thread` while a line step waits for its return trap: every
+    /// thread but those holding an undelivered signal, or `thread` alone with `lock_peers`.
+    /// A peer that keeps its held signal stays suspended so the signal is not discarded.
+    fn run_over_request(&self, thread: ThreadId, lock_peers: bool) -> ResumeRequest
+    {
+        if lock_peers {
+            return ResumeRequest::all(ThreadAction::Suspend).with_thread(thread, ThreadAction::Continue);
+        }
+        self.carried_signals
+            .iter()
+            .filter(|(held, _)| *held != thread)
+            .fold(ResumeRequest::continue_all(), |request, (held, _)| {
+                request.with_thread(*held, ThreadAction::Suspend)
+            })
+    }
+
+    /// Continue `thread` (see `run_over_request`) while a line step waits for its return
+    /// trap: `None` once the continue starts, or the stop to report instead.
     /// A stop that comes first (still queued, or one the backend refuses the continue
     /// for) is reported, unless it belongs to no request: a breakpoint stop of a private
     /// trap that is gone or an abandoned step's late completion (see `pending_event` and
     /// `refusal`). The continue is then tried again.
-    fn continue_line_thread(&mut self, thread: ThreadId) -> Result<Option<StopEvent>>
+    fn continue_line_thread(&mut self, thread: ThreadId, lock_peers: bool) -> Result<Option<StopEvent>>
     {
         loop {
             if let Some(event) = self.pending_event()? {
                 return Ok(Some(event));
             }
-            let started =
-                self.start_continue(ResumeRequest::all(ThreadAction::Suspend).with_thread(thread, ThreadAction::Continue));
+            let request = self.run_over_request(thread, lock_peers);
+            let started = self.start_continue(request);
             match started {
                 Err(error) if super::stepping::is_stop_pending(&error) => match self.refusal()? {
                     Refusal::Stop(event) => return Ok(Some(event)),
@@ -444,7 +483,19 @@ impl Session
             }
             ExitStep::Lost => {}
         }
-        self.continue_line_thread(thread)
+        self.run_on(plan)
+    }
+
+    /// Run the plan's thread on toward its return trap (see `continue_line_thread`). A stop
+    /// that comes first is the plan's to judge, as if `wait` had delivered it: with other
+    /// threads running, it can be the stepping thread's own arrival at the trap, queued
+    /// behind another thread's stop there.
+    fn run_on(&mut self, plan: &mut LinePlan) -> Result<Option<StopEvent>>
+    {
+        match self.continue_line_thread(plan.thread, plan.lock_peers)? {
+            Some(event) => self.line_stopped(plan, event),
+            None => Ok(None),
+        }
     }
 
     /// Release the plan's temporary sites after another error, keeping that error: a
@@ -564,6 +615,23 @@ impl Session
             self.step_instruction(thread)?;
             return Ok(None);
         }
+        // Another thread, running while this one runs over a call, reached one of the
+        // plan's private traps: step it over (`start_continue` does) and run on.
+        if let StopEvent::Breakpoint { thread, pc } = event
+            && thread != plan.thread
+            && plan.private_site_at(self.arch()?.pc_after_trap(pc))
+        {
+            if self.interrupt_requested {
+                return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
+            }
+            // A thread born during the run is not in the list yet; `start_continue` steps
+            // over traps only for the threads it knows.
+            if !self.threads.contains(&thread) {
+                let threads = self.backend.threads()?;
+                self.update_threads(threads);
+            }
+            return self.run_on(plan);
+        }
         if plan.exits.as_ref().is_some_and(ExitHooks::leaving) && event == (StopEvent::SingleStep { thread: plan.thread }) {
             return self.exit_stepped_in_line(plan);
         }
@@ -582,7 +650,7 @@ impl Session
                     }
                     // The same instruction in a deeper recursive frame. Step off
                     // the private trap and continue waiting for the guarded frame.
-                    return self.continue_line_thread(thread);
+                    return self.run_on(plan);
                 }
                 if plan.mode == Mode::Out {
                     return Ok(Some(StopEvent::SingleStep { thread }));

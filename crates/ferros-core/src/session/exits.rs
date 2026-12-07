@@ -129,7 +129,7 @@ impl ExitHooks
     }
 
     /// Whether `address` is one of these private traps (not a user breakpoint's site).
-    fn private_hook_at(&self, address: Address) -> bool
+    pub(super) fn private_hook_at(&self, address: Address) -> bool
     {
         self.hooks
             .iter()

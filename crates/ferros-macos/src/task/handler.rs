@@ -230,24 +230,19 @@ impl MacOSBackend
             drop(saved);
         }
 
-        // If the loop holds exceptions (a pending stop, kept records, or a batch held
-        // behind a failed task_suspend, #191) let it reply, answer the exceptions still
-        // queued on the port and exit before the port is destroyed: a message destroyed
-        // with the port is an unhandled exception. Otherwise it is blocked receiving,
-        // and destroying the port is what wakes it.
-        let holds_exception = {
-            let shared = lock_shared(&self.exception_state);
-            shared.pending_exception || !shared.held.is_empty() || shared.held_unsuspended || shared.interrupt_suspend
-        };
-        if let Some(tx) = self.exception_commands.take()
-            && tx.send(ExceptionLoopCommand::Shutdown).is_ok()
-        {
-            exception::wake_loop(self.exception_port);
-        }
+        // Always let the loop see `Shutdown`, reply to held exceptions, and drain any
+        // exceptions still queued on the port before destroying it: a message destroyed
+        // with the port is an unhandled exception, which can kill a released target.
+        // Only fall back to destroying the port first if sending `Shutdown` or waking
+        // the loop failed.
+        let woke = self
+            .exception_commands
+            .take()
+            .is_some_and(|tx| tx.send(ExceptionLoopCommand::Shutdown).is_ok() && exception::wake_loop(self.exception_port));
         if parked {
             self.reply_faults.unpark_loop();
         }
-        if holds_exception && let Some(handle) = self.exception_thread.take() {
+        if woke && let Some(handle) = self.exception_thread.take() {
             let _ = handle.join();
         }
 

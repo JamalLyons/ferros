@@ -1417,6 +1417,65 @@ fn exception_queued_just_before_detach_teardown_is_answered()
     });
 }
 
+/// An exception queued on the exception port when `stop_exception_handler` runs with no
+/// held exception (`holds_exception == false`, such as tearing down after a failed
+/// `PT_ATTACHEXC` while another debugger traces the target) must still be answered before
+/// the port is destroyed (#608). Otherwise the destroyed exception message becomes an
+/// unhandled `EXC_BREAKPOINT`, which the kernel turns into `SIGTRAP`.
+#[test]
+fn exception_queued_before_teardown_without_held_exception_is_answered()
+{
+    let _ipc = shared();
+    harness::run(|t| {
+        let mut target = t.spawn(&fixture!("hot_loop"), &[&HOT_THREADS.to_string()]);
+        let pid = target.pid();
+        wait_for_threads(pid, HOT_THREADS);
+
+        let mut owner = MacOSBackend::new().expect("owner backend");
+        ferros_core::Backend::attach(&mut owner, pid).expect("owner attach");
+        ferros_core::Backend::resume(&mut owner, &ResumeRequest::continue_all()).expect("owner resume");
+
+        // A second attach installs its own exception port and then fails `PT_ATTACHEXC`
+        // (EBUSY), tearing down `stop_exception_handler(true)` with no held exception.
+        let mut intruder = MacOSBackend::new().expect("intruder backend");
+        let faults = intruder.reply_fault_injector();
+        faults.queue_exception_before_next_teardown();
+        let err = ferros_core::Backend::attach(&mut intruder, pid)
+            .expect_err("second attach should fail while another debugger traces the target");
+        assert!(
+            faults.exception_was_queued_before_teardown(),
+            "the hook did not queue a real exception before teardown (attach error: {err})"
+        );
+        drop(intruder);
+
+        // If the queued single-step EXC_BREAKPOINT was destroyed with the port, XNU turns
+        // it into SIGTRAP, which stops the traced target on `owner` (or kills it).
+        let stop = ferros_core::Backend::wait(&mut owner, Some(Duration::from_millis(300)))
+            .expect("owner wait after failed second attach");
+        assert_eq!(
+            stop, None,
+            "the queued exception was destroyed unhandled and delivered a signal to the target: {stop:?}"
+        );
+
+        ferros_core::Backend::interrupt(&mut owner).expect("owner interrupt");
+        let interrupted = ferros_core::Backend::wait(&mut owner, Some(STOP_TIMEOUT)).expect("owner wait for interrupt");
+        assert!(
+            matches!(interrupted, Some(StopEvent::Interrupted { .. })),
+            "expected interrupt stop on owner, got {interrupted:?}"
+        );
+        ferros_core::Backend::detach(&mut owner, ferros_core::DetachMode::Resume).expect("owner detach");
+        drop(owner);
+
+        std::thread::sleep(Duration::from_millis(200));
+        let status = target.try_wait().expect("target status");
+        assert!(
+            status.is_none(),
+            "the target ended ({status:?}): the exception queued before teardown was destroyed unhandled"
+        );
+        assert_runs(pid.0);
+    });
+}
+
 /// Spinning threads of the `hot_loop` targets below, main included.
 const HOT_THREADS: usize = 4;
 

@@ -279,7 +279,6 @@ fn build_shared_lib_fixture(out_dir: &Path)
         "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-shared_lib={}",
         binary.display()
     );
-    println!("cargo::rustc-env=FERROS_FIXTURE_SHARED_LIBRARY={}", library.display());
 }
 
 /// A `rustc` release, as `rustc -vV` reports it.

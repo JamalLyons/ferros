@@ -259,3 +259,53 @@ fn disconnect_with_suspend_debuggee_leaves_a_launched_program_stopped()
         }
     });
 }
+
+/// #609: when detach fails, `disconnect` with `terminateDebuggee: false` answers an error
+/// and keeps the session, so the launched program the client asked to keep is not killed
+/// on the way out. The program unmaps the page of a function holding a breakpoint, so
+/// detach cannot restore that trap. A second `disconnect` that terminates still works.
+#[test]
+fn failed_detach_keeps_the_debuggee_and_the_session()
+{
+    use std::time::Duration;
+
+    run(|t| {
+        let tag = t.tag();
+        let mut dap = DapClient::start();
+
+        assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+        let launch = dap.request(
+            "launch",
+            json!({"program": fixture!("soft_faults").path(), "args": ["--unmap-code", tag.as_str()]}),
+        );
+        assert_eq!(launch["success"], true, "{launch}");
+        let set = dap.request("setFunctionBreakpoints", json!({"breakpoints": [{"name": "unmapped_code"}]}));
+        assert_eq!(set["body"]["breakpoints"][0]["verified"], true, "{set}");
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+        let output = dap.wait_event("output");
+        assert!(
+            output["body"]["output"].as_str().is_some_and(|o| o.starts_with("unmapped: ")),
+            "{output}"
+        );
+        let pids = harness::tagged_pids(tag.as_str());
+        assert_eq!(pids.len(), 1, "one launched program: {pids:?}");
+        let pid = pids[0];
+
+        let disconnect = dap.request("disconnect", json!({"terminateDebuggee": false}));
+        assert_eq!(disconnect["success"], false, "{disconnect}");
+        assert!(
+            !dap.received().iter().any(|message| message["event"] == "terminated"),
+            "{:#?}",
+            dap.received()
+        );
+        // A server that ended would release (kill) the program now.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!harness::process_is_gone(pid), "the debuggee was killed");
+        let threads = dap.request("threads", Value::Null);
+        assert_eq!(threads["success"], true, "the session ended: {threads}");
+
+        let terminate = dap.request("disconnect", json!({"terminateDebuggee": true}));
+        assert_eq!(terminate["success"], true, "{terminate}");
+        dap.wait_event("terminated");
+    });
+}

@@ -209,8 +209,11 @@ directory, so the table does not list it).
   `EXC_SOFTWARE` exception with code `EXC_UNIX_ABORT` (not a Unix signal) to the task's
   exception handler and prints `exception reply: <code>` once answered. `--guard-page`
   maps a page of `0xa5` bytes followed by a `PROT_NONE` page, prints
-  `boundary: 0x<protected page>` and sleeps. Used by `tests/exceptions.rs` (issue #244)
-  and `tests/native/memory_reads.rs` (issue #290).
+  `boundary: 0x<protected page>` and sleeps. `--unmap-code` unmaps the page of
+  `unmapped_code` (alone in segment `__UNMAPPED`, never called), prints
+  `unmapped: 0x<page>` and sleeps, so a breakpoint planted there cannot be restored at
+  detach. Used by `tests/exceptions.rs` (issue #244), `tests/native/memory_reads.rs`
+  (issue #290) and `tests/native/dap.rs` (issue #609).
 - `ferros-fixture-read_line`: Reads one line from stdin (marker `read_stdin`) and prints `read: <line>`,
   or `read: <eof>` at end of file. Used by `tests/native/cli.rs` to check which stdin `ferros launch` gives
   the program (issue #95).

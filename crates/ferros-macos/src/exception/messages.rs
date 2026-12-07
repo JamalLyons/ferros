@@ -16,16 +16,21 @@ pub(super) const WAKE_LOOP_ID: i32 = 0x6665_7272;
 /// Wake the exception loop out of its receive on `exception_port`, so it takes a command
 /// just sent to it at once.
 ///
+/// Returns `true` when the loop is guaranteed to wake and observe the command: either
+/// the wake message was queued (`MACH_MSG_SUCCESS`), or the send timed out
+/// (`MACH_SEND_TIMED_OUT`), which means the port's queue is already full and therefore
+/// non-empty so the loop cannot stay blocked receiving. Returns `false` when
+/// `exception_port` is null or any other send error occurred.
+///
 /// While a stop is pending the loop alternates between a bounded receive and a check of
 /// its commands. Without a wake, every `Continue` (and so every resume and instruction
 /// step) waited for that receive to time out (issue #160). The send never blocks: a full
-/// queue already wakes the loop. A failure only loses the wake, and the loop then takes
-/// the command when its receive times out.
+/// queue already wakes the loop.
 #[cfg(target_os = "macos")]
-pub(crate) fn wake_loop(exception_port: mach_port_t)
+pub(crate) fn wake_loop(exception_port: mach_port_t) -> bool
 {
     if exception_port == MACH_PORT_NULL {
-        return;
+        return false;
     }
     let mut wake = mach_msg_header_t {
         msgh_bits: MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0),
@@ -49,9 +54,11 @@ pub(crate) fn wake_loop(exception_port: mach_port_t)
             MACH_PORT_NULL,
         )
     };
-    if kr != MACH_MSG_SUCCESS {
-        debug!("could not wake the exception loop: mach_msg returned {kr:#x}");
+    if kr == MACH_MSG_SUCCESS || kr == MACH_SEND_TIMED_OUT {
+        return true;
     }
+    debug!("could not wake the exception loop: mach_msg returned {kr:#x}");
+    false
 }
 
 /// Request message of `mach_exception_raise` (MIG id 2405), which the kernel sends for
@@ -587,6 +594,40 @@ mod tests
             unsafe { crate::ffi::mach_port_type(task, reply, &mut port_type) },
             KERN_SUCCESS,
             "failed send leaked the reply's dead-name reference"
+        );
+    }
+
+    #[test]
+    fn wake_loop_reports_whether_the_loop_will_wake()
+    {
+        use mach2::mach_port::{mach_port_allocate, mach_port_destroy, mach_port_insert_right};
+        use mach2::message::MACH_MSG_TYPE_MAKE_SEND;
+        use mach2::port::MACH_PORT_RIGHT_RECEIVE;
+
+        assert!(!wake_loop(MACH_PORT_NULL));
+
+        let task = unsafe { mach_task_self() };
+        let mut port = MACH_PORT_NULL;
+        unsafe {
+            assert_eq!(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &mut port), KERN_SUCCESS);
+            assert_eq!(
+                mach_port_insert_right(task, port, port, MACH_MSG_TYPE_MAKE_SEND),
+                KERN_SUCCESS
+            );
+        }
+
+        // Default Mach port queue limit is small (typically 5); sending more than that
+        // covers both `MACH_MSG_SUCCESS` and `MACH_SEND_TIMED_OUT` (queue full).
+        for _ in 0..16 {
+            assert!(wake_loop(port), "wake_loop must report true when queued or full");
+        }
+
+        unsafe {
+            assert_eq!(mach_port_destroy(task, port), KERN_SUCCESS);
+        }
+        assert!(
+            !wake_loop(port),
+            "wake_loop must report false once the port has been destroyed"
         );
     }
 }

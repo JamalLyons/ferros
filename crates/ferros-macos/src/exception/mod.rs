@@ -85,7 +85,7 @@
 //! is held at most once per batch, and a failed signal suppression is retried with the
 //! suspend but reported once. Only a fresh exception, whose reply is outstanding, can
 //! be a handshake's private SIGSTOP: an answered client SIGSTOP of the batch is a
-//! client signal. Shutdown joins the loop whenever it holds records, and the loop takes
+//! client signal. Shutdown joins the loop whenever the wake succeeds, and the loop takes
 //! commands in every state, so it answers what is queued before its port is destroyed.
 //!
 //! ## Held signals and retained thread rights
@@ -157,8 +157,9 @@ use mach2::kern_return::{KERN_FAILURE, KERN_SUCCESS, kern_return_t};
 use mach2::message::{
     MACH_MSG_SUCCESS, MACH_MSG_TIMEOUT_NONE, MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_MSGH_BITS,
     MACH_MSGH_BITS_COMPLEX, MACH_RCV_INVALID_NAME, MACH_RCV_MSG, MACH_RCV_PORT_DIED, MACH_RCV_TIMEOUT,
-    MACH_SEND_INVALID_DEST, MACH_SEND_MSG, MACH_SEND_TIMEOUT, mach_msg, mach_msg_body_t, mach_msg_destroy,
-    mach_msg_header_t, mach_msg_port_descriptor_t, mach_msg_return_t, mach_msg_size_t, mach_msg_type_number_t,
+    MACH_SEND_INVALID_DEST, MACH_SEND_MSG, MACH_SEND_TIMED_OUT, MACH_SEND_TIMEOUT, mach_msg, mach_msg_body_t,
+    mach_msg_destroy, mach_msg_header_t, mach_msg_port_descriptor_t, mach_msg_return_t, mach_msg_size_t,
+    mach_msg_type_number_t,
 };
 #[cfg(target_os = "macos")]
 use mach2::ndr::NDR_record;

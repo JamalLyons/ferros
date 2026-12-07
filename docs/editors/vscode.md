@@ -69,4 +69,5 @@ Use `"type": "ferros"` in `.vscode/launch.json`:
 
 - `ferros dap` requires `linesStartAt1: true` and `columnsStartAt1: true` in `initialize` (VS Code's default).
 - Function breakpoints and hover `evaluate` (`values::path` expressions) are supported; conditional breakpoints, hit counts, and logpoints are not.
+- Tick **Rust panic** under Breakpoints to stop when the program panics (the `rust-panic` exception filter); the stop shows the panic message.
 - For adapter debugging, `ferros dap --port <PORT>` listens on `127.0.0.1:<PORT>` instead of stdio.

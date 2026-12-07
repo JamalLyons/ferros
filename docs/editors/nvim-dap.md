@@ -52,4 +52,5 @@ dap.configurations.rust = {
 
 - `ferros dap` requires `linesStartAt1: true` and `columnsStartAt1: true` in `initialize` (`nvim-dap`'s default).
 - Function breakpoints and hover `evaluate` (`values::path` expressions) are supported; conditional breakpoints, hit counts, and logpoints are not.
+- Stop when the program panics with the `rust-panic` exception filter: `require("dap").set_exception_breakpoints({ "rust-panic" })`, or choose "Rust panic" from `set_exception_breakpoints()` with no arguments. `exceptionInfo` gives the panic message.
 - Debuggee stdout/stderr are captured and sent to the DAP Debug Console as `output` events; stdin for launched programs is `/dev/null`.

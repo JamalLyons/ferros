@@ -12,7 +12,7 @@
 //! - [`requests`]: arguments of the requests the server handles, and [`Capabilities`].
 //! - [`events`]: event bodies, including the `StopEvent` to `stopped` mapping.
 //! - [`breakpoints`]: breakpoint and execution-control arguments, their response bodies
-//!   and the `breakpoint` event body.
+//!   and the `breakpoint` event body; `exceptionInfo`.
 //! - [`inspect`]: `stackTrace`, `scopes`, `variables` and `evaluate` arguments and
 //!   response bodies.
 //!
@@ -30,9 +30,10 @@ pub mod requests;
 mod tests;
 
 pub use breakpoints::{
-    Breakpoint, BreakpointEventBody, BreakpointEventReason, ContinueResponseBody, FunctionBreakpoint,
-    SetBreakpointsArguments, SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments,
-    Source, SourceBreakpoint, ThreadArguments,
+    Breakpoint, BreakpointEventBody, BreakpointEventReason, ContinueResponseBody, ExceptionBreakMode,
+    ExceptionInfoArguments, ExceptionInfoResponseBody, FunctionBreakpoint, RUST_PANIC_FILTER, SetBreakpointsArguments,
+    SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments, Source, SourceBreakpoint,
+    ThreadArguments,
 };
 pub use events::{
     ContinuedEventBody, ExitedEventBody, OutputCategory, OutputEventBody, StoppedEventBody, StoppedReason, Thread,

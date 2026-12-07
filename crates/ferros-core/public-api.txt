@@ -671,6 +671,7 @@ pub ferros_core::session::BreakpointHit::site: ferros_core::BreakpointSite
 pub ferros_core::session::BreakpointHit::thread: ferros_core::ThreadId
 pub struct ferros_core::session::BreakpointSite
 pub ferros_core::session::BreakpointSite::address: ferros_core::Address
+pub ferros_core::session::BreakpointSite::image: core::option::Option<std::path::PathBuf>
 pub ferros_core::session::BreakpointSite::position: ferros_core::SourcePosition
 pub struct ferros_core::session::LogicalBreakpoint
 pub ferros_core::session::LogicalBreakpoint::enabled: bool
@@ -1519,6 +1520,7 @@ impl ferros_core::breakpoints::BreakpointInfo
 pub fn ferros_core::breakpoints::BreakpointInfo::new(ferros_core::breakpoints::BreakpointId, ferros_core::Address, ferros_core::breakpoints::BreakpointKind) -> Self
 pub struct ferros_core::BreakpointSite
 pub ferros_core::BreakpointSite::address: ferros_core::Address
+pub ferros_core::BreakpointSite::image: core::option::Option<std::path::PathBuf>
 pub ferros_core::BreakpointSite::position: ferros_core::SourcePosition
 pub struct ferros_core::BuildId
 impl ferros_core::BuildId

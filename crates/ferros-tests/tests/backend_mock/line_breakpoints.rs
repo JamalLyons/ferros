@@ -328,3 +328,117 @@ fn stack_trace_and_symbolicate_enumerate_images_once_per_call()
         assert_eq!(enumerations(&mock), 1, "one image enumeration for symbolicating {address}");
     }
 }
+
+/// Issue #598: two images, the main executable's at `EXECUTABLE` with `exe_file` at line
+/// 3, and a library's at `LIBRARY` with `library_file` at line 3, launched and stopped.
+fn main_and_library(prefix: &str, exe_file: &str, library_file: &str) -> (Session, RemoveOnDrop, std::path::PathBuf)
+{
+    use ferros_core::backend::ImageRole;
+
+    let (library_path, library) = line_table_image(
+        &format!("{prefix}-library"),
+        TWO_IMAGES_LIBRARY,
+        library_file,
+        &[(3, &[TWO_IMAGES_LIBRARY + 0x1000])],
+    );
+    let (executable_path, executable) = line_table_image(
+        &format!("{prefix}-executable"),
+        TWO_IMAGES_EXECUTABLE,
+        exe_file,
+        &[(3, &[TWO_IMAGES_EXECUTABLE + 0x1000])],
+    );
+    let files = RemoveOnDrop(vec![library_path.clone(), executable_path.clone()]);
+    let mut registers = arm64_registers();
+    registers.pc = TWO_IMAGES_EXECUTABLE + 0x1000;
+    let mock = MockBackend::new()
+        .with_thread(THREAD, registers)
+        .with_region(TWO_IMAGES_LIBRARY, "r-x", library)
+        .with_region(TWO_IMAGES_EXECUTABLE, "r-x", executable)
+        .with_image(listed_image(
+            &executable_path,
+            TWO_IMAGES_EXECUTABLE,
+            ImageRole::MainExecutable,
+        ))
+        .with_image(listed_image(&library_path, TWO_IMAGES_LIBRARY, ImageRole::Library));
+    let mut session = Session::new(Box::new(mock), MockObjectFormat::shared());
+    session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+    (session, files, library_path)
+}
+
+const TWO_IMAGES_LIBRARY: Address = Address::new(0x2_0000_0000);
+const TWO_IMAGES_EXECUTABLE: Address = Address::new(0x3_0000_0000);
+
+#[test]
+fn a_line_only_a_library_has_resolves_there_and_names_it()
+{
+    // Issue #598: a file only a library's debug info has resolves in that library, and
+    // the site names the library; a file of the main executable names no image.
+    let (mut session, _files, library_path) = main_and_library("ferros-mock-598-only", "main.rs", "lib.rs");
+    let id = session
+        .set_breakpoint(BreakpointLocation::Line {
+            file: "lib.rs".into(),
+            line: 3,
+        })
+        .expect("line in the library");
+    let sites = session
+        .logical_breakpoints()
+        .iter()
+        .find(|breakpoint| breakpoint.id == id)
+        .expect("the logical breakpoint")
+        .sites
+        .clone();
+    assert_eq!(sites.len(), 1, "{sites:?}");
+    assert_eq!(sites[0].address, TWO_IMAGES_LIBRARY + 0x1000);
+    assert_eq!(sites[0].image.as_deref(), Some(library_path.as_path()));
+    assert_eq!(sites[0].position.line, Some(3));
+
+    let id = session
+        .set_breakpoint(BreakpointLocation::Line {
+            file: "main.rs".into(),
+            line: 3,
+        })
+        .expect("line in the executable");
+    let site = &session
+        .logical_breakpoints()
+        .iter()
+        .find(|breakpoint| breakpoint.id == id)
+        .expect("the logical breakpoint")
+        .sites[0];
+    assert_eq!(site.address, TWO_IMAGES_EXECUTABLE + 0x1000);
+    assert_eq!(site.image, None);
+}
+
+#[test]
+fn a_file_name_two_images_spell_differently_is_ambiguous()
+{
+    // Issue #598: `lib.rs` names `/src/app/lib.rs` in the main executable and
+    // `/src/dep/lib.rs` in a library: ambiguous across images, as two paths in one image
+    // are, with both candidates listed. A longer suffix picks one.
+    use ferros_core::DebuggerError;
+    use ferros_core::symbols::SourceLookupError;
+
+    let (mut session, _files, _) = main_and_library("ferros-mock-598-ambiguous", "app/lib.rs", "dep/lib.rs");
+    match session.set_breakpoint(BreakpointLocation::Line {
+        file: "lib.rs".into(),
+        line: 3,
+    }) {
+        Err(DebuggerError::SourceLookup(SourceLookupError::AmbiguousFile { candidates, .. })) => {
+            assert_eq!(candidates, ["/src/app/lib.rs", "/src/dep/lib.rs"]);
+        }
+        other => panic!("expected an ambiguous file, got {other:?}"),
+    }
+    let id = session
+        .set_breakpoint(BreakpointLocation::Line {
+            file: "dep/lib.rs".into(),
+            line: 3,
+        })
+        .expect("the library's file by a longer suffix");
+    let site = &session
+        .logical_breakpoints()
+        .iter()
+        .find(|breakpoint| breakpoint.id == id)
+        .expect("the logical breakpoint")
+        .sites[0];
+    assert_eq!(site.address, TWO_IMAGES_LIBRARY + 0x1000);
+    assert!(site.image.is_some(), "{site:?}");
+}

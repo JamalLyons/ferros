@@ -177,6 +177,7 @@ fn breakpoint_object()
             function: Some("demo::compute".into()),
             file: Some("/Users/dev/demo/src/main.rs".into()),
             line: Some(40),
+            image: None,
         }],
     };
     golden(

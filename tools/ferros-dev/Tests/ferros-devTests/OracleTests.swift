@@ -43,6 +43,8 @@ final class OracleTests: XCTestCase {
         XCTAssertEqual([fixtureOnly.fixture, fixtureOnly.marker], ["threads", ""])
         XCTAssertFalse(fixtureOnly.adHoc)
         XCTAssertEqual(try Oracle.parse(["--cases", "c.txt", "threads", "m"]).cases, "c.txt")
+        XCTAssertFalse(fixtureOnly.noBuild, "fixtures are built by default")
+        XCTAssertTrue(try Oracle.parse(["--no-build", "shared_lib"]).noBuild)
         XCTAssertThrowsError(try Oracle.parse(["a", "b", "c"]))
         XCTAssertThrowsError(try Oracle.parse(["threads", "--", "x"]), "program arguments need a marker")
         XCTAssertThrowsError(try Oracle.parse(["--pass", "SIGUSR1"]), "case options need a marker")
@@ -213,26 +215,36 @@ final class OracleTests: XCTestCase {
 
     /// The checked-in table parses, names every `// BREAK:` marker in the fixtures at
     /// least once, and names no marker that is missing; each marker is in its fixture once.
+    /// Every fixture file holding a marker must be one `Fixtures.sourceFiles` resolves
+    /// (`<name>.rs`, `c/<name>.c`, `<name>/main.rs`, `<name>/lib.rs`), or the oracle could
+    /// never stop there.
     func testCheckedInTableCoversEveryMarker() throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let cases = try Oracle.parseCases(String(contentsOf: repo.appendingPathComponent(Oracle.casesFile),
                                                  encoding: .utf8))
         let fixtures = repo.appendingPathComponent("crates/ferros-tests/fixtures")
+        let files = try XCTUnwrap(FileManager.default.subpathsOfDirectory(atPath: fixtures.path))
+            .filter { $0.hasSuffix(".rs") || $0.hasSuffix(".c") || $0.hasSuffix(".s") }.sorted()
         var markers: [String: Int] = [:]
-        for dir in [fixtures, fixtures.appendingPathComponent("c")] {
-            for name in try FileManager.default.contentsOfDirectory(atPath: dir.path)
-            where name.hasSuffix(".rs") || name.hasSuffix(".c") {
-                let source = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
-                let fixture = (name as NSString).deletingPathExtension
-                for line in Fixtures.lines(source) {
-                    guard let r = line.range(of: "// BREAK:"),
-                          let word = line[r.upperBound...].split(whereSeparator: { $0.isWhitespace }).first
-                    else { continue }
-                    markers["\(fixture) \(word)", default: 0] += 1
-                }
+        var unresolved: [String] = []
+        for path in files {
+            let source = try String(contentsOf: fixtures.appendingPathComponent(path), encoding: .utf8)
+            let words = Fixtures.lines(source).compactMap { line -> String? in
+                guard let r = line.range(of: "// BREAK:") else { return nil }
+                return line[r.upperBound...].split(whereSeparator: { $0.isWhitespace }).first.map(String.init)
             }
+            guard !words.isEmpty else { continue }
+            let parts = path.split(separator: "/").map(String.init)
+            let name = parts.count == 2 && parts[0] != "c" ? parts[0]
+                : ((parts.last ?? path) as NSString).deletingPathExtension
+            guard Fixtures.sourceFiles(name).contains(path) else {
+                unresolved.append(path)
+                continue
+            }
+            for word in words { markers["\(name) \(word)", default: 0] += 1 }
         }
+        XCTAssertEqual(unresolved, [], "fixture files with markers the oracle cannot resolve")
         XCTAssertGreaterThanOrEqual(markers.count, 89)
         // A marker twice in one fixture has no line (`find_marker` and `markerLine` refuse it).
         XCTAssertEqual(markers.filter { $0.value != 1 }.keys.sorted(), [], "markers not exactly once per fixture")
@@ -248,6 +260,24 @@ final class OracleTests: XCTestCase {
     }
 
     // MARK: Markers
+
+    /// A multi-file fixture's markers resolve in `<name>/main.rs` and `<name>/lib.rs`, as
+    /// `Fixture::marker_line` and `marker_line_in` find them.
+    func testMarkerSourceResolvesMultiFileFixtures() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+        let fixtures = "\(repo)/crates/ferros-tests/fixtures"
+        for (marker, file) in [("before_call", "shared_lib/main.rs"), ("in_exported", "shared_lib/lib.rs")] {
+            let found = try Fixtures.markerSource("shared_lib", marker: marker, repo: repo)
+            XCTAssertEqual(found.file, "\(fixtures)/\(file)")
+            let source = try String(contentsOfFile: found.file, encoding: .utf8)
+            XCTAssertEqual(found.line, Fixtures.markerLine(source: source, marker: marker))
+        }
+        XCTAssertEqual(try Fixtures.markerSource("long_jump", marker: "after_jump", repo: repo).file,
+                       "\(fixtures)/c/long_jump.c")
+        XCTAssertThrowsError(try Fixtures.markerSource("shared_lib", marker: "missing", repo: repo))
+        XCTAssertThrowsError(try Fixtures.markerSource("no_such_fixture", marker: "m", repo: repo))
+    }
 
     func testMarkerLineMatchesFindMarker() {
         let source = """

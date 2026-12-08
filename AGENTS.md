@@ -51,7 +51,7 @@ Read before changing engine behavior; module docs carry the contracts. One line 
 | Test harness | `ferros-tests` | `harness::run`, `fixture!`. [Minimal example](crates/ferros-tests/README.md#minimal-example). |
 
 ## Architecture decisions
-[`docs/adr/README.md`](docs/adr/README.md) indexes the records. An accepted record is an owner decision, restated in Conventions when it binds day-to-day work; a proposed record is not a rule. [ADR 0001](docs/adr/0001-object-file-boundary.md) is accepted.
+[`docs/adr/README.md`](docs/adr/README.md) indexes the records. An accepted record is an owner decision, restated in Conventions when it binds day-to-day work; a proposed record is not a rule. [ADR 0001](docs/adr/0001-object-file-boundary.md) and [ADR 0002](docs/adr/0002-host-controller-facade.md) are accepted.
 
 ## Toolchain
 Rust/Cargo 1.100.0 with `clippy` and `rust-analyzer`, pinned by `rust-toolchain.toml`. Claude Code sessions get rust-analyzer diagnostics and navigation through the `rust-analyzer-lsp` plugin enabled in `.claude/settings.json`. Formatting: `cargo +nightly fmt` (unstable options in `rustfmt.toml`). Task runner: `just`.

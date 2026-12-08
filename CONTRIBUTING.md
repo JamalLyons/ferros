@@ -184,7 +184,7 @@ Tests run under [cargo-nextest](https://nexte.st) (`brew install cargo-nextest`)
 <a id="off-macos"></a>
 ### Off macOS
 
-Off macOS (a Linux VM) `ferros-macos` compiles empty and every `#![cfg(target_os = "macos")]` test compiles empty and passes, so a pass proves nothing about them. The loop that does run there: `just test-crate ferros-core`, `just check-boundary`, and `cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary --test core_layers`. macOS failures are not reproducible there, and `#![warn(missing_docs)]` failures show only in `just lint` on macOS.
+Off macOS (a Linux VM) `ferros-macos` compiles empty and every `#![cfg(target_os = "macos")]` test compiles empty and passes, so a pass proves nothing about them. The loop that does run there: `just test-crate ferros-core`, `just check-boundary`, and `cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame`. macOS failures are not reproducible there, and `#![warn(missing_docs)]` failures show only in `just lint` on macOS.
 
 <a id="mutation-testing"></a>
 ### Mutation testing

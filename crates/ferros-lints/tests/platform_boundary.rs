@@ -6,10 +6,12 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use ferros_tests::scratch;
 use serde_json::{Value, json};
 
 /// Third-party crates that would give `ferros-core` access to an OS API.
@@ -258,11 +260,12 @@ macro_rules! portable_rules {
     };
 }
 
-/// Portable crates held to core's rules: `ferros-core` and `ferros-controller` (#526),
-/// which front ends use instead of a session. A new portable engine crate is added here.
+/// Portable crates held to core's rules: `ferros-core`, `ferros-controller` (#526), and
+/// `ferros-protocol` (#629). A new portable crate is added here.
 const PORTABLE_CRATES: &[(&str, PortableRules)] = &[
     ("ferros-core", portable_rules!("ferros-core")),
     ("ferros-controller", portable_rules!("ferros-controller")),
+    ("ferros-protocol", portable_rules!("ferros-protocol")),
 ];
 
 /// The rules of `name` if it is a portable crate.
@@ -801,12 +804,42 @@ fn cargo_metadata(root: &Path) -> Value
     serde_json::from_slice(&output.stdout).expect("parse Cargo metadata")
 }
 
+fn workspace_root() -> &'static Path
+{
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root")
+            .to_path_buf()
+    })
+}
+
+fn workspace_metadata() -> &'static Value
+{
+    static METADATA: OnceLock<Value> = OnceLock::new();
+    METADATA.get_or_init(|| cargo_metadata(workspace_root()))
+}
+
+fn create_temp_dir(stem: &str) -> PathBuf
+{
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let count = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("{stem}-{}-{count}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => return path,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("create {}: {error}", path.display()),
+        }
+    }
+}
+
 #[test]
 fn workspace_boundary()
 {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
-    let offending = check_workspace(root, &cargo_metadata(root));
+    let offending = check_workspace(workspace_root(), workspace_metadata());
     assert!(offending.is_empty(), "\n{}", offending.join("\n"));
 }
 
@@ -824,7 +857,7 @@ fn dependency_report(declarations: &str) -> Vec<String>
         }
     }
 
-    let workspace = Workspace(scratch::create_dir("ferros-platform-boundary"));
+    let workspace = Workspace(create_temp_dir("ferros-platform-boundary"));
     let root = workspace.0.canonicalize().expect("absolute workspace path");
     fs::write(
         root.join("Cargo.toml"),
@@ -1470,15 +1503,87 @@ fn controller_is_held_to_core_rules()
     assert_eq!(rules, DEPENDENCY_RULES);
 }
 
+/// `ferros-protocol` (#629) is held to core's rules: every line core rejects, it rejects
+/// too, with its own name in the report; its `lib.rs` must forbid unsafe code; and it must
+/// not depend on an OS crate, an object-file parser or a platform crate.
+#[test]
+fn protocol_is_held_to_core_rules()
+{
+    const FILES: &[(&str, &str)] = &[
+        ("src/lib.rs", "pub mod envelope;\n"),
+        (
+            "src/envelope.rs",
+            "#[cfg(target_os = \"macos\")]\nfn f() { unsafe { g() } }\n",
+        ),
+    ];
+    const DEPENDENCY_RULES: &[(&str, &str)] = &[
+        ("libc", "ferros-protocol must not depend on OS crates"),
+        ("object", "ferros-protocol must not depend on an object-file parser"),
+        ("ferros-macos", "ferros-protocol must not depend on a platform crate"),
+    ];
+    let cli_platform_names = BTreeSet::new();
+    let path = Path::new("src/envelope.rs");
+    for line in SOURCE_LINES_FORBIDDEN
+        .iter()
+        .chain(MACH_O_LINES_FORBIDDEN)
+        .chain(MACOS_RUNTIME_LINES_FORBIDDEN)
+        .chain(["    #[cfg(unix)]", "use std::os::unix::io::AsRawFd;", "    unsafe { run() }"].iter())
+    {
+        let violation = source_violation("ferros-protocol", path, line, &cli_platform_names);
+        assert!(violation.is_some(), "not recognised in ferros-protocol: {line}");
+    }
+    for line in SOURCE_LINES_ALLOWED
+        .iter()
+        .chain(MACH_O_LINES_ALLOWED)
+        .chain(MACOS_RUNTIME_LINES_ALLOWED)
+    {
+        assert_eq!(
+            source_violation("ferros-protocol", path, line, &cli_platform_names),
+            None,
+            "wrongly flagged in ferros-protocol: {line}"
+        );
+    }
+
+    let report = synthetic_report("ferros-protocol", "crates/ferros-protocol", FILES);
+    assert_eq!(
+        report,
+        [
+            "crates/ferros-protocol/src/lib.rs:1: ferros-protocol must forbid unsafe code: missing #![forbid(unsafe_code)]",
+            "crates/ferros-protocol/src/envelope.rs:1: ferros-protocol must not contain target_os (target_os): \
+             #[cfg(target_os = \"macos\")]",
+            "crates/ferros-protocol/src/envelope.rs:2: ferros-protocol must not contain unsafe code (unsafe): fn f() { \
+             unsafe { g() } }",
+        ]
+    );
+
+    let metadata = json!({
+        "version": 1,
+        "packages": [
+            {"name": "ferros-protocol", "dependencies": [
+                {"name": "ferros-core"},
+                {"name": "ferros-controller"},
+                {"name": "libc"},
+                {"name": "object", "kind": "dev"},
+                {"name": "ferros-macos", "target": "cfg(target_os = \"macos\")"},
+            ]},
+        ],
+    });
+    let rules = check_platform_edges(&metadata)
+        .iter()
+        .map(|violation| (package_name(violation.dependency), violation.rule))
+        .collect::<Vec<_>>();
+    assert_eq!(rules, DEPENDENCY_RULES);
+}
+
 /// The workspace check reaches every portable crate: a crate renamed or dropped from the
 /// workspace would otherwise pass `workspace_boundary` by not being checked at all.
 #[test]
 fn portable_crates_are_workspace_members()
 {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
-    let metadata = cargo_metadata(root);
-    let members = packages(&metadata).iter().map(package_name).collect::<BTreeSet<_>>();
+    let members = packages(workspace_metadata())
+        .iter()
+        .map(package_name)
+        .collect::<BTreeSet<_>>();
     for (name, _) in PORTABLE_CRATES {
         assert!(members.contains(name), "{name} is not a workspace member");
     }
@@ -2001,9 +2106,7 @@ fn implementation_files(root: &Path, metadata: &Value) -> Vec<(PathBuf, String)>
 #[test]
 fn large_files_have_a_map()
 {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
-    let files = implementation_files(root, &cargo_metadata(root));
+    let files = implementation_files(workspace_root(), workspace_metadata());
     assert!(!files.is_empty(), "no implementation files found");
     for &(name, reason) in MAP_EXEMPT {
         assert!(!reason.is_empty(), "{name}: an exemption needs a reason");
@@ -2058,9 +2161,7 @@ fn file_map_check_flags_only_large_files_without_a_map()
 #[test]
 fn file_map_markers_match_their_files()
 {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
-    let files = implementation_files(root, &cargo_metadata(root));
+    let files = implementation_files(workspace_root(), workspace_metadata());
     assert!(!files.is_empty(), "no implementation files found");
     let mismatches = file_map_marker_mismatches(&files);
     assert!(
@@ -2162,11 +2263,9 @@ fn a() {}
 #[test]
 fn ferros_macos_test_util_is_not_enabled_by_production_crates()
 {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
-    let metadata = cargo_metadata(root);
+    let metadata = workspace_metadata();
 
-    let macos = packages(&metadata)
+    let macos = packages(metadata)
         .iter()
         .find(|pkg| package_name(pkg) == "ferros-macos")
         .expect("ferros-macos package in workspace metadata");
@@ -2182,7 +2281,7 @@ fn ferros_macos_test_util_is_not_enabled_by_production_crates()
         );
     }
 
-    for pkg in packages(&metadata) {
+    for pkg in packages(metadata) {
         let owner = package_name(pkg);
         if owner == "ferros-tests" {
             continue;
@@ -2269,10 +2368,8 @@ fn ferros_macos_test_hooks_are_unreachable_without_test_util()
         "--document-hidden-items",
     ];
 
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
-    let metadata = cargo_metadata(root);
-    let target_dir = PathBuf::from(metadata["target_directory"].as_str().expect("target_directory"));
+    let root = workspace_root();
+    let target_dir = PathBuf::from(workspace_metadata()["target_directory"].as_str().expect("target_directory"));
 
     let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into()))
         .env("RUSTC_BOOTSTRAP", "1")

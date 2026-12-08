@@ -1,0 +1,17 @@
+[package]
+name = "ferros-lints"
+version = "0.0.0"
+rust-version.workspace = true
+edition = "2024"
+publish = false
+description = "Workspace platform-boundary and layering lints for Ferros."
+license = "Apache-2.0"
+repository = "https://github.com/jamallyons/ferros"
+keywords = ["debugger", "rust", "lints"]
+categories = ["development-tools"]
+
+[dev-dependencies]
+serde_json = "1.0"
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 {
-  "commit" : "fb9d961",
-  "date" : "2026-12-06T02:26:51Z",
+  "commit" : "55ff2cf",
+  "date" : "2026-12-08T14:41:01Z",
   "machine" : {
     "arch" : "arm64",
     "cpu" : "Apple M4",
@@ -9,87 +9,87 @@
     "model" : "Mac16,1",
     "os" : "macOS 27.2.1 (26B131)"
   },
-  "profile" : "debug",
+  "profile" : "release",
   "runs" : 9,
   "scenarios" : [
     {
       "name" : "launch-to-breakpoint",
       "samples" : [
         {
-          "cpu_ns" : 9062625,
-          "footprint_bytes" : 8372752,
-          "rss_bytes" : 20643840,
-          "wall_ns" : 28277833
+          "cpu_ns" : 12735625,
+          "footprint_bytes" : 14123464,
+          "rss_bytes" : 21594112,
+          "wall_ns" : 41621333
         },
         {
-          "cpu_ns" : 8885625,
-          "footprint_bytes" : 8503848,
-          "rss_bytes" : 20758528,
-          "wall_ns" : 31266833
+          "cpu_ns" : 12324333,
+          "footprint_bytes" : 14123488,
+          "rss_bytes" : 21577728,
+          "wall_ns" : 37240291
         },
         {
-          "cpu_ns" : 8925791,
-          "footprint_bytes" : 8471080,
-          "rss_bytes" : 20725760,
-          "wall_ns" : 24194500
+          "cpu_ns" : 12785041,
+          "footprint_bytes" : 14156256,
+          "rss_bytes" : 21610496,
+          "wall_ns" : 36423750
         },
         {
-          "cpu_ns" : 9219541,
-          "footprint_bytes" : 8438312,
-          "rss_bytes" : 20692992,
-          "wall_ns" : 28453042
+          "cpu_ns" : 13084708,
+          "footprint_bytes" : 14205408,
+          "rss_bytes" : 21659648,
+          "wall_ns" : 35026750
         },
         {
-          "cpu_ns" : 8992416,
-          "footprint_bytes" : 8487464,
-          "rss_bytes" : 20742144,
-          "wall_ns" : 23771917
+          "cpu_ns" : 13105833,
+          "footprint_bytes" : 14303712,
+          "rss_bytes" : 21757952,
+          "wall_ns" : 34884792
         },
         {
-          "cpu_ns" : 9353166,
-          "footprint_bytes" : 8520232,
-          "rss_bytes" : 20774912,
-          "wall_ns" : 25237833
+          "cpu_ns" : 12761583,
+          "footprint_bytes" : 14254560,
+          "rss_bytes" : 21708800,
+          "wall_ns" : 34057000
         },
         {
-          "cpu_ns" : 9291500,
-          "footprint_bytes" : 8421928,
-          "rss_bytes" : 20676608,
-          "wall_ns" : 24936833
+          "cpu_ns" : 13134583,
+          "footprint_bytes" : 14139872,
+          "rss_bytes" : 21594112,
+          "wall_ns" : 34857750
         },
         {
-          "cpu_ns" : 8987625,
-          "footprint_bytes" : 8471056,
-          "rss_bytes" : 20742144,
-          "wall_ns" : 25003917
+          "cpu_ns" : 13251083,
+          "footprint_bytes" : 14238176,
+          "rss_bytes" : 21692416,
+          "wall_ns" : 34169959
         },
         {
-          "cpu_ns" : 9195583,
-          "footprint_bytes" : 8438288,
-          "rss_bytes" : 20692992,
-          "wall_ns" : 23975208
+          "cpu_ns" : 12730250,
+          "footprint_bytes" : 14221792,
+          "rss_bytes" : 21676032,
+          "wall_ns" : 34498875
         }
       ],
       "stats" : {
         "cpu_ns" : {
-          "max" : 9353166,
-          "median" : 9062625,
-          "min" : 8885625
+          "max" : 13251083,
+          "median" : 12785041,
+          "min" : 12324333
         },
         "footprint_bytes" : {
-          "max" : 8520232,
-          "median" : 8471056,
-          "min" : 8372752
+          "max" : 14303712,
+          "median" : 14205408,
+          "min" : 14123464
         },
         "rss_bytes" : {
-          "max" : 20774912,
-          "median" : 20725760,
-          "min" : 20643840
+          "max" : 21757952,
+          "median" : 21659648,
+          "min" : 21577728
         },
         "wall_ns" : {
-          "max" : 31266833,
-          "median" : 25003917,
-          "min" : 23771917
+          "max" : 41621333,
+          "median" : 34884792,
+          "min" : 34057000
         }
       },
       "summary" : "nested_calls: break at in_c, continue, kill"
@@ -98,80 +98,80 @@
       "name" : "backtrace",
       "samples" : [
         {
-          "cpu_ns" : 15541541,
-          "footprint_bytes" : 10797608,
-          "rss_bytes" : 23347200,
-          "wall_ns" : 28012709
+          "cpu_ns" : 15074250,
+          "footprint_bytes" : 14615008,
+          "rss_bytes" : 22265856,
+          "wall_ns" : 36646875
         },
         {
-          "cpu_ns" : 15243625,
-          "footprint_bytes" : 10863120,
-          "rss_bytes" : 23429120,
-          "wall_ns" : 30251250
+          "cpu_ns" : 15212833,
+          "footprint_bytes" : 14729696,
+          "rss_bytes" : 22380544,
+          "wall_ns" : 36444291
         },
         {
-          "cpu_ns" : 15235208,
-          "footprint_bytes" : 11043368,
-          "rss_bytes" : 23592960,
-          "wall_ns" : 31505542
+          "cpu_ns" : 14787125,
+          "footprint_bytes" : 14746080,
+          "rss_bytes" : 22396928,
+          "wall_ns" : 36163541
         },
         {
-          "cpu_ns" : 15633791,
-          "footprint_bytes" : 10879528,
-          "rss_bytes" : 23429120,
-          "wall_ns" : 31759500
+          "cpu_ns" : 14784875,
+          "footprint_bytes" : 14746080,
+          "rss_bytes" : 22396928,
+          "wall_ns" : 35878750
         },
         {
-          "cpu_ns" : 15287416,
-          "footprint_bytes" : 10813992,
-          "rss_bytes" : 23363584,
-          "wall_ns" : 31595000
+          "cpu_ns" : 15135625,
+          "footprint_bytes" : 14729696,
+          "rss_bytes" : 22380544,
+          "wall_ns" : 36872875
         },
         {
-          "cpu_ns" : 15256416,
-          "footprint_bytes" : 10732048,
-          "rss_bytes" : 23298048,
-          "wall_ns" : 29887916
+          "cpu_ns" : 15200333,
+          "footprint_bytes" : 14778848,
+          "rss_bytes" : 22429696,
+          "wall_ns" : 37228291
         },
         {
-          "cpu_ns" : 15733916,
-          "footprint_bytes" : 10994192,
-          "rss_bytes" : 23560192,
-          "wall_ns" : 35776875
+          "cpu_ns" : 14915500,
+          "footprint_bytes" : 14746080,
+          "rss_bytes" : 22396928,
+          "wall_ns" : 36846875
         },
         {
-          "cpu_ns" : 15406625,
-          "footprint_bytes" : 10797608,
-          "rss_bytes" : 23347200,
-          "wall_ns" : 30138458
+          "cpu_ns" : 15032000,
+          "footprint_bytes" : 14680520,
+          "rss_bytes" : 22347776,
+          "wall_ns" : 36796708
         },
         {
-          "cpu_ns" : 15444958,
-          "footprint_bytes" : 10781200,
-          "rss_bytes" : 23347200,
-          "wall_ns" : 35427042
+          "cpu_ns" : 15105750,
+          "footprint_bytes" : 14828000,
+          "rss_bytes" : 22478848,
+          "wall_ns" : 37047375
         }
       ],
       "stats" : {
         "cpu_ns" : {
-          "max" : 15733916,
-          "median" : 15406625,
-          "min" : 15235208
+          "max" : 15212833,
+          "median" : 15074250,
+          "min" : 14784875
         },
         "footprint_bytes" : {
-          "max" : 11043368,
-          "median" : 10813992,
-          "min" : 10732048
+          "max" : 14828000,
+          "median" : 14746080,
+          "min" : 14615008
         },
         "rss_bytes" : {
-          "max" : 23592960,
-          "median" : 23363584,
-          "min" : 23298048
+          "max" : 22478848,
+          "median" : 22396928,
+          "min" : 22265856
         },
         "wall_ns" : {
-          "max" : 35776875,
-          "median" : 31505542,
-          "min" : 28012709
+          "max" : 37228291,
+          "median" : 36796708,
+          "min" : 35878750
         }
       },
       "summary" : "nested_calls: stop at in_c, backtrace, locals, images, kill"
@@ -180,83 +180,411 @@
       "name" : "step",
       "samples" : [
         {
-          "cpu_ns" : 23012208,
-          "footprint_bytes" : 10912296,
-          "rss_bytes" : 23314432,
-          "wall_ns" : 44081583
+          "cpu_ns" : 26255333,
+          "footprint_bytes" : 14975456,
+          "rss_bytes" : 22511616,
+          "wall_ns" : 47790459
         },
         {
-          "cpu_ns" : 23328333,
-          "footprint_bytes" : 10797584,
-          "rss_bytes" : 23216128,
-          "wall_ns" : 41328208
+          "cpu_ns" : 27504583,
+          "footprint_bytes" : 14991840,
+          "rss_bytes" : 22528000,
+          "wall_ns" : 49006125
         },
         {
-          "cpu_ns" : 23266041,
-          "footprint_bytes" : 10846760,
-          "rss_bytes" : 23248896,
-          "wall_ns" : 45950084
+          "cpu_ns" : 26986125,
+          "footprint_bytes" : 14991840,
+          "rss_bytes" : 22528000,
+          "wall_ns" : 48873958
         },
         {
-          "cpu_ns" : 22899916,
-          "footprint_bytes" : 11010576,
-          "rss_bytes" : 23429120,
-          "wall_ns" : 43048791
+          "cpu_ns" : 26479583,
+          "footprint_bytes" : 15008224,
+          "rss_bytes" : 22544384,
+          "wall_ns" : 48856833
         },
         {
-          "cpu_ns" : 22922125,
-          "footprint_bytes" : 10846760,
-          "rss_bytes" : 23248896,
-          "wall_ns" : 42959500
+          "cpu_ns" : 26300541,
+          "footprint_bytes" : 14909920,
+          "rss_bytes" : 22446080,
+          "wall_ns" : 49741500
         },
         {
-          "cpu_ns" : 23171708,
-          "footprint_bytes" : 11125288,
-          "rss_bytes" : 23527424,
-          "wall_ns" : 44355708
+          "cpu_ns" : 26853916,
+          "footprint_bytes" : 14877152,
+          "rss_bytes" : 22413312,
+          "wall_ns" : 50640959
         },
         {
-          "cpu_ns" : 23158791,
-          "footprint_bytes" : 11026984,
-          "rss_bytes" : 23429120,
-          "wall_ns" : 42624666
+          "cpu_ns" : 26738625,
+          "footprint_bytes" : 14926304,
+          "rss_bytes" : 22462464,
+          "wall_ns" : 52095875
         },
         {
-          "cpu_ns" : 23013875,
-          "footprint_bytes" : 10912296,
-          "rss_bytes" : 23314432,
-          "wall_ns" : 42940041
+          "cpu_ns" : 26357791,
+          "footprint_bytes" : 14975456,
+          "rss_bytes" : 22511616,
+          "wall_ns" : 51614375
         },
         {
-          "cpu_ns" : 23402625,
-          "footprint_bytes" : 10912296,
-          "rss_bytes" : 23314432,
-          "wall_ns" : 40019625
+          "cpu_ns" : 27107291,
+          "footprint_bytes" : 15040992,
+          "rss_bytes" : 22577152,
+          "wall_ns" : 53142500
         }
       ],
       "stats" : {
         "cpu_ns" : {
-          "max" : 23402625,
-          "median" : 23158791,
-          "min" : 22899916
+          "max" : 27504583,
+          "median" : 26738625,
+          "min" : 26255333
         },
         "footprint_bytes" : {
-          "max" : 11125288,
-          "median" : 10912296,
-          "min" : 10797584
+          "max" : 15040992,
+          "median" : 14975456,
+          "min" : 14877152
         },
         "rss_bytes" : {
-          "max" : 23527424,
-          "median" : 23314432,
-          "min" : 23216128
+          "max" : 22577152,
+          "median" : 22511616,
+          "min" : 22413312
         },
         "wall_ns" : {
-          "max" : 45950084,
-          "median" : 42959500,
-          "min" : 40019625
+          "max" : 53142500,
+          "median" : 49741500,
+          "min" : 47790459
         }
       },
       "summary" : "nested_calls: stop at call_a, next, step, next, finish, next, kill"
+    },
+    {
+      "name" : "dwarf-load",
+      "samples" : [
+        {
+          "cpu_ns" : 49112166,
+          "footprint_bytes" : 30999008,
+          "rss_bytes" : 38469632,
+          "wall_ns" : 84344167
+        },
+        {
+          "cpu_ns" : 48414208,
+          "footprint_bytes" : 31048160,
+          "rss_bytes" : 38518784,
+          "wall_ns" : 89132750
+        },
+        {
+          "cpu_ns" : 48180708,
+          "footprint_bytes" : 31048160,
+          "rss_bytes" : 38518784,
+          "wall_ns" : 87116125
+        },
+        {
+          "cpu_ns" : 48147375,
+          "footprint_bytes" : 30966240,
+          "rss_bytes" : 38436864,
+          "wall_ns" : 86397250
+        },
+        {
+          "cpu_ns" : 46072708,
+          "footprint_bytes" : 31015392,
+          "rss_bytes" : 38486016,
+          "wall_ns" : 81418958
+        },
+        {
+          "cpu_ns" : 47597375,
+          "footprint_bytes" : 30999008,
+          "rss_bytes" : 38469632,
+          "wall_ns" : 84399000
+        },
+        {
+          "cpu_ns" : 44804875,
+          "footprint_bytes" : 30949856,
+          "rss_bytes" : 38420480,
+          "wall_ns" : 79934667
+        },
+        {
+          "cpu_ns" : 46282958,
+          "footprint_bytes" : 30917088,
+          "rss_bytes" : 38387712,
+          "wall_ns" : 83242625
+        },
+        {
+          "cpu_ns" : 48066541,
+          "footprint_bytes" : 30949856,
+          "rss_bytes" : 38420480,
+          "wall_ns" : 85704292
+        }
+      ],
+      "stats" : {
+        "cpu_ns" : {
+          "max" : 49112166,
+          "median" : 48066541,
+          "min" : 44804875
+        },
+        "footprint_bytes" : {
+          "max" : 31048160,
+          "median" : 30999008,
+          "min" : 30917088
+        },
+        "rss_bytes" : {
+          "max" : 38518784,
+          "median" : 38469632,
+          "min" : 38387712
+        },
+        "wall_ns" : {
+          "max" : 89132750,
+          "median" : 84399000,
+          "min" : 79934667
+        }
+      },
+      "summary" : "values_paths: load large DWARF bundle, stop at inspect, kill"
+    },
+    {
+      "name" : "deep-backtrace",
+      "samples" : [
+        {
+          "cpu_ns" : 14937625,
+          "footprint_bytes" : 15319520,
+          "rss_bytes" : 22790144,
+          "wall_ns" : 46452000
+        },
+        {
+          "cpu_ns" : 15393541,
+          "footprint_bytes" : 15237600,
+          "rss_bytes" : 22708224,
+          "wall_ns" : 42138041
+        },
+        {
+          "cpu_ns" : 15420500,
+          "footprint_bytes" : 15270368,
+          "rss_bytes" : 22740992,
+          "wall_ns" : 40779583
+        },
+        {
+          "cpu_ns" : 15339500,
+          "footprint_bytes" : 15319520,
+          "rss_bytes" : 22790144,
+          "wall_ns" : 38849834
+        },
+        {
+          "cpu_ns" : 15046833,
+          "footprint_bytes" : 15319520,
+          "rss_bytes" : 22790144,
+          "wall_ns" : 37614500
+        },
+        {
+          "cpu_ns" : 14918708,
+          "footprint_bytes" : 15221216,
+          "rss_bytes" : 22691840,
+          "wall_ns" : 38897208
+        },
+        {
+          "cpu_ns" : 12322291,
+          "footprint_bytes" : 15352288,
+          "rss_bytes" : 22822912,
+          "wall_ns" : 30694083
+        },
+        {
+          "cpu_ns" : 12895916,
+          "footprint_bytes" : 15319520,
+          "rss_bytes" : 22790144,
+          "wall_ns" : 32604334
+        },
+        {
+          "cpu_ns" : 13007916,
+          "footprint_bytes" : 15270368,
+          "rss_bytes" : 22740992,
+          "wall_ns" : 33015083
+        }
+      ],
+      "stats" : {
+        "cpu_ns" : {
+          "max" : 15420500,
+          "median" : 14937625,
+          "min" : 12322291
+        },
+        "footprint_bytes" : {
+          "max" : 15352288,
+          "median" : 15319520,
+          "min" : 15221216
+        },
+        "rss_bytes" : {
+          "max" : 22822912,
+          "median" : 22790144,
+          "min" : 22691840
+        },
+        "wall_ns" : {
+          "max" : 46452000,
+          "median" : 38849834,
+          "min" : 30694083
+        }
+      },
+      "summary" : "recursion(60): stop at bottom, unwind 60+ frames, kill"
+    },
+    {
+      "name" : "value-formatting",
+      "samples" : [
+        {
+          "cpu_ns" : 39230750,
+          "footprint_bytes" : 24101344,
+          "rss_bytes" : 31768576,
+          "wall_ns" : 67693500
+        },
+        {
+          "cpu_ns" : 40265583,
+          "footprint_bytes" : 24052192,
+          "rss_bytes" : 31719424,
+          "wall_ns" : 71522541
+        },
+        {
+          "cpu_ns" : 40387166,
+          "footprint_bytes" : 24101344,
+          "rss_bytes" : 31768576,
+          "wall_ns" : 72356708
+        },
+        {
+          "cpu_ns" : 40036791,
+          "footprint_bytes" : 23953888,
+          "rss_bytes" : 31621120,
+          "wall_ns" : 71852209
+        },
+        {
+          "cpu_ns" : 40701041,
+          "footprint_bytes" : 24019424,
+          "rss_bytes" : 31686656,
+          "wall_ns" : 72722833
+        },
+        {
+          "cpu_ns" : 40168750,
+          "footprint_bytes" : 24134112,
+          "rss_bytes" : 31801344,
+          "wall_ns" : 74174542
+        },
+        {
+          "cpu_ns" : 40674083,
+          "footprint_bytes" : 24084960,
+          "rss_bytes" : 31752192,
+          "wall_ns" : 73979167
+        },
+        {
+          "cpu_ns" : 40483875,
+          "footprint_bytes" : 24150496,
+          "rss_bytes" : 31817728,
+          "wall_ns" : 75551417
+        },
+        {
+          "cpu_ns" : 39748791,
+          "footprint_bytes" : 24052192,
+          "rss_bytes" : 31719424,
+          "wall_ns" : 71220208
+        }
+      ],
+      "stats" : {
+        "cpu_ns" : {
+          "max" : 40701041,
+          "median" : 40265583,
+          "min" : 39230750
+        },
+        "footprint_bytes" : {
+          "max" : 24150496,
+          "median" : 24084960,
+          "min" : 23953888
+        },
+        "rss_bytes" : {
+          "max" : 31817728,
+          "median" : 31752192,
+          "min" : 31621120
+        },
+        "wall_ns" : {
+          "max" : 75551417,
+          "median" : 72356708,
+          "min" : 67693500
+        }
+      },
+      "summary" : "values_maps: stop at inspect, format HashMap/BTreeMap locals, kill"
+    },
+    {
+      "name" : "images-uuid",
+      "samples" : [
+        {
+          "cpu_ns" : 13560375,
+          "footprint_bytes" : 15368672,
+          "rss_bytes" : 22872064,
+          "wall_ns" : 41087416
+        },
+        {
+          "cpu_ns" : 13632250,
+          "footprint_bytes" : 15303136,
+          "rss_bytes" : 22806528,
+          "wall_ns" : 37491250
+        },
+        {
+          "cpu_ns" : 14392291,
+          "footprint_bytes" : 15352288,
+          "rss_bytes" : 22855680,
+          "wall_ns" : 35143167
+        },
+        {
+          "cpu_ns" : 15636708,
+          "footprint_bytes" : 15303112,
+          "rss_bytes" : 22822912,
+          "wall_ns" : 38904125
+        },
+        {
+          "cpu_ns" : 15858958,
+          "footprint_bytes" : 15385056,
+          "rss_bytes" : 22888448,
+          "wall_ns" : 38829833
+        },
+        {
+          "cpu_ns" : 15741416,
+          "footprint_bytes" : 15352288,
+          "rss_bytes" : 22855680,
+          "wall_ns" : 37538416
+        },
+        {
+          "cpu_ns" : 15436458,
+          "footprint_bytes" : 15335904,
+          "rss_bytes" : 22839296,
+          "wall_ns" : 37375584
+        },
+        {
+          "cpu_ns" : 15566416,
+          "footprint_bytes" : 15335904,
+          "rss_bytes" : 22839296,
+          "wall_ns" : 37567833
+        },
+        {
+          "cpu_ns" : 15436458,
+          "footprint_bytes" : 15237600,
+          "rss_bytes" : 22740992,
+          "wall_ns" : 36947834
+        }
+      ],
+      "stats" : {
+        "cpu_ns" : {
+          "max" : 15858958,
+          "median" : 15436458,
+          "min" : 13560375
+        },
+        "footprint_bytes" : {
+          "max" : 15385056,
+          "median" : 15335904,
+          "min" : 15237600
+        },
+        "rss_bytes" : {
+          "max" : 22888448,
+          "median" : 22839296,
+          "min" : 22740992
+        },
+        "wall_ns" : {
+          "max" : 41087416,
+          "median" : 37538416,
+          "min" : 35143167
+        }
+      },
+      "summary" : "recursion(60): stop at bottom, cold+warm images UUID cache, deep backtrace, kill"
     }
   ],
   "schema" : 1

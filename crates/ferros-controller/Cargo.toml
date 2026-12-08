@@ -22,6 +22,8 @@ tracing = { workspace = true }
 [dev-dependencies]
 # Doctests and unit tests use ferros-core's mock backend and object format.
 ferros-core = { path = "../ferros-core", features = ["test-util"] }
+# Doctests use `mock`, so plain `cargo test -p ferros-controller` enables `test-util` too.
+ferros-controller = { path = ".", features = ["test-util"] }
 
 # Like ferros-core, no OS-specific code and no `unsafe` (checked by `just check-boundary`).
 [lints]

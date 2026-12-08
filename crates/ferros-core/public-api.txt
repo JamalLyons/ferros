@@ -142,8 +142,8 @@ pub fn ferros_core::backend::mock::MockBackend::script(&self, ferros_core::backe
 pub fn ferros_core::backend::mock::MockBackend::script_len(&self) -> usize
 pub fn ferros_core::backend::mock::MockBackend::script_simultaneous(&self, impl core::iter::traits::collect::IntoIterator<Item = ferros_core::backend::mock::MockStop>)
 pub fn ferros_core::backend::mock::MockBackend::script_wins_over_interrupt(&self)
-pub fn ferros_core::backend::mock::MockBackend::set_image_load_notifier(&self, core::option::Option<ferros_core::backend::ImageLoadNotifier>)
-pub fn ferros_core::backend::mock::MockBackend::set_images(&self, alloc::vec::Vec<ferros_core::backend::LoadedImage>)
+pub fn ferros_core::backend::mock::MockBackend::set_image_load_notifier(&self, core::option::Option<ferros_core::ImageLoadNotifier>)
+pub fn ferros_core::backend::mock::MockBackend::set_images(&self, alloc::vec::Vec<ferros_core::LoadedImage>)
 pub fn ferros_core::backend::mock::MockBackend::state(&self) -> ferros_core::backend::mock::MockState
 pub fn ferros_core::backend::mock::MockBackend::stop_before_next_resume(&self, impl core::iter::traits::collect::IntoIterator<Item = ferros_core::backend::mock::MockStop>)
 pub fn ferros_core::backend::mock::MockBackend::stop_before_nth_resume(&self, usize, impl core::iter::traits::collect::IntoIterator<Item = ferros_core::backend::mock::MockStop>)
@@ -151,8 +151,8 @@ pub fn ferros_core::backend::mock::MockBackend::take_calls(&self) -> alloc::vec:
 pub fn ferros_core::backend::mock::MockBackend::unmap_region(&self, ferros_core::Address)
 pub fn ferros_core::backend::mock::MockBackend::with_arch(self, impl ferros_core::arch::Arch + 'static) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_architecture(self, ferros_core::Architecture) -> Self
-pub fn ferros_core::backend::mock::MockBackend::with_image(self, ferros_core::backend::LoadedImage) -> Self
-pub fn ferros_core::backend::mock::MockBackend::with_image_load_notifier(self, ferros_core::backend::ImageLoadNotifier) -> Self
+pub fn ferros_core::backend::mock::MockBackend::with_image(self, ferros_core::LoadedImage) -> Self
+pub fn ferros_core::backend::mock::MockBackend::with_image_load_notifier(self, ferros_core::ImageLoadNotifier) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_pid(self, ferros_core::ProcessId) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_region(self, ferros_core::Address, &str, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_thread(self, ferros_core::ThreadId, ferros_core::Registers) -> Self
@@ -164,8 +164,8 @@ pub fn ferros_core::backend::mock::MockBackend::architecture(&self) -> ferros_co
 pub fn ferros_core::backend::mock::MockBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::mock::MockBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -185,13 +185,13 @@ impl core::convert::From<ferros_core::Registers> for ferros_core::backend::mock:
 pub fn ferros_core::backend::mock::MockRegisters::from(ferros_core::Registers) -> Self
 pub struct ferros_core::backend::mock::MockStop
 impl ferros_core::backend::mock::MockStop
-pub fn ferros_core::backend::mock::MockStop::add_image(self, ferros_core::backend::LoadedImage) -> Self
+pub fn ferros_core::backend::mock::MockStop::add_image(self, ferros_core::LoadedImage) -> Self
 pub fn ferros_core::backend::mock::MockStop::add_thread(self, ferros_core::ThreadId, ferros_core::Registers) -> Self
 pub fn ferros_core::backend::mock::MockStop::event(&self) -> &ferros_core::StopEvent
 pub fn ferros_core::backend::mock::MockStop::expect_resume(self, ferros_core::ResumeRequest) -> Self
 pub fn ferros_core::backend::mock::MockStop::new(ferros_core::StopEvent) -> Self
 pub fn ferros_core::backend::mock::MockStop::remove_thread(self, ferros_core::ThreadId) -> Self
-pub fn ferros_core::backend::mock::MockStop::set_image_load_notifier(self, core::option::Option<ferros_core::backend::ImageLoadNotifier>) -> Self
+pub fn ferros_core::backend::mock::MockStop::set_image_load_notifier(self, core::option::Option<ferros_core::ImageLoadNotifier>) -> Self
 pub fn ferros_core::backend::mock::MockStop::set_pc(self, ferros_core::ThreadId, ferros_core::Address) -> Self
 pub fn ferros_core::backend::mock::MockStop::set_registers(self, ferros_core::ThreadId, ferros_core::Registers) -> Self
 pub fn ferros_core::backend::mock::MockStop::write_memory(self, ferros_core::Address, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
@@ -298,27 +298,27 @@ pub fn ferros_core::FaultKind::from(ferros_core::backend::record::TraceFaultKind
 pub enum ferros_core::backend::record::schema::TraceImageLoadNotifier
 pub ferros_core::backend::record::schema::TraceImageLoadNotifier::Bootstrap(u64)
 pub ferros_core::backend::record::schema::TraceImageLoadNotifier::Notifier(u64)
-impl core::convert::From<ferros_core::backend::ImageLoadNotifier> for ferros_core::backend::record::TraceImageLoadNotifier
-pub fn ferros_core::backend::record::TraceImageLoadNotifier::from(ferros_core::backend::ImageLoadNotifier) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceImageLoadNotifier> for ferros_core::backend::ImageLoadNotifier
-pub fn ferros_core::backend::ImageLoadNotifier::from(ferros_core::backend::record::TraceImageLoadNotifier) -> Self
+impl core::convert::From<ferros_core::ImageLoadNotifier> for ferros_core::backend::record::TraceImageLoadNotifier
+pub fn ferros_core::backend::record::TraceImageLoadNotifier::from(ferros_core::ImageLoadNotifier) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceImageLoadNotifier> for ferros_core::ImageLoadNotifier
+pub fn ferros_core::ImageLoadNotifier::from(ferros_core::backend::record::TraceImageLoadNotifier) -> Self
 pub enum ferros_core::backend::record::schema::TraceImageRole
 pub ferros_core::backend::record::schema::TraceImageRole::Library
 pub ferros_core::backend::record::schema::TraceImageRole::MainExecutable
-impl core::convert::From<ferros_core::backend::ImageRole> for ferros_core::backend::record::TraceImageRole
-pub fn ferros_core::backend::record::TraceImageRole::from(ferros_core::backend::ImageRole) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceImageRole> for ferros_core::backend::ImageRole
-pub fn ferros_core::backend::ImageRole::from(ferros_core::backend::record::TraceImageRole) -> Self
+impl core::convert::From<ferros_core::ImageRole> for ferros_core::backend::record::TraceImageRole
+pub fn ferros_core::backend::record::TraceImageRole::from(ferros_core::ImageRole) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceImageRole> for ferros_core::ImageRole
+pub fn ferros_core::ImageRole::from(ferros_core::backend::record::TraceImageRole) -> Self
 pub enum ferros_core::backend::record::schema::TraceLine
 pub ferros_core::backend::record::schema::TraceLine::Call(alloc::boxed::Box<ferros_core::backend::record::schema::TraceRecord>)
 pub ferros_core::backend::record::schema::TraceLine::Header(ferros_core::backend::record::schema::TraceHeader)
 pub enum ferros_core::backend::record::schema::TraceProcessGroup
 pub ferros_core::backend::record::schema::TraceProcessGroup::New
 pub ferros_core::backend::record::schema::TraceProcessGroup::NewSession
-impl core::convert::From<ferros_core::backend::ProcessGroup> for ferros_core::backend::record::TraceProcessGroup
-pub fn ferros_core::backend::record::TraceProcessGroup::from(ferros_core::backend::ProcessGroup) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceProcessGroup> for ferros_core::backend::ProcessGroup
-pub fn ferros_core::backend::ProcessGroup::from(ferros_core::backend::record::TraceProcessGroup) -> Self
+impl core::convert::From<ferros_core::ProcessGroup> for ferros_core::backend::record::TraceProcessGroup
+pub fn ferros_core::backend::record::TraceProcessGroup::from(ferros_core::ProcessGroup) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceProcessGroup> for ferros_core::ProcessGroup
+pub fn ferros_core::ProcessGroup::from(ferros_core::backend::record::TraceProcessGroup) -> Self
 pub enum ferros_core::backend::record::schema::TraceResult
 pub ferros_core::backend::record::schema::TraceResult::Err(ferros_core::backend::record::TraceBackendError)
 pub ferros_core::backend::record::schema::TraceResult::Ok(ferros_core::backend::record::schema::BackendOutcome)
@@ -327,10 +327,10 @@ pub ferros_core::backend::record::schema::TraceStdioSpec::Descriptor(i32)
 pub ferros_core::backend::record::schema::TraceStdioSpec::Inherit
 pub ferros_core::backend::record::schema::TraceStdioSpec::Null
 pub ferros_core::backend::record::schema::TraceStdioSpec::Path(alloc::string::String)
-impl core::convert::From<&ferros_core::backend::StdioSpec> for ferros_core::backend::record::TraceStdioSpec
-pub fn ferros_core::backend::record::TraceStdioSpec::from(&ferros_core::backend::StdioSpec) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceStdioSpec> for ferros_core::backend::StdioSpec
-pub fn ferros_core::backend::StdioSpec::from(ferros_core::backend::record::TraceStdioSpec) -> Self
+impl core::convert::From<&ferros_core::StdioSpec> for ferros_core::backend::record::TraceStdioSpec
+pub fn ferros_core::backend::record::TraceStdioSpec::from(&ferros_core::StdioSpec) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceStdioSpec> for ferros_core::StdioSpec
+pub fn ferros_core::StdioSpec::from(ferros_core::backend::record::TraceStdioSpec) -> Self
 pub enum ferros_core::backend::record::schema::TraceStopEvent
 pub ferros_core::backend::record::schema::TraceStopEvent::Breakpoint
 pub ferros_core::backend::record::schema::TraceStopEvent::Breakpoint::pc: u64
@@ -393,10 +393,10 @@ pub fn core::time::Duration::from(ferros_core::backend::record::TraceDuration) -
 pub struct ferros_core::backend::record::schema::TraceEnvironment
 pub ferros_core::backend::record::schema::TraceEnvironment::inherit: bool
 pub ferros_core::backend::record::schema::TraceEnvironment::vars: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
-impl core::convert::From<&ferros_core::backend::Environment> for ferros_core::backend::record::TraceEnvironment
-pub fn ferros_core::backend::record::TraceEnvironment::from(&ferros_core::backend::Environment) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceEnvironment> for ferros_core::backend::Environment
-pub fn ferros_core::backend::Environment::from(ferros_core::backend::record::TraceEnvironment) -> Self
+impl core::convert::From<&ferros_core::Environment> for ferros_core::backend::record::TraceEnvironment
+pub fn ferros_core::backend::record::TraceEnvironment::from(&ferros_core::Environment) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceEnvironment> for ferros_core::Environment
+pub fn ferros_core::Environment::from(ferros_core::backend::record::TraceEnvironment) -> Self
 pub struct ferros_core::backend::record::schema::TraceFloatingPointState
 pub ferros_core::backend::record::schema::TraceFloatingPointState::fpcr: core::option::Option<u32>
 pub ferros_core::backend::record::schema::TraceFloatingPointState::fpsr: core::option::Option<u32>
@@ -426,11 +426,11 @@ pub ferros_core::backend::record::schema::TraceLoadedImage::build_id: ferros_cor
 pub ferros_core::backend::record::schema::TraceLoadedImage::load_address: u64
 pub ferros_core::backend::record::schema::TraceLoadedImage::path: alloc::string::String
 pub ferros_core::backend::record::schema::TraceLoadedImage::role: ferros_core::backend::record::TraceImageRole
-impl core::convert::From<&ferros_core::backend::LoadedImage> for ferros_core::backend::record::TraceLoadedImage
-pub fn ferros_core::backend::record::TraceLoadedImage::from(&ferros_core::backend::LoadedImage) -> Self
-impl core::convert::TryFrom<ferros_core::backend::record::TraceLoadedImage> for ferros_core::backend::LoadedImage
-pub type ferros_core::backend::LoadedImage::Error = alloc::string::String
-pub fn ferros_core::backend::LoadedImage::try_from(ferros_core::backend::record::TraceLoadedImage) -> core::result::Result<Self, Self::Error>
+impl core::convert::From<&ferros_core::LoadedImage> for ferros_core::backend::record::TraceLoadedImage
+pub fn ferros_core::backend::record::TraceLoadedImage::from(&ferros_core::LoadedImage) -> Self
+impl core::convert::TryFrom<ferros_core::backend::record::TraceLoadedImage> for ferros_core::LoadedImage
+pub type ferros_core::LoadedImage::Error = alloc::string::String
+pub fn ferros_core::LoadedImage::try_from(ferros_core::backend::record::TraceLoadedImage) -> core::result::Result<Self, Self::Error>
 pub struct ferros_core::backend::record::schema::TraceMemoryRegion
 pub ferros_core::backend::record::schema::TraceMemoryRegion::end: u64
 pub ferros_core::backend::record::schema::TraceMemoryRegion::id: u64
@@ -571,27 +571,27 @@ pub fn ferros_core::FaultKind::from(ferros_core::backend::record::TraceFaultKind
 pub enum ferros_core::backend::record::TraceImageLoadNotifier
 pub ferros_core::backend::record::TraceImageLoadNotifier::Bootstrap(u64)
 pub ferros_core::backend::record::TraceImageLoadNotifier::Notifier(u64)
-impl core::convert::From<ferros_core::backend::ImageLoadNotifier> for ferros_core::backend::record::TraceImageLoadNotifier
-pub fn ferros_core::backend::record::TraceImageLoadNotifier::from(ferros_core::backend::ImageLoadNotifier) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceImageLoadNotifier> for ferros_core::backend::ImageLoadNotifier
-pub fn ferros_core::backend::ImageLoadNotifier::from(ferros_core::backend::record::TraceImageLoadNotifier) -> Self
+impl core::convert::From<ferros_core::ImageLoadNotifier> for ferros_core::backend::record::TraceImageLoadNotifier
+pub fn ferros_core::backend::record::TraceImageLoadNotifier::from(ferros_core::ImageLoadNotifier) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceImageLoadNotifier> for ferros_core::ImageLoadNotifier
+pub fn ferros_core::ImageLoadNotifier::from(ferros_core::backend::record::TraceImageLoadNotifier) -> Self
 pub enum ferros_core::backend::record::TraceImageRole
 pub ferros_core::backend::record::TraceImageRole::Library
 pub ferros_core::backend::record::TraceImageRole::MainExecutable
-impl core::convert::From<ferros_core::backend::ImageRole> for ferros_core::backend::record::TraceImageRole
-pub fn ferros_core::backend::record::TraceImageRole::from(ferros_core::backend::ImageRole) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceImageRole> for ferros_core::backend::ImageRole
-pub fn ferros_core::backend::ImageRole::from(ferros_core::backend::record::TraceImageRole) -> Self
+impl core::convert::From<ferros_core::ImageRole> for ferros_core::backend::record::TraceImageRole
+pub fn ferros_core::backend::record::TraceImageRole::from(ferros_core::ImageRole) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceImageRole> for ferros_core::ImageRole
+pub fn ferros_core::ImageRole::from(ferros_core::backend::record::TraceImageRole) -> Self
 pub enum ferros_core::backend::record::TraceLine
 pub ferros_core::backend::record::TraceLine::Call(alloc::boxed::Box<ferros_core::backend::record::schema::TraceRecord>)
 pub ferros_core::backend::record::TraceLine::Header(ferros_core::backend::record::schema::TraceHeader)
 pub enum ferros_core::backend::record::TraceProcessGroup
 pub ferros_core::backend::record::TraceProcessGroup::New
 pub ferros_core::backend::record::TraceProcessGroup::NewSession
-impl core::convert::From<ferros_core::backend::ProcessGroup> for ferros_core::backend::record::TraceProcessGroup
-pub fn ferros_core::backend::record::TraceProcessGroup::from(ferros_core::backend::ProcessGroup) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceProcessGroup> for ferros_core::backend::ProcessGroup
-pub fn ferros_core::backend::ProcessGroup::from(ferros_core::backend::record::TraceProcessGroup) -> Self
+impl core::convert::From<ferros_core::ProcessGroup> for ferros_core::backend::record::TraceProcessGroup
+pub fn ferros_core::backend::record::TraceProcessGroup::from(ferros_core::ProcessGroup) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceProcessGroup> for ferros_core::ProcessGroup
+pub fn ferros_core::ProcessGroup::from(ferros_core::backend::record::TraceProcessGroup) -> Self
 pub enum ferros_core::backend::record::TraceResult
 pub ferros_core::backend::record::TraceResult::Err(ferros_core::backend::record::TraceBackendError)
 pub ferros_core::backend::record::TraceResult::Ok(ferros_core::backend::record::schema::BackendOutcome)
@@ -600,10 +600,10 @@ pub ferros_core::backend::record::TraceStdioSpec::Descriptor(i32)
 pub ferros_core::backend::record::TraceStdioSpec::Inherit
 pub ferros_core::backend::record::TraceStdioSpec::Null
 pub ferros_core::backend::record::TraceStdioSpec::Path(alloc::string::String)
-impl core::convert::From<&ferros_core::backend::StdioSpec> for ferros_core::backend::record::TraceStdioSpec
-pub fn ferros_core::backend::record::TraceStdioSpec::from(&ferros_core::backend::StdioSpec) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceStdioSpec> for ferros_core::backend::StdioSpec
-pub fn ferros_core::backend::StdioSpec::from(ferros_core::backend::record::TraceStdioSpec) -> Self
+impl core::convert::From<&ferros_core::StdioSpec> for ferros_core::backend::record::TraceStdioSpec
+pub fn ferros_core::backend::record::TraceStdioSpec::from(&ferros_core::StdioSpec) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceStdioSpec> for ferros_core::StdioSpec
+pub fn ferros_core::StdioSpec::from(ferros_core::backend::record::TraceStdioSpec) -> Self
 pub enum ferros_core::backend::record::TraceStopEvent
 pub ferros_core::backend::record::TraceStopEvent::Breakpoint
 pub ferros_core::backend::record::TraceStopEvent::Breakpoint::pc: u64
@@ -666,8 +666,8 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::architecture(&self) ->
 pub fn ferros_core::backend::record::RecordingBackend<B>::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::record::RecordingBackend<B>::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::record::RecordingBackend<B>::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::RecordingBackend<B>::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::RecordingBackend<B>::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -696,10 +696,10 @@ pub fn core::time::Duration::from(ferros_core::backend::record::TraceDuration) -
 pub struct ferros_core::backend::record::TraceEnvironment
 pub ferros_core::backend::record::TraceEnvironment::inherit: bool
 pub ferros_core::backend::record::TraceEnvironment::vars: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
-impl core::convert::From<&ferros_core::backend::Environment> for ferros_core::backend::record::TraceEnvironment
-pub fn ferros_core::backend::record::TraceEnvironment::from(&ferros_core::backend::Environment) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceEnvironment> for ferros_core::backend::Environment
-pub fn ferros_core::backend::Environment::from(ferros_core::backend::record::TraceEnvironment) -> Self
+impl core::convert::From<&ferros_core::Environment> for ferros_core::backend::record::TraceEnvironment
+pub fn ferros_core::backend::record::TraceEnvironment::from(&ferros_core::Environment) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceEnvironment> for ferros_core::Environment
+pub fn ferros_core::Environment::from(ferros_core::backend::record::TraceEnvironment) -> Self
 pub struct ferros_core::backend::record::TraceFloatingPointState
 pub ferros_core::backend::record::TraceFloatingPointState::fpcr: core::option::Option<u32>
 pub ferros_core::backend::record::TraceFloatingPointState::fpsr: core::option::Option<u32>
@@ -729,11 +729,11 @@ pub ferros_core::backend::record::TraceLoadedImage::build_id: ferros_core::backe
 pub ferros_core::backend::record::TraceLoadedImage::load_address: u64
 pub ferros_core::backend::record::TraceLoadedImage::path: alloc::string::String
 pub ferros_core::backend::record::TraceLoadedImage::role: ferros_core::backend::record::TraceImageRole
-impl core::convert::From<&ferros_core::backend::LoadedImage> for ferros_core::backend::record::TraceLoadedImage
-pub fn ferros_core::backend::record::TraceLoadedImage::from(&ferros_core::backend::LoadedImage) -> Self
-impl core::convert::TryFrom<ferros_core::backend::record::TraceLoadedImage> for ferros_core::backend::LoadedImage
-pub type ferros_core::backend::LoadedImage::Error = alloc::string::String
-pub fn ferros_core::backend::LoadedImage::try_from(ferros_core::backend::record::TraceLoadedImage) -> core::result::Result<Self, Self::Error>
+impl core::convert::From<&ferros_core::LoadedImage> for ferros_core::backend::record::TraceLoadedImage
+pub fn ferros_core::backend::record::TraceLoadedImage::from(&ferros_core::LoadedImage) -> Self
+impl core::convert::TryFrom<ferros_core::backend::record::TraceLoadedImage> for ferros_core::LoadedImage
+pub type ferros_core::LoadedImage::Error = alloc::string::String
+pub fn ferros_core::LoadedImage::try_from(ferros_core::backend::record::TraceLoadedImage) -> core::result::Result<Self, Self::Error>
 pub struct ferros_core::backend::record::TraceMemoryRegion
 pub ferros_core::backend::record::TraceMemoryRegion::end: u64
 pub ferros_core::backend::record::TraceMemoryRegion::id: u64
@@ -812,35 +812,35 @@ pub fn ferros_core::FaultKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core
 #[non_exhaustive] pub enum ferros_core::backend::ImageLoadNotifier
 pub ferros_core::backend::ImageLoadNotifier::Bootstrap(ferros_core::Address)
 pub ferros_core::backend::ImageLoadNotifier::Notifier(ferros_core::Address)
-impl ferros_core::backend::ImageLoadNotifier
-pub const fn ferros_core::backend::ImageLoadNotifier::address(self) -> ferros_core::Address
-impl core::convert::From<ferros_core::backend::ImageLoadNotifier> for ferros_core::backend::record::TraceImageLoadNotifier
-pub fn ferros_core::backend::record::TraceImageLoadNotifier::from(ferros_core::backend::ImageLoadNotifier) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceImageLoadNotifier> for ferros_core::backend::ImageLoadNotifier
-pub fn ferros_core::backend::ImageLoadNotifier::from(ferros_core::backend::record::TraceImageLoadNotifier) -> Self
+impl ferros_core::ImageLoadNotifier
+pub const fn ferros_core::ImageLoadNotifier::address(self) -> ferros_core::Address
+impl core::convert::From<ferros_core::ImageLoadNotifier> for ferros_core::backend::record::TraceImageLoadNotifier
+pub fn ferros_core::backend::record::TraceImageLoadNotifier::from(ferros_core::ImageLoadNotifier) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceImageLoadNotifier> for ferros_core::ImageLoadNotifier
+pub fn ferros_core::ImageLoadNotifier::from(ferros_core::backend::record::TraceImageLoadNotifier) -> Self
 pub enum ferros_core::backend::ImageRole
 pub ferros_core::backend::ImageRole::Library
 pub ferros_core::backend::ImageRole::MainExecutable
-impl core::convert::From<ferros_core::backend::ImageRole> for ferros_core::backend::record::TraceImageRole
-pub fn ferros_core::backend::record::TraceImageRole::from(ferros_core::backend::ImageRole) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceImageRole> for ferros_core::backend::ImageRole
-pub fn ferros_core::backend::ImageRole::from(ferros_core::backend::record::TraceImageRole) -> Self
+impl core::convert::From<ferros_core::ImageRole> for ferros_core::backend::record::TraceImageRole
+pub fn ferros_core::backend::record::TraceImageRole::from(ferros_core::ImageRole) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceImageRole> for ferros_core::ImageRole
+pub fn ferros_core::ImageRole::from(ferros_core::backend::record::TraceImageRole) -> Self
 pub enum ferros_core::backend::ProcessGroup
 pub ferros_core::backend::ProcessGroup::New
 pub ferros_core::backend::ProcessGroup::NewSession
-impl core::convert::From<ferros_core::backend::ProcessGroup> for ferros_core::backend::record::TraceProcessGroup
-pub fn ferros_core::backend::record::TraceProcessGroup::from(ferros_core::backend::ProcessGroup) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceProcessGroup> for ferros_core::backend::ProcessGroup
-pub fn ferros_core::backend::ProcessGroup::from(ferros_core::backend::record::TraceProcessGroup) -> Self
+impl core::convert::From<ferros_core::ProcessGroup> for ferros_core::backend::record::TraceProcessGroup
+pub fn ferros_core::backend::record::TraceProcessGroup::from(ferros_core::ProcessGroup) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceProcessGroup> for ferros_core::ProcessGroup
+pub fn ferros_core::ProcessGroup::from(ferros_core::backend::record::TraceProcessGroup) -> Self
 pub enum ferros_core::backend::StdioSpec
 pub ferros_core::backend::StdioSpec::Descriptor(i32)
 pub ferros_core::backend::StdioSpec::Inherit
 pub ferros_core::backend::StdioSpec::Null
 pub ferros_core::backend::StdioSpec::Path(std::path::PathBuf)
-impl core::convert::From<&ferros_core::backend::StdioSpec> for ferros_core::backend::record::TraceStdioSpec
-pub fn ferros_core::backend::record::TraceStdioSpec::from(&ferros_core::backend::StdioSpec) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceStdioSpec> for ferros_core::backend::StdioSpec
-pub fn ferros_core::backend::StdioSpec::from(ferros_core::backend::record::TraceStdioSpec) -> Self
+impl core::convert::From<&ferros_core::StdioSpec> for ferros_core::backend::record::TraceStdioSpec
+pub fn ferros_core::backend::record::TraceStdioSpec::from(&ferros_core::StdioSpec) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceStdioSpec> for ferros_core::StdioSpec
+pub fn ferros_core::StdioSpec::from(ferros_core::backend::record::TraceStdioSpec) -> Self
 #[non_exhaustive] pub enum ferros_core::backend::StopEvent
 pub ferros_core::backend::StopEvent::Breakpoint
 pub ferros_core::backend::StopEvent::Breakpoint::pc: ferros_core::Address
@@ -885,42 +885,42 @@ impl core::convert::From<ferros_core::backend::record::TraceThreadAction> for fe
 pub fn ferros_core::ThreadAction::from(ferros_core::backend::record::TraceThreadAction) -> Self
 pub struct ferros_core::backend::CaptureEndpoints
 pub ferros_core::backend::CaptureEndpoints::launch_guard: alloc::boxed::Box<dyn core::marker::Send>
-pub ferros_core::backend::CaptureEndpoints::stderr: ferros_core::backend::CapturedStream
-pub ferros_core::backend::CaptureEndpoints::stdout: ferros_core::backend::CapturedStream
+pub ferros_core::backend::CaptureEndpoints::stderr: ferros_core::CapturedStream
+pub ferros_core::backend::CaptureEndpoints::stdout: ferros_core::CapturedStream
 pub struct ferros_core::backend::CapturedStream
-pub ferros_core::backend::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::StreamProbe>>
+pub ferros_core::backend::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::StreamProbe>>
 pub ferros_core::backend::CapturedStream::reader: alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>
-pub ferros_core::backend::CapturedStream::spec: ferros_core::backend::StdioSpec
+pub ferros_core::backend::CapturedStream::spec: ferros_core::StdioSpec
 pub struct ferros_core::backend::Environment
 pub ferros_core::backend::Environment::inherit: bool
 pub ferros_core::backend::Environment::vars: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
-impl core::convert::From<&ferros_core::backend::Environment> for ferros_core::backend::record::TraceEnvironment
-pub fn ferros_core::backend::record::TraceEnvironment::from(&ferros_core::backend::Environment) -> Self
-impl core::convert::From<ferros_core::backend::record::TraceEnvironment> for ferros_core::backend::Environment
-pub fn ferros_core::backend::Environment::from(ferros_core::backend::record::TraceEnvironment) -> Self
-impl core::default::Default for ferros_core::backend::Environment
-pub fn ferros_core::backend::Environment::default() -> Self
+impl core::convert::From<&ferros_core::Environment> for ferros_core::backend::record::TraceEnvironment
+pub fn ferros_core::backend::record::TraceEnvironment::from(&ferros_core::Environment) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceEnvironment> for ferros_core::Environment
+pub fn ferros_core::Environment::from(ferros_core::backend::record::TraceEnvironment) -> Self
+impl core::default::Default for ferros_core::Environment
+pub fn ferros_core::Environment::default() -> Self
 pub struct ferros_core::backend::LaunchSpec
 pub ferros_core::backend::LaunchSpec::args: alloc::vec::Vec<alloc::string::String>
 pub ferros_core::backend::LaunchSpec::cwd: core::option::Option<std::path::PathBuf>
-pub ferros_core::backend::LaunchSpec::env: ferros_core::backend::Environment
-pub ferros_core::backend::LaunchSpec::process_group: core::option::Option<ferros_core::backend::ProcessGroup>
+pub ferros_core::backend::LaunchSpec::env: ferros_core::Environment
+pub ferros_core::backend::LaunchSpec::process_group: core::option::Option<ferros_core::ProcessGroup>
 pub ferros_core::backend::LaunchSpec::program: std::path::PathBuf
-pub ferros_core::backend::LaunchSpec::stderr: ferros_core::backend::StdioSpec
-pub ferros_core::backend::LaunchSpec::stdin: ferros_core::backend::StdioSpec
-pub ferros_core::backend::LaunchSpec::stdout: ferros_core::backend::StdioSpec
+pub ferros_core::backend::LaunchSpec::stderr: ferros_core::StdioSpec
+pub ferros_core::backend::LaunchSpec::stdin: ferros_core::StdioSpec
+pub ferros_core::backend::LaunchSpec::stdout: ferros_core::StdioSpec
 impl ferros_core::LaunchSpec
 pub fn ferros_core::LaunchSpec::arg(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ferros_core::LaunchSpec::args<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
 pub fn ferros_core::LaunchSpec::cwd(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ferros_core::LaunchSpec::env(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ferros_core::LaunchSpec::environment(self, ferros_core::backend::Environment) -> Self
+pub fn ferros_core::LaunchSpec::environment(self, ferros_core::Environment) -> Self
 pub fn ferros_core::LaunchSpec::inherit_env(self, bool) -> Self
 pub fn ferros_core::LaunchSpec::new(impl core::convert::Into<std::path::PathBuf>) -> Self
-pub fn ferros_core::LaunchSpec::process_group(self, ferros_core::backend::ProcessGroup) -> Self
-pub fn ferros_core::LaunchSpec::stderr(self, ferros_core::backend::StdioSpec) -> Self
-pub fn ferros_core::LaunchSpec::stdin(self, ferros_core::backend::StdioSpec) -> Self
-pub fn ferros_core::LaunchSpec::stdout(self, ferros_core::backend::StdioSpec) -> Self
+pub fn ferros_core::LaunchSpec::process_group(self, ferros_core::ProcessGroup) -> Self
+pub fn ferros_core::LaunchSpec::stderr(self, ferros_core::StdioSpec) -> Self
+pub fn ferros_core::LaunchSpec::stdin(self, ferros_core::StdioSpec) -> Self
+pub fn ferros_core::LaunchSpec::stdout(self, ferros_core::StdioSpec) -> Self
 impl core::convert::From<&ferros_core::LaunchSpec> for ferros_core::backend::record::TraceLaunchSpec
 pub fn ferros_core::backend::record::TraceLaunchSpec::from(&ferros_core::LaunchSpec) -> Self
 impl core::convert::From<ferros_core::backend::record::TraceLaunchSpec> for ferros_core::LaunchSpec
@@ -929,12 +929,12 @@ pub struct ferros_core::backend::LoadedImage
 pub ferros_core::backend::LoadedImage::build_id: ferros_core::BuildIdentity
 pub ferros_core::backend::LoadedImage::load_address: ferros_core::Address
 pub ferros_core::backend::LoadedImage::path: std::path::PathBuf
-pub ferros_core::backend::LoadedImage::role: ferros_core::backend::ImageRole
-impl core::convert::From<&ferros_core::backend::LoadedImage> for ferros_core::backend::record::TraceLoadedImage
-pub fn ferros_core::backend::record::TraceLoadedImage::from(&ferros_core::backend::LoadedImage) -> Self
-impl core::convert::TryFrom<ferros_core::backend::record::TraceLoadedImage> for ferros_core::backend::LoadedImage
-pub type ferros_core::backend::LoadedImage::Error = alloc::string::String
-pub fn ferros_core::backend::LoadedImage::try_from(ferros_core::backend::record::TraceLoadedImage) -> core::result::Result<Self, Self::Error>
+pub ferros_core::backend::LoadedImage::role: ferros_core::ImageRole
+impl core::convert::From<&ferros_core::LoadedImage> for ferros_core::backend::record::TraceLoadedImage
+pub fn ferros_core::backend::record::TraceLoadedImage::from(&ferros_core::LoadedImage) -> Self
+impl core::convert::TryFrom<ferros_core::backend::record::TraceLoadedImage> for ferros_core::LoadedImage
+pub type ferros_core::LoadedImage::Error = alloc::string::String
+pub fn ferros_core::LoadedImage::try_from(ferros_core::backend::record::TraceLoadedImage) -> core::result::Result<Self, Self::Error>
 pub struct ferros_core::backend::ResumeRequest
 pub ferros_core::backend::ResumeRequest::default_action: ferros_core::ThreadAction
 pub ferros_core::backend::ResumeRequest::signals: alloc::vec::Vec<(ferros_core::ThreadId, i32)>
@@ -957,8 +957,8 @@ pub fn ferros_core::backend::Backend::architecture(&self) -> ferros_core::Archit
 pub fn ferros_core::backend::Backend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::Backend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -976,8 +976,8 @@ pub fn ferros_core::backend::mock::MockBackend::architecture(&self) -> ferros_co
 pub fn ferros_core::backend::mock::MockBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::mock::MockBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -995,8 +995,8 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::architecture(&self) ->
 pub fn ferros_core::backend::record::RecordingBackend<B>::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::record::RecordingBackend<B>::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::record::RecordingBackend<B>::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::RecordingBackend<B>::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::RecordingBackend<B>::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -1009,7 +1009,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::wait(&mut self, core::
 pub fn ferros_core::backend::record::RecordingBackend<B>::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
 pub trait ferros_core::backend::StdioCapture: core::marker::Send
-pub fn ferros_core::backend::StdioCapture::open(&mut self) -> core::io::error::Result<ferros_core::backend::CaptureEndpoints>
+pub fn ferros_core::backend::StdioCapture::open(&mut self) -> core::io::error::Result<ferros_core::CaptureEndpoints>
 pub trait ferros_core::backend::StreamProbe: core::marker::Send + core::marker::Sync
 pub fn ferros_core::backend::StreamProbe::unread(&self) -> core::io::error::Result<usize>
 pub fn ferros_core::backend::StreamProbe::wait_readable(&self) -> core::io::error::Result<()>
@@ -1371,13 +1371,13 @@ pub ferros_core::session::BreakpointSite::address: ferros_core::Address
 pub ferros_core::session::BreakpointSite::image: core::option::Option<std::path::PathBuf>
 pub ferros_core::session::BreakpointSite::position: ferros_core::SourcePosition
 pub struct ferros_core::session::LogicalBreakpoint
-pub ferros_core::session::LogicalBreakpoint::condition: core::option::Option<ferros_core::values::ValueCondition>
+pub ferros_core::session::LogicalBreakpoint::condition: core::option::Option<ferros_core::ValueCondition>
 pub ferros_core::session::LogicalBreakpoint::enabled: bool
 pub ferros_core::session::LogicalBreakpoint::hit_condition: core::option::Option<ferros_core::HitCondition>
 pub ferros_core::session::LogicalBreakpoint::hit_count: u64
 pub ferros_core::session::LogicalBreakpoint::id: ferros_core::LogicalBreakpointId
 pub ferros_core::session::LogicalBreakpoint::location: ferros_core::BreakpointLocation
-pub ferros_core::session::LogicalBreakpoint::log_message: core::option::Option<ferros_core::values::LogMessage>
+pub ferros_core::session::LogicalBreakpoint::log_message: core::option::Option<ferros_core::LogMessage>
 pub ferros_core::session::LogicalBreakpoint::pending: core::option::Option<alloc::string::String>
 pub ferros_core::session::LogicalBreakpoint::sites: alloc::vec::Vec<ferros_core::BreakpointSite>
 impl ferros_core::LogicalBreakpoint
@@ -1447,22 +1447,22 @@ pub fn ferros_core::session::Session::set_breakpoint(&mut self, ferros_core::Bre
 pub fn ferros_core::session::Session::set_breakpoint_hit_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_with_condition(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::values::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::ValueNode>>
-pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::values::Variable, &ferros_core::values::Path, ferros_core::values::FormatOptions) -> core::result::Result<ferros_core::values::ValueNode, ferros_core::values::PathError>
-pub fn ferros_core::session::Session::static_node(&mut self, &str, ferros_core::values::FormatOptions) -> ferros_core::error::Result<core::option::Option<ferros_core::values::ValueNode>>
-pub fn ferros_core::session::Session::variable_node(&mut self, &ferros_core::values::Variable, ferros_core::values::FormatOptions) -> ferros_core::error::Result<ferros_core::values::ValueNode>
+pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ValueNode>>
+pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::ValueNode, ferros_core::PathError>
+pub fn ferros_core::session::Session::static_node(&mut self, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<core::option::Option<ferros_core::ValueNode>>
+pub fn ferros_core::session::Session::variable_node(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::ValueNode>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::file_address(&mut self, ferros_core::Address) -> ferros_core::error::Result<core::option::Option<(std::path::PathBuf, u64)>>
-pub fn ferros_core::session::Session::images(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
-pub fn ferros_core::session::Session::runtime_address(&mut self, &ferros_core::backend::LoadedImage, u64) -> ferros_core::error::Result<core::option::Option<ferros_core::Address>>
+pub fn ferros_core::session::Session::images(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::LoadedImage>>
+pub fn ferros_core::session::Session::runtime_address(&mut self, &ferros_core::LoadedImage, u64) -> ferros_core::error::Result<core::option::Option<ferros_core::Address>>
 pub fn ferros_core::session::Session::with_object_format(self, alloc::sync::Arc<dyn ferros_core::objfile::ObjectFormat>) -> Self
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::format_path(&mut self, &ferros_core::values::Variable, &ferros_core::values::Path, ferros_core::values::FormatOptions) -> core::result::Result<(core::option::Option<alloc::string::String>, alloc::string::String), ferros_core::values::PathError>
-pub fn ferros_core::session::Session::format_variable(&mut self, &ferros_core::values::Variable, ferros_core::values::FormatOptions) -> (core::option::Option<alloc::string::String>, alloc::string::String)
-pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core::values::Variable], ferros_core::values::FormatOptions) -> alloc::vec::Vec<(core::option::Option<alloc::string::String>, alloc::string::String)>
-pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::Variable>>
-pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::Variable>>
-pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::Variable>>
+pub fn ferros_core::session::Session::format_path(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<(core::option::Option<alloc::string::String>, alloc::string::String), ferros_core::PathError>
+pub fn ferros_core::session::Session::format_variable(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> (core::option::Option<alloc::string::String>, alloc::string::String)
+pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core::Variable], ferros_core::FormatOptions) -> alloc::vec::Vec<(core::option::Option<alloc::string::String>, alloc::string::String)>
+pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
+pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
+pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::frame_registers(&mut self, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
 pub fn ferros_core::session::Session::frame_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
@@ -1476,15 +1476,15 @@ pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::S
 pub fn ferros_core::session::Session::selected_frame(&self) -> usize
 pub fn ferros_core::session::Session::selected_stack_frame(&mut self) -> ferros_core::error::Result<ferros_core::StackFrame>
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::values::ValueCondition>) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::values::LogMessage>) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::ValueCondition>) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::values::Static>>
-pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::Static>>
-pub fn ferros_core::session::Session::statics_page(&mut self, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::values::Static>)>
+pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::Static>>
+pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Static>>
+pub fn ferros_core::session::Session::statics_page(&mut self, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::Static>)>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::step_instruction(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
@@ -1730,9 +1730,9 @@ impl<'a> ferros_core::test_util::ValueFormatter<'a>
 pub const fn ferros_core::test_util::ValueFormatter<'a>::endian(&self) -> gimli::endianity::RunTimeEndian
 pub fn ferros_core::test_util::ValueFormatter<'a>::format(&mut self, ferros_core::test_util::ValueView<'_>) -> alloc::string::String
 pub fn ferros_core::test_util::ValueFormatter<'a>::format_at(&mut self, ferros_core::test_util::TypeId, ferros_core::Address) -> alloc::string::String
-pub fn ferros_core::test_util::ValueFormatter<'a>::new(&'a ferros_core::test_util::TypeTable, gimli::endianity::RunTimeEndian, ferros_core::values::FormatOptions, &'a mut dyn core::ops::function::FnMut(ferros_core::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<u8>>) -> Self
-pub const fn ferros_core::test_util::ValueFormatter<'a>::options(&self) -> ferros_core::values::FormatOptions
-pub fn ferros_core::test_util::ValueFormatter<'a>::read_memory(&mut self, ferros_core::Address, usize) -> core::result::Result<alloc::vec::Vec<u8>, ferros_core::values::Unavailable>
+pub fn ferros_core::test_util::ValueFormatter<'a>::new(&'a ferros_core::test_util::TypeTable, gimli::endianity::RunTimeEndian, ferros_core::FormatOptions, &'a mut dyn core::ops::function::FnMut(ferros_core::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<u8>>) -> Self
+pub const fn ferros_core::test_util::ValueFormatter<'a>::options(&self) -> ferros_core::FormatOptions
+pub fn ferros_core::test_util::ValueFormatter<'a>::read_memory(&mut self, ferros_core::Address, usize) -> core::result::Result<alloc::vec::Vec<u8>, ferros_core::Unavailable>
 pub fn ferros_core::test_util::ValueFormatter<'a>::types(&self) -> &ferros_core::test_util::TypeTable
 pub fn ferros_core::test_util::ValueFormatter<'a>::with_printers(self, &'a [&'a dyn ferros_core::test_util::PrettyPrinter]) -> Self
 pub struct ferros_core::test_util::ValueView<'a>
@@ -1993,10 +1993,10 @@ pub ferros_core::values::CompareOp::GreaterOrEqual
 pub ferros_core::values::CompareOp::Less
 pub ferros_core::values::CompareOp::LessOrEqual
 pub ferros_core::values::CompareOp::NotEqual
-impl ferros_core::values::CompareOp
-pub const fn ferros_core::values::CompareOp::as_str(self) -> &'static str
-impl core::fmt::Display for ferros_core::values::CompareOp
-pub fn ferros_core::values::CompareOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl ferros_core::CompareOp
+pub const fn ferros_core::CompareOp::as_str(self) -> &'static str
+impl core::fmt::Display for ferros_core::CompareOp
+pub fn ferros_core::CompareOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::values::Unavailable
 pub ferros_core::values::Unavailable::CfaUnknown
 pub ferros_core::values::Unavailable::FrameBaseUnknown
@@ -2021,58 +2021,58 @@ pub ferros_core::values::VariableKind::Static
 pub struct ferros_core::values::FormatOptions
 pub ferros_core::values::FormatOptions::max_depth: usize
 pub ferros_core::values::FormatOptions::max_elements: usize
-impl core::default::Default for ferros_core::values::FormatOptions
-pub fn ferros_core::values::FormatOptions::default() -> Self
+impl core::default::Default for ferros_core::FormatOptions
+pub fn ferros_core::FormatOptions::default() -> Self
 pub struct ferros_core::values::LogMessage
-impl ferros_core::values::LogMessage
-pub fn ferros_core::values::LogMessage::parse(&str) -> core::result::Result<Self, alloc::string::String>
-impl core::fmt::Display for ferros_core::values::LogMessage
-pub fn ferros_core::values::LogMessage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl ferros_core::LogMessage
+pub fn ferros_core::LogMessage::parse(&str) -> core::result::Result<Self, alloc::string::String>
+impl core::fmt::Display for ferros_core::LogMessage
+pub fn ferros_core::LogMessage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::values::Path
-impl ferros_core::values::Path
-pub const fn ferros_core::values::Path::is_variable(&self) -> bool
-pub fn ferros_core::values::Path::parse(&str) -> core::result::Result<Self, ferros_core::values::PathError>
-pub fn ferros_core::values::Path::root(&self) -> &str
-impl core::fmt::Display for ferros_core::values::Path
-pub fn ferros_core::values::Path::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl ferros_core::Path
+pub const fn ferros_core::Path::is_variable(&self) -> bool
+pub fn ferros_core::Path::parse(&str) -> core::result::Result<Self, ferros_core::PathError>
+pub fn ferros_core::Path::root(&self) -> &str
+impl core::fmt::Display for ferros_core::Path
+pub fn ferros_core::Path::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::values::PathError
 pub ferros_core::values::PathError::reason: alloc::string::String
 pub ferros_core::values::PathError::segment: core::option::Option<alloc::string::String>
-impl core::error::Error for ferros_core::values::PathError
-impl core::fmt::Display for ferros_core::values::PathError
-pub fn ferros_core::values::PathError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::error::Error for ferros_core::PathError
+impl core::fmt::Display for ferros_core::PathError
+pub fn ferros_core::PathError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct ferros_core::values::Static
 pub ferros_core::values::Static::address: core::option::Option<ferros_core::Address>
 pub ferros_core::values::Static::file_address: u64
-pub ferros_core::values::Static::variable: ferros_core::values::Variable
+pub ferros_core::values::Static::variable: ferros_core::Variable
 pub struct ferros_core::values::ValueChildren
 pub ferros_core::values::ValueChildren::count: u64
-pub ferros_core::values::ValueChildren::handle: ferros_core::values::ValueHandle
-pub ferros_core::values::ValueChildren::kind: ferros_core::values::ChildKind
+pub ferros_core::values::ValueChildren::handle: ferros_core::ValueHandle
+pub ferros_core::values::ValueChildren::kind: ferros_core::ChildKind
 pub struct ferros_core::values::ValueCondition
-impl ferros_core::values::ValueCondition
-pub const fn ferros_core::values::ValueCondition::op(&self) -> ferros_core::values::CompareOp
-pub fn ferros_core::values::ValueCondition::parse(&str) -> core::result::Result<Self, alloc::string::String>
-pub const fn ferros_core::values::ValueCondition::path(&self) -> &ferros_core::values::Path
-impl core::fmt::Display for ferros_core::values::ValueCondition
-pub fn ferros_core::values::ValueCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl ferros_core::ValueCondition
+pub const fn ferros_core::ValueCondition::op(&self) -> ferros_core::CompareOp
+pub fn ferros_core::ValueCondition::parse(&str) -> core::result::Result<Self, alloc::string::String>
+pub const fn ferros_core::ValueCondition::path(&self) -> &ferros_core::Path
+impl core::fmt::Display for ferros_core::ValueCondition
+pub fn ferros_core::ValueCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::values::ValueHandle
 pub struct ferros_core::values::ValueNode
-pub ferros_core::values::ValueNode::children: core::option::Option<ferros_core::values::ValueChildren>
+pub ferros_core::values::ValueNode::children: core::option::Option<ferros_core::ValueChildren>
 pub ferros_core::values::ValueNode::name: alloc::string::String
 pub ferros_core::values::ValueNode::summary: alloc::string::String
 pub ferros_core::values::ValueNode::type_name: core::option::Option<alloc::string::String>
 pub struct ferros_core::values::Variable
 pub ferros_core::values::Variable::die_offset: gimli::common::DebugInfoOffset<usize>
 pub ferros_core::values::Variable::image_id: ferros_core::symbols::ImageId
-pub ferros_core::values::Variable::kind: ferros_core::values::VariableKind
+pub ferros_core::values::Variable::kind: ferros_core::VariableKind
 pub ferros_core::values::Variable::name: alloc::string::String
 pub ferros_core::values::Variable::type_name: core::option::Option<alloc::string::String>
 pub ferros_core::values::Variable::type_offset: core::option::Option<gimli::common::DebugInfoOffset<usize>>
-pub ferros_core::values::Variable::value: ferros_core::values::VariableValue
+pub ferros_core::values::Variable::value: ferros_core::VariableValue
 pub struct ferros_core::values::VariableValue
-pub ferros_core::values::VariableValue::bytes: core::result::Result<alloc::vec::Vec<u8>, ferros_core::values::Unavailable>
-pub ferros_core::values::VariableValue::location: core::option::Option<ferros_core::values::ValueLocation>
+pub ferros_core::values::VariableValue::bytes: core::result::Result<alloc::vec::Vec<u8>, ferros_core::Unavailable>
+pub ferros_core::values::VariableValue::location: core::option::Option<ferros_core::ValueLocation>
 pub const ferros_core::values::MAX_PAGE: usize
 pub enum ferros_core::Architecture
 pub ferros_core::Architecture::Arm64
@@ -2141,6 +2141,22 @@ pub fn ferros_core::backend::record::TraceBuildIdentity::from(ferros_core::Build
 impl core::convert::TryFrom<ferros_core::backend::record::TraceBuildIdentity> for ferros_core::BuildIdentity
 pub type ferros_core::BuildIdentity::Error = alloc::string::String
 pub fn ferros_core::BuildIdentity::try_from(ferros_core::backend::record::TraceBuildIdentity) -> core::result::Result<Self, Self::Error>
+pub enum ferros_core::ChildKind
+pub ferros_core::ChildKind::Elements
+pub ferros_core::ChildKind::Entries
+pub ferros_core::ChildKind::Fields
+pub ferros_core::ChildKind::Pointee
+pub enum ferros_core::CompareOp
+pub ferros_core::CompareOp::Equal
+pub ferros_core::CompareOp::Greater
+pub ferros_core::CompareOp::GreaterOrEqual
+pub ferros_core::CompareOp::Less
+pub ferros_core::CompareOp::LessOrEqual
+pub ferros_core::CompareOp::NotEqual
+impl ferros_core::CompareOp
+pub const fn ferros_core::CompareOp::as_str(self) -> &'static str
+impl core::fmt::Display for ferros_core::CompareOp
+pub fn ferros_core::CompareOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::DebuggerError
 pub ferros_core::DebuggerError::AlreadyAttached
 pub ferros_core::DebuggerError::Backend(ferros_core::BackendError)
@@ -2208,6 +2224,29 @@ impl ferros_core::HitCondition
 pub const fn ferros_core::HitCondition::matches(self, u64) -> bool
 impl core::fmt::Display for ferros_core::HitCondition
 pub fn ferros_core::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ferros_core::ImageLoadNotifier
+pub ferros_core::ImageLoadNotifier::Bootstrap(ferros_core::Address)
+pub ferros_core::ImageLoadNotifier::Notifier(ferros_core::Address)
+impl ferros_core::ImageLoadNotifier
+pub const fn ferros_core::ImageLoadNotifier::address(self) -> ferros_core::Address
+impl core::convert::From<ferros_core::ImageLoadNotifier> for ferros_core::backend::record::TraceImageLoadNotifier
+pub fn ferros_core::backend::record::TraceImageLoadNotifier::from(ferros_core::ImageLoadNotifier) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceImageLoadNotifier> for ferros_core::ImageLoadNotifier
+pub fn ferros_core::ImageLoadNotifier::from(ferros_core::backend::record::TraceImageLoadNotifier) -> Self
+pub enum ferros_core::ImageRole
+pub ferros_core::ImageRole::Library
+pub ferros_core::ImageRole::MainExecutable
+impl core::convert::From<ferros_core::ImageRole> for ferros_core::backend::record::TraceImageRole
+pub fn ferros_core::backend::record::TraceImageRole::from(ferros_core::ImageRole) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceImageRole> for ferros_core::ImageRole
+pub fn ferros_core::ImageRole::from(ferros_core::backend::record::TraceImageRole) -> Self
+pub enum ferros_core::ProcessGroup
+pub ferros_core::ProcessGroup::New
+pub ferros_core::ProcessGroup::NewSession
+impl core::convert::From<ferros_core::ProcessGroup> for ferros_core::backend::record::TraceProcessGroup
+pub fn ferros_core::backend::record::TraceProcessGroup::from(ferros_core::ProcessGroup) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceProcessGroup> for ferros_core::ProcessGroup
+pub fn ferros_core::ProcessGroup::from(ferros_core::backend::record::TraceProcessGroup) -> Self
 pub enum ferros_core::ProcessOwnership
 pub ferros_core::ProcessOwnership::Attached
 pub ferros_core::ProcessOwnership::Launched
@@ -2223,6 +2262,15 @@ pub ferros_core::SessionState::Exited
 pub ferros_core::SessionState::NotStarted
 pub ferros_core::SessionState::Running
 pub ferros_core::SessionState::Stopped
+pub enum ferros_core::StdioSpec
+pub ferros_core::StdioSpec::Descriptor(i32)
+pub ferros_core::StdioSpec::Inherit
+pub ferros_core::StdioSpec::Null
+pub ferros_core::StdioSpec::Path(std::path::PathBuf)
+impl core::convert::From<&ferros_core::StdioSpec> for ferros_core::backend::record::TraceStdioSpec
+pub fn ferros_core::backend::record::TraceStdioSpec::from(&ferros_core::StdioSpec) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceStdioSpec> for ferros_core::StdioSpec
+pub fn ferros_core::StdioSpec::from(ferros_core::backend::record::TraceStdioSpec) -> Self
 #[non_exhaustive] pub enum ferros_core::StopEvent
 pub ferros_core::StopEvent::Breakpoint
 pub ferros_core::StopEvent::Breakpoint::pc: ferros_core::Address
@@ -2275,6 +2323,27 @@ impl core::convert::From<ferros_core::ThreadAction> for ferros_core::backend::re
 pub fn ferros_core::backend::record::TraceThreadAction::from(ferros_core::ThreadAction) -> Self
 impl core::convert::From<ferros_core::backend::record::TraceThreadAction> for ferros_core::ThreadAction
 pub fn ferros_core::ThreadAction::from(ferros_core::backend::record::TraceThreadAction) -> Self
+pub enum ferros_core::Unavailable
+pub ferros_core::Unavailable::CfaUnknown
+pub ferros_core::Unavailable::FrameBaseUnknown
+pub ferros_core::Unavailable::InvalidDwarf(gimli::read::Error)
+pub ferros_core::Unavailable::InvalidMetadata(gimli::read::Error)
+pub ferros_core::Unavailable::Memory(alloc::string::String)
+pub ferros_core::Unavailable::OptimizedOut
+pub ferros_core::Unavailable::RegisterUnknown(u16)
+pub ferros_core::Unavailable::SizeUnknown
+pub ferros_core::Unavailable::TooLarge
+pub ferros_core::Unavailable::UnmappedAddress(u64)
+pub ferros_core::Unavailable::UnsupportedLocation
+pub enum ferros_core::ValueLocation
+pub ferros_core::ValueLocation::Implicit
+pub ferros_core::ValueLocation::Memory(ferros_core::Address)
+pub ferros_core::ValueLocation::Pieces
+pub ferros_core::ValueLocation::Register(u16)
+pub enum ferros_core::VariableKind
+pub ferros_core::VariableKind::Argument
+pub ferros_core::VariableKind::Local
+pub ferros_core::VariableKind::Static
 pub enum ferros_core::WatchpointAccess
 pub ferros_core::WatchpointAccess::Read
 pub ferros_core::WatchpointAccess::ReadWrite
@@ -2336,6 +2405,23 @@ impl core::fmt::Debug for ferros_core::BuildId
 pub fn ferros_core::BuildId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for ferros_core::BuildId
 pub fn ferros_core::BuildId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::CaptureEndpoints
+pub ferros_core::CaptureEndpoints::launch_guard: alloc::boxed::Box<dyn core::marker::Send>
+pub ferros_core::CaptureEndpoints::stderr: ferros_core::CapturedStream
+pub ferros_core::CaptureEndpoints::stdout: ferros_core::CapturedStream
+pub struct ferros_core::CapturedStream
+pub ferros_core::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::StreamProbe>>
+pub ferros_core::CapturedStream::reader: alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>
+pub ferros_core::CapturedStream::spec: ferros_core::StdioSpec
+pub struct ferros_core::Environment
+pub ferros_core::Environment::inherit: bool
+pub ferros_core::Environment::vars: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+impl core::convert::From<&ferros_core::Environment> for ferros_core::backend::record::TraceEnvironment
+pub fn ferros_core::backend::record::TraceEnvironment::from(&ferros_core::Environment) -> Self
+impl core::convert::From<ferros_core::backend::record::TraceEnvironment> for ferros_core::Environment
+pub fn ferros_core::Environment::from(ferros_core::backend::record::TraceEnvironment) -> Self
+impl core::default::Default for ferros_core::Environment
+pub fn ferros_core::Environment::default() -> Self
 pub struct ferros_core::FloatingPointState
 pub ferros_core::FloatingPointState::fpcr: core::option::Option<u32>
 pub ferros_core::FloatingPointState::fpsr: core::option::Option<u32>
@@ -2344,6 +2430,11 @@ impl core::convert::From<ferros_core::FloatingPointState> for ferros_core::backe
 pub fn ferros_core::backend::record::TraceFloatingPointState::from(ferros_core::FloatingPointState) -> Self
 impl core::convert::From<ferros_core::backend::record::TraceFloatingPointState> for ferros_core::FloatingPointState
 pub fn ferros_core::FloatingPointState::from(ferros_core::backend::record::TraceFloatingPointState) -> Self
+pub struct ferros_core::FormatOptions
+pub ferros_core::FormatOptions::max_depth: usize
+pub ferros_core::FormatOptions::max_elements: usize
+impl core::default::Default for ferros_core::FormatOptions
+pub fn ferros_core::FormatOptions::default() -> Self
 pub struct ferros_core::FrameId(_)
 impl ferros_core::FrameId
 pub fn ferros_core::FrameId::as_u128(self) -> u128
@@ -2355,36 +2446,51 @@ pub fn ferros_core::FrameRegisters::dwarf_register(&self, u16) -> core::option::
 pub struct ferros_core::LaunchSpec
 pub ferros_core::LaunchSpec::args: alloc::vec::Vec<alloc::string::String>
 pub ferros_core::LaunchSpec::cwd: core::option::Option<std::path::PathBuf>
-pub ferros_core::LaunchSpec::env: ferros_core::backend::Environment
-pub ferros_core::LaunchSpec::process_group: core::option::Option<ferros_core::backend::ProcessGroup>
+pub ferros_core::LaunchSpec::env: ferros_core::Environment
+pub ferros_core::LaunchSpec::process_group: core::option::Option<ferros_core::ProcessGroup>
 pub ferros_core::LaunchSpec::program: std::path::PathBuf
-pub ferros_core::LaunchSpec::stderr: ferros_core::backend::StdioSpec
-pub ferros_core::LaunchSpec::stdin: ferros_core::backend::StdioSpec
-pub ferros_core::LaunchSpec::stdout: ferros_core::backend::StdioSpec
+pub ferros_core::LaunchSpec::stderr: ferros_core::StdioSpec
+pub ferros_core::LaunchSpec::stdin: ferros_core::StdioSpec
+pub ferros_core::LaunchSpec::stdout: ferros_core::StdioSpec
 impl ferros_core::LaunchSpec
 pub fn ferros_core::LaunchSpec::arg(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ferros_core::LaunchSpec::args<I, S>(self, I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
 pub fn ferros_core::LaunchSpec::cwd(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ferros_core::LaunchSpec::env(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ferros_core::LaunchSpec::environment(self, ferros_core::backend::Environment) -> Self
+pub fn ferros_core::LaunchSpec::environment(self, ferros_core::Environment) -> Self
 pub fn ferros_core::LaunchSpec::inherit_env(self, bool) -> Self
 pub fn ferros_core::LaunchSpec::new(impl core::convert::Into<std::path::PathBuf>) -> Self
-pub fn ferros_core::LaunchSpec::process_group(self, ferros_core::backend::ProcessGroup) -> Self
-pub fn ferros_core::LaunchSpec::stderr(self, ferros_core::backend::StdioSpec) -> Self
-pub fn ferros_core::LaunchSpec::stdin(self, ferros_core::backend::StdioSpec) -> Self
-pub fn ferros_core::LaunchSpec::stdout(self, ferros_core::backend::StdioSpec) -> Self
+pub fn ferros_core::LaunchSpec::process_group(self, ferros_core::ProcessGroup) -> Self
+pub fn ferros_core::LaunchSpec::stderr(self, ferros_core::StdioSpec) -> Self
+pub fn ferros_core::LaunchSpec::stdin(self, ferros_core::StdioSpec) -> Self
+pub fn ferros_core::LaunchSpec::stdout(self, ferros_core::StdioSpec) -> Self
 impl core::convert::From<&ferros_core::LaunchSpec> for ferros_core::backend::record::TraceLaunchSpec
 pub fn ferros_core::backend::record::TraceLaunchSpec::from(&ferros_core::LaunchSpec) -> Self
 impl core::convert::From<ferros_core::backend::record::TraceLaunchSpec> for ferros_core::LaunchSpec
 pub fn ferros_core::LaunchSpec::from(ferros_core::backend::record::TraceLaunchSpec) -> Self
+pub struct ferros_core::LoadedImage
+pub ferros_core::LoadedImage::build_id: ferros_core::BuildIdentity
+pub ferros_core::LoadedImage::load_address: ferros_core::Address
+pub ferros_core::LoadedImage::path: std::path::PathBuf
+pub ferros_core::LoadedImage::role: ferros_core::ImageRole
+impl core::convert::From<&ferros_core::LoadedImage> for ferros_core::backend::record::TraceLoadedImage
+pub fn ferros_core::backend::record::TraceLoadedImage::from(&ferros_core::LoadedImage) -> Self
+impl core::convert::TryFrom<ferros_core::backend::record::TraceLoadedImage> for ferros_core::LoadedImage
+pub type ferros_core::LoadedImage::Error = alloc::string::String
+pub fn ferros_core::LoadedImage::try_from(ferros_core::backend::record::TraceLoadedImage) -> core::result::Result<Self, Self::Error>
+pub struct ferros_core::LogMessage
+impl ferros_core::LogMessage
+pub fn ferros_core::LogMessage::parse(&str) -> core::result::Result<Self, alloc::string::String>
+impl core::fmt::Display for ferros_core::LogMessage
+pub fn ferros_core::LogMessage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::LogicalBreakpoint
-pub ferros_core::LogicalBreakpoint::condition: core::option::Option<ferros_core::values::ValueCondition>
+pub ferros_core::LogicalBreakpoint::condition: core::option::Option<ferros_core::ValueCondition>
 pub ferros_core::LogicalBreakpoint::enabled: bool
 pub ferros_core::LogicalBreakpoint::hit_condition: core::option::Option<ferros_core::HitCondition>
 pub ferros_core::LogicalBreakpoint::hit_count: u64
 pub ferros_core::LogicalBreakpoint::id: ferros_core::LogicalBreakpointId
 pub ferros_core::LogicalBreakpoint::location: ferros_core::BreakpointLocation
-pub ferros_core::LogicalBreakpoint::log_message: core::option::Option<ferros_core::values::LogMessage>
+pub ferros_core::LogicalBreakpoint::log_message: core::option::Option<ferros_core::LogMessage>
 pub ferros_core::LogicalBreakpoint::pending: core::option::Option<alloc::string::String>
 pub ferros_core::LogicalBreakpoint::sites: alloc::vec::Vec<ferros_core::BreakpointSite>
 impl ferros_core::LogicalBreakpoint
@@ -2419,6 +2525,19 @@ pub fn ferros_core::MemoryRegion::try_from(ferros_core::backend::record::TraceMe
 pub struct ferros_core::MemoryRegionId(pub usize)
 impl ferros_core::MemoryRegionId
 pub fn ferros_core::MemoryRegionId::value(self) -> usize
+pub struct ferros_core::Path
+impl ferros_core::Path
+pub const fn ferros_core::Path::is_variable(&self) -> bool
+pub fn ferros_core::Path::parse(&str) -> core::result::Result<Self, ferros_core::PathError>
+pub fn ferros_core::Path::root(&self) -> &str
+impl core::fmt::Display for ferros_core::Path
+pub fn ferros_core::Path::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::PathError
+pub ferros_core::PathError::reason: alloc::string::String
+pub ferros_core::PathError::segment: core::option::Option<alloc::string::String>
+impl core::error::Error for ferros_core::PathError
+impl core::fmt::Display for ferros_core::PathError
+pub fn ferros_core::PathError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::ProcessId(pub u32)
 impl core::convert::From<ferros_core::ProcessId> for u32
 pub fn u32::from(ferros_core::ProcessId) -> Self
@@ -2524,22 +2643,22 @@ pub fn ferros_core::session::Session::set_breakpoint(&mut self, ferros_core::Bre
 pub fn ferros_core::session::Session::set_breakpoint_hit_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_with_condition(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::values::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::ValueNode>>
-pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::values::Variable, &ferros_core::values::Path, ferros_core::values::FormatOptions) -> core::result::Result<ferros_core::values::ValueNode, ferros_core::values::PathError>
-pub fn ferros_core::session::Session::static_node(&mut self, &str, ferros_core::values::FormatOptions) -> ferros_core::error::Result<core::option::Option<ferros_core::values::ValueNode>>
-pub fn ferros_core::session::Session::variable_node(&mut self, &ferros_core::values::Variable, ferros_core::values::FormatOptions) -> ferros_core::error::Result<ferros_core::values::ValueNode>
+pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ValueNode>>
+pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::ValueNode, ferros_core::PathError>
+pub fn ferros_core::session::Session::static_node(&mut self, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<core::option::Option<ferros_core::ValueNode>>
+pub fn ferros_core::session::Session::variable_node(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::ValueNode>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::file_address(&mut self, ferros_core::Address) -> ferros_core::error::Result<core::option::Option<(std::path::PathBuf, u64)>>
-pub fn ferros_core::session::Session::images(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
-pub fn ferros_core::session::Session::runtime_address(&mut self, &ferros_core::backend::LoadedImage, u64) -> ferros_core::error::Result<core::option::Option<ferros_core::Address>>
+pub fn ferros_core::session::Session::images(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::LoadedImage>>
+pub fn ferros_core::session::Session::runtime_address(&mut self, &ferros_core::LoadedImage, u64) -> ferros_core::error::Result<core::option::Option<ferros_core::Address>>
 pub fn ferros_core::session::Session::with_object_format(self, alloc::sync::Arc<dyn ferros_core::objfile::ObjectFormat>) -> Self
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::format_path(&mut self, &ferros_core::values::Variable, &ferros_core::values::Path, ferros_core::values::FormatOptions) -> core::result::Result<(core::option::Option<alloc::string::String>, alloc::string::String), ferros_core::values::PathError>
-pub fn ferros_core::session::Session::format_variable(&mut self, &ferros_core::values::Variable, ferros_core::values::FormatOptions) -> (core::option::Option<alloc::string::String>, alloc::string::String)
-pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core::values::Variable], ferros_core::values::FormatOptions) -> alloc::vec::Vec<(core::option::Option<alloc::string::String>, alloc::string::String)>
-pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::Variable>>
-pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::Variable>>
-pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::Variable>>
+pub fn ferros_core::session::Session::format_path(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<(core::option::Option<alloc::string::String>, alloc::string::String), ferros_core::PathError>
+pub fn ferros_core::session::Session::format_variable(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> (core::option::Option<alloc::string::String>, alloc::string::String)
+pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core::Variable], ferros_core::FormatOptions) -> alloc::vec::Vec<(core::option::Option<alloc::string::String>, alloc::string::String)>
+pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
+pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
+pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::frame_registers(&mut self, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
 pub fn ferros_core::session::Session::frame_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::FrameRegisters>>
@@ -2553,15 +2672,15 @@ pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::S
 pub fn ferros_core::session::Session::selected_frame(&self) -> usize
 pub fn ferros_core::session::Session::selected_stack_frame(&mut self) -> ferros_core::error::Result<ferros_core::StackFrame>
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::values::ValueCondition>) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::values::LogMessage>) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::ValueCondition>) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::values::Static>>
-pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::Static>>
-pub fn ferros_core::session::Session::statics_page(&mut self, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::values::Static>)>
+pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::Static>>
+pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Static>>
+pub fn ferros_core::session::Session::statics_page(&mut self, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::Static>)>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::step_instruction(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
@@ -2609,6 +2728,10 @@ impl ferros_core::StackTrace
 pub fn ferros_core::StackTrace::frame_registers(&self, usize) -> core::option::Option<&ferros_core::FrameRegisters>
 pub fn ferros_core::StackTrace::frames(&self) -> &[ferros_core::StackFrame]
 pub fn ferros_core::StackTrace::lookup_address(&self, usize) -> core::option::Option<ferros_core::Address>
+#[non_exhaustive] pub struct ferros_core::Static
+pub ferros_core::Static::address: core::option::Option<ferros_core::Address>
+pub ferros_core::Static::file_address: u64
+pub ferros_core::Static::variable: ferros_core::Variable
 pub struct ferros_core::SymbolCache
 impl ferros_core::SymbolCache
 pub fn ferros_core::SymbolCache::image_for_address(&self, ferros_core::Address) -> core::option::Option<alloc::sync::Arc<ferros_core::symbols::BinaryImage>>
@@ -2642,6 +2765,34 @@ impl ferros_core::ThreadId
 pub fn ferros_core::ThreadId::raw(&self) -> u64
 impl core::convert::From<u64> for ferros_core::ThreadId
 pub fn ferros_core::ThreadId::from(u64) -> Self
+pub struct ferros_core::ValueChildren
+pub ferros_core::ValueChildren::count: u64
+pub ferros_core::ValueChildren::handle: ferros_core::ValueHandle
+pub ferros_core::ValueChildren::kind: ferros_core::ChildKind
+pub struct ferros_core::ValueCondition
+impl ferros_core::ValueCondition
+pub const fn ferros_core::ValueCondition::op(&self) -> ferros_core::CompareOp
+pub fn ferros_core::ValueCondition::parse(&str) -> core::result::Result<Self, alloc::string::String>
+pub const fn ferros_core::ValueCondition::path(&self) -> &ferros_core::Path
+impl core::fmt::Display for ferros_core::ValueCondition
+pub fn ferros_core::ValueCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::ValueHandle
+pub struct ferros_core::ValueNode
+pub ferros_core::ValueNode::children: core::option::Option<ferros_core::ValueChildren>
+pub ferros_core::ValueNode::name: alloc::string::String
+pub ferros_core::ValueNode::summary: alloc::string::String
+pub ferros_core::ValueNode::type_name: core::option::Option<alloc::string::String>
+pub struct ferros_core::Variable
+pub ferros_core::Variable::die_offset: gimli::common::DebugInfoOffset<usize>
+pub ferros_core::Variable::image_id: ferros_core::symbols::ImageId
+pub ferros_core::Variable::kind: ferros_core::VariableKind
+pub ferros_core::Variable::name: alloc::string::String
+pub ferros_core::Variable::type_name: core::option::Option<alloc::string::String>
+pub ferros_core::Variable::type_offset: core::option::Option<gimli::common::DebugInfoOffset<usize>>
+pub ferros_core::Variable::value: ferros_core::VariableValue
+pub struct ferros_core::VariableValue
+pub ferros_core::VariableValue::bytes: core::result::Result<alloc::vec::Vec<u8>, ferros_core::Unavailable>
+pub ferros_core::VariableValue::location: core::option::Option<ferros_core::ValueLocation>
 pub struct ferros_core::VectorRegisterValue
 impl ferros_core::VectorRegisterValue
 pub const fn ferros_core::VectorRegisterValue::as_u128(&self) -> u128
@@ -2649,6 +2800,7 @@ pub const fn ferros_core::VectorRegisterValue::bytes(&self) -> &[u8; 16]
 pub const fn ferros_core::VectorRegisterValue::from_bytes([u8; 16]) -> Self
 pub const fn ferros_core::VectorRegisterValue::from_u128(u128) -> Self
 pub const ferros_core::DROP_STOP_TIMEOUT: core::time::Duration
+pub const ferros_core::MAX_PAGE: usize
 pub const ferros_core::SIGKILL: i32
 pub trait ferros_core::Arch: core::marker::Send + core::marker::Sync + core::fmt::Debug
 pub fn ferros_core::Arch::architecture(&self) -> ferros_core::Architecture
@@ -2690,8 +2842,8 @@ pub fn ferros_core::Backend::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::Backend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::Backend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::Backend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::Backend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::Backend::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::Backend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -2709,8 +2861,8 @@ pub fn ferros_core::backend::mock::MockBackend::architecture(&self) -> ferros_co
 pub fn ferros_core::backend::mock::MockBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::mock::MockBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::mock::MockBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::mock::MockBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -2728,8 +2880,8 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::architecture(&self) ->
 pub fn ferros_core::backend::record::RecordingBackend<B>::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::record::RecordingBackend<B>::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::record::RecordingBackend<B>::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::RecordingBackend<B>::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::RecordingBackend<B>::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -2741,5 +2893,10 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::threads(&mut self) -> 
 pub fn ferros_core::backend::record::RecordingBackend<B>::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
+pub trait ferros_core::StdioCapture: core::marker::Send
+pub fn ferros_core::StdioCapture::open(&mut self) -> core::io::error::Result<ferros_core::CaptureEndpoints>
+pub trait ferros_core::StreamProbe: core::marker::Send + core::marker::Sync
+pub fn ferros_core::StreamProbe::unread(&self) -> core::io::error::Result<usize>
+pub fn ferros_core::StreamProbe::wait_readable(&self) -> core::io::error::Result<()>
 pub type ferros_core::BackendResult<T> = core::result::Result<T, ferros_core::BackendError>
 pub type ferros_core::Result<T> = core::result::Result<T, ferros_core::error::DebuggerError>

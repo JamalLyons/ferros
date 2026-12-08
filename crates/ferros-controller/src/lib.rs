@@ -116,10 +116,45 @@
 //!     Ok(Some(ControllerEvent::Exited(StopEvent::Exited { code: 0 })))
 //! ));
 //! ```
+//!
+//! ### Using only this crate
+//!
+//! Every type the API names is importable from `ferros_controller`. With the `test-util`
+//! feature, the `mock` module adds a scripted backend, so an embedder's tests need no direct
+//! `ferros_core` import either:
+//!
+//! ```
+//! use ferros_controller::mock::{MockBackend, MockObjectFormat, arm64_registers};
+//! use ferros_controller::{
+//!     Address, BreakpointLocation, Controller, ControllerOptions, LaunchSpec, Session, Target,
+//!     ThreadId,
+//! };
+//!
+//! let code = Address::new(0x1_0000_0000);
+//! let mut registers = arm64_registers();
+//! registers.pc = code;
+//! let mock = MockBackend::new()
+//!     .with_thread(ThreadId(1), registers)
+//!     .with_region(code, "r-x", vec![0; 0x40]);
+//! let session = Session::new(Box::new(mock), MockObjectFormat::shared());
+//! let controller = Controller::spawn(session, ControllerOptions::default());
+//! controller
+//!     .start(Target::Launch(LaunchSpec::new("/bin/prog")))
+//!     .unwrap();
+//!
+//! let breakpoint = controller
+//!     .set_breakpoint(BreakpointLocation::Address(code + 8))
+//!     .unwrap();
+//! assert_eq!(breakpoint.sites[0].address, code + 8);
+//! // The mock image has no debug information, so the frame has no variables.
+//! assert_eq!(controller.locals().unwrap(), Vec::new());
+//! ```
+//!
 //! ## Core types in this API
 //!
-//! The controller's requests, responses and events carry `ferros-core` types; a front
-//! end names them from `ferros_core` directly. These are the ones its API exposes, by
+//! The controller's requests, responses and events carry `ferros-core` types. They are
+//! re-exported at this crate's root, so a front end can name them from
+//! `ferros_controller` without depending on `ferros_core`. These are the ones its API exposes, by
 //! where they appear (each list is matched by a test in `ferros-tests`, which keeps the
 //! CLI's `ferros_core` imports within it):
 //!
@@ -129,12 +164,17 @@
 //!   `ProcessGroup`, `ProcessId`, `DetachMode`.
 //! - Status and stops: `SessionState`, `ProcessOwnership`, `StopEvent`, `FaultKind`,
 //!   `ThreadId`, `SourcePosition`.
-//! - Breakpoints: `BreakpointLocation`, `HitCondition`, `LogicalBreakpoint`,
-//!   `LogicalBreakpointId`, `LogpointMessage`, `ValueCondition`, `CompareOp`, `LogMessage`.
-//! - Frames, registers and memory: `StackFrame`, `FrameKind`, `FrameRegisters`,
-//!   `Registers`, `Architecture`, `Address`.
-//! - Values: `Path`, `ValueHandle`, `ValueNode`, `ChildKind`, and `MAX_PAGE` (the most
-//!   children one [`Request::ExpandValue`] returns).
+//! - Breakpoints: `BreakpointLocation`, `BreakpointSite`, `BreakpointHit`, `HitCondition`,
+//!   `LogicalBreakpoint`, `LogicalBreakpointId`, `LogpointMessage`, `ValueCondition`,
+//!   `CompareOp`, `LogMessage`.
+//! - Frames, registers and memory: `StackFrame`, `StackTrace`, `FrameId`, `FrameKind`,
+//!   `FrameRegisters`, `Registers`, `Architecture`, `Address`.
+//! - Images: `LoadedImage`, `ImageRole`, `BuildIdentity`.
+//! - Values: `Path`, `PathError`, `ValueHandle`, `ValueNode`, `ValueChildren`, `ChildKind`,
+//!   and `MAX_PAGE` (the most children one [`Request::ExpandValue`] returns).
+//!
+//! All of these but `RecordingBackend` (behind `ferros-core`'s `record` feature) are
+//! re-exported here.
 //! <!-- core-types:end -->
 //!
 //! ## Crate layout
@@ -156,18 +196,27 @@
 // the stack and trips this lint inside the macro expansion, not in code here.
 #![allow(clippy::large_stack_arrays)]
 
-#[cfg(doc)]
-use ferros_core::session::Session;
-
 mod breakpoints;
 mod events;
 mod handle;
 mod inspect;
+#[cfg(any(test, feature = "test-util"))]
+pub mod mock;
 mod stdio;
 mod types;
 mod worker;
 
 pub use ferros_core::backend::{CaptureEndpoints, CapturedStream, StdioCapture, StreamProbe};
+// The `ferros-core` types this crate's requests, responses and events carry, so an
+// embedder needs no direct `ferros_core` import (#651). Kept in step with the "Core types
+// in this API" list above.
+pub use ferros_core::{
+    Address, Architecture, BackendError, BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, ChildKind,
+    CompareOp, DebuggerError, DetachMode, Environment, FaultKind, FrameId, FrameKind, FrameRegisters, HitCondition,
+    ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_PAGE, Path,
+    PathError, ProcessGroup, ProcessId, ProcessOwnership, Registers, Result, Session, SessionState, SourcePosition,
+    StackFrame, StackTrace, StdioSpec, StopEvent, ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode,
+};
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;
 use self::handle::Message;

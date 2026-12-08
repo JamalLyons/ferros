@@ -1,6 +1,7 @@
 // Shared by the subcommands that run ferros on ferros-tests fixtures (`oracle`, `bench`):
-// marker lookup, fixture and target-directory resolution, a signed ferros copy, and a
-// private staged copy of a fixture that is killed and removed afterwards.
+// marker lookup, fixture and target-directory resolution, a signed ferros copy
+// (`ferros-dev signed-ferros`), and a private staged copy of a fixture that is killed and
+// removed afterwards.
 //
 // Resolution follows the rest of the repository: the fixture binary is
 // `<cargo target dir>/debug/ferros-fixture-<name>` (or the newest build-script copy), as
@@ -99,36 +100,12 @@ enum Fixtures {
         return (option ?? env).map { Reap.canonical($0) }
     }
 
-    /// A copy of `cargo build -p ferros`'s binary signed with the debugger entitlement,
-    /// `<exe>-<tag>-signed` (re-signed only when the build is newer than the copy).
-    static func signedFerros(repo: String, tag: String) throws -> String {
-        let build = run("cargo", ["build", "--quiet", "--package=ferros", "--bin=ferros", "--message-format=json"])
-        guard build.ok else { throw Setup(message: "cargo build -p ferros failed:\n\(build.stderr)") }
-        var exe: String?
-        for line in build.stdout.split(separator: "\n") {
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  let target = obj["target"] as? [String: Any], (target["kind"] as? [String]) == ["bin"],
-                  let path = obj["executable"] as? String else { continue }
-            exe = path
+    /// `ferros-dev signed-ferros`: `cargo build -p ferros`'s binary, copied and signed with the
+    /// debugger entitlement, re-signed when the binary or the entitlements file changed.
+    static func signedFerros(repo: String) throws -> String {
+        do { return try SignedFerros.build(repo: repo) } catch let e as SignedFerros.Failure {
+            throw Setup(message: e.message)
         }
-        guard let exe else { throw Setup(message: "cargo reported no ferros executable") }
-        let signed = exe + "-\(tag)-signed"
-        let fm = FileManager.default
-        func mtime(_ p: String) -> Date? { try? fm.attributesOfItem(atPath: p)[.modificationDate] as? Date }
-        if let s = mtime(signed), let e = mtime(exe), s >= e { return signed }
-        let staging = "\(signed).\(getpid()).tmp"
-        defer { try? fm.removeItem(atPath: staging) }
-        try? fm.removeItem(atPath: staging)
-        do { try fm.copyItem(atPath: exe, toPath: staging) } catch {
-            throw Setup(message: "copy \(exe): \(error.localizedDescription)")
-        }
-        let sign = run("codesign", ["--entitlements", "\(repo)/crates/ferros-macos/ferros.entitlements",
-                                    "--force", "--sign", "-", staging])
-        guard sign.ok else { throw Setup(message: "codesign failed:\n\(sign.stderr)") }
-        guard rename(staging, signed) == 0 else {
-            throw Setup(message: "rename \(staging): \(String(cString: strerror(errno)))")
-        }
-        return signed
     }
 
     /// Copies `binary` and its `.dSYM` into a fresh directory under `<target>/tmp/ferros-<tag>/`,

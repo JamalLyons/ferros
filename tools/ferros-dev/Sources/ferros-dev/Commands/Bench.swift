@@ -76,7 +76,7 @@ enum Bench {
                                  the metric's absolute floor) is a regression (default \(Int(defaultTolerance)))
               --ferros <bin>     ferros binary signed with the debugger entitlement (default:
                                  $FERROS_BIN, else `cargo build -p ferros` and a signed copy
-                                 <exe>-bench-signed)
+                                 <exe>-signed, from signed-ferros)
               --timeout <s>      seconds one ferros run may take (default \(Int(defaultTimeout)))
 
             Regressions are warnings: printed in the table, as `::warning` annotations when
@@ -573,7 +573,7 @@ enum Bench {
             let (file, line) = try Fixtures.markerSource(s.fixture, marker: s.marker, repo: repo)
             plans.append((s, file, line, try Fixtures.fixtureBinary(s.fixture, targetDir: targetDir)))
         }
-        let ferros = try given ?? Fixtures.signedFerros(repo: repo, tag: "bench")
+        let ferros = try given ?? Fixtures.signedFerros(repo: repo)
         var staged: [String: (dir: String, binary: String)] = [:]
         defer {
             for dir in staged.values.map(\.dir) {

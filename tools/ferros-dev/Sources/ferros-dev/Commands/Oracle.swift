@@ -29,7 +29,7 @@
 // crates/ferros-tests/src/fixture.rs does, in fixtures/<name>.rs and then fixtures/c/<name>.c
 // (Fixtures.swift, shared with `bench`).
 // ferros needs the debugger entitlement: without --ferros or FERROS_BIN, this builds it and
-// signs a copy (`<exe>-oracle-signed`) as `just test-integration` does.
+// signs a copy (`<exe>-signed`, from `ferros-dev signed-ferros`) as `just test-integration` does.
 //
 // Parsing, normalization and comparison are pure functions (OracleTests covers them with
 // captured output). Every difference the comparison forgives is a named rule in
@@ -126,7 +126,7 @@ enum Oracle {
             options:
               --ferros <bin>  ferros binary signed with the debugger entitlement (default:
                               $FERROS_BIN, relative to the current directory, else `cargo build -p ferros` and a signed copy
-                              <exe>-oracle-signed, as `just test-integration` makes)
+                              <exe>-signed, from signed-ferros)
               --timeout <s>   seconds each debugger may run before it and its fixture are
                               killed (default \(Int(defaultTimeout)))
               --save <dir>    also write each debugger's raw output to <dir>/ferros.jsonl and
@@ -723,7 +723,7 @@ enum Oracle {
             }
         }
         let targetDir = try Fixtures.targetDirectory()
-        let ferros = try given ?? Fixtures.signedFerros(repo: repo, tag: "oracle")
+        let ferros = try given ?? Fixtures.signedFerros(repo: repo)
         return (Context(repo: repo, targetDir: targetDir, ferros: ferros, save: save), cases)
     }
 

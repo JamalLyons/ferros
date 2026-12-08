@@ -242,7 +242,7 @@ enum LogCapture {
         return String(stem.dropLast(18))
     }
 
-    /// ferros itself (also the `ferros-integration-signed` copy tests run) and its fixtures.
+    /// ferros itself (also the `ferros-signed` copy tests run) and its fixtures.
     static func isFerrosProcess(_ name: String) -> Bool {
         name == "ferros" || name.hasPrefix("ferros-")
     }

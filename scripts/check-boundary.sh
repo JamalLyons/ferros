@@ -5,4 +5,8 @@ set -eu
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cd "$script_dir/.."
 
+# Boundary tests inspect source text only; they need no debugger entitlement.
+FERROS_RUNNER_SKIP=1
+export FERROS_RUNNER_SKIP
+
 exec "${CARGO:-cargo}" test -p ferros-tests --test platform_boundary --test core_layers -- --nocapture

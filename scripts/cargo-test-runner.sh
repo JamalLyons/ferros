@@ -27,9 +27,10 @@
 #                           artifact already has it, make a separate ad-hoc
 #                           signed copy without it.
 #   FERROS_RUNNER_SKIP=1    Exec the executable as Cargo built it, before any
-#                           signature check. `just test` sets it: those tests
-#                           need no entitlement, and checking costs about 30 ms
-#                           per test process (issue #530).
+#                           signature check. `just test`, `scripts/check-boundary.sh`,
+#                           and `just test-crate` (outside `ferros-tests`) set it:
+#                           those tests need no entitlement, and checking costs
+#                           about 30 ms per test process (issue #530).
 
 set -eu
 
@@ -153,7 +154,6 @@ if [ "$exe" = --prepare ]; then
 fi
 
 exe_dir=$(dirname -- "$exe")
-sweep_stale_staging "$exe_dir"
 
 # Fast path (see the header): a stamp written for this identity fixes the mode.
 # The stamp is read again under the cache lock before its copy is used.

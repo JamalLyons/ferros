@@ -10,7 +10,6 @@
 //! rollback itself fails, or a step-over cannot re-arm a trap, the unarmed entry and
 //! every logical owner are marked disabled. Other sites can remain armed; enabling
 //! the logical breakpoint again repairs them, and deleting it releases them.
-
 //!
 //! # Logical breakpoints
 //!
@@ -50,6 +49,22 @@
 //!
 //! A logical breakpoint may also carry a value condition ([`ValueCondition`]) and a log
 //! message ([`LogMessage`]); `conditions.rs` judges them with the hit condition.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Logical breakpoint types ----`: `LogicalBreakpointId`, `HitCondition`,
+//!   `LogicalBreakpoint`, `BreakpointHit`, `NO_PROCESS`.
+//! - `---- Address breakpoint table ----`: `Session` address-table operations
+//!   (`add_breakpoint`, `claim_site`, `remove_breakpoint`, `enable_breakpoint`,
+//!   `disable_breakpoint`, `restore_original`, `restore_all_traps`).
+//! - `---- Memory trap overlay ----`: `overlap`, `TrapOriginals`, `overlay_traps`,
+//!   `trap_originals`, `overlay_originals`, `write_through_breakpoints`.
+//! - `---- Logical breakpoints ----`: `Session` logical breakpoint operations
+//!   (`set_breakpoint`, `delete_breakpoint`, `enable_logical_breakpoint`,
+//!   `disable_logical_breakpoint`, `insert_sites`, `release_sites`).
+//! - `---- BreakpointBuilder install ----`: `BreakpointBuilder::install`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -67,6 +82,7 @@ use crate::error::{DebuggerError, Result};
 use crate::types::Address;
 use crate::values::{LogMessage, ValueCondition};
 
+// ---- Logical breakpoint types ----
 /// Identifier of a logical breakpoint (see [`Session::set_breakpoint`]). Numbered from 1,
 /// separately from the ids of the address table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -198,6 +214,7 @@ pub struct BreakpointHit
 /// Pending reason of a breakpoint set while there is no process.
 const NO_PROCESS: &str = "the program is not running";
 
+// ---- Address breakpoint table ----
 impl Session
 {
     /// Architecture knowledge for the target, as its backend configured it
@@ -236,6 +253,14 @@ impl Session
             }
         };
         let id = self.add_software_breakpoint(address)?;
+        self.claim_site(id);
+        Ok(id)
+    }
+
+    /// Promote any internal or pending-cleanup trap at `id` to a user-owned breakpoint
+    /// so later cleanup (such as `retry_line_cleanup`) does not disable or remove it.
+    fn claim_site(&mut self, id: BreakpointId)
+    {
         if let Some(plan) = &mut self.line_plan {
             plan.claim_site(id);
         }
@@ -246,7 +271,6 @@ impl Session
         if let Some(hook) = &mut self.image_load_hook {
             hook.claim_site(id);
         }
-        Ok(id)
     }
 
     pub(super) fn add_software_breakpoint(&mut self, address: Address) -> Result<BreakpointId>
@@ -312,7 +336,8 @@ impl Session
         Ok(())
     }
 
-    /// Re-insert a disabled breakpoint's trap. Enabling an enabled breakpoint does nothing.
+    /// Re-insert a disabled breakpoint's trap. Enabling an already-enabled breakpoint
+    /// still claims any pending internal cleanup at its site.
     ///
     /// The original bytes saved when the breakpoint was added are kept; memory is not
     /// read again.
@@ -324,11 +349,16 @@ impl Session
     pub fn enable_breakpoint(&mut self, id: BreakpointId) -> Result<()>
     {
         self.require_stopped()?;
-        let entry = self.entry(id)?;
-        if entry.info.enabled {
-            return Ok(());
+        if !self.entry(id)?.info.enabled {
+            self.enable_software_breakpoint(id)?;
         }
-        let address = entry.info.address;
+        self.claim_site(id);
+        Ok(())
+    }
+
+    fn enable_software_breakpoint(&mut self, id: BreakpointId) -> Result<()>
+    {
+        let address = self.entry(id)?.info.address;
         let trap = self.arch()?.trap_instruction();
         self.write_backend_memory(address, trap)?;
         if let Some(entry) = self.breakpoints.get_mut(id) {
@@ -441,6 +471,7 @@ impl Session
     }
 }
 
+// ---- Memory trap overlay ----
 // Compute overlaps in u128 so a range near the address-space end cannot wrap.
 fn overlap(
     address: crate::types::Address,
@@ -522,6 +553,7 @@ impl Session
     }
 }
 
+// ---- Logical breakpoints ----
 impl Session
 {
     /// Add a logical breakpoint at `location` and insert a trap at each of its sites.
@@ -816,25 +848,36 @@ impl Session
         self.logical[index].sites.iter().map(|site| site.address).collect()
     }
 
-    /// Insert (or re-enable) a trap at every site. All or nothing: on an error, the traps
-    /// this call inserted or enabled are taken out again.
+    /// Insert (or re-enable) a trap at every site and claim any pending internal cleanup
+    /// on them. All or nothing: on an error, the traps this call inserted or enabled are
+    /// taken out again. If a rollback write fails, a warning is logged and the store
+    /// keeps the armed entry so it stays consistent with target memory.
     pub(super) fn insert_sites(&mut self, sites: &[BreakpointSite]) -> Result<()>
     {
         let mut added = Vec::new();
         let mut enabled = Vec::new();
+        let mut claimed = Vec::with_capacity(sites.len());
         let mut result = Ok(());
         for site in sites {
             match self.breakpoints.id_for_kind(site.address, BreakpointKind::Software) {
-                Some(id) if self.breakpoints.info(id).is_some_and(|info| info.enabled) => {}
-                Some(id) => match self.enable_breakpoint(id) {
-                    Ok(()) => enabled.push(id),
+                Some(id) if self.breakpoints.info(id).is_some_and(|info| info.enabled) => {
+                    claimed.push(id);
+                }
+                Some(id) => match self.enable_software_breakpoint(id) {
+                    Ok(()) => {
+                        enabled.push(id);
+                        claimed.push(id);
+                    }
                     Err(error) => {
                         result = Err(error);
                         break;
                     }
                 },
                 None => match self.add_software_breakpoint(site.address) {
-                    Ok(id) => added.push(id),
+                    Ok(id) => {
+                        added.push(id);
+                        claimed.push(id);
+                    }
                     Err(error) => {
                         result = Err(error);
                         break;
@@ -843,14 +886,22 @@ impl Session
             }
         }
         if result.is_err() {
-            for id in added {
-                let _ = self.remove_breakpoint(id);
+            for id in added.into_iter().rev() {
+                if let Err(rollback_error) = self.remove_breakpoint(id) {
+                    tracing::warn!("could not roll back inserted breakpoint {}: {rollback_error}", id.raw());
+                }
             }
-            for id in enabled {
-                let _ = self.disable_breakpoint(id);
+            for id in enabled.into_iter().rev() {
+                if let Err(rollback_error) = self.disable_breakpoint(id) {
+                    tracing::warn!("could not roll back re-enabled breakpoint {}: {rollback_error}", id.raw());
+                }
             }
+            return result;
         }
-        result
+        for id in claimed {
+            self.claim_site(id);
+        }
+        Ok(())
     }
 
     /// Take out the traps at `addresses` that no enabled logical breakpoint other than
@@ -926,6 +977,7 @@ impl Session
     }
 }
 
+// ---- BreakpointBuilder install ----
 /// [`BreakpointBuilder::install`] is defined here rather than in `breakpoints`, so
 /// `breakpoints` names no module above it (#549); its public path is unchanged.
 impl BreakpointBuilder

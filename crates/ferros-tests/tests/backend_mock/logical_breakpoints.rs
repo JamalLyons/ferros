@@ -248,3 +248,214 @@ fn failed_step_rearm_disables_every_logical_owner()
     assert!(session.breakpoints().iter().all(|bp| bp.enabled));
     assert_eq!(mock.peek_memory(BREAKPOINT, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
 }
+
+/// Issue #617: re-enabling a breakpoint (via `enable_breakpoint` or
+/// `enable_logical_breakpoint` -> `insert_sites`) at a site pending line-step cleanup
+/// claims the site so the next `retry_line_cleanup` does not disable it and it still
+/// traps.
+#[test]
+fn reenabling_breakpoint_at_pending_line_cleanup_site_keeps_it_armed()
+{
+    use ferros_core::BreakpointRequest;
+
+    for logical in [false, true] {
+        let mock = returning_to_breakpoint();
+        let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+
+        let (raw_id, logical_id) = if logical {
+            let lid = session
+                .set_breakpoint(BreakpointLocation::Address(BREAKPOINT))
+                .expect("set logical breakpoint");
+            session.disable_logical_breakpoint(lid).expect("disable logical breakpoint");
+            (None, Some(lid))
+        } else {
+            let rid = session
+                .add_breakpoint(BreakpointRequest::Software { address: BREAKPOINT })
+                .expect("add breakpoint");
+            session.disable_breakpoint(rid).expect("disable breakpoint");
+            (Some(rid), None)
+        };
+
+        // Start a step-out whose return trap temporarily arms BREAKPOINT (either
+        // re-enabling the disabled raw breakpoint or planting a temporary trap), then
+        // fail the cleanup write so the site remains pending line-step cleanup.
+        step_out_to_breakpoint(&mock, &mut session);
+        mock.fail_next(MockCallKind::WriteMemory, write_error());
+        let cleanup_err = session.wait(None).expect_err("line cleanup write fails");
+        assert!(matches!(cleanup_err, ferros_core::DebuggerError::Backend(error) if error == write_error()));
+        assert_eq!(session.state(), SessionState::Stopped);
+
+        // User re-enables the breakpoint while line-step cleanup is still pending.
+        if let Some(lid) = logical_id {
+            session.enable_logical_breakpoint(lid).expect("re-enable logical breakpoint");
+        } else if let Some(rid) = raw_id {
+            session.enable_breakpoint(rid).expect("re-enable breakpoint");
+        }
+
+        // Resuming runs `retry_line_cleanup`: because the site was claimed, cleanup must
+        // leave the trap armed and enabled so the program traps when it reaches BREAKPOINT.
+        mock.script(
+            MockStop::new(StopEvent::Breakpoint {
+                thread: THREAD,
+                pc: BREAKPOINT,
+            })
+            .set_pc(THREAD, BREAKPOINT),
+        );
+        session.resume().expect("resume runs retry_line_cleanup");
+        assert_eq!(
+            mock.peek_memory(BREAKPOINT, 4),
+            Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()),
+            "retry_line_cleanup disarmed the re-enabled breakpoint (logical={logical})"
+        );
+        assert!(
+            session.breakpoints()[0].enabled,
+            "retry_line_cleanup disabled the re-enabled breakpoint in store (logical={logical})"
+        );
+        if logical {
+            assert!(
+                session.logical_breakpoints()[0].enabled,
+                "retry_line_cleanup disabled the re-enabled logical breakpoint"
+            );
+        }
+        assert_eq!(
+            session.wait(None).expect("wait for breakpoint"),
+            Some(StopEvent::Breakpoint {
+                thread: THREAD,
+                pc: BREAKPOINT,
+            })
+        );
+    }
+}
+
+/// Issue #617: when `insert_sites` fails on a later site and rolling back an earlier
+/// inserted or re-enabled site also fails, a warning is logged and `BreakpointStore`
+/// stays consistent with target memory.
+#[test]
+fn failed_insert_sites_rollback_logs_warning_and_keeps_store_consistent()
+{
+    use std::sync::{Arc, Mutex};
+
+    use tracing_subscriber::filter::LevelFilter;
+    use tracing_subscriber::fmt::MakeWriter;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+
+    #[derive(Clone, Default)]
+    struct BufferWriter(Arc<Mutex<Vec<u8>>>);
+
+    struct BufferGuard(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for BufferGuard
+    {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize>
+        {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()>
+        {
+            Ok(())
+        }
+    }
+
+    impl<'a> MakeWriter<'a> for BufferWriter
+    {
+        type Writer = BufferGuard;
+
+        fn make_writer(&'a self) -> Self::Writer
+        {
+            BufferGuard(Arc::clone(&self.0))
+        }
+    }
+
+    // Sub-case 1: newly added site fails to roll back (`remove_breakpoint` fails).
+    {
+        let (_image, mock) = MultiSiteImage::new();
+        let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+
+        let buf = BufferWriter::default();
+        let _subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(LevelFilter::WARN)
+            .with_writer(buf.clone())
+            .finish()
+            .set_default();
+
+        // 1st WriteMemory inserts BREAKPOINT; 2nd fails on SECOND_SITE; 3rd fails rollback.
+        mock.fail_on_nth(MockCallKind::WriteMemory, 2, write_error());
+        mock.fail_next(
+            MockCallKind::WriteMemory,
+            BackendError::PermissionDenied("rollback refused".into()),
+        );
+        let result = session.set_breakpoint(BreakpointLocation::Function("multi".into()));
+        assert!(matches!(result, Err(ferros_core::DebuggerError::Backend(error)) if error == write_error()));
+
+        assert_eq!(session.logical_breakpoints(), []);
+        assert_eq!(mock.peek_memory(BREAKPOINT, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
+        assert_eq!(mock.peek_memory(SECOND_SITE, 4), Ok(vec![0x1F; 4]));
+        let bps = session.breakpoints();
+        assert_eq!(bps.len(), 1);
+        assert_eq!(bps[0].address, BREAKPOINT);
+        assert!(bps[0].enabled);
+
+        let log = String::from_utf8(buf.0.lock().unwrap().clone()).expect("utf8 log");
+        assert!(
+            log.contains("could not roll back inserted breakpoint") && log.contains("rollback refused"),
+            "expected rollback warning, got: {log}"
+        );
+
+        // Because the store still tracks the armed entry and its original bytes, removing
+        // it later cleanly restores memory.
+        session
+            .remove_breakpoint(bps[0].id)
+            .expect("remove leftover armed breakpoint");
+        assert!(session.breakpoints().is_empty());
+        assert_eq!(mock.peek_memory(BREAKPOINT, 4), Ok(vec![0x1F; 4]));
+    }
+
+    // Sub-case 2: re-enabled site fails to roll back (`disable_breakpoint` fails).
+    {
+        let (_image, mock, mut session, id) = multi_site_session();
+        // Keep a second logical owner so disabling leaves both entries disabled in the store.
+        let other = session
+            .set_breakpoint(BreakpointLocation::Function("multi".into()))
+            .expect("shared logical breakpoint");
+        session.disable_logical_breakpoint(other).expect("disable other");
+        session.disable_logical_breakpoint(id).expect("disable multi");
+        assert_eq!(session.breakpoints().len(), 2);
+        assert!(session.breakpoints().iter().all(|bp| !bp.enabled));
+
+        let buf = BufferWriter::default();
+        let _subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(LevelFilter::WARN)
+            .with_writer(buf.clone())
+            .finish()
+            .set_default();
+
+        // 1st WriteMemory re-enables BREAKPOINT; 2nd fails on SECOND_SITE; 3rd fails rollback.
+        mock.fail_on_nth(MockCallKind::WriteMemory, 2, write_error());
+        mock.fail_next(
+            MockCallKind::WriteMemory,
+            BackendError::PermissionDenied("rollback refused".into()),
+        );
+        let result = session.enable_logical_breakpoint(id);
+        assert!(matches!(result, Err(ferros_core::DebuggerError::Backend(error)) if error == write_error()));
+
+        assert!(!session.logical_breakpoints()[0].enabled);
+        assert_eq!(mock.peek_memory(BREAKPOINT, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
+        assert_eq!(mock.peek_memory(SECOND_SITE, 4), Ok(vec![0x1F; 4]));
+        let bps = session.breakpoints();
+        assert_eq!(bps.len(), 2);
+        assert!(bps[0].enabled, "armed site stays enabled in store");
+        assert!(!bps[1].enabled, "unarmed site stays disabled in store");
+
+        let log = String::from_utf8(buf.0.lock().unwrap().clone()).expect("utf8 log");
+        assert!(
+            log.contains("could not roll back re-enabled breakpoint") && log.contains("rollback refused"),
+            "expected rollback warning, got: {log}"
+        );
+    }
+}

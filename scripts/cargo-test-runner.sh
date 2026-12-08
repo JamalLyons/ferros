@@ -32,10 +32,25 @@
 #                           those tests need no entitlement, and checking costs
 #                           about 30 ms per test process (issue #530).
 
+# Hot path: when `tools/ferros-dev/.build/release/ferros-dev` is built and at least
+# as new as `Runner.swift`, this script execs `ferros-dev runner` directly (no
+# dirname, stat, tr or perl forks). The shell implementation below stays as a
+# fallback until ferros-dev is built.
+
 set -eu
 
 if [ "${FERROS_RUNNER_SKIP:-}" = "1" ] && [ "$#" -ge 1 ] && [ "$1" != --prepare ]; then
     exec "$@"
+fi
+
+case "$0" in
+    */*) _script_dir="${0%/*}" ;;
+    *) _script_dir="." ;;
+esac
+_ferros_dev="$_script_dir/../tools/ferros-dev/.build/release/ferros-dev"
+_runner_src="$_script_dir/../tools/ferros-dev/Sources/ferros-dev/Commands/Runner.swift"
+if [ "${1:-}" != --prepare ] && [ -x "$_ferros_dev" ] && [ ! "$_runner_src" -nt "$_ferros_dev" ]; then
+    exec "$_ferros_dev" runner "$@"
 fi
 
 if [ "$#" -lt 1 ]; then

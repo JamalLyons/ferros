@@ -1,7 +1,11 @@
 # On arm64 macOS every executable cargo runs (`cargo test`, `cargo run`, doctests)
 # goes through this runner. It ad-hoc signs the executable with the debugger
 # entitlement so the integration tests in crates/ferros-tests can debug their
-# fixture processes without sudo. See the script for the FERROS_TEST_UNSIGNED switch.
+# fixture processes without sudo. Once `tools/ferros-dev` is built, the script
+# execs `tools/ferros-dev/.build/release/ferros-dev runner` directly; before
+# that first build it falls back to its shell implementation. See
+# `tools/ferros-dev/Sources/ferros-dev/Commands/Runner.swift` and the script for
+# the FERROS_TEST_UNSIGNED and FERROS_RUNNER_SKIP switches.
 #
 # A relative path containing a slash is resolved against the directory that
 # contains this `.cargo` directory (the repository root), so the runner works

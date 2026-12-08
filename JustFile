@@ -43,21 +43,38 @@ check-prerequisites:
     @command -v cargo-ws >/dev/null 2>&1 || { echo "  cargo-ws not found (optional, install with: cargo install cargo-workspaces)"; exit 0; }
     @echo "  cargo-ws found"
 
-# Install Rust toolchain via rustup
+# Install the toolchain pinned by rust-toolchain.toml (channel, profile, components) via rustup
 install-rust:
-    @echo ""
-    @echo "Installing Rust toolchain..."
-    @if ! command -v rustup >/dev/null 2>&1; then \
-        echo "Installing rustup..."; \
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y; \
-        export PATH="$HOME/.cargo/bin:$PATH"; \
-        echo "  rustup installed"; \
-    else \
-        echo "  rustup already installed"; \
+    #!/usr/bin/env sh
+    set -eu
+    echo ""
+    echo "Installing Rust toolchain..."
+    if ! command -v rustup >/dev/null 2>&1; then
+        echo "Installing rustup..."
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+        PATH="$HOME/.cargo/bin:$PATH"
+        export PATH
+        echo "  rustup installed"
+    else
+        echo "  rustup already installed"
     fi
-    @rustup toolchain install 1.100.0 --profile minimal --component clippy
-    @if ! command -v cargo >/dev/null 2>&1; then \
-        echo "  cargo not in PATH. Please run: source $HOME/.cargo/env"; \
+    # Single-line `key = "value"` and `key = ["a", "b"]` entries of the [toolchain] table.
+    field() { sed -n "s/^$1 *= *//p" rust-toolchain.toml | tr -d '[]" '; }
+    channel=$(field channel)
+    profile=$(field profile)
+    components=$(field components)
+    if [ -z "$channel" ]; then
+        echo "  no channel in rust-toolchain.toml" >&2
+        exit 1
+    fi
+    set -- "$channel" --profile "${profile:-minimal}"
+    if [ -n "$components" ]; then
+        set -- "$@" --component "$components"
+    fi
+    rustup toolchain install "$@"
+    echo "  toolchain $channel installed (components: ${components:-none})"
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "  cargo not in PATH. Please run: source $HOME/.cargo/env"
     fi
 
 # Install nightly only for the unstable formatting options in rustfmt.toml
@@ -452,7 +469,8 @@ storage *ARGS:
 test-tools:
     @swift test --package-path tools/ferros-dev
 
-# Dump DWARF of a built fixture or binary/.dSYM path (usage: just dwarfdump values_basic --debug-line)
+# Dump DWARF of a built fixture, fixture library, or binary/.dSYM path
+# (usage: just dwarfdump [--toolchain TC] values_basic --debug-line); see crates/ferros-tests/README.md
 [positional-arguments]
 dwarfdump TARGET *ARGS:
     @sh scripts/dwarfdump.sh "$@"
@@ -510,6 +528,7 @@ score-pr PR *ARGS:
 # Run the shell-script tests in scripts/tests (needs git and jq)
 test-scripts:
     @sh scripts/tests/score-pr.sh
+    @sh scripts/tests/dwarfdump.sh
 
 # Run the pre-commit checks from AGENTS.md (changes no tracked file; step logs
 # go to target/check-logs/; use `just fmt` to format). test-tools (Swift) runs on macOS only.

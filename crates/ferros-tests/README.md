@@ -259,11 +259,18 @@ just dwarfdump values_basic --debug-line     # line table
 just dwarfdump values_basic --name=main      # one DIE
 ```
 
-`TARGET` is a fixture name (`values_basic` or `ferros-fixture-values_basic`), or a path to a binary or `.dSYM`.
-Linked binaries keep only a debug map to their object files, so the script dumps the DWARF inside the `.dSYM` next to the binary (Cargo writes it); without one it warns and dumps the binary.
-It finds binaries through `cargo metadata`, including `values_packed`, `inlined_calls` and `shared_lib`, which `build.rs` writes into the build-script output directory (the newest copy wins).
-An unbuilt fixture exits non-zero naming `cargo test -p ferros-tests --no-run` (`cargo nextest run` with `--no-run` builds the same fixtures).
-The fixtures `FERROS_FIXTURE_TOOLCHAIN` builds are not covered; pass their path.
+`TARGET` is a fixture name (`values_basic` or `ferros-fixture-values_basic`), a fixture library (`libshared_lib`, `libdlopen_lib.dylib`), or a path to a binary, library or `.dSYM`.
+Linked binaries keep only a debug map to their object files, so the script dumps the DWARF inside the `.dSYM` next to the binary; without one it warns and dumps the binary.
+It reads the target and build directories from `cargo metadata` (with `jq`) and also finds `values_packed`, `inlined_calls`, `shared_lib` and `dlopen_lib`, which `build.rs` writes into the build-script output directory (the newest copy wins).
+`shared_lib` and `dlopen_lib` dump the fixture binary and its library together.
+`--toolchain TC` (or `FERROS_FIXTURE_TOOLCHAIN=TC`) dumps the value fixture that build built with rustup toolchain `TC`, chosen by the rustc release in its DWARF:
+
+```sh
+FERROS_FIXTURE_TOOLCHAIN=1.92 cargo nextest run -p ferros-tests --no-run
+just dwarfdump --toolchain 1.92 values_basic --debug-line
+```
+
+An unbuilt fixture exits non-zero naming the `cargo nextest run -p ferros-tests --no-run` that builds it.
 
 ## Marker Convention
 

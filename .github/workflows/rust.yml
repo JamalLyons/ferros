@@ -71,7 +71,9 @@ jobs:
     - name: Check platform boundary
       run: sh scripts/check-boundary.sh
     - name: Test shell scripts
-      run: sh scripts/tests/score-pr.sh
+      run: |
+        sh scripts/tests/score-pr.sh
+        sh scripts/tests/dwarfdump.sh
     - name: Build
       run: cargo build --workspace --verbose
     # ferros-core, ferros-controller, ferros-protocol and ferros-utils hold no OS-specific code,

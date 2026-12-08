@@ -3,7 +3,7 @@
 
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
-use ferros_tests::{fixture, transcript};
+use ferros_tests::{fixture, golden, transcript};
 use serde_json::{Value, json};
 
 /// Runs `body` under [`harness::run`] after `ferros` is built and signed (the build can
@@ -58,6 +58,7 @@ fn launch_hello_reports_output_exit_and_termination()
 
         let disconnect = dap.request("disconnect", Value::Null);
         assert_eq!(disconnect["success"], true, "{disconnect}");
+        golden::assert_golden("dap/launch_hello.json", &golden::normalize_dap_messages(dap.received()));
     });
 }
 
@@ -105,6 +106,10 @@ fn stop_on_entry_threads_unknown_request_and_terminate()
             dap.received()
         );
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
+        golden::assert_golden(
+            "dap/stop_on_entry_and_terminate.json",
+            &golden::normalize_dap_messages(dap.received()),
+        );
     });
 }
 

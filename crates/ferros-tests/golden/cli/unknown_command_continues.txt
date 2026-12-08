@@ -1,0 +1,6 @@
+launched process <pid>
+(ferros) frobnicate
+(ferros) status
+status: stopped (pid <pid>, thread <tid>)
+  at entry
+killed process <pid>

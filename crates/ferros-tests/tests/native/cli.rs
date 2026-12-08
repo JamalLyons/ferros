@@ -12,7 +12,7 @@ use ferros_core::Address;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::symbols::{function_address, marker_address};
 use ferros_tests::transcript::{self, Interactive, normalize};
-use ferros_tests::{Fixture, fixture, scratch};
+use ferros_tests::{Fixture, fixture, golden, scratch};
 
 /// Iterations passed to `loop_counter` so it outlives the test (10 ms each).
 const LONG_LOOP: &str = "100000";
@@ -79,10 +79,9 @@ fn launch_and_continue_runs_hello_to_exit()
         let tag = t.tag();
         let run = transcript::launch_batch(&tag, &fixture!("hello"), &[], &["continue"]);
         assert!(run.status.success(), "status {}: {run:?}", run.status);
-        assert_eq!(
-            normalize(&run.stdout),
-            "launched process <pid>\n(ferros) continue\nhello from ferros fixture\nprocess exited with status 0\n",
-            "{run:?}"
+        golden::assert_golden(
+            "cli/launch_and_continue_hello.txt",
+            &golden::normalize_transcript(&run.stdout),
         );
         assert_eq!(run.stderr, "", "{run:?}");
         assert_eq!(harness::tagged_pids(tag.as_str()), Vec::<u32>::new());
@@ -196,11 +195,9 @@ fn unknown_command_is_an_error_and_the_session_continues()
         let run = transcript::launch_batch(&tag, &fixture!("hello"), &[], &["frobnicate", "status"]);
         assert_eq!(run.status.code(), Some(1), "{run:?}");
         assert_eq!(run.stderr, "error: unknown command 'frobnicate' (try 'help')\n", "{run:?}");
-        assert_eq!(
-            normalize(&run.stdout),
-            "launched process <pid>\n(ferros) frobnicate\n(ferros) status\nstatus: stopped (pid <pid>, thread <tid>)\n  at \
-             entry\nkilled process <pid>\n",
-            "{run:?}"
+        golden::assert_golden(
+            "cli/unknown_command_continues.txt",
+            &golden::normalize_transcript(&run.stdout),
         );
     });
 }
@@ -300,11 +297,9 @@ fn batch_file_runs_before_commands()
         let _ = std::fs::remove_dir_all(&dir);
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(
-            normalize(&stdout),
-            "launched process <pid>\n(ferros) status\nstatus: stopped (pid <pid>, thread <tid>)\n  at entry\n(ferros) \
-             continue\nhello from ferros fixture\nprocess exited with status 0\n(ferros) status\nstatus: exited\n  process \
-             exited with status 0\n"
+        golden::assert_golden(
+            "cli/batch_file_runs_before_commands.txt",
+            &golden::normalize_transcript(&stdout),
         );
     });
 }
@@ -398,12 +393,9 @@ fn stdin_option_overrides_batch_stdin_and_is_reopened_by_run()
             Some(b"line from ferros stdin\n"),
         );
         assert!(run.status.success(), "status {}: {run:?}", run.status);
-        assert_eq!(
-            normalize(&run.stdout),
-            "launched process <pid>\n(ferros) continue\nread: line from the file\nprocess exited with status 0\n(ferros) \
-             run\nlaunched process <pid> (stopped at entry; address breakpoints were cleared)\n(ferros) continue\nread: \
-             line from the file\nprocess exited with status 0\n",
-            "{run:?}"
+        golden::assert_golden(
+            "cli/stdin_option_reopened_by_run.txt",
+            &golden::normalize_transcript(&run.stdout),
         );
         assert_eq!(run.stderr, "", "{run:?}");
     });
@@ -443,10 +435,9 @@ fn batch_mode_program_inherits_stdin()
             Some(b"line from ferros stdin\n"),
         );
         assert!(run.status.success(), "status {}: {run:?}", run.status);
-        assert_eq!(
-            normalize(&run.stdout),
-            "launched process <pid>\n(ferros) continue\nread: line from ferros stdin\nprocess exited with status 0\n",
-            "{run:?}"
+        golden::assert_golden(
+            "cli/batch_mode_inherits_stdin.txt",
+            &golden::normalize_transcript(&run.stdout),
         );
         assert_eq!(run.stderr, "", "{run:?}");
     });

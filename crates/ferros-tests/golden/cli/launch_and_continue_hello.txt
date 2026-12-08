@@ -1,0 +1,4 @@
+launched process <pid>
+(ferros) continue
+hello from ferros fixture
+process exited with status 0

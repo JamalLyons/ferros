@@ -812,56 +812,13 @@ impl Drop for JsonSession
     }
 }
 
-/// Words followed by a number that changes from run to run, and its placeholder.
-const PLACEHOLDERS: &[(&str, &str)] = &[("process ", "<pid>"), ("pid ", "<pid>"), ("thread ", "<tid>")];
-
 /// Replace the parts of a transcript that change from run to run: hex numbers become
 /// `0x<hex>`, and the number after `process`, `pid` or `thread` becomes `<pid>` or `<tid>`.
 #[must_use]
 pub fn normalize(text: &str) -> String
 {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("0x") {
-            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_hexdigit()).len();
-            if digits > 0 {
-                out.push_str("0x<hex>");
-                rest = &after[digits..];
-                continue;
-            }
-        }
-        if let Some((word, placeholder)) = PLACEHOLDERS
-            .iter()
-            .copied()
-            .find(|(word, _)| rest.starts_with(word) && !ends_in_word(&out))
-        {
-            let after = &rest[word.len()..];
-            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            if digits > 0 {
-                out.push_str(word);
-                out.push_str(placeholder);
-                rest = &after[digits..];
-                continue;
-            }
-        }
-        let mut chars = rest.chars();
-        if let Some(c) = chars.next() {
-            out.push(c);
-        }
-        rest = chars.as_str();
-    }
-    out
+    crate::golden::normalize_ids_and_hex(text)
 }
-
-/// Whether `text` ends in the middle of a word (so a keyword match would be a suffix).
-fn ends_in_word(text: &str) -> bool
-{
-    text.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_')
-}
-
-/// JSON fields whose numeric values change from run to run, and their placeholders.
-const JSON_PLACEHOLDERS: &[(&str, &str)] = &[("\"pid\":", "<pid>"), ("\"thread_id\":", "<tid>")];
 
 /// Normalize a JSON-lines transcript for golden comparison: replace the repository root
 /// path with `<repo>`, hex numbers with `0x<hex>`, and `"pid":<n>` / `"thread_id":<n>`
@@ -869,29 +826,7 @@ const JSON_PLACEHOLDERS: &[(&str, &str)] = &[("\"pid\":", "<pid>"), ("\"thread_i
 #[must_use]
 pub fn normalize_json(text: &str) -> String
 {
-    let root = repo_root().display().to_string();
-    let replaced_root = text.replace(&root, "<repo>");
-    let hex_normalized = normalize(&replaced_root);
-    let mut out = String::with_capacity(hex_normalized.len());
-    let mut rest = hex_normalized.as_str();
-    while !rest.is_empty() {
-        if let Some((prefix, placeholder)) = JSON_PLACEHOLDERS.iter().copied().find(|(p, _)| rest.starts_with(p)) {
-            let after = &rest[prefix.len()..];
-            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            if digits > 0 {
-                out.push_str(prefix);
-                out.push_str(placeholder);
-                rest = &after[digits..];
-                continue;
-            }
-        }
-        let mut chars = rest.chars();
-        if let Some(c) = chars.next() {
-            out.push(c);
-        }
-        rest = chars.as_str();
-    }
-    out
+    crate::golden::normalize_json(text)
 }
 
 #[cfg(test)]

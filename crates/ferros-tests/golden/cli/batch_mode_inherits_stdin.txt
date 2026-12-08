@@ -1,0 +1,4 @@
+launched process <pid>
+(ferros) continue
+read: line from ferros stdin
+process exited with status 0

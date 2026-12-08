@@ -1,56 +1,57 @@
 //! Render active enum variants from a stopped Rust program (issue #386).
 #![cfg(target_os = "macos")]
 
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use ferros_core::values::{FormatOptions, ValueLocation};
 use ferros_core::{BreakpointLocation, StopEvent};
-use ferros_tests::{fixture, harness, transcript};
+use ferros_tests::{fixture, golden, harness, transcript};
 
 #[test]
 fn print_shows_active_variants_and_their_fields()
 {
-    const SAMPLES: &[(&str, &str)] = &[
-        ("code_error", "Error"),
-        ("code_ready", "Ready"),
-        ("point", "Point"),
-        ("circle", "Circle(12)"),
-        ("rect", "Rect { width: 17, height: 23 }"),
-        ("single", "Value(51)"),
-        ("tagged_some", "Some(42)"),
-        ("tagged_none", "None"),
-        ("ref_some", "Some(0x<hex> -> -25)"),
-        ("ref_none", "None"),
-        ("box_some", "Some(88)"),
-        ("box_none", "None"),
-        ("nonzero_some", "Some(31)"),
-        ("nonzero_none", "None"),
-        (
-            "offset_some",
-            "Some(ferros_fixture_values_enums::Niche { prefix: 0, value: 56 })",
-        ),
-        ("offset_none", "None"),
-        ("success", "Ok(61)"),
-        ("failure", "Err(-71)"),
+    const NAMES: &[&str] = &[
+        "code_error",
+        "code_ready",
+        "point",
+        "circle",
+        "rect",
+        "single",
+        "tagged_some",
+        "tagged_none",
+        "ref_some",
+        "ref_none",
+        "box_some",
+        "box_none",
+        "nonzero_some",
+        "nonzero_none",
+        "offset_some",
+        "offset_none",
+        "success",
+        "failure",
     ];
     let _ = transcript::ferros_bin();
     harness::run(|t| {
         let fixture = fixture!("values_enums");
         let break_at = format!("break values_enums.rs:{}", fixture.marker_line("inspect"));
-        let prints: Vec<_> = SAMPLES.iter().map(|(name, _)| format!("print {name}")).collect();
+        let prints: Vec<_> = NAMES.iter().map(|name| format!("print {name}")).collect();
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(prints.iter().map(String::as_str));
         commands.push("quit");
         let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
-        let normalized = transcript::normalize(&run.stdout);
-        for &(name, expected) in SAMPLES {
+        let normalized = golden::normalize_transcript(&run.stdout);
+        let mut rendered = String::new();
+        for &name in NAMES {
             let prefix = format!("{name}: ");
-            let rendered = normalized
+            let value = normalized
                 .lines()
-                .find_map(|line| line.strip_prefix(&prefix)?.split_once(" = ").map(|(_, value)| value));
-            assert_eq!(rendered, Some(expected), "{name}:\n{}", run.stdout);
+                .find_map(|line| line.strip_prefix(&prefix)?.split_once(" = ").map(|(_, value)| value))
+                .unwrap_or_else(|| panic!("missing output for {name}:\n{}", run.stdout));
+            let _ = writeln!(rendered, "{name} = {value}");
         }
+        golden::assert_golden("values/enums.txt", &rendered);
     });
 }
 

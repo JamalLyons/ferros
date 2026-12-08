@@ -1,0 +1,10 @@
+launched process <pid>
+(ferros) status
+status: stopped (pid <pid>, thread <tid>)
+  at entry
+(ferros) continue
+hello from ferros fixture
+process exited with status 0
+(ferros) status
+status: exited
+  process exited with status 0

@@ -478,6 +478,22 @@ bench *ARGS:
     cargo nextest run --cargo-quiet -p ferros-tests --no-run
     exec sh tools/ferros-dev/run.sh bench "$@"
 
+# divan microbenchmarks of ferros-core hot paths (DWARF load and index builds, line
+# lookup, stack unwinding, value formatting) over the checked-in sample image
+# crates/ferros-core/benches/data/sample.mock; launches no process. Extra ARGS go to
+# divan (`just bench-micro line_lookup`, `just bench-micro --sample-count 500`).
+# `FERROS_BENCH_REGENERATE=1 just bench-micro` rewrites the sample after a generator
+# change (benches/micro/sample.rs); a stale sample fails the run. Not a CI gate.
+# Time ferros-core hot paths (line lookup, unwind, value formatting)
+[positional-arguments]
+bench-micro *ARGS:
+    #!/usr/bin/env sh
+    set -eu
+    # No debugger entitlement needed: skip the runner's signature checks.
+    FERROS_RUNNER_SKIP=1
+    export FERROS_RUNNER_SKIP
+    exec cargo bench --quiet -p ferros-core --bench micro -- "$@"
+
 # Worktree disk usage: `just storage` reports; `just storage clean --all --apply` cleans.
 # `ferros-dev storage` (tools/ferros-dev, Foundation only); see CONTRIBUTING.md, Disk usage.
 # tools/ferros-dev/run.sh rebuilds the tool only when its sources changed, then runs it.

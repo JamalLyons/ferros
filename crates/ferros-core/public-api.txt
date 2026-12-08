@@ -232,8 +232,8 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) 
 pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -783,8 +783,8 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) 
 pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -1134,8 +1134,8 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) 
 pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
@@ -3038,8 +3038,8 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) 
 pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
-pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::kill(&mut self) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::replay::ReplayBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>

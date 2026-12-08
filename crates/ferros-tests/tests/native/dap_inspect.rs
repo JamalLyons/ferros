@@ -539,3 +539,52 @@ fn stack_trace_pages_reach_frames_past_256()
         ok(&mut dap, "disconnect", json!({"terminateDebuggee": true}));
     });
 }
+
+/// `scopes` on a running or exited debuggee fails rather than returning scope handles
+/// (issue #615).
+#[test]
+fn scopes_on_running_or_exited_debuggee_returns_an_error()
+{
+    run(|t| {
+        // Running: stop on entry to obtain a frameId, resume into an infinite loop, then
+        // ask for `scopes` while the program runs.
+        let tag = t.tag();
+        let spinning = fixture!("hot_loop");
+        let mut dap = DapClient::start();
+        ok(&mut dap, "initialize", json!({"adapterID": "ferros"}));
+        ok(
+            &mut dap,
+            "launch",
+            json!({
+                "program": spinning.path(),
+                "args": ["one-line", tag.as_str()],
+                "stopOnEntry": true,
+            }),
+        );
+        ok(&mut dap, "configurationDone", Value::Null);
+        let stopped = dap.wait_event("stopped")["body"].clone();
+        let thread = stopped["threadId"].as_i64().expect("a thread id");
+        let frame = top_frame(&mut dap, thread);
+        ok(&mut dap, "continue", json!({"threadId": thread}));
+        let running = dap.request("scopes", json!({"frameId": frame["id"]}));
+        assert_eq!(running["success"], false, "scopes while running must fail: {running}");
+        assert!(running.get("body").is_none(), "no handles while running: {running}");
+        ok(&mut dap, "disconnect", json!({"terminateDebuggee": true}));
+    });
+
+    run(|t| {
+        // Exited: stop at a breakpoint to obtain a frameId, let the program run to exit,
+        // then ask for `scopes`.
+        let tag = t.tag();
+        let fixture = fixture!("values_paths");
+        let mut dap = DapClient::start();
+        let thread = stop_at(&mut dap, &fixture, tag.as_str(), "value_tree");
+        let frame = top_frame(&mut dap, thread);
+        ok(&mut dap, "continue", json!({"threadId": thread}));
+        let _ = dap.wait_event("exited");
+        let exited = dap.request("scopes", json!({"frameId": frame["id"]}));
+        assert_eq!(exited["success"], false, "scopes after exit must fail: {exited}");
+        assert!(exited.get("body").is_none(), "no handles after exit: {exited}");
+        ok(&mut dap, "disconnect", json!({"terminateDebuggee": true}));
+    });
+}

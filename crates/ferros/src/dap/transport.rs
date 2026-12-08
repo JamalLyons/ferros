@@ -15,17 +15,23 @@ const MAX_PAYLOAD: usize = 64 << 20;
 /// newlines must not grow the line buffer without bound.
 const MAX_HEADER_LINE: u64 = 8 << 10;
 
+/// The most header lines accepted in one frame (64): a peer sending endless ignored
+/// headers must not keep `read_frame` looping without bound.
+const MAX_HEADER_LINES: usize = 64;
+
 /// Read one frame's payload. `Ok(None)` when the stream ends cleanly between frames.
 ///
 /// # Errors
 ///
 /// The read error, or [`ErrorKind::InvalidData`] for a header without a valid
-/// `Content-Length` or with a line longer than 8 KiB, or [`ErrorKind::UnexpectedEof`] when the stream ends inside a frame.
+/// `Content-Length`, with a line longer than 8 KiB, or with more than 64 header lines,
+/// or [`ErrorKind::UnexpectedEof`] when the stream ends inside a frame.
 pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>>
 {
     let mut length = None;
     let mut line = Vec::new();
     let mut started = false;
+    let mut header_lines = 0usize;
     loop {
         line.clear();
         if reader.by_ref().take(MAX_HEADER_LINE).read_until(b'\n', &mut line)? == 0 {
@@ -44,6 +50,10 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>>
             .trim_end_matches(['\r', '\n']);
         if text.is_empty() {
             break;
+        }
+        header_lines += 1;
+        if header_lines > MAX_HEADER_LINES {
+            return Err(invalid(format!("DAP frame has more than {MAX_HEADER_LINES} header lines")));
         }
         let Some((name, value)) = text.split_once(':') else {
             return Err(invalid(format!("malformed DAP header line {text:?}")));
@@ -190,5 +200,24 @@ mod tests
         let mut padded = format!("X-Pad: {}\r\n", "y".repeat(8000)).into_bytes();
         padded.extend(framed("{}"));
         assert_eq!(read_frame(&mut Cursor::new(padded)).unwrap().unwrap(), b"{}");
+    }
+
+    #[test]
+    fn rejects_too_many_header_lines()
+    {
+        let mut at_cap = Vec::new();
+        for i in 1..MAX_HEADER_LINES {
+            at_cap.extend_from_slice(format!("X-Header-{i}: ok\r\n").as_bytes());
+        }
+        at_cap.extend(framed("{}"));
+        assert_eq!(read_frame(&mut Cursor::new(at_cap)).unwrap().unwrap(), b"{}");
+
+        let mut over_cap = Vec::new();
+        for i in 0..MAX_HEADER_LINES {
+            over_cap.extend_from_slice(format!("X-Header-{i}: ok\r\n").as_bytes());
+        }
+        over_cap.extend(framed("{}"));
+        let error = read_frame(&mut Cursor::new(over_cap)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
     }
 }

@@ -217,10 +217,11 @@ impl Server
     ///
     /// # Errors
     ///
-    /// The transport error that ended the session.
+    /// The transport error that ended the session, or a failure to start the reader
+    /// thread.
     pub fn serve(mut self, reader: impl BufRead + Send + 'static) -> io::Result<()>
     {
-        let inputs = spawn_reader(reader);
+        let inputs = spawn_reader(reader)?;
         let result = self.serve_inputs(&inputs);
         if let Some(debuggee) = self.debuggee.take()
             && let Err(error) = debuggee.controller.release()
@@ -228,6 +229,15 @@ impl Server
             warn!("dap: releasing the debuggee failed: {error}");
         }
         result
+    }
+
+    /// The debuggee's controller.
+    fn controller(&self) -> Result<&Controller, String>
+    {
+        self.debuggee
+            .as_ref()
+            .map(|debuggee| &debuggee.controller)
+            .ok_or_else(|| "there is no process".to_owned())
     }
 
     fn serve_inputs(&mut self, inputs: &Receiver<Input>) -> io::Result<()>
@@ -500,10 +510,10 @@ impl Server
 }
 
 /// Read frames from `reader` on a thread of their own.
-fn spawn_reader(mut reader: impl BufRead + Send + 'static) -> Receiver<Input>
+fn spawn_reader(mut reader: impl BufRead + Send + 'static) -> io::Result<Receiver<Input>>
 {
     let (send, receive) = mpsc::channel();
-    let spawned = thread::Builder::new().name("ferros-dap-reader".into()).spawn(move || {
+    thread::Builder::new().name("ferros-dap-reader".into()).spawn(move || {
         loop {
             let input = match transport::read_frame(&mut reader) {
                 Ok(Some(payload)) => Input::Frame(payload),
@@ -515,12 +525,8 @@ fn spawn_reader(mut reader: impl BufRead + Send + 'static) -> Receiver<Input>
                 return;
             }
         }
-    });
-    if let Err(error) = spawned {
-        // The receiver reports the disconnect, which ends the session.
-        warn!("dap: cannot start the reader thread: {error}");
-    }
-    receive
+    })?;
+    Ok(receive)
 }
 
 /// `value` as JSON.

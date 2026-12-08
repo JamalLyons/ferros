@@ -35,6 +35,36 @@ fn mock() -> MockBackend
         })
 }
 
+/// A mock backend whose main executable is a valid mock object without DWARF, so
+/// symbol lookups report `NoDebugInfo` rather than an image-mapping error.
+fn mock_without_debug_info() -> (MockBackend, RemoveFile)
+{
+    use ferros_core::objfile::mock::{MockObjectFile, MockObjectImage};
+
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "ferros-dap-nodwarf-{}-{}.mock",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed),
+    ));
+    std::fs::write(&path, MockObjectFile::new(CODE, 64).to_bytes()).expect("write mock image");
+    let mut header = MockObjectImage::new(0..1, 0, 0).with_mapping(CODE, 64).header_bytes();
+    header.resize(64, 0);
+    let mut registers = arm64_registers();
+    registers.pc = Address::new(CODE);
+    let mock = MockBackend::new()
+        .with_pid(ProcessId(42))
+        .with_thread(THREAD, registers)
+        .with_region(Address::new(CODE), "r-x", header)
+        .with_image(LoadedImage {
+            path: path.clone(),
+            load_address: Address::new(CODE),
+            build_id: BuildIdentity::Unknown,
+            role: ImageRole::MainExecutable,
+        });
+    (mock, RemoveFile(path))
+}
+
 /// Captured output held in memory: the "program" wrote `stdout` before it ran.
 struct MemoryCapture
 {
@@ -723,9 +753,10 @@ fn breakpoints_set_while_running_interrupt_once()
 #[test]
 fn stack_scopes_and_registers_use_stop_scoped_handles()
 {
+    let (mock, _file) = mock_without_debug_info();
     // Ids are handed out from 1 in order: the frame is 1, its scopes 2, 3 and 4.
     let messages = serve(
-        engine(&mock(), None),
+        engine(&mock, None),
         requests(vec![
             ("initialize", json!({"adapterID": "ferros"})),
             ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
@@ -796,7 +827,7 @@ fn stack_scopes_and_registers_use_stop_scoped_handles()
 #[test]
 fn a_request_after_a_queued_stop_gets_ids_of_that_stop()
 {
-    let mock = mock();
+    let (mock, _file) = mock_without_debug_info();
     mock.script(MockStop::new(StopEvent::Signal {
         thread: THREAD,
         signal: 11,
@@ -883,7 +914,7 @@ fn zero_based_columns_and_reference_zero_are_refused()
 #[test]
 fn ids_belong_to_the_stop_their_read_saw()
 {
-    let mock = mock();
+    let (mock, _file) = mock_without_debug_info();
     mock.script(MockStop::new(StopEvent::Signal {
         thread: THREAD,
         signal: 11,
@@ -1434,5 +1465,50 @@ fn a_breakpoint_edit_after_a_step_stops_succeeds()
     let messages = frames(&output);
     let set = response(&messages, "setBreakpoints");
     assert_eq!(set["success"], true, "{set}");
+    send(&mut server, "disconnect", Value::Null);
+}
+
+/// `scopes` ignores only `NoDebugInfo` when counting statics: if the debuggee resumes
+/// (or exits) before the statics count is read, the state error is returned rather than
+/// handing out scope handles.
+#[test]
+fn scopes_propagates_non_no_debug_info_statics_error()
+{
+    let (mock, _file) = mock_without_debug_info();
+    let output = Shared::default();
+    let mut server = Server::new(Box::new(output.clone()), engine(&mock, None));
+    let mut seq = 1;
+    let mut send = |server: &mut Server, command: &str, arguments: Value| {
+        let mut request = json!({"seq": seq, "type": "request", "command": command});
+        if !arguments.is_null() {
+            request["arguments"] = arguments;
+        }
+        seq += 1;
+        server
+            .handle_frame(&serde_json::to_vec(&request).expect("request"))
+            .expect(command);
+    };
+    send(&mut server, "initialize", json!({"adapterID": "ferros"}));
+    send(&mut server, "launch", json!({"program": "/bin/prog", "stopOnEntry": true}));
+    send(&mut server, "configurationDone", Value::Null);
+    send(&mut server, "stackTrace", json!({"threadId": 7, "levels": 1}));
+
+    // Resume the debuggee right after `scopes` samples status, so the frame handle is
+    // still valid when `static_nodes_stamped(0, 0)` runs against a running session.
+    server.after_status = Some(Box::new(|controller| {
+        controller.resume(ferros_controller::ResumeMode::Continue).expect("resume");
+    }));
+    send(&mut server, "scopes", json!({"frameId": 1}));
+
+    let messages = frames(&output);
+    let scopes = response(&messages, "scopes");
+    assert_eq!(
+        scopes["success"], false,
+        "scopes must fail when statics_total hits a state error: {scopes}"
+    );
+    assert!(
+        scopes.get("body").is_none(),
+        "a failed scopes response must not return handles: {scopes}"
+    );
     send(&mut server, "disconnect", Value::Null);
 }

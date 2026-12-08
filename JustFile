@@ -330,10 +330,15 @@ skills-sync:
     echo "$new" > "$stamp"
 
 # Confirms a new test fails without its change: each surviving ("MISSED") mutant is a changed
-# line no test notices. On demand, not CI: every mutant rebuilds and re-runs the integration
-# tests. Config: .cargo/mutants.toml. Report: mutants.out/ (gitignored). Extra arguments go to
-# cargo-mutants, for example `just mutants trunk --list` or `just mutants trunk --jobs 2`.
-# Mutation-test the lines this branch changed since BASE (needs `brew install cargo-mutants`)
+# line no test notices. On demand, not CI: every mutant rebuilds and re-runs the tests.
+# The diff is the working tree against the merge base with BASE, so committed, staged,
+# unstaged and untracked (not ignored) changes are all mutated. cargo-mutants runs its test
+# command through scripts/mutants-cargo.sh: unit and mock tests first, and the real-process
+# tests only when those pass; each stage runs under `ferros-dev reap --watch` (macOS) with
+# FERROS_BIN set to the mutant's signed ferros. Config: .cargo/mutants.toml. Report:
+# mutants.out/ (gitignored). Extra arguments go to cargo-mutants, for example
+# `just mutants trunk --list` or `just mutants trunk --jobs 2`.
+# Mutation-test the lines changed since BASE, uncommitted edits included (needs `brew install cargo-mutants`)
 [positional-arguments]
 mutants BASE="trunk" *ARGS:
     #!/usr/bin/env sh
@@ -341,23 +346,37 @@ mutants BASE="trunk" *ARGS:
     base="$1"
     [ "$#" -gt 0 ] && shift
     command -v cargo-mutants >/dev/null 2>&1 || { echo "cargo-mutants not found: brew install cargo-mutants" >&2; exit 1; }
+    repo=$(pwd -P)
+    merge_base=$(git merge-base "$base" HEAD) || { echo "mutants: no merge base between $base and HEAD" >&2; exit 2; }
     work=$(mktemp -d "${TMPDIR:-/tmp}/ferros-mutants.XXXXXXXX")
     work=$(CDPATH='' cd -- "$work" && pwd -P)
-    # Kill fixtures a mutant leaked from the scratch copy (cargo-mutants builds under
-    # $work, so their executables start with that path), then remove the copy.
+    # Each test run reaps its own leaked fixtures (scripts/mutants-cargo.sh); this catches
+    # any left by an interrupted run, then removes the copy.
     cleanup() {
         sh tools/ferros-dev/run.sh reap --prefix "$work/" || true
         rm -rf -- "$work"
     }
     trap cleanup EXIT
     trap 'exit 130' INT TERM
-    git diff "$base...HEAD" > "$work/branch.diff"
+    # Tracked changes since the merge base (committed or not), then untracked files.
+    git diff "$merge_base" > "$work/branch.diff"
+    git ls-files --others --exclude-standard | while IFS= read -r file; do
+        git diff --no-index -- /dev/null "$file" >> "$work/branch.diff" || true
+    done
     if [ ! -s "$work/branch.diff" ]; then
-        echo "mutants: no changes between $base and HEAD"
+        echo "mutants: no changes since $base (merge base $(git rev-parse --short "$merge_base"))"
         exit 0
     fi
+    if [ -n "$(git status --porcelain)" ]; then
+        echo "mutants: working tree is dirty; mutating uncommitted changes too"
+    fi
+    FERROS_MUTANTS_CARGO=$(command -v cargo)
+    FERROS_MUTANTS_REPO="$repo"
+    CARGO="$repo/scripts/mutants-cargo.sh"
+    export FERROS_MUTANTS_CARGO FERROS_MUTANTS_REPO CARGO
     status=0
-    TMPDIR="$work" cargo mutants --in-diff "$work/branch.diff" "$@" || status=$?
+    # `cargo mutants` would reset CARGO to the real cargo, so run the binary directly.
+    TMPDIR="$work" cargo-mutants mutants --in-diff "$work/branch.diff" "$@" || status=$?
     # cargo-mutants exits 2 when a mutant was missed, 3 on a timeout, 4 when the
     # unmutated tree already fails its tests.
     exit "$status"

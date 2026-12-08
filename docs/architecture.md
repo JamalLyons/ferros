@@ -108,7 +108,7 @@ The `ferros` crate provides the command-line interface for the debugger. It is t
 
 #### Main Entry Point
 
-The main function in [`crates/ferros/src/main.rs`](../crates/ferros/src/main.rs) parses the command line with `clap`, initializes file-only logging (`--log-level`, `--log-format`; nothing is logged to the terminal), creates the platform backend and hands one `Session` to the REPL in [`crates/ferros/src/repl/`](../crates/ferros/src/repl/).
+The main function in [`crates/ferros/src/main.rs`](../crates/ferros/src/main.rs) parses the command line with `clap`, initializes file-only logging (`--log-level`, `--log-format`, `--log-file`; nothing is logged to the terminal), creates the platform backend and hands one `Session` to the REPL in [`crates/ferros/src/repl/`](../crates/ferros/src/repl/).
 
 #### Command Structure
 
@@ -471,7 +471,7 @@ The logging module in [`crates/ferros-utils/src/logging.rs`](../crates/ferros-ut
 - File and console logging
 - File-only logging for the CLI and the TUI (keeps stdout deterministic)
 
-**The CLI session**: `ferros launch` and `ferros attach` call `start_file_logging`, which opens `YYYY-MM-DD-ferros.log` in `log_directory()` and returns a `LoggingSession`. The session owns the background worker that writes the file; `main` holds it until it returns, so the records written just before exit reach the file. Dropping the session flushes within a bound (about 100 ms to queue the shutdown, then up to about one second to drain); a worker still behind after that is abandoned, so exit never hangs on the log file.
+**The CLI session**: `ferros launch` and `ferros attach` call `start_file_logging`, which opens `--log-file`, else `FERROS_LOG_FILE`, else `YYYY-MM-DD-ferros-<pid>.log` in `log_directory()`, and returns a `LoggingSession`. The session owns the background worker that writes the file; `main` holds it until it returns, so the records written just before exit reach the file. Dropping the session flushes within a bound (about 100 ms to queue the shutdown, then up to about one second to drain); a worker still behind after that is abandoned, so exit never hangs on the log file.
 
 **The log directory**: `log_directory()` is `~/.ferros` when `HOME` is set and not empty, otherwise the OS temporary directory, always made absolute (an empty `TMPDIR` means `/tmp`, a relative one is joined onto the working directory). The logger opens exactly that path, and `ferros find-logs` prints its raw OS bytes, so the printed directory is the one the logger opened.
 

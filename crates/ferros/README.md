@@ -96,8 +96,10 @@ for each relaunch.
 `launch` also takes **`--terminal`**: the program gets the terminal while it runs (see
 [Terminal mode](#terminal-mode)). ferros must be the foreground job of a terminal on stdin.
 
-The global options `--log-level <LEVEL>` and `--log-format <pretty|json>` configure the log file
-(`~/.ferros/YYYY-MM-DD-ferros.log`). Logs never go to the terminal, so the session output is plain
+The global options `--log-level <FILTER>`, `--log-format <pretty|json>`, and `--log-file <PATH>`
+configure the log file (`~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default). `--log-level` takes a
+level or `RUST_LOG`-style directives (`info,ferros_core::session=trace`). `--log-file`, else
+`FERROS_LOG_FILE`, replaces the default file and leaves `~/.ferros` untouched. Logs never go to the terminal, so the session output is plain
 text without colour or timestamps.
 
 ## Agent Usage (`--json` and `ferros rpc`)

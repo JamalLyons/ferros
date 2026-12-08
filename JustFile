@@ -398,20 +398,15 @@ doctor *ARGS:
 # at fixture markers. `just oracle` builds the fixtures and runs every case in
 # `tools/ferros-dev/oracle-cases.txt` (one per `// BREAK:` marker: program arguments, signals
 # passed or sent, or a skip reason), then prints the match/diff/skip counts;
-# `just oracle <fixture> [<marker>]` runs that fixture's or marker's cases. Prints `match`, a
+# `just oracle <fixture> [<marker>]` runs that fixture's or marker's cases; every form builds
+# the fixtures first unless `--no-build` is given. Prints `match`, a
 # diff or `skip: <reason>` per case; exits with the worst status: 1 when any differs, 2 on a
 # setup error. Not a CI gate. `ferros-dev oracle`; options and rules in
 # `tools/ferros-dev/run.sh oracle --help`.
 # Cross-check ferros backtraces and image UUIDs against lldb
 [positional-arguments]
 oracle *ARGS:
-    #!/usr/bin/env sh
-    set -eu
-    if [ "$#" -gt 0 ]; then
-        exec sh tools/ferros-dev/run.sh oracle "$@"
-    fi
-    cargo nextest run --cargo-quiet -p ferros-tests --no-run
-    exec sh tools/ferros-dev/run.sh oracle
+    @sh tools/ferros-dev/run.sh oracle "$@"
 
 # Measure ferros's peak RSS and footprint, CPU and wall time on fixed fixture scenarios
 # (launch to a breakpoint, backtrace, steps), median and [min-max] over --runs (default 5);

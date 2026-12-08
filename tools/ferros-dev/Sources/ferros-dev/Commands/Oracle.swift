@@ -26,8 +26,9 @@
 // Resolution follows the rest of the repository: the fixture binary is
 // `<cargo target dir>/debug/ferros-fixture-<name>` (or the newest build-script copy), as
 // scripts/dwarfdump.sh finds it; the marker line is found as `find_marker` in
-// crates/ferros-tests/src/fixture.rs does, in fixtures/<name>.rs and then fixtures/c/<name>.c
-// (Fixtures.swift, shared with `bench`).
+// crates/ferros-tests/src/fixture.rs does, in fixtures/<name>.rs, fixtures/c/<name>.c, and a
+// multi-file fixture's fixtures/<name>/main.rs and lib.rs (Fixtures.swift, shared with `bench`).
+// The fixtures are built first (`cargo nextest run -p ferros-tests --no-run`) unless --no-build.
 // ferros needs the debugger entitlement: without --ferros or FERROS_BIN, this builds it and
 // signs a copy (`<exe>-signed`, from `ferros-dev signed-ferros`) as `just test-integration` does.
 //
@@ -37,7 +38,7 @@
 // (`Oracle.alwaysOn` rules describe every run and are not).
 //
 // Exit status, the worst over the cases run: 0 match (or skip), 1 difference, 2 usage or
-// setup error (fixture not built, marker missing, a debugger failed or did not stop at the
+// setup error (fixture build failed or not built, marker missing, a debugger failed or did not stop at the
 // breakpoint). A sweep of several cases ends with one summary line of counts.
 import Darwin
 import FerrosDevKit
@@ -111,11 +112,11 @@ enum Oracle {
 
             Runs ferros (JSON lines) and `xcrun lldb --batch` on the ferros-tests fixture
             <fixture> (`nested_calls` or `ferros-fixture-nested_calls`), stops both at the line
-            holding `// BREAK: <marker>` in fixtures/<fixture>.rs (or fixtures/c/<fixture>.c),
-            and compares the stopped thread's backtrace (function, file:line, inlined) and the
-            loaded images (path, UUID). Prints `match` or a diff. Build fixtures first with
-            `cargo nextest run -p ferros-tests --no-run`. Each debugger launches, stops, and
-            kills its own copy of the fixture.
+            holding `// BREAK: <marker>` in fixtures/<fixture>.rs, fixtures/c/<fixture>.c, or
+            fixtures/<fixture>/main.rs or lib.rs, and compares the stopped thread's backtrace
+            (function, file:line, inlined) and the loaded images (path, UUID). Prints `match` or a diff. Builds the fixtures first
+            (`cargo nextest run -p ferros-tests --no-run`) unless --no-build. Each debugger
+            launches, stops, and kills its own copy of the fixture.
 
             The case table \(casesFile) gives each marker's program arguments,
             signals and exceptions, or a `skip: <reason>`. With no <fixture>, every case runs
@@ -133,6 +134,7 @@ enum Oracle {
                               <dir>/lldb.txt (for a bug report or a parser test sample); with
                               several cases, under <dir>/<fixture>-<marker>-<table line>/
               --cases <file>  read cases from <file> instead of the table
+              --no-build      do not build the fixtures first; run the binaries already built
               -v, --verbose   print both normalized backtraces even when they match
 
             case options (as in the table, one case from the command line; all but --send repeatable):
@@ -173,6 +175,8 @@ enum Oracle {
         var marker = ""
         var ferros: String?
         var verbose = false
+        /// `--no-build`: run the fixtures already built instead of building them first.
+        var noBuild = false
         var timeout = Oracle.defaultTimeout
         var save: String?
         var cases: String?
@@ -216,6 +220,7 @@ enum Oracle {
                 guard let v = rest.popFirst(), !v.isEmpty else { throw Stop.usage("\(arg) needs a value") }
                 o.caseOptions.append("\(arg.dropFirst(2))=\(v)")
             case "-v", "--verbose": o.verbose = true
+            case "--no-build": o.noBuild = true
             case "-h", "--help", "help": throw Stop.help
             case "--":
                 o.programArgs = Array(rest)
@@ -722,9 +727,22 @@ enum Oracle {
                 throw Fixtures.Setup(message: "no case for fixture '\(o.fixture)' in \(casesPath)")
             }
         }
+        if !o.noBuild { try buildFixtures() }
         let targetDir = try Fixtures.targetDirectory()
         let ferros = try given ?? Fixtures.signedFerros(repo: repo)
         return (Context(repo: repo, targetDir: targetDir, ferros: ferros, save: save), cases)
+    }
+
+    /// The command that builds every fixture (and the test binaries) without running a test.
+    static let buildCommand = ["cargo", "nextest", "run", "--cargo-quiet", "-p", "ferros-tests", "--no-run"]
+
+    /// Builds the fixtures, so a case never runs a stale binary; `--no-build` skips it.
+    static func buildFixtures() throws {
+        let out = run(buildCommand[0], Array(buildCommand.dropFirst()))
+        guard out.ok else {
+            throw Fixtures.Setup(message: "building the fixtures failed (\(buildCommand.joined(separator: " "))):\n"
+                + "\(out.stderr.suffix(2000))")
+        }
     }
 
     /// Runs one case and prints its result; returns 0 match (or skip), 1 difference, 2 setup error.

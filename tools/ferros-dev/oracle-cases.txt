@@ -1,5 +1,6 @@
 # `ferros-dev oracle` cases: one line per fixture marker (every `// BREAK:` in
-# crates/ferros-tests/fixtures), read by `just oracle` with no arguments.
+# crates/ferros-tests/fixtures, including a multi-file fixture's <name>/main.rs and lib.rs),
+# read by `just oracle` with no arguments. OracleTests fails when a marker is missing here.
 #
 #   <fixture> <marker> [option...] [-- <program args>...]
 #   <fixture> <marker> skip: <reason>
@@ -18,6 +19,13 @@
 # A marker may appear more than once (different arguments reach it on different paths).
 # A marker missing here still runs with `just oracle <fixture> <marker>`, without arguments.
 
+# A library a dlopen call loads: markers in fixtures/dlopen_lib/main.rs and lib.rs.
+dlopen_lib after_dlopen
+dlopen_lib before_dlopen
+dlopen_lib call_loaded skip: ferros cannot set a line breakpoint in a library before it loads (#706)
+dlopen_lib call_loaded_entry
+dlopen_lib in_loaded skip: ferros cannot set a line breakpoint in a library before it loads (#706)
+
 caught_panic after_catch
 caught_panic call_inner
 caught_panic in_inner
@@ -30,6 +38,29 @@ hello hello_print
 
 # One thread spinning on one line.
 hot_loop spin_line -- one-line
+
+# Optimized (-Copt-level=1): `scaled` and black_box are inlined frames of `caller`.
+# Known diff: ferros slides these lines to another row instead of the inlined call sites (#705).
+inlined_calls after_call
+inlined_calls before_call
+inlined_calls call_scaled
+inlined_calls in_scaled
+
+join_worker after_join
+join_worker after_scope
+join_worker call_join
+join_worker call_scope
+join_worker in_join
+join_worker in_scope
+# A spawned thread and a scoped thread both run worker_sum: two cases reach it.
+join_worker in_worker
+# Threads leaf, hop and gate on main while a worker spins through hop.
+join_worker after_leaf -- --shared-return
+join_worker call_leaf -- --shared-return
+join_worker in_gate -- --shared-return
+# Recursion while a peer thread exits.
+join_worker after_recur -- --dying-peer
+join_worker call_recur -- --dying-peer
 
 long_jump after_jump
 long_jump call_jumper
@@ -59,6 +90,17 @@ nested_calls in_b
 nested_calls in_c
 nested_calls in_leaf
 
+# Each panic site is reached in the mode its argument selects (no argument: --formatted).
+panics after_catch -- --caught
+panics before_panic -- --after-breakpoint
+panics call_formatted -- --after-breakpoint
+panics caught_panic -- --caught
+panics formatted_panic -- --formatted
+panics non_string_panic -- --non-string
+panics numbered_panic -- --caught-twice
+panics owned_panic -- --owned
+panics static_panic -- --static
+
 pthread_once call_once
 pthread_once in_init
 
@@ -67,6 +109,12 @@ read_line read_stdin
 recursion after_recurse
 recursion bottom
 recursion recurse
+
+# A library linked at launch: markers in fixtures/shared_lib/main.rs and lib.rs.
+shared_lib before_call
+shared_lib call_exported skip: ferros cannot set a line breakpoint in a library before it loads (#706)
+shared_lib call_library
+shared_lib in_exported skip: ferros cannot set a line breakpoint in a library before it loads (#706)
 
 # A self-raised SIGUSR1, passed to the handler: the line after it returns.
 signal_handler after_signal pass=SIGUSR1 -- --step-resume
@@ -95,6 +143,9 @@ soft_faults after_exception exception=EXC_SOFTWARE -- --software-exception
 soft_faults in_handler pass=SIGUSR1 -- --handler-once
 # A store through null: the breakpoint is on that line, before the fault.
 soft_faults null_store -- --null-store
+# Never called: its page is unmapped (--unmap-code) so a breakpoint there cannot be inserted.
+soft_faults unmapped_code skip: the function never runs; no debugger can stop at its line
+
 
 stdio_burst after_burst
 
@@ -167,31 +218,3 @@ values_sync inspect
 values_sync queued_readers -- --queued-rwlock
 
 values_types inspect
-
-# Markers not yet given an oracle case. #636 replaces these skips with real cases.
-inlined_calls after_call skip: no oracle case yet (#636)
-inlined_calls before_call skip: no oracle case yet (#636)
-inlined_calls call_scaled skip: no oracle case yet (#636)
-inlined_calls in_scaled skip: no oracle case yet (#636)
-join_worker after_join skip: no oracle case yet (#636)
-join_worker after_leaf skip: no oracle case yet (#636)
-join_worker after_recur skip: no oracle case yet (#636)
-join_worker after_scope skip: no oracle case yet (#636)
-join_worker call_join skip: no oracle case yet (#636)
-join_worker call_leaf skip: no oracle case yet (#636)
-join_worker call_recur skip: no oracle case yet (#636)
-join_worker call_scope skip: no oracle case yet (#636)
-join_worker in_gate skip: no oracle case yet (#636)
-join_worker in_join skip: no oracle case yet (#636)
-join_worker in_scope skip: no oracle case yet (#636)
-join_worker in_worker skip: no oracle case yet (#636)
-panics after_catch skip: no oracle case yet (#636)
-panics before_panic skip: no oracle case yet (#636)
-panics call_formatted skip: no oracle case yet (#636)
-panics caught_panic skip: no oracle case yet (#636)
-panics formatted_panic skip: no oracle case yet (#636)
-panics non_string_panic skip: no oracle case yet (#636)
-panics numbered_panic skip: no oracle case yet (#636)
-panics owned_panic skip: no oracle case yet (#636)
-panics static_panic skip: no oracle case yet (#636)
-soft_faults unmapped_code skip: no oracle case yet (#636)

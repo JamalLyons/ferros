@@ -6,7 +6,8 @@
 // Resolution follows the rest of the repository: the fixture binary is
 // `<cargo target dir>/debug/ferros-fixture-<name>` (or the newest build-script copy), as
 // scripts/dwarfdump.sh finds it; the marker line is found as `find_marker` in
-// crates/ferros-tests/src/fixture.rs does, in fixtures/<name>.rs and then fixtures/c/<name>.c.
+// crates/ferros-tests/src/fixture.rs does, in fixtures/<name>.rs, fixtures/c/<name>.c, then a
+// multi-file fixture's fixtures/<name>/main.rs and fixtures/<name>/lib.rs (`sourceFiles`).
 import Darwin
 import FerrosDevKit
 import Foundation
@@ -80,17 +81,29 @@ enum Fixtures {
         return best.path
     }
 
-    /// The fixture source holding the marker and its line.
+    /// The fixture's source files that may hold its markers, relative to `fixtures`, in the
+    /// order they are searched: `<name>.rs` (a C fixture's Rust stub), `c/<name>.c`, and a
+    /// multi-file fixture's `<name>/main.rs` and `<name>/lib.rs` (`shared_lib`, `dlopen_lib`).
+    static func sourceFiles(_ name: String) -> [String] {
+        ["\(name).rs", "c/\(name).c", "\(name)/main.rs", "\(name)/lib.rs"]
+    }
+
+    /// The fixture source holding the marker and its line. A marker is looked up in each of
+    /// `sourceFiles` that exists; it must be in exactly one of them, exactly once.
     static func markerSource(_ name: String, marker: String, repo: String) throws -> (file: String, line: Int) {
         let dir = "\(repo)/crates/ferros-tests/fixtures"
         var tried: [String] = []
-        for file in ["\(dir)/\(name).rs", "\(dir)/c/\(name).c"] {
+        var found: [(file: String, line: Int)] = []
+        for file in sourceFiles(name).map({ "\(dir)/\($0)" }) {
             guard let source = try? String(contentsOfFile: file, encoding: .utf8) else { continue }
             tried.append(file)
-            if let line = markerLine(source: source, marker: marker) { return (file, line) }
+            if let line = markerLine(source: source, marker: marker) { found.append((file, line)) }
         }
-        guard !tried.isEmpty else { throw Setup(message: "no fixture source \(dir)/\(name).rs") }
-        throw Setup(message: "marker '\(marker)' not found exactly once in \(tried.joined(separator: " or "))")
+        guard !tried.isEmpty else { throw Setup(message: "no fixture source \(dir)/\(name).rs or \(dir)/\(name)/main.rs") }
+        guard found.count == 1 else {
+            throw Setup(message: "marker '\(marker)' not found exactly once in \(tried.joined(separator: " or "))")
+        }
+        return found[0]
     }
 
     /// `--ferros <bin>` or `$FERROS_BIN`, made absolute against the current directory, else nil.

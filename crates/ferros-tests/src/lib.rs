@@ -6,6 +6,7 @@ pub mod control;
 pub mod dap_client;
 
 pub mod fixture;
+pub mod golden;
 #[cfg(target_os = "macos")]
 pub mod harness;
 pub mod scratch;

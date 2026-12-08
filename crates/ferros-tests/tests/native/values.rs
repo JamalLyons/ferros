@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use ferros_core::values::{Unavailable, ValueLocation, Variable};
 use ferros_core::{BreakpointLocation, StopEvent};
-use ferros_tests::{fixture, harness, transcript};
+use ferros_tests::{fixture, golden, harness, transcript};
 
 #[test]
 fn reads_locals_and_arguments_in_the_callee_and_caller()
@@ -165,34 +165,9 @@ fn locals_command_formats_values_in_the_selected_frame()
         let run = transcript::launch_batch(&tag, &fixture, &[], &commands);
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         let locals = command_output(&run.stdout, "locals");
-        assert_eq!(
-            locals,
-            [
-                concat!(
-                    "int_arg: i32 = 37\n",
-                    "float_arg: f64 = 6.5\n",
-                    "bool_arg: bool = true\n",
-                    "char_arg: char = 'Ƶ'\n",
-                    "int_local: i32 = -17\n",
-                    "float_local: f64 = 1.25\n",
-                    "bool_local: bool = false\n",
-                    "char_local: char = 'λ'\n",
-                    "array_local: [u8; 4] = [16, 50, 84, 118]\n",
-                ),
-                concat!(
-                    "caller_int_arg: i32 = -82\n",
-                    "caller_float_arg: f64 = -0.75\n",
-                    "caller_bool_arg: bool = false\n",
-                    "caller_char_arg: char = '雪'\n",
-                    "caller_int_local: i32 = 57\n",
-                    "caller_float_local: f64 = -2.5\n",
-                    "caller_bool_local: bool = true\n",
-                    "caller_char_local: char = '🦀'\n",
-                ),
-            ],
-            "{}",
-            run.stdout
-        );
+        assert_eq!(locals.len(), 2, "{}", run.stdout);
+        let transcript = format!("=== callee ===\n{}\n=== caller ===\n{}", locals[0], locals[1]);
+        golden::assert_golden("values/locals_callee_and_caller.txt", &transcript);
         assert_eq!(
             command_output(&run.stdout, "print caller_int_arg"),
             ["caller_int_arg: i32 = -82\n"]

@@ -1,0 +1,12 @@
+wrapped = [20, 30, 40, 50] (len: 4, capacity: 4)
+pushed_front = [1, 2, 3] (len: 3, capacity: 4)
+empty_deque = [] (len: 0, capacity: 0)
+long_deque = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, ...] (len: 20, capacity: 20)
+list = ['a', 'b', 'c']
+empty_list = []
+long_list = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, ...] (len: 20)
+heap = [3, 1, 2] (len: 3, capacity: 4)
+empty_heap = [] (len: 0, capacity: 0)
+set = {5, 6}
+empty_set = {}
+map = {5: 50, 6: 60}

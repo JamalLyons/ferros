@@ -98,6 +98,7 @@ just kill-fixtures
 
 Contents of the reference sections: [Fixtures](#fixtures) · [Marker Convention](#marker-convention) ·
 [Running the integration tests](#running-the-integration-tests) (signing, environment switches) ·
+[Golden files](#golden-files) (`FERROS_BLESS=1`) ·
 [Writing an integration test](#writing-an-integration-test) (launch variants, per-area test notes) ·
 [Tests without a real process](#tests-without-a-real-process) ·
 [Debug-info regressions](#debug-info-regressions)
@@ -307,10 +308,40 @@ Environment switches:
   the permission-failure path can be checked on purpose. The next normal run signs it again.
 - `FERROS_TEST_FORCE_FAIL=1`: one harness test launches a fixture and then fails, for a manual
   leak check (`pgrep -fl ferros-fixture-` must print nothing afterwards).
+- `FERROS_BLESS=1`: rewrites golden files under `crates/ferros-tests/golden/` in place instead of
+  failing on a diff (see [Golden files](#golden-files)).
 
 If a test fails with "task_for_pid was denied", the test executable is not signed with the
 entitlement. Run through `just test-integration` (or sign it with the `codesign` command the
 failure prints). If it is signed and still denied, run `just doctor`.
+
+## Golden files
+
+Long CLI, JSON-lines, DAP, and value transcripts live as tracked golden files under
+`crates/ferros-tests/golden/` and are checked with `ferros_tests::golden::assert_golden`.
+
+- Without `FERROS_BLESS=1`, a missing or differing golden file fails the test with a unified diff
+  pointing at the golden path and the bless command.
+- With `FERROS_BLESS=1`, `assert_golden` creates or rewrites the golden file in place:
+
+```sh
+FERROS_BLESS=1 cargo nextest run -p ferros-tests --test native cli::
+git diff crates/ferros-tests/golden/
+```
+
+Review the `git diff` before committing to confirm every change is intentional.
+
+Normalize volatile values before calling `assert_golden`:
+
+- `golden::normalize_paths`: replaces the repository root (and its canonical path) with `<repo>`.
+- `golden::normalize_transcript`: `normalize_paths` plus `0x<hex>`, `process <pid>`, `pid <pid>`,
+  and `thread <tid>`.
+- `golden::normalize_json`: `normalize_transcript` plus JSON `"pid":<pid>` and `"thread_id":<tid>`.
+- `golden::normalize_dap_messages` (macOS): pretty-prints a slice of DAP wire messages with
+  volatile `threadId` / thread `id` fields replaced by `"<tid>"` and string fields normalized with
+  `normalize_transcript`.
+- Fixture line numbers that could shift when a fixture is edited should be replaced with marker
+  placeholders (for example `<line:callee_locals>`) rather than committed as raw numbers.
 
 ## Debuggee toolchains
 

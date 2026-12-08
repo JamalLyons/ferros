@@ -1,0 +1,20 @@
+=== callee ===
+int_arg: i32 = 37
+float_arg: f64 = 6.5
+bool_arg: bool = true
+char_arg: char = 'Ƶ'
+int_local: i32 = -17
+float_local: f64 = 1.25
+bool_local: bool = false
+char_local: char = 'λ'
+array_local: [u8; 4] = [16, 50, 84, 118]
+
+=== caller ===
+caller_int_arg: i32 = -82
+caller_float_arg: f64 = -0.75
+caller_bool_arg: bool = false
+caller_char_arg: char = '雪'
+caller_int_local: i32 = 57
+caller_float_local: f64 = -2.5
+caller_bool_local: bool = true
+caller_char_local: char = '🦀'

@@ -1,0 +1,9 @@
+launched process <pid>
+(ferros) continue
+read: line from the file
+process exited with status 0
+(ferros) run
+launched process <pid> (stopped at entry; address breakpoints were cleared)
+(ferros) continue
+read: line from the file
+process exited with status 0

@@ -292,6 +292,12 @@ impl Tag
     {
         &self.entry.tag
     }
+
+    /// Registers a scratch path for removal when the enclosing test finishes.
+    pub(crate) fn remove_on_cleanup(&self, path: impl Into<PathBuf>)
+    {
+        self.shared.register_scratch(path.into());
+    }
 }
 
 impl Drop for Tag

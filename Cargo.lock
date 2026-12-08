@@ -396,6 +396,7 @@ dependencies = [
  "portable-pty",
  "rustc-demangle",
  "serde_json",
+ "tracing",
  "tracing-subscriber",
 ]
 

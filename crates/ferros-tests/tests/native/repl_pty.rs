@@ -145,6 +145,7 @@ impl PtyFerros
         command.arg(tag.as_str());
         command.cwd(scratch.home());
         command.env("HOME", scratch.home());
+        command.env("FERROS_LOG_FILE", scratch.home().join("ferros.log"));
         command.env("FERROS_HISTORY", scratch.history());
         // rustyline falls back to plain line reading on `dumb` and unknown terminals.
         command.env("TERM", "xterm-256color");

@@ -1,14 +1,71 @@
+use std::cell::RefCell;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use super::DEFAULT_TIMEOUT;
 use super::context::TestContext;
 use super::launch::launch_stalled_guidance;
+use super::log::EventRing;
 use super::tracking::Shared;
+
+thread_local! {
+    /// Active harness `Shared` for the current worker thread, so helpers like `DapClient`
+    /// that do not take `&TestContext` can still register scratch paths and stderr buffers.
+    static ACTIVE_SHARED: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) };
+}
+
+struct ActiveHarnessGuard
+{
+    previous: Option<Arc<Shared>>,
+}
+
+impl ActiveHarnessGuard
+{
+    fn install(shared: Arc<Shared>) -> Self
+    {
+        let previous = ACTIVE_SHARED.with(|cell| cell.borrow_mut().replace(shared));
+        Self { previous }
+    }
+}
+
+impl Drop for ActiveHarnessGuard
+{
+    fn drop(&mut self)
+    {
+        let previous = self.previous.take();
+        ACTIVE_SHARED.with(|cell| {
+            *cell.borrow_mut() = previous;
+        });
+    }
+}
+
+/// Registers `path` with the enclosing [`run`] harness for removal on cleanup, if called
+/// from inside a harness worker thread.
+pub(crate) fn register_scratch_if_active(path: PathBuf)
+{
+    ACTIVE_SHARED.with(|cell| {
+        if let Some(shared) = cell.borrow().as_ref() {
+            shared.register_scratch(path);
+        }
+    });
+}
+
+/// Registers a captured stderr buffer with the enclosing [`run`] harness so it is dumped
+/// on timeout or failure if not already printed, if called from inside a harness worker
+/// thread.
+pub(crate) fn register_stderr_if_active(label: &'static str, bytes: Arc<Mutex<Vec<u8>>>, printed: Arc<AtomicBool>)
+{
+    ACTIVE_SHARED.with(|cell| {
+        if let Some(shared) = cell.borrow().as_ref() {
+            shared.register_stderr(label, bytes, printed);
+        }
+    });
+}
 
 /// Runs a test body under the [`DEFAULT_TIMEOUT`] deadline.
 ///
@@ -52,9 +109,16 @@ where
 
     // Name the worker after the test so panic messages point at the right test.
     let name = thread::current().name().unwrap_or("ferros-test").to_owned();
+    let log_ring = EventRing::default();
+    let worker_ring = log_ring.clone();
+    let worker_shared = Arc::clone(&shared);
     let spawned = thread::Builder::new().name(name).spawn(move || {
+        let active = ActiveHarnessGuard::install(worker_shared);
+        let log_guard = worker_ring.install_default();
         let result = panic::catch_unwind(AssertUnwindSafe(|| body(&context)));
         drop(context);
+        drop(log_guard);
+        drop(active);
         let _ = events_tx.send(Event::Finished(result));
     });
     if let Err(err) = spawned {
@@ -79,9 +143,19 @@ where
 
     match outcome {
         Outcome::Finished(Ok(())) => {}
-        Outcome::Finished(Err(payload)) => panic::resume_unwind(payload),
-        Outcome::LaunchStalled => panic!("{}", launch_stalled_guidance()),
+        Outcome::Finished(Err(payload)) => {
+            shared.dump_extra_stderr();
+            log_ring.dump_to_stderr();
+            panic::resume_unwind(payload);
+        }
+        Outcome::LaunchStalled => {
+            shared.dump_extra_stderr();
+            log_ring.dump_to_stderr();
+            panic!("{}", launch_stalled_guidance());
+        }
         Outcome::TimedOut => {
+            shared.dump_extra_stderr();
+            log_ring.dump_to_stderr();
             panic!("ferros-tests: test timed out after {timeout:?}; killed its debuggee processes {killed:?}")
         }
     }

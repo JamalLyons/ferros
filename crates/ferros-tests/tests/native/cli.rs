@@ -281,12 +281,15 @@ fn batch_file_runs_before_commands()
 {
     run(|t| {
         let dir = scratch::create_dir("ferros-cli-batch");
+        t.remove_on_cleanup(dir.clone());
         let script = dir.join("script.ferros");
+        let log_path = dir.join("ferros.log");
         std::fs::write(&script, "# set up\n\nstatus\ncontinue\n").expect("write script");
 
         let tag = t.tag();
         let mut child = Command::new(transcript::ferros_bin());
         child
+            .env("FERROS_LOG_FILE", &log_path)
             .args(["launch", "--batch"])
             .arg(&script)
             .args(["--command", "status"])

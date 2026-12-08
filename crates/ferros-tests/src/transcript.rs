@@ -41,8 +41,8 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::Fixture;
 use crate::harness::Tag;
+use crate::{Fixture, scratch};
 
 /// The prompt `ferros` prints before reading each command from a pipe.
 pub const PROMPT: &str = "(ferros) ";
@@ -415,7 +415,10 @@ pub fn launch_batch_with(
                 .flat_map(|command| ["--command".to_owned(), (*command).to_owned()]),
         )
         .collect();
+    let log_path = scratch::unique_path("ferros-transcript-log", ".log");
+    tag.remove_on_cleanup(log_path.clone());
     let mut child = Command::new(ferros_bin())
+        .env("FERROS_LOG_FILE", &log_path)
         .args(launch_args(tag, fixture, &options, args))
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
@@ -442,6 +445,7 @@ pub fn launch_batch_with(
     // The pipes close once every writer (ferros and its debuggee) is gone.
     stdout.wait_closed(EXIT_TIMEOUT);
     stderr.wait_closed(EXIT_TIMEOUT);
+    let _ = std::fs::remove_file(&log_path);
     Transcript {
         stdout: stdout.text(),
         stderr: stderr.text(),
@@ -459,6 +463,8 @@ pub struct Interactive
     stdin: Option<ChildStdin>,
     stdout: Captured,
     stderr: Captured,
+    /// Per-test log file path passed via `FERROS_LOG_FILE`, removed on drop.
+    log_path: PathBuf,
     /// Byte offset in stdout just after the last prompt consumed.
     cursor: usize,
     /// First stdout line (`launched process <pid>`).
@@ -489,7 +495,10 @@ impl Interactive
     pub fn launch_with_options(tag: &Tag, fixture: &Fixture, options: &[&str], args: &[&str]) -> Self
     {
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
+        let log_path = scratch::unique_path("ferros-interactive-log", ".log");
+        tag.remove_on_cleanup(log_path.clone());
         let mut child = Command::new(ferros_bin())
+            .env("FERROS_LOG_FILE", &log_path)
             .args(launch_args(tag, fixture, &options, args))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -504,6 +513,7 @@ impl Interactive
             stdin,
             stdout,
             stderr,
+            log_path,
             cursor: 0,
             banner: String::new(),
         };
@@ -622,6 +632,7 @@ impl Drop for Interactive
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
+        let _ = std::fs::remove_file(&self.log_path);
     }
 }
 
@@ -640,6 +651,8 @@ pub struct JsonSession
     stdin: Option<ChildStdin>,
     stdout: Captured,
     stderr: Captured,
+    /// Per-test log file path passed via `FERROS_LOG_FILE`, removed on drop.
+    log_path: PathBuf,
     /// Byte offset in stdout of the first line not returned yet.
     cursor: usize,
 }
@@ -681,7 +694,10 @@ impl JsonSession
 
     fn spawn(tag: Tag, command_line: &[String]) -> Self
     {
+        let log_path = scratch::unique_path("ferros-json-log", ".log");
+        tag.remove_on_cleanup(log_path.clone());
         let mut child = Command::new(ferros_bin())
+            .env("FERROS_LOG_FILE", &log_path)
             .args(command_line)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -697,6 +713,7 @@ impl JsonSession
             stdin,
             stdout,
             stderr,
+            log_path,
             cursor: 0,
         }
     }
@@ -791,6 +808,7 @@ impl Drop for JsonSession
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
+        let _ = std::fs::remove_file(&self.log_path);
     }
 }
 

@@ -95,6 +95,15 @@ impl Tracked
     }
 }
 
+/// A captured stderr stream from a helper process (such as `DapClient`), dumped on harness
+/// failure if not already printed by the helper itself.
+pub(super) struct RegisteredStderr
+{
+    pub(super) label: &'static str,
+    pub(super) bytes: Arc<Mutex<Vec<u8>>>,
+    pub(super) printed: Arc<AtomicBool>,
+}
+
 /// State shared between a test's worker thread, its guards and the controlling thread.
 #[derive(Default)]
 pub(super) struct Shared
@@ -102,6 +111,8 @@ pub(super) struct Shared
     pub(super) tracked: Mutex<Vec<Arc<Tracked>>>,
     /// Scratch paths removed once processes are cleaned up, on every exit path.
     pub(super) scratch: Mutex<Vec<PathBuf>>,
+    /// Extra helper stderr buffers (e.g. `DapClient`) dumped on timeout or uncaught failure.
+    pub(super) extra_stderr: Mutex<Vec<RegisteredStderr>>,
     /// Set when the controller gave up on the test; later launches are refused.
     pub(super) cancelled: AtomicBool,
 }
@@ -153,6 +164,35 @@ impl Shared
         let paths = std::mem::take(&mut *self.scratch.lock().unwrap_or_else(PoisonError::into_inner));
         for path in paths {
             remove_scratch_path(&path);
+        }
+    }
+
+    pub(super) fn register_stderr(&self, label: &'static str, bytes: Arc<Mutex<Vec<u8>>>, printed: Arc<AtomicBool>)
+    {
+        self.extra_stderr
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(RegisteredStderr { label, bytes, printed });
+    }
+
+    /// Prints every registered stderr buffer that has content and has not been printed yet.
+    pub(super) fn dump_extra_stderr(&self)
+    {
+        let entries = std::mem::take(&mut *self.extra_stderr.lock().unwrap_or_else(PoisonError::into_inner));
+        for entry in entries {
+            if entry.printed.swap(true, Ordering::AcqRel) {
+                continue;
+            }
+            let bytes = entry.bytes.lock().unwrap_or_else(PoisonError::into_inner);
+            if bytes.is_empty() {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            if text.ends_with('\n') {
+                eprintln!("--- {} ---\n{text}--- end {} ---", entry.label, entry.label);
+            } else {
+                eprintln!("--- {} ---\n{text}\n--- end {} ---", entry.label, entry.label);
+            }
         }
     }
 

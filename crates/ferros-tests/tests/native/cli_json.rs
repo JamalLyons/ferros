@@ -204,9 +204,12 @@ fn json_without_batch_or_command_reads_requests_until_the_end_of_input()
 {
     run(|t| {
         let tag = t.tag();
+        let log_path = ferros_tests::scratch::unique_path("ferros-cli-json-log", ".log");
+        t.remove_on_cleanup(log_path.clone());
         let hello_path = fixture!("hello").path().display().to_string();
         let args = vec!["launch", "--json", &hello_path, "--", tag.as_str()];
         let output = Command::new(transcript::ferros_bin())
+            .env("FERROS_LOG_FILE", &log_path)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

@@ -9,14 +9,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ferros_core::{
-    Address, BreakpointLocation, BreakpointRequest, DebuggerError, FrameKind, FrameStatus, Session, StackFrame, StopEvent,
-    SymbolSource,
+    Address, BreakpointRequest, DebuggerError, FrameKind, FrameStatus, Session, StackFrame, StopEvent, SymbolSource,
 };
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::symbols::{function_address, marker_address, raw_symbol_address};
 use ferros_tests::transcript::{self, Interactive};
-use ferros_tests::{Fixture, find_marker, fixture};
+use ferros_tests::{Fixture, fixture};
 use object::Endianness;
 use object::macho::MachHeader64;
 use object::read::macho::MachHeader;
@@ -1254,26 +1253,8 @@ fn backtrace_through_a_static_shared_cache_function_names_it()
 {
     harness::run(|t| {
         let fixture = fixture!("pthread_once");
-        let mut d = t.launch(&fixture);
-        let source_path = fixture.source_path().with_file_name("c").join("pthread_once.c");
-        let source =
-            std::fs::read_to_string(&source_path).unwrap_or_else(|err| panic!("read {}: {err}", source_path.display()));
-        let marker_line = |marker: &str| {
-            find_marker(&source, marker).unwrap_or_else(|err| panic!("marker {marker} in pthread_once.c: {err:?}"))
-        };
-        let in_init = marker_line("in_init");
-        d.set_breakpoint(BreakpointLocation::Line {
-            file: "pthread_once.c".into(),
-            line: in_init,
-        })
-        .expect("break in init_routine");
-        d.resume().expect("resume");
-        match d.wait(Some(STOP_TIMEOUT)).expect("wait") {
-            Some(StopEvent::Breakpoint { thread, .. }) => {
-                d.select_thread(thread).expect("select the stopped thread");
-            }
-            other => panic!("expected a breakpoint stop in init_routine, got {other:?}"),
-        }
+        let in_init = fixture.marker_line("in_init");
+        let mut d = t.launch_to_marker(&fixture, "in_init");
 
         let frames = d.stack_trace(MAX_FRAMES).expect("stack trace");
         assert_sane(&mut d, &frames);
@@ -1319,7 +1300,7 @@ fn backtrace_through_a_static_shared_cache_function_names_it()
             image.path.display()
         );
 
-        let call_once = marker_line("call_once");
+        let call_once = fixture.marker_line("call_once");
         let main = frames
             .iter()
             .find(|frame| frame.symbol.as_ref().is_some_and(|symbol| symbol.display_name() == "main"))

@@ -1659,14 +1659,8 @@ fn access_fault_continue_is_not_rejected_as_a_signal()
 /// A line of the `soft_faults` fixture's C source, whose markers are not in its Rust stub.
 fn soft_faults_location(marker: &str) -> ferros_core::BreakpointLocation
 {
-    let fixture = fixture!("soft_faults");
-    let path = fixture.source_path().with_file_name("c").join("soft_faults.c");
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-    let line = ferros_tests::find_marker(&source, marker).unwrap_or_else(|err| panic!("marker {marker}: {err:?}"));
-    ferros_core::BreakpointLocation::Line {
-        file: "soft_faults.c".into(),
-        line,
-    }
+    let (file, line) = fixture!("soft_faults").marker_source(marker);
+    ferros_core::BreakpointLocation::Line { file, line }
 }
 
 /// `SIGUSR1` on macOS (`<sys/signal.h>`).

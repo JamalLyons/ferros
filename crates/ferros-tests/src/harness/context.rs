@@ -40,6 +40,31 @@ impl TestContext
         self.launch_with_args(fixture, &[])
     }
 
+    /// Launches `fixture` with no extra arguments and runs it to its `// BREAK: <marker>`
+    /// line. See [`Debuggee::run_to_marker`] for the stop the returned debuggee is in.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the launch fails or the run does not stop at the marker.
+    #[must_use]
+    pub fn launch_to_marker(&self, fixture: &Fixture, marker: &str) -> Debuggee
+    {
+        self.launch_with_args_to_marker(fixture, &[], marker)
+    }
+
+    /// Like [`TestContext::launch_to_marker`], with `args` as the fixture's arguments.
+    ///
+    /// # Panics
+    ///
+    /// As for [`TestContext::launch_to_marker`].
+    #[must_use]
+    pub fn launch_with_args_to_marker(&self, fixture: &Fixture, args: &[&str], marker: &str) -> Debuggee
+    {
+        let mut debuggee = self.launch_with_args(fixture, args);
+        debuggee.run_to_marker(fixture, marker);
+        debuggee
+    }
+
     /// Launches `fixture` under a new [`Session`], suspended at entry, with `args` as its
     /// arguments (followed by the harness's identifying argument).
     ///

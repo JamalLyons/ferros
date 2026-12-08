@@ -15,6 +15,10 @@ sections below only when this does not cover your test.
   `target/...` path.
 - `fixture.marker_line("name")` gives the 1-based line of the `// BREAK: name` comment in the
   fixture source ([Marker Convention](#marker-convention)). Never write a line number.
+- `t.launch_to_marker(&fixture, "name")` launches the fixture and runs it to that marker: it sets
+  a `file:line` breakpoint there, resumes, waits for the hit, selects the stopped thread, and
+  deletes the breakpoint. `t.launch_with_args_to_marker` takes arguments; `d.run_to_marker(&fixture,
+  "name")` does the same on a `Debuggee` already launched.
 
 ```rust,ignore
 #![cfg(target_os = "macos")]
@@ -110,8 +114,7 @@ directory, so the table does not list it).
   `shared_lib_entry`), and `main.rs` linked against it with the library's build directory as its
   run path. Both have a dSYM next to them. The loader maps the library after the launch stop,
   so tests run to `main` (marker `before_call`) before breaking in it. `Fixture::marker_line`
-  reads `fixtures/<name>.rs`, so `tests/native/shared_lib_breakpoints.rs` reads these markers
-  itself.
+  finds `main.rs` markers; `lib.rs` markers need `Fixture::marker_line_in`.
 - `ferros-fixture-nested_calls`: Executes nested non-inlined function calls and prints the computed result.
   Markers `call_a`, `call_b` and `call_c` sit on the call lines, for backtrace call-site checks.
   `leaf_mix` is a frameless leaf (compact unwind `MODE_FRAMELESS`, no `__eh_frame` FDE) called
@@ -256,8 +259,19 @@ Fixture source files include line markers formatted as trailing comments on exec
 let x = std::hint::black_box(42); // BREAK: marker_name
 ```
 
-Each marker name is unique within a fixture file. Test helpers resolve marker names to 1-based source
-line numbers to set breakpoints precisely without hardcoding line numbers in tests.
+Each marker name is unique within a fixture's sources. Test helpers resolve marker names to 1-based
+source line numbers to set breakpoints precisely without hardcoding line numbers in tests:
+
+- `fixture.marker_line("name")` searches `fixtures/<name>.rs`, `fixtures/c/<name>.c` (a C fixture's
+  program; its `.rs` is a stub), and `fixtures/<name>/main.rs` (a directory fixture such as
+  `shared_lib`). A marker found in two of them fails the test.
+- `fixture.marker_source("name")` also returns the file, relative to `fixtures/`
+  (`c/long_jump.c`), usable directly as a `BreakpointLocation::Line` file.
+- `fixture.marker_line_in("shared_lib/lib.rs", "name")` reads one named file, for sources the
+  search does not cover.
+- `ferros_tests::markers(source)` lists a source's marker names in order.
+
+No test reads a fixture source to find a marker by hand.
 
 ## Running the integration tests
 

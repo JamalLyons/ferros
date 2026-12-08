@@ -20,25 +20,18 @@ use ferros_core::{Address, BreakpointLocation, StopEvent};
 use ferros_macos::MachOFormat;
 use ferros_tests::harness::{self, Debuggee, TestContext};
 use ferros_tests::transcript::{self, Transcript};
-use ferros_tests::{Fixture, find_marker, fixture};
+use ferros_tests::{Fixture, fixture};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The library's file name, as the loader lists it at the end of its path.
 const LIBRARY_FILE: &str = "libshared_lib.dylib";
 
-/// The fixture's source file `file` (`lib.rs` or `main.rs`).
-fn source(file: &str) -> PathBuf
-{
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shared_lib").join(file)
-}
-
-/// The 1-based line of marker `marker` in the fixture's source file `file`.
+/// The 1-based line of marker `marker` in the fixture's source file `file` (`lib.rs` or
+/// `main.rs`).
 fn marker(file: &str, marker: &str) -> u32
 {
-    let path = source(file);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    find_marker(&text, marker).unwrap_or_else(|error| panic!("{marker} in {}: {error}", path.display()))
+    fixture!("shared_lib").marker_line_in(&format!("shared_lib/{file}"), marker)
 }
 
 /// Resume and wait for a breakpoint stop, selecting its thread.
@@ -51,16 +44,8 @@ fn continue_to_breakpoint(d: &mut Debuggee)
     }
 }
 
-/// Launch the fixture and run to `main`'s marker `before_call`, where the library is mapped.
-fn run_to_main(d: &mut Debuggee)
-{
-    d.set_breakpoint(BreakpointLocation::Line {
-        file: "shared_lib/main.rs".into(),
-        line: marker("main.rs", "before_call"),
-    })
-    .expect("breakpoint in main");
-    continue_to_breakpoint(d);
-}
+/// `main`'s marker where the library is mapped; tests run to it before breaking there.
+const IN_MAIN: &str = "before_call";
 
 /// Resume from `main` to `location` in the library, and check the stop: it is at the
 /// marker `in_exported` of `lib.rs` in `shared_lib::exported_fn`, and the backtrace shows
@@ -162,8 +147,7 @@ fn a_function_breakpoint_stops_in_a_shared_library()
 {
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let mut d = t.launch(&fixture);
-        run_to_main(&mut d);
+        let mut d = t.launch_to_marker(&fixture, IN_MAIN);
         stops_in_the_library(
             &fixture,
             &mut d,
@@ -178,8 +162,7 @@ fn a_line_breakpoint_stops_in_a_shared_library()
 {
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let mut d = t.launch(&fixture);
-        run_to_main(&mut d);
+        let mut d = t.launch_to_marker(&fixture, IN_MAIN);
         stops_in_the_library(
             &fixture,
             &mut d,
@@ -200,7 +183,7 @@ fn the_repl_names_the_library_of_a_site()
     let _ = transcript::ferros_bin();
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let before_call = marker("main.rs", "before_call");
+        let before_call = fixture.marker_line(IN_MAIN);
         let in_exported = marker("lib.rs", "in_exported");
         let break_main = format!("break shared_lib/main.rs:{before_call}");
         let break_line = format!("break lib.rs:{in_exported}");
@@ -285,7 +268,7 @@ fn json_sites_name_their_library()
     let _ = transcript::ferros_bin();
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let break_main = format!("break shared_lib/main.rs:{}", marker("main.rs", "before_call"));
+        let break_main = format!("break shared_lib/main.rs:{}", fixture.marker_line(IN_MAIN));
         let commands = vec![break_main.as_str(), "continue", "break shared_lib::exported_fn"];
         let tag = t.tag();
         let run = transcript::launch_batch_with(&tag, &fixture, &["--json"], &[], &commands, None);
@@ -327,7 +310,7 @@ fn resolution_opens_no_system_image()
             inner: MachOFormat::shared(),
             opened: opened.clone(),
         }));
-        run_to_main(&mut d);
+        d.run_to_marker(&fixture, IN_MAIN);
         let images = d.images().expect("images");
         let system = images
             .iter()

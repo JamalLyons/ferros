@@ -7,9 +7,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ferros_core::{DebuggerError, ProcessId, Session};
+use ferros_core::{BreakpointLocation, DebuggerError, ProcessId, Session, StopEvent, ThreadId};
 
 use super::process::process_is_gone;
+use crate::Fixture;
+
+/// How long [`Debuggee::run_to_marker`] waits for its breakpoint stop.
+const MARKER_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 use super::tracking::{Shared, Tracked};
 
 /// A launched fixture process together with the [`Session`] debugging it.
@@ -89,6 +93,41 @@ impl Debuggee
             }
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Runs to the `// BREAK: <marker>` line of `fixture` and returns the stopped thread.
+    ///
+    /// Sets a `file:line` breakpoint at [`Fixture::marker_source`], resumes, waits up to
+    /// five seconds for that breakpoint to be hit, selects the stopped thread, and deletes
+    /// the breakpoint so later steps and resumes do not hit it again.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the marker cannot be resolved, the breakpoint cannot be set, or the next
+    /// stop is not a hit of that breakpoint (the message includes the fixture's stderr).
+    pub fn run_to_marker(&mut self, fixture: &Fixture, marker: &str) -> ThreadId
+    {
+        let (file, line) = fixture.marker_source(marker);
+        let id = self
+            .session
+            .set_breakpoint(BreakpointLocation::Line { file, line })
+            .unwrap_or_else(|err| panic!("break at marker '{marker}' of '{}': {err}", fixture.name()));
+        self.session.resume().expect("resume to the marker");
+        let thread = match self.session.wait(Some(MARKER_STOP_TIMEOUT)).expect("wait for the marker") {
+            Some(StopEvent::Breakpoint { thread, .. }) => thread,
+            other => {
+                let at = format!("marker '{marker}' of '{}'", fixture.name());
+                panic!(
+                    "expected a breakpoint stop at {at}, got {other:?}; fixture stderr: {}",
+                    self.stderr()
+                )
+            }
+        };
+        let hit = self.session.breakpoint_hit().map(|hit| hit.id);
+        assert_eq!(hit, Some(id), "the stop at marker '{marker}' is another breakpoint's");
+        self.session.select_thread(thread).expect("select the stopped thread");
+        self.session.delete_breakpoint(id).expect("delete the marker breakpoint");
+        thread
     }
 }
 

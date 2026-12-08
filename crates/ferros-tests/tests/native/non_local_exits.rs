@@ -5,21 +5,14 @@
 use std::time::Duration;
 
 use ferros_core::{BreakpointLocation, BreakpointRequest, Session, StopEvent};
-use ferros_tests::{Fixture, find_marker, fixture, harness};
+use ferros_tests::{Fixture, fixture, harness};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const SOURCE: &str = "long_jump.c";
-
-/// The fixture's markers are in its C source, not its Rust stub.
+/// The fixture's markers are in its C source, which `marker_source` finds.
 fn location(fixture: &Fixture, marker: &str) -> BreakpointLocation
 {
-    let path = fixture.source_path().with_file_name("c").join(SOURCE);
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-    let line = find_marker(&source, marker).unwrap_or_else(|err| panic!("marker {marker} in {SOURCE}: {err:?}"));
-    BreakpointLocation::Line {
-        file: SOURCE.into(),
-        line,
-    }
+    let (file, line) = fixture.marker_source(marker);
+    BreakpointLocation::Line { file, line }
 }
 
 fn stop(session: &mut Session) -> StopEvent
@@ -28,16 +21,6 @@ fn stop(session: &mut Session) -> StopEvent
         .wait(Some(TIMEOUT))
         .expect("wait")
         .expect("stopped within five seconds")
-}
-
-/// Run to `marker`, then remove its breakpoint.
-fn start(session: &mut Session, fixture: &Fixture, marker: &str)
-{
-    let id = session.set_breakpoint(location(fixture, marker)).expect("source breakpoint");
-    session.resume().expect("continue");
-    assert!(matches!(stop(session), StopEvent::Breakpoint { .. }));
-    assert_eq!(session.breakpoint_hit().expect("logical hit").id, id);
-    session.delete_breakpoint(id).expect("remove starting breakpoint");
 }
 
 fn function(session: &mut Session) -> String
@@ -73,8 +56,7 @@ fn next_over_a_call_that_long_jumps_past_its_caller_stops_in_the_outer_frame()
 {
     harness::run(|t| {
         let fixture = fixture!("long_jump");
-        let mut d = t.launch(&fixture);
-        start(&mut d, &fixture, "call_middle");
+        let mut d = t.launch_to_marker(&fixture, "call_middle");
         let before = d.stack_trace(64).expect("trace").len();
         let thread = d.selected_thread().expect("a selected thread before the step");
         d.step_over().expect("next over a long-jumping call");
@@ -97,8 +79,7 @@ fn finish_from_a_frame_that_long_jumps_stops_in_the_outer_frame()
 {
     harness::run(|t| {
         let fixture = fixture!("long_jump");
-        let mut d = t.launch(&fixture);
-        start(&mut d, &fixture, "in_jumper");
+        let mut d = t.launch_to_marker(&fixture, "in_jumper");
         let before = d.stack_trace(64).expect("trace").len();
         let thread = d.selected_thread().expect("a selected thread before the step");
         d.step_out().expect("finish from a long-jumping frame");

@@ -22,12 +22,12 @@ extension Commands {
 /// Namespace for `ferros-dev signed-ferros`.
 enum SignedFerros {
     static let usage = """
-        usage: ferros-dev signed-ferros
+        usage: ferros-dev signed-ferros [--release]
 
-        Runs `cargo build -p ferros` in this worktree and prints the absolute path of a copy
-        signed with crates/ferros-macos/ferros.entitlements (`<exe>-signed`). The copy is
-        re-signed only when the size or modification time of the binary or the entitlements
-        file changed since it was signed (key in `<exe>-signed.key`).
+        Runs `cargo build -p ferros` (or `--release`) in this worktree and prints the absolute
+        path of a copy signed with crates/ferros-macos/ferros.entitlements (`<exe>-signed`).
+        The copy is re-signed only when the size or modification time of the binary or the
+        entitlements file changed since it was signed (key in `<exe>-signed.key`).
         Exit status: 0 printed, 1 build or signing failed, 2 usage.
         """
 
@@ -38,13 +38,18 @@ enum SignedFerros {
             print(usage)
             return 0
         }
-        guard args.isEmpty else {
-            warn("ferros-dev signed-ferros: unexpected argument \(args[0])\n\n\(usage)")
-            return 2
+        var release = false
+        for arg in args {
+            switch arg {
+            case "--release": release = true
+            default:
+                warn("ferros-dev signed-ferros: unexpected argument \(arg)\n\n\(usage)")
+                return 2
+            }
         }
         do {
             let repo = try Fixtures.repoRoot()
-            print(try build(repo: repo))
+            print(try build(repo: repo, release: release))
             return 0
         } catch let e as Fixtures.Setup {
             warn("ferros-dev signed-ferros: \(e.message)")
@@ -62,13 +67,18 @@ enum SignedFerros {
     }
 
     /// Builds ferros in `repo` and returns the signed copy's absolute path.
-    static func build(repo: String) throws -> String {
+    static func build(repo: String, release: Bool = false) throws -> String {
         let here = FileManager.default.currentDirectoryPath
         // cargo resolves the workspace from the current directory.
         FileManager.default.changeCurrentDirectoryPath(repo)
         defer { FileManager.default.changeCurrentDirectoryPath(here) }
-        let build = run("cargo", ["build", "--quiet", "--package=ferros", "--bin=ferros", "--message-format=json"])
-        guard build.ok else { throw Failure(message: "cargo build -p ferros failed:\n\(build.stderr)") }
+        var cargoArgs = ["build", "--quiet", "--package=ferros", "--bin=ferros", "--message-format=json"]
+        if release { cargoArgs.append("--release") }
+        let build = run("cargo", cargoArgs)
+        guard build.ok else {
+            let cmd = release ? "cargo build --release -p ferros" : "cargo build -p ferros"
+            throw Failure(message: "\(cmd) failed:\n\(build.stderr)")
+        }
         guard let exe = executable(cargoJSON: build.stdout) else {
             throw Failure(message: "cargo reported no ferros executable")
         }

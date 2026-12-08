@@ -12,8 +12,10 @@ final class BenchTests: XCTestCase {
         Bench.Sample(rssBytes: rss, footprintBytes: footprint, cpuNs: cpu, wallNs: wall)
     }
 
-    private func report(_ scenarios: [(String, [Bench.Sample])]) -> Bench.Report {
-        Bench.Report(date: "2026-12-05T00:00:00Z", commit: "abc1234", profile: "debug", runs: 3, machine: machine,
+    private func report(_ scenarios: [(String, [Bench.Sample])], profile: String = "release",
+                        machine: Bench.Machine? = nil) -> Bench.Report {
+        Bench.Report(date: "2026-12-05T00:00:00Z", commit: "abc1234", profile: profile, runs: 3,
+                     machine: machine ?? self.machine,
                      scenarios: scenarios.map { name, samples in
                          Bench.result(Bench.Scenario(name: name, summary: "s", fixture: "f", marker: "m", commands: []),
                                       samples: samples)
@@ -121,6 +123,23 @@ final class BenchTests: XCTestCase {
                        ["::warning title=ferros bench regression::step wall: 60.0 ms vs baseline 40.0 ms (+50%); tolerance 25%"])
     }
 
+    func testCIAnnotationsEmitOnMatchingMachineAndProfile() {
+        let ciRunner = Bench.Machine(model: "VirtualMac2,1", cpu: "Apple M1 (Virtual)", cpuCount: 3,
+                                     memoryBytes: 7 << 30, os: "macOS 15.8.2", arch: "arm64")
+        let base = report([("deep-backtrace", [sample(wall: 40_000_000)])], profile: "release", machine: ciRunner)
+        let now = report([("deep-backtrace", [sample(wall: 60_000_000)])], profile: "release", machine: ciRunner)
+        let c = Bench.compare(now, baseline: base, tolerance: 25)
+        XCTAssertEqual(
+            Bench.ciAnnotations(now, baseline: base, comparison: c, tolerance: 25, githubActions: true),
+            ["::warning title=ferros bench regression::deep-backtrace wall: 60.0 ms vs baseline 40.0 ms (+50%); tolerance 25%"]
+        )
+        XCTAssertEqual(Bench.ciAnnotations(now, baseline: base, comparison: c, tolerance: 25, githubActions: false), [])
+        let otherMachine = report([("deep-backtrace", [sample(wall: 40_000_000)])], profile: "release", machine: machine)
+        XCTAssertEqual(Bench.ciAnnotations(now, baseline: otherMachine, comparison: c, tolerance: 25, githubActions: true), [])
+        let debugBase = report([("deep-backtrace", [sample(wall: 40_000_000)])], profile: "debug", machine: ciRunner)
+        XCTAssertEqual(Bench.ciAnnotations(now, baseline: debugBase, comparison: c, tolerance: 25, githubActions: true), [])
+    }
+
     // MARK: JSON
 
     func testJSONRoundTrip() throws {
@@ -141,11 +160,12 @@ final class BenchTests: XCTestCase {
         XCTAssertThrowsError(try Bench.decode(Data("{\"schema\":1}".utf8)))
     }
 
-    /// The checked-in baseline parses and names every scenario.
+    /// The checked-in baseline parses, matches the default profile, and names every scenario.
     func testCheckedInBaselineParses() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("baselines/bench.json")
         let baseline = try Bench.decode(Data(contentsOf: url))
+        XCTAssertEqual(baseline.profile, "release")
         XCTAssertEqual(baseline.scenarios.map(\.name), Bench.scenarios.map(\.name))
     }
 
@@ -187,6 +207,10 @@ final class BenchTests: XCTestCase {
     func testEveryScenarioEndsWithKill() {
         for s in Bench.scenarios { XCTAssertEqual(s.commands.last, "kill", s.name) }
         XCTAssertEqual(Set(Bench.scenarios.map(\.name)).count, Bench.scenarios.count)
+        for required in ["launch-to-breakpoint", "backtrace", "step", "dwarf-load", "deep-backtrace",
+                         "value-formatting", "images-uuid"] {
+            XCTAssertTrue(Bench.scenarios.contains(where: { $0.name == required }), "missing scenario \(required)")
+        }
     }
 
     func testCheckOutput() {
@@ -211,15 +235,20 @@ final class BenchTests: XCTestCase {
 
     func testParseDefaults() throws {
         XCTAssertEqual(try Bench.parse([]), Bench.Options())
+        XCTAssertTrue(Bench.Options().release)
+        XCTAssertEqual(Bench.Options().profile, "release")
         XCTAssertEqual(Bench.Options().runs, 5)
         XCTAssertEqual(Bench.Options().tolerance, 25)
     }
 
     func testParseAll() throws {
-        let o = try Bench.parse(["--runs", "3", "--out", "o.json", "--baseline", "b.json", "--update-baseline",
+        let o = try Bench.parse(["--debug", "--runs", "3", "--out", "o.json", "--baseline", "b.json", "--update-baseline",
                                  "--tolerance", "10", "--ferros", "bin", "--timeout", "9"])
-        XCTAssertEqual(o, Bench.Options(runs: 3, out: "o.json", baseline: "b.json", updateBaseline: true, tolerance: 10,
-                                        ferros: "bin", timeout: 9))
+        XCTAssertEqual(o, Bench.Options(release: false, runs: 3, out: "o.json", baseline: "b.json", updateBaseline: true,
+                                        tolerance: 10, ferros: "bin", timeout: 9))
+        XCTAssertEqual(o.profile, "debug")
+        XCTAssertTrue(try Bench.parse(["--debug", "--release"]).release)
+        XCTAssertFalse(try Bench.parse(["--release", "--debug"]).release)
     }
 
     func testParseErrors() {

@@ -113,10 +113,11 @@ enum Fixtures {
         return (option ?? env).map { Reap.canonical($0) }
     }
 
-    /// `ferros-dev signed-ferros`: `cargo build -p ferros`'s binary, copied and signed with the
-    /// debugger entitlement, re-signed when the binary or the entitlements file changed.
-    static func signedFerros(repo: String) throws -> String {
-        do { return try SignedFerros.build(repo: repo) } catch let e as SignedFerros.Failure {
+    /// `ferros-dev signed-ferros`: `cargo build -p ferros`'s binary (or `--release`), copied
+    /// and signed with the debugger entitlement, re-signed when the binary or the entitlements
+    /// file changed.
+    static func signedFerros(repo: String, release: Bool = false) throws -> String {
+        do { return try SignedFerros.build(repo: repo, release: release) } catch let e as SignedFerros.Failure {
             throw Setup(message: e.message)
         }
     }

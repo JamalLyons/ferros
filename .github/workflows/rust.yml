@@ -182,28 +182,37 @@ jobs:
       env:
         NEXTEST_PROFILE: ci
       run: just test-integration
-    # `measure_mapped_uuid_and_backtrace_cost` writes the before/after #170 timings here.
-    # nextest hides a passing test's own output, so print the file explicitly.
-    - name: Mapped UUID measurement
+    # Fetch the latest `bench` artifact from a successful `trunk` run on this runner class so
+    # `just bench` compares against a CI baseline from the same machine model and profile,
+    # allowing ::warning regression annotations to fire in CI.
+    - name: Download trunk benchmark baseline
       if: always()
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: |
-        file=target/ferros-uuid-measure.txt
-        if [ -f "$file" ]; then
-          echo "Mapped UUID measurement (#182):"
-          cat "$file"
-        else
-          echo "mapped UUID measurement file is missing" >&2
-          exit 1
-        fi
-    # `just bench` (ferros-dev bench): peak RSS and footprint, CPU and wall time of ferros on
-    # fixed fixture scenarios, compared with tools/ferros-dev/baselines/bench.json. That
-    # baseline was recorded on a developer Mac, not this runner, and hosted runners are noisy:
-    # regressions print as ::warning annotations and the step never fails the job.
+        mkdir -p target/bench-baseline
+        for id in $(gh run list --workflow rust.yml --branch trunk --status success --limit 5 --json databaseId --jq '.[].databaseId'); do
+          if gh run download "$id" --name bench --dir target/bench-baseline 2>/dev/null && [ -f target/bench-baseline/bench.json ]; then
+            echo "Downloaded trunk bench baseline from run $id"
+            exit 0
+          fi
+        done
+        echo "No trunk bench artifact found; bench will fall back to the checked-in baseline"
+    # `just bench` (ferros-dev bench): peak RSS and footprint, CPU and wall time of a release
+    # ferros build on fixed fixture scenarios, compared against trunk's CI baseline when
+    # available (same runner model/CPU and profile -> regressions emit ::warning annotations),
+    # falling back to tools/ferros-dev/baselines/bench.json. Never fails the job.
     - name: Benchmark
       if: always()
       continue-on-error: true
       run: |
-        if ! just bench; then
+        baseline_args=""
+        if [ -f target/bench-baseline/bench.json ]; then
+          baseline_args="--baseline target/bench-baseline/bench.json"
+        fi
+        # shellcheck disable=SC2086
+        if ! just bench $baseline_args; then
           echo "::warning title=bench::ferros-dev bench did not complete; see this step's output"
         fi
     - name: Upload benchmark JSON

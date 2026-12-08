@@ -4,7 +4,7 @@
 //! The program is C, in `fixtures/c/soft_faults.c`, compiled and linked into this fixture
 //! only by `build.rs`: a Rust fixture cannot store through a null pointer or build a Mach
 //! message without `unsafe`. That file defines `main` and holds the markers; tests read
-//! them with `ferros_tests::find_marker`.
+//! them with `Fixture::marker_line`.
 //!
 //! `build.rs` builds the C program only for arm64 macOS. Elsewhere this binary is a stub
 //! with a Rust `main`, so the workspace still links there (issue #160).

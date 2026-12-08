@@ -6,7 +6,6 @@
 //! `dlopen_lib_entry` -> `dlopen_lib::loaded_fn`.
 #![cfg(target_os = "macos")]
 
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
@@ -14,22 +13,15 @@ use ferros_core::backend::LaunchSpec;
 use ferros_core::{BreakpointLocation, StopEvent};
 use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TestContext};
-use ferros_tests::{find_marker, fixture, transcript};
+use ferros_tests::{fixture, transcript};
 use serde_json::{Value, json};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const LIBRARY_FILE: &str = "libdlopen_lib.dylib";
 
-fn source(file: &str) -> PathBuf
-{
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/dlopen_lib").join(file)
-}
-
 fn marker(file: &str, name: &str) -> u32
 {
-    let path = source(file);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    find_marker(&text, name).unwrap_or_else(|error| panic!("{name} in {}: {error}", path.display()))
+    fixture!("dlopen_lib").marker_line_in(&format!("dlopen_lib/{file}"), name)
 }
 
 fn launch_spec(fixture: &ferros_tests::Fixture, tag: &str) -> LaunchSpec

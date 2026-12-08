@@ -15,7 +15,7 @@ use ferros_core::objfile::{DWARF_SECTIONS, SectionId};
 use ferros_core::symbols::{BinaryImage, FunctionAddress, ImageDescriptor, SourceLookupError};
 use ferros_core::{Address, SymbolCache};
 use ferros_macos::{DebugInfoOptions, MachOFormat};
-use ferros_tests::{Fixture, fixture, harness, scratch};
+use ferros_tests::{Fixture, fixture, harness, marker_names, scratch};
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol, SymbolKind};
 
 /// Every fixture binary. `fixture!` needs a literal name, so the table is written out;
@@ -130,11 +130,7 @@ fn source(fixture: &Fixture) -> String
 /// Marker names of a fixture source, in file order.
 fn markers(source: &str) -> Vec<String>
 {
-    source
-        .lines()
-        .filter_map(|line| line.split_once("// BREAK:"))
-        .filter_map(|(_, after)| after.split_whitespace().next().map(str::to_owned))
-        .collect()
+    marker_names(source).into_iter().map(str::to_owned).collect()
 }
 
 /// Name of the closest `fn` declared at or above 1-based `line`.

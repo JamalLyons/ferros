@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ferros_core::{DebuggerError, ProcessId, Session};
+use ferros_core::{DebuggerError, ProcessId, Session, StopEvent, ThreadId};
 
 use super::process::process_is_gone;
 use super::tracking::{Shared, Tracked};
+use crate::Fixture;
 
 /// A launched fixture process together with the [`Session`] debugging it.
 ///
@@ -91,6 +92,50 @@ impl Debuggee
         }
     }
 }
+
+impl Debuggee
+{
+    /// Sets a line breakpoint at `marker` of `fixture` ([`Fixture::marker_location`]),
+    /// resumes, waits up to [`MARKER_STOP_TIMEOUT`] for that breakpoint's stop, selects the
+    /// stopped thread, and deletes the breakpoint, so later stops and step checks see only
+    /// the test's own breakpoints. Returns the stopped thread.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the marker cannot be resolved or set, or when the next stop is not a hit
+    /// of this breakpoint within the timeout. The panic includes the fixture's stderr.
+    pub fn run_to_marker(&mut self, fixture: &Fixture, marker: &str) -> ThreadId
+    {
+        let id = self
+            .set_breakpoint(fixture.marker_location(marker))
+            .unwrap_or_else(|err| panic!("break at marker '{marker}' of '{}': {err}", fixture.name()));
+        self.resume()
+            .unwrap_or_else(|err| panic!("resume to marker '{marker}': {err}"));
+        let thread = match self.wait(Some(MARKER_STOP_TIMEOUT)) {
+            Ok(Some(StopEvent::Breakpoint { thread, .. })) => thread,
+            other => {
+                let at = format!("marker '{marker}' of '{}'", fixture.name());
+                panic!(
+                    "expected a breakpoint stop at {at}, got {other:?}; fixture stderr: {}",
+                    self.stderr()
+                )
+            }
+        };
+        let hit = self.breakpoint_hit().map(|hit| hit.id);
+        assert_eq!(
+            hit,
+            Some(id),
+            "stopped at another breakpoint than marker '{marker}' of '{}'",
+            fixture.name()
+        );
+        self.select_thread(thread).expect("select the stopped thread");
+        self.delete_breakpoint(id).expect("delete the marker breakpoint");
+        thread
+    }
+}
+
+/// How long [`Debuggee::run_to_marker`] waits for the marker's breakpoint stop.
+pub const MARKER_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Deref for Debuggee
 {

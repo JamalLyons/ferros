@@ -75,4 +75,4 @@ baselines/                    bench's checked-in baseline and machine notes
 just test-tools    # swift test --package-path tools/ferros-dev
 ```
 
-CI runs this in the `tools-macos` job of `.github/workflows/rust.yml` whenever `tools/**` changes. `just check` does not run these tests. On macOS its `test-integration` step calls `run.sh`, which rebuilds the binary if its sources changed, so a compile error fails `just check`. Run `just test-tools` whenever you change the package.
+CI runs this in the `tools-macos` job of `.github/workflows/rust.yml` whenever `tools/**` changes. On macOS, `just check` runs them as its `test-tools` step.

@@ -87,6 +87,7 @@ pub fn set_single_step(thread: thread_act_t, enabled: bool) -> Result<()>
             if kr != KERN_SUCCESS {
                 return Err(mach_failure("thread_get_state", kr).into());
             }
+            super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
 
             if enabled {
                 state.mdscr_el1 |= MDSCR_EL1_SS;
@@ -126,6 +127,7 @@ pub(crate) fn single_step_enabled(thread: thread_act_t) -> Result<bool>
     if kr != KERN_SUCCESS {
         return Err(mach_failure("thread_get_state", kr).into());
     }
+    super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
     Ok(state.mdscr_el1 & MDSCR_EL1_SS != 0)
 }
 

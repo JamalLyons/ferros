@@ -577,6 +577,8 @@ impl Backend for MacOSBackend
                     if self.drop_next_interrupt.swap(false, Ordering::Relaxed) {
                         return Ok(());
                     }
+                    // SAFETY: `self.task` is a live task send right owned by this backend;
+                    // `task_suspend` validates it and returns a `kern_return_t`.
                     let kr = unsafe { task_suspend(self.task) };
                     if kr != KERN_SUCCESS {
                         return Err(mach_error(kr, "task_suspend failed"));

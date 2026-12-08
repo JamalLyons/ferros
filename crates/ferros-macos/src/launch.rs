@@ -65,6 +65,8 @@ impl Drop for SpawnAttr
 {
     fn drop(&mut self)
     {
+        // SAFETY: `SpawnAttr` is only dropped after `posix_spawnattr_init` succeeded
+        // (failed init calls `mem::forget`), so `self.0` is valid to destroy once.
         unsafe {
             let _ = ffi::posix_spawnattr_destroy(&mut self.0);
         }
@@ -78,6 +80,8 @@ impl Drop for FileActions
 {
     fn drop(&mut self)
     {
+        // SAFETY: `FileActions` is only dropped after `posix_spawn_file_actions_init`
+        // succeeded (failed init calls `mem::forget`), so `self.0` is valid to destroy once.
         unsafe {
             let _ = libc::posix_spawn_file_actions_destroy(&mut self.0);
         }
@@ -171,6 +175,8 @@ impl LaunchManager
             libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND
         };
         let path = c_string(path.as_os_str().as_bytes(), "stdio path")?;
+        // SAFETY: `actions` is initialized and `path` is a NUL-terminated C string
+        // (copied internally by `posix_spawn_file_actions_addopen`).
         let result = unsafe { libc::posix_spawn_file_actions_addopen(&mut actions.0, fd, path.as_ptr(), flags, 0o644) };
         if result != 0 {
             return Err(spawn_error(&format!("connect {name}"), result));
@@ -233,6 +239,10 @@ impl LaunchManager
         let mut env_ptrs: Vec<*const libc::c_char> = env_cstrings.iter().map(|s| s.as_ptr()).collect();
         env_ptrs.push(ptr::null());
 
+        // SAFETY: `attr` and `file_actions` are initialized before use and forgotten on
+        // init failure so `Drop` only destroys initialized handles; `spawn_path_cstr`,
+        // `arg_cstrs`, and `env_cstrings` outlive the `posix_spawn` call and `argv`/`env_ptrs`
+        // are NULL-terminated.
         unsafe {
             debug!("Initializing posix_spawn attributes");
             let mut attr = SpawnAttr(std::mem::zeroed());
@@ -768,10 +778,8 @@ mod pipe_tests
         // All three standard descriptors must remain closed after opening pipes and probes.
         for fd in 0..=2 {
             // SAFETY: F_GETFD only queries the descriptor table.
-            assert!(
-                unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0,
-                "fd {fd} was unexpectedly occupied after PipeCapture::open"
-            );
+            let res = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            assert!(res < 0, "fd {fd} was unexpectedly occupied after PipeCapture::open");
         }
         assert!(matches!(endpoints.stdout.spec, StdioSpec::Descriptor(fd) if fd > 2));
         assert!(matches!(endpoints.stderr.spec, StdioSpec::Descriptor(fd) if fd > 2));

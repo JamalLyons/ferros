@@ -249,6 +249,8 @@ pub(crate) fn run_exception_loop(
                 // handler; the backend holds the thread right. Queue the signal first
                 // so no user instruction is needed to raise it.
                 assert_eq!(unsafe { crate::ffi::__pthread_kill(peer, libc::SIGUSR1) }, 0);
+                // SAFETY: balance the single backend-owned `thread_suspend` on `peer`
+                // so the queued signal is delivered as an exception; restored below.
                 assert_eq!(unsafe { crate::ffi::thread_resume(peer) }, KERN_SUCCESS);
                 let buffer = receive_request_for_hook(exception_port).expect("signal batched with real step");
                 let request = decode_request(&buffer).expect("real signal request");

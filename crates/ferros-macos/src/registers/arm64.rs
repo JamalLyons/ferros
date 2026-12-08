@@ -135,10 +135,13 @@ fn fetch_arm64_gpr_state(thread: thread_act_t) -> BackendResult<ArmGprState64>
 {
     let mut state = [0; constants::ARM_THREAD_STATE64_COUNT as usize];
     let mut count: mach_msg_type_number_t = constants::ARM_THREAD_STATE64_COUNT;
+    // SAFETY: `state` has length `ARM_THREAD_STATE64_COUNT` (`count` `natural_t` words)
+    // and outlives the call; `thread_get_state` validates `thread` and returns a `kern_return_t`.
     let result = unsafe { ffi::thread_get_state(thread, constants::ARM_THREAD_STATE64, state.as_mut_ptr(), &mut count) };
     if result != KERN_SUCCESS {
         return Err(mach_failure("thread_get_state(ARM_THREAD_STATE64)", result));
     }
+    super::check_state_count("ARM_THREAD_STATE64", constants::ARM_THREAD_STATE64_COUNT, count)?;
     Ok(state)
 }
 
@@ -239,6 +242,8 @@ pub(crate) fn write_arm64_gpr_state(thread: thread_act_t, regs: &Registers) -> R
 
 fn set_arm64_gpr_state(thread: thread_act_t, state: &ArmGprState64) -> BackendResult<()>
 {
+    // SAFETY: `state` points to `ARM_THREAD_STATE64_COUNT` readable `natural_t` words
+    // matching the `ARM_THREAD_STATE64` flavor; `thread_set_state` validates `thread`.
     let result = unsafe {
         ffi::thread_set_state(
             thread,
@@ -303,6 +308,8 @@ fn fetch_arm64_neon_state(thread: thread_act_t) -> Result<Option<ArmNeonState64>
 {
     let mut state = ArmNeonState64::default();
     let mut count = constants::ARM_NEON_STATE64_COUNT;
+    // SAFETY: `ArmNeonState64` is `#[repr(C)]` and statically asserted to be
+    // `ARM_NEON_STATE64_COUNT` `natural_t` words wide; `state` is writable and outlives the call.
     let kr = unsafe {
         ffi::thread_get_state(
             thread,
@@ -313,6 +320,7 @@ fn fetch_arm64_neon_state(thread: thread_act_t) -> Result<Option<ArmNeonState64>
     };
 
     if kr == KERN_SUCCESS {
+        super::check_state_count("ARM_NEON_STATE64", constants::ARM_NEON_STATE64_COUNT, count)?;
         Ok(Some(state))
     } else if kr == KERN_INVALID_ARGUMENT {
         debug!("ARM NEON state not available on this system");
@@ -385,6 +393,8 @@ fn prepare_arm64_neon_state(thread: thread_act_t, regs: &Registers) -> Result<Op
 
 fn set_arm64_neon_state(thread: thread_act_t, state: &ArmNeonState64) -> BackendResult<()>
 {
+    // SAFETY: `ArmNeonState64` is `#[repr(C)]` and statically asserted to be
+    // `ARM_NEON_STATE64_COUNT` `natural_t` words wide; `state` is readable for the call.
     let kr = unsafe {
         ffi::thread_set_state(
             thread,

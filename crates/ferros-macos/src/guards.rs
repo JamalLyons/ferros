@@ -77,11 +77,11 @@ impl ThreadSuspendGuard
     /// - `DebuggerError::Backend` with the `kern_return_t` of a failed `thread_suspend()`
     pub fn new(thread_port: thread_act_t) -> Result<Self>
     {
-        unsafe {
-            let result = ffi::thread_suspend(thread_port);
-            if result != mach2::kern_return::KERN_SUCCESS {
-                return Err(crate::error::mach_failure("thread_suspend", result).into());
-            }
+        // SAFETY: `thread_suspend` is a Mach kernel call that validates `thread_port`
+        // and returns a `kern_return_t` error if the port is invalid or the thread exited.
+        let result = unsafe { ffi::thread_suspend(thread_port) };
+        if result != mach2::kern_return::KERN_SUCCESS {
+            return Err(crate::error::mach_failure("thread_suspend", result).into());
         }
 
         Ok(Self {
@@ -93,17 +93,16 @@ impl ThreadSuspendGuard
     /// Manually resume the thread before the guard is dropped.
     ///
     /// This is useful if you want to resume the thread early. After calling
-    /// this method, dropping the guard will be a no-op.
+    /// this method, dropping the guard will be a no-op even if `thread_resume`
+    /// returned an error.
     pub fn resume(mut self) -> Result<()>
     {
         if self.active {
-            unsafe {
-                let result = ffi::thread_resume(self.thread_port);
-                if result != mach2::kern_return::KERN_SUCCESS {
-                    return Err(crate::error::mach_failure("thread_resume", result).into());
-                }
-            }
             self.active = false;
+            let result = call_thread_resume(self.thread_port);
+            if result != mach2::kern_return::KERN_SUCCESS {
+                return Err(crate::error::mach_failure("thread_resume", result).into());
+            }
         }
         Ok(())
     }
@@ -115,9 +114,128 @@ impl Drop for ThreadSuspendGuard
     {
         if self.active {
             // Best effort resume - ignore errors
-            unsafe {
-                let _ = ffi::thread_resume(self.thread_port);
-            }
+            let _ = call_thread_resume(self.thread_port);
         }
+    }
+}
+
+#[cfg(not(test))]
+fn call_thread_resume(thread_port: thread_act_t) -> mach2::kern_return::kern_return_t
+{
+    // SAFETY: `thread_port` is the Mach thread port previously suspended by this guard;
+    // `thread_resume` validates the port and returns a `kern_return_t` error if it is no longer valid.
+    unsafe { ffi::thread_resume(thread_port) }
+}
+
+#[cfg(test)]
+type ResumeHook = Box<dyn FnMut(thread_act_t) -> mach2::kern_return::kern_return_t>;
+
+#[cfg(test)]
+thread_local! {
+    static RESUME_HOOK: std::cell::RefCell<Option<ResumeHook>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn call_thread_resume(thread_port: thread_act_t) -> mach2::kern_return::kern_return_t
+{
+    RESUME_HOOK.with(|hook| {
+        if let Some(f) = hook.borrow_mut().as_mut() {
+            f(thread_port)
+        } else {
+            // SAFETY: `thread_port` is the Mach thread port previously suspended by this guard;
+            // `thread_resume` validates the port and returns a `kern_return_t` error if it is no longer valid.
+            unsafe { ffi::thread_resume(thread_port) }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use mach2::kern_return::{KERN_INVALID_ARGUMENT, KERN_SUCCESS};
+
+    use super::*;
+
+    struct HookGuard;
+
+    impl Drop for HookGuard
+    {
+        fn drop(&mut self)
+        {
+            RESUME_HOOK.with(|hook| {
+                *hook.borrow_mut() = None;
+            });
+        }
+    }
+
+    fn install_resume_hook(f: impl FnMut(thread_act_t) -> mach2::kern_return::kern_return_t + 'static) -> HookGuard
+    {
+        RESUME_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(f));
+        });
+        HookGuard
+    }
+
+    #[test]
+    fn failed_resume_is_not_retried_in_drop()
+    {
+        let calls = Rc::new(Cell::new(0usize));
+        let calls_hook = Rc::clone(&calls);
+        let _hook = install_resume_hook(move |_| {
+            calls_hook.set(calls_hook.get() + 1);
+            KERN_INVALID_ARGUMENT
+        });
+
+        let guard = ThreadSuspendGuard {
+            thread_port: 42,
+            active: true,
+        };
+        let err = guard.resume().expect_err("expected thread_resume failure");
+        assert!(err.to_string().contains("thread_resume"), "unexpected error: {err}");
+        assert_eq!(
+            calls.get(),
+            1,
+            "Drop must not retry thread_resume after resume() already failed"
+        );
+    }
+
+    #[test]
+    fn successful_resume_is_not_retried_in_drop()
+    {
+        let calls = Rc::new(Cell::new(0usize));
+        let calls_hook = Rc::clone(&calls);
+        let _hook = install_resume_hook(move |_| {
+            calls_hook.set(calls_hook.get() + 1);
+            KERN_SUCCESS
+        });
+
+        let guard = ThreadSuspendGuard {
+            thread_port: 42,
+            active: true,
+        };
+        guard.resume().expect("expected thread_resume success");
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn drop_resumes_active_guard_once()
+    {
+        let calls = Rc::new(Cell::new(0usize));
+        let calls_hook = Rc::clone(&calls);
+        let _hook = install_resume_hook(move |_| {
+            calls_hook.set(calls_hook.get() + 1);
+            KERN_SUCCESS
+        });
+
+        {
+            let _guard = ThreadSuspendGuard {
+                thread_port: 42,
+                active: true,
+            };
+        }
+        assert_eq!(calls.get(), 1);
     }
 }

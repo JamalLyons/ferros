@@ -17,6 +17,8 @@ impl MacOSBackend
             // #366: sample the lock on the resume thread, immediately before the kernel
             // call. `shared` must still be alive here.
             self.reply_faults.pause_task_resume_lock_probe();
+            // SAFETY: balancing a `task_suspend` owned by this backend on `self.task`;
+            // errors on teardown (e.g. dead task) are ignored.
             unsafe {
                 let _ = task_resume(self.task);
             }
@@ -100,6 +102,8 @@ impl MacOSBackend
 
         self.undo_thread_actions();
 
+        // SAFETY: `self.threads` and `self.task` hold Mach send rights owned by this
+        // backend; each is deallocated once and cleared immediately afterward.
         unsafe {
             debug!("Deallocating {} thread ports", self.threads.len());
             for thread in &self.threads {

@@ -27,12 +27,12 @@ When a reviewer catches a problem a passing score missed, add a rule here with a
 
 ### R2: Checks pass on the exact head
 - Holds when: the pre-commit checks (`just check`) pass on the head commit. Local `just check` is the merge gate; CI on the same SHA is also evidence.
-- Evidence: in order, `--run-checks` exit status; the PR body naming `just check` and the head's short SHA; the `macos` and `integration-macos` CI jobs on the head. A failing CI job on the head fails the rule.
+- Evidence: a failing CI check run on the head (any job, matrix entries included) fails the rule first, whatever the PR body claims. Otherwise, in order, `--run-checks` exit status; the PR body naming `just check` and the head's short SHA; the `macos` and `integration-macos` CI jobs on the head, with no other check run still pending.
 - N/A: no change under Rust, `scripts/` or `.cargo/`.
 - Origin: `AGENTS.md`, Test.
 
 ### R3: Engine change has an integration test
-- Holds when: a change under `crates/ferros-core/src` or `crates/ferros-macos/src` comes with a `.rs` change under `crates/ferros-tests`.
+- Holds when: a change under `crates/ferros-core/src`, `crates/ferros-controller/src` or `crates/ferros-macos/src` comes with a `.rs` change under `crates/ferros-tests`.
 - Evidence: the changed test files. A PR body saying "no engine change" turns a fail into `review`: a reviewer confirms the change is not behavioral (comments, docs, renames).
 - N/A: no engine source changed.
 - Origin: `AGENTS.md`, Rule.

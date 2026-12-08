@@ -75,6 +75,11 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `mock/script.rs`: `MockStop`, scripted stop effects, races, interrupts, and injected failures.
 - `mock/backend.rs`: `Backend` implementation for `MockBackend`.
 - `mock/tests.rs`: `MockBackend` unit tests.
+- `record/mod.rs`: `RecordingBackend<B: Backend>` (`record` feature, enabled by `test-util`), writes every call and `StopEvent` to versioned JSONL.
+- `record/schema/mod.rs`: `TRACE_FORMAT_VERSION`, `TraceLine`, `TraceHeader`, `TraceRecord`, `BackendCall`, `TraceResult`, `BackendOutcome`, hex helpers.
+- `record/schema/arch.rs`: serializable architecture, register, and duration trace types.
+- `record/schema/process.rs`: serializable launch, resume, memory-region, and image trace types.
+- `record/schema/stop.rs`: serializable stop-event and backend-error trace types.
 
 ## `src/objfile/`
 - `mod.rs`: `ObjectFormat` (ADR 0001).

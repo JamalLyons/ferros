@@ -28,7 +28,7 @@ Read before changing engine behavior; module docs carry the contracts. One line 
 
 | Interface | Path | What it is |
 |---|---|---|
-| `Backend` | `ferros-core/src/backend/` | Mechanism trait; `MockBackend` is `test-util`. |
+| `Backend` | `ferros-core/src/backend/` | Mechanism trait; `MockBackend` is `test-util`, `RecordingBackend` (`record` / `test-util`) writes JSONL traces (enabled in `ferros` via `FERROS_RECORD_TRACE=<path>`). |
 | `Session` | `ferros-core/src/session/mod.rs` | Policy engine over `Box<dyn Backend>`. |
 | `session::lifecycle` | `ferros-core/src/session/lifecycle.rs` | `launch`, `attach`, `detach`, `resume`, `kill`, `wait`. |
 | `session::breakpoints` | `ferros-core/src/session/breakpoints.rs` | Software breakpoints (file, function, address). |

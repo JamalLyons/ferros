@@ -104,6 +104,10 @@
 //! `mock::MockBackend` is a scripted, in-memory backend for unit-testing engine code on
 //! any machine. It is compiled for this crate's tests, and for other crates when they
 //! enable the `test-util` feature of `ferros-core`.
+//!
+//! `record::RecordingBackend` wraps any `Backend` and writes every call, result, and
+//! [`StopEvent`] as versioned JSONL (enabled by the `record` feature, which `test-util`
+//! also enables; in the `ferros` binary, set `FERROS_RECORD_TRACE=<path>`).
 
 #![forbid(unsafe_code)]
 

@@ -14,6 +14,7 @@ enum Commands {
         oracle,
         bench,
         signedFerros,
+        runner,
     ]
 }
 

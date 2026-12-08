@@ -33,3 +33,43 @@ pub use arm64::{read_registers_arm64, write_registers_arm64};
 pub use debug::set_single_step;
 #[cfg(all(target_arch = "aarch64", any(test, feature = "test-util")))]
 pub(crate) use debug::single_step_enabled;
+
+/// Reject a short read from `thread_get_state`.
+#[cfg(target_arch = "aarch64")]
+pub(super) fn check_state_count(
+    flavor: &str,
+    expected: libc::mach_msg_type_number_t,
+    actual: libc::mach_msg_type_number_t,
+) -> ferros_core::BackendResult<()>
+{
+    if actual < expected {
+        return Err(ferros_core::BackendError::Os {
+            code: -1,
+            message: format!("thread_get_state({flavor}) returned short count: expected {expected}, got {actual}"),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(all(test, target_arch = "aarch64"))]
+mod tests
+{
+    use super::check_state_count;
+
+    #[test]
+    fn check_state_count_rejects_short_read()
+    {
+        let err = check_state_count("ARM_THREAD_STATE64", 68, 32).expect_err("short count must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("ARM_THREAD_STATE64"), "unexpected message: {msg}");
+        assert!(msg.contains("68"), "unexpected message: {msg}");
+        assert!(msg.contains("32"), "unexpected message: {msg}");
+    }
+
+    #[test]
+    fn check_state_count_accepts_full_or_larger_read()
+    {
+        check_state_count("ARM_THREAD_STATE64", 68, 68).expect("exact count must succeed");
+        check_state_count("ARM_THREAD_STATE64", 68, 70).expect("larger count must succeed");
+    }
+}

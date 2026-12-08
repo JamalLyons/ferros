@@ -209,11 +209,11 @@ pub(super) fn suspend_newborn(
             return BirthConsume::SuspendFailed;
         }
     }
-    // SAFETY: the exception message retains this thread right. One user suspend
-    // keeps the newborn out of application code after the task runs again.
     let kr = if faults.fail_birth_suspend() {
         mach2::kern_return::KERN_FAILURE
     } else {
+        // SAFETY: the exception message retains this thread right. One user suspend
+        // keeps the newborn out of application code after the task runs again.
         unsafe { crate::ffi::thread_suspend(exception.thread) }
     };
     if kr != KERN_SUCCESS {

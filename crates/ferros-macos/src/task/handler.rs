@@ -30,6 +30,8 @@ impl MacOSBackend
         info!("Attaching to process {}", pid.0);
         debug!("Getting Mach task port for process {}", pid.0);
 
+        // SAFETY: `mach_task_self()` returns our task port and `&mut task` is a valid
+        // out-pointer; `task_for_pid` and `libc::kill(..., 0)` validate `pid`.
         unsafe {
             let mut task: mach_port_t = 0;
             trace!("Calling task_for_pid for PID {}", pid.0);
@@ -147,6 +149,8 @@ impl MacOSBackend
             return Ok(());
         }
 
+        // SAFETY: `self_task` is our own task port and `&mut port` is a valid out-pointer;
+        // on any failure before ownership is stored in `self`, `port` is destroyed once.
         unsafe {
             let self_task = mach_task_self();
             let mut port: mach_port_t = MACH_PORT_NULL;
@@ -250,6 +254,8 @@ impl MacOSBackend
         }
 
         if self.exception_port != MACH_PORT_NULL {
+            // SAFETY: `self.exception_port` was allocated in `mach_task_self()` by
+            // `start_exception_handler` and is cleared immediately after destruction.
             unsafe {
                 let _ = mach_port_destroy(mach_task_self(), self.exception_port);
             }

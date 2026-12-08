@@ -68,8 +68,9 @@ use crate::{constants, ffi};
 
 // Use constants from the centralized constants module
 
-static SYSTEM_PAGE_SIZE: Lazy<usize> = Lazy::new(|| unsafe {
-    let size = libc::sysconf(libc::_SC_PAGESIZE);
+static SYSTEM_PAGE_SIZE: Lazy<usize> = Lazy::new(|| {
+    // SAFETY: `sysconf(_SC_PAGESIZE)` has no pointer arguments and is thread-safe.
+    let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     if size <= 0 { 4096 } else { size as usize }
 });
 
@@ -341,6 +342,8 @@ pub fn write_memory(task: mach_port_t, addr: Address, data: &[u8]) -> Result<usi
 
     ensure_range(task, addr, data.len())?;
 
+    // SAFETY: `data` is readable for `count` (`data.len()`) bytes and outlives the call;
+    // `vm_write` validates `task` and target address `addr`.
     unsafe {
         let result = ffi::vm_write(
             task as vm_map_t,
@@ -594,6 +597,9 @@ pub fn get_memory_regions(task: mach_port_t) -> Result<Vec<MemoryRegion>>
     let mut region_id = 0usize;
     let mut depth: natural_t = 0;
 
+    // SAFETY: `address`, `size`, `depth`, `info`, and `info_count` are valid, writable
+    // stack locals sized for `VM_REGION_SUBMAP_SHORT_INFO_COUNT_64`; `mach_vm_region_recurse`
+    // validates `task`.
     unsafe {
         loop {
             let mut size: mach_vm_size_t = 0;
@@ -983,6 +989,9 @@ fn region_for_address(task: mach_port_t, addr: Address) -> Result<Option<RegionI
     let mut target = addr.value();
     let mut depth: natural_t = 0;
 
+    // SAFETY: `target`, `size`, `depth`, `info`, and `info_count` are valid, writable
+    // stack locals sized for `VM_REGION_SUBMAP_SHORT_INFO_COUNT_64`; `mach_vm_region_recurse`
+    // validates `task`.
     unsafe {
         loop {
             let mut size: mach_vm_size_t = 0;
@@ -1095,6 +1104,8 @@ fn region_name_from_heuristics(protection: c_int) -> Option<String>
 // ---- Protection and alignment ----
 fn change_protection(task: mach_port_t, addr: mach_vm_address_t, len: mach_vm_size_t, protection: c_int) -> Result<()>
 {
+    // SAFETY: `mach_vm_protect` is a Mach kernel call with no pointer arguments; it
+    // validates `task`, `addr`, `len`, and `protection` and returns a `kern_return_t`.
     unsafe {
         // On macOS, we can only set current protection to what the maximum allows.
         // We don't try to change maximum protection (set_maximum=1) because:

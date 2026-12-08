@@ -44,6 +44,7 @@ rust_2024_incompatible_pat = "warn"
 cargo = { level = "warn", priority = -2 }
 nursery = { level = "allow", priority = -1 }
 multiple_crate_versions = { level = "allow", priority = -1 }
+undocumented_unsafe_blocks = "warn"
 
 # Cargo lints (Rust 1.100+): fail on dependencies no target uses.
 [lints.cargo]

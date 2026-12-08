@@ -60,6 +60,8 @@ impl ThreadManager
         }
 
         let size = (count as usize).saturating_mul(mem::size_of::<thread_act_t>()) as vm_size_t;
+        // SAFETY: `threads` and `count` came from `task_threads`, which allocated the
+        // buffer in `mach_task_self()` via Mach VM; we checked `threads` is non-null and `count > 0`.
         unsafe {
             let _ = ffi::vm_deallocate(mach_task_self(), threads as vm_address_t, size);
         }
@@ -92,6 +94,10 @@ impl ThreadManager
     /// `previous` is then left untouched.
     pub(crate) fn refresh_thread_list(task: libc::mach_port_t, previous: &[thread_act_t]) -> Result<Vec<thread_act_t>>
     {
+        // SAFETY: `threads` and `thread_count` are valid out-pointers for `task_threads`;
+        // on `KERN_SUCCESS`, `threads` points to `thread_count` valid `thread_act_t` values
+        // which are copied before `deallocate_threads_array` frees the kernel buffer, and
+        // `previous` contains send rights owned by the caller that are released once.
         unsafe {
             let mut threads: *mut thread_act_t = std::ptr::null_mut();
             let mut thread_count: mach_msg_type_number_t = 0;

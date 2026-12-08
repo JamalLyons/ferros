@@ -567,10 +567,13 @@ mod tests
         use mach2::message::MACH_MSG_TYPE_MAKE_SEND_ONCE;
         use mach2::port::MACH_PORT_RIGHT_RECEIVE;
 
+        // SAFETY: `mach_task_self()` returns the current process's Mach task port.
         let task = unsafe { mach_task_self() };
         let mut receive = MACH_PORT_NULL;
         let mut reply = MACH_PORT_NULL;
         let mut kind = 0;
+        // SAFETY: `task` is our own task port; out-pointers `receive`, `reply`, and `kind`
+        // are valid, writable locals for the duration of these Mach port calls.
         unsafe {
             assert_eq!(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &mut receive), KERN_SUCCESS);
             assert_eq!(
@@ -581,6 +584,7 @@ mod tests
         }
         let mut port_type = 0;
         assert_eq!(
+            // SAFETY: `task` is our own task port and `port_type` is a valid out-pointer.
             unsafe { crate::ffi::mach_port_type(task, reply, &mut port_type) },
             KERN_SUCCESS
         );
@@ -594,6 +598,7 @@ mod tests
         };
         assert_eq!(send_exception_reply(&request), Err(MACH_SEND_INVALID_DEST));
         assert_ne!(
+            // SAFETY: `task` is our own task port and `port_type` is a valid out-pointer.
             unsafe { crate::ffi::mach_port_type(task, reply, &mut port_type) },
             KERN_SUCCESS,
             "failed send leaked the reply's dead-name reference"
@@ -609,8 +614,10 @@ mod tests
 
         assert!(!wake_loop(MACH_PORT_NULL));
 
+        // SAFETY: `mach_task_self()` returns the current process's Mach task port.
         let task = unsafe { mach_task_self() };
         let mut port = MACH_PORT_NULL;
+        // SAFETY: `task` is our own task port and `port` is a valid out-pointer.
         unsafe {
             assert_eq!(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &mut port), KERN_SUCCESS);
             assert_eq!(
@@ -625,6 +632,7 @@ mod tests
             assert!(wake_loop(port), "wake_loop must report true when queued or full");
         }
 
+        // SAFETY: `port` was allocated in `task` above and is not used after destruction.
         unsafe {
             assert_eq!(mach_port_destroy(task, port), KERN_SUCCESS);
         }

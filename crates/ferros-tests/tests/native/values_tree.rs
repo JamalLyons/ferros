@@ -4,8 +4,9 @@
 
 use std::time::Duration;
 
+use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
 use ferros_core::values::{ChildKind, FormatOptions, Path, ValueChildren, ValueNode, Variable};
-use ferros_core::{BreakpointLocation, DebuggerError, Session, StopEvent};
+use ferros_core::{BreakpointLocation, DebuggerError, LaunchSpec, Session, StopEvent};
 use ferros_tests::{fixture, harness};
 
 const FIXTURE: &str = "ferros_fixture_values_paths";
@@ -215,5 +216,84 @@ fn large_map_pages_reach_every_entry_and_late_tree_pages()
         );
         let middle = d.expand_value(entries.handle, 50_000, 2).expect("a middle tree page");
         assert_eq!(summaries(&middle), vec![("50000", "50001"), ("50001", "50002")]);
+    });
+}
+
+#[test]
+fn memory_and_register_writes_invalidate_value_handles()
+{
+    harness::run(|t| {
+        let (mut d, variables) = stop_at_value_tree(t);
+        let options = FormatOptions::default();
+        let inventory = variable(&variables, "inventory");
+
+        let root = d.variable_node(inventory, options).expect("inventory node");
+        let before_mem_write = children(&root).handle;
+        let regs = d.read_registers().expect("read registers");
+        let sp = regs.sp;
+        let byte = d.read_memory(sp, 1).expect("read stack byte");
+        d.write_memory(sp, &byte).expect("write stack byte");
+
+        let error = d
+            .expand_value(before_mem_write, 0, 1)
+            .expect_err("handle from before write_memory must be stale");
+        assert!(matches!(error, DebuggerError::InvalidArgument(_)), "got {error:?}");
+
+        // Minting a new handle after the write must not resurrect the pre-write handle.
+        let after_mem_write = d.variable_node(inventory, options).expect("fresh inventory node");
+        let before_reg_write = children(&after_mem_write).handle;
+        let error = d
+            .expand_value(before_mem_write, 0, 1)
+            .expect_err("pre-write handle must stay stale after minting a new handle");
+        assert!(matches!(error, DebuggerError::InvalidArgument(_)), "got {error:?}");
+
+        d.write_registers(&regs).expect("write registers");
+        let error = d
+            .expand_value(before_reg_write, 0, 1)
+            .expect_err("handle from before write_registers must be stale");
+        assert!(matches!(error, DebuggerError::InvalidArgument(_)), "got {error:?}");
+    });
+}
+
+#[test]
+fn too_large_local_expands_through_frame_nodes()
+{
+    harness::run(|t| {
+        let fixture = fixture!("values_paths");
+        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let tag = t.tag();
+        controller
+            .start(Target::Launch(
+                LaunchSpec::new(fixture.path()).arg(tag.as_str()).arg("--large-values"),
+            ))
+            .expect("launch values_paths --large-values");
+        controller
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "values_paths.rs".to_owned(),
+                line: fixture.marker_line("inspect_large_values"),
+            })
+            .expect("break at inspect_large_values");
+        controller.resume(ResumeMode::Continue).expect("resume");
+
+        let thread = loop {
+            match controller.next_event(Some(Duration::from_secs(5))).expect("controller alive") {
+                Some(ControllerEvent::Stopped(StopEvent::Breakpoint { thread, .. })) => break thread,
+                Some(ControllerEvent::Continued { .. }) => {}
+                other => panic!("expected the breakpoint stop, got {other:?}"),
+            }
+        };
+
+        let nodes = controller.frame_nodes(thread, 0).expect("frame_nodes");
+        let big_local = nodes
+            .iter()
+            .find(|node| node.name == "big_local")
+            .expect("big_local in inspect_large_values");
+        let fields = children(big_local);
+        assert_eq!((fields.kind, fields.count), (ChildKind::Fields, 2));
+        let expanded = controller.expand_value(fields.handle, 0, 2).expect("expand big_local fields");
+        assert_eq!(expanded.len(), 2);
+        assert_eq!(expanded[0].name, "padding");
+        assert_eq!(expanded[1].name, "field");
+        assert_eq!(expanded[1].summary, "73");
     });
 }

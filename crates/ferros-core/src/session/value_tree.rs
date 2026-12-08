@@ -3,8 +3,9 @@
 //!
 //! The session keeps what each [`ValueHandle`] names (the image, the value's place and the
 //! format options) in a table for the current stop, which a stop the backend reports
-//! (`stop_generation`) ends. A handle from an earlier stop, or one used while the target
-//! runs, is an error. The table is emptied when the backend reports a stop and when the
+//! (`stop_generation`) ends. A handle from an earlier stop, from before a memory or
+//! register write, or used while the target runs, is an error. The table is emptied when
+//! the backend reports a stop, when target memory or registers are written, and when the
 //! process ends (`clear_process`).
 //! A variable's handle keeps the bytes its node was made from; values behind it are read
 //! when expanded.
@@ -27,15 +28,19 @@ use crate::values::types::DieOffset;
 #[derive(Default)]
 pub(super) struct Handles
 {
+    stop_generation: u64,
     generation: u64,
     entries: Vec<HandleEntry>,
 }
 
 impl Handles
 {
-    /// Drop every entry, releasing the images and bytes they hold.
+    /// Drop every entry, releasing the images and bytes they hold, and advance the handle
+    /// generation so previously issued handles remain stale even after new handles are
+    /// created within the same stop.
     pub(super) fn clear(&mut self)
     {
+        self.generation = self.generation.wrapping_add(1);
         self.entries = Vec::new();
     }
 }
@@ -72,13 +77,13 @@ impl Session
         let Some((image, ty)) = self.variable_type(variable) else {
             return leaf(self);
         };
-        let Ok(bytes) = &variable.value.bytes else {
-            return leaf(self);
+        let address = memory_address(variable);
+        let storage = match (&variable.value.bytes, address) {
+            (Ok(bytes), _) => Storage::Bytes(bytes.clone(), address),
+            (Err(Unavailable::TooLarge), Some(address)) => Storage::Memory(address),
+            (Err(_), _) => return leaf(self),
         };
-        let place = Place {
-            ty,
-            storage: Storage::Bytes(bytes.clone(), memory_address(variable)),
-        };
+        let place = Place { ty, storage };
         let Some(mut described) = self.with_formatter(&image, options, &images_current, |formatter| {
             tree::describe(variable.name.clone(), place, formatter)
         }) else {
@@ -153,7 +158,7 @@ impl Session
     {
         self.require_stopped()?;
         let stale = || DebuggerError::InvalidArgument("value handle is not from the current stop".to_owned());
-        if handle.generation != self.stop_generation || handle.generation != self.value_handles.generation {
+        if self.value_handles.stop_generation != self.stop_generation || handle.generation != self.value_handles.generation {
             return Err(stale());
         }
         let entry = usize::try_from(handle.index)
@@ -221,8 +226,9 @@ impl Session
     {
         let children = described.children.and_then(|(place, kind, count)| {
             let handles = &mut self.value_handles;
-            if handles.generation != self.stop_generation {
-                handles.generation = self.stop_generation;
+            if handles.stop_generation != self.stop_generation {
+                handles.stop_generation = self.stop_generation;
+                handles.generation = handles.generation.wrapping_add(1);
                 handles.entries.clear();
             }
             let index = u32::try_from(handles.entries.len()).ok()?;

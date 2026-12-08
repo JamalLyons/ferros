@@ -33,6 +33,7 @@
 //! - [ARM CPSR Register](https://developer.arm.com/documentation/dui0801/a/A32-and-T32-Instructions/CPSR)
 //! - [ARM_THREAD_STATE64 structure](https://opensource.apple.com/source/xnu/xnu-4570.71.2/osfmk/mach/arm/_structs.h)
 
+#[cfg(any(test, feature = "test-util"))]
 use std::cell::Cell;
 
 use ferros_core::BackendResult;
@@ -41,6 +42,7 @@ use ferros_core::types::{Address, Architecture, Registers, VectorRegisterValue};
 use libc::{mach_msg_type_number_t, natural_t, thread_act_t};
 #[cfg(target_os = "macos")]
 use mach2::kern_return::{KERN_INVALID_ARGUMENT, KERN_SUCCESS};
+#[cfg(any(test, feature = "test-util"))]
 use mach2::port::MACH_PORT_NULL;
 use tracing::debug;
 
@@ -49,6 +51,7 @@ use crate::{constants, ffi};
 
 type ArmGprState64 = [natural_t; constants::ARM_THREAD_STATE64_COUNT as usize];
 
+#[cfg(any(test, feature = "test-util"))]
 thread_local! {
     static NEON_WRITE_FAULT: Cell<Option<bool>> = const { Cell::new(None) };
 }
@@ -56,6 +59,7 @@ thread_local! {
 /// Test hook: fail the next ARM64 NEON write on the calling debugger thread by
 /// sending `thread_set_state` to `MACH_PORT_NULL`. With `also_fail_gpr_rollback`, the
 /// GPR rollback after it fails the same way. The fault is consumed by the next write.
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 pub fn fail_next_arm64_neon_write(also_fail_gpr_rollback: bool)
 {
@@ -175,6 +179,7 @@ fn fetch_arm64_gpr_state(thread: thread_act_t) -> BackendResult<ArmGprState64>
 pub fn write_registers_arm64(thread: thread_act_t, regs: &Registers) -> Result<()>
 {
     // Consume an armed test fault on every call, so it never outlives this write.
+    #[cfg(any(test, feature = "test-util"))]
     let fault = NEON_WRITE_FAULT.take();
     let Some(neon) = prepare_arm64_neon_state(thread, regs)? else {
         return write_arm64_gpr_state(thread, regs);
@@ -183,12 +188,18 @@ pub fn write_registers_arm64(thread: thread_act_t, regs: &Registers) -> Result<(
     let original = fetch_arm64_gpr_state(thread)?;
     write_arm64_gpr_state(thread, regs)?;
 
+    #[cfg(any(test, feature = "test-util"))]
     let neon_thread = if fault.is_some() { MACH_PORT_NULL } else { thread };
+    #[cfg(not(any(test, feature = "test-util")))]
+    let neon_thread = thread;
     let Err(error) = set_arm64_neon_state(neon_thread, &neon) else {
         return Ok(());
     };
 
+    #[cfg(any(test, feature = "test-util"))]
     let rollback_thread = if fault == Some(true) { MACH_PORT_NULL } else { thread };
+    #[cfg(not(any(test, feature = "test-util")))]
+    let rollback_thread = thread;
     let error = match set_arm64_gpr_state(rollback_thread, &original) {
         Ok(()) => error,
         Err(rollback) => reword(error, |message| {

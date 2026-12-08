@@ -16,7 +16,7 @@ pub(super) const SUSPEND_RETRY_MAX_MS: u32 = 500;
 
 /// How long consecutive `task_suspend` failures may last before the loop gives up
 /// retrying and reports the session unrecoverable (#198). A test can shorten it with
-/// [`ReplyFaultInjector::set_suspend_retry_budget`].
+/// `ReplyFaultInjector::set_suspend_retry_budget` (under `test-util`).
 pub const SUSPEND_RETRY_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The retry state of a batch held behind failed `task_suspend`s (#191, #198).

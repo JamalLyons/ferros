@@ -15,7 +15,7 @@ categories = ["development-tools"]
 # symbol modules that use these are gated on macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
 ferros-core = { path = "../ferros-core" }
-ferros-macos = { path = "../ferros-macos" }
+ferros-macos = { path = "../ferros-macos", features = ["test-util"] }
 # Direct dependency, not a workspace pin: only this crate's macOS-gated code and
 # ferros-macos parse Mach-O. `symbols::function_address`, fixture staging, and the
 # native tests read symbol tables (no DWARF). `compression` is left off; ferros-macos

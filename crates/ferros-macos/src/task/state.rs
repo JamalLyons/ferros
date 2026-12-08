@@ -160,6 +160,7 @@ impl MacOSBackend
     /// Write `data` at `address`, all or nothing (see [`write_memory_all_or_nothing`]).
     pub(super) fn write_target_memory(&mut self, address: Address, data: &[u8]) -> Result<()>
     {
+        #[cfg(any(test, feature = "test-util"))]
         let result = if self.fail_memory_store.swap(false, Ordering::Relaxed) {
             Err(DebuggerError::Backend(BackendError::Os {
                 code: -1,
@@ -168,6 +169,8 @@ impl MacOSBackend
         } else {
             write_memory_all_or_nothing(self.task, address, data)
         };
+        #[cfg(not(any(test, feature = "test-util")))]
+        let result = write_memory_all_or_nothing(self.task, address, data);
         self.memory_cache.invalidate_range(address, data.len());
         result
     }

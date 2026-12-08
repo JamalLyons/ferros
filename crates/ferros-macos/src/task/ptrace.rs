@@ -38,10 +38,14 @@ impl MacOSBackend
         // Test hook (#250): one extra suspend, so the last `task_resume` below runs the
         // task before its failure is reported, and the suspends cannot be put back.
         // SAFETY: the backend owns this task right.
+        #[cfg(any(test, feature = "test-util"))]
         let partway = self.reply_faults.resume_partway.swap(false, Ordering::SeqCst)
             && unsafe { task_suspend(self.task) } == KERN_SUCCESS;
+        #[cfg(not(any(test, feature = "test-util")))]
+        let partway = false;
         let total = count + u32::from(partway);
         for done in 0..total {
+            #[cfg(any(test, feature = "test-util"))]
             let kr = if self.reply_faults.resume.swap(false, Ordering::SeqCst) {
                 mach2::kern_return::KERN_FAILURE
             } else {
@@ -57,6 +61,11 @@ impl MacOSBackend
                     });
                 }
                 kr
+            };
+            #[cfg(not(any(test, feature = "test-util")))]
+            let kr = {
+                // SAFETY: the backend owns this task right and suspend.
+                unsafe { task_resume(self.task) }
             };
             if kr != KERN_SUCCESS {
                 let error = mach_error(kr, "task_resume failed");
@@ -229,6 +238,7 @@ impl MacOSBackend
         signal: c_int,
     ) -> BackendResult<()>
     {
+        #[cfg(any(test, feature = "test-util"))]
         if self.reply_faults.signal_selection.swap(false, Ordering::SeqCst) {
             return Err(BackendError::Os {
                 code: -1,
@@ -279,6 +289,7 @@ impl MacOSBackend
     /// [`detach_target`](Self::detach_target) continues it once the reply is sent.
     pub(super) fn stop_tracing(&mut self, private_stop_sent: &mut bool) -> BackendResult<()>
     {
+        #[cfg(any(test, feature = "test-util"))]
         let fail_handshake = self
             .reply_faults
             .detach_handshake
@@ -347,6 +358,7 @@ impl MacOSBackend
             code: -1,
             message: "detach SIGSTOP did not arrive within 5s".into(),
         })??;
+        #[cfg(any(test, feature = "test-util"))]
         if fail_handshake {
             return Err(BackendError::Os {
                 code: -1,
@@ -394,6 +406,7 @@ impl MacOSBackend
     /// Deliver signals that arrived during the private handshake on their original
     /// threads. Attach still owns a task suspend; detach still holds its private reply.
     /// Signal numbers currently held from the detach handshake, in replay order.
+    #[cfg(any(test, feature = "test-util"))]
     fn held_handshake_signal_numbers(&self) -> Vec<i32>
     {
         lock_shared(&self.exception_state)
@@ -408,6 +421,7 @@ impl MacOSBackend
         let mut shared = lock_shared(&self.exception_state);
         let mut failure = None;
         for signal in shared.handshake_signals.take().unwrap_or_default() {
+            #[cfg(any(test, feature = "test-util"))]
             let error = if self
                 .reply_faults
                 .handshake_requeue
@@ -415,6 +429,11 @@ impl MacOSBackend
             {
                 Some(std::io::Error::from_raw_os_error(libc::ESRCH))
             } else {
+                // SAFETY: the saved signal owns an independent tracee thread send right.
+                (unsafe { ffi::__pthread_kill(signal.thread, signal.signal) } != 0).then(std::io::Error::last_os_error)
+            };
+            #[cfg(not(any(test, feature = "test-util")))]
+            let error = {
                 // SAFETY: the saved signal owns an independent tracee thread send right.
                 (unsafe { ffi::__pthread_kill(signal.thread, signal.signal) } != 0).then(std::io::Error::last_os_error)
             };
@@ -461,6 +480,7 @@ impl MacOSBackend
         // Replay and continuation belong to every successful PT_DETACH, including
         // fallback after a handshake error. Preserve that error in the return value.
         let replayed = if !self.traced {
+            #[cfg(any(test, feature = "test-util"))]
             let held = self.held_handshake_signal_numbers();
             if private_stop_sent {
                 // Below, detach continues the released process with SIGCONT, which undoes
@@ -479,20 +499,27 @@ impl MacOSBackend
                     signals.retain(|signal| !crate::lifecycle::stops_without_handler(pid, signal.signal));
                 }
             }
-            let replayed = self.held_handshake_signal_numbers();
-            self.reply_faults
-                .report_detach_replay(|| crate::exception::DetachReplay { held, replayed });
+            #[cfg(any(test, feature = "test-util"))]
+            {
+                let replayed = self.held_handshake_signal_numbers();
+                self.reply_faults
+                    .report_detach_replay(|| crate::exception::DetachReplay { held, replayed });
+            }
             self.requeue_handshake_signals(false)
         } else {
             Ok(())
         };
         self.exit_watcher = None;
         self.child_cleanup.detach(self.traced);
+        #[cfg(any(test, feature = "test-util"))]
         let stop_fault = self.reply_faults.take_detach_stop_wait();
+        #[cfg(any(test, feature = "test-util"))]
         let hide_stop = stop_fault.as_ref().is_some_and(|fault| fault.before_continue.is_some());
         // Test hook: send the SIGCONT of a timed-out wait before the private SIGSTOP is
         // even answered, so the stop is certain to land after it.
+        #[cfg(any(test, feature = "test-util"))]
         let expire_wait = !leave_stopped && stop_fault.is_some() && !hide_stop && private_stop_sent && !self.traced;
+        #[cfg(any(test, feature = "test-util"))]
         if expire_wait {
             self.send_detach_sigcont();
         }
@@ -515,14 +542,25 @@ impl MacOSBackend
             // stop lands; if it is never seen, report that it may stay stopped.
             let pid = self.pid.0 as libc::pid_t;
             let real_stop = || crate::lifecycle::job_control_stop_has_taken_effect(pid, self.task);
+            #[cfg(any(test, feature = "test-util"))]
             let landed = || !hide_stop && real_stop();
+            #[cfg(not(any(test, feature = "test-util")))]
+            let landed = real_stop;
+            #[cfg(any(test, feature = "test-util"))]
             let stop_timeout = if stop_fault.is_some() {
                 Duration::ZERO
             } else {
                 DETACH_STOP_TIMEOUT
             };
+            #[cfg(not(any(test, feature = "test-util")))]
+            let stop_timeout = DETACH_STOP_TIMEOUT;
+            #[cfg(any(test, feature = "test-util"))]
             let stop_recheck = stop_fault.as_ref().map_or(DETACH_STOP_RECHECK, |fault| fault.recheck);
+            #[cfg(not(any(test, feature = "test-util")))]
+            let stop_recheck = DETACH_STOP_RECHECK;
+            #[cfg(any(test, feature = "test-util"))]
             let mut observed = false;
+            #[cfg(any(test, feature = "test-util"))]
             if !expire_wait {
                 observed = wait_until(stop_timeout, landed);
                 if let Some((timeout, probe)) = stop_fault.and_then(|fault| fault.before_continue) {
@@ -530,6 +568,12 @@ impl MacOSBackend
                 }
                 self.send_detach_sigcont();
             }
+            #[cfg(not(any(test, feature = "test-util")))]
+            let mut observed = {
+                let observed = wait_until(stop_timeout, landed);
+                self.send_detach_sigcont();
+                observed
+            };
             if !observed {
                 observed = wait_until(stop_recheck, landed);
                 if observed {

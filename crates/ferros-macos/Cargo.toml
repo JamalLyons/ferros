@@ -10,6 +10,11 @@ readme = "README.md"
 keywords = ["debugger", "rust", "debugging", "macos", "mach"]
 categories = ["development-tools"]
 
+[features]
+# Enables fault-injection hooks, `ReplyFaultInjector` controls, and test-only diagnostics
+# for integration tests in dependent crates.
+test-util = []
+
 # The whole crate is macOS-only: on any other OS it compiles as an empty crate,
 # so every dependency is a macOS target dependency.
 [target.'cfg(target_os = "macos")'.dependencies]

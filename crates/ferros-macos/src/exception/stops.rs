@@ -365,6 +365,7 @@ pub(super) fn held_quietly(state: &ExceptionSharedState) -> bool
 }
 
 /// The current [`ExceptionSharedState::handshake_generation`].
+#[cfg(any(test, feature = "test-util"))]
 pub(super) fn current_generation(shared: &Mutex<ExceptionSharedState>) -> u64
 {
     lock_shared(shared).handshake_generation

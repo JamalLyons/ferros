@@ -22,6 +22,7 @@ impl Backend for MacOSBackend
         let pid = launch::LaunchManager::launch(spec).map_err(backend_error)?;
         debug!("Attaching to spawned process");
         let process_id = ProcessId::from(pid as u32);
+        #[cfg(any(test, feature = "test-util"))]
         let attached = if self
             .fail_launch_task
             .compare_exchange(-1, pid, Ordering::SeqCst, Ordering::SeqCst)
@@ -31,6 +32,8 @@ impl Backend for MacOSBackend
         } else {
             self.attach_task_with_architecture(process_id)
         };
+        #[cfg(not(any(test, feature = "test-util")))]
+        let attached = self.attach_task_with_architecture(process_id);
         if let Err(err) = attached {
             Self::discard_child(pid).map_err(|cleanup| BackendError::Os {
                 code: -1,
@@ -107,9 +110,16 @@ impl Backend for MacOSBackend
                 return;
             }
             if shared.suspends == 0 {
+                #[cfg(any(test, feature = "test-util"))]
                 let kr = if self.fail_hold_suspend.swap(false, Ordering::Relaxed) {
                     mach2::kern_return::KERN_FAILURE
                 } else {
+                    // SAFETY: this backend still owns the target task right. A concurrent
+                    // exception stop takes the same lock before acquiring its suspension.
+                    unsafe { task_suspend(self.task) }
+                };
+                #[cfg(not(any(test, feature = "test-util")))]
+                let kr = {
                     // SAFETY: this backend still owns the target task right. A concurrent
                     // exception stop takes the same lock before acquiring its suspension.
                     unsafe { task_suspend(self.task) }
@@ -563,6 +573,7 @@ impl Backend for MacOSBackend
                     if shared.pending_exception || shared.interrupt_suspend {
                         return Ok(());
                     }
+                    #[cfg(any(test, feature = "test-util"))]
                     if self.drop_next_interrupt.swap(false, Ordering::Relaxed) {
                         return Ok(());
                     }
@@ -593,6 +604,7 @@ impl Backend for MacOSBackend
     {
         self.require_stopped("threads")?;
         self.threads = threads::ThreadManager::refresh_thread_list(self.task, &self.threads).map_err(backend_error)?;
+        #[cfg(any(test, feature = "test-util"))]
         if self.reply_faults.sorted_threads.load(std::sync::atomic::Ordering::SeqCst) {
             self.threads.sort_unstable();
         }
@@ -602,7 +614,9 @@ impl Backend for MacOSBackend
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         self.require_stopped("read_registers")?;
+        #[allow(unused_mut)]
         let mut port = self.thread_port(thread)?;
+        #[cfg(any(test, feature = "test-util"))]
         if self.fail_register_read.swap(false, Ordering::Relaxed) {
             port = mach2::port::MACH_PORT_NULL;
         }
@@ -644,6 +658,7 @@ impl Backend for MacOSBackend
     fn write_memory(&mut self, address: Address, data: &[u8]) -> BackendResult<()>
     {
         self.require_stopped("write_memory")?;
+        #[cfg(any(test, feature = "test-util"))]
         if self.fail_memory_write.swap(false, Ordering::Relaxed) {
             return Err(BackendError::Os {
                 code: -1,

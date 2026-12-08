@@ -73,6 +73,7 @@
 //! - [XNU Kernel Source](https://github.com/apple-oss-distributions/xnu) (for `task_for_pid` and `task_threads` implementation)
 
 use std::mem::ManuallyDrop;
+#[cfg(any(test, feature = "test-util"))]
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -413,28 +414,36 @@ pub struct MacOSBackend
     exception_state: Arc<Mutex<ExceptionSharedState>>,
     /// The target's exception ports from before the handler was installed.
     saved_exception_ports: Option<SavedExceptionPorts>,
-    /// Test hook shared with the exception loop (see `fail_next_exception_reply`).
+    /// Test hook shared with the exception loop (zero-sized no-op without `test-util`).
     reply_faults: ReplyFaultInjector,
     /// One-shot integration test fault for the next engine memory write.
+    #[cfg(any(test, feature = "test-util"))]
     fail_memory_write: Arc<AtomicBool>,
     /// One-shot integration test fault: the next store of an engine write fails after
     /// the backend has planned it, before any byte reaches the target.
+    #[cfg(any(test, feature = "test-util"))]
     fail_memory_store: Arc<AtomicBool>,
     /// One-shot integration test fault: the next interrupt of a running target neither
     /// suspends it nor queues `Interrupted`.
+    #[cfg(any(test, feature = "test-util"))]
     drop_next_interrupt: Arc<AtomicBool>,
     /// One-shot integration test fault: the `task_suspend` in `hold_attached_on_drop` fails.
+    #[cfg(any(test, feature = "test-util"))]
     fail_hold_suspend: Arc<AtomicBool>,
     /// One-shot integration test fault: the next `read_registers` asks `thread_get_state`
     /// for the state of `MACH_PORT_NULL`, so the real call fails.
+    #[cfg(any(test, feature = "test-util"))]
     fail_register_read: Arc<AtomicBool>,
     /// One-shot integration test fault: the next launch fails to take the spawned
     /// child's task port. `0` unarmed, `-1` armed, otherwise the pid of the child that
     /// launch discarded.
+    #[cfg(any(test, feature = "test-util"))]
     fail_launch_task: Arc<AtomicI32>,
     /// One-shot integration test fault for the next task-port request.
+    #[cfg(any(test, feature = "test-util"))]
     fail_task_for_pid: bool,
     /// One-shot integration test override for the CPU type returned by `proc_pidinfo`.
+    #[cfg(any(test, feature = "test-util"))]
     target_cpu_type_override: Option<u32>,
     /// Sender side of the stop event channel (the exception loop holds a clone).
     events_tx: Option<mpsc::Sender<LoopEvent>>,
@@ -495,7 +504,9 @@ impl MacOSBackend
     fn attach_task_with_architecture(&mut self, pid: ProcessId) -> BackendResult<()>
     {
         let cpu_type = process_cpu_type(pid)?;
-        let cpu_type = CpuType(self.target_cpu_type_override.take().unwrap_or(cpu_type));
+        #[cfg(any(test, feature = "test-util"))]
+        let cpu_type = self.target_cpu_type_override.take().unwrap_or(cpu_type);
+        let cpu_type = CpuType(cpu_type);
         self.architecture = match cpu_type {
             CPU_TYPE_ARM64 if cfg!(target_arch = "aarch64") => Architecture::Arm64,
             CPU_TYPE_ARM64 => return Err(BackendError::Unsupported("arm64 targets require an arm64 debugger".into())),
@@ -521,6 +532,7 @@ impl MacOSBackend
     {
         let exception_state = Arc::new(Mutex::new(ExceptionSharedState::new()));
         let reply_faults = ReplyFaultInjector::default();
+        #[cfg(any(test, feature = "test-util"))]
         reply_faults.bind_exception_state(Arc::clone(&exception_state));
         Self {
             task: 0,
@@ -538,13 +550,21 @@ impl MacOSBackend
             exception_state,
             saved_exception_ports: None,
             reply_faults,
+            #[cfg(any(test, feature = "test-util"))]
             fail_memory_write: Arc::default(),
+            #[cfg(any(test, feature = "test-util"))]
             fail_memory_store: Arc::default(),
+            #[cfg(any(test, feature = "test-util"))]
             drop_next_interrupt: Arc::default(),
+            #[cfg(any(test, feature = "test-util"))]
             fail_hold_suspend: Arc::default(),
+            #[cfg(any(test, feature = "test-util"))]
             fail_register_read: Arc::default(),
+            #[cfg(any(test, feature = "test-util"))]
             fail_launch_task: Arc::default(),
+            #[cfg(any(test, feature = "test-util"))]
             fail_task_for_pid: false,
+            #[cfg(any(test, feature = "test-util"))]
             target_cpu_type_override: None,
             events_tx: None,
             events_rx: None,
@@ -640,6 +660,7 @@ impl MacOSBackend
     /// injected `MACH_SEND_INVALID_DEST`. Client exception replies precede the stop
     /// event; drain the stop and then the error before resuming. An error from
     /// `wait` leaves the state unchanged.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn fail_next_exception_reply(&mut self)
     {
@@ -649,6 +670,7 @@ impl MacOSBackend
     /// Test hook: a handle that calls
     /// [`fail_next_exception_reply`](Self::fail_next_exception_reply) on this backend
     /// after it has been moved into a `ferros_core::Session`.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     #[must_use]
     pub fn reply_fault_injector(&self) -> ReplyFaultInjector
@@ -657,6 +679,7 @@ impl MacOSBackend
     }
 
     /// Test hook: arm a failure before the next engine memory write changes any bytes.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn memory_write_fault_injector(&self) -> impl FnOnce() + use<>
     {
@@ -666,6 +689,7 @@ impl MacOSBackend
 
     /// Test hook: fail the store of the next engine memory write after the backend has
     /// planned it (including any birth-trap bookkeeping), before any byte is written.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn memory_store_fault_injector(&self) -> impl FnOnce() + use<>
     {
@@ -678,6 +702,7 @@ impl MacOSBackend
     ///
     /// A session dropped after arming it times out waiting for the stop, so
     /// `hold_attached_on_drop` runs with no suspension recorded. Tests only.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn interrupt_fault_injector(&self) -> impl FnOnce() + use<>
     {
@@ -687,6 +712,7 @@ impl MacOSBackend
 
     /// Test hook: make the next `task_suspend` taken by `hold_attached_on_drop` fail with
     /// an injected `KERN_FAILURE` without suspending the task. Tests only.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn hold_suspend_fault_injector(&self) -> impl FnOnce() + use<>
     {
@@ -697,6 +723,7 @@ impl MacOSBackend
     /// Test hook: make the next [`Backend::read_registers`] call `thread_get_state` on
     /// `MACH_PORT_NULL` instead of the thread's port, so the real call fails with its own
     /// `kern_return_t`. Tests only.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn register_read_fault_injector(&self) -> impl FnOnce() + use<>
     {
@@ -708,6 +735,7 @@ impl MacOSBackend
     /// `posix_spawn` succeeds, as if `task_for_pid` were denied, so launch discards the
     /// child. The returned function reports that child's pid once the fault fired.
     /// Tests only.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn launch_task_fault_injector(&self) -> impl Fn() -> Option<ProcessId> + use<>
     {
@@ -722,6 +750,7 @@ impl MacOSBackend
     }
 
     /// Test hook: inject `KERN_FAILURE` on the next task-port request.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn fail_next_task_for_pid(&mut self)
     {
@@ -729,6 +758,7 @@ impl MacOSBackend
     }
 
     /// Test hook: substitute the raw CPU type from the next successful target lookup.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn override_next_target_cpu_type(&mut self, cpu_type: u32)
     {

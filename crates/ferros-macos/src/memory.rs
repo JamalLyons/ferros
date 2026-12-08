@@ -438,6 +438,7 @@ fn write_restoring(
     write_restoring_using_snapshot(task, addr, data, read_memory, write)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 pub(crate) fn write_with_short_snapshot(task: mach_port_t, addr: Address, data: &[u8]) -> Result<()>
 {
     write_restoring_using_snapshot(

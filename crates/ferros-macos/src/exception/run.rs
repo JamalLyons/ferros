@@ -131,13 +131,16 @@ pub(crate) fn run_exception_loop(
                 }
                 answer_held_exceptions(&mut state, &keep, &faults, &events, task);
                 state.pending_exception = false;
-                faults.pending_stop.store(false, Ordering::SeqCst);
-                if faults.continue_ack.swap(false, Ordering::SeqCst) {
-                    // Keep the sender alive: the resume waits out its reply timeout.
-                    *faults.withheld_ack.lock().unwrap_or_else(PoisonError::into_inner) = Some(ack);
-                } else {
-                    let _ = ack.send(());
+                #[cfg(any(test, feature = "test-util"))]
+                {
+                    faults.pending_stop.store(false, Ordering::SeqCst);
+                    if faults.continue_ack.swap(false, Ordering::SeqCst) {
+                        // Keep the sender alive: the resume waits out its reply timeout.
+                        *faults.withheld_ack.lock().unwrap_or_else(PoisonError::into_inner) = Some(ack);
+                        continue;
+                    }
                 }
+                let _ = ack.send(());
                 continue;
             }
             Ok(ExceptionLoopCommand::Shutdown) | Err(mpsc::TryRecvError::Disconnected) => {
@@ -202,6 +205,7 @@ pub(crate) fn run_exception_loop(
         // A deferred stop that must wait again goes back to the front, keeping the
         // order in which the signals arrived.
         let popped = !pending && !deferred.is_empty();
+        #[allow(unused_mut)]
         let mut first = if popped {
             deferred.pop_front().expect("deferred request")
         } else {
@@ -232,9 +236,11 @@ pub(crate) fn run_exception_loop(
             };
             hold_exception(&request, architecture, generation)
         };
+        #[cfg(any(test, feature = "test-util"))]
         let mut injected_batch = Vec::new();
         // Only a step that starts a new stop outside a ptrace handshake: those paths
         // `continue` before publishing and would drop the batched peer exception.
+        #[cfg(any(test, feature = "test-util"))]
         if !pending && matches!(first.1, StopEvent::SingleStep { .. }) && lock_shared(&shared).handshake_signals.is_none() {
             let peer = faults.step_batch_signal.swap(0, Ordering::SeqCst);
             if peer != 0 {
@@ -259,6 +265,7 @@ pub(crate) fn run_exception_loop(
             }
         }
 
+        #[cfg(any(test, feature = "test-util"))]
         if is_internal_stop(&first.0, &first.1, &lock_shared(&shared)) {
             let race = faults.private_stop_race.swap(0, Ordering::SeqCst);
             if race != 0 {
@@ -307,6 +314,7 @@ pub(crate) fn run_exception_loop(
                 continue;
             }
         }
+        #[cfg(any(test, feature = "test-util"))]
         if !pending
             && faults
                 .stop_publication
@@ -377,8 +385,11 @@ pub(crate) fn run_exception_loop(
             // A test can pause after a birth step-off is received and before this
             // task_suspend. Other threads keep running during that pause unless the
             // resume already suspended them. Production resumes do not arm the hold.
-            let step_off = lock_shared(&shared).birth.is_step_off(&first.1);
-            faults.pause_for_birth_step_off(step_off);
+            #[cfg(any(test, feature = "test-util"))]
+            {
+                let step_off = lock_shared(&shared).birth.is_step_off(&first.1);
+                faults.pause_for_birth_step_off(step_off);
+            }
             faults.pause_suspend_retry(popped && retry.failures > 0 && !retry.gave_up && !early);
 
             // Stop every thread, collect every message of this stop, mark the exceptions
@@ -396,10 +407,15 @@ pub(crate) fn run_exception_loop(
                 // chosen to take that SIGSTOP.
                 state.interrupt_suspend = false;
                 thaw_threads(&mut frozen);
+                #[cfg(any(test, feature = "test-util"))]
                 for (exception, event) in std::iter::once(first).chain(injected_batch) {
                     if let Err(err) = preserve_handshake_stop(exception, &event, &mut state, pid, &faults) {
                         let _ = events.send(Err(err));
                     }
+                }
+                #[cfg(not(any(test, feature = "test-util")))]
+                if let Err(err) = preserve_handshake_stop(first.0, &first.1, &mut state, pid, &faults) {
+                    let _ = events.send(Err(err));
                 }
                 continue;
             }
@@ -419,6 +435,7 @@ pub(crate) fn run_exception_loop(
             } else if skipped {
                 retry.last_kr
             } else {
+                #[cfg(any(test, feature = "test-util"))]
                 faults.exception_suspend_attempts.fetch_add(1, Ordering::SeqCst);
                 if faults.take_exception_suspend_failure() {
                     KERN_FAILURE
@@ -433,6 +450,7 @@ pub(crate) fn run_exception_loop(
             }
 
             let mut stops = vec![first];
+            #[cfg(any(test, feature = "test-util"))]
             stops.extend(injected_batch);
             stops.extend(deferred.drain(..));
             // `task_suspend` returned, so threads that raised an exception at the same
@@ -520,6 +538,7 @@ pub(crate) fn run_exception_loop(
                     // suspended and surface a stop so resume can try the suspend again.
                     state.held.extend(stuck);
                     state.pending_exception = true;
+                    #[cfg(any(test, feature = "test-util"))]
                     faults.pending_stop.store(true, Ordering::SeqCst);
                     let _ = events.send(Ok(StopEvent::Interrupted { thread: None }));
                     continue;
@@ -538,6 +557,7 @@ pub(crate) fn run_exception_loop(
                     } else {
                         error!("task_resume failed after a new-thread hold: {resume_kr}");
                         state.pending_exception = true;
+                        #[cfg(any(test, feature = "test-util"))]
                         faults.pending_stop.store(true, Ordering::SeqCst);
                         let _ = events.send(Ok(StopEvent::Interrupted { thread: None }));
                     }
@@ -564,6 +584,7 @@ pub(crate) fn run_exception_loop(
             }
 
             state.pending_exception = true;
+            #[cfg(any(test, feature = "test-util"))]
             faults.pending_stop.store(true, Ordering::SeqCst);
             for (mut exception, event) in client {
                 let internal = is_internal_stop(&exception, &event, &state);

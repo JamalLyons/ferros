@@ -224,6 +224,7 @@ fn watch(
         // NOTE_EXIT can precede the status becoming waitable. No other path reaps
         // while this watcher exists, so retry until terminal status or cancellation.
         lock_shared(shared).dead = true;
+        #[cfg(any(test, feature = "test-util"))]
         if faults.other_exit_reaper.swap(false, std::sync::atomic::Ordering::SeqCst) {
             // A real competing waitpid on a different debugger thread models an
             // embedding host that collects this child before the exit watcher.
@@ -231,6 +232,8 @@ fn watch(
                 .join()
                 .expect("competing reaper panicked")?;
         }
+        #[cfg(not(any(test, feature = "test-util")))]
+        let _ = faults;
         let mut terminal = None;
         loop {
             let mut status = 0;

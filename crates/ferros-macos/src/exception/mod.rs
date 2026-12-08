@@ -138,6 +138,7 @@
 //! - [thread_set_state(3) man page](https://developer.apple.com/documentation/kernel/1418827-thread_set_state/)
 
 use std::mem::MaybeUninit;
+#[cfg(any(test, feature = "test-util"))]
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
@@ -261,14 +262,20 @@ pub(crate) fn lock_shared(shared: &Mutex<ExceptionSharedState>) -> std::sync::Mu
 }
 
 mod event;
+#[cfg(any(test, feature = "test-util"))]
 mod fault_injector;
+#[cfg(not(any(test, feature = "test-util")))]
+mod fault_injector_noop;
 mod messages;
 mod run;
 mod stops;
 mod suspend;
 
 pub(crate) use event::{EXC_SOFT_SIGNAL, stop_event_from_exception, thread_state_flavor_for_arch};
+#[cfg(any(test, feature = "test-util"))]
 pub use fault_injector::{DEFAULT_STOP_PUBLICATION_DEADLINE, DetachReplay, ReplyFaultInjector};
+#[cfg(not(any(test, feature = "test-util")))]
+pub(crate) use fault_injector_noop::ReplyFaultInjector;
 #[allow(clippy::wildcard_imports)]
 use messages::*;
 pub(crate) use messages::{ExceptionLoopCommand, HeldException, RequeuedSignal, wake_loop};

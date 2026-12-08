@@ -531,3 +531,67 @@ fn spawned_ferros_does_not_write_to_home_ferros_dir()
         fake_home.join(".ferros").display()
     );
 }
+
+/// The trace `harness::run` saves for this thread's test's first launch, removed first.
+fn fresh_trace_path() -> std::path::PathBuf
+{
+    let test = thread::current().name().unwrap_or("ferros-test").to_owned();
+    let path = harness::trace::dir().join(harness::trace::file_name(&test, 0));
+    let _ = fs::remove_file(&path);
+    path
+}
+
+#[test]
+fn failing_test_saves_a_replayable_backend_trace()
+{
+    use ferros_core::backend::record::{BackendCall, ReplayBackend, Trace};
+    use ferros_core::objfile::mock::MockObjectFormat;
+
+    let path = fresh_trace_path();
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        harness::run(|t| {
+            let mut d = t.launch(&fixture!("hello"));
+            let _ = d.read_registers().expect("entry registers");
+            panic!("intentional failure after a launch");
+        });
+    }));
+    assert!(result.is_err(), "the body's panic must fail the test");
+
+    let trace = Trace::from_file(&path).unwrap_or_else(|err| panic!("no saved trace at {}: {err}", path.display()));
+    fs::remove_file(&path).expect("remove saved trace");
+    let calls: Vec<_> = trace.records.iter().map(|record| &record.call).collect();
+    assert!(matches!(calls.first(), Some(BackendCall::Launch { .. })), "{calls:?}");
+    assert!(
+        calls.iter().any(|call| matches!(call, BackendCall::ReadRegisters { .. })),
+        "{calls:?}"
+    );
+    assert!(
+        matches!(calls.last(), Some(BackendCall::Kill)),
+        "drop's kill is recorded: {calls:?}"
+    );
+
+    // The saved trace drives a session with no process.
+    let replay = ReplayBackend::new(trace);
+    let handle = replay.handle();
+    let mut session = ferros_core::Session::new(Box::new(replay), MockObjectFormat::shared());
+    session
+        .launch(&ferros_core::LaunchSpec::new("ferros-fixture-hello"))
+        .expect("replayed launch");
+    session.read_registers().expect("replayed registers");
+    drop(session);
+    handle.finish().expect("replay follows the saved trace");
+}
+
+#[test]
+fn passing_test_saves_no_trace_unless_asked()
+{
+    if std::env::var_os(harness::RECORD_DIR_ENV).is_some_and(|dir| !dir.is_empty()) {
+        return; // FERROS_RECORD_DIR asks every test to save its traces.
+    }
+    let path = fresh_trace_path();
+    harness::run(|t| {
+        let d = t.launch(&fixture!("hello"));
+        drop(d);
+    });
+    assert!(!path.exists(), "a passing test saved {}", path.display());
+}

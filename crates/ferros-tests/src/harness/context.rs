@@ -5,10 +5,8 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-#[cfg(doc)]
-use ferros_core::Session;
 use ferros_core::backend::StdioSpec;
-use ferros_core::{DebuggerError, LaunchSpec, ProcessId};
+use ferros_core::{DebuggerError, LaunchSpec, ProcessId, Session};
 
 use super::LAUNCH_DEADLINE;
 use super::debuggee::{CaptureDir, Debuggee};
@@ -42,6 +40,9 @@ impl TestContext
 
     /// Launches `fixture` under a new [`Session`], suspended at entry, with `args` as its
     /// arguments (followed by the harness's identifying argument).
+    ///
+    /// The session's backend is wrapped in a `RecordingBackend`; see
+    /// [`trace`](super::trace) for when its trace is saved.
     ///
     /// The debuggee's stdout and stderr go to two files in a temporary directory the
     /// harness creates for this launch (they never reach the test's output); their contents
@@ -148,7 +149,9 @@ impl TestContext
             .stderr(StdioSpec::Path(capture.stderr_path()));
 
         let child_cleanup = backend.child_cleanup();
-        let mut session = ferros_macos::session_with(backend);
+        let recording = self.shared.traces.record(backend);
+        let mut session = Session::new(Box::new(recording), ferros_macos::MachOFormat::shared())
+            .with_runtime(ferros_macos::MacOSRuntime::shared());
 
         let entry = self
             .shared

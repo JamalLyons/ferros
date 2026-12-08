@@ -108,6 +108,8 @@
 //! `record::RecordingBackend` wraps any `Backend` and writes every call, result, and
 //! [`StopEvent`] as versioned JSONL (enabled by the `record` feature, which `test-util`
 //! also enables; in the `ferros` binary, set `FERROS_RECORD_TRACE=<path>`).
+//! `record::ReplayBackend` answers every call from such a trace, so a trace recorded on one
+//! machine drives a session on any other.
 
 #![forbid(unsafe_code)]
 

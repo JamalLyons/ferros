@@ -140,6 +140,11 @@ where
     }
     let killed = shared.kill_all();
     shared.remove_scratch();
+    // Pass the test's name explicitly: `name` was moved into the worker's builder.
+    let test_name = thread::current().name().unwrap_or("ferros-test").to_owned();
+    for path in shared.traces.save(&test_name, !matches!(outcome, Outcome::Finished(Ok(())))) {
+        eprintln!("ferros-tests: saved backend trace {}", path.display());
+    }
 
     match outcome {
         Outcome::Finished(Ok(())) => {}

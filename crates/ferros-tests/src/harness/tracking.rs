@@ -8,6 +8,7 @@ use std::{fs, thread};
 
 use super::debuggee::{Capture, CaptureDir, OutputBuffer};
 use super::process::{KILL_SETTLE, signal_tagged, wait_for_killed};
+use super::trace::Traces;
 
 pub(super) struct Tracked
 {
@@ -115,6 +116,8 @@ pub(super) struct Shared
     pub(super) extra_stderr: Mutex<Vec<RegisteredStderr>>,
     /// Set when the controller gave up on the test; later launches are refused.
     pub(super) cancelled: AtomicBool,
+    /// Backend traces of every launch, saved on failure or with `FERROS_RECORD_DIR`.
+    pub(super) traces: Traces,
 }
 
 impl Shared

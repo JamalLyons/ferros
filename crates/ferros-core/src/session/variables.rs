@@ -109,6 +109,7 @@ impl Session
             .collect()
     }
 
+    #[tracing::instrument(level = "trace", name = "format_variable", skip_all, fields(name = %variable.name))]
     pub(super) fn format_variable_with_images(
         &mut self,
         variable: &Variable,

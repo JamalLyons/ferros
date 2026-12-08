@@ -859,3 +859,72 @@ fn next_over_recursion_continues_after_a_peer_exits()
         assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
     });
 }
+
+/// Log lines written by a thread-local `tracing` subscriber at trace level.
+#[derive(Clone, Default)]
+struct TraceLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl TraceLog
+{
+    fn install(&self) -> impl Sized
+    {
+        use tracing_subscriber::util::SubscriberInitExt as _;
+        let log = self.clone();
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing_subscriber::filter::LevelFilter::TRACE)
+            .with_writer(move || log.clone())
+            .finish()
+            .set_default()
+    }
+
+    fn text(&self) -> String
+    {
+        String::from_utf8_lossy(&self.0.lock().expect("log lock")).into_owned()
+    }
+}
+
+impl std::io::Write for TraceLog
+{
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize>
+    {
+        self.0.lock().expect("log lock").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()>
+    {
+        Ok(())
+    }
+}
+
+// #628: a source step logs its work inside nested spans, both when it starts
+// (`line_step` > `step_instruction`) and when `wait` consumes its internal stops
+// (`wait` > `line_stopped`, which runs over the call with `run_line_to`).
+#[test]
+fn next_over_a_call_logs_nested_spans_at_trace_level()
+{
+    harness::run(|t| {
+        let fixture = fixture!("nested_calls");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_a");
+        let thread = thread_before_step(&d);
+        let log = TraceLog::default();
+        let guard = log.install();
+        d.step_over().expect("next over level_a");
+        stepped(&mut d, thread);
+        drop(guard);
+        let text = log.text();
+        assert!(
+            text.lines()
+                .any(|line| line.contains("line_step{") && line.contains(":step_instruction{")),
+            "no event inside line_step > step_instruction:\n{text}"
+        );
+        assert!(
+            text.lines()
+                .any(|line| line.contains("wait{") && line.contains(":line_stopped{") && line.contains(":run_line_to{")),
+            "no event inside wait > line_stopped > run_line_to:\n{text}"
+        );
+        assert_eq!(line(&mut d), fixture.marker_line("after_calls"));
+    });
+}

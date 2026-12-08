@@ -179,6 +179,7 @@ impl Session
     /// # Errors
     ///
     /// The same errors as [`stack_trace_for`](Self::stack_trace_for).
+    #[tracing::instrument(level = "debug", name = "stack_trace", skip(self), fields(thread = thread.0))]
     pub fn stack_trace_with_registers_for(&mut self, thread: ThreadId, max_frames: usize) -> Result<StackTrace>
     {
         self.require_stopped()?;

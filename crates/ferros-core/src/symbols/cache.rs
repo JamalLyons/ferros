@@ -239,6 +239,10 @@ impl SymbolCache
     /// same error is returned after a few `stat` calls (#236). So is a file for which
     /// [`ObjectFormat::open_image`](crate::objfile::ObjectFormat::open_image) itself
     /// reports [`DebuggerError::NoDebugInfo`] (#244). Any other error is not kept.
+    #[tracing::instrument(level = "debug", name = "load_image", skip_all, fields(
+        path = %descriptor.path.display(),
+        load_address = format_args!("{:#x}", descriptor.load_address),
+    ))]
     fn load_mapped_image(&mut self, mut descriptor: ImageDescriptor, slice: Option<&ImageSlice>)
     -> Result<Arc<BinaryImage>>
     {
@@ -250,6 +254,7 @@ impl SymbolCache
         let missing = self.missing_debug.get(&id);
         let inputs = self.load_inputs(&descriptor, missing.map(|missing| &missing.inputs));
         if let Some(missing) = missing.filter(|missing| missing.inputs == inputs) {
+            tracing::trace!("inputs unchanged since the last load found no debug information");
             return Err(missing.error.duplicate());
         }
         let image = self.read_image(descriptor, slice);
@@ -280,6 +285,7 @@ impl SymbolCache
         self.missing_debug.remove(&id);
         self.images.insert(id, image.clone());
         self.file_builds.insert(id, build_id);
+        tracing::debug!("loaded debug information");
         Ok(image)
     }
 
@@ -297,6 +303,10 @@ impl SymbolCache
     /// is another build, or the format cannot tell which part of it is mapped.
     /// [`DebuggerError::InvalidArgument`] when `mapped` is known and the file records
     /// another build or none.
+    #[tracing::instrument(level = "debug", skip_all, fields(
+        path = %descriptor.path.display(),
+        load_address = format_args!("{:#x}", descriptor.load_address),
+    ))]
     pub(crate) fn load_executable(
         &mut self,
         mut descriptor: ImageDescriptor,

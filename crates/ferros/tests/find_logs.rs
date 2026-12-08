@@ -29,6 +29,7 @@ fn ferros(args: &[&str], cwd: &Path, env: &[(&str, Option<&OsString>)]) -> Outpu
         .current_dir(cwd)
         .env_remove(WRITE_DELAY)
         .env_remove("RUST_LOG")
+        .env_remove("FERROS_LOG_FILE")
         .env_remove("FERROS_LOG_FORMAT");
     for (name, value) in env {
         match value {
@@ -53,8 +54,15 @@ fn printed_directory(output: &Output) -> PathBuf
 /// Start file logging, then fail before launching anything; returns the CLI output.
 fn log_and_exit(cwd: &Path, env: &[(&str, Option<&OsString>)]) -> Output
 {
+    log_and_exit_with(&[], cwd, env)
+}
+
+/// [`log_and_exit`] with global options before the subcommand.
+fn log_and_exit_with(options: &[&str], cwd: &Path, env: &[(&str, Option<&OsString>)]) -> Output
+{
     let missing = cwd.join("missing-stdin");
-    let args = vec!["launch", "--stdin", missing.to_str().unwrap(), "/bin/true"];
+    let mut args = options.to_vec();
+    args.extend(vec!["launch", "--stdin", missing.to_str().unwrap(), "/bin/true"]);
     let output = ferros(&args, cwd, env);
     assert!(
         !output.status.success(),
@@ -63,13 +71,21 @@ fn log_and_exit(cwd: &Path, env: &[(&str, Option<&OsString>)]) -> Output
     output
 }
 
-/// The `*-ferros.log` file in `directory`, read to a string.
+/// Whether `name` is `YYYY-MM-DD-ferros-<pid>.log`.
+fn is_session_log(name: &str) -> bool
+{
+    name.strip_suffix(".log")
+        .and_then(|stem| stem.rsplit_once("-ferros-"))
+        .is_some_and(|(date, pid)| date.len() == 10 && pid.parse::<u32>().is_ok())
+}
+
+/// The `*-ferros-<pid>.log` file in `directory`, read to a string.
 fn ferros_log(directory: &Path) -> String
 {
     let file = std::fs::read_dir(directory)
         .unwrap_or_else(|error| panic!("{}: {error}", directory.display()))
         .map(|entry| entry.unwrap().path())
-        .find(|path| path.to_string_lossy().ends_with("-ferros.log"))
+        .find(|path| is_session_log(&path.file_name().unwrap().to_string_lossy()))
         .unwrap_or_else(|| panic!("no ferros log file in {}", directory.display()));
     std::fs::read_to_string(file).unwrap()
 }
@@ -154,4 +170,71 @@ fn without_a_home_find_logs_prints_the_temp_directory()
     let printed = printed_directory(&ferros(&["find-logs"], &cwd, &[("HOME", None)]));
     assert_eq!(printed, std::path::absolute(std::env::temp_dir()).unwrap());
     let _ = std::fs::remove_dir_all(&cwd);
+}
+
+#[test]
+fn ferros_log_file_leaves_the_log_directory_untouched()
+{
+    let home = scratch("env-file");
+    let home_os = OsString::from(&home);
+    let file = home.join("logs").join("session.log");
+    let file_os = OsString::from(&file);
+    let env = [("HOME", Some(&home_os)), ("FERROS_LOG_FILE", Some(&file_os))];
+    let output = log_and_exit(&home, &env);
+
+    let log = std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{error}: {output:?}"));
+    assert!(log.contains("ferros exiting"), "{log:?}");
+    assert!(!home.join(".ferros").exists(), "FERROS_LOG_FILE still wrote ~/.ferros");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn log_file_flag_overrides_ferros_log_file()
+{
+    let home = scratch("flag-file");
+    let home_os = OsString::from(&home);
+    let env_file = OsString::from(home.join("env.log"));
+    let flag_file = home.join("flag.log");
+    let env = [("HOME", Some(&home_os)), ("FERROS_LOG_FILE", Some(&env_file))];
+    let output = log_and_exit_with(&["--log-file", flag_file.to_str().unwrap()], &home, &env);
+
+    let log = std::fs::read_to_string(&flag_file).unwrap_or_else(|error| panic!("{error}: {output:?}"));
+    assert!(log.contains("ferros exiting"), "{log:?}");
+    assert!(
+        !Path::new(&env_file).exists(),
+        "FERROS_LOG_FILE was written despite --log-file"
+    );
+    assert!(!home.join(".ferros").exists());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn log_level_accepts_filter_directives()
+{
+    let home = scratch("directive");
+    let home_os = OsString::from(&home);
+    let env = [("HOME", Some(&home_os))];
+    // `ferros exiting` is an INFO record from the `ferros` target: the directive
+    // keeps it, while `error` alone would drop it.
+    log_and_exit_with(&["--log-level", "error,ferros=info"], &home, &env);
+    assert!(ferros_log(&home.join(".ferros")).contains("ferros exiting"));
+    let _ = std::fs::remove_dir_all(&home);
+
+    let home = scratch("directive-error");
+    let home_os = OsString::from(&home);
+    let env = [("HOME", Some(&home_os))];
+    log_and_exit_with(&["--log-level", "error"], &home, &env);
+    assert!(!ferros_log(&home.join(".ferros")).contains("ferros exiting"));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn log_level_rejects_a_misspelt_level()
+{
+    let home = scratch("bad-level");
+    let home_os = OsString::from(&home);
+    let output = ferros(&["--log-level", "debgu", "find-logs"], &home, &[("HOME", Some(&home_os))]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("debgu"), "{output:?}");
+    let _ = std::fs::remove_dir_all(&home);
 }

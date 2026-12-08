@@ -27,7 +27,9 @@
 //!
 //! - `RUST_LOG`: Set log level filter (e.g., `RUST_LOG=debug`, `RUST_LOG=ferros_core=debug`)
 //! - `FERROS_LOG_FORMAT`: Set output format (`json` or `pretty`, default: `pretty`)
-//! - `FERROS_LOG_FILE`: Optional path to log file (if not set, logs only to console)
+//! - `FERROS_LOG_FILE`: Optional path to the log file. [`init_logging`] also logs to
+//!   the console; [`start_file_logging`] writes this file instead of the dated file
+//!   in [`log_directory`] (an explicit `file` argument still wins).
 //!
 //! ## Examples
 //!
@@ -129,6 +131,76 @@ impl FromStr for LogLevel
                 "Unknown log level: {s}. Use 'error', 'warn', 'info', 'debug', or 'trace'"
             )),
         }
+    }
+}
+
+impl LogLevel
+{
+    /// The `EnvFilter` spelling of this level.
+    fn directive(self) -> &'static str
+    {
+        match self {
+            LogLevel::Error => "error",
+            LogLevel::Warn => "warn",
+            LogLevel::Info => "info",
+            LogLevel::Debug => "debug",
+            LogLevel::Trace => "trace",
+        }
+    }
+}
+
+/// A validated log filter: a [`LogLevel`] or `RUST_LOG`-style `EnvFilter` directives.
+///
+/// Parses a level (`debug`, and the aliases [`LogLevel`] accepts) or a
+/// comma-separated directive list such as `info,ferros_core::session=trace`.
+/// A single bare word that is not a level is rejected rather than read as a
+/// target name, so a misspelt level (`debgu`) is an error; write `target=trace`
+/// to enable one target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogFilter(String);
+
+impl LogFilter
+{
+    /// The directives as `EnvFilter` reads them.
+    #[must_use]
+    pub fn as_str(&self) -> &str
+    {
+        &self.0
+    }
+
+    fn env_filter(&self) -> EnvFilter
+    {
+        // Validated when parsed, so the fallback is unreachable in practice.
+        EnvFilter::try_new(&self.0).unwrap_or_else(|_| EnvFilter::new(Level::INFO.to_string()))
+    }
+}
+
+impl From<LogLevel> for LogFilter
+{
+    fn from(level: LogLevel) -> Self
+    {
+        LogFilter(level.directive().to_owned())
+    }
+}
+
+impl FromStr for LogFilter
+{
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err>
+    {
+        let text = s.trim();
+        if let Ok(level) = text.parse::<LogLevel>() {
+            return Ok(level.into());
+        }
+        if text.is_empty() || (!text.contains(['=', ',', '[']) && text != "off") {
+            return Err(format!(
+                "Unknown log level or filter: {s}. Use 'error', 'warn', 'info', 'debug', 'trace', or directives such as \
+                 'info,ferros_core::session=trace'"
+            ));
+        }
+        EnvFilter::try_new(text).map_err(|error| format!("Invalid log filter {s}: {error}"))?;
+        Ok(LogFilter(text.to_owned()))
     }
 }
 
@@ -238,14 +310,16 @@ fn open_log_directory() -> Result<PathBuf, LoggingError>
     Ok(directory)
 }
 
-/// `YYYY-MM-DD-<stem>.log` for today (UTC).
+/// `YYYY-MM-DD-<stem>-<pid>.log` for today (UTC) and this process.
+///
+/// The process id keeps two concurrent sessions out of each other's file.
 fn dated_file_name(stem: &str) -> String
 {
     let since_epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let (year, month, day) = civil_date(since_epoch.as_secs() / 86_400);
-    format!("{year:04}-{month:02}-{day:02}-{stem}.log")
+    format!("{year:04}-{month:02}-{day:02}-{stem}-{}.log", std::process::id())
 }
 
 /// The proleptic Gregorian `(year, month, day)` of `days` days after 1970-01-01.
@@ -309,7 +383,8 @@ impl LoggingSession
         &self.file
     }
 
-    /// The directory the logger opened (what `ferros find-logs` prints).
+    /// The directory holding [`LoggingSession::path`]: [`log_directory`] (what
+    /// `ferros find-logs` prints) unless an explicit file was chosen.
     #[must_use]
     pub fn directory(&self) -> &Path
     {
@@ -326,8 +401,12 @@ impl LoggingSession
 /// Start file-only logging for an interactive or batch debugging session.
 ///
 /// Nothing is written to stdout or stderr, so the session output stays
-/// deterministic. The log file is `YYYY-MM-DD-ferros.log` in [`log_directory`].
-/// `level` overrides `RUST_LOG`, which otherwise applies, defaulting to `INFO`.
+/// deterministic. The log file is, in priority order: `file` (the CLI's
+/// `--log-file`), then `FERROS_LOG_FILE` when set and not empty, then
+/// `YYYY-MM-DD-ferros-<pid>.log` in [`log_directory`]. An explicit file is made
+/// absolute, its parent directory is created, and records are appended; nothing
+/// is written to [`log_directory`] then. `filter` overrides `RUST_LOG`, which
+/// otherwise applies, defaulting to `INFO`.
 ///
 /// The returned [`LoggingSession`] owns the background worker. Hold it until
 /// the program returns from `main`; dropping it flushes the records written
@@ -337,10 +416,13 @@ impl LoggingSession
 ///
 /// [`LoggingError::FileError`] when the log directory or file cannot be opened.
 /// [`LoggingError::InitializationFailed`] when a global subscriber is already installed.
-pub fn start_file_logging(level: Option<LogLevel>, format: LogFormat) -> Result<LoggingSession, LoggingError>
+pub fn start_file_logging(
+    filter: Option<&LogFilter>,
+    format: LogFormat,
+    file: Option<&Path>,
+) -> Result<LoggingSession, LoggingError>
 {
-    let directory = open_log_directory()?;
-    let file = directory.join(dated_file_name("ferros"));
+    let (file, directory) = session_log_file(file)?;
     let appender = open_appender(&file, Rotation::NEVER)?;
     #[cfg(any(test, feature = "test-log-write-delay"))]
     let appender = SlowWrites {
@@ -348,8 +430,38 @@ pub fn start_file_logging(level: Option<LogLevel>, format: LogFormat) -> Result<
         delay: test_write_delay(),
     };
     let (writer, worker) = tracing_appender::non_blocking(appender);
-    install_file_only(writer, format, level.map(Into::into))?;
+    install_file_only(writer, format, filter)?;
     Ok(LoggingSession { file, directory, worker })
+}
+
+/// Environment variable naming an explicit log file.
+const LOG_FILE_ENV: &str = "FERROS_LOG_FILE";
+
+/// The explicit log file, if any: `explicit` wins, then a non-empty `env_value`.
+fn chosen_log_file(explicit: Option<&Path>, env_value: Option<std::ffi::OsString>) -> Option<PathBuf>
+{
+    explicit
+        .map(Path::to_path_buf)
+        .or_else(|| env_value.filter(|value| !value.is_empty()).map(PathBuf::from))
+}
+
+/// The file a session logs to and the directory holding it, created if needed.
+fn session_log_file(explicit: Option<&Path>) -> Result<(PathBuf, PathBuf), LoggingError>
+{
+    let Some(file) = chosen_log_file(explicit, env::var_os(LOG_FILE_ENV)) else {
+        let directory = open_log_directory()?;
+        return Ok((directory.join(dated_file_name("ferros")), directory));
+    };
+    let file = std::path::absolute(&file).map_err(LoggingError::FileError)?;
+    let (Some(directory), Some(_)) = (file.parent(), file.file_name()) else {
+        return Err(LoggingError::FileError(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("log file {} has no file name", file.display()),
+        )));
+    };
+    let directory = directory.to_path_buf();
+    std::fs::create_dir_all(&directory).map_err(LoggingError::FileError)?;
+    Ok((file, directory))
 }
 
 /// Test-only: milliseconds the background worker waits before each write.
@@ -397,7 +509,7 @@ impl<W: io::Write> io::Write for SlowWrites<W>
 /// This function configures logging to write only to a file, not to stdout/stderr,
 /// which prevents log messages from interfering with the TUI display.
 ///
-/// The log file is `YYYY-MM-DD-ferros-tui.log` in [`log_directory`]. The file is
+/// The log file is `YYYY-MM-DD-ferros-tui-<pid>.log` in [`log_directory`]. The file is
 /// written synchronously, so no record is lost at exit and the caller holds nothing.
 ///
 /// ## Arguments
@@ -426,7 +538,7 @@ pub fn init_logging_for_tui(level: Option<LogLevel>) -> Result<PathBuf, LoggingE
 
 /// Initialize file-only logging for a caller that cannot hold a [`LoggingSession`].
 ///
-/// Same file as [`start_file_logging`], but written synchronously: each record
+/// `YYYY-MM-DD-ferros-<pid>.log` in [`log_directory`], written synchronously: each record
 /// reaches the file before the logging call returns, so nothing needs flushing at
 /// exit. Prefer [`start_file_logging`] where the caller can own a value.
 ///
@@ -442,7 +554,7 @@ fn init_synchronous_file_logging(stem: &str, level: Option<LogLevel>, format: Lo
 {
     let file = open_log_directory()?.join(dated_file_name(stem));
     let appender = open_appender(&file, Rotation::NEVER)?;
-    install_file_only(Mutex::new(appender), format, level.map(Into::into))?;
+    install_file_only(Mutex::new(appender), format, level.map(LogFilter::from).as_ref())?;
     Ok(file)
 }
 
@@ -555,18 +667,18 @@ where
 }
 
 /// Install a global file-only subscriber that writes to `writer`.
-fn install_file_only<W>(writer: W, format: LogFormat, explicit_level: Option<Level>) -> Result<(), LoggingError>
+fn install_file_only<W>(writer: W, format: LogFormat, explicit: Option<&LogFilter>) -> Result<(), LoggingError>
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
     // Build environment filter
     // Priority:
-    // 1. If explicit_level is Some (from --log-level CLI flag), use it
+    // 1. If explicit is Some (from --log-level CLI flag), use it
     // 2. If RUST_LOG is set, use it (allows module-specific filters like "ferros_core=debug")
     // 3. Otherwise, use INFO as default
-    let env_filter = if let Some(level) = explicit_level {
-        // Explicit level from CLI takes precedence
-        EnvFilter::new(level.to_string())
+    let env_filter = if let Some(filter) = explicit {
+        // Explicit level or directives from CLI take precedence
+        filter.env_filter()
     } else if let Ok(rust_log) = env::var("RUST_LOG") {
         // Use RUST_LOG (supports both simple levels and module-specific filters)
         EnvFilter::try_new(&rust_log).unwrap_or_else(|_| EnvFilter::new(Level::INFO.to_string()))
@@ -631,298 +743,4 @@ pub enum LoggingError
 }
 
 #[cfg(test)]
-mod tests
-{
-    use super::*;
-
-    #[test]
-    fn civil_date_matches_known_dates()
-    {
-        assert_eq!(civil_date(0), (1970, 1, 1));
-        assert_eq!(civil_date(59), (1970, 3, 1));
-        assert_eq!(civil_date(11_016), (2000, 2, 29));
-        assert_eq!(civil_date(11_017), (2000, 3, 1));
-        assert_eq!(civil_date(19_782), (2024, 2, 29));
-        assert_eq!(civil_date(20_453), (2025, 12, 31));
-        assert_eq!(civil_date(20_454), (2026, 1, 1));
-    }
-
-    #[test]
-    fn dated_file_name_has_an_iso_date_prefix()
-    {
-        let name = dated_file_name("ferros");
-        let (date, rest) = name.split_at(10);
-        assert_eq!(rest, "-ferros.log");
-        let bytes = date.as_bytes();
-        assert_eq!((bytes[4], bytes[7]), (b'-', b'-'));
-        assert!(date.chars().filter(|c| *c != '-').all(|c| c.is_ascii_digit()));
-    }
-
-    #[test]
-    fn test_log_format_from_str()
-    {
-        assert_eq!(LogFormat::from_str("pretty").unwrap(), LogFormat::Pretty);
-        assert_eq!(LogFormat::from_str("json").unwrap(), LogFormat::Json);
-        assert_eq!(LogFormat::from_str("dev").unwrap(), LogFormat::Pretty);
-        assert_eq!(LogFormat::from_str("prod").unwrap(), LogFormat::Json);
-        assert!(LogFormat::from_str("invalid").is_err());
-    }
-
-    #[test]
-    fn test_log_level_from_str()
-    {
-        assert_eq!(LogLevel::from_str("error").unwrap(), LogLevel::Error);
-        assert_eq!(LogLevel::from_str("warn").unwrap(), LogLevel::Warn);
-        assert_eq!(LogLevel::from_str("info").unwrap(), LogLevel::Info);
-        assert_eq!(LogLevel::from_str("debug").unwrap(), LogLevel::Debug);
-        assert_eq!(LogLevel::from_str("trace").unwrap(), LogLevel::Trace);
-        assert!(LogLevel::from_str("invalid").is_err());
-    }
-
-    #[test]
-    fn test_log_level_to_tracing_level()
-    {
-        assert_eq!(Level::from(LogLevel::Error), Level::ERROR);
-        assert_eq!(Level::from(LogLevel::Warn), Level::WARN);
-        assert_eq!(Level::from(LogLevel::Info), Level::INFO);
-        assert_eq!(Level::from(LogLevel::Debug), Level::DEBUG);
-        assert_eq!(Level::from(LogLevel::Trace), Level::TRACE);
-    }
-}
-
-#[cfg(test)]
-mod session_tests
-{
-    //! Subprocess tests: each one installs a global subscriber, so each runs in a
-    //! child process and never touches the test runner's own subscriber.
-
-    use std::path::Path;
-    use std::process::{Command, Output};
-
-    use super::*;
-
-    /// Milliseconds the worker holds each record: well under the guard's
-    /// one-second flush bound, far longer than the child takes to exit.
-    const SLOW_WRITE_MS: &str = "250";
-
-    /// A `log` logger that some other library installed first.
-    struct OtherLogger;
-
-    impl tracing_log::log::Log for OtherLogger
-    {
-        fn enabled(&self, _: &tracing_log::log::Metadata<'_>) -> bool
-        {
-            true
-        }
-
-        fn log(&self, _: &tracing_log::log::Record<'_>) {}
-
-        fn flush(&self) {}
-    }
-
-    const MODE: &str = "FERROS_LOG_TEST_MODE";
-    const REPORT: &str = "FERROS_LOG_TEST_REPORT";
-    const CHILD: &str = "logging::session_tests::child";
-
-    /// A fresh empty directory for one test.
-    fn scratch(name: &str) -> PathBuf
-    {
-        let directory = env::temp_dir().join(format!("ferros-logging-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).unwrap();
-        directory
-    }
-
-    /// Re-run this test binary on `child` with `mode`, `HOME=home`, and a report file.
-    fn run_child(mode: &str, home: &Path, report: &Path) -> Output
-    {
-        Command::new(env::current_exe().unwrap())
-            .args(["--exact", CHILD, "--nocapture", "--test-threads=1"])
-            .env(MODE, mode)
-            .env(REPORT, report)
-            .env("HOME", home)
-            .env(TEST_WRITE_DELAY, SLOW_WRITE_MS)
-            .env_remove("RUST_LOG")
-            .output()
-            .unwrap()
-    }
-
-    fn assert_clean_exit(output: &Output)
-    {
-        assert!(
-            output.status.success(),
-            "child failed: {}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    /// The only file in `directory`, read to a string.
-    fn only_log(directory: &Path) -> String
-    {
-        let mut files = std::fs::read_dir(directory)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect::<Vec<_>>();
-        assert_eq!(files.len(), 1, "expected one log file in {}: {files:?}", directory.display());
-        std::fs::read_to_string(files.pop().unwrap()).unwrap()
-    }
-
-    /// The child side. Does nothing unless a parent test set the mode.
-    #[test]
-    fn child()
-    {
-        let Ok(mode) = env::var(MODE) else { return };
-        let report = PathBuf::from(env::var_os(REPORT).unwrap());
-        match mode.as_str() {
-            "emit-pretty" | "emit-json" => {
-                let format = if mode.ends_with("json") {
-                    LogFormat::Json
-                } else {
-                    LogFormat::Pretty
-                };
-                let session = start_file_logging(None, format).unwrap();
-                std::fs::write(&report, session.directory().as_os_str().as_encoded_bytes()).unwrap();
-                // The slowed worker is still holding this record when `drop` runs.
-                tracing::info!("flush-me");
-                // Returning from `main` drops the session, then the process exits at
-                // once. Nothing may be lost between the two.
-                drop(session);
-                std::process::exit(0);
-            }
-            "other-log-logger" => {
-                tracing_log::log::set_logger(&OtherLogger).unwrap();
-                let session = start_file_logging(None, LogFormat::Pretty);
-                let session = session.expect("an existing `log` logger must not stop tracing from installing");
-                tracing::info!("flush-me");
-                session.finish();
-                std::process::exit(0);
-            }
-            "second-install" => {
-                let _first = start_file_logging(None, LogFormat::Pretty).unwrap();
-                let second = start_file_logging(None, LogFormat::Json);
-                assert!(
-                    matches!(second, Err(LoggingError::InitializationFailed(_))),
-                    "second install: {second:?}"
-                );
-                let sync = init_logging_to_file(None, LogFormat::Pretty);
-                assert!(
-                    matches!(sync, Err(LoggingError::InitializationFailed(_))),
-                    "synchronous install: {sync:?}"
-                );
-            }
-            "unwritable" => {
-                let result = start_file_logging(None, LogFormat::Pretty);
-                assert!(matches!(result, Err(LoggingError::FileError(_))), "unwritable: {result:?}");
-            }
-            "synchronous" => {
-                let file = init_logging_to_file(None, LogFormat::Pretty).unwrap();
-                std::fs::write(&report, file.as_os_str().as_encoded_bytes()).unwrap();
-                tracing::info!("flush-me");
-                // No guard exists, and the process exits at once.
-                std::process::exit(0);
-            }
-            other => panic!("unknown mode {other}"),
-        }
-    }
-
-    fn assert_flushed(mode: &str, name: &str, json: bool)
-    {
-        let home = scratch(name);
-        let report = home.join("report");
-        let output = run_child(mode, &home, &report);
-        assert_clean_exit(&output);
-
-        let directory = home.join(".ferros");
-        assert_eq!(
-            std::fs::read(&report).unwrap(),
-            directory.as_os_str().as_encoded_bytes(),
-            "the session opened a different directory than the one find-logs prints"
-        );
-        let log = only_log(&directory);
-        assert!(log.contains("flush-me"), "log file is missing the last record: {log:?}");
-        assert_eq!(log.contains("\"message\":\"flush-me\""), json, "format: {log:?}");
-
-        // File-only logging leaves the terminal transcript clean.
-        let terminal = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
-        assert!(!terminal.contains("flush-me"), "record reached the terminal: {terminal}");
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn file_log_contains_the_record_written_just_before_exit()
-    {
-        assert_flushed("emit-pretty", "flush-pretty", false);
-    }
-
-    #[test]
-    fn json_file_log_contains_the_record_written_just_before_exit()
-    {
-        assert_flushed("emit-json", "flush-json", true);
-    }
-
-    #[test]
-    fn an_existing_log_logger_leaves_tracing_working()
-    {
-        let home = scratch("other-log");
-        assert_clean_exit(&run_child("other-log-logger", &home, &home.join("report")));
-        let log = only_log(&home.join(".ferros"));
-        assert!(log.contains("flush-me"), "log file is missing the record: {log:?}");
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn synchronous_file_log_needs_no_guard()
-    {
-        let home = scratch("synchronous");
-        let report = home.join("report");
-        assert_clean_exit(&run_child("synchronous", &home, &report));
-        let log = only_log(&home.join(".ferros"));
-        assert!(log.contains("flush-me"), "log file is missing the record: {log:?}");
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn a_second_installation_returns_an_error()
-    {
-        let home = scratch("second");
-        assert_clean_exit(&run_child("second-install", &home, &home.join("report")));
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn an_unwritable_destination_returns_an_error()
-    {
-        let home = scratch("unwritable");
-        // `.ferros` is a regular file, so the directory cannot be created.
-        std::fs::write(home.join(".ferros"), b"not a directory").unwrap();
-        assert_clean_exit(&run_child("unwritable", &home, &home.join("report")));
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn a_relative_or_empty_directory_is_made_absolute()
-    {
-        let cwd = env::current_dir().unwrap();
-        assert_eq!(absolute_directory(PathBuf::from("logs")), cwd.join("logs"));
-        assert_eq!(absolute_directory(PathBuf::new()), PathBuf::from(EMPTY_TEMP_DIR));
-        assert!(absolute_directory(PathBuf::new()).is_absolute());
-        assert_eq!(absolute_directory(PathBuf::from("/a/b")), PathBuf::from("/a/b"));
-    }
-
-    #[test]
-    fn the_directory_is_home_ferros_or_the_temp_directory()
-    {
-        // Pure function of HOME; checked in a child so the test runner's environment is untouched.
-        let home = scratch("directory");
-        let report = home.join("report");
-        assert_clean_exit(&run_child("emit-pretty", &home, &report));
-        assert_eq!(
-            PathBuf::from(std::ffi::OsString::from(
-                String::from_utf8(std::fs::read(&report).unwrap()).unwrap()
-            )),
-            home.join(".ferros")
-        );
-        let _ = std::fs::remove_dir_all(&home);
-    }
-}
+mod tests;

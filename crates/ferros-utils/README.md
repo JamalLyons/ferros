@@ -43,12 +43,13 @@ use ferros_utils::{LogFormat, start_file_logging};
 fn main() {
     // Hold the session until `main` returns: it owns the background worker that
     // writes the file, and dropping it flushes the records written just before exit.
-    let _logging = start_file_logging(None, LogFormat::Pretty).ok();
+    let _logging = start_file_logging(None, LogFormat::Pretty, None).ok();
     tracing::info!("Application started");
 }
 ```
 
-- The file is `YYYY-MM-DD-ferros.log` in `log_directory()`.
+- The file is the `file` argument (the CLI's `--log-file`), else `FERROS_LOG_FILE` when set and not empty, else `YYYY-MM-DD-ferros-<pid>.log` in `log_directory()`. An explicit file is appended to and nothing is written to `log_directory()`.
+- The filter is a `LogFilter`: a level (`debug`) or `RUST_LOG`-style directives (`info,ferros_core::session=trace`). A lone word that is not a level is rejected. Without one, `RUST_LOG` applies, defaulting to `INFO`.
 - `log_directory()` is `~/.ferros` when `HOME` is set and not empty, otherwise the OS temporary directory. It is always absolute: an empty `TMPDIR` means `/tmp`, and a relative one is joined onto the working directory. `ferros find-logs` prints this path's raw bytes.
 - The flush on drop is bounded (about 100 ms to queue the shutdown, then up to about one second to drain). A worker still behind after that, for example behind a blocked file, is abandoned with its remaining records, so exit never hangs.
 - `init_logging_to_file` and `init_logging_for_tui` write the same kind of file synchronously, for callers that cannot hold a `LoggingSession`; nothing needs flushing at exit.
@@ -58,7 +59,7 @@ fn main() {
 
 - `RUST_LOG`: Set log level filter (e.g., `debug`, `ferros_core=debug,ferros=info`)
 - `FERROS_LOG_FORMAT`: Set output format (`json` or `pretty`, default: `pretty`)
-- `FERROS_LOG_FILE`: Optional path to log file for `init_logging` (if not set, logs only to console)
+- `FERROS_LOG_FILE`: Optional path to the log file. `init_logging` writes it besides the console (if not set, logs only to console); `start_file_logging` writes it instead of the dated file unless given an explicit file
 - `FERROS_TEST_LOG_WRITE_DELAY_MS`: Available with the `test-log-write-delay` feature, enabled by the CLI's dev-dependency. Slows each write of the `start_file_logging` worker so the exit regression test can prove the last record is still queued when `main` returns.
 
 ### Examples

@@ -12,7 +12,7 @@ use clap::{Args, Parser, Subcommand};
 use ferros_core::backend::{ProcessGroup, StdioSpec};
 use ferros_core::{LaunchSpec, ProcessId};
 use ferros_protocol::{ErrorCode, ErrorObject};
-use ferros_utils::{LogFormat, LogLevel, info, log_directory, start_file_logging};
+use ferros_utils::{LogFilter, LogFormat, info, log_directory, start_file_logging};
 
 use crate::platform::create_session;
 use crate::repl::jobs::JobControl;
@@ -26,10 +26,15 @@ use crate::rpc::wire::Framing;
 #[command(about = "A Rust debugger for macOS arm64", long_about = None)]
 struct Cli
 {
-    /// Set the log level (error, warn, info, debug, trace); overrides `RUST_LOG`.
+    /// Set the log level (error, warn, info, debug, trace) or `RUST_LOG`-style
+    /// directives (`info,ferros_core=trace`); overrides `RUST_LOG`.
     /// Logs go to a file under ~/.ferros (see `ferros find-logs`), never to the terminal.
-    #[arg(long, value_name = "LEVEL", global = true)]
+    #[arg(long, value_name = "FILTER", global = true)]
     log_level: Option<String>,
+
+    /// Write the log to this file instead of ~/.ferros; overrides `FERROS_LOG_FILE`.
+    #[arg(long, value_name = "PATH", global = true)]
+    log_file: Option<PathBuf>,
 
     /// Set the log format of the log file (pretty, json); overrides `FERROS_LOG_FORMAT`.
     #[arg(long, value_name = "FORMAT", global = true)]
@@ -203,9 +208,9 @@ fn write_wire_error(framing: Framing, out: &mut dyn io::Write, error: ErrorObjec
     }
 }
 
-fn parse_logging(cli: &Cli) -> Result<(Option<LogLevel>, LogFormat), String>
+fn parse_logging(cli: &Cli) -> Result<(Option<LogFilter>, LogFormat), String>
 {
-    let level = cli.log_level.as_deref().map(str::parse::<LogLevel>).transpose()?;
+    let level = cli.log_level.as_deref().map(str::parse::<LogFilter>).transpose()?;
     let format = cli
         .log_format
         .clone()
@@ -238,13 +243,13 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         Commands::Dap { port } => {
             // Before any client `launch` or `attach`, and on stderr so DAP stdout stays a protocol stream.
             platform::warn_if_missing_debugger_entitlement();
-            return run_dap(logging, level, format, port);
+            return run_dap(logging, level.as_ref(), format, cli.log_file.as_deref(), port);
         }
         command => session_parts(command, json),
     };
 
     // Logs go to a file so the session output stays deterministic (no timestamps, no colour).
-    match start_file_logging(level, format) {
+    match start_file_logging(level.as_ref(), format, cli.log_file.as_deref()) {
         Ok(session) => *logging = Some(session),
         Err(error) => {
             if !json {
@@ -349,12 +354,13 @@ fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathB
 /// Run `ferros dap` with file logging (stdout carries only DAP messages).
 fn run_dap(
     logging: &mut Option<ferros_utils::LoggingSession>,
-    level: Option<LogLevel>,
+    level: Option<&LogFilter>,
     format: LogFormat,
+    file: Option<&Path>,
     port: Option<u16>,
 ) -> ExitCode
 {
-    match start_file_logging(level, format) {
+    match start_file_logging(level, format, file) {
         Ok(session) => *logging = Some(session),
         Err(error) => eprintln!("warning: logging is disabled: {error}"),
     }

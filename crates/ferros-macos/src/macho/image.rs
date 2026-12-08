@@ -74,6 +74,26 @@ pub(crate) fn mapping_from_header(header: &[u8], load_address: u64) -> Result<Im
     mapping_of(&segments, load_address)
 }
 
+/// The `LC_MAIN` entry offset (`entryoff`, from the start of `__TEXT`) of a 64-bit
+/// Mach-O header and its load commands, as mapped in the target. `None` when the image
+/// has no `LC_MAIN`.
+///
+/// # Errors
+/// Returns an error for a truncated or malformed header.
+pub(crate) fn main_entry_offset(header: &[u8]) -> Result<Option<u64>>
+{
+    let invalid = |error: object::Error| DebuggerError::InvalidArgument(format!("invalid image header: {error}"));
+    let mach = MachHeader64::<Endianness>::parse(header, 0).map_err(invalid)?;
+    let endian = mach.endian().map_err(invalid)?;
+    let mut commands = mach.load_commands(endian, header, 0).map_err(invalid)?;
+    while let Some(command) = commands.next().map_err(invalid)? {
+        if let Some(entry) = command.entry_point().map_err(invalid)? {
+            return Ok(Some(entry.entryoff.get(endian)));
+        }
+    }
+    Ok(None)
+}
+
 fn mapping_from_file(file: &object::File<'_>, load_address: u64) -> Result<ImageMapping>
 {
     let segments: Vec<_> = file

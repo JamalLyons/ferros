@@ -5,7 +5,7 @@ use std::fs;
 use ferros_core::backend::{ImageRole, LoadedImage};
 use object::{File, Object};
 
-use super::sites::{ENTRY_SYMBOLS, defined_symbol, file_instruction, macho_slices, main_executable, walk_uuid};
+use super::sites::{ENTRY_SYMBOLS, defined_symbol, file_instruction, main_executable};
 use super::*;
 
 fn image(path: &str, role: ImageRole) -> LoadedImage
@@ -36,10 +36,12 @@ fn pthread_entries_are_stp_then_bl()
 {
     const STP_XZR_XZR_PREDEC: [u8; 4] = [0xff, 0x7f, 0xbf, 0xa9];
     let bytes = fs::read("/usr/lib/system/libsystem_pthread.dylib").expect("pthread dylib");
-    let slices = macho_slices(&bytes).expect("slices");
+    let slices = crate::macho::debuginfo::universal_slices(&bytes)
+        .expect("expected a fat libsystem_pthread")
+        .expect("slices");
     assert!(slices.len() > 1, "expected a fat libsystem_pthread");
     for slice in slices {
-        let file = File::parse(slice).expect("slice");
+        let file = File::parse(slice.data.expect("slice range")).expect("slice");
         if file.architecture() != object::Architecture::Aarch64 {
             continue;
         }
@@ -137,10 +139,4 @@ fn a_planned_write_changes_no_site_before_its_commit()
     assert!(!policy.sites[0].client_breakpoint);
     assert_eq!(policy.sites[1].original, STP_XZR_XZR_PREDEC);
     assert!(policy.sites[1].client_breakpoint);
-}
-
-#[test]
-fn uuid_walk_rejects_a_truncated_header()
-{
-    assert!(walk_uuid(&[0; 32], 1, 16).is_err());
 }

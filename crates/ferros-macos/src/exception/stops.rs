@@ -149,10 +149,7 @@ pub(super) fn consume_image_notifier(
 ) -> BirthConsume
 {
     let engine_breakpoint = state.birth.notifier_is_engine_breakpoint();
-    let covered = match state
-        .birth
-        .install_entries(task, ProcessId::from(pid as u32), exception.thread)
-    {
+    let covered = match state.birth.install_entries(task, ProcessId::from(pid as u32)) {
         Ok(covered) => covered,
         Err(err) => {
             let message = match err {

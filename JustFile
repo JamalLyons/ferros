@@ -220,6 +220,26 @@ test:
         cargo test $doc_quiet_flag --workspace --exclude ferros-tests --all-features --doc
     fi
 
+# Fuzz one cargo-fuzz target in fuzz/ (dap_frame, rpc_line) on nightly until stopped or
+# a crash; extra ARGS go to libFuzzer (`just fuzz dap_frame -max_total_time=60`). It
+# starts from the checked-in seeds in fuzz/corpus/<target>, which `just test` replays on
+# stable, and writes new inputs to fuzz/found/<target> (ignored); copy a crash's input
+# from fuzz/artifacts/<target> into the corpus with its fix.
+# Needs `brew install cargo-fuzz` and `rustup toolchain install nightly`.
+fuzz TARGET *ARGS:
+    #!/usr/bin/env sh
+    set -eu
+    command -v cargo-fuzz >/dev/null 2>&1 || { echo "cargo-fuzz not found. Install it with: brew install cargo-fuzz" >&2; exit 1; }
+    # The nightly toolchain's own cargo and rustc first on PATH: a Homebrew `rust` may
+    # shadow rustup's proxies, so `cargo +nightly` is not reliable.
+    nightly_bin=$(dirname "$(rustup which --toolchain nightly cargo)")
+    PATH="$nightly_bin:$PATH"
+    export PATH
+    cd fuzz
+    mkdir -p found/{{TARGET}}
+    # libFuzzer binaries are not debuggers: skip the runner's signing.
+    FERROS_RUNNER_SKIP=1 cargo fuzz run {{TARGET}} found/{{TARGET}} corpus/{{TARGET}} -- {{ARGS}}
+
 # Run the integration tests in crates/ferros-tests. They launch real fixture
 # processes under the debugger. On arm64 macOS the cargo runner
 # (scripts/cargo-test-runner.sh, see .cargo/config.toml) signs the test binary

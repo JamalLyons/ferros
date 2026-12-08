@@ -220,10 +220,12 @@ test:
 test-integration:
     #!/usr/bin/env sh
     set -eu
-    mkdir -p target && date +%s > target/test-integration.start
+    target_dir="${CARGO_TARGET_DIR:-target}"
+    target_dir="${target_dir%/}"
+    mkdir -p -- "$target_dir" && date +%s > "$target_dir/test-integration.start"
     watch() { "$@"; }
     if [ "$(uname -s)" = Darwin ]; then
-        watch() { sh tools/ferros-dev/run.sh reap --watch --prefix "${CARGO_TARGET_DIR:-target}" -- "$@"; }
+        watch() { sh tools/ferros-dev/run.sh reap --watch --prefix "$target_dir" -- "$@"; }
     fi
     if [ "$(uname -s)" = Darwin ] && [ -z "${FERROS_BIN:-}" ]; then
         # Ask cargo for the path, so a custom target dir or build target still works.
@@ -382,10 +384,13 @@ kill-fixtures:
 log-capture *ARGS:
     #!/usr/bin/env sh
     set -eu
-    start=target/test-integration.start
+    target_dir="${CARGO_TARGET_DIR:-target}"
+    target_dir="${target_dir%/}"
+    start="$target_dir/test-integration.start"
     [ -s "$start" ] || { echo "log-capture: $start is missing; run just test-integration first" >&2; exit 2; }
-    rm -rf target/log-capture
-    exec sh tools/ferros-dev/run.sh log-capture --since "$(cat "$start")" --out target/log-capture "$@"
+    out="$target_dir/log-capture"
+    rm -rf -- "$out"
+    exec sh tools/ferros-dev/run.sh log-capture --since "$(cat "$start")" --out "$out" "$@"
 
 # Preflight for debugging: signature and debugger entitlement on target/debug/ferros and the
 # cargo runner's signed copies, the system.privilege.taskport rule, Developer Tools access,
@@ -511,7 +516,8 @@ check:
         just test-integration
         exit 0
     fi
-    log_dir="target/check-logs"
+    target_dir="${CARGO_TARGET_DIR:-target}"
+    log_dir="${target_dir%/}/check-logs"
     mkdir -p "$log_dir"
     echo "Running all checks (logs in $log_dir)..."
     for step in fmt-check check-boundary public-api lint test test-integration; do

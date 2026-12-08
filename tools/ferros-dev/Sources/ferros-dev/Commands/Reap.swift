@@ -28,9 +28,10 @@ enum Reap {
         pre-remove must not abort over a fixture that cannot be killed.
 
         options:
-          --prefix <dir>  directory whose fixtures to kill (default: <this worktree>/target/).
-                          Matched as a whole directory: /a/wt/target never matches
-                          /a/wt2/target. Symlinks are resolved, as the process table does.
+          --prefix <dir>  directory whose fixtures to kill (default: $CARGO_TARGET_DIR
+                          or <this worktree>/target/). Matched as a whole directory:
+                          /a/wt/target never matches /a/wt2/target. Symlinks are
+                          resolved, as the process table does.
           --dry-run       print `would kill <pid> <path>` instead of killing
           --watch         run <command>, then report and kill the fixtures it leaked;
                           see `ferros-dev reap --watch --help`
@@ -126,13 +127,24 @@ enum Reap {
         return result
     }
 
-    /// The default prefix: `<top level of the worktree holding the current directory>/target/`.
-    static func defaultPrefix() -> String? {
-        let top = git(FileManager.default.currentDirectoryPath, "rev-parse", "--show-toplevel")
-        guard top.ok, !top.text.isEmpty else { return nil }
+    /// The default prefix: `CARGO_TARGET_DIR` when set and non-empty (relative paths resolved
+    /// against `cwd`, matching Cargo), else `<top level of the worktree>/target/`.
+    static func defaultPrefix(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        cwd: String = FileManager.default.currentDirectoryPath,
+        worktreeRoot: () -> String? = {
+            let top = git(FileManager.default.currentDirectoryPath, "rev-parse", "--show-toplevel")
+            return top.ok && !top.text.isEmpty ? top.text : nil
+        }
+    ) -> String? {
+        if let env = environment["CARGO_TARGET_DIR"], !env.isEmpty {
+            let path = env.hasPrefix("/") ? env : directoryPrefix(cwd) + env
+            return directoryPrefix(canonical(path))
+        }
+        guard let top = worktreeRoot(), !top.isEmpty else { return nil }
         // Resolve target/ itself, as `--prefix` and storage do: a symlinked target/ is
         // reported by the process table at its real path.
-        return directoryPrefix(canonical(directoryPrefix(top.text) + "target"))
+        return directoryPrefix(canonical(directoryPrefix(top) + "target"))
     }
 
     static func main(_ args: [String]) -> Int32 {

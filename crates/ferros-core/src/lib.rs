@@ -90,7 +90,9 @@ pub mod test_util
 
 pub use arch::Arch;
 pub use backend::{
-    Backend, BackendError, BackendResult, DetachMode, FaultKind, LaunchSpec, ResumeRequest, StopEvent, ThreadAction,
+    Backend, BackendError, BackendResult, CaptureEndpoints, CapturedStream, DetachMode, Environment, FaultKind,
+    ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioCapture, StdioSpec, StopEvent,
+    StreamProbe, ThreadAction,
 };
 pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointRequest, BreakpointState, WatchpointAccess};
 // Re-export commonly used types
@@ -104,4 +106,8 @@ pub use types::{
     Address, Architecture, BuildId, BuildIdentity, FloatingPointState, FrameId, FrameKind, FrameRegisters, FrameStatus,
     MemoryRegion, MemoryRegionId, ProcessId, RegisterId, Registers, SourceLocation, StackFrame, StackTrace, SymbolLanguage,
     SymbolName, SymbolSource, ThreadId, VectorRegisterValue,
+};
+pub use values::{
+    ChildKind, CompareOp, FormatOptions, LogMessage, MAX_PAGE, Path, PathError, Static, Unavailable, ValueChildren,
+    ValueCondition, ValueHandle, ValueLocation, ValueNode, Variable, VariableKind, VariableValue,
 };

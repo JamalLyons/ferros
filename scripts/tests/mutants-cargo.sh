@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests for scripts/mutants-cargo.sh with a fake cargo that records its arguments and
-# fails the stage named by FAKE_FAIL. No real cargo, nextest or codesign runs: FERROS_BIN
-# is preset so stage 2 builds nothing, and FERROS_MUTANTS_DEV is unset.
+# fails the stage named by FAKE_FAIL. No real cargo, nextest, codesign or ferros-dev runs:
+# FERROS_BIN is preset so nothing is built, and FERROS_MUTANTS_REAP=0.
 # Usage: just test-scripts
 #        sh scripts/tests/mutants-cargo.sh
 
@@ -12,29 +12,28 @@ wrapper="$script_dir/../mutants-cargo.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/mutants-cargo-test.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
 failures=0 cases=0
+fast='not package(ferros-tests) or binary(backend_mock) or binary(unwind_eh_frame)'
 
 cat >"$work/cargo" <<'EOF'
 #!/bin/sh
-printf '%s|skip=%s|bin=%s\n' "$*" "${FERROS_RUNNER_SKIP:-}" "${FERROS_BIN:-}" >>"$FAKE_CALLS"
+printf '%s|bin=%s\n' "$*" "${FERROS_BIN:-}" >>"$FAKE_CALLS"
 case "$*" in
-    *"-E not ("*) [ "${FAKE_FAIL:-}" = 2 ] && exit 100 ;;
-    *"-E "*) [ "${FAKE_FAIL:-}" = 1 ] && exit 100 ;;
+    *"-E not ("*) [ "${FAKE_FAIL:-}" = native ] && exit 100 ;;
+    *"-E "*) [ "${FAKE_FAIL:-}" = fast ] && exit 100 ;;
 esac
 exit 0
 EOF
 chmod +x "$work/cargo"
 
-# run NAME FAIL ARGS...: run the wrapper; sets $status, $calls (file) and $log (file).
+# run NAME FAIL ARGS...: run the wrapper; sets $status and $calls (file of cargo calls).
 run() {
     name=$1 fail=$2
     shift 2
-    calls="$work/$name.calls" log="$work/$name.log"
+    calls="$work/$name.calls"
     : >"$calls"
-    : >"$log"
     status=0
-    env -u FERROS_MUTANTS_DEV -u FERROS_RUNNER_SKIP FERROS_MUTANTS_CARGO="$work/cargo" FAKE_CALLS="$calls" \
-        FAKE_FAIL="$fail" FERROS_MUTANTS_LOG="$log" FERROS_BIN=/signed/ferros \
-        sh "$wrapper" "$@" 2>/dev/null || status=$?
+    FERROS_MUTANTS_CARGO="$work/cargo" FERROS_MUTANTS_REAP=0 FAKE_CALLS="$calls" FAKE_FAIL="$fail" \
+        FERROS_BIN=/signed/ferros sh "$wrapper" "$@" >/dev/null 2>&1 || status=$?
 }
 
 check() {
@@ -45,29 +44,24 @@ check() {
     fi
 }
 
-stages() { tr '\n' ' ' <"$log" | sed 's/ $//'; }
+run passthrough "" build --quiet
+check "non-test command passes through" "build --quiet|bin=/signed/ferros" "$(cat "$calls")"
 
-run passthrough 0 build --quiet
-check "non-test command passes through" "build --quiet|skip=|bin=/signed/ferros" "$(cat "$calls")"
-check "non-test command logs no stage" "" "$(stages)"
+run norun "" nextest run --no-run --workspace
+check "build phase passes through" "nextest run --no-run --workspace|bin=/signed/ferros" "$(cat "$calls")"
 
-run norun 0 nextest run --no-run --workspace
-check "build phase passes through" "nextest run --no-run --workspace|skip=|bin=/signed/ferros" "$(cat "$calls")"
+run fast_fail fast nextest run --workspace
+check "fast failure runs one stage" 1 "$(wc -l <"$calls" | tr -d ' ')"
+check "fast failure exit status" 100 "$status"
 
-run unit_fail 1 nextest run --verbose --workspace
-check "unit failure stops after stage 1" "stage 1" "$(stages)"
-check "unit failure exit status" 100 "$status"
-check "stage 1 skips the runner's signature checks" "skip=1" "$(sed -n '1s/.*|\(skip=[^|]*\)|.*/\1/p' "$calls")"
-check "stage 1 runs only the fast tests" 1 "$(grep -c -- '-E not package(ferros-tests) | not kind(test) | binary(backend_mock) | binary(unwind_eh_frame) --verbose --workspace' "$calls")"
-
-run native_fail 2 nextest run --workspace -- --exact name
-check "unit pass runs stage 2" "stage 1 stage 2" "$(stages)"
+run native_fail native nextest run --workspace -- --exact name
+check "fast stage, filter before test arguments" \
+    "nextest run --no-tests=pass -E $fast --workspace -- --exact name|bin=/signed/ferros" "$(sed -n 1p "$calls")"
+check "native stage runs the complement" \
+    "nextest run --no-tests=pass -E not ($fast) --workspace -- --exact name|bin=/signed/ferros" "$(sed -n 2p "$calls")"
 check "native failure exit status" 100 "$status"
-check "stage 2 runs the rest, test arguments last" \
-    "nextest run --no-tests=pass -E not (not package(ferros-tests) | not kind(test) | binary(backend_mock) | binary(unwind_eh_frame)) --workspace -- --exact name|skip=|bin=/signed/ferros" \
-    "$(sed -n 2p "$calls")"
 
-run pass 0 nextest run --workspace
+run pass "" nextest run --workspace
 check "both stages pass" 0 "$status"
 
 if [ "$failures" -ne 0 ]; then

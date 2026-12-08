@@ -9,6 +9,7 @@ use gimli::{
 
 use crate::error::Result as DebuggerResult;
 use crate::symbols::OwnedReader;
+use crate::symbols::frames::safe_address;
 use crate::types::{Address, FrameRegisters};
 
 /// Storage described by a variable's DWARF location.
@@ -117,9 +118,28 @@ pub(super) fn expression_at(
     if let Some(expression) = attribute.exprloc_value() {
         return Ok(Some(expression));
     }
+    if let AttributeValue::DebugLocListsIndex(index) = attribute
+        && index.0.checked_mul(usize::from(unit.encoding().format.word_size())).is_none()
+    {
+        return Err(gimli::Error::UnsupportedOffset.into());
+    }
+    let addr_size = usize::from(unit.encoding().address_size);
+    let valid_addr_index = |index: gimli::DebugAddrIndex<usize>| addr_size != 0 && index.0.checked_mul(addr_size).is_some();
     let mut list = unit.attr_locations(attribute)?.ok_or(Unavailable::UnsupportedLocation)?;
     let mut default = None;
     while let Some(raw) = list.next_raw()? {
+        match &raw {
+            RawLocListEntry::BaseAddressx { addr } if !valid_addr_index(*addr) => {
+                return Err(gimli::Error::UnsupportedOffset.into());
+            }
+            RawLocListEntry::StartxEndx { begin, end, .. } if !valid_addr_index(*begin) || !valid_addr_index(*end) => {
+                return Err(gimli::Error::UnsupportedOffset.into());
+            }
+            RawLocListEntry::StartxLength { begin, .. } if !valid_addr_index(*begin) => {
+                return Err(gimli::Error::UnsupportedOffset.into());
+            }
+            _ => {}
+        }
         if let RawLocListEntry::DefaultLocation { data } = raw {
             default = Some(data);
         } else if let Some(entry) = list.convert_raw(raw)?
@@ -255,7 +275,7 @@ where
                     evaluation.resume_with_relocated_address(self.runtime_address(address)?)?
                 }
                 EvaluationResult::RequiresIndexedAddress { index, relocate } => {
-                    let address = self.unit.address(index)?;
+                    let address = safe_address(self.unit.dwarf, self.unit.unit, index)?;
                     let address = if relocate { self.runtime_address(address)? } else { address };
                     evaluation.resume_with_indexed_address(address)?
                 }

@@ -192,7 +192,7 @@ impl LineIndex
                 }
             };
             let offset = unit_offset(&header);
-            let unit = match dwarf.unit(header) {
+            let unit = match super::frames::safe_unit(dwarf, header) {
                 Ok(unit) => unit,
                 Err(error) => {
                     index.skipped.push(SkippedDebugInfo::new(offset, "unit", error));
@@ -483,7 +483,9 @@ pub(super) fn render_file(
 
 fn attr_string(dwarf: &OwnedDwarf, unit: &Unit<OwnedReader>, value: AttributeValue<OwnedReader>) -> gimli::Result<String>
 {
-    Ok(dwarf.attr_string(unit, value)?.to_string_lossy()?.into_owned())
+    Ok(super::frames::safe_attr_string(dwarf, unit, value)?
+        .to_string_lossy()?
+        .into_owned())
 }
 
 fn push_path(path: &mut String, part: &str)

@@ -1,8 +1,8 @@
 //! DWARF call frame information (`.eh_frame` and `.debug_frame`) evaluation.
 
 use gimli::{
-    BaseAddresses, CfaRule, DebugFrame, EhFrame, EhFrameHdr, EhFrameOffset, EndianSlice, Register, RegisterRule,
-    RunTimeEndian, UnwindContext, UnwindSection,
+    BaseAddresses, CfaRule, DebugFrame, DwEhPe, EhFrame, EhFrameHdr, EhFrameOffset, EndianSlice, Reader as _, Register,
+    RegisterRule, RunTimeEndian, UnwindContext, UnwindSection, constants,
 };
 
 use super::{Cursor, LINK_REGISTER, MemoryAccess, StackUnwinder, UnwindStep, general_bit, return_register};
@@ -130,14 +130,25 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
     ) -> Option<UnwindStep>
     {
         let (_, hdr_bytes) = image.eh_frame_hdr_section()?;
-        let header = EhFrameHdr::new(hdr_bytes, image.endian())
-            .parse(bases, self.arch.architecture().pointer_size_bytes())
-            .ok()?;
+        let pointer_size = self.arch.architecture().pointer_size_bytes();
+        // Guard against `gimli::EhHdrTable::lookup` overflowing `(fde_count / 2) * row_size`
+        // when a corrupt header claims more entries than the section can hold.
+        if !eh_frame_hdr_table_fits(hdr_bytes, image.endian(), pointer_size) {
+            return None;
+        }
+        let header = EhFrameHdr::new(hdr_bytes, image.endian()).parse(bases, pointer_size).ok()?;
         let table = header.table()?;
-        let mut ctx = UnwindContext::<usize>::new();
-        let row = table
-            .unwind_info_for_address(section, bases, &mut ctx, lookup.value(), EhFrame::cie_from_offset)
+        let fde_ptr = table.lookup(lookup.value(), bases).ok()?;
+        let fde_addr = fde_ptr.direct().ok()?;
+        let eh_frame_ptr = header.eh_frame_ptr().direct().ok()?;
+        let offset = usize::try_from(fde_addr.checked_sub(eh_frame_ptr)?).ok()?;
+        let fde = section
+            .partial_fde_from_offset(bases, EhFrameOffset(offset))
+            .ok()?
+            .parse(EhFrame::cie_from_offset)
             .ok()?;
+        let mut ctx = UnwindContext::<usize>::new();
+        let row = fde.unwind_info_for_address(section, bases, &mut ctx, lookup.value()).ok()?;
         self.apply_row(cursor, row, cfa)
     }
 
@@ -239,6 +250,67 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
 }
 
 // ---- Tests ----
+/// Return whether `.eh_frame_hdr`'s declared `fde_count` and fixed-width table encoding
+/// fit inside the remaining bytes of `hdr_bytes`. This prevents `gimli::EhHdrTable::lookup`
+/// from overflowing `(fde_count / 2) * row_size` on a corrupt header.
+fn eh_frame_hdr_table_fits(hdr_bytes: &[u8], endian: RunTimeEndian, pointer_size: u8) -> bool
+{
+    let mut reader = EndianSlice::new(hdr_bytes, endian);
+    let Ok(1) = reader.read_u8() else { return false };
+    let Ok(eh_frame_ptr_enc) = reader.read_u8().map(DwEhPe) else {
+        return false;
+    };
+    let Ok(fde_count_enc) = reader.read_u8().map(DwEhPe) else {
+        return false;
+    };
+    let Ok(table_enc) = reader.read_u8().map(DwEhPe) else {
+        return false;
+    };
+    if eh_frame_ptr_enc == constants::DW_EH_PE_omit
+        || fde_count_enc == constants::DW_EH_PE_omit
+        || table_enc == constants::DW_EH_PE_omit
+    {
+        return false;
+    }
+    if skip_eh_pointer_value(&mut reader, eh_frame_ptr_enc, pointer_size).is_err() {
+        return false;
+    }
+    let Ok(fde_count) = read_eh_encoded_u64(&mut reader, fde_count_enc, pointer_size) else {
+        return false;
+    };
+    let row_size: u64 = match table_enc.format() {
+        constants::DW_EH_PE_sdata2 | constants::DW_EH_PE_udata2 => 4,
+        constants::DW_EH_PE_sdata4 | constants::DW_EH_PE_udata4 => 8,
+        constants::DW_EH_PE_sdata8 | constants::DW_EH_PE_udata8 => 16,
+        _ => return false,
+    };
+    fde_count
+        .checked_mul(row_size)
+        .is_some_and(|table_bytes| table_bytes <= reader.len() as u64)
+}
+
+fn skip_eh_pointer_value(reader: &mut EndianSlice<'_, RunTimeEndian>, enc: DwEhPe, pointer_size: u8) -> gimli::Result<()>
+{
+    let _ = read_eh_encoded_u64(reader, enc, pointer_size)?;
+    Ok(())
+}
+
+fn read_eh_encoded_u64(reader: &mut EndianSlice<'_, RunTimeEndian>, enc: DwEhPe, pointer_size: u8) -> gimli::Result<u64>
+{
+    match enc.format() {
+        constants::DW_EH_PE_absptr => reader.read_address(pointer_size),
+        constants::DW_EH_PE_uleb128 => reader.read_uleb128(),
+        constants::DW_EH_PE_udata2 => reader.read_u16().map(u64::from),
+        constants::DW_EH_PE_udata4 => reader.read_u32().map(u64::from),
+        constants::DW_EH_PE_udata8 => reader.read_u64(),
+        constants::DW_EH_PE_sleb128 => reader.read_sleb128().map(i64::cast_unsigned),
+        constants::DW_EH_PE_sdata2 => reader.read_i16().map(|v| i64::from(v).cast_unsigned()),
+        constants::DW_EH_PE_sdata4 => reader.read_i32().map(|v| i64::from(v).cast_unsigned()),
+        constants::DW_EH_PE_sdata8 => reader.read_i64().map(i64::cast_unsigned),
+        _ => Err(gimli::Error::UnknownPointerEncoding(enc)),
+    }
+}
+
 #[cfg(test)]
 mod tests
 {

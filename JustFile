@@ -220,11 +220,12 @@ test:
         cargo test $doc_quiet_flag --workspace --exclude ferros-tests --all-features --doc
     fi
 
-# Fuzz one cargo-fuzz target in fuzz/ (dap_frame, rpc_line) on nightly until stopped or
-# a crash; extra ARGS go to libFuzzer (`just fuzz dap_frame -max_total_time=60`). It
-# starts from the checked-in seeds in fuzz/corpus/<target>, which `just test` replays on
-# stable, and writes new inputs to fuzz/found/<target> (ignored); copy a crash's input
-# from fuzz/artifacts/<target> into the corpus with its fix.
+# Fuzz one cargo-fuzz target in fuzz/ (dap_frame, rpc_line, dwarf_symbols, dwarf_types,
+# dwarf_locations, unwind_eh_frame) on nightly until stopped or a crash; extra ARGS go to
+# libFuzzer (`just fuzz dap_frame -max_total_time=60`). It starts from the checked-in seeds
+# in fuzz/corpus/<target>, which `just test` replays on stable, and writes new inputs to
+# fuzz/found/<target> (ignored); copy a crash's input from fuzz/artifacts/<target> into the
+# corpus with its fix.
 # Needs `brew install cargo-fuzz` and `rustup toolchain install nightly`.
 fuzz TARGET *ARGS:
     #!/usr/bin/env sh

@@ -61,6 +61,7 @@ dependencies = [
 name = "ferros-fuzz"
 version = "0.0.0"
 dependencies = [
+ "ferros-core",
  "ferros-protocol",
  "libfuzzer-sys",
  "serde",

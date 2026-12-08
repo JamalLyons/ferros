@@ -73,6 +73,7 @@ use gimli::{
     UnitHeader, UnitSectionOffset, UnitType, constants,
 };
 
+use super::frames::{checked_die_ranges, safe_attr_address};
 use super::image::BinaryImage;
 use super::lines::{LineIndex, SkippedDebugInfo, warn_skipped};
 use super::{OwnedDwarf, OwnedReader, SourceLookupError};
@@ -183,7 +184,7 @@ impl FunctionIndex
             let base = base.0;
             let offset = Some(base as u64);
             // A unit whose line-program header does not parse still has readable functions.
-            let unit = match dwarf.unit(header.clone()).or_else(|_| unit_without_lines(dwarf, header)) {
+            let unit = match super::frames::safe_unit(dwarf, header.clone()).or_else(|_| unit_without_lines(dwarf, header)) {
                 Ok(unit) => unit,
                 Err(error) => {
                     skipped.push(SkippedDebugInfo::new(offset, "unit", error));
@@ -390,7 +391,7 @@ pub(super) fn unit_without_lines(dwarf: &OwnedDwarf, header: UnitHeader<OwnedRea
         }
     }
     if let Some(value) = low_pc
-        && let Some(address) = dwarf.attr_address(&unit, value)?
+        && let Some(address) = safe_attr_address(dwarf, &unit, value)?
     {
         unit.low_pc = address;
     }
@@ -523,8 +524,7 @@ fn function_code(
 ) -> gimli::Result<Option<FunctionCode>>
 {
     let mut ranges = Vec::new();
-    let mut iter = dwarf.die_ranges(unit, entry)?;
-    while let Some(range) = iter.next()? {
+    for range in checked_die_ranges(gimli::UnitRef::new(dwarf, unit), entry)? {
         if range.begin != 0 && range.begin < range.end {
             ranges.push(range);
         }
@@ -547,7 +547,7 @@ fn function_code(
         let Some(value) = entry.attr_value(name)? else {
             continue;
         };
-        let start = match (dwarf.attr_address(unit, value.clone())?, value.udata_value()) {
+        let start = match (safe_attr_address(dwarf, unit, value.clone())?, value.udata_value()) {
             (Some(address), _) => Some(address),
             // DWARF 5 allows a constant `DW_AT_entry_pc`: an offset from the beginning
             // address of the function.
@@ -575,7 +575,7 @@ fn entry_base(
 ) -> gimli::Result<u64>
 {
     if let Some(value) = entry.attr_value(constants::DW_AT_low_pc)?
-        && let Some(address) = dwarf.attr_address(unit, value)?
+        && let Some(address) = safe_attr_address(dwarf, unit, value)?
     {
         return Ok(address);
     }
@@ -761,7 +761,9 @@ fn strip_generics(segment: &str) -> Option<String>
 
 fn attr_string(dwarf: &OwnedDwarf, unit: &Unit<OwnedReader>, value: AttributeValue<OwnedReader>) -> gimli::Result<String>
 {
-    Ok(dwarf.attr_string(unit, value)?.to_string_lossy()?.into_owned())
+    Ok(super::frames::safe_attr_string(dwarf, unit, value)?
+        .to_string_lossy()?
+        .into_owned())
 }
 
 // ---- impl BinaryImage ----

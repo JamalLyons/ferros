@@ -126,7 +126,7 @@ impl StaticIndex
             let Some(start) = header.offset().as_debug_info_offset().map(|offset| offset.0) else {
                 continue;
             };
-            match dwarf.unit(header) {
+            match crate::symbols::frames::safe_unit(dwarf, header) {
                 Ok(unit) => index.index_unit(dwarf, &unit, start),
                 Err(error) => index.skipped.push(SkippedDebugInfo::new(Some(start as u64), "unit", error)),
             }
@@ -301,7 +301,7 @@ fn static_address(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> Opt
     let mut operations = expression.operations(unit.encoding());
     let address = match operations.next().ok()?? {
         Operation::Address { address } => address,
-        Operation::AddressIndex { index } => dwarf.address(unit, index).ok()?,
+        Operation::AddressIndex { index } => crate::symbols::frames::safe_address(dwarf, unit, index).ok()?,
         _ => return None,
     };
     operations.next().ok()?.is_none().then_some(address)
@@ -313,7 +313,11 @@ fn static_address(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> Opt
 fn demangled_linkage_name(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> Option<String>
 {
     let value = entry.attr_value(constants::DW_AT_linkage_name).ok()??;
-    let raw = dwarf.attr_string(unit, value).ok()?.to_string_lossy().ok()?.into_owned();
+    let raw = crate::symbols::frames::safe_attr_string(dwarf, unit, value)
+        .ok()?
+        .to_string_lossy()
+        .ok()?
+        .into_owned();
     if !raw.starts_with("_R") {
         return None;
     }
@@ -324,7 +328,11 @@ fn demangled_linkage_name(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>
 fn own_name(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> gimli::Result<Option<String>>
 {
     match entry.attr_value(constants::DW_AT_name)? {
-        Some(value) => Ok(Some(dwarf.attr_string(unit, value)?.to_string_lossy()?.into_owned())),
+        Some(value) => Ok(Some(
+            crate::symbols::frames::safe_attr_string(dwarf, unit, value)?
+                .to_string_lossy()?
+                .into_owned(),
+        )),
         None => Ok(None),
     }
 }

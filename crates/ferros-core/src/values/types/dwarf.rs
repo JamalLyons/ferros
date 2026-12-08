@@ -101,7 +101,7 @@ pub(super) fn unit_release(dwarf: &OwnedDwarf, unit: &Unit) -> Option<RustReleas
     let mut entries = unit.entries();
     let (_, root) = entries.next_dfs().ok()??;
     let producer = root.attr_value(constants::DW_AT_producer).ok()??;
-    let producer = dwarf.attr_string(unit, producer).ok()?;
+    let producer = crate::symbols::frames::safe_attr_string(dwarf, unit, producer).ok()?;
     RustRelease::from_producer(&producer.to_string_lossy().ok()?)
 }
 
@@ -113,7 +113,7 @@ fn vtable_address(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> Opt
     let mut operations = expression.operations(unit.encoding());
     let address = match operations.next().ok()?? {
         gimli::Operation::Address { address } => address,
-        gimli::Operation::AddressIndex { index } => dwarf.address(unit, index).ok()?,
+        gimli::Operation::AddressIndex { index } => crate::symbols::frames::safe_address(dwarf, unit, index).ok()?,
         _ => return None,
     };
     (address != 0 && operations.next().ok()?.is_none()).then_some(address)
@@ -228,7 +228,11 @@ pub(super) const fn qualified(qualifier: Qualifier, target: Option<TypeId>) -> T
 pub(super) fn own_name(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> gimli::Result<Option<String>>
 {
     match entry.attr_value(constants::DW_AT_name)? {
-        Some(value) => Ok(Some(dwarf.attr_string(unit, value)?.to_string_lossy()?.into_owned())),
+        Some(value) => Ok(Some(
+            crate::symbols::frames::safe_attr_string(dwarf, unit, value)?
+                .to_string_lossy()?
+                .into_owned(),
+        )),
         None => Ok(None),
     }
 }

@@ -81,7 +81,7 @@ impl FrameIndex
                 UnitType::Partial => false,
                 _ => true,
             };
-            let unit = match dwarf.unit(header.clone()).or_else(|_| unit_without_lines(dwarf, header)) {
+            let unit = match safe_unit(dwarf, header.clone()).or_else(|_| unit_without_lines(dwarf, header)) {
                 Ok(unit) => unit,
                 Err(error) => {
                     tracing::debug!(unit = offset.0, %error, "skipping unreadable frame unit");
@@ -228,7 +228,7 @@ impl FrameIndex
             let Some(raw) = entry
                 .attr_value(name)
                 .map_err(at_die)?
-                .and_then(|attr| unit.attr_string(attr).ok())
+                .and_then(|attr| safe_attr_string(unit.dwarf, unit.unit, attr).ok())
             else {
                 return Ok(None);
             };
@@ -313,27 +313,158 @@ fn preferred_ranges(unit: Unit<'_>, die: &Die<'_, '_>) -> gimli::Result<impl Ite
     Ok(ranges.into_iter().chain(bounds))
 }
 
+/// Guard against `gimli::Unit::new` overflowing `index * address_size` inside
+/// `DebugAddr::get_address` when a compilation unit root DIE carries a `DW_FORM_addrx*`
+/// attribute with an overflowing index.
+pub(crate) fn safe_unit(
+    dwarf: &OwnedDwarf,
+    header: gimli::UnitHeader<OwnedReader>,
+) -> gimli::Result<gimli::Unit<OwnedReader>>
+{
+    let abbrevs = dwarf.abbreviations(&header)?;
+    let mut cursor = header.entries(&abbrevs);
+    if cursor.next_dfs()?.is_some()
+        && let Some(root) = cursor.current()
+    {
+        let addr_size = usize::from(header.address_size());
+        let word_size = usize::from(header.format().word_size());
+        let mut attrs = root.attrs();
+        while let Some(attr) = attrs.next()? {
+            match attr.value() {
+                AttributeValue::DebugAddrIndex(index) if addr_size == 0 || index.0.checked_mul(addr_size).is_none() => {
+                    return Err(gimli::Error::UnsupportedOffset);
+                }
+                AttributeValue::DebugStrOffsetsIndex(index) if index.0.checked_mul(word_size).is_none() => {
+                    return Err(gimli::Error::UnsupportedOffset);
+                }
+                _ => {}
+            }
+        }
+    }
+    dwarf.unit(header)
+}
+
+/// Guard against `gimli::DebugStrOffsets::get_str_offset` overflowing `index * word_size`
+/// on `DW_FORM_strx*` attributes in malformed DWARF.
+pub(crate) fn safe_attr_string(
+    dwarf: &OwnedDwarf,
+    unit: &gimli::Unit<OwnedReader>,
+    attr: AttributeValue<OwnedReader>,
+) -> gimli::Result<OwnedReader>
+{
+    if let AttributeValue::DebugStrOffsetsIndex(index) = attr
+        && index.0.checked_mul(usize::from(unit.encoding().format.word_size())).is_none()
+    {
+        return Err(gimli::Error::UnsupportedOffset);
+    }
+    dwarf.attr_string(unit, attr)
+}
+
+/// Guard against `gimli::DebugAddr::get_address` overflowing `index * address_size` on
+/// malformed DWARF.
+pub(crate) fn safe_address(
+    dwarf: &OwnedDwarf,
+    unit: &gimli::Unit<OwnedReader>,
+    index: gimli::DebugAddrIndex<usize>,
+) -> gimli::Result<u64>
+{
+    let addr_size = usize::from(unit.encoding().address_size);
+    if addr_size == 0 || index.0.checked_mul(addr_size).is_none() {
+        return Err(gimli::Error::UnsupportedOffset);
+    }
+    dwarf.address(unit, index)
+}
+
+/// Guard against `gimli::Dwarf::attr_address` overflowing `index * address_size` on
+/// `DW_FORM_addrx*` attributes in malformed DWARF.
+pub(crate) fn safe_attr_address(
+    dwarf: &OwnedDwarf,
+    unit: &gimli::Unit<OwnedReader>,
+    attr: AttributeValue<OwnedReader>,
+) -> gimli::Result<Option<u64>>
+{
+    if let AttributeValue::DebugAddrIndex(index) = attr {
+        return safe_address(dwarf, unit, index).map(Some);
+    }
+    dwarf.attr_address(unit, attr)
+}
+
+/// Like `gimli::Dwarf::die_ranges`, but uses `checked_add` for `DW_AT_low_pc + DW_AT_high_pc`
+/// and guards against overflowing `DW_FORM_addrx` / `DW_FORM_rnglistx` indices.
+pub(crate) fn checked_die_ranges(unit: Unit<'_>, die: &Die<'_, '_>) -> gimli::Result<Vec<Range>>
+{
+    let mut low_pc = None;
+    let mut high_pc = None;
+    let mut size = None;
+    let mut attrs = die.attrs();
+    while let Some(attr) = attrs.next()? {
+        match attr.name() {
+            gimli::DW_AT_low_pc => {
+                low_pc = Some(
+                    safe_attr_address(unit.dwarf, unit.unit, attr.value())?.ok_or(gimli::Error::UnsupportedAttributeForm)?,
+                );
+            }
+            gimli::DW_AT_high_pc => match attr.value() {
+                AttributeValue::Udata(val) => size = Some(val),
+                value => {
+                    high_pc = Some(
+                        safe_attr_address(unit.dwarf, unit.unit, value)?.ok_or(gimli::Error::UnsupportedAttributeForm)?,
+                    );
+                }
+            },
+            gimli::DW_AT_ranges => {
+                if let AttributeValue::DebugRngListsIndex(index) = attr.value()
+                    && index.0.checked_mul(usize::from(unit.encoding().format.word_size())).is_none()
+                {
+                    return Err(gimli::Error::UnsupportedOffset);
+                }
+                if let Some(mut iter) = unit.attr_ranges(attr.value())? {
+                    let mut ranges = Vec::new();
+                    while let Some(range) = iter.next()? {
+                        ranges.push(range);
+                    }
+                    return Ok(ranges);
+                }
+            }
+            _ => {}
+        }
+    }
+    let range = low_pc.and_then(|begin| {
+        let end = match size {
+            Some(size) => begin.checked_add(size),
+            None => high_pc,
+        };
+        end.map(|end| Range { begin, end })
+    });
+    Ok(range.into_iter().collect())
+}
+
 /// Read a range list or bounds. A low PC may just supply the range-list base.
 /// Checked addition skips tombstones with an overflowing size.
 fn die_ranges(unit: Unit<'_>, die: &Die<'_, '_>) -> gimli::Result<(Vec<Range>, Option<Range>)>
 {
-    if let Some(attr) = die.attr_value(gimli::DW_AT_ranges)?
-        && let Some(mut iter) = unit.attr_ranges(attr)?
-    {
-        let mut ranges = Vec::new();
-        while let Some(range) = iter.next()? {
-            if range.begin < range.end {
-                ranges.push(range);
-            }
+    if let Some(attr) = die.attr_value(gimli::DW_AT_ranges)? {
+        if let AttributeValue::DebugRngListsIndex(index) = attr
+            && index.0.checked_mul(usize::from(unit.encoding().format.word_size())).is_none()
+        {
+            return Err(gimli::Error::UnsupportedOffset);
         }
-        return Ok((ranges, None));
+        if let Some(mut iter) = unit.attr_ranges(attr)? {
+            let mut ranges = Vec::new();
+            while let Some(range) = iter.next()? {
+                if range.begin < range.end {
+                    ranges.push(range);
+                }
+            }
+            return Ok((ranges, None));
+        }
     }
     let bounds = match (die.attr_value(gimli::DW_AT_low_pc)?, die.attr_value(gimli::DW_AT_high_pc)?) {
         (Some(low), Some(high)) => {
-            if let Some(begin) = unit.attr_address(low)? {
+            if let Some(begin) = safe_attr_address(unit.dwarf, unit.unit, low)? {
                 let end = match high {
                     AttributeValue::Udata(size) => begin.checked_add(size),
-                    address => unit.attr_address(address)?,
+                    address => safe_attr_address(unit.dwarf, unit.unit, address)?,
                 };
                 end.filter(|&end| begin < end).map(|end| Range { begin, end })
             } else {

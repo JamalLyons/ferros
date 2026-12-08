@@ -54,6 +54,51 @@
 //! process: through which libraries and entry points a thread leaves frames without
 //! returning (unwinder resumes, `longjmp`), and how a signal trampoline's saved register
 //! state is found. A platform crate implements it; `ferros-core` names no system library.
+//!
+//! ## Example
+//!
+//! A session workflow over the scripted `backend::mock::MockBackend` (built with the
+//! `test-util` feature; a platform crate supplies the real backend, such as
+//! `ferros_macos::new_session` on macOS): launch, plant a breakpoint, run to it, read
+//! registers, and run to the exit.
+//!
+//! ```
+//! use ferros_core::backend::mock::{MockBackend, MockStop, arm64_registers};
+//! use ferros_core::objfile::mock::MockObjectFormat;
+//! use ferros_core::{
+//!     Address, BreakpointLocation, LaunchSpec, Session, SessionState, StopEvent, ThreadId,
+//! };
+//!
+//! let thread = ThreadId(1);
+//! let code = Address::new(0x1_0000_0000);
+//! let mut registers = arm64_registers();
+//! registers.pc = code;
+//! let mock = MockBackend::new()
+//!     .with_thread(thread, registers)
+//!     .with_region(code, "r-x", vec![0; 0x40]);
+//! let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+//!
+//! session.launch(&LaunchSpec::new("/bin/prog")).unwrap();
+//! assert_eq!(session.state(), SessionState::Stopped);
+//!
+//! let site = code + 8;
+//! session
+//!     .set_breakpoint(BreakpointLocation::Address(site))
+//!     .unwrap();
+//! let hit = StopEvent::Breakpoint { thread, pc: site };
+//! mock.script(MockStop::new(hit.clone()).set_pc(thread, site));
+//! session.resume().unwrap();
+//! assert_eq!(session.wait(None).unwrap(), Some(hit));
+//! assert_eq!(session.read_registers().unwrap().pc, site);
+//!
+//! mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+//! session.resume().unwrap();
+//! assert_eq!(
+//!     session.wait(None).unwrap(),
+//!     Some(StopEvent::Exited { code: 0 })
+//! );
+//! assert_eq!(session.state(), SessionState::Exited);
+//! ```
 
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]

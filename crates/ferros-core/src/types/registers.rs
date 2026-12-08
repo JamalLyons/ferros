@@ -102,8 +102,9 @@ pub enum Arm64Register
 {
     /// General-purpose register X0-X30
     ///
-    /// The value must be between 0 and 30 (inclusive). Values outside this range
-    /// may cause undefined behavior when used with `Registers::get()` or `Registers::set()`.
+    /// Valid indices are 0 to 30 (inclusive). For an index outside that range, or one past
+    /// the end of [`Registers::general`], [`Registers::get`] and [`Registers::set`] return
+    /// `None`.
     X(u8),
 }
 

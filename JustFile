@@ -529,6 +529,7 @@ score-pr PR *ARGS:
 test-scripts:
     @sh scripts/tests/score-pr.sh
     @sh scripts/tests/dwarfdump.sh
+    @sh scripts/tests/mutants-cargo.sh
 
 # Run the pre-commit checks from AGENTS.md (changes no tracked file; step logs
 # go to target/check-logs/; use `just fmt` to format). test-tools (Swift) runs on macOS only.

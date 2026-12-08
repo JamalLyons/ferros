@@ -72,5 +72,7 @@ stage() {
     fi
 }
 
-stage fast "$@" --no-tests=pass -E "$fast"
-stage native "$@" --no-tests=pass -E "not ($fast)"
+# Put the filter right after `nextest run`: arguments after a `--` go to the test binaries.
+shift 2
+stage fast nextest run --no-tests=pass -E "$fast" "$@" || exit $?
+stage native nextest run --no-tests=pass -E "not ($fast)" "$@"

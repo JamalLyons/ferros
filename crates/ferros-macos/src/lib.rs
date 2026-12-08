@@ -218,6 +218,7 @@ pub mod threads;
 pub mod types;
 
 pub use file_identity::unix_file_identity;
+pub use launch::PipeCapture;
 pub use macho::{DebugInfoOptions, MachOFormat};
 pub use runtime::MacOSRuntime;
 pub use task::MacOSBackend;

@@ -4,16 +4,10 @@
 
 use std::time::Duration;
 
-use ferros_core::{BreakpointLocation, BreakpointRequest, Session, StopEvent};
+use ferros_core::{BreakpointRequest, Session, StopEvent};
 use ferros_tests::{Fixture, fixture, harness};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// The fixture's markers are in its C source, which `marker_source` finds.
-fn location(fixture: &Fixture, marker: &str) -> BreakpointLocation
-{
-    let (file, line) = fixture.marker_source(marker);
-    BreakpointLocation::Line { file, line }
-}
 
 fn stop(session: &mut Session) -> StopEvent
 {
@@ -40,7 +34,9 @@ fn finish_in_main(session: &mut Session, fixture: &Fixture)
         "private breakpoints leaked: {:?}",
         session.breakpoints()
     );
-    let after = session.set_breakpoint(location(fixture, "after_jump")).expect("after jump");
+    let after = session
+        .set_breakpoint(fixture.marker_location("after_jump"))
+        .expect("after jump");
     session.resume().expect("continue");
     assert!(matches!(stop(session), StopEvent::Breakpoint { .. }));
     assert_eq!(session.breakpoint_hit().expect("hit").id, after);
@@ -110,7 +106,7 @@ fn a_handler_that_leaves_by_siglongjmp_gives_up_its_rendezvous()
         let original = d
             .add_breakpoint(BreakpointRequest::Software { address: pc })
             .expect("break at signal pc");
-        let handler = d.set_breakpoint(location(&fixture, "in_handler")).expect("in handler");
+        let handler = d.set_breakpoint(fixture.marker_location("in_handler")).expect("in handler");
         d.resume_with_signal().expect("pass SIGUSR1 through step-resume");
         assert!(matches!(stop(&mut d), StopEvent::Breakpoint { .. }));
         assert_eq!(d.breakpoint_hit().expect("handler hit").id, handler);

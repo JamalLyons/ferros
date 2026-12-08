@@ -19,8 +19,6 @@ use serde_json::{Value, json};
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const LIBRARY_FILE: &str = "libdlopen_lib.dylib";
 
-/// The 1-based line of marker `name` in the fixture's source file `file` (`lib.rs` or
-/// `main.rs`).
 fn marker(file: &str, name: &str) -> u32
 {
     fixture!("dlopen_lib").marker_line_in(&format!("dlopen_lib/{file}"), name)

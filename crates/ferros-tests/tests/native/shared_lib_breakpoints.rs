@@ -44,9 +44,6 @@ fn continue_to_breakpoint(d: &mut Debuggee)
     }
 }
 
-/// `main`'s marker where the library is mapped; tests run to it before breaking there.
-const IN_MAIN: &str = "before_call";
-
 /// Resume from `main` to `location` in the library, and check the stop: it is at the
 /// marker `in_exported` of `lib.rs` in `shared_lib::exported_fn`, and the backtrace shows
 /// that frame, then `shared_lib_entry` in the library, then `main` in the executable.
@@ -147,7 +144,7 @@ fn a_function_breakpoint_stops_in_a_shared_library()
 {
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let mut d = t.launch_to_marker(&fixture, IN_MAIN);
+        let mut d = t.launch_to_marker(&fixture, "before_call");
         stops_in_the_library(
             &fixture,
             &mut d,
@@ -162,7 +159,7 @@ fn a_line_breakpoint_stops_in_a_shared_library()
 {
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let mut d = t.launch_to_marker(&fixture, IN_MAIN);
+        let mut d = t.launch_to_marker(&fixture, "before_call");
         stops_in_the_library(
             &fixture,
             &mut d,
@@ -183,7 +180,7 @@ fn the_repl_names_the_library_of_a_site()
     let _ = transcript::ferros_bin();
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let before_call = fixture.marker_line(IN_MAIN);
+        let before_call = marker("main.rs", "before_call");
         let in_exported = marker("lib.rs", "in_exported");
         let break_main = format!("break shared_lib/main.rs:{before_call}");
         let break_line = format!("break lib.rs:{in_exported}");
@@ -268,7 +265,7 @@ fn json_sites_name_their_library()
     let _ = transcript::ferros_bin();
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let break_main = format!("break shared_lib/main.rs:{}", fixture.marker_line(IN_MAIN));
+        let break_main = format!("break shared_lib/main.rs:{}", marker("main.rs", "before_call"));
         let commands = vec![break_main.as_str(), "continue", "break shared_lib::exported_fn"];
         let tag = t.tag();
         let run = transcript::launch_batch_with(&tag, &fixture, &["--json"], &[], &commands, None);
@@ -310,7 +307,7 @@ fn resolution_opens_no_system_image()
             inner: MachOFormat::shared(),
             opened: opened.clone(),
         }));
-        d.run_to_marker(&fixture, IN_MAIN);
+        d.run_to_marker(&fixture, "before_call");
         let images = d.images().expect("images");
         let system = images
             .iter()

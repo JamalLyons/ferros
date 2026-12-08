@@ -20,4 +20,4 @@ mod toolchain_dir;
 #[cfg(target_os = "macos")]
 pub mod transcript;
 
-pub use fixture::{Fixture, MarkerError, find_marker, markers};
+pub use fixture::{Fixture, MarkerError, find_marker, marker_names};

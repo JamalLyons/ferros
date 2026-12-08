@@ -15,7 +15,7 @@ use ferros_core::objfile::{DWARF_SECTIONS, SectionId};
 use ferros_core::symbols::{BinaryImage, FunctionAddress, ImageDescriptor, SourceLookupError};
 use ferros_core::{Address, SymbolCache};
 use ferros_macos::{DebugInfoOptions, MachOFormat};
-use ferros_tests::{Fixture, fixture, harness, markers, scratch};
+use ferros_tests::{Fixture, fixture, harness, marker_names, scratch};
 use object::{Object, ObjectSection, ObjectSegment, ObjectSymbol, SymbolKind};
 
 /// Every fixture binary. `fixture!` needs a literal name, so the table is written out;
@@ -127,6 +127,12 @@ fn source(fixture: &Fixture) -> String
     fs::read_to_string(fixture.source_path()).expect("read fixture source")
 }
 
+/// Marker names of a fixture source, in file order.
+fn markers(source: &str) -> Vec<String>
+{
+    marker_names(source).into_iter().map(str::to_owned).collect()
+}
+
 /// Name of the closest `fn` declared at or above 1-based `line`.
 fn enclosing_function(source: &str, line: u32) -> String
 {
@@ -222,7 +228,7 @@ fn every_marker_resolves_inside_its_function_and_maps_back()
         let text = source(&fixture);
         let query = source_query(&fixture);
         for marker in markers(&text) {
-            let line = fixture.marker_line(marker);
+            let line = fixture.marker_line(&marker);
             let function = enclosing_function(&text, line);
             let at = format!("{}:{marker}", fixture.name());
             let found = image
@@ -456,7 +462,7 @@ fn lookups_after_first_load_take_under_a_second()
         // The first lookup builds the index; time every later one.
         let _ = image.line_addresses(&query, 1);
         for marker in markers(&text) {
-            let line = fixture.marker_line(marker);
+            let line = fixture.marker_line(&marker);
             let started = Instant::now();
             let found = image.line_addresses(&query, line).expect("marker");
             assert!(
@@ -884,7 +890,7 @@ fn one_unreadable_unit_does_not_hide_the_others()
         assert_eq!(found.addresses, entries, "one line site per instantiation");
 
         for marker in markers(&source(&fixture)) {
-            let line = fixture.marker_line(marker);
+            let line = fixture.marker_line(&marker);
             let expected = intact.line_addresses(&query, line).expect("intact marker");
             let found = image.line_addresses(&query, line).expect("unaffected marker");
             assert_eq!(found.line, line, "{marker}");
@@ -925,7 +931,7 @@ fn functions_resolve_without_readable_line_programs()
         "only the line index skips units: {skipped:?}"
     );
     assert!(matches!(
-        image.line_addresses(&source_query(&fixture), fixture.marker_line(markers(&source(&fixture))[0])),
+        image.line_addresses(&source_query(&fixture), fixture.marker_line(&markers(&source(&fixture))[0])),
         Err(SourceLookupError::UnknownFile { .. })
     ));
     for name in FUNCTIONS {

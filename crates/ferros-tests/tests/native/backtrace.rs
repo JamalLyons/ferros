@@ -1253,8 +1253,9 @@ fn backtrace_through_a_static_shared_cache_function_names_it()
 {
     harness::run(|t| {
         let fixture = fixture!("pthread_once");
+        let mut d = t.launch(&fixture);
         let in_init = fixture.marker_line("in_init");
-        let mut d = t.launch_to_marker(&fixture, "in_init");
+        d.run_to_marker(&fixture, "in_init");
 
         let frames = d.stack_trace(MAX_FRAMES).expect("stack trace");
         assert_sane(&mut d, &frames);

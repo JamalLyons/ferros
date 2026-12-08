@@ -474,6 +474,10 @@ docs:
     @echo "Building and opening documentation..."
     @cargo doc --workspace --open --no-deps
 
+# Build rustdoc with warnings denied (broken intra-doc links fail), as CI does
+doc-check:
+    @RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --quiet
+
 # Build documentation without opening
 docs-build:
     @echo "Building documentation..."
@@ -493,26 +497,26 @@ score-pr PR *ARGS:
 test-scripts:
     @sh scripts/tests/score-pr.sh
 
-# Run the six pre-commit checks from AGENTS.md (changes no tracked file; step logs
-# go to target/check-logs/; use `just fmt` to format)
+# Run the pre-commit checks from AGENTS.md (changes no tracked file; step logs
+# go to target/check-logs/; use `just fmt` to format). test-tools (Swift) runs on macOS only.
 check:
     #!/usr/bin/env sh
     set -eu
+    steps="fmt-check check-boundary public-api lint doc-check test test-scripts"
+    if [ "$(uname -s)" = "Darwin" ]; then
+        steps="$steps test-tools"
+    fi
+    steps="$steps test-integration"
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running all checks..."
-        just fmt-check
-        just check-boundary
-        just public-api
-        just lint
-        just test
-        just test-integration
+        for step in $steps; do just "$step"; done
         exit 0
     fi
     target_dir="${CARGO_TARGET_DIR:-target}"
     log_dir="${target_dir%/}/check-logs"
     mkdir -p "$log_dir"
     echo "Running all checks (logs in $log_dir)..."
-    for step in fmt-check check-boundary public-api lint test test-integration; do
+    for step in $steps; do
         log="$log_dir/$step.log"
         status=0
         just "$step" > "$log" 2>&1 || status=$?

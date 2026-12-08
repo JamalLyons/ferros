@@ -15,10 +15,10 @@ sections below only when this does not cover your test.
   `target/...` path.
 - `fixture.marker_line("name")` gives the 1-based line of the `// BREAK: name` comment in the
   fixture source ([Marker Convention](#marker-convention)). Never write a line number.
-- `t.launch_to_marker(&fixture, "name")` launches the fixture and runs it to that marker: it sets
-  a `file:line` breakpoint there, resumes, waits for the hit, selects the stopped thread, and
-  deletes the breakpoint. `t.launch_with_args_to_marker` takes arguments; `d.run_to_marker(&fixture,
-  "name")` does the same on a `Debuggee` already launched.
+- `t.launch_to_marker(&fixture, "name")` launches the fixture and runs it to that marker: it
+  sets a line breakpoint there, resumes, checks the stop is that breakpoint's hit, selects the
+  stopped thread, and deletes the breakpoint. `d.run_to_marker(&fixture, "name")` does the same
+  for a `Debuggee` already launched (for example with `t.launch_with_args`).
 
 ```rust,ignore
 #![cfg(target_os = "macos")]
@@ -55,6 +55,18 @@ fn stops_at_loop_call_then_exits()
         assert!(matches!(end, StopEvent::Exited { code: 0 }), "got {end:?}");
     });
 }
+```
+
+Most tests only need to start stopped at a marker. `launch_to_marker` replaces the launch,
+breakpoint, resume, wait and delete above:
+
+```rust,ignore
+harness::run(|t| {
+    let fixture = fixture!("nested_calls");
+    let mut d = t.launch_to_marker(&fixture, "in_b");
+    d.step_over().expect("next");
+    // ...
+});
 ```
 
 Run one test (the cargo runner signs the executable; no sudo). [cargo-nextest](https://nexte.st)
@@ -114,7 +126,8 @@ directory, so the table does not list it).
   `shared_lib_entry`), and `main.rs` linked against it with the library's build directory as its
   run path. Both have a dSYM next to them. The loader maps the library after the launch stop,
   so tests run to `main` (marker `before_call`) before breaking in it. `Fixture::marker_line`
-  finds `main.rs` markers; `lib.rs` markers need `Fixture::marker_line_in`.
+  finds markers of `main.rs`; read `lib.rs`'s with
+  `fixture.marker_line_in("shared_lib/lib.rs", "in_exported")`.
 - `ferros-fixture-nested_calls`: Executes nested non-inlined function calls and prints the computed result.
   Markers `call_a`, `call_b` and `call_c` sit on the call lines, for backtrace call-site checks.
   `leaf_mix` is a frameless leaf (compact unwind `MODE_FRAMELESS`, no `__eh_frame` FDE) called
@@ -259,19 +272,16 @@ Fixture source files include line markers formatted as trailing comments on exec
 let x = std::hint::black_box(42); // BREAK: marker_name
 ```
 
-Each marker name is unique within a fixture's sources. Test helpers resolve marker names to 1-based
-source line numbers to set breakpoints precisely without hardcoding line numbers in tests:
+Each marker name is unique within a fixture file. Test helpers resolve marker names to 1-based source
+line numbers to set breakpoints precisely without hardcoding line numbers in tests.
 
-- `fixture.marker_line("name")` searches `fixtures/<name>.rs`, `fixtures/c/<name>.c` (a C fixture's
-  program; its `.rs` is a stub), and `fixtures/<name>/main.rs` (a directory fixture such as
-  `shared_lib`). A marker found in two of them fails the test.
-- `fixture.marker_source("name")` also returns the file, relative to `fixtures/`
-  (`c/long_jump.c`), usable directly as a `BreakpointLocation::Line` file.
-- `fixture.marker_line_in("shared_lib/lib.rs", "name")` reads one named file, for sources the
-  search does not cover.
-- `ferros_tests::markers(source)` lists a source's marker names in order.
-
-No test reads a fixture source to find a marker by hand.
+`Fixture::marker_line` searches every primary source of the fixture that exists:
+`fixtures/<name>.rs`, `fixtures/c/<name>.c` (a C fixture's program; its `.rs` file is a stub) and
+`fixtures/<name>/main.rs` (a multi-file fixture's executable). A marker found in two of them is an
+error. `Fixture::marker_location` turns a marker into a `BreakpointLocation::Line` whose file is
+that source's path under `fixtures/` (`c/long_jump.c`, `shared_lib/main.rs`).
+`Fixture::marker_line_in(file, marker)` reads any other file, named relative to `fixtures/`
+(`"shared_lib/lib.rs"`). Never read fixture source to find a marker by hand.
 
 ## Running the integration tests
 

@@ -301,9 +301,12 @@ impl SavedExceptionPorts
                 failures.push(format!("mask {:#x}: task_set_exception_ports returned {kr}", entry.mask));
             }
         }
+        #[cfg(any(test, feature = "test-util"))]
         if faults.restore.swap(false, Ordering::SeqCst) {
             failures.push("exception-port restore failed (injected)".into());
         }
+        #[cfg(not(any(test, feature = "test-util")))]
+        let _ = faults;
         if failures.is_empty() {
             Ok(())
         } else {
@@ -340,7 +343,7 @@ pub(super) fn receive_exception(
 /// Receive the next message other than a [`wake_loop`] wake, for the fault-injection
 /// hooks that expect a real exception request next: a wake left queued by a `Continue`
 /// the loop took before the wake arrived is skipped.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", any(test, feature = "test-util")))]
 pub(super) fn receive_request_for_hook(exception_port: mach_port_t)
 -> std::result::Result<ReceiveBuffer, mach_msg_return_t>
 {

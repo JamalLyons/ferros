@@ -2158,3 +2158,151 @@ fn a() {}
         ]
     );
 }
+
+#[test]
+fn ferros_macos_test_util_is_not_enabled_by_production_crates()
+{
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
+    let metadata = cargo_metadata(root);
+
+    let macos = packages(&metadata)
+        .iter()
+        .find(|pkg| package_name(pkg) == "ferros-macos")
+        .expect("ferros-macos package in workspace metadata");
+    let features = macos["features"].as_object().expect("ferros-macos features");
+    assert!(
+        features.contains_key("test-util"),
+        "ferros-macos must define a `test-util` feature"
+    );
+    if let Some(default) = features.get("default").and_then(Value::as_array) {
+        assert!(
+            !default.iter().any(|item| item.as_str() == Some("test-util")),
+            "ferros-macos default features must not enable `test-util`"
+        );
+    }
+
+    for pkg in packages(&metadata) {
+        let owner = package_name(pkg);
+        if owner == "ferros-tests" {
+            continue;
+        }
+        for dep in dependencies(pkg) {
+            if dep["name"].as_str() != Some("ferros-macos") {
+                continue;
+            }
+            if dep["kind"].as_str() == Some("dev") {
+                continue;
+            }
+            let enabled = dep["features"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|feat| feat.as_str() == Some("test-util")));
+            assert!(
+                !enabled,
+                "{owner} must not enable `ferros-macos/test-util` in a normal dependency"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ferros_macos_test_hooks_are_unreachable_without_test_util()
+{
+    const GATED_HOOKS: &[&str] = &[
+        "ReplyFaultInjector",
+        "DetachReplay",
+        "DEFAULT_STOP_PUBLICATION_DEADLINE",
+        "reply_fault_injector",
+        "memory_write_fault_injector",
+        "memory_store_fault_injector",
+        "interrupt_fault_injector",
+        "hold_suspend_fault_injector",
+        "register_read_fault_injector",
+        "launch_task_fault_injector",
+        "fail_next_exception_reply",
+        "fail_next_task_for_pid",
+        "override_next_target_cpu_type",
+        "fail_next_arm64_neon_write",
+        "BirthEntryWrite",
+        "emulate_birth_entry_with_fault",
+        "emulate_birth_entry_with_faults",
+        "write_with_short_snapshot",
+        "install_sigcont_observer",
+        "sigcont_observed",
+        "enter_own_process_group",
+        "install_sigtstp_observer",
+        "sigtstp_observed",
+        "install_sigusr1_observer",
+        "sigusr1_observed",
+        "register_signal_worker",
+        "signal_workers_handled",
+        "install_sigusr1_handler",
+        "run_with_sigusr1_on_alternate_stack",
+        "raise_sigusr1",
+        "send_sigusr1",
+        "thread_count",
+        "send_sigusr1_to_thread",
+        "read_step_fixture_byte",
+        "single_step_enabled",
+        "thread_suspend_count",
+        "thread_is_waiting",
+        "ThreadBasicState",
+        "ProcessSuspendCounts",
+        "process_suspend_counts",
+        "ThreadSuspendState",
+        "thread_suspend_states",
+        "current_thread_unique_id",
+        "thread_unique_id",
+    ];
+    const RUSTDOC_ARGS: &[&str] = &[
+        "rustdoc",
+        "--quiet",
+        "-p",
+        "ferros-macos",
+        "--lib",
+        "--",
+        "-Z",
+        "unstable-options",
+        "--output-format",
+        "json",
+        "--document-hidden-items",
+    ];
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.parent().and_then(Path::parent).expect("workspace root");
+    let metadata = cargo_metadata(root);
+    let target_dir = PathBuf::from(metadata["target_directory"].as_str().expect("target_directory"));
+
+    let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into()))
+        .env("RUSTC_BOOTSTRAP", "1")
+        .args(RUSTDOC_ARGS)
+        .current_dir(root)
+        .output()
+        .expect("run cargo rustdoc for ferros-macos");
+    assert!(
+        output.status.success(),
+        "cargo rustdoc -p ferros-macos failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let json_path = target_dir.join("doc/ferros_macos.json");
+    let raw = fs::read_to_string(&json_path).unwrap_or_else(|err| panic!("read {}: {err}", json_path.display()));
+    let doc: Value = serde_json::from_str(&raw).expect("parse ferros_macos rustdoc json");
+    let index = doc["index"].as_object().expect("rustdoc index");
+
+    let mut exposed: BTreeSet<String> = BTreeSet::new();
+    for item in index.values() {
+        let Some(name) = item["name"].as_str() else {
+            continue;
+        };
+        if GATED_HOOKS.contains(&name) || name.ends_with("_fault_injector") || name.starts_with("fail_next_") {
+            exposed.insert(name.to_owned());
+        }
+    }
+
+    assert!(
+        exposed.is_empty(),
+        "ferros-macos exposed test hooks without the `test-util` feature: {exposed:?}"
+    );
+}

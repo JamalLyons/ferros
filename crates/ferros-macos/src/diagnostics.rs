@@ -16,6 +16,7 @@ use mach2::kern_return::{KERN_INVALID_NAME, KERN_INVALID_RIGHT, KERN_SUCCESS};
 use mach2::port::{MACH_PORT_DEAD, MACH_PORT_NULL, MACH_PORT_RIGHT_SEND};
 use mach2::traps::mach_task_self;
 
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 pub use crate::birth::BirthEntryWrite;
 use crate::error::MachError;
@@ -145,7 +146,7 @@ pub fn raw_memory(pid: ProcessId, address: Address, len: usize) -> Result<Vec<u8
 }
 
 /// Test hook: emulate a stopped thread's pthread entry and fail the selected write.
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", any(test, feature = "test-util")))]
 #[doc(hidden)]
 pub fn emulate_birth_entry_with_fault(pid: ProcessId, thread: u32, fault: BirthEntryWrite) -> Result<()>
 {
@@ -161,7 +162,7 @@ pub fn emulate_birth_entry_with_fault(pid: ProcessId, thread: u32, fault: BirthE
 }
 
 /// Test hook: inject errors at the write and rollback boundaries of entry emulation.
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", any(test, feature = "test-util")))]
 #[doc(hidden)]
 pub fn emulate_birth_entry_with_faults(
     pid: ProcessId,
@@ -177,6 +178,7 @@ pub fn emulate_birth_entry_with_faults(
 }
 
 /// Test hook: attempt a write with a rollback snapshot one byte short.
+#[cfg(any(test, feature = "test-util"))]
 #[doc(hidden)]
 pub fn write_with_short_snapshot(pid: ProcessId, address: Address, data: &[u8]) -> Result<()>
 {
@@ -288,18 +290,9 @@ impl Drop for ExceptionPorts
 /// `DebuggerError` if `task_for_pid` or `task_get_exception_ports` fails.
 pub fn exception_ports(pid: ProcessId) -> Result<ExceptionPorts>
 {
-    let mut task: mach_port_t = MACH_PORT_NULL;
-    // SAFETY: `task` is valid for writes.
-    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task) };
-    if kr != KERN_SUCCESS {
-        return Err(DebuggerError::from(MachError::from(kr)));
-    }
-    let entries = get_exception_ports(task, EXC_MASK_ALL);
-    // SAFETY: `task` is the send right task_for_pid gave us, released once.
-    unsafe {
-        let _ = ffi::mach_port_deallocate(mach_task_self(), task);
-    }
-    let entries = entries.map_err(|kr| DebuggerError::from(MachError::from(kr)))?;
+    let entries = with_task(pid, |task| {
+        get_exception_ports(task, EXC_MASK_ALL).map_err(|kr| DebuggerError::from(MachError::from(kr)))
+    })?;
     Ok(ExceptionPorts {
         entries: entries
             .into_iter()
@@ -317,15 +310,18 @@ pub fn exception_ports(pid: ProcessId) -> Result<ExceptionPorts>
     })
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Signal-handler observation used by the SIGCONT integration fixture. The handler
 /// only performs a lock-free atomic store; printing happens on the fixture's main thread.
 static SIGCONT_OBSERVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(any(test, feature = "test-util"))]
 extern "C" fn observe_sigcont(_: libc::c_int)
 {
     SIGCONT_OBSERVED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Install the integration fixture's SIGCONT observer in the calling process.
 /// Not part of the supported API.
 ///
@@ -342,6 +338,7 @@ pub fn install_sigcont_observer() -> std::io::Result<()>
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Whether the fixture's SIGCONT handler has run. Not part of the supported API.
 #[doc(hidden)]
 #[must_use]
@@ -350,6 +347,7 @@ pub fn sigcont_observed() -> bool
     SIGCONT_OBSERVED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Move the calling process into a new process group of its own. Its parent, in another
 /// group of the same session, keeps that group from being orphaned, so the kernel
 /// delivers `SIGTSTP`, `SIGTTIN` and `SIGTTOU` to it instead of discarding them. Tests
@@ -368,14 +366,17 @@ pub fn enter_own_process_group() -> std::io::Result<()>
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Set by the fixture's SIGTSTP observer. Tests only (#319).
 static SIGTSTP_OBSERVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(any(test, feature = "test-util"))]
 extern "C" fn observe_sigtstp(_: libc::c_int)
 {
     SIGTSTP_OBSERVED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Install a SIGTSTP handler that only records that it ran, so the signal no longer
 /// stops the calling process. Tests only (#319).
 ///
@@ -392,6 +393,7 @@ pub fn install_sigtstp_observer() -> std::io::Result<()>
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Whether the fixture's SIGTSTP handler has run. Tests only (#319).
 #[doc(hidden)]
 #[must_use]
@@ -400,6 +402,7 @@ pub fn sigtstp_observed() -> bool
     SIGTSTP_OBSERVED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Install the SIGUSR1 observer used by the signal-tracing fixture. Tests only.
 #[doc(hidden)]
 pub fn install_sigusr1_observer() -> std::io::Result<()>
@@ -411,7 +414,9 @@ pub fn install_sigusr1_observer() -> std::io::Result<()>
         Ok(())
     }
 }
+#[cfg(any(test, feature = "test-util"))]
 static SIGUSR1_OBSERVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(any(test, feature = "test-util"))]
 extern "C" fn observe_sigusr1(_: libc::c_int)
 {
     use std::sync::atomic::Ordering;
@@ -425,6 +430,7 @@ extern "C" fn observe_sigusr1(_: libc::c_int)
         }
     }
 }
+#[cfg(any(test, feature = "test-util"))]
 /// Whether the fixture handled SIGUSR1. Tests only.
 #[doc(hidden)]
 #[must_use]
@@ -433,9 +439,12 @@ pub fn sigusr1_observed() -> bool
     SIGUSR1_OBSERVED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 static SIGNAL_THREADS: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
+#[cfg(any(test, feature = "test-util"))]
 static SIGNAL_HANDLED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+#[cfg(any(test, feature = "test-util"))]
 /// Register a fixture worker's identity for the SIGUSR1 observer. Tests only.
 #[doc(hidden)]
 pub fn register_signal_worker(slot: usize)
@@ -444,6 +453,7 @@ pub fn register_signal_worker(slot: usize)
     SIGNAL_THREADS[slot].store(unsafe { libc::pthread_self() } as usize, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Bitset of registered workers whose SIGUSR1 handler ran. Tests only.
 #[doc(hidden)]
 #[must_use]
@@ -452,6 +462,7 @@ pub fn signal_workers_handled() -> usize
     SIGNAL_HANDLED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Install `handler` for SIGUSR1 in the calling process, so a fixture can own the handler
 /// a test stops in. The handler must stay async-signal-safe. Tests only.
 ///
@@ -469,6 +480,7 @@ pub fn install_sigusr1_handler(handler: extern "C" fn(libc::c_int)) -> std::io::
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Install `handler` for SIGUSR1 to run on an alternate signal stack (`sigaltstack` and
 /// `SA_ONSTACK`), then call `run`. The alternate stack is a buffer in this function's
 /// frame; `run` and its callees are deeper on the same stack, so a signal interrupting
@@ -533,6 +545,7 @@ pub fn run_with_sigusr1_on_alternate_stack(handler: extern "C" fn(libc::c_int), 
     run()
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Raise SIGUSR1 on the calling fixture worker. Tests only.
 #[doc(hidden)]
 pub fn raise_sigusr1() -> std::io::Result<()>
@@ -545,6 +558,7 @@ pub fn raise_sigusr1() -> std::io::Result<()>
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Send SIGUSR1 to the thread named by a live thread port held by the debugger. Tests only.
 #[doc(hidden)]
 pub fn send_sigusr1(thread: ferros_core::ThreadId) -> std::io::Result<()>
@@ -559,6 +573,7 @@ pub fn send_sigusr1(thread: ferros_core::ThreadId) -> std::io::Result<()>
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// How many threads the process `pid` has, from `proc_pidinfo(PROC_PIDTASKINFO)`, which
 /// needs no task port; `None` if it cannot be read. Tests only.
 #[doc(hidden)]
@@ -573,6 +588,7 @@ pub fn thread_count(pid: ProcessId) -> Option<usize>
     (written == size).then(|| usize::try_from(info.pti_threadnum).unwrap_or(0))
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Send SIGUSR1 to the `index`th thread (in Mach's task thread order, main first) of
 /// the process `pid`, which the debugger need not hold a right to. Returns how many
 /// threads the process had. Tests only.
@@ -617,6 +633,7 @@ pub fn send_sigusr1_to_thread(pid: ProcessId, index: usize) -> Result<usize>
     result
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Read a byte on the stepping fixture's blocking socket. Tests break on the
 /// SVC in the exported function so the syscall is the first instruction of the step.
 #[cfg(target_arch = "aarch64")]
@@ -650,6 +667,7 @@ pub fn read_step_fixture_byte(stream: &std::os::unix::net::UnixStream) -> std::i
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Read MDSCR_EL1.SS using a thread port held by the debugger. Tests only.
 ///
 /// # Errors
@@ -668,6 +686,7 @@ pub fn single_step_enabled(thread: ferros_core::ThreadId) -> Result<bool>
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Read THREAD_BASIC_INFO's per-thread suspend count, excluding task suspensions.
 /// The debugger must still own the supplied thread port. Tests only.
 ///
@@ -679,6 +698,7 @@ pub fn thread_suspend_count(thread: ferros_core::ThreadId) -> Result<i32>
     thread_basic_state(thread).map(|info| info.suspend_count)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Whether Mach reports the tracee thread waiting in the kernel. Tests only.
 #[doc(hidden)]
 pub fn thread_is_waiting(thread: ferros_core::ThreadId) -> Result<bool>
@@ -687,6 +707,7 @@ pub fn thread_is_waiting(thread: ferros_core::ThreadId) -> Result<bool>
     thread_basic_state(thread).map(|info| info.run_state == TH_STATE_WAITING)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// A thread's basic Mach scheduling state, sampled without suspending it. Tests only.
 #[doc(hidden)]
 #[derive(Debug)]
@@ -700,6 +721,7 @@ pub struct ThreadBasicState
     pub flags: i32,
 }
 
+#[cfg(any(test, feature = "test-util"))]
 fn thread_basic_state(thread: ferros_core::ThreadId) -> Result<ThreadBasicState>
 {
     // `struct thread_basic_info`: user_time and system_time (two time_value_t pairs),
@@ -726,6 +748,7 @@ fn thread_basic_state(thread: ferros_core::ThreadId) -> Result<ThreadBasicState>
     })
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Independent task and per-thread samples; errors preserve other successful samples.
 #[doc(hidden)]
 #[derive(Debug)]
@@ -737,6 +760,7 @@ pub struct ProcessSuspendCounts
     pub threads: Result<Vec<Result<ThreadBasicState>>>,
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Snapshot task and per-thread suspend counts without attaching or stopping the
 /// process. Used after release timeouts, before cleanup destroys the evidence.
 /// Counts are sampled separately and can change while the process runs. Tests only.
@@ -791,6 +815,7 @@ pub fn process_suspend_counts(pid: ProcessId) -> Result<ProcessSuspendCounts>
     result
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// One thread of a running process, sampled by [`thread_suspend_states`].
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,6 +827,7 @@ pub struct ThreadSuspendState
     pub suspend_count: i32,
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Each thread of `pid` with its unique id and suspend count, without stopping the
 /// process. Threads sampled while the list changes may be missing. Tests use it to see a
 /// newborn thread held by the debugger instead of waiting a fixed time. Tests only.
@@ -844,6 +870,7 @@ pub fn thread_suspend_states(pid: ProcessId) -> Result<Vec<ThreadSuspendState>>
     result
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// The calling thread's system-wide unique id (`pthread_threadid_np`), for fixtures
 /// that report which worker is which. Tests only.
 #[doc(hidden)]
@@ -857,6 +884,7 @@ pub fn current_thread_unique_id() -> u64
     id
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// The system-wide unique id of a target thread whose port the debugger holds
 /// (`THREAD_IDENTIFIER_INFO`), matching [`current_thread_unique_id`] in the target.
 /// Tests only.

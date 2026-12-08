@@ -33,11 +33,14 @@ impl MacOSBackend
         unsafe {
             let mut task: mach_port_t = 0;
             trace!("Calling task_for_pid for PID {}", pid.0);
+            #[cfg(any(test, feature = "test-util"))]
             let result = if std::mem::take(&mut self.fail_task_for_pid) {
                 libc::KERN_FAILURE
             } else {
                 ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task)
             };
+            #[cfg(not(any(test, feature = "test-util")))]
+            let result = ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task);
 
             if result != KERN_SUCCESS {
                 if result == libc::KERN_FAILURE {

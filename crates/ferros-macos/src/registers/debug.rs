@@ -276,7 +276,7 @@ pub fn set_single_step(thread: thread_act_t, enabled: bool) -> Result<()>
 }
 
 /// Read the hardware single-step control bit without modifying it. Tests only.
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", any(test, feature = "test-util")))]
 pub(crate) fn single_step_enabled(thread: thread_act_t) -> Result<bool>
 {
     let mut state = ArmDebugState64::default();

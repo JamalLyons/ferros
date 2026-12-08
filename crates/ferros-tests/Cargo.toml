@@ -14,7 +14,8 @@ categories = ["development-tools"]
 # The macOS debugger. The crate keeps building on other OSes because the harness and
 # symbol modules that use these are gated on macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
-ferros-core = { path = "../ferros-core" }
+# `record`: the harness records each launch's backend calls (`harness::trace`).
+ferros-core = { path = "../ferros-core", features = ["record"] }
 ferros-macos = { path = "../ferros-macos", features = ["test-util"] }
 # Direct dependency, not a workspace pin: only this crate's macOS-gated code and
 # ferros-macos parse Mach-O. `symbols::function_address`, fixture staging, and the

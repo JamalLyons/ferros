@@ -197,6 +197,76 @@ pub fn ferros_core::backend::mock::MockStop::set_registers(self, ferros_core::Th
 pub fn ferros_core::backend::mock::MockStop::write_memory(self, ferros_core::Address, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
 pub fn ferros_core::backend::mock::arm64_registers() -> ferros_core::Registers
 pub mod ferros_core::backend::record
+pub mod ferros_core::backend::record::replay
+pub enum ferros_core::backend::record::replay::ReplayError
+pub ferros_core::backend::record::replay::ReplayError::Diverged(alloc::boxed::Box<ferros_core::backend::record::replay::ReplayDivergence>)
+pub ferros_core::backend::record::replay::ReplayError::Header
+pub ferros_core::backend::record::replay::ReplayError::Header::expected: &'static str
+pub ferros_core::backend::record::replay::ReplayError::Header::line: usize
+pub ferros_core::backend::record::replay::ReplayError::Io(alloc::string::String)
+pub ferros_core::backend::record::replay::ReplayError::Parse
+pub ferros_core::backend::record::replay::ReplayError::Parse::line: usize
+pub ferros_core::backend::record::replay::ReplayError::Parse::message: alloc::string::String
+pub ferros_core::backend::record::replay::ReplayError::Sequence
+pub ferros_core::backend::record::replay::ReplayError::Sequence::expected: u64
+pub ferros_core::backend::record::replay::ReplayError::Sequence::found: u64
+pub ferros_core::backend::record::replay::ReplayError::Sequence::line: usize
+pub ferros_core::backend::record::replay::ReplayError::Unconsumed
+pub ferros_core::backend::record::replay::ReplayError::Unconsumed::next: alloc::boxed::Box<ferros_core::backend::record::replay::CallSummary>
+pub ferros_core::backend::record::replay::ReplayError::Unconsumed::remaining: usize
+pub ferros_core::backend::record::replay::ReplayError::Unconsumed::seq: u64
+pub ferros_core::backend::record::replay::ReplayError::Version
+pub ferros_core::backend::record::replay::ReplayError::Version::found: u32
+pub struct ferros_core::backend::record::replay::CallSummary(pub ferros_core::backend::record::schema::BackendCall)
+impl core::fmt::Display for ferros_core::backend::record::replay::CallSummary
+pub fn ferros_core::backend::record::replay::CallSummary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::backend::record::replay::ReplayBackend
+impl ferros_core::backend::record::replay::ReplayBackend
+pub fn ferros_core::backend::record::replay::ReplayBackend::from_file(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::ReplayBackend::from_reader(impl alloc::io::buf_read::BufRead) -> core::result::Result<Self, ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::ReplayBackend::handle(&self) -> ferros_core::backend::record::replay::ReplayHandle
+pub fn ferros_core::backend::record::replay::ReplayBackend::new(ferros_core::backend::record::replay::Trace) -> Self
+impl ferros_core::backend::Backend for ferros_core::backend::record::replay::ReplayBackend
+pub fn ferros_core::backend::record::replay::ReplayBackend::arch(&self) -> ferros_core::BackendResult<alloc::sync::Arc<dyn ferros_core::arch::Arch>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) -> ferros_core::Architecture
+pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::kill(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
+pub fn ferros_core::backend::record::replay::ReplayBackend::memory_regions(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::MemoryRegion>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
+pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
+pub struct ferros_core::backend::record::replay::ReplayDivergence
+pub ferros_core::backend::record::replay::ReplayDivergence::actual: ferros_core::backend::record::replay::CallSummary
+pub ferros_core::backend::record::replay::ReplayDivergence::detail: core::option::Option<alloc::string::String>
+pub ferros_core::backend::record::replay::ReplayDivergence::expected: core::option::Option<ferros_core::backend::record::replay::CallSummary>
+pub ferros_core::backend::record::replay::ReplayDivergence::seq: u64
+impl core::error::Error for ferros_core::backend::record::replay::ReplayDivergence
+impl core::fmt::Display for ferros_core::backend::record::replay::ReplayDivergence
+pub fn ferros_core::backend::record::replay::ReplayDivergence::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::backend::record::replay::ReplayHandle
+impl ferros_core::backend::record::replay::ReplayHandle
+pub fn ferros_core::backend::record::replay::ReplayHandle::divergence(&self) -> core::option::Option<ferros_core::backend::record::replay::ReplayDivergence>
+pub fn ferros_core::backend::record::replay::ReplayHandle::finish(&self) -> core::result::Result<(), ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::ReplayHandle::remaining(&self) -> usize
+impl core::fmt::Debug for ferros_core::backend::record::replay::ReplayHandle
+pub fn ferros_core::backend::record::replay::ReplayHandle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::backend::record::replay::Trace
+pub ferros_core::backend::record::replay::Trace::header: ferros_core::backend::record::schema::TraceHeader
+pub ferros_core::backend::record::replay::Trace::records: alloc::vec::Vec<ferros_core::backend::record::schema::TraceRecord>
+impl ferros_core::backend::record::replay::Trace
+pub fn ferros_core::backend::record::replay::Trace::from_file(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::Trace::from_reader(impl alloc::io::buf_read::BufRead) -> core::result::Result<Self, ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::Trace::to_jsonl(&self) -> core::io::error::Result<alloc::string::String>
 pub mod ferros_core::backend::record::schema
 pub enum ferros_core::backend::record::schema::BackendCall
 pub ferros_core::backend::record::schema::BackendCall::Arch
@@ -514,6 +584,25 @@ pub ferros_core::backend::record::BackendOutcome::Registers(ferros_core::backend
 pub ferros_core::backend::record::BackendOutcome::StopEvent(core::option::Option<ferros_core::backend::record::TraceStopEvent>)
 pub ferros_core::backend::record::BackendOutcome::Threads(alloc::vec::Vec<u64>)
 pub ferros_core::backend::record::BackendOutcome::Unit
+pub enum ferros_core::backend::record::ReplayError
+pub ferros_core::backend::record::ReplayError::Diverged(alloc::boxed::Box<ferros_core::backend::record::replay::ReplayDivergence>)
+pub ferros_core::backend::record::ReplayError::Header
+pub ferros_core::backend::record::ReplayError::Header::expected: &'static str
+pub ferros_core::backend::record::ReplayError::Header::line: usize
+pub ferros_core::backend::record::ReplayError::Io(alloc::string::String)
+pub ferros_core::backend::record::ReplayError::Parse
+pub ferros_core::backend::record::ReplayError::Parse::line: usize
+pub ferros_core::backend::record::ReplayError::Parse::message: alloc::string::String
+pub ferros_core::backend::record::ReplayError::Sequence
+pub ferros_core::backend::record::ReplayError::Sequence::expected: u64
+pub ferros_core::backend::record::ReplayError::Sequence::found: u64
+pub ferros_core::backend::record::ReplayError::Sequence::line: usize
+pub ferros_core::backend::record::ReplayError::Unconsumed
+pub ferros_core::backend::record::ReplayError::Unconsumed::next: alloc::boxed::Box<ferros_core::backend::record::replay::CallSummary>
+pub ferros_core::backend::record::ReplayError::Unconsumed::remaining: usize
+pub ferros_core::backend::record::ReplayError::Unconsumed::seq: u64
+pub ferros_core::backend::record::ReplayError::Version
+pub ferros_core::backend::record::ReplayError::Version::found: u32
 pub enum ferros_core::backend::record::TraceArchitecture
 pub ferros_core::backend::record::TraceArchitecture::Arm64
 pub ferros_core::backend::record::TraceArchitecture::Unknown(alloc::string::String)
@@ -649,6 +738,9 @@ impl core::convert::From<ferros_core::arch::UndefinedReturnAddress> for ferros_c
 pub fn ferros_core::backend::record::TraceUndefinedReturnAddress::from(ferros_core::arch::UndefinedReturnAddress) -> Self
 impl core::convert::From<ferros_core::backend::record::TraceUndefinedReturnAddress> for ferros_core::arch::UndefinedReturnAddress
 pub fn ferros_core::arch::UndefinedReturnAddress::from(ferros_core::backend::record::TraceUndefinedReturnAddress) -> Self
+pub struct ferros_core::backend::record::CallSummary(pub ferros_core::backend::record::schema::BackendCall)
+impl core::fmt::Display for ferros_core::backend::record::replay::CallSummary
+pub fn ferros_core::backend::record::replay::CallSummary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::backend::record::RecordingBackend<B>
 impl<B: ferros_core::backend::Backend> ferros_core::backend::record::RecordingBackend<B>
 pub fn ferros_core::backend::record::RecordingBackend<B>::new(B, impl core::io::write::Write + core::marker::Send + 'static) -> core::io::error::Result<Self>
@@ -679,6 +771,53 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::threads(&mut self) -> 
 pub fn ferros_core::backend::record::RecordingBackend<B>::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::record::RecordingBackend<B>::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
+pub struct ferros_core::backend::record::ReplayBackend
+impl ferros_core::backend::record::replay::ReplayBackend
+pub fn ferros_core::backend::record::replay::ReplayBackend::from_file(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::ReplayBackend::from_reader(impl alloc::io::buf_read::BufRead) -> core::result::Result<Self, ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::ReplayBackend::handle(&self) -> ferros_core::backend::record::replay::ReplayHandle
+pub fn ferros_core::backend::record::replay::ReplayBackend::new(ferros_core::backend::record::replay::Trace) -> Self
+impl ferros_core::backend::Backend for ferros_core::backend::record::replay::ReplayBackend
+pub fn ferros_core::backend::record::replay::ReplayBackend::arch(&self) -> ferros_core::BackendResult<alloc::sync::Arc<dyn ferros_core::arch::Arch>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) -> ferros_core::Architecture
+pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::kill(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
+pub fn ferros_core::backend::record::replay::ReplayBackend::memory_regions(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::MemoryRegion>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
+pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
+pub struct ferros_core::backend::record::ReplayDivergence
+pub ferros_core::backend::record::ReplayDivergence::actual: ferros_core::backend::record::replay::CallSummary
+pub ferros_core::backend::record::ReplayDivergence::detail: core::option::Option<alloc::string::String>
+pub ferros_core::backend::record::ReplayDivergence::expected: core::option::Option<ferros_core::backend::record::replay::CallSummary>
+pub ferros_core::backend::record::ReplayDivergence::seq: u64
+impl core::error::Error for ferros_core::backend::record::replay::ReplayDivergence
+impl core::fmt::Display for ferros_core::backend::record::replay::ReplayDivergence
+pub fn ferros_core::backend::record::replay::ReplayDivergence::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::backend::record::ReplayHandle
+impl ferros_core::backend::record::replay::ReplayHandle
+pub fn ferros_core::backend::record::replay::ReplayHandle::divergence(&self) -> core::option::Option<ferros_core::backend::record::replay::ReplayDivergence>
+pub fn ferros_core::backend::record::replay::ReplayHandle::finish(&self) -> core::result::Result<(), ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::ReplayHandle::remaining(&self) -> usize
+impl core::fmt::Debug for ferros_core::backend::record::replay::ReplayHandle
+pub fn ferros_core::backend::record::replay::ReplayHandle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::backend::record::Trace
+pub ferros_core::backend::record::Trace::header: ferros_core::backend::record::schema::TraceHeader
+pub ferros_core::backend::record::Trace::records: alloc::vec::Vec<ferros_core::backend::record::schema::TraceRecord>
+impl ferros_core::backend::record::replay::Trace
+pub fn ferros_core::backend::record::replay::Trace::from_file(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::Trace::from_reader(impl alloc::io::buf_read::BufRead) -> core::result::Result<Self, ferros_core::backend::record::replay::ReplayError>
+pub fn ferros_core::backend::record::replay::Trace::to_jsonl(&self) -> core::io::error::Result<alloc::string::String>
 pub struct ferros_core::backend::record::TraceArch
 pub ferros_core::backend::record::TraceArch::addressable_bits: core::option::Option<u8>
 pub ferros_core::backend::record::TraceArch::architecture: ferros_core::backend::record::TraceArchitecture
@@ -989,6 +1128,25 @@ pub fn ferros_core::backend::mock::MockBackend::threads(&mut self) -> ferros_cor
 pub fn ferros_core::backend::mock::MockBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::mock::MockBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
+impl ferros_core::backend::Backend for ferros_core::backend::record::replay::ReplayBackend
+pub fn ferros_core::backend::record::replay::ReplayBackend::arch(&self) -> ferros_core::BackendResult<alloc::sync::Arc<dyn ferros_core::arch::Arch>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) -> ferros_core::Architecture
+pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::kill(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
+pub fn ferros_core::backend::record::replay::ReplayBackend::memory_regions(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::MemoryRegion>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
+pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
 impl<B: ferros_core::backend::Backend> ferros_core::backend::Backend for ferros_core::backend::record::RecordingBackend<B>
 pub fn ferros_core::backend::record::RecordingBackend<B>::arch(&self) -> ferros_core::BackendResult<alloc::sync::Arc<dyn ferros_core::arch::Arch>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::architecture(&self) -> ferros_core::Architecture
@@ -2874,6 +3032,25 @@ pub fn ferros_core::backend::mock::MockBackend::threads(&mut self) -> ferros_cor
 pub fn ferros_core::backend::mock::MockBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::mock::MockBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::mock::MockBackend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
+impl ferros_core::backend::Backend for ferros_core::backend::record::replay::ReplayBackend
+pub fn ferros_core::backend::record::replay::ReplayBackend::arch(&self) -> ferros_core::BackendResult<alloc::sync::Arc<dyn ferros_core::arch::Arch>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::architecture(&self) -> ferros_core::Architecture
+pub fn ferros_core::backend::record::replay::ReplayBackend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::backend::record::replay::ReplayBackend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::backend::ImageLoadNotifier>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::backend::LoadedImage>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::interrupt(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::kill(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
+pub fn ferros_core::backend::record::replay::ReplayBackend::memory_regions(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::MemoryRegion>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
+pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
+pub fn ferros_core::backend::record::replay::ReplayBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
 impl<B: ferros_core::backend::Backend> ferros_core::backend::Backend for ferros_core::backend::record::RecordingBackend<B>
 pub fn ferros_core::backend::record::RecordingBackend<B>::arch(&self) -> ferros_core::BackendResult<alloc::sync::Arc<dyn ferros_core::arch::Arch>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::architecture(&self) -> ferros_core::Architecture

@@ -9,7 +9,12 @@
 //! [`TRACE_FORMAT_VERSION`] and the backend's initial architecture. Every subsequent line
 //! is a [`TraceLine::Call`] with a zero-based sequence number, the method and arguments,
 //! and the `Ok` or `Err` result returned by the inner backend.
+//!
+//! [`ReplayBackend`] reads such a trace back and drives the engine
+//! from it on any machine, failing with a [`ReplayDivergence`] at the first call the
+//! trace does not have (see [`replay`]).
 
+pub mod replay;
 pub mod schema;
 
 use std::fs::File;
@@ -18,6 +23,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+pub use self::replay::{CallSummary, ReplayBackend, ReplayDivergence, ReplayError, ReplayHandle, Trace};
 pub use self::schema::{
     BackendCall, BackendOutcome, TRACE_FORMAT_VERSION, TraceArch, TraceArchitecture, TraceBackendError, TraceBuildIdentity,
     TraceDetachMode, TraceDuration, TraceEnvironment, TraceFaultKind, TraceFloatingPointState, TraceHeader,

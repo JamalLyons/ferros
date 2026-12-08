@@ -31,6 +31,11 @@
 //!   return within [`LAUNCH_DEADLINE`] (for example because the system is waiting on an
 //!   authorization dialog), the test fails with guidance on signing the test executable.
 //! - **Panics stay panics.** A panic in the body reaches libtest with its original payload.
+//! - **Traces on failure.** Each launch records its backend calls in memory. A failing
+//!   test saves them as JSONL (to [`RECORD_DIR_ENV`], `FERROS_RECORD_DIR`, or
+//!   [`trace::default_dir`]) and prints their paths; with `FERROS_RECORD_DIR` set, a
+//!   passing test saves them too. `ferros_core::backend::record::ReplayBackend` replays
+//!   one on any OS.
 //!
 //! # Map of this module
 //!
@@ -44,6 +49,7 @@
 //! - `launch`: the launch watchdog and the permission and stall failure guidance.
 //! - `log`: per-test in-memory ring-buffer `tracing` subscriber dumped on panic or timeout.
 //! - `process`: tag-based process discovery, killing and exit checks (`ps`, `kill`).
+//! - `trace`: per-launch backend traces and where a test saves them.
 //! - `tests`: self-tests of the harness.
 
 #[cfg(doc)]
@@ -55,6 +61,7 @@ mod launch;
 mod log;
 mod process;
 mod run;
+pub mod trace;
 mod tracking;
 
 #[cfg(test)]
@@ -67,6 +74,7 @@ pub use self::debuggee::{Debuggee, MARKER_STOP_TIMEOUT};
 pub use self::process::{kill_tagged, process_is_gone, process_state, tagged_pids, wait_until_gone};
 pub(crate) use self::run::{register_scratch_if_active, register_stderr_if_active};
 pub use self::run::{run, run_with_timeout};
+pub use self::trace::RECORD_DIR_ENV;
 
 /// Deadline applied by [`run`] to a whole test body.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);

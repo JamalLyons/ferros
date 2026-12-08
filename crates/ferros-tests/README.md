@@ -316,7 +316,11 @@ Environment switches:
 - `FERROS_TEST_FORCE_FAIL=1`: one harness test launches a fixture and then fails, for a manual
   leak check (`pgrep -fl ferros-fixture-` must print nothing afterwards).
 - `FERROS_BLESS=1`: rewrites golden files under `crates/ferros-tests/golden/` in place instead of
-  failing on a diff (see [Golden files](#golden-files)).
+  failing on a diff (see [Golden files](#golden-files)), and the checked-in replay trace (see
+  [Replaying a recorded trace](#replaying-a-recorded-trace)).
+- `FERROS_RECORD_DIR=<dir>`: every harness test saves each launch's backend trace there, pass
+  or fail. Without it a failing test (panic, timeout, stalled launch) still saves its traces, to
+  `target/<profile>/ferros-traces/`, and prints `ferros-tests: saved backend trace <path>`.
 
 If a test fails with "task_for_pid was denied", the test executable is not signed with the
 entitlement. Run through `just test-integration` (or sign it with the `codesign` command the
@@ -602,6 +606,24 @@ internal resume inside `wait(Some(Duration::ZERO))` keeps to that budget: the se
 running and the next `wait` reports the death
 (`zero_timeout_wait_does_not_block_on_a_dying_targets_refused_continue`).
 
+
+### Replaying a recorded trace
+
+Every `harness::run` launch wraps its `MacOSBackend` in `RecordingBackend`, writing to memory
+(`src/harness/trace.rs`). The saved JSONL trace (see `FERROS_RECORD_DIR` under
+[Running the integration tests](#running-the-integration-tests)) replays through
+`ferros_core::backend::record::ReplayBackend` on any OS: it checks each call against the next
+recorded one and answers with the recorded result. `launch` matches any spec and `wait`
+matches on whether a timeout was given; anything else that differs fails with
+`BackendError::InvalidState("replay diverged at call #N: the engine called X, but the trace
+has Y")`, and `ReplayHandle::finish` reports a divergence the engine swallowed or recorded
+calls never made. Replay pairs with `MockObjectFormat`, so only a trace whose session parses no
+image file (no symbol, line or frame lookup) replays off the machine that recorded it.
+
+`tests/backend_mock/replay.rs` replays `traces/hello_break_step_exit.jsonl`, recorded on macOS
+by `tests/native/replay.rs` from the scenario both share
+(`tests/replay_common/scenario.rs`). Re-record it with
+`FERROS_BLESS=1 cargo nextest run -p ferros-tests --test native replay::`.
 
 ## Debug-info regressions
 

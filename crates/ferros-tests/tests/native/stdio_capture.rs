@@ -523,3 +523,81 @@ fn a_maximal_wait_slice_and_drain_timeout_run_a_captured_program_to_its_exit()
         assert!(collected.stdout.ends_with("\nout: last line\n"));
     });
 }
+
+/// With a small `max_queued_output_bytes` and nobody reading events, a real program's
+/// burst overflows the queue: the oldest output is replaced by `OutputDropped` markers,
+/// the newest bytes survive, every byte is either queued or counted as dropped, and the
+/// `Stopped` event is kept (issue #619).
+#[test]
+fn a_burst_past_the_queue_bound_is_dropped_with_a_marker()
+{
+    /// Output text bytes the queue holds, beyond one event's overhead.
+    const KEPT: usize = 4096;
+
+    harness::run(|t| {
+        let fixture = fixture!("stdio_burst");
+        let tag = t.tag();
+        let controller = Controller::spawn_capturing(
+            ferros_macos::new_session().expect("session"),
+            ControllerOptions {
+                max_queued_output_bytes: ferros_controller::OUTPUT_EVENT_OVERHEAD + KEPT,
+                ..ControllerOptions::default()
+            },
+            Box::new(PipeCapture::new()),
+        );
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+            .expect("launch");
+        controller
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "stdio_burst.rs".into(),
+                line: fixture.marker_line("after_burst"),
+            })
+            .expect("breakpoint");
+        controller.resume(ResumeMode::Continue).expect("resume");
+
+        // Read nothing until the program has stopped, so the burst piles up in the queue.
+        let deadline = std::time::Instant::now() + TIMEOUT;
+        while controller.status().expect("status").running {
+            assert!(std::time::Instant::now() < deadline, "the program did not stop");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let mut queued = Vec::new();
+        let mut markers = 0_u64;
+        let mut marked = 0_u64;
+        let mut stopped = false;
+        for event in controller.drain_events() {
+            match event {
+                ControllerEvent::Output(output) => queued.push(output),
+                ControllerEvent::OutputDropped { bytes } => {
+                    assert!(!stopped, "a drop marker after Stopped");
+                    markers += 1;
+                    marked += bytes;
+                }
+                ControllerEvent::Stopped(StopEvent::Breakpoint { .. }) => stopped = true,
+                ControllerEvent::Continued { .. } => {}
+                other => panic!("unexpected event {other:?}"),
+            }
+        }
+        assert!(stopped, "the Stopped event was dropped");
+        assert!(markers > 0, "no OutputDropped marker");
+        let dropped = controller.dropped_output_bytes();
+        assert_eq!(marked, dropped, "markers count every dropped byte");
+
+        let text_len: usize = queued.iter().map(|output| output.text.len()).sum();
+        assert!(text_len <= KEPT, "queued {text_len} bytes of output past the bound");
+        let total = BURST_BYTES + "\n".len() + "err: before the stop\n".len();
+        assert_eq!(text_len as u64 + dropped, total as u64, "every byte queued or dropped");
+        // The two streams are read on separate threads, so which chunk is newest varies;
+        // whatever survives is real program output and the newest bytes are kept.
+        assert!(text_len > 0, "the newest output was dropped too");
+        for output in &queued {
+            let expected = match output.stream {
+                OutputStream::Stdout => output.text.bytes().all(|byte| byte == b'y' || byte == b'\n'),
+                OutputStream::Stderr => "err: before the stop\n".ends_with(output.text.as_str()),
+            };
+            assert!(expected, "unexpected {:?} text {:?}", output.stream, output.text);
+        }
+    });
+}

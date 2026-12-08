@@ -297,3 +297,51 @@ fn too_large_local_expands_through_frame_nodes()
         assert_eq!(expanded[1].summary, "73");
     });
 }
+
+/// `Session::static_node` finds a main-executable static by name and returns a node with
+/// the `print` summary and children expandable by handle; an unknown name is `Ok(None)`
+/// (issue #619).
+#[test]
+fn a_static_node_expands_and_an_unknown_static_is_none()
+{
+    harness::run(|t| {
+        let fixture = fixture!("values_statics");
+        let mut d = t.launch(&fixture);
+        d.set_breakpoint(BreakpointLocation::Line {
+            file: "values_statics.rs".to_owned(),
+            line: fixture.marker_line("inspect"),
+        })
+        .expect("break at inspect");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+        let options = FormatOptions::default();
+
+        let table = d
+            .static_node("TABLE", options)
+            .expect("look up TABLE")
+            .expect("TABLE is a static");
+        assert_eq!(table.name, "ferros_fixture_values_statics::TABLE");
+        assert_eq!(table.type_name.as_deref(), Some("[u32; 4]"));
+        assert_eq!(table.summary, "[1, 2, 3, 4]");
+        let found = d.static_variable("TABLE").expect("static_variable").expect("TABLE");
+        assert_eq!(table.summary, d.format_variable(&found.variable, options).1);
+        let elements = children(&table);
+        assert_eq!((elements.kind, elements.count), (ChildKind::Elements, 4));
+        assert_eq!(
+            summaries(&expand_all(&mut d, &table)),
+            vec![("[0]", "1"), ("[1]", "2"), ("[2]", "3"), ("[3]", "4")]
+        );
+
+        let limit = d
+            .static_node("config::LIMIT", options)
+            .expect("look up config::LIMIT")
+            .expect("config::LIMIT is a static");
+        assert_eq!(limit.summary, "512");
+        assert!(limit.children.is_none(), "a u16 is a leaf");
+
+        assert!(d.static_node("NO_SUCH_STATIC", options).expect("look up").is_none());
+        // A thread-local is not a static `static_node` finds.
+        assert!(d.static_node("PER_THREAD", options).expect("look up").is_none());
+    });
+}

@@ -448,9 +448,19 @@ dwarfdump TARGET *ARGS:
 
 # Run tests for a specific crate (usage: just test-crate ferros-core), doctests included
 test-crate CRATE:
-    @echo "Running tests for {{CRATE}}..."
-    @cargo nextest run -p {{CRATE}} --all-features --no-tests=pass
-    @if [ -f "crates/{{CRATE}}/src/lib.rs" ]; then cargo test -p {{CRATE}} --all-features --doc; fi
+    #!/usr/bin/env sh
+    set -eu
+    crate={{quote(CRATE)}}
+    if [ "$crate" != "ferros-tests" ]; then
+        # Non-integration crates need no debugger entitlement: skip the runner's signature checks.
+        FERROS_RUNNER_SKIP=1
+        export FERROS_RUNNER_SKIP
+    fi
+    echo "Running tests for $crate..."
+    cargo nextest run -p "$crate" --all-features --no-tests=pass
+    if [ -f "crates/$crate/src/lib.rs" ]; then
+        cargo test -p "$crate" --all-features --doc
+    fi
 
 # Build the project with default features. Test hooks are enabled by test builds.
 build:

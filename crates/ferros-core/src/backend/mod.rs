@@ -110,6 +110,8 @@
 mod capture;
 #[cfg(any(test, feature = "test-util"))]
 pub mod mock;
+#[cfg(feature = "record")]
+pub mod record;
 mod types;
 
 use std::sync::Arc;

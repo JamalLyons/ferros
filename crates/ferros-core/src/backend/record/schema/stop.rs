@@ -1,0 +1,300 @@
+//! Serializable stop-event and backend-error types for backend traces.
+
+use serde::{Deserialize, Serialize};
+
+use crate::backend::{BackendError, FaultKind, StopEvent};
+use crate::types::{Address, ThreadId};
+
+/// Serializable representation of [`FaultKind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceFaultKind
+{
+    /// Invalid or unpermitted memory access.
+    MemoryAccess,
+    /// Illegal instruction.
+    IllegalInstruction,
+    /// Arithmetic trap.
+    Arithmetic,
+    /// Unclassified synchronous fault.
+    Other,
+}
+
+impl From<FaultKind> for TraceFaultKind
+{
+    fn from(kind: FaultKind) -> Self
+    {
+        match kind {
+            FaultKind::MemoryAccess => Self::MemoryAccess,
+            FaultKind::IllegalInstruction => Self::IllegalInstruction,
+            FaultKind::Arithmetic => Self::Arithmetic,
+            FaultKind::Other => Self::Other,
+        }
+    }
+}
+
+impl From<TraceFaultKind> for FaultKind
+{
+    fn from(kind: TraceFaultKind) -> Self
+    {
+        match kind {
+            TraceFaultKind::MemoryAccess => Self::MemoryAccess,
+            TraceFaultKind::IllegalInstruction => Self::IllegalInstruction,
+            TraceFaultKind::Arithmetic => Self::Arithmetic,
+            TraceFaultKind::Other => Self::Other,
+        }
+    }
+}
+
+/// Serializable representation of [`StopEvent`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum TraceStopEvent
+{
+    /// Software breakpoint trap.
+    Breakpoint
+    {
+        /// Thread that hit the trap.
+        thread: u64,
+        /// Raw program counter reported by the backend.
+        pc: u64,
+    },
+    /// Panic entry trap.
+    Panic
+    {
+        /// Thread that panicked.
+        thread: u64,
+        /// Trap address at the panic entry.
+        pc: u64,
+        /// Decoded panic message, if available.
+        message: Option<String>,
+    },
+    /// Single-step completed.
+    SingleStep
+    {
+        /// Thread that completed the step.
+        thread: u64,
+    },
+    /// Held signal stop.
+    Signal
+    {
+        /// Thread receiving the signal.
+        thread: u64,
+        /// Signal number.
+        signal: i32,
+    },
+    /// Synchronous fault.
+    Fault
+    {
+        /// Thread that faulted.
+        thread: u64,
+        /// Portable fault category.
+        kind: TraceFaultKind,
+        /// Raw diagnostic detail.
+        detail: String,
+    },
+    /// Stop caused by `interrupt`.
+    Interrupted
+    {
+        /// Thread chosen to report the stop, if any.
+        thread: Option<u64>,
+    },
+    /// Process exited normally.
+    Exited
+    {
+        /// Exit status code.
+        code: i32,
+    },
+    /// Process terminated by a signal.
+    Killed
+    {
+        /// Terminating signal number.
+        signal: i32,
+    },
+    /// Any other stop reason.
+    Other
+    {
+        /// Related thread, if any.
+        thread: Option<u64>,
+        /// Raw stop reason text.
+        reason: String,
+    },
+}
+
+impl From<&StopEvent> for TraceStopEvent
+{
+    fn from(event: &StopEvent) -> Self
+    {
+        match event {
+            StopEvent::Breakpoint { thread, pc } => Self::Breakpoint {
+                thread: thread.raw(),
+                pc: pc.value(),
+            },
+            StopEvent::Panic { thread, pc, message } => Self::Panic {
+                thread: thread.raw(),
+                pc: pc.value(),
+                message: message.clone(),
+            },
+            StopEvent::SingleStep { thread } => Self::SingleStep { thread: thread.raw() },
+            StopEvent::Signal { thread, signal } => Self::Signal {
+                thread: thread.raw(),
+                signal: *signal,
+            },
+            StopEvent::Fault { thread, kind, detail } => Self::Fault {
+                thread: thread.raw(),
+                kind: (*kind).into(),
+                detail: detail.clone(),
+            },
+            StopEvent::Interrupted { thread } => Self::Interrupted {
+                thread: thread.map(|id| id.raw()),
+            },
+            StopEvent::Exited { code } => Self::Exited { code: *code },
+            StopEvent::Killed { signal } => Self::Killed { signal: *signal },
+            StopEvent::Other { thread, reason } => Self::Other {
+                thread: thread.map(|id| id.raw()),
+                reason: reason.clone(),
+            },
+        }
+    }
+}
+
+impl From<TraceStopEvent> for StopEvent
+{
+    fn from(event: TraceStopEvent) -> Self
+    {
+        match event {
+            TraceStopEvent::Breakpoint { thread, pc } => Self::Breakpoint {
+                thread: ThreadId(thread),
+                pc: Address::new(pc),
+            },
+            TraceStopEvent::Panic { thread, pc, message } => Self::Panic {
+                thread: ThreadId(thread),
+                pc: Address::new(pc),
+                message,
+            },
+            TraceStopEvent::SingleStep { thread } => Self::SingleStep {
+                thread: ThreadId(thread),
+            },
+            TraceStopEvent::Signal { thread, signal } => Self::Signal {
+                thread: ThreadId(thread),
+                signal,
+            },
+            TraceStopEvent::Fault { thread, kind, detail } => Self::Fault {
+                thread: ThreadId(thread),
+                kind: kind.into(),
+                detail,
+            },
+            TraceStopEvent::Interrupted { thread } => Self::Interrupted {
+                thread: thread.map(ThreadId),
+            },
+            TraceStopEvent::Exited { code } => Self::Exited { code },
+            TraceStopEvent::Killed { signal } => Self::Killed { signal },
+            TraceStopEvent::Other { thread, reason } => Self::Other {
+                thread: thread.map(ThreadId),
+                reason,
+            },
+        }
+    }
+}
+
+/// Serializable representation of [`BackendError`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TraceBackendError
+{
+    /// [`BackendError::NotFound`].
+    NotFound
+    {
+        /// Error detail.
+        message: String,
+    },
+    /// [`BackendError::PermissionDenied`].
+    PermissionDenied
+    {
+        /// Error detail.
+        message: String,
+    },
+    /// [`BackendError::InvalidState`].
+    InvalidState
+    {
+        /// Error detail.
+        message: String,
+    },
+    /// [`BackendError::StopPending`].
+    StopPending,
+    /// [`BackendError::Unsupported`].
+    Unsupported
+    {
+        /// Error detail.
+        message: String,
+    },
+    /// [`BackendError::DetachCleanup`].
+    DetachCleanup
+    {
+        /// Error detail.
+        message: String,
+    },
+    /// [`BackendError::KillCleanup`].
+    KillCleanup
+    {
+        /// Error detail.
+        message: String,
+    },
+    /// [`BackendError::Os`].
+    Os
+    {
+        /// Raw OS error code.
+        code: i64,
+        /// Human-readable message.
+        message: String,
+    },
+}
+
+impl From<&BackendError> for TraceBackendError
+{
+    fn from(err: &BackendError) -> Self
+    {
+        match err {
+            BackendError::NotFound(message) => Self::NotFound {
+                message: message.clone(),
+            },
+            BackendError::PermissionDenied(message) => Self::PermissionDenied {
+                message: message.clone(),
+            },
+            BackendError::InvalidState(message) => Self::InvalidState {
+                message: message.clone(),
+            },
+            BackendError::StopPending => Self::StopPending,
+            BackendError::Unsupported(message) => Self::Unsupported {
+                message: message.clone(),
+            },
+            BackendError::DetachCleanup(message) => Self::DetachCleanup {
+                message: message.clone(),
+            },
+            BackendError::KillCleanup(message) => Self::KillCleanup {
+                message: message.clone(),
+            },
+            BackendError::Os { code, message } => Self::Os {
+                code: *code,
+                message: message.clone(),
+            },
+        }
+    }
+}
+
+impl From<TraceBackendError> for BackendError
+{
+    fn from(err: TraceBackendError) -> Self
+    {
+        match err {
+            TraceBackendError::NotFound { message } => Self::NotFound(message),
+            TraceBackendError::PermissionDenied { message } => Self::PermissionDenied(message),
+            TraceBackendError::InvalidState { message } => Self::InvalidState(message),
+            TraceBackendError::StopPending => Self::StopPending,
+            TraceBackendError::Unsupported { message } => Self::Unsupported(message),
+            TraceBackendError::DetachCleanup { message } => Self::DetachCleanup(message),
+            TraceBackendError::KillCleanup { message } => Self::KillCleanup(message),
+            TraceBackendError::Os { code, message } => Self::Os { code, message },
+        }
+    }
+}

@@ -27,21 +27,38 @@ pub fn warn_if_missing_debugger_entitlement()
     }
 }
 
+/// Environment variable that, when set to a non-empty path, wraps the platform backend in
+/// [`ferros_core::backend::record::RecordingBackend`] and writes every backend call and
+/// stop event as JSONL to that file.
+pub const RECORD_TRACE_ENV: &str = "FERROS_RECORD_TRACE";
+
 /// Create a [`Session`] for the current operating system: its backend and the object
 /// format of its images.
 ///
 /// - macOS: `ferros_macos::MacOSBackend` with `ferros_macos::MachOFormat`
 /// - any other OS: not implemented yet, returns an error
 ///
+/// When [`RECORD_TRACE_ENV`] (`FERROS_RECORD_TRACE`) is set to a non-empty path, the
+/// backend is wrapped in [`ferros_core::backend::record::RecordingBackend`] writing to
+/// that path.
+///
 /// # Errors
 ///
-/// On macOS, returns the error from `MacOSBackend::new()`. On any other OS, returns
-/// `DebuggerError::Backend(BackendError::Unsupported(..))` naming the platform.
+/// On macOS, returns the error from `MacOSBackend::new()`, or an I/O error if
+/// `FERROS_RECORD_TRACE` is set and the trace file cannot be created. On any other OS,
+/// returns `DebuggerError::Backend(BackendError::Unsupported(..))` naming the platform.
 pub fn create_session() -> ferros_core::Result<Session>
 {
     #[cfg(target_os = "macos")]
     {
-        ferros_macos::new_session()
+        if let Some(path) = std::env::var_os(RECORD_TRACE_ENV).filter(|value| !value.is_empty()) {
+            let backend = ferros_macos::MacOSBackend::new()?;
+            let recording = ferros_core::backend::record::RecordingBackend::to_file(backend, &path)?;
+            Ok(Session::new(Box::new(recording), ferros_macos::MachOFormat::shared())
+                .with_runtime(ferros_macos::MacOSRuntime::shared()))
+        } else {
+            ferros_macos::new_session()
+        }
     }
 
     #[cfg(not(target_os = "macos"))]

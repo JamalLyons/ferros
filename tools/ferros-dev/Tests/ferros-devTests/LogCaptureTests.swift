@@ -132,7 +132,7 @@ final class LogCaptureTests: XCTestCase {
     }
 
     func testFerrosProcessNames() {
-        for name in ["ferros", "ferros-fixture-x", "ferros-integration-signed"] {
+        for name in ["ferros", "ferros-fixture-x", "ferros-signed"] {
             XCTAssertTrue(LogCapture.isFerrosProcess(name), name)
         }
         for name in ["ferrosx", "not-ferros", "amfid", ""] {

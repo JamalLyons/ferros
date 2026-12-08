@@ -209,8 +209,9 @@ test:
 # with the debugger entitlement first, so no sudo is needed. cargo-nextest runs each
 # test in its own process and fails a test that leaks a child holding its output
 # (leak-timeout in .config/nextest.toml). Its doctests are all `ignore`.
-# On macOS the recipe builds `ferros` and signs one copy first and passes it as
-# FERROS_BIN, so the tests that drive the CLI do not each run cargo and codesign
+# On macOS the recipe builds `ferros` and signs one copy first (`ferros-dev signed-ferros`,
+# re-signed when the binary or ferros.entitlements changed) and passes it as FERROS_BIN,
+# so the tests that drive the CLI do not each run cargo and codesign
 # (`ferros_tests::transcript::ferros_bin`). A FERROS_BIN already set is used as is.
 # The start time (epoch seconds) goes to target/test-integration.start for `just log-capture`.
 # On macOS nextest runs under `ferros-dev reap --watch`: a fixture still running when it
@@ -228,20 +229,7 @@ test-integration:
         watch() { sh tools/ferros-dev/run.sh reap --watch --prefix "$target_dir" -- "$@"; }
     fi
     if [ "$(uname -s)" = Darwin ] && [ -z "${FERROS_BIN:-}" ]; then
-        # Ask cargo for the path, so a custom target dir or build target still works.
-        exe=$(cargo build --quiet --package=ferros --bin=ferros --message-format=json \
-            | sed -n 's/.*"kind":\["bin"\].*"executable":"\([^"]*\)".*/\1/p' | tail -n 1)
-        [ -n "$exe" ] || { echo "test-integration: cargo reported no ferros executable" >&2; exit 1; }
-        signed="${exe}-integration-signed"
-        staging="${signed}.$$.tmp"
-        trap 'rm -f -- "$staging"' EXIT
-        cp -- "$exe" "$staging"
-        if ! out=$(codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - "$staging" 2>&1); then
-            printf 'test-integration: codesign failed:\n%s\n' "$out" >&2
-            exit 1
-        fi
-        mv -f -- "$staging" "$signed"
-        FERROS_BIN="$(cd "$(dirname -- "$signed")" && pwd)/$(basename -- "$signed")"
+        FERROS_BIN=$(sh tools/ferros-dev/run.sh signed-ferros)
         export FERROS_BIN
     fi
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
@@ -270,7 +258,7 @@ fixture_older := "1.91"
 # Run the value integration areas with fixtures built by another debuggee toolchain:
 # oldest, middle, pinned, stable (newest), older (below the window: `values_release` only),
 # or a rustup toolchain name for Rust 1.85 or newer. The debugger uses rust-toolchain.toml.
-# Runs under `ferros-dev reap --watch` on macOS, as `test-integration` does.
+# Runs under `ferros-dev reap --watch` on macOS and exports FERROS_BIN, as `test-integration` does.
 test-values WHICH="pinned":
     #!/usr/bin/env sh
     set -eu
@@ -288,6 +276,10 @@ test-values WHICH="pinned":
     watch() { "$@"; }
     if [ "$(uname -s)" = Darwin ]; then
         watch() { sh tools/ferros-dev/run.sh reap --watch --prefix "${CARGO_TARGET_DIR:-target}" -- "$@"; }
+        if [ -z "${FERROS_BIN:-}" ]; then
+            FERROS_BIN=$(sh tools/ferros-dev/run.sh signed-ferros)
+            export FERROS_BIN
+        fi
     fi
     # Keep Cargo's shared target cache. Each test binary embeds its own fixture build path.
     FERROS_FIXTURE_TOOLCHAIN="$toolchain"

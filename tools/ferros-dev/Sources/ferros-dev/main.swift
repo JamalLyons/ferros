@@ -13,6 +13,7 @@ enum Commands {
         doctor,
         oracle,
         bench,
+        signedFerros,
     ]
 }
 

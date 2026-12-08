@@ -1,28 +1,31 @@
 # cargo-mutants configuration (https://mutants.rs/). Run it with `just mutants [BASE]`,
-# which mutates only the lines a branch changed since BASE (default `trunk`).
+# which mutates only the lines changed since the merge base with BASE (default `trunk`),
+# uncommitted edits and untracked files included.
 #
-# On demand only, not a CI gate: every mutant rebuilds the workspace and re-runs the
-# signed real-process integration tests.
+# On demand only, not a CI gate: every mutant rebuilds the workspace and re-runs its tests.
 #
 # cargo-mutants copies the tree into a scratch directory and builds there. The copy keeps
 # .cargo/config.toml, whose runner path (scripts/cargo-test-runner.sh) resolves against
 # the copy's root, so test binaries built in the copy are signed with the debugger
-# entitlement as usual. `just mutants` gives the copy its own TMPDIR and afterwards kills
-# any fixture process still running from it.
+# entitlement as usual. `just mutants` gives the copy its own TMPDIR and points CARGO at
+# scripts/mutants-cargo.sh, which runs each mutant's tests in two stages: unit and
+# mock-backend tests first, then (only if those pass) the real-process tests in
+# ferros-tests with FERROS_BIN set to the mutant's signed ferros. Each stage runs under
+# `ferros-dev reap --watch`, so a fixture one mutant leaked is killed before the next.
 
 # Run tests with cargo-nextest (config: .config/nextest.toml), as `just test` does.
+# scripts/mutants-cargo.sh relies on this: it splits `cargo nextest run` by filter set.
 test_tool = "nextest"
 
 # A change in ferros-core is caught by ferros-tests, a different package, so run every
 # test in the workspace, not only the mutated package's.
 test_workspace = true
 
-# Never mutate the test crate (fixtures and harness) or the empty reserved crates.
+# Never mutate the test crate (fixtures and harness) or the empty reserved crate.
 # ferros-ui is excluded from the workspace and is never built.
 exclude_globs = [
     "crates/ferros-tests/**",
     "crates/ferros-mir/**",
-    "crates/ferros-protocol/**",
 ]
 
 # Copying target/ reuses the existing build, so the first build in the copy is

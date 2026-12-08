@@ -48,8 +48,9 @@ enum Bench {
         let list = scenarios.map { "  \($0.name.padding(toLength: 22, withPad: " ", startingAt: 0))\($0.summary)" }
             .joined(separator: "\n")
         return """
-            usage: ferros-dev bench [--runs <n>] [--out <file>] [--baseline <file>] [--update-baseline [--allow-dirty]]
-                                    [--tolerance <pct>] [--ferros <bin>] [--timeout <s>]
+            usage: ferros-dev bench [--release | --debug] [--runs <n>] [--out <file>] [--baseline <file>]
+                                    [--update-baseline [--allow-dirty]] [--tolerance <pct>]
+                                    [--ferros <bin>] [--timeout <s>]
 
             Runs ferros non-interactively (`ferros launch --json -c ...`) through fixed
             ferros-tests fixture scenarios and samples the ferros process (not the fixture):
@@ -63,6 +64,8 @@ enum Bench {
             \(list)
 
             options:
+              --release          benchmark a release build (`cargo build --release -p ferros`, default)
+              --debug            benchmark a debug build (`cargo build -p ferros`, or `$FERROS_BIN`)
               --runs <n>         timed runs per scenario (default \(defaultRuns))
               --out <file>       JSON result (default <cargo target dir>/bench/bench.json)
               --baseline <file>  baseline to compare with (default \(defaultBaseline))
@@ -74,13 +77,13 @@ enum Bench {
                                  (its commit is recorded as <sha>+dirty)
               --tolerance <pct>  a median more than <pct>% above the baseline's (and above
                                  the metric's absolute floor) is a regression (default \(Int(defaultTolerance)))
-              --ferros <bin>     ferros binary signed with the debugger entitlement (default:
-                                 $FERROS_BIN, else `cargo build -p ferros` and a signed copy
-                                 <exe>-signed, from signed-ferros)
+              --ferros <bin>     ferros binary signed with the debugger entitlement (overrides
+                                 the built binary for the selected profile)
               --timeout <s>      seconds one ferros run may take (default \(Int(defaultTimeout)))
 
             Regressions are warnings: printed in the table, as `::warning` annotations when
-            GITHUB_ACTIONS=true, and never change the exit status.
+            GITHUB_ACTIONS=true and the baseline matches this machine and profile, and never
+            change the exit status.
             Absolute floors: \(Metric.allCases.map { "\($0.label) \($0.format(Double($0.floor)))" }.joined(separator: ", ")).
 
             Exit status: 0 measured (regressions or not), 1 a ferros run failed, 2 usage or
@@ -109,6 +112,18 @@ enum Bench {
         Scenario(name: "step", summary: "nested_calls: stop at call_a, next, step, next, finish, next, kill",
                  fixture: "nested_calls", marker: "call_a",
                  commands: ["continue", "next", "step", "next", "finish", "next", "kill"]),
+        Scenario(name: "dwarf-load", summary: "values_paths: load large DWARF bundle, stop at inspect, kill",
+                 fixture: "values_paths", marker: "inspect", commands: ["continue", "kill"]),
+        Scenario(name: "deep-backtrace", summary: "recursion(60): stop at bottom, unwind 60+ frames, kill",
+                 fixture: "recursion", marker: "bottom", commands: ["continue", "backtrace", "kill"],
+                 programArgs: ["60"]),
+        Scenario(name: "value-formatting", summary: "values_maps: stop at inspect, format HashMap/BTreeMap locals, kill",
+                 fixture: "values_maps", marker: "inspect", commands: ["continue", "locals", "kill"]),
+        Scenario(name: "images-uuid",
+                 summary: "recursion(60): stop at bottom, cold+warm images UUID cache, deep backtrace, kill",
+                 fixture: "recursion", marker: "bottom",
+                 commands: ["continue", "images", "images", "images", "backtrace", "kill"],
+                 programArgs: ["60"]),
     ]
 
     static func ferrosArgs(_ s: Scenario, file: String, line: Int, program: String) -> [String] {
@@ -151,6 +166,7 @@ enum Bench {
     // MARK: - Arguments
 
     struct Options: Equatable {
+        var release = true
         var runs = Bench.defaultRuns
         var out: String?
         var baseline: String?
@@ -159,6 +175,8 @@ enum Bench {
         var tolerance = Bench.defaultTolerance
         var ferros: String?
         var timeout = Bench.defaultTimeout
+
+        var profile: String { release ? "release" : "debug" }
     }
 
     enum Stop: Error, Equatable {
@@ -175,6 +193,8 @@ enum Bench {
         }
         while let arg = rest.popFirst() {
             switch arg {
+            case "--release": o.release = true
+            case "--debug": o.release = false
             case "--runs":
                 guard let n = Int(try value(arg, "a count")), n > 0 else { throw Stop.usage("--runs needs a positive integer") }
                 o.runs = n
@@ -341,7 +361,7 @@ enum Bench {
         var schema = 1
         var date: String
         var commit: String
-        /// `debug`: the ferros measured is `cargo build -p ferros`'s, as the tests use.
+        /// `release` or `debug`: the Cargo profile of the ferros binary measured.
         var profile: String
         var runs: Int
         var machine: Machine
@@ -423,6 +443,18 @@ enum Bench {
         c.regressions.map {
             "::warning title=ferros bench regression::\($0.text); tolerance \(String(format: "%g", tolerance))%"
         }
+    }
+
+    /// GitHub Actions annotations when `githubActions` is true and the baseline was recorded
+    /// on the same machine model, CPU and build profile as `current`.
+    static func ciAnnotations(_ current: Report, baseline: Report, comparison: Comparison, tolerance: Double,
+                              githubActions: Bool) -> [String] {
+        guard githubActions,
+              baseline.machine.model == current.machine.model,
+              baseline.machine.cpu == current.machine.cpu,
+              baseline.profile == current.profile
+        else { return [] }
+        return annotations(comparison, tolerance: tolerance)
     }
 
     // MARK: - JSON (pure)
@@ -551,7 +583,9 @@ enum Bench {
     static func bench(_ o: Options) throws -> Int32 {
         let repo = try Fixtures.repoRoot()
         // Relative paths are relative to where the tool was started.
-        let given = Fixtures.givenFerros(o.ferros)
+        // In release mode, ignore $FERROS_BIN (which test recipes set to a debug binary)
+        // unless --ferros was explicitly passed.
+        let given = o.release ? o.ferros.map { Reap.canonical($0) } : Fixtures.givenFerros(o.ferros)
         let outGiven = o.out.map { Reap.canonical($0) }
         let baselinePath = Reap.canonical(o.baseline ?? "\(repo)/\(defaultBaseline)")
         // The baseline as `git status` names it, when it is inside this repository.
@@ -573,7 +607,7 @@ enum Bench {
             let (file, line) = try Fixtures.markerSource(s.fixture, marker: s.marker, repo: repo)
             plans.append((s, file, line, try Fixtures.fixtureBinary(s.fixture, targetDir: targetDir)))
         }
-        let ferros = try given ?? Fixtures.signedFerros(repo: repo)
+        let ferros = try given ?? Fixtures.signedFerros(repo: repo, release: o.release)
         var staged: [String: (dir: String, binary: String)] = [:]
         defer {
             for dir in staged.values.map(\.dir) {
@@ -616,7 +650,7 @@ enum Bench {
         let status = git(repo, "status", "--porcelain", "--untracked-files=no")
         let dirty = isDirty(statusOK: status.ok, porcelain: status.stdout, ignoring: baselineInRepo) ? "+dirty" : ""
         let report = Report(date: ISO8601DateFormatter().string(from: Date()), commit: commit + dirty,
-                            profile: "debug", runs: o.runs, machine: machine(), scenarios: results)
+                            profile: o.profile, runs: o.runs, machine: machine(), scenarios: results)
 
         let fm = FileManager.default
         var baseline: Report?
@@ -643,13 +677,15 @@ enum Bench {
             if baseline.machine.model != report.machine.model || baseline.machine.cpu != report.machine.cpu {
                 print(Term.dim("note: the baseline was recorded on a different machine; compare with care"))
             }
-            for r in comparison.regressions { print(Term.yellow("regression: ") + r.text) }
-            // Annotate only against a baseline from the same machine model: on another
-            // machine the numbers differ by hardware, not by this commit.
-            let sameMachine = baseline.machine.model == report.machine.model && baseline.machine.cpu == report.machine.cpu
-            if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" && sameMachine {
-                annotations(comparison, tolerance: o.tolerance).forEach { print($0) }
+            if baseline.profile != report.profile {
+                print(Term.dim("note: the baseline was recorded with profile '\(baseline.profile)', not '\(report.profile)'; compare with care"))
             }
+            for r in comparison.regressions { print(Term.yellow("regression: ") + r.text) }
+            // Annotate only against a baseline from the same machine model and profile: on
+            // another machine or profile the numbers differ by hardware/build, not this commit.
+            let inCI = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+            ciAnnotations(report, baseline: baseline, comparison: comparison, tolerance: o.tolerance,
+                          githubActions: inCI).forEach { print($0) }
         } else if !o.updateBaseline {
             print("no baseline at \(baselinePath); create one with --update-baseline")
         }

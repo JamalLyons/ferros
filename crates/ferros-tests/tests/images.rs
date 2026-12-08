@@ -7,12 +7,11 @@
 //! process and race (issue #530).
 #![cfg(target_os = "macos")]
 
-use std::fmt::Write;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
-use ferros_core::{Address, BreakpointRequest, Session, StopEvent};
+use ferros_core::{Address, BreakpointRequest, StopEvent};
 use ferros_macos::images::{
     invalidate_mapped_uuid_cache, mapped_uuid_header_reads, reread_mapped_uuids, reset_mapped_uuid_header_reads,
     without_mapped_uuid_reads,
@@ -174,144 +173,62 @@ fn second_images_call_does_not_reread_known_headers()
     });
 }
 
-/// Median of an odd-length sample list. `samples` is not empty.
-fn median(samples: &mut [Duration]) -> Duration
-{
-    samples.sort();
-    samples[samples.len() / 2]
-}
-
-fn time_images(session: &mut Session, samples: usize) -> Duration
-{
-    let mut elapsed = Vec::with_capacity(samples);
-    for _ in 0..samples {
-        let started = Instant::now();
-        session.images().expect("images");
-        elapsed.push(started.elapsed());
-    }
-    median(&mut elapsed)
-}
-
-fn time_backtrace(session: &mut Session, samples: usize) -> (Duration, usize)
-{
-    let mut elapsed = Vec::with_capacity(samples);
-    let mut frames = 0;
-    for _ in 0..samples {
-        let started = Instant::now();
-        frames = session.stack_trace(256).expect("stack trace").len();
-        elapsed.push(started.elapsed());
-    }
-    (median(&mut elapsed), frames)
-}
-
-/// Where the macOS integration job prints this measurement from.
-fn measurement_path() -> PathBuf
-{
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("target")
-        .join("ferros-uuid-measure.txt")
-}
-
-/// Time `images()` and a deep backtrace before #170 (no mapped UUID reads), after #170
-/// (a mapped read every call), and with the load-address cache. The numbers are the
-/// measurement #182 asks for; this host's CI log records the file the test writes.
-/// Nothing here asserts a duration: the read counts are the functional check.
+/// Verify the mapped-header UUID cache across the three modes from #170/#182: skipping
+/// mapped reads performs zero header reads, forcing re-reads performs header reads, and the
+/// cache populates on a cold call then performs zero reads on a warm call or deep backtrace.
+/// Timing is tracked by `ferros-dev bench` (`images-uuid`).
 #[test]
 fn measure_mapped_uuid_and_backtrace_cost()
 {
-    const SAMPLES: usize = 5;
     harness::run(|t| {
         let fixture = fixture!("recursion");
         let mut d = t.launch_with_args(&fixture, &["60"]);
         let bottom = marker_address(&mut d, &fixture, "bottom");
         run_to(&mut d, bottom);
-        // Load symbols once so later traces time the image list, not DWARF parsing.
         let warmup_frames = d.stack_trace(256).expect("warmup trace").len();
         assert!(warmup_frames > 50, "{warmup_frames} frames");
 
-        let image_count = d.images().expect("images").len();
-
-        let before_images_us;
-        let before_backtrace_us;
         let before_reads;
         {
             let _guard = without_mapped_uuid_reads();
             reset_mapped_uuid_header_reads();
             d.images().expect("images before");
             before_reads = reset_mapped_uuid_header_reads();
-            before_images_us = time_images(&mut d, SAMPLES).as_micros();
-            before_backtrace_us = time_backtrace(&mut d, 3).0.as_micros();
         }
 
-        let after_images_us;
-        let after_backtrace_us;
         let after_reads;
         {
             let _guard = reread_mapped_uuids();
             reset_mapped_uuid_header_reads();
             d.images().expect("images after");
             after_reads = reset_mapped_uuid_header_reads();
-            after_images_us = time_images(&mut d, SAMPLES).as_micros();
-            after_backtrace_us = time_backtrace(&mut d, 3).0.as_micros();
         }
 
         invalidate_mapped_uuid_cache();
         reset_mapped_uuid_header_reads();
-        let cold_started = Instant::now();
         let cached = d.images().expect("images cold cache");
-        let cached_cold_images_us = cold_started.elapsed().as_micros();
         let cached_cold_reads = reset_mapped_uuid_header_reads();
-        let cached_warm_images_us = time_images(&mut d, SAMPLES).as_micros();
+        d.images().expect("images warm cache");
         let cached_warm_reads = mapped_uuid_header_reads();
-        let (cached_backtrace, frames) = time_backtrace(&mut d, 3);
-        let cached_backtrace_us = cached_backtrace.as_micros();
+        let frames = d.stack_trace(256).expect("stack trace").len();
         let cached_backtrace_reads = mapped_uuid_header_reads().saturating_sub(cached_warm_reads);
 
-        // One field per `write`: a single `format!` of every sample is a stack array
-        // larger than clippy's `large_stack_arrays` limit.
-        let mut line = String::new();
-        let mut put = |key: &str, value: u128| {
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            write!(line, "{key}={value}").expect("format a measurement field");
-        };
-        put("images", u128::from(u64::try_from(image_count).expect("image count")));
-        put("frames", u128::from(u64::try_from(frames).expect("frame count")));
-        put("before_images_us", before_images_us);
-        put("before_images_header_reads", u128::from(before_reads));
-        put("before_backtrace_us", before_backtrace_us);
-        put("after_images_us", after_images_us);
-        put("after_images_header_reads", u128::from(after_reads));
-        put("after_backtrace_us", after_backtrace_us);
-        put("cached_cold_images_us", cached_cold_images_us);
-        put("cached_cold_header_reads", u128::from(cached_cold_reads));
-        put("cached_warm_images_us", cached_warm_images_us);
-        put("cached_warm_header_reads", u128::from(cached_warm_reads));
-        put("cached_backtrace_us", cached_backtrace_us);
-        put("cached_backtrace_header_reads", u128::from(cached_backtrace_reads));
-        let path = measurement_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).unwrap_or_else(|error| panic!("create {}: {error}", parent.display()));
-        }
-        eprintln!("FERROS_UUID_MEASURE {line}");
-        line.push('\n');
-        fs::write(&path, &line).unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
-
-        assert_eq!(before_reads, 0, "skipping mapped reads still read headers: {line}");
+        assert_eq!(before_reads, 0, "skipping mapped reads still read headers ({before_reads})");
         assert!(
             after_reads > 0,
-            "repeating mapped reads performed none; the before/after comparison is vacuous: {line}"
+            "repeating mapped reads performed none; the before/after comparison is vacuous"
         );
         assert_eq!(
             cached_cold_reads, after_reads,
-            "a cold cache should read the same headers as an uncached call: {line}"
+            "a cold cache should read the same headers as an uncached call ({cached_cold_reads} vs {after_reads})"
         );
-        assert_eq!(cached_warm_reads, 0, "a warm cache re-read mapped headers: {line}");
+        assert_eq!(
+            cached_warm_reads, 0,
+            "a warm cache re-read mapped headers ({cached_warm_reads})"
+        );
         assert_eq!(
             cached_backtrace_reads, 0,
-            "a backtrace with an unchanged image list re-read mapped headers: {line}"
+            "a backtrace with an unchanged image list re-read mapped headers ({cached_backtrace_reads})"
         );
         assert!(cached.iter().any(|image| image.build_id.known().is_some()), "{cached:#?}");
         assert!(frames > 50, "{frames} frames");

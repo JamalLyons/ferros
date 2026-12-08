@@ -79,12 +79,15 @@ just fmt-check
 just lint                     # clippy, warnings denied
 just check-boundary
 just public-api               # ferros-core's and ferros-controller's public API against crates/<crate>/public-api.txt and public-api.default.txt
-just check                    # the six pre-commit checks below; changes no tracked file
+just doc-check                # rustdoc with RUSTDOCFLAGS="-D warnings" (broken intra-doc links fail)
+just test-scripts             # shell-script tests in scripts/tests (needs git and jq)
+just test-tools               # tools/ferros-dev Swift tests (macOS)
+just check                    # the pre-commit checks below; changes no tracked file
 ```
 
 `just test`, `just test-integration`, and `just check` are quiet by default: passing tests print no per-test lines (doctests still print their short `running N tests` / `test result:` summary), and `just check` prints one line per step and saves each step's log as `target/check-logs/<step>.log`. If a step fails, it prints that log's last lines. Set `VERBOSE=1` for full output. Without it, `NEXTEST_PROFILE` selects the nextest profile for `just test` and `just test-integration`.
 
-Before committing, all six must pass: `just fmt-check`, `just lint`, `just test`, `just test-integration`, `just check-boundary`, `just public-api`. `just check` runs exactly those six and changes no tracked file. A deliberate change to ferros-core's or ferros-controller's public API (`brew install cargo-public-api`) updates that crate's two snapshots with `just public-api bless` in the same commit.
+Before committing, all must pass: `just fmt-check`, `just check-boundary`, `just public-api`, `just lint`, `just doc-check`, `just test`, `just test-scripts`, `just test-tools` (macOS only), `just test-integration`. `just check` runs exactly those, in that order, and changes no tracked file. A deliberate change to ferros-core's or ferros-controller's public API (`brew install cargo-public-api`) updates that crate's two snapshots with `just public-api bless` in the same commit.
 
 Targeted loop while iterating (the `just` recipes take no filter). A bare filter matches any test whose name contains it; `-E 'test(=<area>::<name>)'` selects one test exactly:
 ```sh

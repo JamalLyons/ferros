@@ -167,3 +167,31 @@ values_sync inspect
 values_sync queued_readers -- --queued-rwlock
 
 values_types inspect
+
+# Markers not yet given an oracle case. #636 replaces these skips with real cases.
+inlined_calls after_call skip: no oracle case yet (#636)
+inlined_calls before_call skip: no oracle case yet (#636)
+inlined_calls call_scaled skip: no oracle case yet (#636)
+inlined_calls in_scaled skip: no oracle case yet (#636)
+join_worker after_join skip: no oracle case yet (#636)
+join_worker after_leaf skip: no oracle case yet (#636)
+join_worker after_recur skip: no oracle case yet (#636)
+join_worker after_scope skip: no oracle case yet (#636)
+join_worker call_join skip: no oracle case yet (#636)
+join_worker call_leaf skip: no oracle case yet (#636)
+join_worker call_recur skip: no oracle case yet (#636)
+join_worker call_scope skip: no oracle case yet (#636)
+join_worker in_gate skip: no oracle case yet (#636)
+join_worker in_join skip: no oracle case yet (#636)
+join_worker in_scope skip: no oracle case yet (#636)
+join_worker in_worker skip: no oracle case yet (#636)
+panics after_catch skip: no oracle case yet (#636)
+panics before_panic skip: no oracle case yet (#636)
+panics call_formatted skip: no oracle case yet (#636)
+panics caught_panic skip: no oracle case yet (#636)
+panics formatted_panic skip: no oracle case yet (#636)
+panics non_string_panic skip: no oracle case yet (#636)
+panics numbered_panic skip: no oracle case yet (#636)
+panics owned_panic skip: no oracle case yet (#636)
+panics static_panic skip: no oracle case yet (#636)
+soft_faults unmapped_code skip: no oracle case yet (#636)

@@ -144,13 +144,16 @@ just public-api
 - Keep PRs small and focused.
 
 ### Verification Checklist Before Submitting a PR
-Ensure all six verification checks pass:
+Ensure all verification checks pass (`just check` runs them all):
 1. `just fmt-check` — Code formatting matches `rustfmt.toml`
 2. `just lint` — Clippy passes with warnings denied
-3. `just test` — Workspace unit tests and doctests pass
-4. `just test-integration` — Real process integration tests pass
-5. `just check-boundary` — Platform boundary integrity and ferros-core layering are maintained
-6. `just public-api` — the public APIs of ferros-core and ferros-controller match `crates/<crate>/public-api.txt` (all features) and `public-api.default.txt` (default features) (`just public-api bless` after a deliberate change; needs `brew install cargo-public-api`)
+3. `just doc-check` — rustdoc builds with `RUSTDOCFLAGS="-D warnings"` (no broken intra-doc links)
+4. `just test` — Workspace unit tests and doctests pass
+5. `just test-scripts` — Shell-script tests in `scripts/tests` pass (needs git and jq)
+6. `just test-tools` — `tools/ferros-dev` Swift tests pass (macOS only)
+7. `just test-integration` — Real process integration tests pass
+8. `just check-boundary` — Platform boundary integrity and ferros-core layering are maintained
+9. `just public-api` — the public APIs of ferros-core and ferros-controller match `crates/<crate>/public-api.txt` (all features) and `public-api.default.txt` (default features) (`just public-api bless` after a deliberate change; needs `brew install cargo-public-api`)
 
 ---
 
@@ -200,7 +203,7 @@ Agents and contributors can work in parallel git worktrees. [Worktrunk](https://
 
 - Create a worktree with `wt switch -c <branch>`. Its `pre-start` hook clones the primary worktree's `target/` (the only path in `.worktreeinclude`) as an APFS reflink: about 3 s, no extra disk, and the first build reuses compiled dependencies.
 - A worktree made by another tool starts with an empty `target/`. Warm it once with `wt step copy-ignored` before the first build.
-- `wt merge` runs the six checks from the verification checklist as its `pre-merge` hook, after rebasing. Run them alone with `wt hook pre-merge`.
+- `wt merge` runs the checks from the verification checklist as its `pre-merge` hook, after rebasing. Run them alone with `wt hook pre-merge`.
 - `wt remove` kills the worktree's leaked fixtures (`pre-remove`) before deleting it.
 
 ### T3 Code project scripts

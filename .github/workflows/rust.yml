@@ -74,11 +74,20 @@ jobs:
       run: sh scripts/tests/score-pr.sh
     - name: Build
       run: cargo build --workspace --verbose
-    # ferros-core and ferros-controller hold no OS-specific code, so their tests must pass off macOS.
+    # ferros-core, ferros-controller, ferros-protocol and ferros-utils hold no OS-specific code,
+    # so their tests must pass off macOS.
     - name: Test ferros-core
       run: cargo test -p ferros-core --all-features
     - name: Test ferros-controller
       run: cargo test -p ferros-controller --all-features
+    - name: Test ferros-protocol
+      run: cargo test -p ferros-protocol --all-features
+    - name: Test ferros-utils
+      run: cargo test -p ferros-utils --all-features
+    # The ferros-tests suites that launch no process: the scripted mock backend and the
+    # synthetic eh_frame unwinder. Neither is gated on macOS.
+    - name: Test backend_mock and unwind_eh_frame
+      run: cargo test -p ferros-tests --test backend_mock --test unwind_eh_frame
     # ferros-core's public API against both checked-in snapshots. Pinned to the
     # cargo-public-api that made them (each snapshot's first line names it); the
     # rust-toolchain.toml toolchain generates the listing, as locally.
@@ -105,9 +114,7 @@ jobs:
     - name: Lint
       run: just lint
     - name: Check rustdoc
-      env:
-        RUSTDOCFLAGS: "-D warnings"
-      run: cargo doc --workspace --no-deps
+      run: just doc-check
     # Local runs and the other jobs build only arm64, so nothing else compiles the
     # x86_64 register code. Clippy denies warnings, as `just lint` does.
     - name: Lint ferros-macos for x86_64-apple-darwin

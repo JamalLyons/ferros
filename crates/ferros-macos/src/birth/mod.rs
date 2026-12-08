@@ -29,8 +29,8 @@
 //! ## Modules
 //!
 //! - `mod.rs` (this file): `BirthPolicy`, byte patches, and entry emulation.
-//! - `sites.rs`: where the traps go. Site resolution (`resolve_sites`, `resolve_pthread_at`,
-//!   `resolve_main_entry`) and the Mach-O image identity and slice matching under it.
+//! - `sites.rs`: where the traps go. Site resolution (`resolve_sites`, `resolve_main_entry`) over
+//!   the shared Mach-O header and slice helpers in `crate::macho`.
 //! - `tests.rs`: unit tests.
 //!
 //! ## Map of this file
@@ -62,7 +62,7 @@ mod sites;
 #[cfg(test)]
 mod tests;
 
-use sites::{pthread_load_in_notification, read_word, resolve_main_entry, resolve_pthread_at, resolve_sites};
+use sites::{read_word, resolve_main_entry, resolve_sites};
 
 // ---- Constants ----
 /// `brk #0`, the same trap the engine plants for software breakpoints.
@@ -430,22 +430,14 @@ impl BirthPolicy
 
     /// Arm pthread entries if dyld has published them, and drop the notifier.
     ///
+    /// Called at the executable entry, where dyld's image list is the only source: the
+    /// registers hold `main`'s arguments, not a dyld notification.
+    ///
     /// Returns whether entries are now armed.
-    pub(crate) fn install_entries(
-        &mut self,
-        task: mach_port_t,
-        pid: ProcessId,
-        notifier: thread_act_t,
-    ) -> Result<bool, BirthInstallError>
+    pub(crate) fn install_entries(&mut self, task: mach_port_t, pid: ProcessId) -> Result<bool, BirthInstallError>
     {
         if !self.sites.iter().any(|site| site.entry) {
-            let mut entries = resolve_sites(task, pid)?;
-            if entries.is_empty()
-                && let Some(load) = pthread_load_in_notification(task, notifier)
-            {
-                entries = resolve_pthread_at(task, load)?;
-            }
-            self.sites.extend(entries);
+            self.sites.extend(resolve_sites(task, pid)?);
         }
         if !self.sites.iter().any(|site| site.entry) {
             return Ok(false);

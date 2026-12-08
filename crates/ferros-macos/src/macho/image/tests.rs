@@ -502,6 +502,26 @@ fn mapped_header_gives_the_file_layout_and_rejects_bad_headers()
     assert!(crate::macho::header_size(&huge).is_err());
 }
 
+/// The birth bridge breakpoints the executable entry from the mapped `LC_MAIN`.
+#[test]
+fn main_entry_offset_reads_lc_main_and_rejects_bad_headers()
+{
+    let mut bytes = macho_segments();
+    assert_eq!(main_entry_offset(&bytes).unwrap(), None);
+    // Append LC_MAIN (cmd 0x8000_0028, 24 bytes: entryoff then stacksize).
+    let mut command = Vec::new();
+    command.extend_from_slice(&0x8000_0028_u32.to_le_bytes());
+    command.extend_from_slice(&24_u32.to_le_bytes());
+    command.extend_from_slice(&0x4f8_u64.to_le_bytes());
+    command.extend_from_slice(&0_u64.to_le_bytes());
+    bytes.extend_from_slice(&command);
+    bytes[16..20].copy_from_slice(&4_u32.to_le_bytes());
+    bytes[20..24].copy_from_slice(&(216_u32 + 24).to_le_bytes());
+    assert_eq!(main_entry_offset(&bytes).unwrap(), Some(0x4f8));
+    assert!(main_entry_offset(&bytes[..bytes.len() - 1]).is_err());
+    assert!(main_entry_offset(&[0; 32]).is_err());
+}
+
 /// The slice the session holds round-trips to the selector, with the UUID as a 16-byte
 /// build id and without the subtype's capability bits in the cache key.
 #[test]

@@ -9,7 +9,7 @@ use gimli::{
 
 use super::location::{LocationEvaluator, Unavailable, VariableValue, expression_at, read_constant};
 use crate::error::Result;
-use crate::symbols::frames::{DwarfFrames, die_error};
+use crate::symbols::frames::{DwarfFrames, checked_die_ranges, die_error};
 use crate::symbols::{ImageId, OwnedReader};
 use crate::types::{Address, FrameKind, FrameRegisters};
 
@@ -292,27 +292,30 @@ fn warn_die(entry: &Entry<'_, '_>, error: gimli::Error)
 /// the surrounding scope. Blocks with explicit ranges must contain `pc`.
 fn scope_start(unit: Unit<'_>, entry: &Entry<'_, '_>, pc: u64, inherited: Option<u64>) -> DwarfResult<Option<u64>>
 {
-    let mut ranges = unit.die_ranges(entry)?;
-    let Some(first) = ranges.next()? else {
+    let ranges = checked_die_ranges(unit, entry)?;
+    let Some(&first) = ranges.first() else {
         return if entry.attr(gimli::DW_AT_ranges)?.is_some() || entry.attr(gimli::DW_AT_low_pc)?.is_some() {
             Ok(None)
         } else {
             Ok(inherited)
         };
     };
-    let mut range = first;
-    loop {
+    for range in ranges {
         if range.begin <= pc && pc < range.end {
             return Ok(Some(first.begin));
         }
-        let Some(next) = ranges.next()? else { return Ok(None) };
-        range = next;
     }
+    Ok(None)
 }
 
 fn variable_in_scope(unit: Unit<'_>, entry: &Entry<'_, '_>, pc: u64, scope_start: Option<u64>) -> DwarfResult<bool>
 {
     let contains_pc = |unit: Unit<'_>, attr: Attr| {
+        if let AttributeValue::DebugRngListsIndex(index) = attr
+            && index.0.checked_mul(usize::from(unit.encoding().format.word_size())).is_none()
+        {
+            return Err(gimli::Error::UnsupportedOffset);
+        }
         if let Some(mut ranges) = unit.attr_ranges(attr.clone())? {
             while let Some(range) = ranges.next()? {
                 if range.begin <= pc && pc < range.end {
@@ -535,7 +538,9 @@ fn integer_bound(attr: Attr, signed: bool) -> Option<i128>
 
 fn read_name(unit: Unit<'_>, attr: Attr) -> DwarfResult<String>
 {
-    Ok(unit.attr_string(attr)?.to_string_lossy()?.into_owned())
+    Ok(crate::symbols::frames::safe_attr_string(unit.dwarf, unit.unit, attr)?
+        .to_string_lossy()?
+        .into_owned())
 }
 
 fn with_reference<T>(
@@ -553,7 +558,7 @@ fn with_reference<T>(
             let mut units = unit.dwarf.units();
             while let Some(header) = units.next()? {
                 if let Some(offset) = absolute.to_unit_offset(&header) {
-                    let target = unit.dwarf.unit(header)?;
+                    let target = crate::symbols::frames::safe_unit(unit.dwarf, header)?;
                     return read(UnitRef::new(unit.dwarf, &target), offset).map(Some);
                 }
             }

@@ -44,7 +44,7 @@ impl TypeTable
                 continue;
             };
             let end = start + header.length_including_self();
-            let unit = match dwarf.unit(header) {
+            let unit = match crate::symbols::frames::safe_unit(&dwarf, header) {
                 Ok(unit) => unit,
                 Err(error) => {
                     skipped.push(SkippedDebugInfo::new(Some(start as u64), "unit", error));
@@ -119,6 +119,13 @@ impl TypeTable
     {
         let arena = self.arena.read().unwrap_or_else(PoisonError::into_inner);
         arena.types.get(id.index()).cloned()
+    }
+
+    /// Up to `limit` `.debug_info` offsets indexed in this table (for fuzzing).
+    #[cfg(any(test, fuzzing))]
+    pub(in crate::values) fn indexed_offsets(&self, limit: usize) -> Vec<usize>
+    {
+        self.names.keys().copied().take(limit).collect()
     }
 
     /// The type described by the type entry at `die`, resolving it on first use. `None`

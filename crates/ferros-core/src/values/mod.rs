@@ -4,6 +4,8 @@
 
 pub(crate) mod condition;
 pub(crate) mod format;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 pub(crate) mod location;
 pub(crate) mod path;
 pub(crate) mod pretty;

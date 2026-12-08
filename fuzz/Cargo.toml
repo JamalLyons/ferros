@@ -1,7 +1,7 @@
 # cargo-fuzz targets (nightly only). Excluded from the workspace: `just test` and
 # `just check` never build this crate; `just fuzz <target>` does. The checked-in
-# corpus in `corpus/<target>` is replayed on stable by the target's unit test in
-# crates/ferros (`replays_the_fuzz_corpus`). See "Fuzzing" in CONTRIBUTING.md.
+# corpus in `corpus/<target>` is replayed on stable by each target's corpus replay
+# unit test (`replays_*_corpus`). See "Fuzzing" in CONTRIBUTING.md.
 [package]
 name = "ferros-fuzz"
 version = "0.0.0"
@@ -13,6 +13,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+ferros-core = { path = "../crates/ferros-core" }
 # For crates/ferros/src/rpc/wire.rs, compiled into the rpc_line target by `#[path]`.
 ferros-protocol = { path = "../crates/ferros-protocol" }
 serde = "1.0"
@@ -32,6 +33,34 @@ bench = false
 [[bin]]
 name = "rpc_line"
 path = "fuzz_targets/rpc_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dwarf_symbols"
+path = "fuzz_targets/dwarf_symbols.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dwarf_types"
+path = "fuzz_targets/dwarf_types.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dwarf_locations"
+path = "fuzz_targets/dwarf_locations.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "unwind_eh_frame"
+path = "fuzz_targets/unwind_eh_frame.rs"
 test = false
 doc = false
 bench = false

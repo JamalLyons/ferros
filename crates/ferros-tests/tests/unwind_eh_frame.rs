@@ -364,3 +364,66 @@ fn session_unwinds_through_eh_frame_of_an_image_without_dwarf()
     let error = session.symbolicate(Address::new(pc)).expect_err("still no DWARF");
     assert!(matches!(error, DebuggerError::NoDebugInfo { .. }), "{error}");
 }
+
+/// Regression for fuzz-discovered `gimli` overflows in `.eh_frame_hdr` lookup:
+/// a header whose FDE pointer lies below `eh_frame_ptr` (subtraction underflow) or
+/// whose `fde_count` overflows the section size (multiplication overflow) must not panic
+/// and must fall back cleanly to the linear `.eh_frame` scan.
+#[test]
+fn malformed_eh_frame_hdr_falls_back_to_eh_frame_without_overflow()
+{
+    let mut eh_frame = cie();
+    eh_frame.extend(fde(24, FUNCTION_A, 16));
+    eh_frame.extend(terminator());
+
+    let pc = FUNCTION_A + SLIDE + 0x10;
+    let hdr_base = FILE_BASE + EH_FRAME_HDR_OFFSET;
+    let eh_base = FILE_BASE + EH_FRAME_OFFSET;
+    let relative = |to: u64, from: u64| i32::try_from(i128::from(to) - i128::from(from)).expect("relative");
+
+    // Case 1: FDE pointer points below `eh_frame_ptr` (would underflow `ptr - eh_frame_ptr`).
+    let mut underflow_hdr = vec![1, 0x1b, 0x03, 0x3b];
+    underflow_hdr.extend_from_slice(&relative(eh_base, hdr_base + 4).to_le_bytes());
+    push_u32(&mut underflow_hdr, 1);
+    underflow_hdr.extend_from_slice(&relative(FUNCTION_A, hdr_base).to_le_bytes());
+    underflow_hdr.extend_from_slice(&relative(eh_base - 16, hdr_base).to_le_bytes());
+
+    // Case 2: `fde_count = u64::MAX` (would overflow `(fde_count / 2) * row_size`).
+    let mut overflow_hdr = vec![1, 0x1b, 0x04, 0x3b];
+    overflow_hdr.extend_from_slice(&relative(eh_base, hdr_base + 4).to_le_bytes());
+    overflow_hdr.extend_from_slice(&u64::MAX.to_le_bytes());
+
+    let check = |name: &str, hdr: &[u8]| {
+        let bytes = MockObjectFile::new(FILE_BASE, TEXT_SIZE)
+            .with_eh_frame(eh_base, &eh_frame)
+            .with_eh_frame_hdr(hdr_base, hdr)
+            .with_dwarf(SectionId::DebugInfo, &[0xaa; 8])
+            .to_bytes();
+        let (mut file, path) = scratch::create_file(&format!("ferros-{name}"), ".mock");
+        std::io::Write::write_all(&mut file, &bytes).expect("write mock image");
+        let _guard = TempImage(path.clone());
+
+        let mut symbols = SymbolCache::new(MockObjectFormat::shared());
+        symbols
+            .load_image(ImageDescriptor {
+                path,
+                load_address: LOAD_ADDRESS,
+            })
+            .expect("load image");
+        let memory = Stack(HashMap::from([(STACK_POINTER + 8, CALLER_OF_A)]));
+        let arch = arch::for_architecture(Architecture::Arm64).expect("arm64");
+        let mut regs: Registers = arm64_registers();
+        regs.pc = Address::new(pc);
+        regs.sp = Address::new(STACK_POINTER);
+        arch.set_fp(&mut regs, Address::ZERO);
+        arch.set_link_register(&mut regs, Address::new(0x2_dead_0000)).expect("lr");
+
+        let frames = StackUnwinder::new(arch, &symbols, &memory)
+            .unwind(ThreadId::from(1), &regs, 8)
+            .expect("unwind");
+        let pcs: Vec<u64> = frames.iter().map(|frame| frame.pc.value()).collect();
+        assert_eq!(pcs, [pc, CALLER_OF_A], "{name} must fall back to linear eh_frame scan");
+    };
+    check("underflow-hdr", &underflow_hdr);
+    check("overflow-hdr", &overflow_hdr);
+}

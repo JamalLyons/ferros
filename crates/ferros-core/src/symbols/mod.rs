@@ -37,6 +37,8 @@ pub(crate) mod cache;
 pub(crate) mod demangle;
 pub(crate) mod frames;
 pub(crate) mod functions;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 pub(crate) mod image;
 pub(crate) mod lines;
 pub(crate) mod unwind;

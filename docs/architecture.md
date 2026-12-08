@@ -169,7 +169,7 @@ ferros-macos/src/       # macOS implementation (the only crate with OS code)
 ├── launch.rs           # posix_spawn with LaunchSpec
 ├── images.rs           # Backend::images (target dyld image list)
 ├── runtime.rs          # MacOSRuntime: libunwind/__longjmp exit hooks, _sigtramp frame
-├── memory.rs
+├── memory/             # Mach VM reads and writes, page cache, protection, regions
 ├── threads.rs
 ├── breakpoints.rs      # Hardware breakpoints and watchpoints (not on Session)
 ├── registers/

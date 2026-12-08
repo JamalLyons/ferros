@@ -8,8 +8,8 @@ Open first: `src/lib.rs` (`new_session` pairs `MachOFormat` with `MacOSBackend`;
 - `lib.rs`: `new_session`.
 - `task/`: `MacOSBackend`. `mod.rs`: struct and inherent API; `backend.rs`: `Backend` impl and `Drop`; `handler.rs`, `thread_actions.rs`, `ptrace.rs`, `state.rs`: helpers. Mach task ports and exception messages live here; `posix_spawn` is `launch.rs`. `Backend::images` is `images.rs` (the dyld image list, not only the main executable).
 - `exception/`: the Mach exception loop. `run.rs`: loop and release of held exceptions; `messages.rs`: exception-port messages and replies; `stops.rs`: exceptions to stop records; `event.rs`: exception to `StopEvent`; `suspend.rs`: batches held behind a failed `task_suspend`; `fault_injector.rs`: test-only faults.
-- `birth.rs`: holds threads born during a resume (pthread entry traps).
-- `memory.rs`: `mach_vm_read_overwrite`/`vm_write`, regions, protection.
+- `birth/`: holds threads born during a resume (pthread entry traps). `mod.rs`: `BirthPolicy`, trap patches, `stp` emulation; `sites.rs`: trap site resolution and the `libsystem_pthread` slice and `LC_UUID`/`LC_MAIN` parsing; `tests.rs`: unit tests.
+- `memory/`: `mod.rs`: `read_memory`/`read_memory_into` (`mach_vm_read_overwrite`) and writes (`vm_write`, rollback, cache flush); `cache.rs`: `MemoryCache`; `protect.rs`: `MemoryProtectionGuard`, `mach_vm_protect`; `regions.rs`: `get_memory_regions` and region checks; `tests.rs`: unit tests.
 - `images.rs`: `Backend::images`, the dyld image list.
 - `macho/`: `MachOFormat`, the `ObjectFormat` implementor. `image.rs`: segment layout and slices; `symtab.rs`: `LC_SYMTAB` names; `debuginfo.rs`: DWARF discovery (embedded, `.dSYM`); `compact_unwind.rs`: `__unwind_info`; `tests.rs`: through a `Session` on the mock backend.
 - `runtime.rs`: `MacOSRuntime` (libunwind, `__longjmp`, `_sigtramp` frame, `pthread_mutex_t` lock state).

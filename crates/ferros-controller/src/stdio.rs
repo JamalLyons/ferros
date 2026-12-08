@@ -217,46 +217,139 @@ impl Gate
     }
 }
 
+/// Failure from [`Readers::spawn`]: the OS error and every stream whose reader thread did
+/// not start, so the caller can keep their read ends open.
+pub(super) struct SpawnError
+{
+    pub(super) error: std::io::Error,
+    pub(super) unspawned: Vec<CapturedStream>,
+}
+
+/// Clears the shared [`EventSender`] slot when dropped unless disarmed, so a failed or
+/// panicked spawn cannot leave an already-started reader thread holding the event channel
+/// open after the worker exits.
+struct ClearPublishOnDrop<'a>(Option<&'a Mutex<Option<EventSender>>>);
+
+impl ClearPublishOnDrop<'_>
+{
+    fn disarm(&mut self)
+    {
+        self.0 = None;
+    }
+}
+
+impl Drop for ClearPublishOnDrop<'_>
+{
+    fn drop(&mut self)
+    {
+        if let Some(publish) = self.0.take() {
+            publish.lock().unwrap_or_else(PoisonError::into_inner).take();
+        }
+    }
+}
+
 impl Readers
 {
     /// Start a reader thread for each stream; they publish on `publish`.
-    pub(super) fn spawn(streams: [(OutputStream, CapturedStream); 2], publish: &EventSender) -> std::io::Result<Self>
+    ///
+    /// On failure, any reader thread that already started stops publishing (its
+    /// [`EventSender`] is released so the event channel can disconnect when the worker
+    /// exits) and keeps draining its stream until end of file. Every stream whose thread
+    /// did not start is returned in [`SpawnError::unspawned`] so the caller can keep its
+    /// read end open.
+    pub(super) fn spawn(streams: [(OutputStream, CapturedStream); 2], publish: &EventSender) -> Result<Self, SpawnError>
+    {
+        Self::spawn_with(streams, publish, |stream, task| {
+            std::thread::Builder::new()
+                .name(format!("ferros-{}", stream.as_str()))
+                .spawn(task)
+                .map(|_| ())
+        })
+    }
+
+    /// Like [`spawn`](Self::spawn), but injects an I/O failure when spawning the reader
+    /// thread for `fail_stream`.
+    #[cfg(any(test, feature = "test-util"))]
+    pub(super) fn spawn_failing(
+        streams: [(OutputStream, CapturedStream); 2],
+        publish: &EventSender,
+        fail_stream: OutputStream,
+    ) -> Result<Self, SpawnError>
+    {
+        Self::spawn_with(streams, publish, |stream, task| {
+            if stream == fail_stream {
+                return Err(std::io::Error::other(format!(
+                    "injected {} reader thread spawn failure",
+                    stream.as_str()
+                )));
+            }
+            std::thread::Builder::new()
+                .name(format!("ferros-{}", stream.as_str()))
+                .spawn(task)
+                .map(|_| ())
+        })
+    }
+
+    fn spawn_with<S>(
+        streams: [(OutputStream, CapturedStream); 2],
+        publish: &EventSender,
+        mut spawn_thread: S,
+    ) -> Result<Self, SpawnError>
+    where
+        S: FnMut(OutputStream, Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
     {
         let (done, finished) = mpsc::channel();
         let shared = Arc::new(Mutex::new(Some(publish.clone())));
+        let mut guard = ClearPublishOnDrop(Some(&shared));
         let mut running = 0;
         let mut gates = Vec::new();
-        for (stream, captured) in streams {
+        let mut iter = streams.into_iter();
+        while let Some((stream, captured)) = iter.next() {
             let done = done.clone();
             let publish = Arc::clone(&shared);
-            let gate = captured.probe.map(|probe| {
-                Arc::new(Gate {
-                    probe,
-                    state: Mutex::new(GateState::default()),
-                    changed: Condvar::new(),
-                })
-            });
-            let thread_gate = gate.clone();
-            let reader = captured.reader;
-            std::thread::Builder::new()
-                .name(format!("ferros-{}", stream.as_str()))
-                .spawn(move || {
-                    // Read on whatever happens to the output, so the program's end of the
-                    // stream never loses its reader while the program may still write.
-                    pump(stream, reader, thread_gate.as_deref(), |output| {
-                        if let Some(publish) = &*publish.lock().unwrap_or_else(PoisonError::into_inner) {
-                            let _ = publish.send(ControllerEvent::Output(output));
-                        }
-                        true
-                    });
-                    if let Some(gate) = thread_gate {
-                        gate.update(|state| state.done = true);
+            // Hand the reader and probe to the thread only after spawn succeeds so a
+            // failed spawn does not drop them and close the program's pipe read end.
+            let (init_tx, init_rx) = mpsc::channel::<(Box<dyn Read + Send>, Option<Arc<Gate>>)>();
+            let task: Box<dyn FnOnce() + Send> = Box::new(move || {
+                let Ok((reader, thread_gate)) = init_rx.recv() else {
+                    return;
+                };
+                // Read on whatever happens to the output, so the program's end of the
+                // stream never loses its reader while the program may still write.
+                pump(stream, reader, thread_gate.as_deref(), |output| {
+                    if let Some(publish) = &*publish.lock().unwrap_or_else(PoisonError::into_inner) {
+                        let _ = publish.send(ControllerEvent::Output(output));
                     }
-                    let _ = done.send(());
-                })?;
-            running += 1;
-            gates.extend(gate.map(|gate| (stream, gate)));
+                    true
+                });
+                if let Some(gate) = thread_gate {
+                    gate.update(|state| state.done = true);
+                }
+                let _ = done.send(());
+            });
+            match spawn_thread(stream, task) {
+                Ok(()) => {
+                    let gate = captured.probe.map(|probe| {
+                        Arc::new(Gate {
+                            probe,
+                            state: Mutex::new(GateState::default()),
+                            changed: Condvar::new(),
+                        })
+                    });
+                    let _ = init_tx.send((captured.reader, gate.clone()));
+                    running += 1;
+                    gates.extend(gate.map(|gate| (stream, gate)));
+                }
+                Err(error) => {
+                    let mut unspawned = Vec::with_capacity(1 + iter.len());
+                    unspawned.push(captured);
+                    unspawned.extend(iter.map(|(_, stream)| stream));
+                    return Err(SpawnError { error, unspawned });
+                }
+            }
         }
+        guard.disarm();
+        drop(guard);
         Ok(Self {
             finished,
             running,

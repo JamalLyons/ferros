@@ -21,12 +21,12 @@ use ferros_core::session::{BreakpointLocation, HitCondition, LogicalBreakpoint, 
 use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
 use ferros_core::values::{LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
-#[cfg(any(test, feature = "test-util"))]
-use crate::SessionTask;
 use crate::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NodeEvaluation, Released,
     RenderedValue, Request, Response, ResumeMode, Stamped, Status, StopDetails, Target, events, worker,
 };
+#[cfg(any(test, feature = "test-util"))]
+use crate::{OutputStream, SessionTask};
 
 // ---- Request channel ----
 /// A message to the worker.
@@ -108,7 +108,13 @@ impl Controller
     #[must_use]
     pub fn spawn(session: Session, options: ControllerOptions) -> Self
     {
-        Self::spawn_with(session, options, None)
+        Self::spawn_with(
+            session,
+            options,
+            None,
+            #[cfg(any(test, feature = "test-util"))]
+            None,
+        )
     }
 
     /// [`spawn`](Self::spawn), and capture the stdout and stderr of every launched
@@ -122,16 +128,57 @@ impl Controller
     #[must_use]
     pub fn spawn_capturing(session: Session, options: ControllerOptions, capture: Box<dyn StdioCapture>) -> Self
     {
-        Self::spawn_with(session, options, Some(capture))
+        Self::spawn_with(
+            session,
+            options,
+            Some(capture),
+            #[cfg(any(test, feature = "test-util"))]
+            None,
+        )
     }
 
-    fn spawn_with(session: Session, options: ControllerOptions, capture: Option<Box<dyn StdioCapture>>) -> Self
+    /// Like [`spawn_capturing`](Self::spawn_capturing), but forces spawning the reader
+    /// thread for `fail_stream` to fail with an I/O error. Only with the `test-util`
+    /// feature.
+    ///
+    /// # Panics
+    ///
+    /// When the operating system cannot start the controller thread.
+    #[cfg(any(test, feature = "test-util"))]
+    #[must_use]
+    pub fn spawn_capturing_failing_reader(
+        session: Session,
+        options: ControllerOptions,
+        capture: Box<dyn StdioCapture>,
+        fail_stream: OutputStream,
+    ) -> Self
+    {
+        Self::spawn_with(session, options, Some(capture), Some(fail_stream))
+    }
+
+    fn spawn_with(
+        session: Session,
+        options: ControllerOptions,
+        capture: Option<Box<dyn StdioCapture>>,
+        #[cfg(any(test, feature = "test-util"))] fail_reader_spawn: Option<OutputStream>,
+    ) -> Self
     {
         let (requests, inbox) = mpsc::channel();
         let (publish, events) = events::channel(options.max_queued_output_bytes);
         let worker = std::thread::Builder::new()
             .name("ferros-controller".to_owned())
-            .spawn(move || worker::Worker::new(session, options, inbox, publish, capture).run())
+            .spawn(move || {
+                worker::Worker::new(
+                    session,
+                    options,
+                    inbox,
+                    publish,
+                    capture,
+                    #[cfg(any(test, feature = "test-util"))]
+                    fail_reader_spawn,
+                )
+                .run();
+            })
             .expect("spawn the controller thread");
         Self {
             requests,

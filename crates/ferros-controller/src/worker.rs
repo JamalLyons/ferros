@@ -14,7 +14,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Instant;
 
-use ferros_core::backend::{DetachMode, StdioCapture, StopEvent};
+use ferros_core::backend::{CapturedStream, DetachMode, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{ProcessOwnership, Session, SessionState};
 
@@ -66,6 +66,12 @@ pub(super) struct Worker
     /// Readers of an ended program whose streams outlived the drain timeout (a descendant
     /// holds them). They keep publishing until the next start drops them.
     lingering: Option<Readers>,
+    /// Captured streams whose reader threads failed to spawn; kept alive so the
+    /// program's pipe read ends stay open instead of failing writes with `EPIPE`.
+    held_streams: Vec<CapturedStream>,
+    /// Test-only seam: force spawning the reader thread for this stream to fail.
+    #[cfg(any(test, feature = "test-util"))]
+    fail_reader_spawn: Option<OutputStream>,
 }
 
 /// Whether the worker keeps serving after a message.
@@ -83,6 +89,7 @@ impl Worker
         inbox: Receiver<Message>,
         publish: EventSender,
         capture: Option<Box<dyn StdioCapture>>,
+        #[cfg(any(test, feature = "test-util"))] fail_reader_spawn: Option<OutputStream>,
     ) -> Self
     {
         Self {
@@ -103,6 +110,9 @@ impl Worker
             capture,
             readers: None,
             lingering: None,
+            held_streams: Vec::new(),
+            #[cfg(any(test, feature = "test-util"))]
+            fail_reader_spawn,
         }
     }
 
@@ -438,6 +448,7 @@ impl Worker
     /// at the timeout go on publishing until the next start.
     fn drain_output(&mut self)
     {
+        self.held_streams.clear();
         if let Some(readers) = self.readers.take() {
             self.lingering = readers.drain(self.options.output_drain_timeout);
         }
@@ -483,10 +494,21 @@ impl Worker
             (OutputStream::Stdout, endpoints.stdout),
             (OutputStream::Stderr, endpoints.stderr),
         ];
-        match Readers::spawn(streams, &self.publish) {
+        #[cfg(any(test, feature = "test-util"))]
+        let spawned = match self.fail_reader_spawn {
+            Some(stream) => Readers::spawn_failing(streams, &self.publish, stream),
+            None => Readers::spawn(streams, &self.publish),
+        };
+        #[cfg(not(any(test, feature = "test-util")))]
+        let spawned = Readers::spawn(streams, &self.publish);
+        match spawned {
             Ok(readers) => self.readers = Some(readers),
-            // The program runs without its output read; it blocks once a pipe fills.
-            Err(error) => tracing::warn!("cannot start the output reader threads: {error}"),
+            // The program runs without its output read; keep the unspawned streams
+            // open so it blocks once a pipe fills instead of failing with SIGPIPE.
+            Err(failure) => {
+                tracing::warn!("cannot start the output reader threads: {}", failure.error);
+                self.held_streams = failure.unspawned;
+            }
         }
         Ok(pid)
     }
@@ -500,6 +522,7 @@ impl Worker
                 // Streams an earlier launch left open are not this process's.
                 self.readers = None;
                 self.lingering = None;
+                self.held_streams.clear();
                 *pid
             }
         };

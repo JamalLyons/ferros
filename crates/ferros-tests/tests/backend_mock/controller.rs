@@ -1708,3 +1708,77 @@ fn held_step_edit_precedes_queued_edit_behind_mid_step_interrupt()
         "edit A (disable) was applied after edit B (enable), leaving the breakpoint disabled"
     );
 }
+
+/// Issue #616: when spawning the stderr reader thread fails after stdout started, the
+/// shared `EventSender` is cleared so the event receiver disconnects as soon as the
+/// worker exits (even while stdout has not reached EOF), and the unspawned stderr stream
+/// stays open while the child runs so writes do not hit EPIPE.
+#[test]
+fn partial_stdio_reader_spawn_failure_releases_event_sender_and_keeps_pipes_open()
+{
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
+    let mock = mock();
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing_failing_reader(
+        session,
+        ControllerOptions::default(),
+        Box::new(DetachedThenFresh {
+            first: Some((Held(stdout_rx), Held(stderr_rx))),
+        }),
+        OutputStream::Stderr,
+    );
+    controller.start(launch()).expect("launch");
+
+    // Both streams stay open while the child is alive: stdout is drained by its
+    // already-started thread, and stderr is held open by the worker.
+    stdout_tx.send(b"from stdout\n".to_vec()).expect("stdout pipe stayed open");
+    stderr_tx.send(b"from stderr\n".to_vec()).expect("stderr pipe stayed open");
+
+    // Force the worker to exit while stdout_tx is still open (no EOF on stdout).
+    let result = controller.with_session(|_| -> () { panic!("task bug") });
+    assert!(
+        matches!(&result, Err(DebuggerError::Io(error)) if error.to_string().contains("panicked")),
+        "{result:?}"
+    );
+    assert_eq!(mock.state(), MockState::NoProcess);
+
+    // Shutdown releases the launched process (publishing Exited); after that, the event
+    // receiver must disconnect immediately rather than waiting for stdout EOF.
+    assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
+    assert_worker_stopped(&controller.next_event(Some(EVENT_TIMEOUT)));
+
+    // Keep stdout_tx alive past the disconnect check so stdout never reached EOF.
+    drop(stdout_tx);
+    drop(stderr_tx);
+}
+
+/// Issue #616: when spawning the first (stdout) reader thread fails, both unspawned
+/// streams stay open while the child runs and are released once the process exits.
+#[test]
+fn first_stdio_reader_spawn_failure_keeps_both_pipes_open_until_exit()
+{
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
+    let mock = mock();
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn_capturing_failing_reader(
+        session,
+        ControllerOptions::default(),
+        Box::new(DetachedThenFresh {
+            first: Some((Held(stdout_rx), Held(stderr_rx))),
+        }),
+        OutputStream::Stdout,
+    );
+    controller.start(launch()).expect("launch");
+
+    stdout_tx.send(b"from stdout\n".to_vec()).expect("stdout pipe stayed open");
+    stderr_tx.send(b"from stderr\n".to_vec()).expect("stderr pipe stayed open");
+
+    controller.kill().expect("kill");
+    assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
+
+    // After the process exits, the held streams are dropped so descriptors are not leaked.
+    assert!(stdout_tx.send(b"after exit".to_vec()).is_err());
+    assert!(stderr_tx.send(b"after exit".to_vec()).is_err());
+}

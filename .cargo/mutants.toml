@@ -1,14 +1,17 @@
 # cargo-mutants configuration (https://mutants.rs/). Run it with `just mutants [BASE]`,
-# which mutates only the lines a branch changed since BASE (default `trunk`).
+# which mutates only the lines a branch changed since BASE (default `trunk`), including
+# uncommitted edits when the tree is dirty.
 #
-# On demand only, not a CI gate: every mutant rebuilds the workspace and re-runs the
-# signed real-process integration tests.
+# On demand only, not a CI gate: every mutant rebuilds the workspace. `just mutants` sets
+# $CARGO to scripts/mutants-cargo.sh, which runs each mutant's tests in two stages: unit
+# and mock tests first, then (only if they pass) the signed real-process integration
+# tests with FERROS_BIN built from the mutant, under `ferros-dev reap --watch`.
 #
 # cargo-mutants copies the tree into a scratch directory and builds there. The copy keeps
 # .cargo/config.toml, whose runner path (scripts/cargo-test-runner.sh) resolves against
 # the copy's root, so test binaries built in the copy are signed with the debugger
-# entitlement as usual. `just mutants` gives the copy its own TMPDIR and afterwards kills
-# any fixture process still running from it.
+# entitlement as usual. `just mutants` gives the copy its own TMPDIR, kills fixtures each
+# mutant leaked as its tests end, and afterwards kills any still running from the copy.
 
 # Run tests with cargo-nextest (config: .config/nextest.toml), as `just test` does.
 test_tool = "nextest"
@@ -17,12 +20,11 @@ test_tool = "nextest"
 # test in the workspace, not only the mutated package's.
 test_workspace = true
 
-# Never mutate the test crate (fixtures and harness) or the empty reserved crates.
+# Never mutate the test crate (fixtures and harness) or the empty reserved crate.
 # ferros-ui is excluded from the workspace and is never built.
 exclude_globs = [
     "crates/ferros-tests/**",
     "crates/ferros-mir/**",
-    "crates/ferros-protocol/**",
 ]
 
 # Copying target/ reuses the existing build, so the first build in the copy is

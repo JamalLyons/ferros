@@ -330,17 +330,35 @@ skills-sync:
     echo "$new" > "$stamp"
 
 # Confirms a new test fails without its change: each surviving ("MISSED") mutant is a changed
-# line no test notices. On demand, not CI: every mutant rebuilds and re-runs the integration
-# tests. Config: .cargo/mutants.toml. Report: mutants.out/ (gitignored). Extra arguments go to
-# cargo-mutants, for example `just mutants trunk --list` or `just mutants trunk --jobs 2`.
+# line no test notices. On demand, not CI: every mutant rebuilds and re-runs the tests.
+# Config: .cargo/mutants.toml. Report: mutants.out/ (gitignored).
+# Mutated lines: `git diff BASE...HEAD` on a clean tree; with uncommitted edits (tracked or
+# untracked, not ignored), the merge base with BASE against the working tree; with
+# `--uncommitted`, only the uncommitted edits (HEAD against the working tree).
+# Each mutant's tests run through scripts/mutants-cargo.sh: unit and mock tests first (a
+# failure there skips the real-process tests), then the native tests with a signed FERROS_BIN
+# built from the mutant, under `ferros-dev reap --watch` on macOS (leaked fixtures are killed
+# per mutant, not only at the end). Extra arguments go to cargo-mutants, for example
+# `just mutants trunk --list`, `just mutants trunk --jobs 2` or `just mutants --uncommitted`.
 # Mutation-test the lines this branch changed since BASE (needs `brew install cargo-mutants`)
 [positional-arguments]
 mutants BASE="trunk" *ARGS:
     #!/usr/bin/env sh
     set -eu
-    base="$1"
-    [ "$#" -gt 0 ] && shift
+    base=trunk
+    uncommitted=0
+    if [ "$#" -gt 0 ]; then
+        case "$1" in
+            -*) ;;
+            *) base="$1"; shift ;;
+        esac
+    fi
+    for arg in "$@"; do
+        shift
+        if [ "$arg" = --uncommitted ]; then uncommitted=1; else set -- "$@" "$arg"; fi
+    done
     command -v cargo-mutants >/dev/null 2>&1 || { echo "cargo-mutants not found: brew install cargo-mutants" >&2; exit 1; }
+    root=$(pwd -P)
     work=$(mktemp -d "${TMPDIR:-/tmp}/ferros-mutants.XXXXXXXX")
     work=$(CDPATH='' cd -- "$work" && pwd -P)
     # Kill fixtures a mutant leaked from the scratch copy (cargo-mutants builds under
@@ -351,13 +369,42 @@ mutants BASE="trunk" *ARGS:
     }
     trap cleanup EXIT
     trap 'exit 130' INT TERM
-    git diff "$base...HEAD" > "$work/branch.diff"
-    if [ ! -s "$work/branch.diff" ]; then
-        echo "mutants: no changes between $base and HEAD"
+    diff="$work/branch.diff"
+    dirty=$(git status --porcelain --untracked-files=all)
+    if [ "$uncommitted" = 1 ]; then
+        from=HEAD what="uncommitted edits"
+    elif [ -n "$dirty" ]; then
+        from=$(git merge-base "$base" HEAD) what="$base and the working tree"
+    fi
+    if [ "$uncommitted" = 1 ] || [ -n "$dirty" ]; then
+        git diff "$from" > "$diff"
+        # git diff leaves out untracked files: diff each against /dev/null (exit 1 = differs).
+        git ls-files --others --exclude-standard | while IFS= read -r file; do
+            git diff --no-index -- /dev/null "$file" >> "$diff" || [ "$?" -eq 1 ]
+        done
+    else
+        what="$base and HEAD"
+        git diff "$base...HEAD" > "$diff"
+    fi
+    if [ ! -s "$diff" ]; then
+        echo "mutants: no changes between $what"
         exit 0
     fi
+    echo "mutants: mutating the changes between $what"
+    # cargo-mutants runs $CARGO; invoked as `cargo mutants`, cargo would reset it.
+    FERROS_MUTANTS_CARGO=$(command -v cargo)
+    CARGO="$root/scripts/mutants-cargo.sh"
+    export FERROS_MUTANTS_CARGO CARGO
+    if [ "$(uname -s)" = Darwin ]; then
+        FERROS_MUTANTS_DEV="$root/tools/ferros-dev/run.sh"
+        export FERROS_MUTANTS_DEV
+        # Build ferros-dev now, not inside the first mutant's timed test run.
+        sh "$FERROS_MUTANTS_DEV" --help >/dev/null 2>&1 || true
+    fi
+    # A FERROS_BIN from the caller would test the unmutated binary.
+    unset FERROS_BIN
     status=0
-    TMPDIR="$work" cargo mutants --in-diff "$work/branch.diff" "$@" || status=$?
+    TMPDIR="$work" cargo-mutants mutants --in-diff "$diff" "$@" || status=$?
     # cargo-mutants exits 2 when a mutant was missed, 3 on a timeout, 4 when the
     # unmutated tree already fails its tests.
     exit "$status"
@@ -488,9 +535,10 @@ docs-drift:
 score-pr PR *ARGS:
     @sh scripts/score-pr.sh --pr "$@"
 
-# Run the shell-script tests in scripts/tests (needs git and jq)
+# Run the shell-script tests in scripts/tests (score-pr.sh needs git and jq)
 test-scripts:
     @sh scripts/tests/score-pr.sh
+    @sh scripts/tests/mutants-cargo.sh
 
 # Run the pre-commit checks from AGENTS.md (changes no tracked file; step logs
 # go to target/check-logs/; use `just fmt` to format). test-tools (Swift) runs on macOS only.

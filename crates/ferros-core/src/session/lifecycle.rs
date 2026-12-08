@@ -248,6 +248,7 @@ impl Session
         if !self.last_signal_taken
             && let Some(StopEvent::Signal { thread, signal }) = self.last_stop
         {
+            tracing::debug!(thread = thread.0, signal, "carrying the reported signal");
             self.carried_signals.retain(|(carried, _)| *carried != thread);
             self.carried_signals.push((thread, signal));
             self.last_signal_taken = true;
@@ -264,6 +265,9 @@ impl Session
                 .copied()
                 .filter(|(thread, _)| request.action_for(*thread) != ThreadAction::Suspend)
                 .collect();
+            if !request.signals.is_empty() {
+                tracing::debug!(signals = ?request.signals, "forwarding carried signals");
+            }
         }
         request
     }
@@ -384,6 +388,7 @@ impl Session
     /// unchanged; failures after an internal stop follow the stopped-state rule above.
     /// A failed trap re-arm disables the address entry and every logical owner; their
     /// other sites may remain armed.
+    #[tracing::instrument(level = "debug", name = "wait", skip_all, fields(?timeout))]
     pub fn wait(&mut self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
     {
         self.require_process()?;
@@ -414,7 +419,10 @@ impl Session
             }
             let event = match self.state {
                 SessionState::Running => match self.deferred.take() {
-                    Some(event) => Some(event),
+                    Some(event) => {
+                        tracing::debug!(?event, "taking a retained stop");
+                        Some(event)
+                    }
                     None => self.backend_wait(remaining)?,
                 },
                 _ => match timeout {
@@ -425,9 +433,15 @@ impl Session
             let Some(event) = event else {
                 return Ok(None);
             };
+            tracing::trace!(?event, "backend stop");
             match self.finish_step(event) {
-                Ok(Some(event)) => return Ok(Some(self.handle_stop(event))),
+                Ok(Some(event)) => {
+                    let event = self.handle_stop(event);
+                    tracing::debug!(?event, "reporting stop");
+                    return Ok(Some(event));
+                }
                 Ok(None) => {
+                    tracing::trace!("internal stop consumed, running on");
                     self.interrupt_requested = false;
                     // A logpoint printed or a pending breakpoint resolved while the
                     // program ran on: let a caller with a timeout publish it now instead

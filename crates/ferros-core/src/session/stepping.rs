@@ -112,6 +112,7 @@ impl Session
     /// the selection as they were.
     fn resume_backend(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
+        tracing::trace!(?request, "backend resume");
         self.backend.resume(request)?;
         self.carried_signals
             .retain(|(thread, _)| request.action_for(*thread) == ThreadAction::Suspend);
@@ -153,6 +154,11 @@ impl Session
         }
     }
 
+    #[tracing::instrument(level = "debug", name = "breakpoint_step_over", skip_all, fields(
+        thread = plan.current.thread.0,
+        address = %plan.current.entry.info.address,
+        remaining = plan.remaining.len(),
+    ))]
     fn start_plan(&mut self, mut plan: StepPlan) -> Result<()>
     {
         let site = &plan.current;
@@ -165,6 +171,7 @@ impl Session
             // signal executes the handler's first instruction, not the instruction
             // under this trap. Wait for the handler to return to this exact frame
             // before removing the trap and executing the original instruction.
+            tracing::debug!(signal, "delivering a carried signal with the trap armed");
             plan.signal_return_sp = Some(self.backend.read_registers(site.thread)?.sp);
             request = ResumeRequest::all(ThreadAction::Suspend)
                 .with_thread(site.thread, ThreadAction::Continue)
@@ -355,6 +362,12 @@ impl Session
             Refusal::Stop(event) if self.stale_trap(None, &event)? => Ok(Refusal::Retry),
             refusal => Ok(refusal),
         });
+        match &refusal {
+            Ok(Refusal::Stop(event)) => tracing::debug!(?event, "resume refused for a pending stop"),
+            Ok(Refusal::Retry) => tracing::debug!("resume refused for a stale stop; retrying"),
+            Ok(Refusal::Pending) => tracing::debug!("resume refused and no stop came in time"),
+            Err(error) => tracing::debug!(%error, "resume refused; reading the stop failed"),
+        }
         Self::settle_refusal_cleanup(cleanup, refusal)
     }
 
@@ -450,6 +463,7 @@ impl Session
     /// backend error. Failed starts follow the trap-restoration rules of
     /// [`resume`](Self::resume) and stay stopped. A failed re-arm disables the address
     /// entry and every logical owner; their other sites may remain armed.
+    #[tracing::instrument(level = "debug", name = "step_instruction", skip(self), fields(thread = thread.0))]
     pub fn step_instruction(&mut self, thread: ThreadId) -> Result<()>
     {
         self.require_stopped()?;
@@ -462,6 +476,7 @@ impl Session
         self.handler_return = None;
         loop {
             if let Some(event) = self.pending_event()? {
+                tracing::debug!(?event, "retaining a queued stop instead of stepping");
                 self.deferred = Some(event);
                 return self.enter_running();
             }
@@ -524,6 +539,7 @@ impl Session
             if !self.stale_trap(None, &event)? {
                 return Ok(Some(event));
             }
+            tracing::debug!(?event, "dropping a stop of a private trap that is gone");
         }
         Ok(None)
     }
@@ -544,6 +560,7 @@ impl Session
             }
             match (&event, self.stale_step) {
                 (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {
+                    tracing::debug!(thread = thread.0, "dropping an abandoned step's completion");
                     self.stale_step = None;
                     remaining = timeout.map(|limit| limit.saturating_sub(started.elapsed()));
                 }
@@ -559,6 +576,7 @@ impl Session
     /// on a timeout the sequence is left to [`wait`](Self::wait). Another event (the step
     /// did not complete) or a backend `wait` error is kept for the next `wait`. A failure
     /// to start the next step or the final continue stops the session, as in `wait`.
+    #[tracing::instrument(level = "debug", skip_all)]
     pub(super) fn drive_step_overs(&mut self) -> Result<()>
     {
         while self.step_plan.as_ref().is_some_and(|plan| plan.final_request.is_some()) {
@@ -589,6 +607,7 @@ impl Session
     }
 
     /// None means an internal completion was consumed and execution resumed.
+    #[tracing::instrument(level = "trace", skip(self))]
     pub(super) fn finish_step(&mut self, event: StopEvent) -> Result<Option<StopEvent>>
     {
         let event = match self.finish_breakpoint_step(event) {

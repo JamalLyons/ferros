@@ -343,6 +343,7 @@ impl Session
     /// resolve to one [`SymbolCache`] entry both stop serving the opened file when the
     /// id contradicts it ([`Self::forget_contradicted_file`]), and `retain_ids` drops
     /// the entry.
+    #[tracing::instrument(level = "trace", skip_all)]
     pub(super) fn load_images(&mut self) -> Result<()>
     {
         let images = match self.backend.images() {

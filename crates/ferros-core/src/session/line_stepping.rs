@@ -10,7 +10,7 @@ use crate::breakpoints::{BreakpointId, BreakpointKind};
 use crate::error::{DebuggerError, Result};
 use crate::types::{Address, ThreadId};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode
 {
     Over,
@@ -207,6 +207,7 @@ impl Session
         self.start_line_step(thread, Mode::Out)
     }
 
+    #[tracing::instrument(level = "debug", name = "line_step", skip(self), fields(thread = thread.0))]
     fn start_line_step(&mut self, thread: ThreadId, mode: Mode) -> Result<()>
     {
         self.require_stopped()?;
@@ -223,6 +224,7 @@ impl Session
             // (`run_line_to`, `step_instruction`). Anything else is reported first.
             let stale_step = event == (StopEvent::SingleStep { thread });
             if !stale_step && !self.stale_trap(None, &event)? {
+                tracing::debug!(?event, "retaining a queued stop instead of stepping");
                 self.deferred = Some(event);
                 self.state = SessionState::Running;
                 self.last_stop = None;
@@ -241,6 +243,7 @@ impl Session
         let registers = self.backend.read_registers(thread)?;
         let position = self.position_at(registers.pc, None);
         let ranges = self.line_ranges(registers.pc);
+        tracing::debug!(pc = %registers.pc, line = ?position.line, ranges = ranges.len(), "line step starts");
         let mut plan = LinePlan {
             thread,
             mode,
@@ -296,6 +299,7 @@ impl Session
             .map_or_else(Vec::new, |line| line.ranges)
     }
 
+    #[tracing::instrument(level = "trace", skip_all)]
     fn advance_line(&mut self, plan: &mut LinePlan) -> Result<()>
     {
         if plan.position.line.is_none() {
@@ -305,6 +309,7 @@ impl Session
         let mut instruction = self.backend.read_memory(registers.pc, 4)?;
         self.overlay_originals(registers.pc, &mut instruction);
         if let Some(return_pc) = self.arch()?.call_return_address(registers.pc, &instruction) {
+            tracing::trace!(pc = %registers.pc, %return_pc, "call instruction");
             if plan.mode == Mode::Over || plan.prologue_end.is_some() {
                 return self.run_line_to(plan, return_pc, registers.sp);
             }
@@ -313,6 +318,7 @@ impl Session
         self.step_instruction(plan.thread)
     }
 
+    #[tracing::instrument(level = "debug", skip(self, plan), fields(%address, %sp))]
     fn run_line_to(&mut self, plan: &mut LinePlan, address: Address, sp: Address) -> Result<()>
     {
         let arm_exits = plan.exits.is_none();
@@ -325,6 +331,7 @@ impl Session
             // (#142). `pending_event` drops it, as for `resume`, and anything else is
             // deferred.
             if let Some(event) = self.pending_event()? {
+                tracing::debug!(?event, "retaining a queued stop instead of running to the return");
                 self.deferred = Some(event);
                 break;
             }
@@ -358,7 +365,7 @@ impl Session
                             self.deferred = Some(event);
                             break;
                         }
-                        Refusal::Retry => {}
+                        Refusal::Retry => tracing::debug!("retrying the run to the return"),
                         Refusal::Pending => break,
                     }
                 }
@@ -610,6 +617,7 @@ impl Session
         Ok(!arch.is_trap_instruction(&memory))
     }
 
+    #[tracing::instrument(level = "debug", skip(self, plan), fields(mode = ?plan.mode))]
     fn line_stopped(&mut self, plan: &mut LinePlan, event: StopEvent) -> Result<Option<StopEvent>>
     {
         let hook = match (&plan.run_to, &plan.exits) {
@@ -671,6 +679,7 @@ impl Session
                     }
                     // The same instruction in a deeper recursive frame. Step off
                     // the private trap and continue waiting for the guarded frame.
+                    tracing::debug!(sp = %registers.sp, guarded = %site.sp, "return trap hit in a deeper frame");
                     return self.run_on(plan);
                 }
                 if plan.mode == Mode::Out {

@@ -546,6 +546,12 @@ impl ExceptionLoop
 
     /// Stop every thread, drain all queued exceptions for this stop, handle birth
     /// traps, and publish client stops under one lock acquisition.
+    #[tracing::instrument(level = "debug", name = "mach_exception", skip_all, fields(
+        event = ?first.1,
+        popped,
+        early,
+        retry_failures = self.retry.failures,
+    ))]
     fn suspend_and_publish(
         &mut self,
         first: (HeldException, StopEvent),
@@ -605,6 +611,7 @@ impl ExceptionLoop
         }
 
         let stops = self.drain_batch(&mut state, first, injected_batch);
+        tracing::trace!(stops = stops.len(), handover, skipped, kr, "task suspend for the batch");
         if kr != KERN_SUCCESS {
             self.handle_suspend_failure(&mut state, stops, kr, skipped, early);
             return;
@@ -683,6 +690,11 @@ impl ExceptionLoop
         let counted = !skipped && state.handshake_signals.is_none();
         if counted {
             self.retry.failed(kr);
+            debug!(
+                kr,
+                failures = self.retry.failures,
+                "task_suspend failed; holding the batch for a retry"
+            );
         }
         // A pass that attempted no counted suspend (after the give-up, before the
         // backoff deadline, or for a handshake) passes 0: it reports nothing again.
@@ -806,6 +818,7 @@ impl ExceptionLoop
         self.faults.pending_stop.store(true, Ordering::SeqCst);
         for (mut exception, event) in client {
             let internal = is_internal_stop(&exception, &event, state);
+            tracing::trace!(?event, internal, "publishing an exception stop");
             if state.handshake_signals.is_some() && !internal {
                 if let Err(err) = preserve_handshake_stop(exception, &event, state, self.pid, &self.faults) {
                     let _ = self.events.send(Err(err));

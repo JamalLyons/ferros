@@ -229,6 +229,8 @@ impl<'a> ValueFormatter<'a>
 
     fn render(&mut self, ty: TypeId, address: Option<Address>, bytes: Option<&[u8]>) -> String
     {
+        // One span per top-level value; children render inside it.
+        let _span = (self.depth == 0).then(|| tracing::trace_span!("format_value", ?ty, ?address).entered());
         if self.depth == 0 {
             self.remaining = MAX_NODES;
         }

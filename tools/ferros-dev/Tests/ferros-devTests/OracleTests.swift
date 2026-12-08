@@ -11,6 +11,8 @@ import XCTest
 /// current `Oracle.lldbScript` prints (checked against a fresh `--save` run).
 /// soft_faults-after_exception.lldb.txt was captured the same way later (lldb-2103, the
 /// `exception=EXC_SOFTWARE` case, #570) and needed no conversion.
+/// values_basic-format_locals.{ferros.jsonl,lldb.txt} were captured with
+/// `ferros-dev oracle --locals --save <dir> values_basic format_locals` (#638).
 final class OracleTests: XCTestCase {
     private func sample(_ name: String) throws -> String {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -45,6 +47,8 @@ final class OracleTests: XCTestCase {
         XCTAssertEqual(try Oracle.parse(["--cases", "c.txt", "threads", "m"]).cases, "c.txt")
         XCTAssertFalse(fixtureOnly.noBuild, "fixtures are built by default")
         XCTAssertTrue(try Oracle.parse(["--no-build", "shared_lib"]).noBuild)
+        XCTAssertFalse(fixtureOnly.locals, "--locals is opt-in")
+        XCTAssertTrue(try Oracle.parse(["--locals", "values_basic"]).locals)
         XCTAssertThrowsError(try Oracle.parse(["a", "b", "c"]))
         XCTAssertThrowsError(try Oracle.parse(["threads", "--", "x"]), "program arguments need a marker")
         XCTAssertThrowsError(try Oracle.parse(["--pass", "SIGUSR1"]), "case options need a marker")
@@ -88,6 +92,11 @@ final class OracleTests: XCTestCase {
         XCTAssertTrue(Oracle.alwaysOn.isSubset(of: Set(Oracle.rules.map(\.id))))
         // Named once in the "never printed" note and once in the rule list.
         for id in Oracle.alwaysOn { XCTAssertEqual(Oracle.usage.components(separatedBy: id).count, 3, id) }
+        for entry in Oracle.localAllowlist {
+            XCTAssertFalse(entry.id.isEmpty)
+            XCTAssertFalse(entry.reason.isEmpty, entry.id)
+            XCTAssertTrue(Oracle.usage.contains("\n  \(entry.id)\n"), entry.id)
+        }
     }
 
     // MARK: Case table
@@ -647,5 +656,149 @@ final class OracleTests: XCTestCase {
             "  uuid differs: /m ferros AA lldb AC",
         ])
         XCTAssertEqual(Oracle.diff(ferros: f, lldb: f), [])
+    }
+
+    // MARK: Locals (--locals)
+
+    func testArgsWithLocals() {
+        let fArgs = Oracle.ferrosArgs(file: "/x.rs", line: 10, program: "/p", programArgs: [], locals: true)
+        XCTAssertEqual(fArgs, ["launch", "--json", "-c", "break /x.rs:10", "-c", "continue", "-c", "backtrace",
+                               "-c", "images", "-c", "locals", "-c", "kill", "/p"])
+        let lArgs = Oracle.lldbArgs(file: "/x.rs", line: 10, program: "/p", programArgs: [], locals: true)
+        let script = lArgs.first { $0.hasPrefix("script exec(") }
+        XCTAssertNotNil(script)
+        XCTAssertTrue(script!.contains("ORACLE-LOCALS"))
+        XCTAssertTrue(script!.contains("GetVariables(True, True, False, True)"))
+        XCTAssertFalse(Oracle.lldbScript.contains("ORACLE-LOCALS"))
+    }
+
+    func testParseAndCompareLocalsSample() throws {
+        let ferrosRaw = try sample("values_basic-format_locals.ferros.jsonl")
+        let lldbRaw = try sample("values_basic-format_locals.lldb.txt")
+        let fCap = try Oracle.parseFerros(ferrosRaw, requireLocals: true)
+        let lCap = try Oracle.parseLLDB(lldbRaw, requireLocals: true)
+        XCTAssertEqual(fCap.locals?.count, 10)
+        XCTAssertEqual(lCap.locals?.count, 1)
+        XCTAssertEqual(lCap.locals?[0].count, 10)
+
+        var fired = Set<String>()
+        var allowed = Set<String>()
+        let f = normalized(fCap, fired: &fired)
+        let lFrames = normalized(Oracle.Capture(frames: lCap.threads[0], images: []), fired: &fired).frames
+        let lImages = normalized(Oracle.Capture(frames: [], images: lCap.images), dedupeImages: true, fired: &fired).images
+        let lLocals = Oracle.normalizeLocals(lCap.locals![0], fired: &fired)
+        let l = Oracle.Capture(frames: lFrames, images: lImages, locals: lLocals)
+        let lines = Oracle.diff(ferros: f, lldb: l, fixture: "values_basic", marker: "format_locals",
+                                fired: &fired, allowed: &allowed)
+        XCTAssertEqual(lines, [])
+        XCTAssertTrue(fired.contains("local-char-format"))
+        XCTAssertTrue(fired.contains("local-addr"))
+        XCTAssertTrue(allowed.isEmpty, "values_basic format_locals needs no allowlist entry")
+    }
+
+    func testRequireLocalsRejectsMissingOutput() throws {
+        let fNoLocals = try sample("pthread_once-in_init.ferros.jsonl")
+        XCTAssertThrowsError(try Oracle.parseFerros(fNoLocals, requireLocals: true)) {
+            XCTAssertEqual($0 as? Oracle.ParseError, .failed("ferros printed no locals"))
+        }
+        let lNoLocals = try sample("pthread_once-in_init.lldb.txt")
+        XCTAssertThrowsError(try Oracle.parseLLDB(lNoLocals, requireLocals: true)) {
+            XCTAssertEqual($0 as? Oracle.ParseError, .failed("lldb printed no locals"))
+        }
+    }
+
+    func testNormalizeLocalsCharAndAddr() {
+        var fired = Set<String>()
+        let normalized = Oracle.normalizeLocals([
+            Oracle.Local(name: "c1", scope: "local", typeName: "char32_t", value: "U+03BB", available: true),
+            Oracle.Local(name: "c2", scope: "local", typeName: "char32_t", value: "(U+1F980, U+000A)", available: true),
+            Oracle.Local(name: "p", scope: "local", typeName: "int *", value: "0x000000016fdfd404 -> -17", available: true),
+            Oracle.Local(name: "z", scope: "local", typeName: "int *", value: "0x0000000000000000", available: true),
+            Oracle.Local(name: "z0", scope: "local", typeName: "*const i32", value: "0x0", available: true),
+        ], fired: &fired)
+        XCTAssertEqual(normalized.map(\.value), ["'λ'", "('🦀', '\\n')", "<addr> -> -17", "0x0", "0x0"])
+        XCTAssertEqual(fired, ["local-char-format", "local-addr"])
+        var none = Set<String>()
+        _ = Oracle.normalizeLocals([
+            Oracle.Local(name: "x", scope: "local", typeName: "i32", value: "42", available: true),
+            Oracle.Local(name: "z0", scope: "local", typeName: "*const i32", value: "0x0", available: true),
+        ], fired: &none)
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    func testDiffLocalsReportsMismatchesAndAppliesAllowlist() {
+        func loc(_ name: String, _ value: String?, scope: String = "local", type: String? = "i32",
+                 available: Bool = true) -> Oracle.Local {
+            Oracle.Local(name: name, scope: scope, typeName: type, value: value, available: available)
+        }
+        // Order-independent match.
+        var fired = Set<String>()
+        var allowed = Set<String>()
+        XCTAssertEqual(Oracle.diffLocals(ferros: [loc("b", "2"), loc("a", "1", scope: "argument")],
+                                         lldb: [loc("a", "1", scope: "argument"), loc("b", "2")],
+                                         fired: &fired, allowed: &allowed), [])
+        XCTAssertTrue(fired.isEmpty)
+
+        // Missing, extra, value diff, and scope diff (even for an allowlisted std type).
+        let diff = Oracle.diffLocals(
+            ferros: [
+                loc("only_f", "1"),
+                loc("val", "10"),
+                loc("scope_std", "\"hi\"", scope: "argument", type: "alloc::string::String"),
+            ],
+            lldb: [
+                loc("only_l", "2"),
+                loc("val", "11"),
+                loc("scope_std", "alloc::string::String { len: 2 }", scope: "local", type: "alloc::string::String"),
+            ],
+            fired: &fired, allowed: &allowed
+        )
+        XCTAssertEqual(diff, [
+            "locals differ (ferros 3, lldb 3):",
+            "  only ferros: (local) only_f = 1",
+            "  only lldb:   (local) only_l = 2",
+            "  ! ferros: (argument) scope_std = \"hi\"",
+            "    lldb:   (local) scope_std = alloc::string::String { len: 2 }",
+            "  ! ferros: (local) val = 10",
+            "    lldb:   (local) val = 11",
+        ])
+
+        // Allowlist forgives documented value/availability diffs and records the rule ids.
+        fired = []
+        allowed = []
+        let ok = Oracle.diffLocals(
+            ferros: [
+                loc("huge", "<unavailable: value exceeds the 1048576-byte read limit>", type: "[u8; 2000000]", available: false),
+                loc("s", "\"hi\"", type: "alloc::string::String"),
+                loc("shape", "Circle(12)", type: "Shape"),
+                loc("cb", "<addr> <add>", type: "fn()"),
+                loc("raw", "<addr>", type: "*const i32"),
+                loc("g", "Gen<u8> { v: 2 }", type: "Gen<u8>"),
+            ],
+            lldb: [
+                loc("huge", "<addr>", type: "unsigned char *"),
+                loc("s", "alloc::string::String { len: 2 }", type: "alloc::string::String"),
+                loc("shape", "Shape { $variants$: ... }", type: "Shape"),
+                loc("cb", "<addr>", type: "void (*)()"),
+                loc("raw", "<addr> -> 5", type: "int *"),
+                loc("g", "Gen<unsigned char> { v: 2 }", type: "Gen<unsigned char>"),
+            ],
+            fired: &fired, allowed: &allowed
+        )
+        XCTAssertEqual(ok, [])
+        XCTAssertEqual(fired, ["local-allowlist"])
+        XCTAssertEqual(allowed, ["ferros-read-limit", "lldb-no-rust-std", "lldb-rust-enum",
+                                 "ferros-fn-ptr-symbol", "ferros-raw-ptr-no-deref", "lldb-c-generic-type-name"])
+
+        // Tightness: ferros-fn-ptr-symbol does NOT forgive when another field differs.
+        fired = []
+        allowed = []
+        let badFn = Oracle.diffLocals(
+            ferros: [loc("h", "Handler { id: 1, on_event: <addr> <add> }", type: "Handler")],
+            lldb: [loc("h", "Handler { id: 2, on_event: <addr> }", type: "Handler")],
+            fired: &fired, allowed: &allowed
+        )
+        XCTAssertFalse(badFn.isEmpty)
+        XCTAssertTrue(allowed.isEmpty)
     }
 }

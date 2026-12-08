@@ -1,9 +1,10 @@
-// `ferros-dev oracle [<fixture> [<marker>]]`: cross-check ferros against lldb at fixture breakpoints.
+// `ferros-dev oracle [options] [<fixture> [<marker>]]`: cross-check ferros against lldb at fixture breakpoints.
 //
 // Integration tests compare ferros's output with expectations written by hand. This runs
 // both debuggers as subprocesses on the same ferros-tests fixture, stops each at the same
 // `// BREAK: <marker>` line, and compares the stopped thread's backtrace (function name,
-// source file:line, inlined or not, per frame) and the loaded images (path and UUID).
+// source file:line, inlined or not, per frame), the loaded images (path and UUID), and with
+// `--locals` the stopped frame's arguments and locals (against lldb's SBFrame.GetVariables).
 //
 // Which program arguments, signals and exceptions each marker needs (or why it is
 // skipped) is the case table tools/ferros-dev/oracle-cases.txt (format and parser in
@@ -98,7 +99,171 @@ enum Oracle {
             + "never share a fixture's control files"),
         ("case-skip", "a marker the case table lists with `skip: <reason>` is not compared; the reason is printed "
             + "and the skip does not change the exit status"),
+        ("local-char-format", "with --locals: lldb formats Rust `char` (`char32_t`) as `U+<hex>`, which is "
+            + "normalized to Rust's single-quoted character literal (e.g. `U+03BB` -> `'λ'`)"),
+        ("local-addr", "with --locals: non-zero hex addresses (`0x...`) in local values are replaced with `<addr>` "
+            + "and zero addresses (`0x0000...`) with `0x0` because ferros runs with ASLR on and lldb with ASLR off"),
+        ("local-allowlist", "with --locals: a variable whose value or availability differs for a documented reason "
+            + "in the locals allowlist is forgiven (its name and scope are still compared strictly)"),
     ]
+
+    /// Known, documented differences in `--locals` value or availability comparison.
+    /// Variable names and scopes (`argument` vs `local`) are always compared strictly.
+    struct LocalAllowRule {
+        var id: String
+        var reason: String
+        var matches: (_ fixture: String, _ marker: String, _ ferros: Local, _ lldb: Local) -> Bool
+    }
+
+    /// Allowlist of known value/availability differences between ferros and Apple lldb
+    /// (which has no Rust language plugin). Checked only when normalized values or
+    /// availability differ.
+    static let localAllowlist: [LocalAllowRule] = [
+        LocalAllowRule(
+            id: "ferros-read-limit",
+            reason: "ferros enforces a 1 MiB value read limit while lldb reads lazily",
+            matches: { _, _, f, _ in
+                !f.available && (f.value?.contains("exceeds the 1048576-byte read limit") == true)
+            }
+        ),
+        LocalAllowRule(
+            id: "ferros-dropped-weak",
+            reason: "ferros reports a Weak with zero strong owners as unavailable while lldb prints the raw struct",
+            matches: { _, _, f, _ in
+                !f.available && (f.value?.contains("shared allocation has no strong owners") == true)
+            }
+        ),
+        LocalAllowRule(
+            id: "lldb-rust-enum",
+            reason: "Apple lldb has no Rust language plugin and dumps raw `$variants$` DWARF unions for Rust enums "
+                + "while ferros selects and formats the active variant",
+            matches: { _, _, f, l in
+                f.available && (l.value?.contains("$variants$") == true)
+            }
+        ),
+        LocalAllowRule(
+            id: "lldb-no-rust-std",
+            reason: "Apple lldb has no Rust language plugin and prints raw DWARF fields for std/alloc/core, slice, "
+                + "`&str`, `dyn`, and raw fat-pointer types while ferros renders them with Rust formatters",
+            matches: { _, _, f, l in
+                guard f.available else { return false }
+                if let t = f.typeName, isRustStdFormattedType(t) { return true }
+                if let lv = l.value, containsLLDBRawRustStd(lv) { return true }
+                return false
+            }
+        ),
+        LocalAllowRule(
+            id: "lldb-rust-zst",
+            reason: "Apple lldb reports zero-sized Rust unit and empty-struct values as unavailable or empty while "
+                + "ferros formats them as `()` or `T {}`",
+            matches: { _, _, f, l in
+                guard f.available, let fv = f.value else { return false }
+                let isZST = fv == "()" || fv.hasSuffix(" {}")
+                return isZST && (!l.available || l.value == nil)
+            }
+        ),
+        LocalAllowRule(
+            id: "ferros-fn-ptr-symbol",
+            reason: "ferros symbolizes function pointer values (`<addr> <symbol>`) while lldb returns only the address",
+            matches: { _, _, f, l in
+                guard f.available, l.available, let fv = f.value, let lv = l.value,
+                      fv.contains("<addr> <") else { return false }
+                return stripFnPtrSymbols(fv) == lv
+            }
+        ),
+        LocalAllowRule(
+            id: "ferros-raw-ptr-no-deref",
+            reason: "ferros does not dereference raw pointers (`*const T`, `*mut T`, or C pointers) in `locals`, "
+                + "while lldb's SBValue cannot distinguish Rust `&T` from raw pointers",
+            matches: { _, _, f, l in
+                guard f.available, l.available, f.value == "<addr>",
+                      let lv = l.value, lv.hasPrefix("<addr> -> "),
+                      let t = f.typeName else { return false }
+                return t.hasPrefix("*const ") || t.hasPrefix("*mut ") || t.hasSuffix("*")
+            }
+        ),
+        LocalAllowRule(
+            id: "float-subnormal-format",
+            reason: "Rust's shortest round-trip float formatter renders subnormal f32::from_bits(1) as `1e-45` "
+                + "while lldb formats it to 9 significant digits (`1.40129846E-45`)",
+            matches: { _, _, f, l in
+                guard f.available, l.available, let fv = f.value, let lv = l.value else { return false }
+                return lv.replacingOccurrences(of: "1.40129846E-45", with: "1e-45") == fv
+            }
+        ),
+        LocalAllowRule(
+            id: "lldb-c-generic-type-name",
+            reason: "Apple lldb substitutes C primitive names (`unsigned char`, etc.) for Rust primitive generic "
+                + "parameters in struct type names while all field values match",
+            matches: { _, _, f, l in
+                guard f.available, l.available, let fv = f.value, let lv = l.value else { return false }
+                return matchesIgnoringGenericPrefix(ferros: fv, lldb: lv)
+            }
+        ),
+        LocalAllowRule(
+            id: "aslr-address-integer",
+            reason: "`values_misc inspect` `stray` (`Callback.raw`) stores a function address cast to `usize`, "
+                + "which differs because ferros runs with ASLR on and lldb with ASLR off",
+            matches: { fixture, marker, f, l in
+                fixture == "values_misc" && marker == "inspect" && f.name == "stray" && f.available && l.available
+            }
+        ),
+        LocalAllowRule(
+            id: "nondeterministic-mach-state",
+            reason: "`soft_faults after_exception` locals hold live Mach exception-port state, uninitialized stack "
+                + "arrays, and C bitfields that differ across launches",
+            matches: { fixture, marker, f, _ in
+                fixture == "soft_faults" && marker == "after_exception"
+                    && ["behaviors", "flavors", "handlers", "masks", "message", "reply_port"].contains(f.name)
+            }
+        ),
+    ]
+
+    /// Types that ferros formats with Rust-specific formatters where Apple lldb (without a
+    /// Rust plugin) exposes raw DWARF struct internals.
+    static func isRustStdFormattedType(_ typeName: String) -> Bool {
+        let prefixes = [
+            "alloc::", "std::", "core::",
+            "&str", "&mut str", "&[", "&mut [", "&dyn ", "&mut dyn ",
+            "*const [", "*mut [", "*const str", "*mut str",
+        ]
+        if prefixes.contains(where: { typeName.hasPrefix($0) }) { return true }
+        // Reference to a std/alloc/core type (e.g. `&alloc::string::String`, `&core::ffi::c_str::CStr`).
+        if typeName.hasPrefix("&") {
+            let inner = typeName.drop(while: { $0 == "&" })
+            let stripped = inner.hasPrefix("mut ") ? inner.dropFirst(4) : inner
+            if stripped.hasPrefix("alloc::") || stripped.hasPrefix("std::") || stripped.hasPrefix("core::") {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// True when lldb's rendered value exposes raw DWARF fields of a Rust std/alloc/core
+    /// type or `&str` inside an enclosing struct or array.
+    static func containsLLDBRawRustStd(_ lldbValue: String) -> Bool {
+        let markers = ["alloc::", "std::", "core::", "&str { data_ptr:"]
+        return markers.contains(where: { lldbValue.contains($0) })
+    }
+
+    /// Strips `<symbol>` suffixes that ferros appends after `<addr>` for function pointers.
+    static func stripFnPtrSymbols(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"<addr> <[^>]+>"#) else { return text }
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: "<addr>")
+    }
+
+    /// True when both values are `<prefix><generic> { body }` with identical `{ body }` and
+    /// the same unparameterized prefix before `<`.
+    static func matchesIgnoringGenericPrefix(ferros: String, lldb: String) -> Bool {
+        guard let fBrace = ferros.range(of: " { "), let lBrace = lldb.range(of: " { "),
+              ferros[fBrace.lowerBound...] == lldb[lBrace.lowerBound...] else { return false }
+        let fHead = ferros[..<fBrace.lowerBound]
+        let lHead = lldb[..<lBrace.lowerBound]
+        guard let fLt = fHead.firstIndex(of: "<"), let lLt = lHead.firstIndex(of: "<"),
+              fHead.hasSuffix(">"), lHead.hasSuffix(">") else { return false }
+        return fHead[..<fLt] == lHead[..<lLt]
+    }
 
     /// Rules that describe how every comparison is made: never reported as fired.
     static let alwaysOn: Set<String> = ["lldb-sb-api", "pc-not-compared", "image-order"]
@@ -106,6 +271,9 @@ enum Oracle {
     static var usage: String {
         let rulesText = rules.map { rule in
             "  " + rule.id + "\n" + wrap(rule.text, width: 84, indent: "      ")
+        }.joined(separator: "\n")
+        let allowText = localAllowlist.map { entry in
+            "  " + entry.id + "\n" + wrap(entry.reason, width: 84, indent: "      ")
         }.joined(separator: "\n")
         return """
             usage: ferros-dev oracle [options] [<fixture> [<marker>]] [-- <program args>...]
@@ -135,7 +303,10 @@ enum Oracle {
                               several cases, under <dir>/<fixture>-<marker>-<table line>/
               --cases <file>  read cases from <file> instead of the table
               --no-build      do not build the fixtures first; run the binaries already built
-              -v, --verbose   print both normalized backtraces even when they match
+              --locals        also compare the stopped frame's arguments and locals against
+                              lldb's SBFrame.GetVariables (opt-in)
+              -v, --verbose   print both normalized backtraces (and locals with --locals) even
+                              when they match
 
             case options (as in the table, one case from the command line; all but --send repeatable):
               --pass <SIG>         the fixture stops for <SIG> first; pass it to its handler
@@ -147,6 +318,10 @@ enum Oracle {
             is printed under "rules applied", except lldb-sb-api, pc-not-compared and
             image-order, which describe how every run is compared and are never printed):
             \(rulesText)
+
+            Locals allowlist (with --locals; known value/availability differences forgiven by
+            `local-allowlist`; variable names and scopes are still compared strictly):
+            \(allowText)
 
             Exit status (the worst over the cases): 0 match or skip, 1 difference, 2 usage or
             setup error.
@@ -177,6 +352,8 @@ enum Oracle {
         var verbose = false
         /// `--no-build`: run the fixtures already built instead of building them first.
         var noBuild = false
+        /// `--locals`: also compare the stopped frame's arguments and locals.
+        var locals = false
         var timeout = Oracle.defaultTimeout
         var save: String?
         var cases: String?
@@ -221,6 +398,7 @@ enum Oracle {
                 o.caseOptions.append("\(arg.dropFirst(2))=\(v)")
             case "-v", "--verbose": o.verbose = true
             case "--no-build": o.noBuild = true
+            case "--locals": o.locals = true
             case "-h", "--help", "help": throw Stop.help
             case "--":
                 o.programArgs = Array(rest)
@@ -278,10 +456,30 @@ enum Oracle {
         var uuid: String?
     }
 
+    /// One argument or local variable of the stopped frame (`--locals`).
+    struct Local: Equatable {
+        var name: String
+        /// `"argument"` or `"local"`, when known.
+        var scope: String?
+        /// Debugger-reported type name (used by `localAllowlist`; not compared directly
+        /// because lldb uses C primitive names like `int` for Rust `i32`).
+        var typeName: String?
+        /// Normalized rendered value, or nil when unavailable.
+        var value: String?
+        var available: Bool
+
+        var display: String {
+            let sc = scope.map { "(\($0)) " } ?? ""
+            let val = available ? (value ?? "<no value>") : (value ?? "<unavailable>")
+            return "\(sc)\(name) = \(val)"
+        }
+    }
+
     /// What one debugger reported at the breakpoint.
     struct Capture: Equatable {
         var frames: [Frame]
         var images: [Image]
+        var locals: [Local]? = nil
     }
 
     enum ParseError: Error, Equatable, CustomStringConvertible {
@@ -297,19 +495,24 @@ enum Oracle {
     /// `continue` per stop the case expects before the breakpoint (rules `signal-pass`,
     /// `exception-continue`): continuing from a signal stop passes the signal on.
     static func ferrosArgs(file: String, line: Int, program: String, programArgs: [String],
-                           stopsBefore: Int = 0) -> [String] {
-        ["launch", "--json", "-c", "break \(file):\(line)"]
-            + Array(repeating: ["-c", "continue"], count: 1 + stopsBefore).flatMap { $0 }
-            + ["-c", "backtrace", "-c", "images", "-c", "kill", program]
-            + (programArgs.isEmpty ? [] : ["--"] + programArgs)
+                           stopsBefore: Int = 0, locals: Bool = false) -> [String] {
+        var args = ["launch", "--json", "-c", "break \(file):\(line)"]
+        for _ in 0..<(1 + stopsBefore) { args += ["-c", "continue"] }
+        args += ["-c", "backtrace", "-c", "images"]
+        if locals { args += ["-c", "locals"] }
+        args += ["-c", "kill", program]
+        if !programArgs.isEmpty { args += ["--"] + programArgs }
+        return args
     }
 
     /// Parses `ferros launch --json` output: each `continue` stop before the last must be
     /// one of `expected` (each used once, in any order), the last a breakpoint, then the
-    /// `backtrace` and `images` responses.
-    static func parseFerros(_ output: String, expected: [ExpectedStop] = []) throws -> Capture {
+    /// `backtrace`, `images`, and (when `requireLocals`) `locals` responses.
+    static func parseFerros(_ output: String, expected: [ExpectedStop] = [],
+                            requireLocals: Bool = false) throws -> Capture {
         var frames: [Frame]?
         var images: [Image]?
+        var locals: [Local]?
         var stopped = false
         var pending = expected
         for line in output.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -355,13 +558,22 @@ enum Oracle {
                     let uuid = build?["kind"] as? String == "known" ? build?["value"] as? String : nil
                     return Image(path: i["path"] as? String ?? "", uuid: uuid)
                 }
+            case "locals":
+                locals = (data["variables"] as? [[String: Any]] ?? []).map { v in
+                    Local(name: v["name"] as? String ?? "",
+                          scope: v["scope"] as? String,
+                          typeName: v["type_name"] as? String,
+                          value: v["value"] as? String,
+                          available: v["available"] as? Bool ?? true)
+                }
             default: continue
             }
         }
         guard stopped else { throw ParseError.failed("ferros never reported the breakpoint stop") }
         guard let frames else { throw ParseError.failed("ferros printed no backtrace") }
         guard let images else { throw ParseError.failed("ferros printed no image list") }
-        return Capture(frames: frames, images: images)
+        if requireLocals && locals == nil { throw ParseError.failed("ferros printed no locals") }
+        return Capture(frames: frames, images: images, locals: locals)
     }
 
     // MARK: - lldb (pure)
@@ -372,20 +584,76 @@ enum Oracle {
     /// function name or path can shift a field. Not lldb's `bt` text: its
     /// `${function.is-inlined}` format variable marks the wrong frame of an inlined chain
     /// (see OracleTests). lldb's invalid line (0xffffffff) is written as no location.
-    static let lldbScript = [
-        "import json",
-        "p = lldb.process",
-        "print('ORACLE-STATE|%s' % lldb.SBDebugger.StateAsCString(p.GetState()))",
-        "for t in p:",
-        "  if t.GetStopReason() != lldb.eStopReasonBreakpoint: continue",
-        "  print('ORACLE-THREAD|%d|%s' % (t.GetIndexID(), t.GetName() or ''))",
-        "  for f in t:",
-        "    e = f.GetLineEntry()",
-        "    v = e.IsValid() and e.GetFileSpec().IsValid() and e.GetLine() != 0xffffffff",
-        "    print('ORACLE-FRAME ' + json.dumps({'frame': f.GetFrameID(), 'inlined': bool(f.IsInlined()),"
-            + " 'function': f.GetFunctionName() or None, 'line': e.GetLine() if v else None,"
-            + " 'file': e.GetFileSpec().fullpath if v else None}))",
-    ].joined(separator: "\n")
+    static let lldbScript = lldbScriptSource(locals: false)
+
+    /// `lldbScript`, optionally also dumping frame 0's variables from
+    /// `SBFrame.GetVariables(True, True, False, True)` as `ORACLE-LOCAL <json>` lines.
+    static func lldbScriptSource(locals: Bool) -> String {
+        var lines = [
+            "import json",
+            "p = lldb.process",
+            "print('ORACLE-STATE|%s' % lldb.SBDebugger.StateAsCString(p.GetState()))",
+        ]
+        if locals {
+            lines += [
+                "def _fmt(v, d=0):",
+                "  if v.GetError().Fail(): return None",
+                "  ty = v.GetType()",
+                "  bt = ty.GetCanonicalType().GetBasicType()",
+                "  if bt == lldb.eBasicTypeUnsignedChar: return str(v.GetValueAsUnsigned())",
+                "  if bt == lldb.eBasicTypeSignedChar: return str(v.GetValueAsSigned())",
+                "  if ty.IsPointerType():",
+                "    u = v.GetValueAsUnsigned()",
+                "    if u == 0: return '0x0'",
+                "    val = v.GetValue() or hex(u)",
+                "    if d == 0:",
+                "      dr = v.Dereference()",
+                "      if dr.IsValid() and not dr.GetError().Fail():",
+                "        dv = _fmt(dr, 1)",
+                "        if dv is not None: return val + ' -> ' + dv",
+                "    return val",
+                "  if ty.IsArrayType():",
+                "    n = v.GetNumChildren()",
+                "    els = [_fmt(v.GetChildAtIndex(i), d + 1) or '?' for i in range(min(n, 16))]",
+                "    return '[' + ', '.join(els) + (', ...' if n > 16 else '') + ']'",
+                "  val = v.GetValue()",
+                "  n = v.GetNumChildren()",
+                "  if val is not None and n == 0: return val",
+                "  if n > 0:",
+                "    if d >= 4: return '...'",
+                "    tn = v.GetTypeName() or ''",
+                "    cs = [(v.GetChildAtIndex(i).GetName() or '', _fmt(v.GetChildAtIndex(i), d + 1) or '?') for i in range(min(n, 16))]",
+                "    if tn.startswith('('): return '(' + ', '.join(x[1] for x in cs) + (',' if n == 1 else '') + ')'",
+                "    if all(cs[i][0] == '__%d' % i for i in range(len(cs))): return tn + '(' + ', '.join(x[1] for x in cs) + ')'",
+                "    return tn + ' { ' + ', '.join('%s: %s' % x for x in cs) + (' }' if n <= 16 else ', ... }')",
+                "  return val or v.GetSummary()",
+            ]
+        }
+        lines += [
+            "for t in p:",
+            "  if t.GetStopReason() != lldb.eStopReasonBreakpoint: continue",
+            "  print('ORACLE-THREAD|%d|%s' % (t.GetIndexID(), t.GetName() or ''))",
+            "  for f in t:",
+            "    e = f.GetLineEntry()",
+            "    v = e.IsValid() and e.GetFileSpec().IsValid() and e.GetLine() != 0xffffffff",
+            "    print('ORACLE-FRAME ' + json.dumps({'frame': f.GetFrameID(), 'inlined': bool(f.IsInlined()),"
+                + " 'function': f.GetFunctionName() or None, 'line': e.GetLine() if v else None,"
+                + " 'file': e.GetFileSpec().fullpath if v else None}))",
+        ]
+        if locals {
+            lines += [
+                "  print('ORACLE-LOCALS')",
+                "  f0 = t.GetFrameAtIndex(0)",
+                "  for v in f0.GetVariables(True, True, False, True):",
+                "    vt = v.GetValueType()",
+                "    sc = 'argument' if vt == lldb.eValueTypeVariableArgument else ('local' if vt == lldb.eValueTypeVariableLocal else None)",
+                "    ok = not v.GetError().Fail()",
+                "    print('ORACLE-LOCAL ' + json.dumps({'name': v.GetName() or '', 'scope': sc,"
+                    + " 'type': v.GetTypeName() or None, 'available': ok, 'value': _fmt(v) if ok else None}))",
+            ]
+        }
+        return lines.joined(separator: "\n")
+    }
 
     /// lldb's line number for "no line" (LLDB_INVALID_LINE_NUMBER).
     static let lldbInvalidLine = 0xffff_ffff
@@ -393,14 +661,14 @@ enum Oracle {
     /// `pass` signals are handed to the fixture without a stop (rule `signal-pass`);
     /// `exceptions` are continued past inside `script` (rule `exception-continue`).
     static func lldbArgs(file: String, line: Int, program: String, programArgs: [String],
-                         pass: [Signal] = [], exceptions: [String] = []) -> [String] {
+                         pass: [Signal] = [], exceptions: [String] = [], locals: Bool = false) -> [String] {
         var args = ["lldb", "-x", "--batch"]
         for signal in Set(pass).sorted(by: { $0.number < $1.number }) {
             args += ["-o", "process handle \(signal.name) -s false -p true -n false"]
         }
         args += ["-o", "breakpoint set -f \"\(file)\" -l \(line)",
                  "-o", exceptions.isEmpty ? "run" : scriptCommand(lldbRunScript(exceptions: exceptions)),
-                 "-o", scriptCommand(lldbScript), "-o", "image list -u -f", "-o", "process kill",
+                 "-o", scriptCommand(lldbScriptSource(locals: locals)), "-o", "image list -u -f", "-o", "process kill",
                  "-k", "process kill", "--", program]
         return args + programArgs
     }
@@ -415,16 +683,19 @@ enum Oracle {
     }
 
     /// What lldb reported: one backtrace per thread stopped at the breakpoint (lldb may
-    /// stop several threads at once; ferros reports one), and the image list.
+    /// stop several threads at once; ferros reports one), optional per-thread frame-0 locals,
+    /// and the image list.
     struct LLDBCapture: Equatable {
         var threads: [[Frame]]
         var images: [Image]
+        var locals: [[Local]]? = nil
     }
 
     /// Parses lldb's batch output: the `script` section's ORACLE lines and `image list -u -f`.
     /// `exceptions`: the case's `exception=` stops, which the run script must have reported
     /// continuing past, in order and by exact name (`ORACLE-CONTINUE|<name>`).
-    static func parseLLDB(_ output: String, exceptions: [String] = []) throws -> LLDBCapture {
+    static func parseLLDB(_ output: String, exceptions: [String] = [],
+                          requireLocals: Bool = false) throws -> LLDBCapture {
         let lines = Fixtures.lines(output)
         let continued = lines.filter { $0.hasPrefix("ORACLE-CONTINUE|") }.map { String($0.dropFirst("ORACLE-CONTINUE|".count)) }
         guard continued == exceptions else {
@@ -437,12 +708,14 @@ enum Oracle {
             throw ParseError.failed("lldb printed no oracle script output")
         }
         var threads: [[Frame]] = []
+        var threadLocals: [[Local]?] = []
         var state: String?
         for line in script {
             if line.hasPrefix("ORACLE-STATE|") {
                 state = String(line.dropFirst("ORACLE-STATE|".count))
             } else if line.hasPrefix("ORACLE-THREAD|") {
                 threads.append([])
+                threadLocals.append(nil)
             } else if line.hasPrefix("ORACLE-FRAME ") {
                 let json = line.dropFirst("ORACLE-FRAME ".count)
                 guard !threads.isEmpty,
@@ -458,6 +731,25 @@ enum Oracle {
                     frame.file = nil
                 }
                 threads[threads.count - 1].append(frame)
+            } else if line == "ORACLE-LOCALS" {
+                guard !threads.isEmpty else { throw ParseError.failed("lldb ORACLE-LOCALS before ORACLE-THREAD") }
+                threadLocals[threadLocals.count - 1] = []
+            } else if line.hasPrefix("ORACLE-LOCAL ") {
+                let json = line.dropFirst("ORACLE-LOCAL ".count)
+                guard !threads.isEmpty,
+                      let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+                else { throw ParseError.failed("lldb local line is malformed: \(line)") }
+                if threadLocals[threadLocals.count - 1] == nil {
+                    threadLocals[threadLocals.count - 1] = []
+                }
+                let local = Local(
+                    name: obj["name"] as? String ?? "",
+                    scope: obj["scope"] as? String,
+                    typeName: obj["type"] as? String,
+                    value: obj["value"] as? String,
+                    available: obj["available"] as? Bool ?? true
+                )
+                threadLocals[threadLocals.count - 1]?.append(local)
             }
         }
         guard let state else { throw ParseError.failed("lldb's oracle script did not run (no ORACLE-STATE line)") }
@@ -465,6 +757,11 @@ enum Oracle {
         guard !threads.isEmpty, threads.allSatisfy({ !$0.isEmpty }) else {
             throw ParseError.failed("lldb stopped, but no thread is at the breakpoint")
         }
+        let hasAnyLocals = threadLocals.contains { $0 != nil }
+        if requireLocals && !threadLocals.allSatisfy({ $0 != nil }) {
+            throw ParseError.failed("lldb printed no locals")
+        }
+        let locals: [[Local]]? = hasAnyLocals ? threadLocals.map { $0 ?? [] } : nil
         guard let list = section(lines, prefix: "image list") else { throw ParseError.failed("lldb printed no image list") }
         var images: [Image] = []
         for line in list {
@@ -478,7 +775,7 @@ enum Oracle {
             }
         }
         guard !images.isEmpty else { throw ParseError.failed("lldb listed no images") }
-        return LLDBCapture(threads: threads, images: images)
+        return LLDBCapture(threads: threads, images: images, locals: locals)
     }
 
     /// The lldb thread to compare with ferros's: the one whose (normalized) frames match
@@ -541,7 +838,74 @@ enum Oracle {
                 fired.insert("image-duplicates")
             }
         }
-        return Capture(frames: frames, images: images)
+        let locals = capture.locals.map { normalizeLocals($0, fired: &fired) }
+        return Capture(frames: frames, images: images, locals: locals)
+    }
+
+    /// Normalizes local values (rules `local-char-format`, `local-addr`).
+    static func normalizeLocals(_ locals: [Local], fired: inout Set<String>) -> [Local] {
+        locals.map { local in
+            var copy = local
+            if let value = copy.value {
+                var v = normalizeLLDBChars(value, fired: &fired)
+                v = normalizeHexAddresses(v, fired: &fired)
+                copy.value = v
+            }
+            return copy
+        }
+    }
+
+    /// Replaces lldb's `U+<4..6 hex>` character notation with Rust's single-quoted literal
+    /// (rule `local-char-format`).
+    static func normalizeLLDBChars(_ text: String, fired: inout Set<String>) -> String {
+        guard text.contains("U+") else { return text }
+        guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])U\+([0-9A-Fa-f]{4,6})(?![A-Za-z0-9_])"#)
+        else { return text }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return text }
+        var out = text
+        for m in matches.reversed() {
+            let hex = ns.substring(with: m.range(at: 1))
+            guard let cp = UInt32(hex, radix: 16), let scalar = Unicode.Scalar(cp),
+                  let range = Range(m.range, in: out) else { continue }
+            let rendered: String
+            switch scalar.value {
+            case 0x00: rendered = "'\\0'"
+            case 0x09: rendered = "'\\t'"
+            case 0x0A: rendered = "'\\n'"
+            case 0x0D: rendered = "'\\r'"
+            case 0x27: rendered = "'\\''"
+            case 0x5C: rendered = "'\\\\'"
+            default: rendered = "'\(scalar)'"
+            }
+            out.replaceSubrange(range, with: rendered)
+            fired.insert("local-char-format")
+        }
+        return out
+    }
+
+    /// Replaces non-zero `0x<hex>` addresses with `<addr>` and zero addresses (`0x0000...`)
+    /// with `0x0` (rule `local-addr`).
+    static func normalizeHexAddresses(_ text: String, fired: inout Set<String>) -> String {
+        guard text.contains("0x") || text.contains("0X") else { return text }
+        guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])0[xX]([0-9A-Fa-f]+)(?![A-Za-z0-9_])"#)
+        else { return text }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return text }
+        var out = text
+        for m in matches.reversed() {
+            let full = ns.substring(with: m.range)
+            let hex = ns.substring(with: m.range(at: 1))
+            guard let range = Range(m.range, in: out) else { continue }
+            let replacement = hex.allSatisfy({ $0 == "0" }) ? "0x0" : "<addr>"
+            if replacement != full {
+                out.replaceSubrange(range, with: replacement)
+                fired.insert("local-addr")
+            }
+        }
+        return out
     }
 
     /// Functions at the bottom of a thread's stack (rule `below-root`).
@@ -558,8 +922,11 @@ enum Oracle {
     // MARK: - Comparison (pure)
 
     /// Readable difference lines; empty when the captures match. `short` shortens paths
-    /// for display only.
-    static func diff(ferros: Capture, lldb: Capture, short: (String) -> String = { $0 }) -> [String] {
+    /// for display only. When both captures carry `locals`, compares them too (forgiving
+    /// documented value/availability diffs in `localAllowlist`).
+    static func diff(ferros: Capture, lldb: Capture, short: (String) -> String = { $0 },
+                     fixture: String = "", marker: String = "",
+                     fired: inout Set<String>, allowed: inout Set<String>) -> [String] {
         var out: [String] = []
         if ferros.frames != lldb.frames {
             out.append("backtrace differs (ferros \(ferros.frames.count) frames, lldb \(lldb.frames.count)):")
@@ -591,7 +958,91 @@ enum Oracle {
             out.append("images differ (ferros \(ferros.images.count), lldb \(lldb.images.count)):")
             out.append(contentsOf: imageLines)
         }
+        if let fLocals = ferros.locals, let lLocals = lldb.locals {
+            out.append(contentsOf: diffLocals(ferros: fLocals, lldb: lLocals, fixture: fixture, marker: marker,
+                                              fired: &fired, allowed: &allowed))
+        }
         return out
+    }
+
+    /// Convenience overload for callers that do not track local allowlist rules.
+    static func diff(ferros: Capture, lldb: Capture, short: (String) -> String = { $0 }) -> [String] {
+        var fired = Set<String>()
+        var allowed = Set<String>()
+        return diff(ferros: ferros, lldb: lldb, short: short, fired: &fired, allowed: &allowed)
+    }
+
+    /// Compares frame-0 locals grouped by variable name. Variable names and scopes are
+    /// compared strictly; value/availability differences matching `localAllowlist` are
+    /// forgiven and recorded in `allowed` (with `local-allowlist` in `fired`).
+    static func diffLocals(ferros: [Local], lldb: [Local], fixture: String = "", marker: String = "",
+                           fired: inout Set<String>, allowed: inout Set<String>) -> [String] {
+        var fByName: [String: [Local]] = [:]
+        for v in ferros { fByName[v.name, default: []].append(v) }
+        var lByName: [String: [Local]] = [:]
+        for v in lldb { lByName[v.name, default: []].append(v) }
+        var lines: [String] = []
+        for name in Set(fByName.keys).union(lByName.keys).sorted() {
+            let fs = fByName[name] ?? []
+            let ls = lByName[name] ?? []
+            for i in 0..<max(fs.count, ls.count) {
+                let f = i < fs.count ? fs[i] : nil
+                let l = i < ls.count ? ls[i] : nil
+                if let f, let l {
+                    if f.scope != l.scope {
+                        lines.append("  ! ferros: \(f.display)")
+                        lines.append("    lldb:   \(l.display)")
+                    } else if f.available == l.available && f.value == l.value {
+                        continue
+                    } else if let rule = localAllowlist.first(where: { $0.matches(fixture, marker, f, l) }) {
+                        fired.insert("local-allowlist")
+                        allowed.insert(rule.id)
+                    } else {
+                        lines.append("  ! ferros: \(f.display)")
+                        lines.append("    lldb:   \(l.display)")
+                    }
+                } else if let f {
+                    lines.append("  only ferros: \(f.display)")
+                } else if let l {
+                    lines.append("  only lldb:   \(l.display)")
+                }
+            }
+        }
+        guard !lines.isEmpty else { return [] }
+        return ["locals differ (ferros \(ferros.count), lldb \(lldb.count)):"] + lines
+    }
+
+    /// Verbose listing of normalized locals (`=` match, `~` allowlisted, `!` diff).
+    static func localTable(ferros: [Local], lldb: [Local], fixture: String = "", marker: String = "") -> [String] {
+        var fByName: [String: [Local]] = [:]
+        for v in ferros { fByName[v.name, default: []].append(v) }
+        var lByName: [String: [Local]] = [:]
+        for v in lldb { lByName[v.name, default: []].append(v) }
+        var lines: [String] = []
+        for name in Set(fByName.keys).union(lByName.keys).sorted() {
+            let fs = fByName[name] ?? []
+            let ls = lByName[name] ?? []
+            for i in 0..<max(fs.count, ls.count) {
+                let f = i < fs.count ? fs[i] : nil
+                let l = i < ls.count ? ls[i] : nil
+                if let f, let l {
+                    if f.scope == l.scope && f.available == l.available && f.value == l.value {
+                        lines.append("  = \(f.display)")
+                    } else if f.scope == l.scope,
+                              let rule = localAllowlist.first(where: { $0.matches(fixture, marker, f, l) }) {
+                        lines.append("  ~ \(f.display) [allowlisted: \(rule.id)]")
+                    } else {
+                        lines.append("  ! ferros: \(f.display)")
+                        lines.append("    lldb:   \(l.display)")
+                    }
+                } else if let f {
+                    lines.append("  ! only ferros: \(f.display)")
+                } else if let l {
+                    lines.append("  ! only lldb:   \(l.display)")
+                }
+            }
+        }
+        return lines
     }
 
     /// One row per frame index: `=` when equal, `!` when not, with each side's frame.
@@ -816,7 +1267,7 @@ enum Oracle {
         let ferrosRun = try runDebugger(
             "ferros", context.ferros,
             ferrosArgs(file: file, line: line, program: program, programArgs: c.args(dir: ferrosDir ?? ""),
-                       stopsBefore: expected.count),
+                       stopsBefore: expected.count, locals: o.locals),
             send: c.send, staged: staged.dir, timeout: o.timeout)
         // A fixture ferros left running must not take lldb's outside signal (or its CPU).
         for leaked in Fixtures.killProcesses(in: staged.dir) {
@@ -826,7 +1277,7 @@ enum Oracle {
         let lldbRun = try runDebugger(
             "lldb", "xcrun",
             lldbArgs(file: file, line: line, program: program, programArgs: c.args(dir: lldbDir ?? ""),
-                     pass: c.pass, exceptions: c.exceptions),
+                     pass: c.pass, exceptions: c.exceptions, locals: o.locals),
             send: c.send, staged: staged.dir, timeout: o.timeout)
         if let root = context.save {
             let save = sweep ? "\(root)/\(c.fixture)-\(c.marker)\(c.line > 0 ? "-\(c.line)" : "")" : root
@@ -842,14 +1293,18 @@ enum Oracle {
         let ferrosCapture: Capture
         let lldbCapture: LLDBCapture
         // ferros exits 1 when a command failed; the parse names the command and its error.
-        do { ferrosCapture = try parseFerros(ferrosRun.stdout, expected: expected) } catch let e as ParseError {
+        do {
+            ferrosCapture = try parseFerros(ferrosRun.stdout, expected: expected, requireLocals: o.locals)
+        } catch let e as ParseError {
             throw Fixtures.Setup(message: "\(e) (ferros exited \(ferrosRun.status))\n--- ferros stdout ---\n"
                 + "\(ferrosRun.stdout.suffix(2000))\n--- ferros stderr ---\n\(ferrosRun.stderr.suffix(500))")
         }
         guard ferrosRun.ok else {
             throw Fixtures.Setup(message: "ferros exited \(ferrosRun.status): \(ferrosRun.stderr.suffix(500))")
         }
-        do { lldbCapture = try parseLLDB(lldbRun.stdout, exceptions: c.exceptions) } catch let e as ParseError {
+        do {
+            lldbCapture = try parseLLDB(lldbRun.stdout, exceptions: c.exceptions, requireLocals: o.locals)
+        } catch let e as ParseError {
             throw Fixtures.Setup(message: "\(e)\n--- lldb output ---\n\((lldbRun.stdout + lldbRun.stderr).suffix(2000))")
         }
 
@@ -866,19 +1321,29 @@ enum Oracle {
         if threads.count > 1 { fired.insert("thread-choice") }
         let images = normalize(Capture(frames: [], images: lldbCapture.images), canonical: canonicalPath,
                                dedupeImages: true, fired: &fired)
-        let l = Capture(frames: threads[chosen], images: images.images)
+        let lldbLocals = lldbCapture.locals.map { normalizeLocals($0[chosen], fired: &fired) }
+        let l = Capture(frames: threads[chosen], images: images.images, locals: lldbLocals)
         let short: (String) -> String = { $0.hasPrefix(repo + "/") ? String($0.dropFirst(repo.count + 1)) : $0 }
-        let lines = diff(ferros: f, lldb: l, short: short)
+        var allowed = Set<String>()
+        let lines = diff(ferros: f, lldb: l, short: short, fixture: c.fixture, marker: c.marker,
+                         fired: &fired, allowed: &allowed)
         let options = c.summary.isEmpty ? "" : " [\(c.summary)]"
         let what = "\(c.fixture) \(c.marker)\(options) (\((file as NSString).lastPathComponent):\(line))"
         let rulesFired = rules.map(\.id).filter { fired.contains($0) && !alwaysOn.contains($0) }
         let rulesNote = rulesFired.isEmpty ? "" : "; rules applied: \(rulesFired.joined(separator: ", "))"
+        let allowNote = allowed.isEmpty ? "" : "; allowlist: \(localAllowlist.map(\.id).filter { allowed.contains($0) }.joined(separator: ", "))"
+        let localsCount = f.locals.map { ", \($0.count) locals" } ?? ""
         if lines.isEmpty {
-            print("\(Term.green("match")) \(what): \(f.frames.count) frames, \(f.images.count) images\(rulesNote)")
-            if o.verbose { frameTable(ferros: f.frames, lldb: l.frames, short: short).forEach { print($0) } }
+            print("\(Term.green("match")) \(what): \(f.frames.count) frames, \(f.images.count) images\(localsCount)\(rulesNote)\(allowNote)")
+            if o.verbose {
+                frameTable(ferros: f.frames, lldb: l.frames, short: short).forEach { print($0) }
+                if let fl = f.locals, let ll = l.locals {
+                    localTable(ferros: fl, lldb: ll, fixture: c.fixture, marker: c.marker).forEach { print($0) }
+                }
+            }
             return 0
         }
-        print("\(Term.red("diff")) \(what)\(rulesNote)")
+        print("\(Term.red("diff")) \(what)\(rulesNote)\(allowNote)")
         lines.forEach { print($0) }
         return 1
     }

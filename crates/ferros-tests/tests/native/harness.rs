@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use ferros_core::SessionState;
+use ferros_tests::dap_client::DapClient;
 use ferros_tests::harness::{self, TEST_ID_ARG_PREFIX};
-use ferros_tests::{fixture, scratch};
+use ferros_tests::{fixture, scratch, transcript};
 
 /// Pid and identifying argument of a debuggee, handed out of a test body.
 type Seen = Arc<Mutex<Option<(u32, String)>>>;
@@ -332,4 +333,201 @@ fn forced_failure_for_leak_check()
             d.pid().0
         );
     });
+}
+
+#[test]
+fn dap_client_prints_stderr_on_disconnect()
+{
+    let _ = transcript::ferros_bin();
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        harness::run(|_| {
+            let mut dap = DapClient::start_with_args(&["--log-level", "not-a-valid-level"]);
+            let _ = dap.request("initialize", serde_json::json!({"adapterID": "ferros"}));
+        });
+    }));
+
+    let payload = result.expect_err("invalid --log-level must fail DAP startup");
+    let message = panic_message(&*payload);
+    assert!(
+        message.contains("ferros dap closed its output"),
+        "expected disconnect panic, got: {message}"
+    );
+    assert!(
+        message.contains("stderr:") && message.contains("not-a-valid-level"),
+        "expected DAP stderr in panic message, got: {message}"
+    );
+}
+
+#[test]
+fn dap_client_captures_stderr_during_session()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|_| {
+        let mut dap = DapClient::start_with_args(&["--log-file", "/nonexistent/ferros-test-dir/dap.log"]);
+        let caps = dap.request("initialize", serde_json::json!({"adapterID": "ferros"}));
+        assert_eq!(caps["success"], true);
+        let stderr = dap.stderr();
+        assert!(
+            stderr.contains("warning: logging is disabled"),
+            "expected logging warning on DAP stderr, got: {stderr:?}"
+        );
+    });
+}
+
+/// Opt-in failure exercised by [`failing_harness_test_prints_engine_events_and_dap_stderr`].
+#[test]
+fn forced_failure_prints_engine_events_and_dap_stderr()
+{
+    if std::env::var_os("FERROS_TEST_FORCE_FAIL_DIAGNOSTICS").is_none_or(|value| value != "1") {
+        return;
+    }
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let _d = t.launch(&fixture!("hello"));
+        let mut dap = DapClient::start_with_args(&["--log-file", "/nonexistent/ferros-test-dir/dap.log"]);
+        let caps = dap.request("initialize", serde_json::json!({"adapterID": "ferros"}));
+        assert_eq!(caps["success"], true);
+        panic!("deliberate diagnostic failure");
+    });
+}
+
+#[test]
+fn failing_harness_test_prints_engine_events_and_dap_stderr()
+{
+    let ferros = transcript::ferros_bin();
+    let exe = std::env::current_exe().expect("current test binary");
+    let output = Command::new(exe)
+        .args([
+            "harness::forced_failure_prints_engine_events_and_dap_stderr",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("FERROS_TEST_FORCE_FAIL_DIAGNOSTICS", "1")
+        .env("FERROS_BIN", ferros)
+        .output()
+        .expect("run child diagnostic test");
+
+    assert!(!output.status.success(), "deliberately failing test unexpectedly passed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--- engine events (") || stderr.contains("--- last "),
+        "missing engine event header in stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Launching process:"),
+        "missing engine launch event in stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("--- end engine events ---"),
+        "missing engine event footer in stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("--- ferros dap stderr ---") && stderr.contains("warning: logging is disabled"),
+        "missing DAP stderr in failure output:\n{stderr}"
+    );
+}
+
+/// Opt-in timeout exercised by [`timed_out_harness_test_prints_engine_events_and_dap_stderr`].
+#[test]
+fn forced_timeout_prints_engine_events_and_dap_stderr()
+{
+    if std::env::var_os("FERROS_TEST_FORCE_TIMEOUT_DIAGNOSTICS").is_none_or(|value| value != "1") {
+        return;
+    }
+    let _ = transcript::ferros_bin();
+    harness::run_with_timeout(Duration::from_secs(2), |t| {
+        let _d = t.launch(&fixture!("hello"));
+        let mut dap = DapClient::start_with_args(&["--log-file", "/nonexistent/ferros-test-dir/dap.log"]);
+        let caps = dap.request("initialize", serde_json::json!({"adapterID": "ferros"}));
+        assert_eq!(caps["success"], true);
+        thread::sleep(Duration::from_secs(60));
+    });
+}
+
+#[test]
+fn timed_out_harness_test_prints_engine_events_and_dap_stderr()
+{
+    let ferros = transcript::ferros_bin();
+    let exe = std::env::current_exe().expect("current test binary");
+    let output = Command::new(exe)
+        .args([
+            "harness::forced_timeout_prints_engine_events_and_dap_stderr",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("FERROS_TEST_FORCE_TIMEOUT_DIAGNOSTICS", "1")
+        .env("FERROS_BIN", ferros)
+        .output()
+        .expect("run child timeout diagnostic test");
+
+    assert!(!output.status.success(), "deliberately timing-out test unexpectedly passed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Launching process:"),
+        "missing engine launch event on timeout in stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("--- ferros dap stderr ---") && stderr.contains("warning: logging is disabled"),
+        "missing DAP stderr on timeout in stderr:\n{stderr}"
+    );
+}
+
+/// Opt-in helper exercised by [`spawned_ferros_does_not_write_to_home_ferros_dir`].
+#[test]
+fn log_isolation_probe()
+{
+    if std::env::var_os("FERROS_TEST_LOG_ISOLATION_PROBE").is_none_or(|value| value != "1") {
+        return;
+    }
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let batch_tag = t.tag();
+        let batch = transcript::launch_batch(&batch_tag, &fixture!("hello"), &[], &["continue"]);
+        assert!(batch.status.success(), "{batch:?}");
+
+        let interactive_tag = t.tag();
+        let mut interactive = transcript::Interactive::launch(&interactive_tag, &fixture!("hello"), &[]);
+        let reply = interactive.send("status");
+        assert!(reply.starts_with("status: stopped"), "{reply}");
+        drop(interactive);
+
+        let mut json = transcript::JsonSession::launch(t.tag(), &fixture!("hello"), &["launch", "--json"], &[]);
+        let _ = json.next_line();
+        drop(json);
+
+        let mut dap = DapClient::start();
+        let caps = dap.request("initialize", serde_json::json!({"adapterID": "ferros"}));
+        assert_eq!(caps["success"], true);
+    });
+}
+
+#[test]
+fn spawned_ferros_does_not_write_to_home_ferros_dir()
+{
+    let ferros = transcript::ferros_bin();
+    let fake_home = scratch::create_dir("ferros-log-isolation-home");
+    let _cleanup = DropGuard::new(fake_home.clone(), |path| {
+        let _ = fs::remove_dir_all(path);
+    });
+    let exe = std::env::current_exe().expect("current test binary");
+    let output = Command::new(exe)
+        .args(["harness::log_isolation_probe", "--exact"])
+        .env("FERROS_TEST_LOG_ISOLATION_PROBE", "1")
+        .env("FERROS_BIN", ferros)
+        .env("HOME", &fake_home)
+        .env_remove("FERROS_LOG_FILE")
+        .output()
+        .expect("run child log isolation probe");
+
+    assert!(
+        output.status.success(),
+        "log isolation probe failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !fake_home.join(".ferros").exists(),
+        "spawned ferros created {} despite per-test FERROS_LOG_FILE isolation",
+        fake_home.join(".ferros").display()
+    );
 }

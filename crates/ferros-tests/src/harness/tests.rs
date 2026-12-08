@@ -6,6 +6,7 @@ use std::{panic, thread};
 
 use super::debuggee::CaptureDir;
 use super::launch::{LaunchWatchdog, permission_guidance};
+use super::log::EventRing;
 use super::process::{KILL_SETTLE, pids_with_tag, tagged_pids, unique_tag};
 use super::tracking::ProcessCleanup;
 use super::{DEBUGGER_ENTITLEMENT, run_with_timeout};
@@ -169,4 +170,59 @@ fn permission_guidance_keeps_all_detail_lines()
     let message = permission_guidance(detail);
     assert!(message.ends_with(detail));
     assert!(message.contains(DEBUGGER_ENTITLEMENT));
+}
+
+#[test]
+fn event_ring_keeps_only_the_most_recent_events()
+{
+    let ring = EventRing::with_capacity(3);
+    assert!(ring.format_dump().is_none(), "empty ring must format as None");
+
+    {
+        let _guard = ring.install_default();
+        for i in 1..=5 {
+            tracing::debug!("event-{i}");
+        }
+    }
+
+    let dump = ring.format_dump().expect("ring recorded events");
+    assert!(
+        dump.starts_with("--- last 3 engine events (2 earlier events dropped) ---\n"),
+        "{dump}"
+    );
+    assert!(!dump.contains("event-1"), "{dump}");
+    assert!(!dump.contains("event-2"), "{dump}");
+    assert!(dump.contains("event-3"), "{dump}");
+    assert!(dump.contains("event-4"), "{dump}");
+    assert!(dump.contains("event-5"), "{dump}");
+    assert!(dump.ends_with("--- end engine events ---"), "{dump}");
+}
+
+#[test]
+fn event_ring_is_isolated_per_thread()
+{
+    let ring_a = EventRing::with_capacity(10);
+    let ring_b = EventRing::with_capacity(10);
+    let a = ring_a.clone();
+    let b = ring_b.clone();
+
+    let ta = thread::spawn(move || {
+        let _guard = a.install_default();
+        for i in 0..5 {
+            tracing::info!("alpha-{i}");
+        }
+    });
+    let tb = thread::spawn(move || {
+        let _guard = b.install_default();
+        for i in 0..5 {
+            tracing::info!("beta-{i}");
+        }
+    });
+    ta.join().expect("thread a");
+    tb.join().expect("thread b");
+
+    let dump_a = ring_a.format_dump().expect("ring a");
+    let dump_b = ring_b.format_dump().expect("ring b");
+    assert!(dump_a.contains("alpha-0") && !dump_a.contains("beta-"), "{dump_a}");
+    assert!(dump_b.contains("beta-0") && !dump_b.contains("alpha-"), "{dump_b}");
 }

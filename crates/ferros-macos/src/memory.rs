@@ -37,7 +37,7 @@
 
 use std::cmp::min;
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use ferros_core::BackendError;
 use ferros_core::error::{DebuggerError, Result};
@@ -116,7 +116,7 @@ impl MemoryCache
     /// Clears all cached pages.
     pub fn clear(&self)
     {
-        self.pages.write().unwrap().clear();
+        self.pages.write().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     /// Invalidates any cached pages overlapping the provided range.
@@ -127,7 +127,7 @@ impl MemoryCache
         }
         let start = addr.value();
         let end = start.saturating_add(len as u64);
-        let mut pages = self.pages.write().unwrap();
+        let mut pages = self.pages.write().unwrap_or_else(PoisonError::into_inner);
         let page_size = self.page_size as u64;
         let mut base = page_align_down(start, self.page_size);
         while base < end {
@@ -138,11 +138,11 @@ impl MemoryCache
 
     fn fetch_page(&self, task: mach_port_t, base: u64) -> Result<Arc<Vec<u8>>>
     {
-        if let Some(existing) = self.pages.read().unwrap().get(&base) {
+        if let Some(existing) = self.pages.read().unwrap_or_else(PoisonError::into_inner).get(&base) {
             return Ok(existing.clone());
         }
 
-        let mut pages = self.pages.write().unwrap();
+        let mut pages = self.pages.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = pages.get(&base) {
             return Ok(existing.clone());
         }
@@ -795,7 +795,7 @@ impl MemoryProtectionGuard
         }
 
         let region = ensure_range(task, addr, len)?;
-        let (aligned_addr, aligned_len) = aligned_range(addr, len);
+        let (aligned_addr, aligned_len) = aligned_range(addr, len)?;
         let original = region.protection as c_int;
 
         // Check if the requested protection is allowed by the region's maximum protection
@@ -1120,14 +1120,22 @@ fn change_protection(task: mach_port_t, addr: mach_vm_address_t, len: mach_vm_si
     Ok(())
 }
 
-fn aligned_range(addr: Address, len: usize) -> (mach_vm_address_t, mach_vm_size_t)
+fn aligned_range(addr: Address, len: usize) -> Result<(mach_vm_address_t, mach_vm_size_t)>
 {
-    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) as u64 };
+    let page_size = *SYSTEM_PAGE_SIZE;
+    let page_size_u64 = page_size as u64;
     let start = addr.value();
-    let end = start + len as u64;
-    let aligned_start = start & !(page_size - 1);
-    let aligned_end = (end + page_size - 1) & !(page_size - 1);
-    (aligned_start, aligned_end - aligned_start)
+    let end = range_end(addr, len)?;
+    let aligned_start = page_align_down(start, page_size);
+    let aligned_end = end
+        .checked_add(page_size_u64 - 1)
+        .map(|value| page_align_down(value, page_size))
+        .ok_or_else(|| {
+            DebuggerError::from(BackendError::NotFound(format!(
+                "page-aligned range of {len} bytes at {addr} runs past the end of the address space"
+            )))
+        })?;
+    Ok((aligned_start, aligned_end - aligned_start))
 }
 
 // ---- Tests ----
@@ -1562,5 +1570,55 @@ mod tests
             let error = cache.read(task(), at, 4).expect_err("read of the unreadable page");
             assert!(matches!(error, DebuggerError::PermissionDenied(_)), "at {at}: {error:?}");
         }
+    }
+
+    #[test]
+    fn memory_cache_recovers_from_poisoned_lock()
+    {
+        let target = Target::new();
+        let cache = MemoryCache::new();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = cache.pages.write().expect("lock starts unpoisoned");
+            panic!("poison MemoryCache::pages");
+        }));
+        assert!(cache.pages.is_poisoned());
+
+        let bytes = cache
+            .read(task(), target.address(), 4)
+            .expect("read succeeds after lock poison");
+        assert_eq!(bytes, [1, 2, 3, 4]);
+        cache.invalidate_range(target.address(), 4);
+        cache.clear();
+    }
+
+    #[test]
+    fn aligned_range_returns_error_on_overflow_near_u64_max()
+    {
+        let page = *SYSTEM_PAGE_SIZE as u64;
+        for (addr, len) in [
+            (Address::from(u64::MAX), 1usize),
+            (Address::from(u64::MAX - 4), 8usize),
+            (Address::from(u64::MAX - 8), 4usize),
+            (Address::from(u64::MAX - page + 1), 1usize),
+        ] {
+            let error = aligned_range(addr, len).expect_err("overflowing aligned_range must fail");
+            assert!(
+                matches!(error, DebuggerError::Backend(BackendError::NotFound(_))),
+                "at {addr}+{len}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn aligned_range_aligns_normal_and_boundary_ranges()
+    {
+        let page = *SYSTEM_PAGE_SIZE as u64;
+        assert_eq!(aligned_range(Address::from(page + 4), 8).unwrap(), (page, page));
+        assert_eq!(aligned_range(Address::from(page - 4), 8).unwrap(), (0, 2 * page));
+        let penultimate_page = u64::MAX - 2 * page + 1;
+        assert_eq!(
+            aligned_range(Address::from(penultimate_page), *SYSTEM_PAGE_SIZE).unwrap(),
+            (penultimate_page, page)
+        );
     }
 }

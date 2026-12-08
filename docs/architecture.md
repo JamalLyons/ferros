@@ -154,7 +154,7 @@ ferros-core/src/
 │   ├── value_tree.rs   # Value-tree nodes and per-stop handles: variable_node, expand_value
 │   └── statics.rs      # statics (globals) and static_variable (print fallback)
 ├── runtime/            # TargetRuntime: exit sources, signal frames, system mutexes (platform-supplied)
-├── backend/            # Backend trait (mechanism), StopEvent, LaunchSpec, MockBackend
+├── backend/            # Backend trait (mechanism), StopEvent, LaunchSpec, MockBackend, RecordingBackend
 ├── arch/               # CPU knowledge independent of the OS
 ├── breakpoints/        # Breakpoint types and store
 ├── symbols/            # Symbol resolution, DWARF parsing, unwinding

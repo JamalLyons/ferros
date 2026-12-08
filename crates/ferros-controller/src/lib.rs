@@ -124,7 +124,7 @@
 //! CLI's `ferros_core` imports within it):
 //!
 //! <!-- core-types:start -->
-//! - Spawning and errors: `Session`, `DebuggerError`, `Result`, `BackendError`.
+//! - Spawning and errors: `Session`, `RecordingBackend`, `DebuggerError`, `Result`, `BackendError`.
 //! - Targets ([`Target::Launch`]): `LaunchSpec`, `StdioSpec`, `Environment`,
 //!   `ProcessGroup`, `ProcessId`, `DetachMode`.
 //! - Status and stops: `SessionState`, `ProcessOwnership`, `StopEvent`, `FaultKind`,

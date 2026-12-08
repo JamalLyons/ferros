@@ -348,6 +348,8 @@ dependencies = [
  "gimli",
  "once_cell",
  "rustc-demangle",
+ "serde",
+ "serde_json",
  "thiserror 2.0.17",
  "tracing",
 ]

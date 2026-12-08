@@ -67,7 +67,7 @@ Off macOS, every `#![cfg(target_os = "macos")]` target compiles empty and passes
 run there:
 
 ```sh
-cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame --test platform_boundary
+cargo nextest run -p ferros-tests --test backend_mock --test unwind_eh_frame
 ```
 
 On macOS `just test-integration` and `just test-values` run nextest under `ferros-dev reap

@@ -353,6 +353,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferros-lints"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "ferros-macos"
 version = "0.0.0"
 dependencies = [

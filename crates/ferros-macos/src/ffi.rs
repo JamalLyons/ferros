@@ -36,45 +36,6 @@ use libc::{
     vm_size_t,
 };
 
-/// Structure for vm_region_basic_info
-///
-/// This matches the structure returned by `mach_vm_region()` with `VM_REGION_BASIC_INFO` flavor.
-/// It contains information about a memory region's protection flags and attributes.
-///
-/// Note: This is named to match the C struct `vm_region_basic_info_data_t` from macOS headers,
-/// but uses Rust naming conventions (PascalCase).
-///
-/// ## Field Descriptions
-///
-/// - `protection`: Current protection flags (read, write, execute)
-/// - `max_protection`: Maximum allowed protection flags
-/// - `inheritance`: How child processes inherit this region
-/// - `shared`: Whether the region is shared between processes
-/// - `reserved`: Reserved for future use
-/// - `offset`: Offset into the mapped file (if applicable)
-/// - `behavior`: Memory behavior hints (e.g., caching strategy)
-/// - `user_wired_count`: Number of times the region is wired in user space
-#[repr(C)]
-pub struct VmRegionBasicInfoData
-{
-    /// Current protection flags (VM_PROT_READ, VM_PROT_WRITE, VM_PROT_EXECUTE)
-    pub protection: u32,
-    /// Maximum allowed protection flags
-    pub max_protection: u32,
-    /// Inheritance behavior for child processes
-    pub inheritance: u32,
-    /// Whether the region is shared between processes
-    pub shared: u32,
-    /// Reserved for future use
-    pub reserved: u32,
-    /// Offset into the mapped file (if applicable)
-    pub offset: u64,
-    /// Memory behavior hints (caching strategy, etc.)
-    pub behavior: u32,
-    /// Number of times the region is wired in user space
-    pub user_wired_count: u16,
-}
-
 // Task and Process Management Functions
 //
 // These functions deal with Mach tasks (processes) and obtaining access to them.
@@ -344,51 +305,9 @@ unsafe extern "C" {
 
 // Virtual Memory Functions
 //
-// These functions read and write memory in other processes, and enumerate
-// memory regions.
+// These functions write memory in other processes and deallocate kernel-owned VM buffers.
 #[link(name = "c", kind = "dylib")]
 unsafe extern "C" {
-    /// Read memory from a Mach task
-    ///
-    /// This function reads memory from the target process's address space.
-    /// The memory is allocated in the current process's address space and
-    /// must be deallocated using `vm_deallocate()`.
-    ///
-    /// ## Parameters
-    ///
-    /// - `target_task`: Task port (from `task_for_pid()`)
-    /// - `address`: Virtual address in the target process
-    /// - `size`: Number of bytes to read
-    /// - `data`: Output parameter - receives pointer to allocated memory
-    /// - `data_count`: Output parameter - receives actual bytes read
-    ///
-    /// ## Returns
-    ///
-    /// - `KERN_SUCCESS` (0) on success
-    /// - `KERN_INVALID_ADDRESS` if address is invalid
-    /// - `KERN_PROTECTION_FAILURE` if memory is not readable
-    ///
-    /// ## Memory Management
-    ///
-    /// **Important**: `vm_read()` allocates memory that you must free using `vm_deallocate()`.
-    /// The memory is allocated in your process's address space, not the target's.
-    ///
-    /// ## Safety
-    ///
-    /// This function is unsafe because:
-    /// - It can read from any address in the target process
-    /// - Invalid addresses can cause errors
-    /// - The returned memory must be deallocated
-    ///
-    /// See: [vm_read(3) man page](https://developer.apple.com/documentation/kernel/1585350-vm_read/)
-    pub fn vm_read(
-        target_task: vm_map_t,
-        address: vm_address_t,
-        size: vm_size_t,
-        data: *mut vm_offset_t,
-        data_count: *mut mach_msg_type_number_t,
-    ) -> kern_return_t;
-
     /// Write memory to a Mach task
     ///
     /// This function writes memory to the target process's address space.
@@ -428,16 +347,13 @@ unsafe extern "C" {
         data_count: mach_msg_type_number_t,
     ) -> kern_return_t;
 
-    /// Deallocate memory allocated by vm_read()
-    ///
-    /// This function frees memory that was allocated by `vm_read()`. You must
-    /// call this after copying data from the memory returned by `vm_read()`.
+    /// Deallocate memory allocated by Mach APIs such as `task_threads()` or `mach_port_names()`
     ///
     /// ## Parameters
     ///
-    /// - `target_task`: Task port (from `task_for_pid()`)
-    /// - `address`: Address returned by `vm_read()`
-    /// - `size`: Size returned by `vm_read()`
+    /// - `target_task`: Task port (typically `mach_task_self()`)
+    /// - `address`: Starting address of the allocation
+    /// - `size`: Size in bytes of the allocation
     ///
     /// ## Returns
     ///
@@ -448,51 +364,11 @@ unsafe extern "C" {
     ///
     /// This function is unsafe because:
     /// - It can deallocate memory
-    /// - Must only be called with addresses from `vm_read()`
+    /// - Must only be called with kernel-allocated ranges owned by the caller
     /// - Double-free can cause undefined behavior
     ///
     /// See: [vm_deallocate(3) man page](https://developer.apple.com/documentation/kernel/1585284-vm_deallocate/)
     pub fn vm_deallocate(target_task: vm_map_t, address: vm_address_t, size: vm_size_t) -> kern_return_t;
-
-    /// Get information about a memory region (64-bit version)
-    ///
-    /// This function retrieves information about a memory region starting at
-    /// the given address. On macOS 10.5+, `vm_region` was replaced by `mach_vm_region`
-    /// for 64-bit applications.
-    ///
-    /// ## Parameters
-    ///
-    /// - `target_task`: Task port (from `task_for_pid()`)
-    /// - `address`: Input/output - starting address (updated to actual region start)
-    /// - `size`: Output parameter - receives size of the region
-    /// - `flavor`: Information flavor (VM_REGION_BASIC_INFO = 9)
-    /// - `info`: Output buffer for region information
-    /// - `info_count`: Input/output - size of buffer / actual size used
-    /// - `object_name`: Output parameter - receives object name (if applicable)
-    ///
-    /// ## Returns
-    ///
-    /// - `KERN_SUCCESS` (0) on success
-    /// - `KERN_INVALID_ADDRESS` if address is beyond address space
-    /// - `KERN_NO_SPACE` if no region found at address
-    ///
-    /// ## Safety
-    ///
-    /// This function is unsafe because:
-    /// - It requires a valid task port
-    /// - The info buffer must be correctly sized
-    /// - Invalid addresses can cause errors
-    ///
-    /// See: [mach_vm_region(3) man page](https://developer.apple.com/documentation/kernel/1402149-mach_vm_region/)
-    pub fn mach_vm_region(
-        target_task: vm_map_t,
-        address: *mut u64, // mach_vm_address_t
-        size: *mut u64,    // mach_vm_size_t
-        flavor: c_int,
-        info: *mut VmRegionBasicInfoData,
-        info_count: *mut mach_msg_type_number_t,
-        object_name: *mut mach_port_t,
-    ) -> kern_return_t;
 }
 
 // Process Spawning Functions
@@ -695,8 +571,6 @@ pub mod ptrace_requests
     pub const PT_DETACH: libc::c_int = 11;
     /// Replace the signal held by a thread (zero suppresses it).
     pub const PT_THUPDATE: libc::c_int = 13;
-    /// Kill a traced process.
-    pub const PT_KILL: libc::c_int = 8;
 }
 
 unsafe extern "C" {

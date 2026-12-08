@@ -6,7 +6,6 @@
 //! "flavors" that specify which registers to read:
 //!
 //! - **ARM64**: `ARM_THREAD_STATE64` (flavor 6)
-//! - **x86-64**: `X86_THREAD_STATE64` (flavor 4)
 //!
 //! ## Register Layout
 //!
@@ -25,17 +24,12 @@
 #[cfg(target_arch = "aarch64")]
 pub mod arm64;
 
-#[cfg(target_arch = "x86_64")]
-pub mod x86_64;
-
 pub mod debug;
 
 // Re-export architecture-specific functions
 #[cfg(target_arch = "aarch64")]
 pub use arm64::{read_registers_arm64, write_registers_arm64};
+// Re-export debug register functions
+pub use debug::set_single_step;
 #[cfg(all(target_arch = "aarch64", any(test, feature = "test-util")))]
 pub(crate) use debug::single_step_enabled;
-// Re-export debug register functions
-pub use debug::{clear_hardware_breakpoint, clear_watchpoint, set_hardware_breakpoint, set_single_step, set_watchpoint};
-#[cfg(target_arch = "x86_64")]
-pub use x86_64::{read_registers_x86_64, write_registers_x86_64};

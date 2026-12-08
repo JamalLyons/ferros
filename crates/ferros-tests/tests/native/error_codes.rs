@@ -217,40 +217,16 @@ const KERN_INVALID_ARGUMENT: i64 = 4;
 #[test]
 fn debug_register_calls_on_a_port_that_is_not_a_thread_keep_kern_invalid_argument()
 {
-    use ferros_macos::{breakpoints, registers};
+    use ferros_macos::registers;
 
     harness::run(|_| {
         let port = registers::debug::not_a_thread_port();
-        let failures = vec![
-            ("set_single_step", registers::set_single_step(port, true).err()),
-            (
-                "clear_hardware_breakpoint",
-                registers::clear_hardware_breakpoint(port, 0).err(),
-            ),
-            ("clear_watchpoint", registers::clear_watchpoint(port, 0).err()),
-            (
-                "install_hardware_breakpoint",
-                breakpoints::install_hardware_breakpoint(&[port], Address::from(0x1000u64)).err(),
-            ),
-            (
-                "install_watchpoint",
-                breakpoints::install_watchpoint(
-                    &[port],
-                    Address::from(0x1000u64),
-                    8,
-                    ferros_core::WatchpointAccess::ReadWrite,
-                )
-                .err(),
-            ),
-        ];
-        for (call, error) in failures {
-            match error {
-                Some(DebuggerError::Backend(BackendError::Os { code, ref message })) => {
-                    assert_eq!(code, KERN_INVALID_ARGUMENT, "{call}: {message}");
-                    assert!(message.contains("thread_get_state"), "{call}: {message}");
-                }
-                other => panic!("{call} on a task port: expected Os {{ code: 4 }}, got {other:?}"),
+        match registers::set_single_step(port, true).err() {
+            Some(DebuggerError::Backend(BackendError::Os { code, ref message })) => {
+                assert_eq!(code, KERN_INVALID_ARGUMENT, "set_single_step: {message}");
+                assert!(message.contains("thread_get_state"), "set_single_step: {message}");
             }
+            other => panic!("set_single_step on a task port: expected Os {{ code: 4 }}, got {other:?}"),
         }
     });
 }

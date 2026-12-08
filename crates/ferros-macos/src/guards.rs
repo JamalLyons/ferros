@@ -1,13 +1,12 @@
 //! # RAII Guards for macOS Debugging Operations
 //!
 //! This module provides RAII guards that automatically restore state when dropped.
-//! These guards ensure that operations like suspending threads or disabling breakpoints
-//! are properly cleaned up even if an error occurs.
+//! These guards ensure that operations like suspending threads are properly cleaned up
+//! even if an error occurs.
 //!
 //! ## Guards
 //!
 //! - **ThreadSuspendGuard**: Suspends a thread and automatically resumes it on drop
-//! - **BreakpointRestoreGuard**: Temporarily disables a breakpoint and restores it on drop
 //!
 //! ## Example
 //!
@@ -28,7 +27,6 @@
 //! # Ok::<(), ferros_core::error::DebuggerError>(())
 //! ```
 
-use ferros_core::breakpoints::BreakpointId;
 use ferros_core::error::Result;
 use libc::thread_act_t;
 
@@ -120,92 +118,6 @@ impl Drop for ThreadSuspendGuard
             unsafe {
                 let _ = ffi::thread_resume(self.thread_port);
             }
-        }
-    }
-}
-
-/// RAII guard that temporarily disables a breakpoint and restores it when dropped.
-///
-/// This guard ensures that breakpoints are properly restored even if an error occurs
-/// or the code panics. It's useful for temporarily disabling a breakpoint to execute
-/// code without hitting it.
-///
-/// ## Example
-///
-/// ```rust,no_run
-/// use ferros_core::breakpoints::BreakpointRequest;
-/// use ferros_core::types::Address;
-/// use ferros_macos::guards::BreakpointRestoreGuard;
-///
-/// # let mut session = ferros_macos::new_session()?;
-/// # session.attach(ferros_core::types::ProcessId::from(12345))?;
-/// let bp_id = session.add_breakpoint(BreakpointRequest::Software {
-///     address: Address::from(0x1000),
-/// })?;
-/// {
-///     let _guard = BreakpointRestoreGuard::new(&mut session, bp_id)?;
-///     // Breakpoint is disabled, code can execute without hitting it
-///     // Note: Can't call session methods while guard holds mutable reference
-///     // Guard automatically re-enables breakpoint when dropped
-/// }
-/// // Now safe to use the session again
-/// session.resume()?;
-/// # Ok::<(), ferros_core::error::DebuggerError>(())
-/// ```
-pub struct BreakpointRestoreGuard<'a>
-{
-    session: &'a mut ferros_core::Session,
-    breakpoint_id: BreakpointId,
-    was_enabled: bool,
-    active: bool,
-}
-
-impl<'a> BreakpointRestoreGuard<'a>
-{
-    /// Create a new guard that disables the specified breakpoint.
-    ///
-    /// The breakpoint will be automatically re-enabled when the guard is dropped.
-    ///
-    /// ## Errors
-    ///
-    /// - `BreakpointIdNotFound`: Breakpoint doesn't exist
-    /// - `InvalidArgument`: Failed to disable the breakpoint
-    pub fn new(session: &'a mut ferros_core::Session, breakpoint_id: BreakpointId) -> Result<Self>
-    {
-        let was_enabled = session.breakpoint_info(breakpoint_id)?.enabled;
-        if was_enabled {
-            session.disable_breakpoint(breakpoint_id)?;
-        }
-
-        Ok(Self {
-            session,
-            breakpoint_id,
-            was_enabled,
-            active: true,
-        })
-    }
-
-    /// Manually restore the breakpoint before the guard is dropped.
-    ///
-    /// This is useful if you want to restore the breakpoint early. After calling
-    /// this method, dropping the guard will be a no-op.
-    pub fn restore(mut self) -> Result<()>
-    {
-        if self.active && self.was_enabled {
-            self.session.enable_breakpoint(self.breakpoint_id)?;
-            self.active = false;
-        }
-        Ok(())
-    }
-}
-
-impl<'a> Drop for BreakpointRestoreGuard<'a>
-{
-    fn drop(&mut self)
-    {
-        if self.active && self.was_enabled {
-            // Best effort restore - ignore errors
-            let _ = self.session.enable_breakpoint(self.breakpoint_id);
         }
     }
 }

@@ -58,6 +58,22 @@ final class ReapTests: XCTestCase {
         XCTAssertEqual(Reap.canonical("/tmp/ferros-reap-no-such-dir/target"), "/private/tmp/ferros-reap-no-such-dir/target")
     }
 
+    func testDefaultPrefixHonoursCargoTargetDir() {
+        XCTAssertEqual(
+            Reap.defaultPrefix(environment: ["CARGO_TARGET_DIR": "/tmp/ferros-custom-target"], cwd: "/unused", worktreeRoot: { nil }),
+            "/private/tmp/ferros-custom-target/")
+        XCTAssertEqual(
+            Reap.defaultPrefix(environment: ["CARGO_TARGET_DIR": "alt-target"], cwd: "/tmp/ferros-cwd", worktreeRoot: { "/tmp/other" }),
+            "/private/tmp/ferros-cwd/alt-target/")
+        XCTAssertEqual(
+            Reap.defaultPrefix(environment: ["CARGO_TARGET_DIR": ""], cwd: "/tmp/ferros-cwd", worktreeRoot: { "/tmp/ferros-wt" }),
+            "/private/tmp/ferros-wt/target/")
+        XCTAssertEqual(
+            Reap.defaultPrefix(environment: [:], cwd: "/tmp/ferros-cwd", worktreeRoot: { "/tmp/ferros-wt" }),
+            "/private/tmp/ferros-wt/target/")
+        XCTAssertNil(Reap.defaultPrefix(environment: [:], cwd: "/tmp", worktreeRoot: { nil }))
+    }
+
     func testParse() throws {
         XCTAssertEqual(try Reap.parse([]), Reap.Options())
         XCTAssertEqual(try Reap.parse(["--prefix", "/a b/", "--dry-run"]), Reap.Options(prefix: "/a b/", dryRun: true))

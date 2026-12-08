@@ -27,8 +27,10 @@ mod toolchain_dir;
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 use std::{env, fs};
 
 /// `(source, compiler flags, fixture)`.
@@ -152,7 +154,7 @@ fn main()
         writeln!(body, "std::hint::black_box({n}u16);").expect("pad");
     }
     body.push_str("}\n");
-    fs::write(&pad, body).unwrap_or_else(|err| panic!("write {}: {err}", pad.display()));
+    write_if_changed(&pad, body.as_bytes());
     if os == "macos" {
         build_rustc_fixture(&out_dir, "values_packed", PACKED_SOURCE, PACKED_FLAGS);
         build_rustc_fixture(&out_dir, "inlined_calls", INLINED_SOURCE, INLINED_FLAGS);
@@ -170,15 +172,17 @@ fn main()
     for &(source, flags, fixture) in &SOURCES {
         let stem = Path::new(source).file_stem().expect("source has a file name");
         let object = out_dir.join(stem).with_extension("o");
-        let status = Command::new("cc")
-            .args(["-arch", "arm64", "-c"])
-            .args(flags)
-            .arg(source)
-            .arg("-o")
-            .arg(&object)
-            .status()
-            .unwrap_or_else(|err| panic!("run cc to build {source}: {err}"));
-        assert!(status.success(), "cc failed to build {source}: {status}");
+        if !is_up_to_date(&[&object], &[Path::new(source), Path::new("build.rs")]) {
+            let status = Command::new("cc")
+                .args(["-arch", "arm64", "-c"])
+                .args(flags)
+                .arg(source)
+                .arg("-o")
+                .arg(&object)
+                .status()
+                .unwrap_or_else(|err| panic!("run cc to build {source}: {err}"));
+            assert!(status.success(), "cc failed to build {source}: {status}");
+        }
         println!("cargo::rustc-link-arg-bin=ferros-fixture-{fixture}={}", object.display());
         objects.push((fixture, object));
     }
@@ -186,14 +190,16 @@ fn main()
         println!("cargo::rustc-link-arg-bin=ferros-fixture-{fixture}={arg}");
     }
     let library = out_dir.join("libferros_alias_fixture.dylib");
-    let status = Command::new("cc")
-        .args(["-arch", "arm64", "-dynamiclib"])
-        .arg(ALIAS_LIBRARY_SOURCE)
-        .arg("-o")
-        .arg(&library)
-        .status()
-        .expect("run cc to build the dyld alias library");
-    assert!(status.success(), "cc failed to build {ALIAS_LIBRARY_SOURCE}: {status}");
+    if !is_up_to_date(&[&library], &[Path::new(ALIAS_LIBRARY_SOURCE), Path::new("build.rs")]) {
+        let status = Command::new("cc")
+            .args(["-arch", "arm64", "-dynamiclib"])
+            .arg(ALIAS_LIBRARY_SOURCE)
+            .arg("-o")
+            .arg(&library)
+            .status()
+            .expect("run cc to build the dyld alias library");
+        assert!(status.success(), "cc failed to build {ALIAS_LIBRARY_SOURCE}: {status}");
+    }
 
     let Some(toolchain) = toolchain else {
         pinned.emit_debuggee();
@@ -206,13 +212,58 @@ fn main()
     let fixtures = ValueFixtures::find();
     let toolchain_dir =
         toolchain_dir::keyed_directory(&out_dir.join("fixture-toolchain"), &fixtures.build_key(&debuggee, &objects));
-    build_value_fixtures(&toolchain, &rustc, &debuggee, &fixtures, &toolchain_dir, &objects);
+    let reused = build_value_fixtures(&toolchain, &rustc, &debuggee, &fixtures, &toolchain_dir, &objects);
+    let action = if reused { "reused from cache" } else { "built" };
     println!(
-        "cargo::warning=value fixtures built with rustc {} ({TOOLCHAIN_VAR}={toolchain})",
+        "cargo::warning=value fixtures {action} with rustc {} ({TOOLCHAIN_VAR}={toolchain})",
         debuggee.text
     );
     println!("cargo::rustc-env=FERROS_FIXTURE_TOOLCHAIN_DIR={}", toolchain_dir.display());
     debuggee.emit_debuggee();
+}
+
+/// Writes `contents` to `path` only when the file is missing or its contents differ,
+/// keeping its modification time intact so dependent crates do not recompile needlessly.
+fn write_if_changed(path: &Path, contents: &[u8])
+{
+    if fs::read(path).ok().as_deref() == Some(contents) {
+        return;
+    }
+    fs::write(path, contents).unwrap_or_else(|err| panic!("write {}: {err}", path.display()));
+}
+
+/// Returns `true` when every path in `outputs` exists and is at least as new as every
+/// path in `inputs`. Any missing file or unreadable timestamp returns `false`.
+fn is_up_to_date(outputs: &[&Path], inputs: &[&Path]) -> bool
+{
+    let Some(oldest_output) = outputs
+        .iter()
+        .map(|path| fs::metadata(path).and_then(|meta| meta.modified()).ok())
+        .try_fold(None, |oldest: Option<SystemTime>, mtime| {
+            let mtime = mtime?;
+            Some(Some(oldest.map_or(mtime, |prev| prev.min(mtime))))
+        })
+        .flatten()
+    else {
+        return false;
+    };
+    inputs.iter().all(|path| {
+        fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|mtime| oldest_output >= mtime)
+    })
+}
+
+/// Path of the DWARF file `rustc -Csplit-debuginfo=packed` writes inside the `.dSYM`
+/// bundle next to `binary`. Checking this file rather than the `.dSYM` directory itself
+/// reflects rebuilds, because `dsymutil` updates the DWARF file in place without changing
+/// the outer bundle directory's mtime.
+fn dsym_dwarf_path(binary: &Path) -> PathBuf
+{
+    let name = binary.file_name().expect("binary has a file name");
+    let mut bundle = binary.as_os_str().to_os_string();
+    bundle.push(".dSYM");
+    PathBuf::from(bundle).join("Contents/Resources/DWARF").join(name)
 }
 
 /// Build fixture `name` from `source` with the pinned `rustc` and `flags`, outside Cargo,
@@ -223,16 +274,24 @@ fn main()
 fn build_rustc_fixture(out_dir: &Path, name: &str, source: &str, flags: &[&str])
 {
     let binary = out_dir.join(format!("ferros-fixture-{name}"));
-    let status = Command::new(env::var_os("RUSTC").expect("RUSTC is set by cargo"))
-        .arg("--target")
-        .arg(env::var_os("TARGET").expect("TARGET is set by cargo"))
-        .args(flags)
-        .arg(source)
-        .arg("-o")
-        .arg(&binary)
-        .status()
-        .unwrap_or_else(|err| panic!("run rustc to build {source}: {err}"));
-    assert!(status.success(), "rustc failed to build {source}: {status}");
+    let dsym = dsym_dwarf_path(&binary);
+    let outputs: Vec<&Path> = if flags.contains(&"-Csplit-debuginfo=packed") {
+        vec![&binary, &dsym]
+    } else {
+        vec![&binary]
+    };
+    if !is_up_to_date(&outputs, &[Path::new(source), Path::new("build.rs")]) {
+        let status = Command::new(env::var_os("RUSTC").expect("RUSTC is set by cargo"))
+            .arg("--target")
+            .arg(env::var_os("TARGET").expect("TARGET is set by cargo"))
+            .args(flags)
+            .arg(source)
+            .arg("-o")
+            .arg(&binary)
+            .status()
+            .unwrap_or_else(|err| panic!("run rustc to build {source}: {err}"));
+        assert!(status.success(), "rustc failed to build {source}: {status}");
+    }
     println!("cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-{name}={}", binary.display());
 }
 
@@ -248,38 +307,50 @@ fn build_shared_lib_fixture(out_dir: &Path)
     let library_dir = out_dir.join("shared_lib");
     fs::create_dir_all(&library_dir).unwrap_or_else(|err| panic!("create {}: {err}", library_dir.display()));
     let library = library_dir.join("libshared_lib.dylib");
-    let status = Command::new(&rustc)
-        .arg("--target")
-        .arg(&target)
-        .args(["--crate-type", "cdylib", "--crate-name", "shared_lib"])
-        .args(SHARED_LIB_FLAGS)
-        .arg("-Clink-arg=-Wl,-install_name,@rpath/libshared_lib.dylib")
-        .arg(SHARED_LIB_LIBRARY_SOURCE)
-        .arg("-o")
-        .arg(&library)
-        .status()
-        .unwrap_or_else(|err| panic!("run rustc to build {SHARED_LIB_LIBRARY_SOURCE}: {err}"));
-    assert!(
-        status.success(),
-        "rustc failed to build {SHARED_LIB_LIBRARY_SOURCE}: {status}"
-    );
+    let library_dsym = dsym_dwarf_path(&library);
+    if !is_up_to_date(
+        &[&library, &library_dsym],
+        &[Path::new(SHARED_LIB_LIBRARY_SOURCE), Path::new("build.rs")],
+    ) {
+        let status = Command::new(&rustc)
+            .arg("--target")
+            .arg(&target)
+            .args(["--crate-type", "cdylib", "--crate-name", "shared_lib"])
+            .args(SHARED_LIB_FLAGS)
+            .arg("-Clink-arg=-Wl,-install_name,@rpath/libshared_lib.dylib")
+            .arg(SHARED_LIB_LIBRARY_SOURCE)
+            .arg("-o")
+            .arg(&library)
+            .status()
+            .unwrap_or_else(|err| panic!("run rustc to build {SHARED_LIB_LIBRARY_SOURCE}: {err}"));
+        assert!(
+            status.success(),
+            "rustc failed to build {SHARED_LIB_LIBRARY_SOURCE}: {status}"
+        );
+    }
 
     let binary = out_dir.join("ferros-fixture-shared_lib");
-    let status = Command::new(&rustc)
-        .arg("--target")
-        .arg(&target)
-        .args(["--crate-type", "bin", "--crate-name", "shared_lib_main"])
-        .args(SHARED_LIB_FLAGS)
-        .arg("-L")
-        .arg(&library_dir)
-        .args(["-l", "dylib=shared_lib"])
-        .arg(format!("-Clink-arg=-Wl,-rpath,{}", library_dir.display()))
-        .arg(SHARED_LIB_MAIN_SOURCE)
-        .arg("-o")
-        .arg(&binary)
-        .status()
-        .unwrap_or_else(|err| panic!("run rustc to build {SHARED_LIB_MAIN_SOURCE}: {err}"));
-    assert!(status.success(), "rustc failed to build {SHARED_LIB_MAIN_SOURCE}: {status}");
+    let binary_dsym = dsym_dwarf_path(&binary);
+    if !is_up_to_date(
+        &[&binary, &binary_dsym],
+        &[Path::new(SHARED_LIB_MAIN_SOURCE), &library, Path::new("build.rs")],
+    ) {
+        let status = Command::new(&rustc)
+            .arg("--target")
+            .arg(&target)
+            .args(["--crate-type", "bin", "--crate-name", "shared_lib_main"])
+            .args(SHARED_LIB_FLAGS)
+            .arg("-L")
+            .arg(&library_dir)
+            .args(["-l", "dylib=shared_lib"])
+            .arg(format!("-Clink-arg=-Wl,-rpath,{}", library_dir.display()))
+            .arg(SHARED_LIB_MAIN_SOURCE)
+            .arg("-o")
+            .arg(&binary)
+            .status()
+            .unwrap_or_else(|err| panic!("run rustc to build {SHARED_LIB_MAIN_SOURCE}: {err}"));
+        assert!(status.success(), "rustc failed to build {SHARED_LIB_MAIN_SOURCE}: {status}");
+    }
     println!(
         "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-shared_lib={}",
         binary.display()
@@ -296,34 +367,46 @@ fn build_dlopen_lib_fixture(out_dir: &Path)
     let library_dir = out_dir.join("dlopen_lib");
     fs::create_dir_all(&library_dir).unwrap_or_else(|err| panic!("create {}: {err}", library_dir.display()));
     let library = library_dir.join("libdlopen_lib.dylib");
-    let status = Command::new(&rustc)
-        .arg("--target")
-        .arg(&target)
-        .args(["--crate-type", "cdylib", "--crate-name", "dlopen_lib"])
-        .args(SHARED_LIB_FLAGS)
-        .arg(DLOPEN_LIB_LIBRARY_SOURCE)
-        .arg("-o")
-        .arg(&library)
-        .status()
-        .unwrap_or_else(|err| panic!("run rustc to build {DLOPEN_LIB_LIBRARY_SOURCE}: {err}"));
-    assert!(
-        status.success(),
-        "rustc failed to build {DLOPEN_LIB_LIBRARY_SOURCE}: {status}"
-    );
+    let library_dsym = dsym_dwarf_path(&library);
+    if !is_up_to_date(
+        &[&library, &library_dsym],
+        &[Path::new(DLOPEN_LIB_LIBRARY_SOURCE), Path::new("build.rs")],
+    ) {
+        let status = Command::new(&rustc)
+            .arg("--target")
+            .arg(&target)
+            .args(["--crate-type", "cdylib", "--crate-name", "dlopen_lib"])
+            .args(SHARED_LIB_FLAGS)
+            .arg(DLOPEN_LIB_LIBRARY_SOURCE)
+            .arg("-o")
+            .arg(&library)
+            .status()
+            .unwrap_or_else(|err| panic!("run rustc to build {DLOPEN_LIB_LIBRARY_SOURCE}: {err}"));
+        assert!(
+            status.success(),
+            "rustc failed to build {DLOPEN_LIB_LIBRARY_SOURCE}: {status}"
+        );
+    }
 
     let binary = out_dir.join("ferros-fixture-dlopen_lib");
-    let status = Command::new(&rustc)
-        .arg("--target")
-        .arg(&target)
-        .args(["--crate-type", "bin", "--crate-name", "dlopen_lib_main"])
-        .args(SHARED_LIB_FLAGS)
-        .env("FERROS_DLOPEN_LIB_PATH", &library)
-        .arg(DLOPEN_LIB_MAIN_SOURCE)
-        .arg("-o")
-        .arg(&binary)
-        .status()
-        .unwrap_or_else(|err| panic!("run rustc to build {DLOPEN_LIB_MAIN_SOURCE}: {err}"));
-    assert!(status.success(), "rustc failed to build {DLOPEN_LIB_MAIN_SOURCE}: {status}");
+    let binary_dsym = dsym_dwarf_path(&binary);
+    if !is_up_to_date(
+        &[&binary, &binary_dsym],
+        &[Path::new(DLOPEN_LIB_MAIN_SOURCE), Path::new("build.rs")],
+    ) {
+        let status = Command::new(&rustc)
+            .arg("--target")
+            .arg(&target)
+            .args(["--crate-type", "bin", "--crate-name", "dlopen_lib_main"])
+            .args(SHARED_LIB_FLAGS)
+            .env("FERROS_DLOPEN_LIB_PATH", &library)
+            .arg(DLOPEN_LIB_MAIN_SOURCE)
+            .arg("-o")
+            .arg(&binary)
+            .status()
+            .unwrap_or_else(|err| panic!("run rustc to build {DLOPEN_LIB_MAIN_SOURCE}: {err}"));
+        assert!(status.success(), "rustc failed to build {DLOPEN_LIB_MAIN_SOURCE}: {status}");
+    }
     println!(
         "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-dlopen_lib={}",
         binary.display()
@@ -455,6 +538,8 @@ impl ValueFixtures
 }
 
 /// Compiles every value fixture with the alternate `rustc` into `directory`, in parallel.
+/// Returns `true` when the keyed directory already held a `.complete` stamp and every
+/// expected fixture binary, so no compilation was needed.
 fn build_value_fixtures(
     toolchain: &str,
     rustc: &Path,
@@ -462,8 +547,23 @@ fn build_value_fixtures(
     fixtures: &ValueFixtures,
     directory: &Path,
     objects: &[(&str, PathBuf)],
-)
+) -> bool
 {
+    let stamp = directory.join(".complete");
+    if stamp.is_file()
+        && fixtures
+            .names
+            .iter()
+            .all(|name| directory.join(format!("ferros-fixture-{name}")).is_file())
+    {
+        return true;
+    }
+    if let Err(err) = fs::remove_file(&stamp)
+        && err.kind() != ErrorKind::NotFound
+    {
+        panic!("remove stale {}: {err}", stamp.display());
+    }
+
     let dispatch = build_dispatch_stand_in(rustc, directory);
 
     let builds: Vec<_> = fixtures
@@ -517,6 +617,8 @@ fn build_value_fixtures(
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    fs::write(&stamp, "").unwrap_or_else(|err| panic!("write {}: {err}", stamp.display()));
+    false
 }
 
 /// Compiles [`DISPATCH_STAND_IN`] with `rustc` into `directory` and returns the rlib.
@@ -524,7 +626,7 @@ fn build_dispatch_stand_in(rustc: &Path, directory: &Path) -> PathBuf
 {
     let source = directory.join("dispatch2.rs");
     let rlib = directory.join("libdispatch2.rlib");
-    fs::write(&source, DISPATCH_STAND_IN).unwrap_or_else(|err| panic!("write {}: {err}", source.display()));
+    write_if_changed(&source, DISPATCH_STAND_IN.as_bytes());
     let output = Command::new(rustc)
         .args([
             "--edition=2021",

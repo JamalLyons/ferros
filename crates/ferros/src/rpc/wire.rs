@@ -312,6 +312,52 @@ fn args_object(map: &Map<String, Value>) -> Result<String, String>
     }
 }
 
+/// Fuzz check (`just fuzz rpc_line`, and the corpus replay test): parse `data` in both
+/// framings and panic if a rejection's error line is not JSON, or an accepted request,
+/// written back in its framing, does not parse to the same request.
+#[cfg(any(test, fuzzing))]
+pub fn check_line(data: &[u8])
+{
+    let Ok(line) = std::str::from_utf8(data) else {
+        return;
+    };
+    for framing in [Framing::Lines, Framing::JsonRpc] {
+        match framing.parse(line) {
+            Ok(request) => {
+                let written = match framing {
+                    Framing::Lines => serde_json::json!({
+                        "version": PROTOCOL_VERSION,
+                        "id": request.id,
+                        "command": request.command,
+                        "args": request.args,
+                    }),
+                    Framing::JsonRpc => {
+                        let mut object = serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "method": request.command,
+                            "params": [request.args],
+                        });
+                        if !request.notification {
+                            object["id"] = serde_json::json!(request.id);
+                        }
+                        object
+                    }
+                };
+                assert_eq!(
+                    framing.parse(&written.to_string()).as_ref(),
+                    Ok(&request),
+                    "{framing:?} {written}"
+                );
+            }
+            Err(rejected) => {
+                if let Some(error) = framing.error(rejected.id.as_ref(), rejected.notification, None, rejected.error) {
+                    serde_json::from_str::<Value>(&error).expect("an error line is JSON");
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests
 {
@@ -486,5 +532,20 @@ mod tests
                 r#"{"version":1,"kind":"error","id":1,"command":"delete","error":{"code":"breakpoint_not_found","message":"no breakpoint 9","detail":null}}"#
             )
         );
+    }
+
+    /// Every input in `fuzz/corpus/rpc_line` (checked in; `just fuzz rpc_line` adds to it)
+    /// passes the fuzz check on stable.
+    #[test]
+    fn replays_the_fuzz_corpus()
+    {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/rpc_line");
+        let mut inputs = 0;
+        for entry in std::fs::read_dir(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display())) {
+            let path = entry.unwrap().path();
+            check_line(&std::fs::read(&path).unwrap());
+            inputs += 1;
+        }
+        assert!(inputs > 0, "{} is empty", dir.display());
     }
 }

@@ -1,0 +1,37 @@
+# cargo-fuzz targets (nightly only). Excluded from the workspace: `just test` and
+# `just check` never build this crate; `just fuzz <target>` does. The checked-in
+# corpus in `corpus/<target>` is replayed on stable by the target's unit test in
+# crates/ferros (`replays_the_fuzz_corpus`). See "Fuzzing" in CONTRIBUTING.md.
+[package]
+name = "ferros-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# For crates/ferros/src/rpc/wire.rs, compiled into the rpc_line target by `#[path]`.
+ferros-protocol = { path = "../crates/ferros-protocol" }
+serde = "1.0"
+serde_json = "1.0"
+
+# Its own workspace, so the root workspace never builds it.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "dap_frame"
+path = "fuzz_targets/dap_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rpc_line"
+path = "fuzz_targets/rpc_line.rs"
+test = false
+doc = false
+bench = false

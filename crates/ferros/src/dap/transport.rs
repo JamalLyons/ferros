@@ -93,6 +93,43 @@ pub fn write_frame(writer: &mut impl Write, payload: &[u8]) -> io::Result<()>
     writer.flush()
 }
 
+/// Fuzz check (`just fuzz dap_frame`, and the corpus replay test): read `data` as a
+/// stream of frames, whole and one byte per read, and panic if the two disagree or a
+/// payload does not survive a write and read back.
+#[cfg(any(test, fuzzing))]
+pub fn check_frames(data: &[u8])
+{
+    use std::io::{BufReader, Cursor};
+
+    /// Each frame's payload, or the error kind that ended the stream.
+    fn frames(reader: &mut impl BufRead) -> Vec<Result<Vec<u8>, ErrorKind>>
+    {
+        let mut frames = Vec::new();
+        loop {
+            match read_frame(reader) {
+                Ok(Some(payload)) => frames.push(Ok(payload)),
+                Ok(None) => return frames,
+                Err(error) => {
+                    frames.push(Err(error.kind()));
+                    return frames;
+                }
+            }
+        }
+    }
+
+    let whole = frames(&mut Cursor::new(data));
+    let split = frames(&mut BufReader::with_capacity(1, Cursor::new(data)));
+    assert_eq!(whole, split, "framing depends on how the bytes arrive");
+    for payload in whole.iter().filter_map(|frame| frame.as_ref().ok()) {
+        assert!(payload.len() <= MAX_PAYLOAD);
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, payload).expect("writing to a Vec");
+        let mut reader = Cursor::new(bytes);
+        assert_eq!(read_frame(&mut reader).ok().flatten().as_ref(), Some(payload));
+        assert!(matches!(read_frame(&mut reader), Ok(None)));
+    }
+}
+
 fn invalid(message: impl Into<String>) -> io::Error
 {
     io::Error::new(ErrorKind::InvalidData, message.into())
@@ -219,5 +256,20 @@ mod tests
         over_cap.extend(framed("{}"));
         let error = read_frame(&mut Cursor::new(over_cap)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+    }
+
+    /// Every input in `fuzz/corpus/dap_frame` (checked in; `just fuzz dap_frame` adds to it)
+    /// passes the fuzz check on stable.
+    #[test]
+    fn replays_the_fuzz_corpus()
+    {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/dap_frame");
+        let mut inputs = 0;
+        for entry in std::fs::read_dir(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display())) {
+            let path = entry.unwrap().path();
+            check_frames(&std::fs::read(&path).unwrap());
+            inputs += 1;
+        }
+        assert!(inputs > 0, "{} is empty", dir.display());
     }
 }

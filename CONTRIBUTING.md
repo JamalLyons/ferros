@@ -86,6 +86,7 @@ ferros/
  │   ├─ ferros-tests/     # Integration test suite, harness, and fixture programs
  │   ├─ ferros-ui/        # Terminal User Interface (parked while being rebuilt)
  │   └─ ferros-utils/     # Shared logging (tracing) and utility helpers
+ ├─ fuzz/                 # cargo-fuzz targets and seed corpus (own workspace, nightly)
  ├─ docs/                 # architecture.md, docs/adr/ (decisions), docs/reviews/ (historical)
  ├─ scripts/              # CI test runner and platform boundary checker
  ├─ website/              # Landing page and docs site (Astro + Starlight)
@@ -193,6 +194,13 @@ Off macOS (a Linux VM) `ferros-macos` compiles empty and every `#![cfg(target_os
 ### Mutation testing
 
 To confirm a new test fails without its change, run `just mutants [BASE]` (`brew install cargo-mutants`; BASE defaults to `trunk`). It mutates only the lines changed since the merge base with BASE, including uncommitted, staged and untracked (not ignored) edits, so a change can be checked before it is committed; config is `.cargo/mutants.toml`. A `MISSED` mutant is a changed line no test notices. The report is in `mutants.out/` (gitignored). It is on demand, not a CI gate. cargo-mutants builds in a scratch copy of the tree; the copy's `.cargo/config.toml` points at its own `scripts/cargo-test-runner.sh`, so test binaries still get the debugger entitlement. The recipe points `CARGO` at `scripts/mutants-cargo.sh`, which runs each mutant's tests in two stages: unit and mock-backend tests first (a mutant they catch never starts a fixture), then the real-process tests in `ferros-tests` with `FERROS_BIN` set to the mutant's signed `ferros`. On macOS each stage runs under `ferros-dev reap --watch`, so a fixture one mutant leaked is killed before the next mutant runs. The unmutated baseline runs only the mutated package's tests, so an integration test already failing on the base shows up as caught mutants, not as a baseline failure: run `just test-integration` first. Extra arguments go to cargo-mutants (`just mutants trunk --list` lists mutants without testing them). Do not fix surviving mutants outside the PR's scope; file them.
+
+<a id="fuzzing"></a>
+### Fuzzing
+
+`fuzz/` holds [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) targets. It is its own workspace, excluded from the root one, so `just test` and `just check` never build it. Targets: `dap_frame` (DAP `Content-Length` framing, `dap::transport::read_frame`) and `rpc_line` (JSON lines and JSON-RPC request decoding, `rpc::wire::Framing::parse`). `ferros` is a binary crate, so each target compiles the module in with `#[path]`; the property it checks is a `#[cfg(any(test, fuzzing))]` function next to the code (`check_frames`, `check_line`).
+
+Run one with `just fuzz <target>` (`brew install cargo-fuzz`, plus the nightly toolchain from `just setup`); it runs until stopped or a crash, and extra arguments go to libFuzzer (`just fuzz dap_frame -max_total_time=60`). It starts from the seeds in `fuzz/corpus/<target>` and writes new inputs to `fuzz/found/<target>` (gitignored). A crash's input lands in `fuzz/artifacts/<target>`: copy it into `fuzz/corpus/<target>` with the fix. The `replays_the_fuzz_corpus` unit test of each module runs every checked-in input through the same check on stable, so `just test` keeps them as regressions. Keep the checked-in corpus small and hand-picked; do not commit a whole `found/` directory.
 
 ---
 

@@ -10,7 +10,8 @@ members = [
     "crates/ferros-tests",
     "crates/ferros-utils",
 ]
-exclude = ["crates/ferros-ui"]
+# fuzz/ is cargo-fuzz targets on nightly (`just fuzz <target>`), its own workspace.
+exclude = ["crates/ferros-ui", "fuzz"]
 resolver = "2"
 
 [workspace.package]
@@ -23,6 +24,8 @@ split-debuginfo = "packed"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# `cfg(fuzzing)`: set by cargo-fuzz for the check functions its targets call.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 # missing_docs = "warn"
 unused = { level = "warn", priority = -1 }
 # Warn about Rust 2024 incompatible patterns

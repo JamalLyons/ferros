@@ -25,6 +25,41 @@
 //! Every envelope carries `"version": 1`. Additive optional fields keep the version;
 //! a removal, rename or change of meaning increments [`PROTOCOL_VERSION`]. The golden JSON
 //! tests in this crate pin every field name.
+//!
+//! ## Example
+//!
+//! A front end turns each [`ferros_controller::ControllerEvent`] into a contract v1
+//! [`Event`] line. Here the controller drives the scripted mock backend (the
+//! `ferros-controller` `test-util` feature) through a launch and a run to exit:
+//!
+//! ```
+//! use ferros_controller::mock::{MockBackend, MockObjectFormat, MockStop};
+//! use ferros_controller::{Controller, ControllerOptions, LaunchSpec, ResumeMode, Session, StopEvent, Target};
+//! use ferros_protocol::{Event, EventData, Message};
+//!
+//! let mock = MockBackend::new();
+//! mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+//! let session = Session::new(Box::new(mock), MockObjectFormat::shared());
+//! let controller = Controller::spawn(session, ControllerOptions::default());
+//! controller.start(Target::Launch(LaunchSpec::new("/bin/prog"))).unwrap();
+//! controller.resume(ResumeMode::Continue).unwrap();
+//!
+//! let mut lines = Vec::new();
+//! while let Some(event) = controller.next_event(None).unwrap() {
+//!     let exited = matches!(event, ferros_controller::ControllerEvent::Exited(_));
+//!     if let Some(data) = EventData::from_controller(&event) {
+//!         lines.push(Message::from(Event::new(data)).to_line());
+//!     }
+//!     if exited {
+//!         break;
+//!     }
+//! }
+//! assert_eq!(lines, [
+//!     r#"{"version":1,"kind":"event","event":"continued","data":{"all_threads":true,"thread_id":null}}"#,
+//!     r#"{"version":1,"kind":"event","event":"exited","data":{"reason":"exited","exit_code":0,"signal":null}}"#,
+//! ]);
+//! assert!(matches!(Message::from_line(&lines[1]), Ok(Message::Event(_))));
+//! ```
 
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]

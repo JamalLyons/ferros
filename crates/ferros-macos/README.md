@@ -6,8 +6,12 @@ exception ports, `posix_spawn`). It provides mechanism only; the portable engine
 `ferros_core::Session` drives it and owns breakpoints, thread selection, stack traces
 and symbolication:
 
-```rust,ignore
-let mut session = ferros_core::Session::new(Box::new(ferros_macos::MacOSBackend::new()?));
+```rust,no_run
+// `MacOSBackend`, read as Mach-O (`MachOFormat`), with the macOS runtime (`MacOSRuntime`).
+let _session = ferros_macos::new_session()?;
+// Or prepare the backend first, then pair it the same way:
+let _session = ferros_macos::session_with(ferros_macos::MacOSBackend::new()?);
+Ok::<(), ferros_core::DebuggerError>(())
 ```
 
 The target is traced with `ptrace(PT_ATTACHEXC)`: signals are reported as stops and can

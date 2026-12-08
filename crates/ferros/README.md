@@ -204,12 +204,13 @@ To give a program input in piped mode, use `--stdin`; in interactive mode, use `
 
 | Command | Aliases | What it does |
 |---|---|---|
-| `run` | `r` | Resume from the entry stop and wait for the next stop; after the program exited, relaunch it stopped at entry (breakpoints are cleared with the old process) |
+| `run` | `r` | Resume from the entry stop and wait for the next stop; after the program exited, relaunch it stopped at entry with every `file:line` and function breakpoint resolved again (address breakpoints are deleted, since addresses change between runs). An attached process cannot be restarted |
 | `continue` | `c` | Resume and wait for the next stop. A signal the program stopped for is passed on, except `SIGINT` and `SIGTSTP` |
 | `interrupt` | | Stop the program (Ctrl-C does this while it runs) |
 | `kill` | | Terminate the program with `SIGKILL` |
 | `status` | | `status: stopped (pid <pid>, thread <tid>)` and the last stop, `status: exited` and how, or `status: no process` |
-| `quit` | `q`, `exit` | End the session |
+| `detach [--suspended]` | | Restore breakpoint bytes, release an attached process and end the session; it keeps running, or with `--suspended` stays job-control stopped until `SIGCONT`. A launched program cannot be detached |
+| `quit` | `q`, `exit` | End the session: kill a launched program, detach from an attached one |
 | `next` | `n` | Advance one source line, stepping over calls; other threads run while a call runs to its return |
 | `step` | `s` | Enter a call with line information after its prologue; skip calls without it |
 | `finish` | | Run to the caller of the current frame, including under recursion |
@@ -217,14 +218,16 @@ To give a program input in piped mode, use `--stdin`; in interactive mode, use `
 | `break <file:line \| function \| *address>` | `b` | Add a software breakpoint at a source line, function name, or runtime address (`0x` hex or decimal) |
 | `delete <id>` | `d` | Remove a breakpoint |
 | `enable <id>` / `disable <id>` | | Re-arm or disarm all sites of a breakpoint |
+| `condition <id> <hit <op> <n> \| if <cond> \| log <msg> \| clear>` | `cond` | Set or clear a breakpoint's hit-count condition, value condition, or logpoint message (`help condition`) |
 | `breakpoints` | `info-breakpoints` | List breakpoints with hit counts |
+| `catch [panic [on\|off]]` | | Show, or turn on or off, stopping when a Rust panic begins (caught or not); persists across relaunches |
 | `registers` | `regs` | `pc`, `sp`, `fp`, `lr`, `cpsr` and `x0`..`x28` of the selected thread |
 | `memory <address> [len]` | `x` | Hexdump `len` bytes (default 64), 16 per row |
 | `threads` | | List the threads; `*` marks the selected one |
 | `thread <index>` | | Select a thread by its index in `threads` |
 | `backtrace [n]` | `bt` | Print up to `n` (default 256) frames of the selected thread, innermost first |
 | `images` | | Load address and path of each loaded image (the address includes the ASLR slide) |
-| `frame [n]` | | Print the selected frame, or select frame `n` (0 is innermost; inline frames count, as in `backtrace`). Every stop, resume and `thread` selects frame 0 again |
+| `frame [n]` | | Print the selected frame, or select frame `n` (0 is innermost; inline frames count, as in `backtrace`). A stop selects the frame of the function its banner names (frame 0, or the frame behind callees inlined at the pc); `continue`, a step, and `thread` select frame 0 again |
 | `up [n]` / `down [n]` | | Select the frame `n` (default 1) callers out / calls in, and print it |
 | `locals` | | Arguments and locals of the selected frame, as `<name>: <type> = <value>` |
 | `print <path>` | | One local or static, or a field (`.x`, `.0`), element (`[n]`), map value (`["key"]`) or pointee (`*`) inside it; `help print` gives the syntax |

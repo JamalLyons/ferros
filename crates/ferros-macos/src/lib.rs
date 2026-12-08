@@ -217,6 +217,14 @@ pub mod terminal;
 pub mod threads;
 pub mod types;
 
+/// The `README.md` code blocks of this crate and of `ferros-core` (whose snippet needs this
+/// crate), compiled as doctests so they keep matching the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+#[doc = include_str!("../../ferros-core/README.md")]
+mod readme_doctests
+{}
+
 pub use file_identity::unix_file_identity;
 pub use launch::PipeCapture;
 pub use macho::{DebugInfoOptions, MachOFormat};

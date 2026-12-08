@@ -20,7 +20,7 @@ The contract is specified in [`docs/design/interface-layer.md`](../../docs/desig
 - `hex`: addresses and frame ids as `0x`-prefixed lowercase hex, never padded.
 - `dap`: hand-written Debug Adapter Protocol serde types (`message`, `requests`, `events`, `breakpoints`, `inspect`) served by `ferros dap` (`crates/ferros/src/dap/`).
 
-The crate depends only on `ferros-core`, `serde` and `serde_json`, and holds no OS or
+The crate depends only on `ferros-core`, `ferros-controller`, `serde` and `serde_json`, and holds no OS or
 object-file knowledge. Golden JSON unit tests (`src/tests/`) pin every field name; a change
 that breaks one is a contract change and needs a `version` bump. The CLI wires these types
 in `crates/ferros/src/rpc/` (`--json` and `ferros rpc`) and `crates/ferros/src/dap/` (`ferros dap`).

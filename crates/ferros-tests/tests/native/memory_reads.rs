@@ -262,3 +262,44 @@ fn read_across_a_protected_to_readable_boundary_is_permission_denied_on_both_pat
         }
     });
 }
+
+/// Reads and writes near `u64::MAX` (both ranges that overflow `u64` and ranges whose
+/// page-aligned end overflows `u64`) fail as `NotFound` instead of panicking or wrapping
+/// (issue #613).
+#[test]
+fn read_and_write_near_u64_max_return_not_found()
+{
+    harness::run(|t| {
+        const CASES: &[(u64, usize)] = &[(u64::MAX, 1), (u64::MAX - 4, 8), (u64::MAX - 8, 4), (u64::MAX - 16, 8)];
+        let fixture = fixture!("loop_counter");
+        let mut d = t.launch(&fixture);
+        let pid = d.pid();
+        let bytes = [0u8; 8];
+
+        for &(raw, len) in CASES {
+            let at = Address::from(raw);
+            let cached = d
+                .session_mut()
+                .backend_mut()
+                .read_memory(at, len)
+                .expect_err("cached read near u64::MAX");
+            assert!(
+                matches!(cached, BackendError::NotFound(_)),
+                "cached read at {at}+{len}: {cached:?}"
+            );
+
+            let uncached = diagnostics::raw_memory(pid, at, len).expect_err("uncached read near u64::MAX");
+            assert!(
+                matches!(uncached, DebuggerError::Backend(BackendError::NotFound(_))),
+                "uncached read at {at}+{len}: {uncached:?}"
+            );
+
+            let write = d
+                .session_mut()
+                .backend_mut()
+                .write_memory(at, &bytes[..len])
+                .expect_err("write near u64::MAX");
+            assert!(matches!(write, BackendError::NotFound(_)), "write at {at}+{len}: {write:?}");
+        }
+    });
+}

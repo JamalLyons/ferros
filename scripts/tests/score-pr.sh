@@ -38,11 +38,32 @@ commit_head() {
     head=$(git rev-parse HEAD)
 }
 
-# score BODY [ISSUE]: run the scorer on base..head; sets $out to its JSON.
+# score BODY [ISSUE] [CHECKS]: run the scorer on base..head; sets $out to its
+# JSON and $rc to its exit status. Extra scorer flags go in $flags.
 score() {
     printf '%s\n' "$1" >"$work/body.md"
-    set -- --repo "$dir" --base "$base" --head "$head" --body "$work/body.md" --json ${2:+--issue "$2"}
-    out=$(sh "$scorer" "$@") || true
+    set -- --repo "$dir" --base "$base" --head "$head" --body "$work/body.md" --json ${2:+--issue "$2"} ${3:+--checks "$3"}
+    rc=0
+    # shellcheck disable=SC2086
+    out=$(sh "$scorer" "$@" ${flags:-} 2>"$work/stderr") || rc=$?
+}
+
+# checks NAME:CONCLUSION...: a statusCheckRollup file of completed check runs.
+checks() {
+    for c in "$@"; do
+        jq -cn --arg n "${c%%:*}" --arg c "${c##*:}" '{name: $n, status: "COMPLETED", conclusion: $c, detailsUrl: "https://ci.invalid/\($n)"}'
+    done | jq -s . >"$work/checks.json"
+}
+
+# expect_rc CASE STATUS: the scorer's exit status.
+expect_rc() {
+    cases=$((cases + 1))
+    if [ "$rc" = "$2" ]; then
+        echo "ok   $1: exit $2"
+    else
+        echo "FAIL $1: exit expected $2, got $rc"; sed 's/^/       /' "$work/stderr"
+        failures=$((failures + 1))
+    fi
 }
 
 # expect CASE RULE STATUS (RULE "verdict" checks the roll-up).
@@ -90,6 +111,32 @@ expect check-other-sha R2 review
 score "Closes #1. just check passed on \`$(printf %.7s "$head")\`."
 expect check-head-sha R2 pass
 
+# --- A failing CI job beats a local-check claim (#625) -----------------------------
+checks macos:SUCCESS integration-macos:FAILURE
+score "Closes #1. just check passed at $(printf %.7s "$head")." "" "$work/checks.json"
+expect ci-fail-over-claim R2 fail
+
+# --- Every check run counts, not only a fixed list (#625) ---------------------------
+checks macos:SUCCESS integration-macos:SUCCESS build-linux:SUCCESS deny:SUCCESS tools-macos:FAILURE
+score "Closes #1." "" "$work/checks.json"
+expect ci-tools-macos R2 fail
+checks macos:SUCCESS integration-macos:SUCCESS 'values (newest debuggee):FAILURE'
+score "Closes #1." "" "$work/checks.json"
+expect ci-values-matrix R2 fail
+checks macos:SUCCESS integration-macos:SUCCESS tools-macos:SKIPPED
+score "Closes #1." "" "$work/checks.json"
+expect ci-all-green R2 pass
+
+# --- --mutants needs HEAD at --head and a clean tree, like --run-checks (#625) --------
+printf 'dirty\n' >>README.md
+flags=--mutants score "$good_body"
+expect_rc mutants-dirty 64
+git checkout -q README.md
+git checkout -q "$base"
+flags=--mutants score "$good_body"
+expect_rc mutants-other-head 64
+git checkout -q -
+
 # --- Engine change without a test ------------------------------------------------
 new_repo no-test
 printf 'pub fn engine() { let _ = 2; }\n' >crates/ferros-core/src/lib.rs
@@ -103,6 +150,15 @@ expect no-test verdict fail
 # --- "No engine change" claim needs a reviewer -------------------------------------
 score "Closes #1. No engine change."
 expect no-engine-claim R3 review
+
+# --- A controller change is an engine change (#625) --------------------------------
+new_repo controller
+mkdir -p crates/ferros-controller/src
+printf 'pub fn worker() {}\n' >crates/ferros-controller/src/lib.rs
+commit_head
+score "$good_body"
+expect controller R3 fail
+
 
 # --- Bare #[ignore] and an ignore that names no issue ------------------------------
 new_repo bare-ignore
@@ -156,6 +212,16 @@ expect no-link verdict fail
 score '<!-- Link the issue: Closes #n or Part of #n. -->'
 expect template-only R7 fail
 expect template-only R6 review
+
+# --- A multi-line comment is not a link either (#625) -------------------------------
+score '<!--
+Closes #1
+-->
+Adds a thing.'
+expect multiline-comment R7 fail
+score 'Before <!-- one --> mid <!-- two
+Closes #2 --> Part of #3'
+expect comment-tail-kept R7 pass
 
 # --- Empty "Failing before" template section is not evidence ----------------------
 score 'Closes #1

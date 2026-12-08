@@ -15,7 +15,8 @@
 # --body FILE   PR description. --issue FILE: linked issue body (for owned paths).
 # --checks FILE gh `statusCheckRollup` JSON for the head commit.
 # --run-checks  Run `just check-boundary` and `just check` (HEAD must be --head, clean).
-# --mutants     Run `just mutants BASE` for fail-then-pass evidence (slow).
+# --mutants     Run `just mutants BASE` for fail-then-pass evidence (slow; HEAD
+#               must be --head, clean).
 # --json        Print JSON instead of a table.
 #
 # Exit status: 0 pass, 1 fail, 2 review, 64 usage error.
@@ -28,7 +29,7 @@ pr="" base="" head="" body_file="" issue_file="" checks_file=""
 json=0 run_checks=0 mutants=0
 
 usage() {
-    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 64
 }
 
@@ -78,8 +79,23 @@ head=$(git rev-parse --verify "$head^{commit}")
 mb=$(git merge-base "$base" "$head")
 
 # Drop HTML comments and the PR template's own checklist wording, so template
-# text is never read as evidence.
-sed -e 's/<!--.*-->//g' -e '/An engine change has an integration test/d' "$body_file" >"$work/body"
+# text is never read as evidence. A comment may span lines.
+awk '
+    {
+        line = $0; out = ""
+        while (1) {
+            if (in_comment) {
+                i = index(line, "-->")
+                if (!i) { line = ""; break }
+                line = substr(line, i + 3); in_comment = 0
+            }
+            i = index(line, "<!--")
+            if (!i) { out = out line; break }
+            out = out substr(line, 1, i - 1); line = substr(line, i + 4); in_comment = 1
+        }
+        print out
+    }
+' "$body_file" | sed '/An engine change has an integration test/d' >"$work/body"
 body="$work/body"
 
 issue_num=$(grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' "$body" | head -n 1 | grep -oE '[0-9]+' || true)
@@ -116,11 +132,28 @@ ci_url() {
     [ -n "$checks_file" ] || return 0
     jq -r --arg n "$1" '[.[] | select(.name == $n)] | first // empty | .detailsUrl // .targetUrl // empty' "$checks_file"
 }
+# Every check run (or commit status) on the head, one per line: "STATE<TAB>name<TAB>url",
+# STATE one of SUCCESS, PENDING, FAILED or SKIPPED.
+ci_all() {
+    [ -n "$checks_file" ] || return 0
+    jq -r '.[]
+        | (.name // .context // "?") as $n
+        | (if (.status // "COMPLETED") != "COMPLETED" then "PENDING"
+           else ((.conclusion // .state // "") | ascii_upcase
+                 | if . == "SUCCESS" then "SUCCESS"
+                   elif . == "PENDING" or . == "EXPECTED" then "PENDING"
+                   elif . == "" or . == "SKIPPED" or . == "NEUTRAL" then "SKIPPED"
+                   else "FAILED" end) end) as $s
+        | "\($s)\t\($n)\t\(.detailsUrl // .targetUrl // "")"' "$checks_file"
+}
 
-if [ "$run_checks" = 1 ]; then
-    [ "$(git rev-parse HEAD)" = "$head" ] || { echo "score-pr: --run-checks needs HEAD at $head" >&2; exit 64; }
-    [ -z "$(git status --porcelain)" ] || { echo "score-pr: --run-checks needs a clean worktree" >&2; exit 64; }
-fi
+# --run-checks and --mutants run code from the worktree: it must be the head, clean.
+need_head_checkout() {
+    [ "$(git rev-parse HEAD)" = "$head" ] || { echo "score-pr: $1 needs HEAD at $head" >&2; exit 64; }
+    [ -z "$(git status --porcelain)" ] || { echo "score-pr: $1 needs a clean worktree" >&2; exit 64; }
+}
+[ "$run_checks" = 0 ] || need_head_checkout --run-checks
+[ "$mutants" = 0 ] || need_head_checkout --mutants
 
 # --- R1 Boundary ---------------------------------------------------------------
 
@@ -135,15 +168,24 @@ $(tail -n 5 "$work/r1.log")"
     fi
 elif [ "$local_check" = 1 ]; then
     emit R1 "Platform boundary" pass "PR body cites just check at $short"
-elif [ "$(ci build-linux)" = SUCCESS ] || [ "$(ci macos)" = SUCCESS ]; then
-    emit R1 "Platform boundary" pass "CI job that runs check-boundary passed at $short: $(ci_url build-linux) $(ci_url macos)"
+elif [ "$(ci build-linux)" = SUCCESS ]; then
+    emit R1 "Platform boundary" pass "CI job that runs check-boundary passed at $short: build-linux $(ci_url build-linux)"
+elif [ "$(ci macos)" = SUCCESS ]; then
+    emit R1 "Platform boundary" pass "CI job that runs check-boundary passed at $short: macos $(ci_url macos)"
 else
     emit R1 "Platform boundary" review "no evidence at $short: cite CI or a local run, or pass --run-checks"
 fi
 
 # --- R2 Checks pass on the exact head ------------------------------------------
 
-if [ "$run_checks" = 1 ]; then
+# A failing CI job on the head fails the rule whatever the PR body claims.
+ci_all >"$work/ci"
+ci_failed=$(awk -F '\t' '$1 == "FAILED" { print $2 ": " $3 }' "$work/ci")
+ci_pending=$(awk -F '\t' '$1 == "PENDING" { printf " %s", $2 }' "$work/ci")
+if [ -n "$ci_failed" ]; then
+    emit R2 "Checks pass on head" fail "CI failed at $short:
+$ci_failed"
+elif [ "$run_checks" = 1 ]; then
     if just check >"$work/r2.log" 2>&1; then
         emit R2 "Checks pass on head" pass "just check: exit 0 at $short"
     else
@@ -153,25 +195,10 @@ $(tail -n 5 "$work/r2.log")"
 elif [ "$local_check" = 1 ]; then
     emit R2 "Checks pass on head" pass "PR body cites just check at $short"
 else
-    failed="" pending="" passed=""
-    for job in macos integration-macos build-linux deny; do
-        case "$(ci "$job")" in
-            SUCCESS) passed="$passed $job" ;;
-            PENDING) pending="$pending $job" ;;
-            "") ;;
-            SKIPPED|NEUTRAL) ;;
-            *) failed="$failed $job" ;;
-        esac
-    done
-    if [ -n "$failed" ]; then
-        ev="CI failed at $short:$failed"
-        for job in $failed; do ev="$ev
-$job: $(ci_url "$job")"; done
-        emit R2 "Checks pass on head" fail "$ev"
-    elif [ -n "$pending" ]; then
-        emit R2 "Checks pass on head" review "CI still running at $short:$pending"
-    elif echo "$passed" | grep -q integration-macos && echo "$passed" | grep -qw macos; then
-        emit R2 "Checks pass on head" pass "CI passed at $short:$passed
+    if [ -n "$ci_pending" ]; then
+        emit R2 "Checks pass on head" review "CI still running at $short:$ci_pending"
+    elif [ "$(ci integration-macos)" = SUCCESS ] && [ "$(ci macos)" = SUCCESS ]; then
+        emit R2 "Checks pass on head" pass "CI passed at $short:$(awk -F '\t' '$1 == "SUCCESS" { printf " %s", $2 }' "$work/ci")
 $(ci_url integration-macos)"
     elif ! has '\.rs$|Cargo\.(toml|lock)$|^scripts/|^\.cargo/'; then
         emit R2 "Checks pass on head" na "no change the checks cover"
@@ -182,9 +209,9 @@ fi
 
 # --- R3 Engine change has an integration test -----------------------------------
 
-engine=$(grep -E '^crates/ferros-(core|macos)/src/' "$work/files" || true)
+engine=$(grep -E '^crates/ferros-(core|controller|macos)/src/' "$work/files" || true)
 if [ -z "$engine" ]; then
-    emit R3 "Engine change has an integration test" na "no change under crates/ferros-core/src or crates/ferros-macos/src"
+    emit R3 "Engine change has an integration test" na "no change under crates/ferros-core/src, crates/ferros-controller/src or crates/ferros-macos/src"
 elif has '^crates/ferros-tests/.*\.rs$'; then
     emit R3 "Engine change has an integration test" pass "$(grep -E '^crates/ferros-tests/.*\.rs$' "$work/files")"
 elif grep -qi 'no engine change' "$body"; then

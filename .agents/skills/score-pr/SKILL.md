@@ -17,8 +17,8 @@ just score-pr <PR> --json
 
 `scripts/score-pr.sh` reads the PR with `gh`, fetches its head, and prints one result per rule. Exit status 0 is pass, 1 fail, 2 review.
 
-- Checks (R1, R2) are taken from evidence by default: a `just check` run the PR body cites with the head's short SHA, or CI on the head. Add `--run-checks` only when asked, or when nothing cites them and you are in a clean checkout of the PR head; it runs `just check` (minutes, launches fixtures; afterwards run `pgrep -fl ferros-fixture-`).
-- Add `--mutants` only when asked: it runs `just mutants` on the PR's base (about a minute per mutant).
+- Checks (R1, R2) are taken from evidence by default: a `just check` run the PR body cites with the head's short SHA, or CI on the head. A failing CI check run on the head fails R2 even when the body cites `just check`. Add `--run-checks` only when asked, or when nothing cites them and you are in a clean checkout of the PR head; it runs `just check` (minutes, launches fixtures; afterwards run `pgrep -fl ferros-fixture-`).
+- Add `--mutants` only when asked: it runs `just mutants` on the PR's base (about a minute per mutant) and, like `--run-checks`, needs a clean checkout of the PR head.
 
 Do not overrule a script `pass`, `fail` or `na`. If one is wrong, say so in the report as a scorer defect (step 4) and keep the script's status.
 

@@ -40,10 +40,12 @@
 //!   DAP has no field for a selected frame; a client that focuses the top frame shows the
 //!   innermost inlined callee, and its requests name frames by id.
 
-use ferros_controller::{Controller, NodeEvaluation, Stamped, Status};
-use ferros_core::ThreadId;
+use std::ops::Range;
+
+use ferros_controller::{NodeEvaluation, Stamped, Status};
 use ferros_core::types::{Architecture, FrameKind, FrameRegisters, Registers};
 use ferros_core::values::{ChildKind, MAX_PAGE, Path, ValueHandle, ValueNode};
+use ferros_core::{DebuggerError, ThreadId};
 use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{
     EvaluateArguments, EvaluateResponseBody, Request, Scope, ScopesArguments, ScopesResponseBody, Source, StackFrame,
@@ -89,24 +91,14 @@ pub(super) fn handler(command: &str) -> Option<Handler>
     })
 }
 
-/// The debuggee's controller.
-fn controller(server: &Server) -> Result<&Controller, String>
-{
-    server
-        .debuggee
-        .as_ref()
-        .map(|debuggee| &debuggee.controller)
-        .ok_or_else(|| "there is no process".to_owned())
-}
-
 /// Use the handles of the controller's current stop, forgetting those of an earlier one,
 /// and return the status that names it.
 fn enter_stop(server: &mut Server) -> Result<Status, String>
 {
-    let status = controller(server)?.status().map_err(|error| error.to_string())?;
+    let status = server.controller()?.status().map_err(|error| error.to_string())?;
     #[cfg(test)]
     if let Some(hook) = server.after_status.take() {
-        hook(controller(server)?);
+        hook(server.controller()?);
     }
     server.handles.enter_stop(status.stop_generation);
     Ok(status)
@@ -145,7 +137,7 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
     enter_stop(server)?;
     let thread = core_thread(arguments.thread_id);
     let budget = unwind_budget(index(arguments.start_frame), index(arguments.levels));
-    let read = controller(server)?.stack_trace_stamped(thread, budget);
+    let read = server.controller()?.stack_trace_stamped(thread, budget);
     let trace = served(server, None, read)?;
     let frames = trace.frames();
     let start = index(arguments.start_frame).min(frames.len());
@@ -195,14 +187,21 @@ fn scopes(server: &mut Server, request: &Request) -> Reply
     let looked_up = enter_stop(server)?.stop_generation;
     let frame = server.handles.frame(arguments.frame_id)?;
     // Counting the statics reads only the index, not their values. Without one (no debug
-    // information) the scope is still listed and fails when opened.
-    let statics_total = statics_total(server, looked_up).ok().map(number);
-    if server.handles.generation() != Some(looked_up) {
-        return Err(format!(
-            "stale_handle: frame id {} is not from the current stop",
-            arguments.frame_id
-        ));
-    }
+    // information) the scope is still listed and fails when opened; any other error is
+    // returned to the client.
+    let statics_total = if let Some(total) = server.handles.statics_total() {
+        Some(number(total))
+    } else {
+        match server.controller()?.static_nodes_stamped(0, 0) {
+            Ok(read) => {
+                let (total, _) = served(server, Some(looked_up), Ok(read))?;
+                server.handles.set_statics_total(total);
+                Some(number(total))
+            }
+            Err(DebuggerError::NoDebugInfo { .. }) => None,
+            Err(error) => return Err(error.to_string()),
+        }
+    };
     let mut scope = |name: &str, hint: Option<&str>, reference: Reference, expensive: bool| Scope {
         name: name.to_owned(),
         presentation_hint: hint.map(str::to_owned),
@@ -247,7 +246,7 @@ fn variables(server: &mut Server, request: &Request) -> Reply
     }
     let variables = match reference {
         Reference::Locals(frame) => {
-            let read = controller(server)?.frame_nodes_stamped(frame.thread, frame.index);
+            let read = server.controller()?.frame_nodes_stamped(frame.thread, frame.index);
             let nodes = served(server, Some(looked_up), read)?;
             page(nodes, start, count)
                 .into_iter()
@@ -283,7 +282,7 @@ fn expand(
     let mut next = start;
     while next < end {
         let want = usize::try_from(end - next).unwrap_or(usize::MAX).min(MAX_PAGE);
-        let read = controller(server)?.expand_value_stamped(handle, next, want);
+        let read = server.controller()?.expand_value_stamped(handle, next, want);
         let nodes = served(server, Some(looked_up), read)?;
         if nodes.is_empty() {
             break;
@@ -301,26 +300,48 @@ fn statics_total(server: &mut Server, looked_up: u64) -> Result<usize, String>
     if let Some(total) = server.handles.statics_total() {
         return Ok(total);
     }
-    let read = controller(server)?.static_nodes_stamped(0, 0);
+    let read = server.controller()?.static_nodes_stamped(0, 0);
     let (total, _) = served(server, Some(looked_up), read)?;
     server.handles.set_statics_total(total);
     Ok(total)
 }
 
+/// Contiguous runs in `range` where `is_missing` holds, each split into chunks of at most
+/// `max_chunk` elements.
+fn missing_chunks(range: Range<usize>, is_missing: impl Fn(usize) -> bool, max_chunk: usize) -> Vec<Range<usize>>
+{
+    let mut chunks = Vec::new();
+    let mut index = range.start;
+    while index < range.end {
+        if !is_missing(index) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let limit = start.saturating_add(max_chunk).min(range.end);
+        while index < limit && is_missing(index) {
+            index += 1;
+        }
+        chunks.push(start..index);
+    }
+    chunks
+}
+
 /// Statics `start..start + count` as variables. Only statics not built earlier in this
-/// stop are read, in one request covering them; the rest reuse their variables (and child
-/// references).
+/// stop are read, in chunks of at most [`MAX_PAGE`] over each missing run; the rest reuse
+/// their variables (and child references).
 fn statics_page(server: &mut Server, looked_up: u64, start: usize, count: usize) -> Result<Vec<Variable>, String>
 {
     let total = statics_total(server, looked_up)?;
     let end = start.saturating_add(count).min(total);
-    let missing: Vec<usize> = (start..end)
-        .filter(|&index| server.handles.static_variable(index).is_none())
-        .collect();
-    if let (Some(&first), Some(&last)) = (missing.first(), missing.last()) {
-        let read = controller(server)?.static_nodes_stamped(first, last + 1 - first);
+    let chunks = missing_chunks(start..end, |index| server.handles.static_variable(index).is_none(), MAX_PAGE);
+    for chunk in chunks {
+        let read = server.controller()?.static_nodes_stamped(chunk.start, chunk.len());
         let (_, nodes) = served(server, Some(looked_up), read)?;
-        for (index, node) in (first..).zip(nodes) {
+        if nodes.is_empty() {
+            break;
+        }
+        for (index, node) in (chunk.start..).zip(nodes) {
             if server.handles.static_variable(index).is_none() {
                 let variable = node_variable(server, node);
                 server.handles.set_static_variable(index, variable);
@@ -389,12 +410,12 @@ fn register(name: impl Into<String>, value: u64) -> Variable
 /// architecture.
 fn frame_registers(server: &mut Server, looked_up: u64, frame: FrameRef) -> Result<Vec<Variable>, String>
 {
-    let read = controller(server)?.thread_registers_stamped(frame.thread);
+    let read = server.controller()?.thread_registers_stamped(frame.thread);
     let registers = served(server, Some(looked_up), read)?;
     if frame.index == 0 {
         return Ok(thread_registers(frame.thread, &registers));
     }
-    let read = controller(server)?.frame_registers_stamped(frame.thread, frame.index);
+    let read = server.controller()?.frame_registers_stamped(frame.thread, frame.index);
     let recovered = served(server, Some(looked_up), read)?
         .ok_or_else(|| format!("no frame {} on thread {}", frame.index, frame.thread.raw()))?;
     Ok(recovered_registers(registers.architecture(), &recovered))
@@ -466,7 +487,9 @@ fn evaluate(server: &mut Server, request: &Request) -> Reply
             index: status.selected_frame,
         }
     };
-    let read = controller(server)?.evaluate_node_stamped(frame.thread, frame.index, path.clone());
+    let read = server
+        .controller()?
+        .evaluate_node_stamped(frame.thread, frame.index, path.clone());
     let evaluation = served(server, Some(status.stop_generation), read)?;
     let node = match evaluation {
         NodeEvaluation::Value(node) => node,
@@ -508,5 +531,20 @@ mod tests
             .map(|number| dwarf_register_name(Architecture::X86_64, number))
             .collect();
         assert_eq!(names.join(" "), "r0 r29 r32");
+    }
+
+    #[test]
+    fn missing_chunks_splits_missing_runs_by_chunk_size()
+    {
+        assert_eq!(missing_chunks(0..0, |_| true, 4), Vec::<Range<usize>>::new());
+        assert_eq!(missing_chunks(0..10, |_| false, 4), Vec::<Range<usize>>::new());
+        assert_eq!(missing_chunks(0..10, |_| true, 4), vec![0..4, 4..8, 8..10]);
+        assert_eq!(missing_chunks(0..8, |_| true, 4), vec![0..4, 4..8]);
+        // Cached slots at 1, 6, 7 split the missing indices into separate runs, each capped.
+        let cached = [1, 6, 7];
+        assert_eq!(
+            missing_chunks(0..13, |index| !cached.contains(&index), 3),
+            vec![0..1, 2..5, 5..6, 8..11, 11..13]
+        );
     }
 }

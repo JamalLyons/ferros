@@ -280,12 +280,12 @@ fn disconnect(server: &mut Server, request: &Request) -> Reply
     let suspend = arguments.suspend_debuggee.unwrap_or(false);
     if status.pid.is_some() {
         if terminate {
-            controller(server)?.kill().map_err(|error| error.to_string())?;
+            server.controller()?.kill().map_err(|error| error.to_string())?;
         } else {
             if status.running || status.state == SessionState::Running {
                 stop_for_detach(server)?;
             }
-            let controller = controller(server)?;
+            let controller = server.controller()?;
             if controller.status().map_err(|error| error.to_string())?.pid.is_some() {
                 let mode = if suspend {
                     DetachMode::LeaveSuspended
@@ -305,29 +305,20 @@ fn disconnect(server: &mut Server, request: &Request) -> Reply
     Ok(None)
 }
 
-/// The debuggee's controller.
-fn controller(server: &Server) -> Result<&Controller, String>
-{
-    server
-        .debuggee
-        .as_ref()
-        .map(|debuggee| &debuggee.controller)
-        .ok_or_else(|| "there is no process".to_owned())
-}
-
 /// Interrupt the running program and wait for its stop (or its end), so it can be
 /// detached. Events published meanwhile (output, an exit) are forwarded to the client;
 /// the stop the interrupt causes is not.
 fn stop_for_detach(server: &mut Server) -> Result<(), String>
 {
-    controller(server)?.interrupt().map_err(|error| error.to_string())?;
+    server.controller()?.interrupt().map_err(|error| error.to_string())?;
     let deadline = Instant::now() + DETACH_STOP_TIMEOUT;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err("the program did not stop to be detached".to_owned());
         }
-        let event = controller(server)?
+        let event = server
+            .controller()?
             .next_event(Some(remaining))
             .map_err(|error| error.to_string())?;
         let Some(event) = event else {

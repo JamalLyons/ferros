@@ -17,7 +17,7 @@
 //!
 //! A resume forgets the stop's frame ids and variable references ([`super::handles`]).
 
-use ferros_controller::{Controller, ResumeMode};
+use ferros_controller::ResumeMode;
 use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{ContinueResponseBody, Request, ThreadArguments};
 
@@ -37,20 +37,11 @@ pub(super) fn handler(command: &str) -> Option<Handler>
     })
 }
 
-/// The debuggee's controller.
-fn controller(server: &Server) -> Result<&Controller, String>
-{
-    server
-        .debuggee
-        .as_ref()
-        .map(|debuggee| &debuggee.controller)
-        .ok_or_else(|| "there is no process".to_owned())
-}
-
 fn continue_(server: &mut Server, request: &Request) -> Reply
 {
     let _: ThreadArguments = arguments(request)?;
-    controller(server)?
+    server
+        .controller()?
         .resume(ResumeMode::Continue)
         .map_err(|error| error.to_string())?;
     server.stepping = false;
@@ -64,7 +55,8 @@ fn continue_(server: &mut Server, request: &Request) -> Reply
 fn step(server: &mut Server, request: &Request, mode: fn(ferros_core::ThreadId) -> ResumeMode) -> Reply
 {
     let arguments: ThreadArguments = arguments(request)?;
-    controller(server)?
+    server
+        .controller()?
         .resume(mode(core_thread(arguments.thread_id)))
         .map_err(|error| error.to_string())?;
     server.stepping = true;
@@ -90,6 +82,6 @@ fn step_out(server: &mut Server, request: &Request) -> Reply
 fn pause(server: &mut Server, request: &Request) -> Reply
 {
     let _: ThreadArguments = arguments(request)?;
-    controller(server)?.interrupt().map_err(|error| error.to_string())?;
+    server.controller()?.interrupt().map_err(|error| error.to_string())?;
     Ok(None)
 }

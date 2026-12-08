@@ -112,6 +112,7 @@ impl Handles
     }
 
     /// The engine stop the table's ids belong to, once one was entered.
+    #[cfg(test)]
     pub fn generation(&self) -> Option<u64>
     {
         self.generation
@@ -119,7 +120,7 @@ impl Handles
 
     /// Enter stop `generation`, the one a controller read was served in, before filing
     /// the ids made from its answer. `looked_up` is the stop of the ids the request
-    /// looked up before the read ([`Handles::generation`] then).
+    /// looked up before the read.
     ///
     /// # Errors
     ///

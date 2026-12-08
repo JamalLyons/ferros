@@ -124,6 +124,11 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `stack.rs`: `StackFrame`, `FrameRegisters`, `StackTrace`.
 - `symbols.rs`: symbol and source-location types.
 
+## `benches/`
+- `micro/main.rs`: divan microbenchmarks (`just bench-micro`): DWARF load and index builds, line lookup, unwinding, value formatting.
+- `micro/sample.rs`: generator and stale check for the sample image.
+- `data/sample.mock`: checked-in sample image (mock object format) the benches read.
+
 ## Fast loop
 ```sh
 cargo nextest run -p ferros-core session::tests::   # Session unit tests

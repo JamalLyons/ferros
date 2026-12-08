@@ -2,12 +2,12 @@
 //!
 //! Memory reading and writing using Mach APIs.
 //!
-//! On macOS, we use `vm_read()` and `vm_write()` to access process memory.
+//! On macOS, we use `mach_vm_read_overwrite()` and `vm_write()` to access process memory.
 //! These are Mach APIs that work with task ports obtained from `task_for_pid()`.
 //!
 //! ## Mach Memory APIs
 //!
-//! - **vm_read()**: Read memory from a target process
+//! - **mach_vm_read_overwrite()**: Read memory from a target process into a caller-owned buffer
 //! - **vm_write()**: Write memory to a target process
 //! - **mach_vm_region_recurse()**: Enumerate memory regions in a process
 //! - **mach_vm_protect()**: Change memory protection flags
@@ -23,7 +23,6 @@
 //!   protection, and roll back a partial write; `flush_caches` after a code write.
 //! - `---- get_memory_regions ----`: the region map, then the read helpers `read_memory_into`
 //!   and `read_checked_span`.
-//! - `---- Hexdump and search ----`: `format_hexdump`, `hexdump_memory`, `find_pattern`.
 //! - `---- MemoryProtectionGuard ----`: RAII protection change (`make_writable`, `with_protection`, `restore`).
 //! - `---- Region checks ----`: `ensure_readable_span`, `ensure_range*`, `region_for_address`, region names.
 //! - `---- Protection and alignment ----`: `change_protection`, `aligned_range`.
@@ -31,9 +30,9 @@
 //!
 //! ## References
 //!
-//! - [vm_read(3) man page](https://developer.apple.com/documentation/kernel/1402149-vm_read/)
-//! - [vm_write(3) man page](https://developer.apple.com/documentation/kernel/1402149-vm_write/)
-//! - [mach_vm_region(3) man page](https://developer.apple.com/documentation/kernel/1402149-mach_vm_region/)
+//! - [mach_vm_read_overwrite(3) man page](https://developer.apple.com/documentation/kernel/1585350-mach_vm_read_overwrite/)
+//! - [vm_write(3) man page](https://developer.apple.com/documentation/kernel/1585462-vm_write/)
+//! - [mach_vm_region_recurse(3) man page](https://developer.apple.com/documentation/kernel/1402149-mach_vm_region_recurse/)
 //! - [mach_vm_protect(3) man page](https://developer.apple.com/documentation/kernel/1402149-mach_vm_protect/)
 
 use std::cmp::min;
@@ -242,22 +241,21 @@ impl MemoryCache
 ///
 /// ## Safety
 ///
-/// This function is marked `unsafe` internally because it calls the Mach API `vm_read()`.
-/// The function itself is safe to call - all safety checks are performed internally.
+/// This function is marked `unsafe` internally because it calls the Mach API
+/// `mach_vm_read_overwrite()`. The function itself is safe to call - all safety
+/// checks are performed internally.
 ///
-/// ## Mach API: vm_read()
+/// ## Mach API: mach_vm_read_overwrite()
 ///
 /// ```c
-/// kern_return_t vm_read(
-///     vm_map_t target_task,    // Task port from task_for_pid()
-///     vm_address_t address,    // Address to read from
-///     vm_size_t size,          // Number of bytes to read
-///     vm_offset_t *data,       // Output: pointer to data
-///     mach_msg_type_number_t *data_count // Output: actual bytes read
+/// kern_return_t mach_vm_read_overwrite(
+///     vm_map_read_t target_task, // Task port from task_for_pid()
+///     mach_vm_address_t address, // Address to read from
+///     mach_vm_size_t size,       // Number of bytes to read
+///     mach_vm_address_t data,    // Caller-owned destination buffer
+///     mach_vm_size_t *outsize    // Output: actual bytes read
 /// );
 /// ```
-///
-/// See: [vm_read(3) man page](https://developer.apple.com/documentation/kernel/1585350-vm_read/)
 pub fn read_memory(task: mach_port_t, addr: Address, len: usize) -> Result<Vec<u8>>
 {
     if len == 0 {
@@ -589,8 +587,6 @@ fn flush_caches(task: mach_port_t, addr: Address, len: usize) -> Result<()>
 /// 3. Converting protection flags to a permission string (r/w/x)
 /// 4. Moving to the next address (current address + region size)
 /// 5. Repeating until `KERN_INVALID_ADDRESS` marks the end of the address space
-///
-/// See: [mach_vm_region(3) man page](https://developer.apple.com/documentation/kernel/1402149-mach_vm_region/)
 pub fn get_memory_regions(task: mach_port_t) -> Result<Vec<MemoryRegion>>
 {
     let mut regions = Vec::new();
@@ -722,131 +718,6 @@ fn read_checked_span(
     }
 
     Ok(total)
-}
-
-// ---- Hexdump and search ----
-/// Formats bytes into a traditional hex + ASCII view.
-pub fn format_hexdump(base: Address, bytes: &[u8], width: usize) -> String
-{
-    let width = width.clamp(8, 32);
-    let mut out = String::new();
-    for (offset, chunk) in bytes.chunks(width).enumerate() {
-        let addr = base.value().saturating_add((offset * width) as u64);
-        out.push_str(&format!("{addr:016x}: "));
-
-        for i in 0..width {
-            if i < chunk.len() {
-                out.push_str(&format!("{:02x} ", chunk[i]));
-            } else {
-                out.push_str("   ");
-            }
-        }
-
-        out.push(' ');
-        for byte in chunk {
-            let ch = if byte.is_ascii_graphic() || *byte == b' ' {
-                *byte as char
-            } else {
-                '.'
-            };
-            out.push(ch);
-        }
-        out.push('\n');
-    }
-    out
-}
-
-/// Read and format memory as a hexdump string.
-///
-/// Convenience function that reads memory and formats it using `format_hexdump()`.
-/// Uses `read_memory()` internally.
-///
-/// See: [vm_read(3) man page](https://developer.apple.com/documentation/kernel/1585350-vm_read/)
-pub fn hexdump_memory(
-    task: mach_port_t,
-    cache: Option<&MemoryCache>,
-    addr: Address,
-    len: usize,
-    width: usize,
-) -> Result<String>
-{
-    let bytes = if let Some(cache) = cache {
-        cache.read(task, addr, len)?
-    } else {
-        read_memory(task, addr, len)?
-    };
-    Ok(format_hexdump(addr, &bytes, width))
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize>
-{
-    if needle.is_empty() {
-        return Some(0);
-    }
-    haystack.windows(needle.len()).position(|window| window == needle)
-}
-
-/// Search for a byte pattern in memory.
-///
-/// Scans memory for a specific byte pattern, similar to `grep` for memory.
-/// Can use a `MemoryCache` for faster repeated searches.
-///
-/// ## Parameters
-///
-/// - `task`: Mach task port
-/// - `cache`: Optional memory cache (speeds up repeated searches)
-/// - `start`: Starting address to search from
-/// - `len`: Number of bytes to search
-/// - `pattern`: Byte pattern to search for
-///
-/// ## Returns
-///
-/// `Some(address)` if the pattern is found, `None` otherwise.
-///
-/// ## Implementation
-///
-/// Reads memory in chunks and searches for the pattern, handling boundary
-/// cases where the pattern might span chunk boundaries.
-pub fn find_pattern(
-    task: mach_port_t,
-    cache: Option<&MemoryCache>,
-    start: Address,
-    len: usize,
-    pattern: &[u8],
-) -> Result<Option<Address>>
-{
-    if pattern.is_empty() {
-        return Ok(Some(start));
-    }
-
-    let mut scanned = 0usize;
-    while scanned < len {
-        let chunk_len = min(constants::PATTERN_SCAN_CHUNK, len - scanned);
-        let addr = Address::from(start.value().saturating_add(scanned as u64));
-        let chunk = if let Some(cache) = cache {
-            cache.read(task, addr, chunk_len)?
-        } else {
-            read_memory(task, addr, chunk_len)?
-        };
-
-        if let Some(pos) = find_subslice(&chunk, pattern) {
-            let absolute = start.value().saturating_add(scanned as u64 + pos as u64);
-            return Ok(Some(Address::from(absolute)));
-        }
-
-        if chunk_len < pattern.len() {
-            break;
-        }
-
-        // Overlap by pattern length to catch boundary matches.
-        let step = chunk_len.saturating_sub(pattern.len().saturating_sub(1));
-        if step == 0 {
-            break;
-        }
-        scanned += step;
-    }
-
-    Ok(None)
 }
 
 // ---- MemoryProtectionGuard ----

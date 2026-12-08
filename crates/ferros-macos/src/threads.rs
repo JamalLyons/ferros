@@ -2,28 +2,22 @@
 //!
 //! Thread enumeration and management for macOS debugger.
 //!
-//! This module handles thread enumeration and per-thread suspend/resume
-//! operations using Mach APIs. Thread selection belongs to the portable engine
-//! ([`ferros_core::Session`]), not to the backend.
+//! This module handles thread enumeration using Mach APIs. Thread selection belongs
+//! to the portable engine ([`ferros_core::Session`]), not to the backend.
 //!
 //! ## Mach APIs Used
 //!
 //! - **task_threads()**: Enumerate threads in a task
-//! - **thread_suspend()**: Suspend a single thread
-//! - **thread_resume()**: Resume a single thread
 //! - **mach_port_deallocate()**: Release thread ports
 //! - **vm_deallocate()**: Free memory allocated by task_threads()
 //!
 //! ## References
 //!
 //! - [task_threads(3) man page](https://developer.apple.com/documentation/kernel/1402149-task_threads/)
-//! - [thread_suspend(3) man page](https://developer.apple.com/documentation/kernel/1418926-thread_suspend/)
-//! - [thread_resume(3) man page](https://developer.apple.com/documentation/kernel/1418926-thread_resume/)
 
 use std::mem;
 
-use ferros_core::error::{DebuggerError, Result};
-use ferros_core::types::ThreadId;
+use ferros_core::error::Result;
 use libc::{mach_msg_type_number_t, thread_act_t, vm_address_t, vm_size_t};
 #[cfg(target_os = "macos")]
 use mach2::kern_return::KERN_SUCCESS;
@@ -76,7 +70,7 @@ impl ThreadManager
     /// Returns the current set of thread ports. The ports in `previous` (the list
     /// returned by the last call, if any) are deallocated after the new list has been
     /// obtained, never before: a thread that still exists keeps its port name, so a
-    /// [`ThreadId`] names the same thread across stops.
+    /// `ThreadId` names the same thread across stops.
     ///
     /// ## Mach API: task_threads()
     ///
@@ -120,95 +114,5 @@ impl ThreadManager
 
             Ok(list)
         }
-    }
-
-    /// Suspend a specific thread.
-    ///
-    /// This function suspends execution of a single thread within the target task.
-    /// The thread will stop executing until `resume_thread()` is called.
-    ///
-    /// ## Mach API: thread_suspend()
-    ///
-    /// ```c
-    /// kern_return_t thread_suspend(thread_act_t target_act);
-    /// ```
-    ///
-    /// **Parameters**:
-    /// - `target_act`: Thread port (from `task_threads()`) to suspend
-    ///
-    /// **Returns**: `KERN_SUCCESS` (0) on success, error code otherwise.
-    ///
-    /// See: [thread_suspend documentation](https://developer.apple.com/documentation/kernel/1418926-thread_suspend/)
-    ///
-    /// ## Errors
-    ///
-    /// - `InvalidArgument`: Thread ID is not valid (not in the thread list)
-    /// - `DebuggerError::Backend` with the `kern_return_t` of a failed `thread_suspend()`
-    pub(crate) fn suspend_thread(threads: &[thread_act_t], thread_id: ThreadId) -> Result<()>
-    {
-        let thread_port = thread_id.raw() as thread_act_t;
-        if !threads.contains(&thread_port) {
-            return Err(DebuggerError::InvalidArgument(format!(
-                "Thread {} is not part of the target process",
-                thread_id.raw()
-            )));
-        }
-
-        unsafe {
-            let result = ffi::thread_suspend(thread_port);
-            if result != KERN_SUCCESS {
-                return Err(crate::error::mach_failure(
-                    format_args!("thread_suspend of thread {}", thread_id.raw()),
-                    result,
-                )
-                .into());
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Resume a specific thread.
-    ///
-    /// This function resumes execution of a single thread within the target task.
-    /// The thread will continue from where it was suspended.
-    ///
-    /// ## Mach API: thread_resume()
-    ///
-    /// ```c
-    /// kern_return_t thread_resume(thread_act_t target_act);
-    /// ```
-    ///
-    /// **Parameters**:
-    /// - `target_act`: Thread port (from `task_threads()`) to resume
-    ///
-    /// **Returns**: `KERN_SUCCESS` (0) on success, error code otherwise.
-    ///
-    /// See: [thread_resume documentation](https://developer.apple.com/documentation/kernel/1418926-thread_resume/)
-    ///
-    /// ## Errors
-    ///
-    /// - `InvalidArgument`: Thread ID is not valid (not in the thread list)
-    /// - `DebuggerError::Backend` with the `kern_return_t` of a failed `thread_resume()`
-    pub(crate) fn resume_thread(threads: &[thread_act_t], thread_id: ThreadId) -> Result<()>
-    {
-        let thread_port = thread_id.raw() as thread_act_t;
-        if !threads.contains(&thread_port) {
-            return Err(DebuggerError::InvalidArgument(format!(
-                "Thread {} is not part of the target process",
-                thread_id.raw()
-            )));
-        }
-
-        unsafe {
-            let result = ffi::thread_resume(thread_port);
-            if result != KERN_SUCCESS {
-                return Err(
-                    crate::error::mach_failure(format_args!("thread_resume of thread {}", thread_id.raw()), result).into(),
-                );
-            }
-        }
-
-        Ok(())
     }
 }

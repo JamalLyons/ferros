@@ -72,9 +72,7 @@
 //!   the saved exception ports. Launched targets are killed on drop, attached ones released.
 //! - **Thread ids** are Mach thread port names.
 //! - **Breakpoints**: the backend keeps no breakpoint table; the engine writes trap
-//!   bytes with `write_memory`, which makes code pages writable for the write. Hardware
-//!   breakpoints and watchpoints are not part of the `Backend` interface; the unverified
-//!   helpers in [`breakpoints`] program debug registers directly.
+//!   bytes with `write_memory`, which makes code pages writable for the write.
 //! - **Images**: the main executable and dyld-loaded libraries are reported (see [`images`]).
 //!
 //! ## Object files
@@ -120,14 +118,11 @@
 //!
 //! ### Architecture Support
 //!
-//! - **ARM64 (Apple Silicon)**: Fully supported (M1, M2, M3, M4, etc.)
-//!   - Primary target architecture
+//! - **ARM64 (Apple Silicon)**: Supported (M1, M2, M3, M4, etc.)
 //!   - Uses `ARM_THREAD_STATE64` flavor for register access
-//! - **x86_64 (Intel Mac)**: Register code is carried and untested
-//!   - Uses `X86_THREAD_STATE64` flavor for register access
-//!   - `registers/x86_64.rs` is compiled only for `target_arch = "x86_64"`
+//! - **x86_64 (Intel Mac)**: Rejected on attach/launch (`BackendError::Unsupported`)
 //!
-//! Only arm64 is verified: the tests run on Apple Silicon.
+//! Only arm64 is supported and verified: the tests run on Apple Silicon.
 //!
 //! ## Permissions and Entitlements
 //!
@@ -183,7 +178,7 @@
 //! - **mach2 crate**: For well-maintained Mach APIs (`mach_task_self`, `task_threads`, `KERN_SUCCESS`)
 //! - **libc crate**: For type definitions (`mach_port_t`, `thread_act_t`, `posix_spawnattr_t`, etc.)
 //! - **ffi module**: Centralized FFI declarations for restricted functions not in mach2
-//!   (`task_for_pid`, `thread_get_state`, `vm_read`, `vm_write`, `mach_vm_region`, `posix_spawn`,
+//!   (`task_for_pid`, `thread_get_state`, `vm_write`, `vm_deallocate`, `posix_spawn`,
 //!   `mach_port_names`, `mach_port_get_refs`)
 //!
 //! This gives us the best of both worlds: well-maintained APIs where available,
@@ -202,7 +197,6 @@
 #![warn(missing_docs)]
 
 mod birth;
-pub mod breakpoints;
 pub mod constants;
 pub mod diagnostics;
 pub mod entitlement;

@@ -113,8 +113,6 @@ use crate::guards::ThreadSuspendGuard;
 use crate::memory::{MemoryCache, get_memory_regions, write_memory_all_or_nothing};
 #[cfg(target_arch = "aarch64")]
 use crate::registers::{read_registers_arm64, write_registers_arm64};
-#[cfg(target_arch = "x86_64")]
-use crate::registers::{read_registers_x86_64, write_registers_x86_64};
 use crate::{ffi, images, launch, threads};
 
 /// How long `resume` waits for the exception loop to confirm its reply.
@@ -305,17 +303,10 @@ pub(crate) fn read_registers_for_port(architecture: Architecture, thread: thread
             }
         }
         Architecture::X86_64 => {
-            #[cfg(target_arch = "x86_64")]
-            {
-                read_registers_x86_64(thread)
-            }
-            #[cfg(not(target_arch = "x86_64"))]
-            {
-                let _ = thread;
-                Err(DebuggerError::InvalidArgument(
-                    "x86_64 register access not supported on this build".to_string(),
-                ))
-            }
+            let _ = thread;
+            Err(DebuggerError::InvalidArgument(
+                "x86_64 register access is not supported on macOS".to_string(),
+            ))
         }
         Architecture::Unknown(label) => Err(DebuggerError::InvalidArgument(format!("Unsupported architecture: {label}"))),
     }
@@ -339,17 +330,10 @@ fn write_registers_to_port(architecture: Architecture, thread: thread_act_t, reg
             }
         }
         Architecture::X86_64 => {
-            #[cfg(target_arch = "x86_64")]
-            {
-                write_registers_x86_64(thread, regs)
-            }
-            #[cfg(not(target_arch = "x86_64"))]
-            {
-                let _ = (thread, regs);
-                Err(DebuggerError::InvalidArgument(
-                    "x86_64 register access not supported on this build".to_string(),
-                ))
-            }
+            let _ = (thread, regs);
+            Err(DebuggerError::InvalidArgument(
+                "x86_64 register access is not supported on macOS".to_string(),
+            ))
         }
         Architecture::Unknown(label) => Err(DebuggerError::InvalidArgument(format!("Unsupported architecture: {label}"))),
     }
@@ -618,40 +602,10 @@ impl MacOSBackend
     }
 
     /// Mach thread ports of the target as of the last thread enumeration.
-    ///
-    /// Use them with the hardware breakpoint and watchpoint helpers in
-    /// [`crate::breakpoints`], which the [`Backend`] interface does not cover.
     #[must_use]
     pub fn thread_ports(&self) -> &[thread_act_t]
     {
         &self.threads
-    }
-
-    /// Suspend a specific thread with `thread_suspend()` (unverified).
-    ///
-    /// This bypasses the backend's state tracking: [`Backend::resume`] with
-    /// [`ThreadAction::Suspend`] is the supported way to keep threads suspended.
-    ///
-    /// ## Errors
-    ///
-    /// - `InvalidArgument`: Thread ID is not valid (not in the thread list)
-    /// - `Backend` with the `kern_return_t` of a failed `thread_suspend()`
-    pub fn suspend_thread(&mut self, thread_id: ThreadId) -> Result<()>
-    {
-        threads::ThreadManager::suspend_thread(&self.threads, thread_id)
-    }
-
-    /// Resume a specific thread with `thread_resume()` (unverified).
-    ///
-    /// See [`suspend_thread`](Self::suspend_thread).
-    ///
-    /// ## Errors
-    ///
-    /// - `InvalidArgument`: Thread ID is not valid (not in the thread list)
-    /// - `Backend` with the `kern_return_t` of a failed `thread_resume()`
-    pub fn resume_thread(&mut self, thread_id: ThreadId) -> Result<()>
-    {
-        threads::ThreadManager::resume_thread(&self.threads, thread_id)
     }
 
     /// Test hook: make the next exception reply report a failure.

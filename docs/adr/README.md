@@ -5,3 +5,4 @@ Records of design choices. An **Accepted** record is an owner decision. A **Prop
 | Record | Status | Tracking | Decision |
 |---|---|---|---|
 | [0001-object-file-boundary](0001-object-file-boundary.md) | Accepted (2026-11-22) | [#193](https://github.com/JamalLyons/ferros/issues/193) | Format-neutral image/object-file trait in `ferros-core`. Mach-O implementation only in `ferros-macos`. DWARF stays in core. |
+| [0002-host-controller-facade](0002-host-controller-facade.md) | Accepted (2026-12-08) | [#649](https://github.com/JamalLyons/ferros/issues/649) | Thin `ferros-sdk` facade crate re-exporting `ferros-controller::*` with `native()`, `native_with(options)`, `native_capturing(options)`, `native_session()`, and `native_stdio_capture()`. |

@@ -5,6 +5,8 @@ use std::fmt::{self, Display, Formatter};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ferros_core::BreakpointLocation;
+
 /// Error returned when locating a marker comment in fixture source code fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkerError
@@ -28,6 +30,13 @@ impl Display for MarkerError
 
 impl Error for MarkerError {}
 
+/// The marker named by a trailing `// BREAK: <marker>` comment on `line`, if any.
+fn marker_on(line: &str) -> Option<&str>
+{
+    line.split_once("// BREAK:")
+        .and_then(|(_, after)| after.split_whitespace().next())
+}
+
 /// Searches fixture source code for a trailing `// BREAK: <marker>` comment.
 ///
 /// Returns the 1-based line number of the matching line.
@@ -49,9 +58,7 @@ pub fn find_marker(source: &str, marker: &str) -> Result<u32, MarkerError>
             return Err(MarkerError::NotFound);
         };
 
-        if let Some((_, after)) = line.split_once("// BREAK:")
-            && after.split_whitespace().next() == Some(target)
-        {
+        if marker_on(line) == Some(target) {
             if found_line.is_some() {
                 return Err(MarkerError::Duplicate);
             }
@@ -60,6 +67,26 @@ pub fn find_marker(source: &str, marker: &str) -> Result<u32, MarkerError>
     }
 
     found_line.ok_or(MarkerError::NotFound)
+}
+
+/// The names of every `// BREAK: <marker>` comment in `source`, in file order.
+#[must_use]
+pub fn marker_names(source: &str) -> Vec<&str>
+{
+    source.lines().filter_map(marker_on).collect()
+}
+
+/// The fixture sources directory, `crates/ferros-tests/fixtures`.
+fn fixtures_dir() -> PathBuf
+{
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
+}
+
+/// Reads fixture source `path`, panicking with the fixture's name when it cannot.
+fn read_source(name: &str, path: &Path) -> String
+{
+    fs::read_to_string(path)
+        .unwrap_or_else(|err| panic!("failed to read fixture source for '{name}' at {}: {err}", path.display()))
 }
 
 /// A built fixture binary and its associated paths.
@@ -125,13 +152,34 @@ impl Fixture
         &self.path
     }
 
-    /// Returns the path to the fixture's Rust source file.
+    /// Returns the path to the fixture's primary source file: the first of
+    /// `fixtures/<name>.rs`, `fixtures/c/<name>.c` and `fixtures/<name>/main.rs` that exists
+    /// (`fixtures/<name>.rs` when none does).
+    ///
+    /// A C fixture keeps a Rust stub at `fixtures/<name>.rs`, so this is the stub; its
+    /// markers are in the C file, which [`Fixture::marker_line`] also searches.
     #[must_use]
     pub fn source_path(&self) -> PathBuf
     {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("fixtures")
-            .join(format!("{}.rs", self.name))
+        self.source_files()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| fixtures_dir().join(format!("{}.rs", self.name)))
+    }
+
+    /// The fixture's source files that hold markers, in search order: `fixtures/<name>.rs`,
+    /// `fixtures/c/<name>.c` and `fixtures/<name>/main.rs`, each only if it exists.
+    fn source_files(&self) -> Vec<PathBuf>
+    {
+        let dir = fixtures_dir();
+        vec![
+            dir.join(format!("{}.rs", self.name)),
+            dir.join("c").join(format!("{}.c", self.name)),
+            dir.join(self.name).join("main.rs"),
+        ]
+        .into_iter()
+        .filter(|path| path.is_file())
+        .collect()
     }
 
     /// Returns the path to the fixture's `.dSYM` bundle on macOS.
@@ -143,39 +191,106 @@ impl Fixture
 
     /// Resolves a marker name to its 1-based line number in the fixture source.
     ///
+    /// Searches every file [`Fixture::source_path`] lists as a candidate: `fixtures/<name>.rs`,
+    /// `fixtures/c/<name>.c` (a C fixture's program) and `fixtures/<name>/main.rs` (a
+    /// multi-file fixture's executable). For another file of a multi-file fixture, use
+    /// [`Fixture::marker_line_in`].
+    ///
     /// # Panics
     ///
-    /// Panics if the source file cannot be read, or if the marker is missing
-    /// or appears more than once.
+    /// Panics if a source file cannot be read, if the fixture has no source file, or if the
+    /// marker is missing or appears more than once across them.
     #[must_use]
     pub fn marker_line(&self, marker: &str) -> u32
     {
-        let source_file = self.source_path();
-        let source = fs::read_to_string(&source_file).unwrap_or_else(|err| {
-            panic!(
-                "failed to read fixture source for '{}' at {}: {err}",
-                self.name,
-                source_file.display()
-            )
-        });
+        self.marker_source(marker).1
+    }
 
+    /// Resolves `marker` to its 1-based line number in `file`, a path relative to
+    /// `crates/ferros-tests/fixtures` (for example `"shared_lib/lib.rs"` or
+    /// `"c/long_jump.c"`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the file cannot be read, or if the marker is missing or appears more than
+    /// once in it.
+    #[must_use]
+    pub fn marker_line_in(&self, file: &str, marker: &str) -> u32
+    {
+        let path = fixtures_dir().join(file);
+        let source = read_source(self.name, &path);
         match find_marker(&source, marker) {
             Ok(line) => line,
-            Err(MarkerError::NotFound) => {
-                panic!(
-                    "marker '{marker}' not found in fixture '{}' at {}",
-                    self.name,
-                    source_file.display()
-                );
-            }
-            Err(MarkerError::Duplicate) => {
-                panic!(
-                    "marker '{marker}' appeared more than once in fixture '{}' at {}",
-                    self.name,
-                    source_file.display()
-                );
+            Err(err) => {
+                let at = format!("fixture '{}' at {}", self.name, path.display());
+                panic!("marker '{marker}' in {at}: {err}")
             }
         }
+    }
+
+    /// A line breakpoint location at `marker` (see [`Fixture::marker_line`]). Its file is
+    /// the marker's source path relative to `crates/ferros-tests/fixtures`, which matches
+    /// the debug info's path on component boundaries: `nested_calls.rs`, `c/long_jump.c`,
+    /// `shared_lib/main.rs`.
+    ///
+    /// # Panics
+    ///
+    /// As for [`Fixture::marker_line`].
+    #[must_use]
+    pub fn marker_location(&self, marker: &str) -> BreakpointLocation
+    {
+        let (path, line) = self.marker_source(marker);
+        let file = path
+            .strip_prefix(fixtures_dir())
+            .expect("fixture sources are under fixtures/")
+            .to_str()
+            .expect("utf-8 fixture path")
+            .to_owned();
+        BreakpointLocation::Line { file, line }
+    }
+
+    /// The source file holding `marker` and its 1-based line there.
+    fn marker_source(&self, marker: &str) -> (PathBuf, u32)
+    {
+        let files = self.source_files();
+        assert!(
+            !files.is_empty(),
+            "fixture '{}' has no source file under {}",
+            self.name,
+            fixtures_dir().display()
+        );
+        let mut found: Option<(PathBuf, u32)> = None;
+        for path in files {
+            let source = read_source(self.name, &path);
+            match find_marker(&source, marker) {
+                Ok(line) => {
+                    if let Some((first, _)) = &found {
+                        let both = format!("{} and {}", first.display(), path.display());
+                        panic!(
+                            "marker '{marker}' appeared in more than one source of fixture '{}': {both}",
+                            self.name
+                        );
+                    }
+                    found = Some((path, line));
+                }
+                Err(MarkerError::NotFound) => {}
+                Err(MarkerError::Duplicate) => {
+                    panic!(
+                        "marker '{marker}' appeared more than once in fixture '{}' at {}",
+                        self.name,
+                        path.display()
+                    );
+                }
+            }
+        }
+        found.unwrap_or_else(|| {
+            let searched: Vec<String> = self.source_files().iter().map(|p| p.display().to_string()).collect();
+            panic!(
+                "marker '{marker}' not found in fixture '{}' (searched {})",
+                self.name,
+                searched.join(", ")
+            )
+        })
     }
 }
 
@@ -258,6 +373,53 @@ mod tests
         assert_eq!(find_marker(src, "in_a"), Ok(3));
         assert_eq!(find_marker(src, "in_ab"), Ok(2));
         assert_eq!(find_marker(src, "in"), Err(MarkerError::NotFound));
+    }
+
+    #[test]
+    fn test_marker_names_in_file_order()
+    {
+        let src = "a(); // BREAK: first\nb();\nc(); // BREAK: second extra words\n";
+        assert_eq!(marker_names(src), ["first", "second"]);
+    }
+
+    #[test]
+    fn test_marker_line_searches_c_source()
+    {
+        let fixture = Fixture::from_built("long_jump", "unused");
+        let path = fixtures_dir().join("c/long_jump.c");
+        let expected = find_marker(&fs::read_to_string(path).expect("read"), "call_middle").expect("marker");
+        assert_eq!(fixture.marker_line("call_middle"), expected);
+        assert_eq!(
+            fixture.marker_location("call_middle"),
+            BreakpointLocation::Line {
+                file: "c/long_jump.c".into(),
+                line: expected,
+            }
+        );
+    }
+
+    #[test]
+    fn test_marker_line_searches_multi_file_main()
+    {
+        let fixture = Fixture::from_built("shared_lib", "unused");
+        assert_eq!(fixture.source_path(), fixtures_dir().join("shared_lib/main.rs"));
+        let main = fs::read_to_string(fixtures_dir().join("shared_lib/main.rs")).expect("read");
+        let lib = fs::read_to_string(fixtures_dir().join("shared_lib/lib.rs")).expect("read");
+        assert_eq!(
+            fixture.marker_line("before_call"),
+            find_marker(&main, "before_call").expect("main")
+        );
+        assert_eq!(
+            fixture.marker_line_in("shared_lib/lib.rs", "in_exported"),
+            find_marker(&lib, "in_exported").expect("lib")
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "not found in fixture 'shared_lib'")]
+    fn test_marker_line_does_not_search_other_library_files()
+    {
+        let _ = Fixture::from_built("shared_lib", "unused").marker_line("in_exported");
     }
 
     #[test]

@@ -37,8 +37,10 @@
 //! - `run`: [`run`], [`run_with_timeout`] and the controller loop that enforces the deadline.
 //! - `tracking`: per-test bookkeeping of launched processes, capture and scratch paths, and
 //!   the cleanup that kills and reaps them.
-//! - `context`: [`TestContext`] (launching and spawning fixtures), [`Tag`] and [`Spawned`].
-//! - `debuggee`: [`Debuggee`], the capture directory, and the output tail readers.
+//! - `context`: [`TestContext`] (launching and spawning fixtures, `launch_to_marker`), [`Tag`]
+//!   and [`Spawned`].
+//! - `debuggee`: [`Debuggee`] (`run_to_marker`), the capture directory, and the output tail
+//!   readers.
 //! - `launch`: the launch watchdog and the permission and stall failure guidance.
 //! - `log`: per-test in-memory ring-buffer `tracing` subscriber dumped on panic or timeout.
 //! - `process`: tag-based process discovery, killing and exit checks (`ps`, `kill`).
@@ -61,7 +63,7 @@ mod tests;
 use std::time::Duration;
 
 pub use self::context::{Spawned, Tag, TestContext};
-pub use self::debuggee::Debuggee;
+pub use self::debuggee::{Debuggee, MARKER_STOP_TIMEOUT};
 pub use self::process::{kill_tagged, process_is_gone, process_state, tagged_pids, wait_until_gone};
 pub(crate) use self::run::{register_scratch_if_active, register_stderr_if_active};
 pub use self::run::{run, run_with_timeout};

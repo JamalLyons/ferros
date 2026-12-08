@@ -2,7 +2,7 @@
 //!
 //! The program is C, in `fixtures/c/long_jump.c`, compiled and linked into this fixture
 //! only by `build.rs`: `setjmp` returns twice, which Rust cannot call soundly. That file
-//! defines `main` and holds the markers; tests read them with `ferros_tests::find_marker`.
+//! defines `main` and holds the markers; tests read them with `Fixture::marker_line`.
 //!
 //! `build.rs` builds the C program only for arm64 macOS. Elsewhere this binary is a stub
 //! with a Rust `main`, so the workspace still links there (issue #160).

@@ -63,6 +63,33 @@ impl TestContext
         }
     }
 
+    /// Launches `fixture` with no extra arguments and runs it to `marker` (see
+    /// [`Debuggee::run_to_marker`]), the usual start of a test that inspects a stopped
+    /// fixture.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the launch fails (see [`TestContext::launch_with_args`]) or the run to the
+    /// marker does not stop there (see [`Debuggee::run_to_marker`]).
+    #[must_use]
+    pub fn launch_to_marker(&self, fixture: &Fixture, marker: &str) -> Debuggee
+    {
+        self.launch_with_args_to_marker(fixture, &[], marker)
+    }
+
+    /// Like [`TestContext::launch_to_marker`], with `args` as the fixture's arguments.
+    ///
+    /// # Panics
+    ///
+    /// As for [`TestContext::launch_to_marker`].
+    #[must_use]
+    pub fn launch_with_args_to_marker(&self, fixture: &Fixture, args: &[&str], marker: &str) -> Debuggee
+    {
+        let mut debuggee = self.launch_with_args(fixture, args);
+        debuggee.run_to_marker(fixture, marker);
+        debuggee
+    }
+
     /// Like [`TestContext::launch_with_args`], but returns launch errors instead of panicking.
     ///
     /// Whatever the result, no process from a failed launch survives this call.

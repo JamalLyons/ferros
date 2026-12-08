@@ -20,25 +20,18 @@ use ferros_core::{Address, BreakpointLocation, StopEvent};
 use ferros_macos::MachOFormat;
 use ferros_tests::harness::{self, Debuggee, TestContext};
 use ferros_tests::transcript::{self, Transcript};
-use ferros_tests::{Fixture, find_marker, fixture};
+use ferros_tests::{Fixture, fixture};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The library's file name, as the loader lists it at the end of its path.
 const LIBRARY_FILE: &str = "libshared_lib.dylib";
 
-/// The fixture's source file `file` (`lib.rs` or `main.rs`).
-fn source(file: &str) -> PathBuf
-{
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shared_lib").join(file)
-}
-
-/// The 1-based line of marker `marker` in the fixture's source file `file`.
+/// The 1-based line of marker `marker` in the fixture's source file `file` (`lib.rs` or
+/// `main.rs`).
 fn marker(file: &str, marker: &str) -> u32
 {
-    let path = source(file);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    find_marker(&text, marker).unwrap_or_else(|error| panic!("{marker} in {}: {error}", path.display()))
+    fixture!("shared_lib").marker_line_in(&format!("shared_lib/{file}"), marker)
 }
 
 /// Resume and wait for a breakpoint stop, selecting its thread.
@@ -49,17 +42,6 @@ fn continue_to_breakpoint(d: &mut Debuggee)
         Some(StopEvent::Breakpoint { thread, .. }) => d.select_thread(thread).expect("select the stopped thread"),
         other => panic!("expected a breakpoint stop, got {other:?}; fixture stderr: {}", d.stderr()),
     }
-}
-
-/// Launch the fixture and run to `main`'s marker `before_call`, where the library is mapped.
-fn run_to_main(d: &mut Debuggee)
-{
-    d.set_breakpoint(BreakpointLocation::Line {
-        file: "shared_lib/main.rs".into(),
-        line: marker("main.rs", "before_call"),
-    })
-    .expect("breakpoint in main");
-    continue_to_breakpoint(d);
 }
 
 /// Resume from `main` to `location` in the library, and check the stop: it is at the
@@ -162,8 +144,7 @@ fn a_function_breakpoint_stops_in_a_shared_library()
 {
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let mut d = t.launch(&fixture);
-        run_to_main(&mut d);
+        let mut d = t.launch_to_marker(&fixture, "before_call");
         stops_in_the_library(
             &fixture,
             &mut d,
@@ -178,8 +159,7 @@ fn a_line_breakpoint_stops_in_a_shared_library()
 {
     harness::run(|t: &TestContext| {
         let fixture = fixture!("shared_lib");
-        let mut d = t.launch(&fixture);
-        run_to_main(&mut d);
+        let mut d = t.launch_to_marker(&fixture, "before_call");
         stops_in_the_library(
             &fixture,
             &mut d,
@@ -327,7 +307,7 @@ fn resolution_opens_no_system_image()
             inner: MachOFormat::shared(),
             opened: opened.clone(),
         }));
-        run_to_main(&mut d);
+        d.run_to_marker(&fixture, "before_call");
         let images = d.images().expect("images");
         let system = images
             .iter()

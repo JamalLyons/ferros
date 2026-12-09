@@ -15,8 +15,8 @@
 //! - `---- Requests, responses and events ----`: `Request`, `Stamped`, `Response`,
 //!   `ControllerEvent`.
 
-#[cfg(any(test, feature = "test-util"))]
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ferros_core::backend::{DetachMode, LaunchSpec, LoadedImage, StopEvent};
@@ -55,7 +55,7 @@ pub enum Target
 }
 
 /// Settings of a [`Controller`], fixed when it is spawned.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct ControllerOptions
 {
     /// Signals that [`ResumeMode::Continue`] does not pass back to the program when the
@@ -78,6 +78,28 @@ pub struct ControllerOptions
     /// [`ControllerEvent::Continued`], [`ControllerEvent::WaitFailed`]) and drop markers
     /// are never dropped. Default [`DEFAULT_MAX_QUEUED_OUTPUT_BYTES`].
     pub max_queued_output_bytes: usize,
+    /// Optional callback invoked after an event is enqueued or when the controller's
+    /// event stream closes, so an external event loop (such as an `mpsc` channel,
+    /// `mio::Waker`, or UI loop) can wake without polling. Called outside the event
+    /// queue's lock, so it may safely signal another thread or call
+    /// [`Controller::drain_events`], but should stay fast and non-blocking because it
+    /// runs on the worker or stdio reader thread. Can also be replaced or cleared after
+    /// spawn with [`Controller::set_event_wake`].
+    pub event_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl fmt::Debug for ControllerOptions
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        f.debug_struct("ControllerOptions")
+            .field("suppress_on_continue", &self.suppress_on_continue)
+            .field("wait_slice", &self.wait_slice)
+            .field("output_drain_timeout", &self.output_drain_timeout)
+            .field("max_queued_output_bytes", &self.max_queued_output_bytes)
+            .field("event_wake", &self.event_wake.as_ref().map(|_| ".."))
+            .finish()
+    }
 }
 
 impl Default for ControllerOptions
@@ -89,6 +111,7 @@ impl Default for ControllerOptions
             wait_slice: DEFAULT_WAIT_SLICE,
             output_drain_timeout: stdio::OUTPUT_DRAIN_TIMEOUT,
             max_queued_output_bytes: DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
+            event_wake: None,
         }
     }
 }

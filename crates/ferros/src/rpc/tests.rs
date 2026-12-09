@@ -367,3 +367,106 @@ fn catch_edit_during_a_step_does_not_block_the_loop()
         assert_eq!(reply(5)["result"]["type"], "stop");
     });
 }
+
+/// A `BufRead` fed by a channel, so tests can keep stdin open while waiting for async
+/// controller events.
+struct ChannelReader
+{
+    lines: mpsc::Receiver<String>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl io::Read for ChannelReader
+{
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize>
+    {
+        let avail = io::BufRead::fill_buf(self)?;
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        io::BufRead::consume(self, n);
+        Ok(n)
+    }
+}
+
+impl io::BufRead for ChannelReader
+{
+    fn fill_buf(&mut self) -> io::Result<&[u8]>
+    {
+        if self.pos >= self.buf.len() {
+            match self.lines.recv() {
+                Ok(line) => {
+                    self.buf = line.into_bytes();
+                    self.pos = 0;
+                }
+                Err(_) => return Ok(&[]),
+            }
+        }
+        Ok(&self.buf[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize)
+    {
+        self.pos += amt;
+    }
+}
+
+/// `rpc::run` wakes up and emits `event/stopped` while stdin stays open and silent, and
+/// exits cleanly when stdin closes.
+#[test]
+fn rpc_run_wakes_on_controller_event_while_stdin_is_idle()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 30,
+    }));
+    mock.hold_scripted_stops(usize::MAX);
+
+    let mut debugger = debugger(&mock);
+    let (in_tx, in_rx) = mpsc::channel();
+    let reader = ChannelReader {
+        lines: in_rx,
+        buf: Vec::new(),
+        pos: 0,
+    };
+    let out = Shared::default();
+    let mut sink = out.clone();
+    let flag = AtomicBool::new(false);
+
+    let (done_tx, done_rx) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let ok = super::run(&mut debugger, Framing::JsonRpc, reader, &mut sink, &flag);
+            let _ = done_tx.send(ok);
+        });
+
+        in_tx
+            .send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"continue\"}\n".to_owned())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !out.lines().iter().any(|line| line["id"] == 1) {
+            assert!(Instant::now() < deadline, "continue reply never arrived");
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        // Stdin stays open and sends nothing; releasing the stop must wake `rpc::run`.
+        mock.hold_scripted_stops(0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !out.lines().iter().any(|line| line["method"] == "event/stopped") {
+            assert!(
+                Instant::now() < deadline,
+                "event/stopped never arrived while stdin was idle: {:#?}",
+                out.lines()
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        // Closing stdin ends `rpc::run` cleanly.
+        drop(in_tx);
+        let ok = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("rpc::run did not exit on stdin EOF");
+        assert!(ok);
+    });
+}

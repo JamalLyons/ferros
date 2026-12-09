@@ -28,8 +28,10 @@ const COALESCE_LIMIT: usize = super::stdio::CHUNK;
 /// `String` header, and allocator metadata).
 pub const OUTPUT_EVENT_OVERHEAD: usize = 64;
 
-/// Create a bounded controller event channel with `max_output_bytes` of output capacity.
-pub(super) fn channel(max_output_bytes: usize) -> (EventSender, EventReceiver)
+/// Create a bounded controller event channel with `max_output_bytes` of output capacity
+/// and an optional wake callback invoked whenever an event is enqueued or the last sender
+/// disconnects.
+pub(super) fn channel(max_output_bytes: usize, wake: Option<Arc<dyn Fn() + Send + Sync>>) -> (EventSender, EventReceiver)
 {
     let shared = Arc::new(Shared {
         max_output_bytes,
@@ -39,6 +41,7 @@ pub(super) fn channel(max_output_bytes: usize) -> (EventSender, EventReceiver)
             dropped_output_bytes: 0,
             senders: 1,
             receiver_dropped: false,
+            wake,
         }),
         changed: Condvar::new(),
     });
@@ -72,6 +75,7 @@ struct State
     dropped_output_bytes: u64,
     senders: usize,
     receiver_dropped: bool,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl State
@@ -127,18 +131,19 @@ impl State
         }
     }
 
-    fn push(&mut self, event: ControllerEvent, max_output_bytes: usize)
+    /// Enqueue `event`, returning `true` if the queue changed (so waiters should wake).
+    fn push(&mut self, event: ControllerEvent, max_output_bytes: usize) -> bool
     {
         let ControllerEvent::Output(mut output) = event else {
             self.queue.push_back(event);
-            return;
+            return true;
         };
         if output.text.is_empty() {
-            return;
+            return false;
         }
         if max_output_bytes <= OUTPUT_EVENT_OVERHEAD {
             self.record_dropped_back(output.text.len() as u64);
-            return;
+            return true;
         }
         // Coalescing onto the back event adds no per-event overhead.
         if let Some(ControllerEvent::Output(last)) = self.queue.back()
@@ -150,7 +155,7 @@ impl State
                 self.queued_output_bytes += output.text.len();
                 last.text.push_str(&output.text);
             }
-            return;
+            return true;
         }
         let needed = OUTPUT_EVENT_OVERHEAD + output.text.len();
         while self.queued_output_bytes + needed > max_output_bytes {
@@ -172,7 +177,7 @@ impl State
             self.record_dropped_back(start as u64);
             output.text.drain(..start);
             if output.text.is_empty() {
-                return;
+                return true;
             }
         }
         if let Some(ControllerEvent::Output(last)) = self.queue.back_mut()
@@ -181,10 +186,11 @@ impl State
         {
             self.queued_output_bytes += output.text.len();
             last.text.push_str(&output.text);
-            return;
+            return true;
         }
         self.queued_output_bytes += OUTPUT_EVENT_OVERHEAD + output.text.len();
         self.queue.push_back(ControllerEvent::Output(output));
+        true
     }
 }
 
@@ -198,12 +204,21 @@ impl EventSender
     /// Enqueue `event`, returning `false` if the receiver has already been dropped.
     pub(super) fn send(&self, event: ControllerEvent) -> bool
     {
-        let mut state = self.shared.lock();
-        if state.receiver_dropped {
-            return false;
+        let wake = {
+            let mut state = self.shared.lock();
+            if state.receiver_dropped {
+                return false;
+            }
+            if state.push(event, self.shared.max_output_bytes) {
+                self.shared.changed.notify_one();
+                state.wake.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(wake) = wake {
+            wake();
         }
-        state.push(event, self.shared.max_output_bytes);
-        self.shared.changed.notify_one();
         true
     }
 }
@@ -225,10 +240,18 @@ impl Drop for EventSender
 {
     fn drop(&mut self)
     {
-        let mut state = self.shared.lock();
-        state.senders -= 1;
-        if state.senders == 0 {
-            self.shared.changed.notify_all();
+        let wake = {
+            let mut state = self.shared.lock();
+            state.senders -= 1;
+            if state.senders == 0 {
+                self.shared.changed.notify_all();
+                state.wake.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(wake) = wake {
+            wake();
         }
     }
 }
@@ -294,29 +317,90 @@ impl EventReceiver
     {
         self.shared.lock().dropped_output_bytes
     }
+
+    pub(super) fn set_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>)
+    {
+        let previous = {
+            let mut state = self.shared.lock();
+            std::mem::replace(&mut state.wake, wake)
+        };
+        drop(previous);
+    }
 }
 
 impl Drop for EventReceiver
 {
     fn drop(&mut self)
     {
-        let mut state = self.shared.lock();
-        state.receiver_dropped = true;
-        state.queue.clear();
-        state.queued_output_bytes = 0;
+        let wake = {
+            let mut state = self.shared.lock();
+            state.receiver_dropped = true;
+            state.queue.clear();
+            state.queued_output_bytes = 0;
+            state.wake.take()
+        };
+        drop(wake);
     }
 }
 
 #[cfg(test)]
 mod tests
 {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
+    use crate::{Output, OutputStream};
 
     #[test]
     fn recv_timeout_max_duration_does_not_panic()
     {
-        let (tx, rx) = channel(1024);
+        let (tx, rx) = channel(1024, None);
         drop(tx);
         assert!(matches!(rx.recv_timeout(Duration::MAX), Err(RecvTimeoutError::Disconnected)));
+    }
+
+    #[test]
+    fn wake_fires_on_events_and_disconnect_outside_lock()
+    {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_cb = Arc::clone(&wakes);
+        let (tx, rx) = channel(
+            1024,
+            Some(Arc::new(move || {
+                wakes_cb.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+
+        // Empty output does not enqueue anything and must not spuriously wake.
+        assert!(tx.send(ControllerEvent::Output(Output {
+            stream: OutputStream::Stdout,
+            text: String::new(),
+        })));
+        assert_eq!(wakes.load(Ordering::SeqCst), 0);
+
+        // Non-empty event wakes.
+        assert!(tx.send(ControllerEvent::Continued { thread: None }));
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(rx.drain().len(), 1);
+
+        // Replacing wake drops the previous closure and installs a new one that can safely
+        // call `rx.dropped_output_bytes()` (re-acquiring the queue lock) without deadlocking.
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+        let rx_shared = Arc::clone(&rx.shared);
+        rx.set_wake(Some(Arc::new(move || {
+            let _ = rx_shared.lock().queue.len();
+            let _ = wake_tx.send(());
+        })));
+        assert!(tx.send(ControllerEvent::Continued { thread: None }));
+        wake_rx.recv_timeout(Duration::from_secs(2)).expect("wake fired");
+        assert_eq!(wakes.load(Ordering::SeqCst), 1, "old wake is no longer called");
+
+        // Dropping the last sender fires wake so external loops see disconnect.
+        drop(tx);
+        wake_rx.recv_timeout(Duration::from_secs(2)).expect("disconnect wake fired");
+
+        // Clearing wake drops the closure's sender.
+        rx.set_wake(None);
+        assert!(wake_rx.try_recv().is_err());
     }
 }

@@ -12,8 +12,8 @@
 //! the program holds the foreground while it runs, so terminal Ctrl-C is that signal.
 //! Ctrl-Z (see `jobs`) also interrupts the program, once per run.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use ferros_controller::{Controller, ControllerEvent};
@@ -25,6 +25,54 @@ use super::jobs::JobControl;
 /// How long [`wait_for_stop_with_events`] waits for an event before it looks at Ctrl-C and Ctrl-Z again.
 pub const WAIT_SLICE: Duration = Duration::from_millis(50);
 
+/// Optional wake callback invoked by the `SIGINT` handler thread after setting the flag,
+/// so a blocking event loop (such as `rpc::run`) wakes without polling.
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+fn wake_slot() -> &'static Mutex<Option<Wake>>
+{
+    static WAKE: OnceLock<Mutex<Option<Wake>>> = OnceLock::new();
+    WAKE.get_or_init(|| Mutex::new(None))
+}
+
+fn notify_wake()
+{
+    let wake = wake_slot().lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if let Some(wake) = wake {
+        wake();
+    }
+}
+
+/// Keeps a `SIGINT` wake callback installed until dropped.
+pub struct WakeGuard
+{
+    previous: Option<Wake>,
+}
+
+impl WakeGuard
+{
+    /// Install `wake` to be called when `SIGINT` arrives; restores the previous callback
+    /// on drop.
+    #[must_use]
+    pub fn install(wake: Wake) -> Self
+    {
+        let previous = wake_slot().lock().unwrap_or_else(PoisonError::into_inner).replace(wake);
+        Self { previous }
+    }
+}
+
+impl Drop for WakeGuard
+{
+    fn drop(&mut self)
+    {
+        let replaced = {
+            let mut slot = wake_slot().lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *slot, self.previous.take())
+        };
+        drop(replaced);
+    }
+}
+
 /// Install the `SIGINT` handler and return the flag it sets.
 ///
 /// If the handler cannot be installed (for example a second call in one process), a
@@ -33,7 +81,10 @@ pub fn install() -> Arc<AtomicBool>
 {
     let flag = Arc::new(AtomicBool::new(false));
     let handler_flag = Arc::clone(&flag);
-    if let Err(error) = ctrlc::set_handler(move || handler_flag.store(true, Ordering::SeqCst)) {
+    if let Err(error) = ctrlc::set_handler(move || {
+        handler_flag.store(true, Ordering::SeqCst);
+        notify_wake();
+    }) {
         warn!("could not install the Ctrl-C handler: {error}");
     }
     flag

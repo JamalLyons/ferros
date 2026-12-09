@@ -11,6 +11,7 @@
 //! - `---- Interrupter and Requester ----`: `interrupt`, `Interrupter`, `Requester` (`request`, `submit`).
 
 use std::fmt;
+use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::Duration;
@@ -155,13 +156,13 @@ impl Controller
 
     fn spawn_with(
         session: Session,
-        options: ControllerOptions,
+        mut options: ControllerOptions,
         capture: Option<Box<dyn StdioCapture>>,
         #[cfg(any(test, feature = "test-util"))] fail_reader_spawn: Option<OutputStream>,
     ) -> Self
     {
         let (requests, inbox) = mpsc::channel();
-        let (publish, events) = events::channel(options.max_queued_output_bytes);
+        let (publish, events) = events::channel(options.max_queued_output_bytes, options.event_wake.take());
         let worker = std::thread::Builder::new()
             .name("ferros-controller".to_owned())
             .spawn(move || {
@@ -938,6 +939,17 @@ impl Controller
     pub fn dropped_output_bytes(&self) -> u64
     {
         self.events.dropped_output_bytes()
+    }
+
+    /// Install, replace, or clear (`None`) the callback invoked whenever an event is
+    /// enqueued or the controller's event stream closes (see
+    /// [`ControllerOptions::event_wake`]).
+    ///
+    /// Does not invoke `wake` synchronously for events already in the queue; callers
+    /// should call [`drain_events`](Self::drain_events) after installing a callback.
+    pub fn set_event_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>)
+    {
+        self.events.set_wake(wake);
     }
 }
 

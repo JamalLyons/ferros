@@ -40,7 +40,7 @@ Default-mode output (paths, in order):
 [dx-demo] path: hits running=90
 [dx-demo] path: scope total=136
 [dx-demo] path: shared checksum=2347
-[dx-demo] dlopen /…/target/debug/build/dx-demo-…/out/libs/libdx_plugin.dylib
+[dx-demo] dlopen /…/target/debug/build/dx-demo/<hash>/out/libs/libdx_plugin.dylib
 [dx-demo] path: plugin transformed=43
 [dx-demo] done stock=3 numbers=16
 ```
@@ -57,8 +57,8 @@ Find a line with `rg -n 'BP-<NAME>' tools/dx-walkthrough/demo`; never hard-code 
 | `BP-STEP-IN` | `src/main.rs` | first line inside `describe` |
 | `BP-INLINE-CALL` | `src/main.rs` | call site of the `#[inline(always)]` helper `scale` |
 | `BP-INLINE` | `src/main.rs` | inside `scale` (no out-of-line copy: a stop here is an inlined frame inside `main`) |
-| `BP-HITS` | `src/main.rs` | `accumulate`, hit 10 times with `step` 0..=9 and `*running` 0, 2, 6, 12, … 90 |
-| `BP-LOG` | `src/main.rs` | the next line of `accumulate`, for a logpoint (`snapshot` not yet assigned there) |
+| `BP-HITS` | `src/main.rs` | `accumulate`, hit 10 times with `step` 0..=9; a stop here is before the add, so `*running` reads 0, 0, 2, 6, 12, … 72 |
+| `BP-LOG` | `src/main.rs` | the next line of `accumulate`, for a logpoint (`snapshot` not yet assigned there); `*running` reads 0, 2, 6, 12, … 90 |
 | `BP-SCOPE-CALL` | `src/main.rs` | call to `parallel_sum`, which joins four `std::thread::scope` workers |
 | `BP-SCOPE-ENTER` | `src/main.rs` | first line of `parallel_sum` (`finish` from here returns over the joins) |
 | `BP-WORKER` | `src/main.rs` | inside each scoped worker thread (four hits, four threads) |

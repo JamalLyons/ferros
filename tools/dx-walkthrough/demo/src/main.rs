@@ -183,8 +183,8 @@ fn run_loop(secs: u64)
 
 fn main()
 {
-    let mode = parse_args();
-    println!("[{BANNER}] start mode={mode:?}"); // BP-MAIN: first statement of main
+    let mode = parse_args(); // BP-MAIN: first statement of main, where `break dx_demo::main` stops
+    println!("[{BANNER}] start mode={mode:?}");
     if let Mode::Loop(secs) = mode {
         run_loop(secs);
         return;

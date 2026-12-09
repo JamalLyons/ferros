@@ -46,7 +46,8 @@ DAP logging reuses [`tools/zed-e2e/ferros-logged`](../zed-e2e/ferros-logged) by 
 D=target/dx-drive
 $D --app dev.zed.Zed running          # pid, or "not running" (exit 1); never launches the app
 $D --app dev.zed.Zed wid              # the app's largest on-screen window id, or "none" (exit 1)
-$D --app dev.zed.Zed shot results/zed-launch.png
+mkdir -p tools/dx-walkthrough/results/shots
+$D --app dev.zed.Zed shot tools/dx-walkthrough/results/shots/zed-launch.png
 DX_APP=com.microsoft.VSCode $D key f5
 $D type "Ferros: Launch"              # pasted through the clipboard, which is then restored
 $D click 120 340                      # window points: screenshot pixels / display scale
@@ -56,15 +57,15 @@ The target is `--app <bundle-id>`, else `$DX_APP`, else `dev.zed.Zed`. `key`, `t
 
 | Editor | Bundle id | Notes |
 |---|---|---|
-| Zed | `dev.zed.Zed` | Keys and quirks in [tools/zed-e2e/README.md](../zed-e2e/README.md#driving-zed). Drops synthetic unicode keys, hence `type` pastes. |
-| VS Code | `com.microsoft.VSCode` | Untested with `dx-drive` until VS Code is installed (#759). Default debug keys: F5 continue/start, F9 toggle breakpoint, F10 over, F11 into, Shift+F11 out, F6 pause, Shift+F5 stop, Cmd+Shift+D Run and Debug view, Cmd+Shift+Y Debug Console. |
+| Zed | `dev.zed.Zed` | Keys and quirks in [tools/zed-e2e/README.md](../zed-e2e/README.md#driving-zed). Drops synthetic unicode keys, hence `type` pastes. `dx-drive` has no `palette`: use `key cmd+shift+p`, `type <command>`, `key enter`. |
+| VS Code | `com.microsoft.VSCode` | Installed for #762 (W3). Default debug keys: F5 continue/start, F9 toggle breakpoint, F10 over, F11 into, Shift+F11 out, F6 pause, Shift+F5 stop, Cmd+Shift+D Run and Debug view, Cmd+Shift+Y Debug Console. |
 | Neovim (nvim-dap) | n/a | Runs in a terminal: drive it with `:lua require("dap")...` commands, not `dx-drive`. |
 
 **Rules.** Don't use the Mac while the driver runs: synthetic input goes to whatever has focus, and a keystroke from you lands in the editor. Never run two GUI-driving tasks at once (no parallel agents driving editors); keep them serial. Check every step with a `shot` before the next key.
 
 ## Recording results
 
-1. Copy `CHECKLIST.md` to `results/<YYYY-MM-DD>-<surface>.md` (one file per surface or per run) and fill Result and Issue there; the template stays clean.
+1. From the repository root, `mkdir -p tools/dx-walkthrough/results` and copy `CHECKLIST.md` to `tools/dx-walkthrough/results/<YYYY-MM-DD>-<surface>.md` (one file per surface or per run) and fill Result and Issue there; the template stays clean.
 2. Save evidence next to it: `results/shots/<check>.png`, `results/dap-logs/`, `results/*.jsonl` traces. These are git-ignored; attach the ones an issue needs to that issue.
 3. After every session, `pgrep -fl dx-demo` must print nothing. Kill a leftover by its pid. `just kill-fixtures` cleans this worktree's test fixtures after an interrupted `just test-integration`; never `pkill -f ferros-fixture-`, which kills other worktrees' fixtures.
 4. Post the summary on the epic and link each filed issue from its row.

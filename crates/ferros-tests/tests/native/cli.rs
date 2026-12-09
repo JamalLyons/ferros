@@ -484,7 +484,7 @@ fn controller_interrupt_from_another_thread_stops_the_running_debuggee()
             .stdout(StdioSpec::Null)
             .stderr(StdioSpec::Null);
         let session = ferros_macos::new_session().expect("session");
-        let controller = Controller::spawn(session, ControllerOptions::default());
+        let controller = Controller::spawn(session, ControllerOptions::default()).expect("spawn");
         let pid = controller.start(Target::Launch(spec)).expect("launch");
 
         controller.resume(ResumeMode::Continue).expect("resume");

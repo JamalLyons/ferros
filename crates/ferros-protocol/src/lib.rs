@@ -40,7 +40,7 @@
 //! let mock = MockBackend::new();
 //! mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
 //! let session = Session::new(Box::new(mock), MockObjectFormat::shared());
-//! let controller = Controller::spawn(session, ControllerOptions::default());
+//! let controller = Controller::spawn(session, ControllerOptions::default()).unwrap();
 //! controller.start(Target::Launch(LaunchSpec::new("/bin/prog"))).unwrap();
 //! controller.resume(ResumeMode::Continue).unwrap();
 //!

@@ -24,7 +24,8 @@ fn breakpoint_set_while_running_stops_there_without_an_extra_stop()
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
         let line = fixture.marker_line("tick_body");
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(
                 LaunchSpec::new(fixture.path()).arg(LONG_LOOP).arg(tag.as_str()),

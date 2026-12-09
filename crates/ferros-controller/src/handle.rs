@@ -7,14 +7,15 @@
 //! In source order:
 //!
 //! - `---- Request channel ----`: `Message`, `disconnected`, `unexpected`, `nodes`, `call`.
-//! - `---- Controller ----`: `Controller` and its `Drop`.
-//! - `---- Interrupter and Requester ----`: `interrupt`, `Interrupter`, `Requester` (`request`, `submit`).
+//! - `---- Controller ----`: `Controller`, `Deref<Target = Requester>`, `Drop`.
+//! - `---- Interrupter and Requester ----`: `interrupt`, `Interrupter`, `Requester`.
 
 use std::fmt;
+use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{JoinHandle, ThreadId as OsThreadId};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferros_core::backend::{DetachMode, LoadedImage, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
@@ -23,7 +24,7 @@ use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFra
 use ferros_core::values::{LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
 use crate::{
-    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NodeEvaluation, Released,
+    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NodeEvaluation, ReadRequest, Released,
     RenderedValue, Request, Response, ResumeMode, Stamped, Status, StopDetails, Target, events, worker,
 };
 #[cfg(any(test, feature = "test-util"))]
@@ -77,15 +78,28 @@ fn call(requests: &Sender<Message>, worker: OsThreadId, request: Request) -> Res
 // ---- Controller ----
 /// The handle of a controller thread. See the [crate documentation](crate).
 ///
+/// Dereferences to [`Requester`], which carries all typed request methods and can be
+/// cloned via [`requester`](Self::requester) to send requests from other threads while
+/// this handle reads events.
+///
 /// Methods block until the worker answers. While the program runs that is usually within
 /// one [`ControllerOptions::wait_slice`]; a request queued behind a slow one (a resume
 /// that first steps over breakpoints) waits for it.
 pub struct Controller
 {
-    requests: Sender<Message>,
-    worker_id: OsThreadId,
+    requester: Requester,
     events: events::EventReceiver,
     worker: Option<JoinHandle<()>>,
+}
+
+impl Deref for Controller
+{
+    type Target = Requester;
+
+    fn deref(&self) -> &Self::Target
+    {
+        &self.requester
+    }
 }
 
 impl fmt::Debug for Controller
@@ -100,11 +114,10 @@ impl Controller
 {
     /// Move `session`, which has no process yet, to a new controller thread.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// When the operating system cannot start a thread.
-    #[must_use]
-    pub fn spawn(session: Session, options: ControllerOptions) -> Self
+    /// [`DebuggerError::Io`] when the operating system cannot start the controller thread.
+    pub fn spawn(session: Session, options: ControllerOptions) -> Result<Self>
     {
         Self::spawn_with(
             session,
@@ -120,11 +133,10 @@ impl Controller
     /// writes is published as [`ControllerEvent::Output`] instead of reaching the
     /// debugger's own streams. An attached program's output is not captured.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// When the operating system cannot start a thread.
-    #[must_use]
-    pub fn spawn_capturing(session: Session, options: ControllerOptions, capture: Box<dyn StdioCapture>) -> Self
+    /// [`DebuggerError::Io`] when the operating system cannot start the controller thread.
+    pub fn spawn_capturing(session: Session, options: ControllerOptions, capture: Box<dyn StdioCapture>) -> Result<Self>
     {
         Self::spawn_with(
             session,
@@ -139,17 +151,16 @@ impl Controller
     /// thread for `fail_stream` to fail with an I/O error. Only with the `test-util`
     /// feature.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// When the operating system cannot start the controller thread.
+    /// [`DebuggerError::Io`] when the operating system cannot start the controller thread.
     #[cfg(any(test, feature = "test-util"))]
-    #[must_use]
     pub fn spawn_capturing_failing_reader(
         session: Session,
         options: ControllerOptions,
         capture: Box<dyn StdioCapture>,
         fail_stream: OutputStream,
-    ) -> Self
+    ) -> Result<Self>
     {
         Self::spawn_with(session, options, Some(capture), Some(fail_stream))
     }
@@ -159,7 +170,7 @@ impl Controller
         mut options: ControllerOptions,
         capture: Option<Box<dyn StdioCapture>>,
         #[cfg(any(test, feature = "test-util"))] fail_reader_spawn: Option<OutputStream>,
-    ) -> Self
+    ) -> Result<Self>
     {
         let (requests, inbox) = mpsc::channel();
         let (publish, events) = events::channel(options.max_queued_output_bytes, options.event_wake.take());
@@ -177,15 +188,248 @@ impl Controller
                 )
                 .run();
             })
-            .expect("spawn the controller thread");
-        Self {
-            requests,
-            worker_id: worker.thread().id(),
+            .map_err(DebuggerError::Io)?;
+        let worker_id = worker.thread().id();
+        Ok(Self {
+            requester: Requester { requests, worker_id },
             events,
             worker: Some(worker),
+        })
+    }
+
+    /// A handle that sends requests from another thread (a request reader) while this
+    /// one reads events.
+    #[must_use]
+    pub fn requester(&self) -> Requester
+    {
+        self.requester.clone()
+    }
+
+    /// The next published event, waiting up to `timeout` (forever with `None`).
+    /// Returns `Ok(None)` when the timeout passed first.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended and every event was
+    /// read.
+    pub fn next_event(&self, timeout: Option<Duration>) -> Result<Option<ControllerEvent>>
+    {
+        match timeout {
+            None => self.events.recv().map(Some).ok_or_else(disconnected),
+            Some(timeout) => match self.events.recv_timeout(timeout) {
+                Ok(event) => Ok(Some(event)),
+                Err(RecvTimeoutError::Timeout) => Ok(None),
+                Err(RecvTimeoutError::Disconnected) => Err(disconnected()),
+            },
         }
     }
 
+    /// Every event published and not read yet, oldest first.
+    #[must_use]
+    pub fn drain_events(&self) -> Vec<ControllerEvent>
+    {
+        self.events.drain()
+    }
+
+    /// Total bytes of [`ControllerEvent::Output`] text dropped so far because the
+    /// event queue reached [`ControllerOptions::max_queued_output_bytes`].
+    #[must_use]
+    pub fn dropped_output_bytes(&self) -> u64
+    {
+        self.events.dropped_output_bytes()
+    }
+
+    /// Install, replace, or clear (`None`) the callback invoked whenever an event is
+    /// enqueued or the controller's event stream closes (see
+    /// [`ControllerOptions::event_wake`]).
+    ///
+    /// Does not invoke `wake` synchronously for events already in the queue; callers
+    /// should call [`drain_events`](Self::drain_events) after installing a callback.
+    pub fn set_event_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>)
+    {
+        self.events.set_wake(wake);
+    }
+
+    /// Wait for the next [`ControllerEvent::Stopped`] or [`ControllerEvent::Exited`],
+    /// skipping intermediate events (`Continued`, `Output`, `OutputDropped`, `Log`,
+    /// `BreakpointChanged`). Returns `Ok(None)` when `timeout` elapses first.
+    ///
+    /// # Errors
+    ///
+    /// The error carried by [`ControllerEvent::WaitFailed`], or
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended and every event was
+    /// read.
+    pub fn wait_for_stop(&self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
+    {
+        let deadline = timeout.and_then(|dur| Instant::now().checked_add(dur));
+        loop {
+            let remaining = match (timeout, deadline) {
+                (None, _) | (Some(_), None) => None,
+                (Some(_), Some(deadline)) => Some(deadline.saturating_duration_since(Instant::now())),
+            };
+            match self.next_event(remaining)? {
+                Some(ControllerEvent::Stopped(event) | ControllerEvent::Exited(event)) => return Ok(Some(event)),
+                Some(ControllerEvent::WaitFailed(error)) => return Err(error),
+                Some(_) => {}
+                None => return Ok(None),
+            }
+        }
+    }
+
+    /// Resume the program with `mode` and wait for the stop or exit of that run.
+    ///
+    /// Any unread events from earlier runs are discarded before resuming so a prior stop
+    /// is not returned. Intermediate events during the run (`Continued`, `Output`, `Log`,
+    /// `BreakpointChanged`) are skipped; use [`Requester::resume`] and
+    /// [`next_event`](Self::next_event) if you need to observe them.
+    ///
+    /// # Errors
+    ///
+    /// The session's resume or step error, a [`ControllerEvent::WaitFailed`] error, or
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn resume_and_wait(&self, mode: ResumeMode, timeout: Option<Duration>) -> Result<Option<StopEvent>>
+    {
+        let _ = self.drain_events();
+        self.resume(mode)?;
+        self.wait_for_stop(timeout)
+    }
+
+    /// Continue execution ([`ResumeMode::Continue`]) and wait for the next stop or exit.
+    ///
+    /// # Errors
+    ///
+    /// As for [`resume_and_wait`](Self::resume_and_wait).
+    pub fn continue_and_wait(&self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
+    {
+        self.resume_and_wait(ResumeMode::Continue, timeout)
+    }
+
+    /// Step over one source line ([`ResumeMode::StepOver`]) and wait for the stop or exit.
+    ///
+    /// # Errors
+    ///
+    /// As for [`resume_and_wait`](Self::resume_and_wait).
+    pub fn step_over_and_wait(&self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
+    {
+        self.resume_and_wait(ResumeMode::StepOver, timeout)
+    }
+
+    /// Step into one source line ([`ResumeMode::StepInto`]) and wait for the stop or exit.
+    ///
+    /// # Errors
+    ///
+    /// As for [`resume_and_wait`](Self::resume_and_wait).
+    pub fn step_into_and_wait(&self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
+    {
+        self.resume_and_wait(ResumeMode::StepInto, timeout)
+    }
+
+    /// Step out of the current frame ([`ResumeMode::StepOut`]) and wait for the stop or exit.
+    ///
+    /// # Errors
+    ///
+    /// As for [`resume_and_wait`](Self::resume_and_wait).
+    pub fn step_out_and_wait(&self, timeout: Option<Duration>) -> Result<Option<StopEvent>>
+    {
+        self.resume_and_wait(ResumeMode::StepOut, timeout)
+    }
+
+    /// Step `thread` by one instruction ([`ResumeMode::StepInstruction`]) and wait for
+    /// the stop or exit.
+    ///
+    /// # Errors
+    ///
+    /// As for [`resume_and_wait`](Self::resume_and_wait).
+    pub fn step_instruction_and_wait(&self, thread: ThreadId, timeout: Option<Duration>) -> Result<Option<StopEvent>>
+    {
+        self.resume_and_wait(ResumeMode::StepInstruction(thread), timeout)
+    }
+}
+
+impl Drop for Controller
+{
+    /// Release the process (kill a launched one, detach a stopped attached one; the
+    /// session's drop interrupts and detaches a running attached one) and join the worker.
+    fn drop(&mut self)
+    {
+        let _ = self.requester.requests.send(Message::Shutdown);
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            tracing::warn!("the controller thread panicked");
+        }
+    }
+}
+
+// ---- Interrupter and Requester ----
+/// Send an interrupt on `requests`.
+fn interrupt(requests: &Sender<Message>, worker: OsThreadId) -> Result<()>
+{
+    match call(requests, worker, Request::Interrupt)? {
+        Response::Done => Ok(()),
+        other => Err(unexpected(&other)),
+    }
+}
+
+/// Interrupts the program from any thread (a Ctrl-C handler, a UI). Cloneable.
+#[derive(Clone)]
+pub struct Interrupter
+{
+    requests: Sender<Message>,
+    worker_id: OsThreadId,
+}
+
+impl fmt::Debug for Interrupter
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        f.debug_struct("Interrupter").finish_non_exhaustive()
+    }
+}
+
+impl Interrupter
+{
+    /// Ask the running program to stop, as [`Requester::interrupt`]. The stop is
+    /// published to the [`Controller`]'s events.
+    ///
+    /// # Errors
+    ///
+    /// The session's interrupt error, or [`DebuggerError::ControllerStopped`] when the
+    /// controller has shut down.
+    pub fn interrupt(&self) -> Result<()>
+    {
+        interrupt(&self.requests, self.worker_id)
+    }
+}
+
+/// Sends any [`Request`] from any thread; events still go to the [`Controller`].
+/// Cloneable. Requests from every handle are served in the order they arrive. A
+/// breakpoint edit held for an in-progress step ([`StepEditPolicy::Hold`]) is the
+/// exception: it is applied when that step stops, and requests that are not edits are
+/// still served while it runs.
+///
+/// [`Controller`] dereferences to `Requester`, so every typed request method here is
+/// callable directly on a [`Controller`] as well as on a cloned `Requester` on another
+/// thread.
+///
+/// [`StepEditPolicy::Hold`]: crate::StepEditPolicy::Hold
+#[derive(Clone)]
+pub struct Requester
+{
+    requests: Sender<Message>,
+    worker_id: OsThreadId,
+}
+
+impl fmt::Debug for Requester
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        f.debug_struct("Requester").finish_non_exhaustive()
+    }
+}
+
+impl Requester
+{
     /// Send `request` and wait for its answer.
     ///
     /// # Errors
@@ -195,17 +439,6 @@ impl Controller
     pub fn request(&self, request: Request) -> Result<Response>
     {
         call(&self.requests, self.worker_id, request)
-    }
-
-    /// A handle that sends requests from another thread (a request reader) while this
-    /// one reads events.
-    #[must_use]
-    pub fn requester(&self) -> Requester
-    {
-        Requester {
-            requests: self.requests.clone(),
-            worker_id: self.worker_id,
-        }
     }
 
     /// A handle that can interrupt the program from another thread.
@@ -708,7 +941,7 @@ impl Controller
     /// The session's error for the request.
     pub fn stack_trace_stamped(&self, thread: ThreadId, limit: usize) -> Result<Stamped<StackTrace>>
     {
-        self.stamped(Request::StackTrace { thread, limit }, |response| match response {
+        self.stamped(ReadRequest::StackTrace { thread, limit }, |response| match response {
             Response::StackTrace(trace) => Ok(trace),
             other => Err(unexpected(&other)),
         })
@@ -731,7 +964,7 @@ impl Controller
     /// The session's error for the request.
     pub fn thread_registers_stamped(&self, thread: ThreadId) -> Result<Stamped<Registers>>
     {
-        self.stamped(Request::ThreadRegisters(thread), |response| match response {
+        self.stamped(ReadRequest::ThreadRegisters(thread), |response| match response {
             Response::Registers(registers) => Ok(registers),
             other => Err(unexpected(&other)),
         })
@@ -754,7 +987,7 @@ impl Controller
     /// The session's error for the request.
     pub fn frame_registers_stamped(&self, thread: ThreadId, index: usize) -> Result<Stamped<Option<FrameRegisters>>>
     {
-        self.stamped(Request::FrameRegisters { thread, index }, |response| match response {
+        self.stamped(ReadRequest::FrameRegisters { thread, index }, |response| match response {
             Response::FrameRegisters(registers) => Ok(registers),
             other => Err(unexpected(&other)),
         })
@@ -777,7 +1010,7 @@ impl Controller
     /// The session's error for the request.
     pub fn frame_nodes_stamped(&self, thread: ThreadId, index: usize) -> Result<Stamped<Vec<ValueNode>>>
     {
-        self.stamped(Request::FrameNodes { thread, index }, nodes)
+        self.stamped(ReadRequest::FrameNodes { thread, index }, nodes)
     }
 
     /// How many statics the main executable has, and nodes for statics
@@ -798,7 +1031,7 @@ impl Controller
     /// The session's error for the request.
     pub fn static_nodes_stamped(&self, start: usize, count: usize) -> Result<Stamped<(usize, Vec<ValueNode>)>>
     {
-        self.stamped(Request::StaticNodes { start, count }, |response| match response {
+        self.stamped(ReadRequest::StaticNodes { start, count }, |response| match response {
             Response::StaticNodes { total, nodes } => Ok((total, nodes)),
             other => Err(unexpected(&other)),
         })
@@ -821,7 +1054,7 @@ impl Controller
     /// The session's error for the request, such as a handle from an earlier stop.
     pub fn expand_value_stamped(&self, handle: ValueHandle, start: u64, count: usize) -> Result<Stamped<Vec<ValueNode>>>
     {
-        self.stamped(Request::ExpandValue { handle, start, count }, nodes)
+        self.stamped(ReadRequest::ExpandValue { handle, start, count }, nodes)
     }
 
     /// Evaluate `path` to a node in frame `index` of `thread` ([`Request::EvaluateNode`]).
@@ -841,16 +1074,16 @@ impl Controller
     /// The session's error reading the frame's variables or the statics.
     pub fn evaluate_node_stamped(&self, thread: ThreadId, index: usize, path: Path) -> Result<Stamped<NodeEvaluation>>
     {
-        self.stamped(Request::EvaluateNode { thread, index, path }, |response| match response {
+        self.stamped(ReadRequest::EvaluateNode { thread, index, path }, |response| match response {
             Response::NodeEvaluation(evaluation) => Ok(evaluation),
             other => Err(unexpected(&other)),
         })
     }
 
-    /// Serve the read `request` as a [`Request::Stamped`] and `take` its answer.
-    fn stamped<T>(&self, request: Request, take: impl FnOnce(Response) -> Result<T>) -> Result<Stamped<T>>
+    /// Serve the read `read` as a [`Request::Stamped`] and `take` its answer.
+    fn stamped<T>(&self, read: ReadRequest, take: impl FnOnce(Response) -> Result<T>) -> Result<Stamped<T>>
     {
-        match self.request(Request::Stamped(Box::new(request)))? {
+        match self.request(Request::Stamped(read))? {
             Response::Stamped(Stamped { value, stop_generation }) => Ok(Stamped {
                 value: take(*value)?,
                 stop_generation,
@@ -905,143 +1138,6 @@ impl Controller
             Response::Done => received.recv().map_err(|_| disconnected()),
             other => Err(unexpected(&other)),
         }
-    }
-
-    /// The next published event, waiting up to `timeout` (forever with `None`).
-    /// Returns `Ok(None)` when the timeout passed first.
-    ///
-    /// # Errors
-    ///
-    /// [`DebuggerError::ControllerStopped`] when the worker has ended and every event was
-    /// read.
-    pub fn next_event(&self, timeout: Option<Duration>) -> Result<Option<ControllerEvent>>
-    {
-        match timeout {
-            None => self.events.recv().map(Some).ok_or_else(disconnected),
-            Some(timeout) => match self.events.recv_timeout(timeout) {
-                Ok(event) => Ok(Some(event)),
-                Err(RecvTimeoutError::Timeout) => Ok(None),
-                Err(RecvTimeoutError::Disconnected) => Err(disconnected()),
-            },
-        }
-    }
-
-    /// Every event published and not read yet, oldest first.
-    #[must_use]
-    pub fn drain_events(&self) -> Vec<ControllerEvent>
-    {
-        self.events.drain()
-    }
-
-    /// Total bytes of [`ControllerEvent::Output`] text dropped so far because the
-    /// event queue reached [`ControllerOptions::max_queued_output_bytes`].
-    #[must_use]
-    pub fn dropped_output_bytes(&self) -> u64
-    {
-        self.events.dropped_output_bytes()
-    }
-
-    /// Install, replace, or clear (`None`) the callback invoked whenever an event is
-    /// enqueued or the controller's event stream closes (see
-    /// [`ControllerOptions::event_wake`]).
-    ///
-    /// Does not invoke `wake` synchronously for events already in the queue; callers
-    /// should call [`drain_events`](Self::drain_events) after installing a callback.
-    pub fn set_event_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>)
-    {
-        self.events.set_wake(wake);
-    }
-}
-
-impl Drop for Controller
-{
-    /// Release the process (kill a launched one, detach a stopped attached one; the
-    /// session's drop interrupts and detaches a running attached one) and join the worker.
-    fn drop(&mut self)
-    {
-        let _ = self.requests.send(Message::Shutdown);
-        if let Some(worker) = self.worker.take()
-            && worker.join().is_err()
-        {
-            tracing::warn!("the controller thread panicked");
-        }
-    }
-}
-
-// ---- Interrupter and Requester ----
-/// Send an interrupt on `requests`.
-fn interrupt(requests: &Sender<Message>, worker: OsThreadId) -> Result<()>
-{
-    match call(requests, worker, Request::Interrupt)? {
-        Response::Done => Ok(()),
-        other => Err(unexpected(&other)),
-    }
-}
-
-/// Interrupts the program from any thread (a Ctrl-C handler, a UI). Cloneable.
-#[derive(Clone)]
-pub struct Interrupter
-{
-    requests: Sender<Message>,
-    worker_id: OsThreadId,
-}
-
-impl fmt::Debug for Interrupter
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
-    {
-        f.debug_struct("Interrupter").finish_non_exhaustive()
-    }
-}
-
-impl Interrupter
-{
-    /// Ask the running program to stop, as [`Controller::interrupt`]. The stop is
-    /// published to the [`Controller`]'s events.
-    ///
-    /// # Errors
-    ///
-    /// The session's interrupt error, or [`DebuggerError::ControllerStopped`] when the
-    /// controller has shut down.
-    pub fn interrupt(&self) -> Result<()>
-    {
-        interrupt(&self.requests, self.worker_id)
-    }
-}
-
-/// Sends any [`Request`] from another thread; events still go to the [`Controller`].
-/// Cloneable. Requests from every handle are served in the order they arrive. A
-/// breakpoint edit held for an in-progress step ([`StepEditPolicy::Hold`]) is the
-/// exception: it is applied when that step stops, and requests that are not edits are
-/// still served while it runs.
-///
-/// [`StepEditPolicy::Hold`]: crate::StepEditPolicy::Hold
-#[derive(Clone)]
-pub struct Requester
-{
-    requests: Sender<Message>,
-    worker_id: OsThreadId,
-}
-
-impl fmt::Debug for Requester
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
-    {
-        f.debug_struct("Requester").finish_non_exhaustive()
-    }
-}
-
-impl Requester
-{
-    /// Send `request` and wait for its answer, as [`Controller::request`].
-    ///
-    /// # Errors
-    ///
-    /// The session's error for the request, or [`DebuggerError::ControllerStopped`] when
-    /// the controller has shut down.
-    pub fn request(&self, request: Request) -> Result<Response>
-    {
-        call(&self.requests, self.worker_id, request)
     }
 
     /// Queue `request` and return the receiver its answer arrives on.

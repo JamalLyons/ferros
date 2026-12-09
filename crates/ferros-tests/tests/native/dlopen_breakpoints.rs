@@ -152,7 +152,7 @@ fn controller_publishes_breakpoint_changed_event_on_dlopen()
         let tag = t.tag();
         let fixture = fixture!("dlopen_lib");
         let session = ferros_macos::new_session().expect("session");
-        let controller = Controller::spawn(session, ControllerOptions::default());
+        let controller = Controller::spawn(session, ControllerOptions::default()).expect("spawn");
 
         let pending = controller
             .set_breakpoint(BreakpointLocation::Function("dlopen_lib::loaded_fn".into()))

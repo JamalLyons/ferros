@@ -134,7 +134,7 @@ fn controller_can_toggle_break_on_panic_while_running()
     let mock = panic_mock();
     let runtime = MockRuntime::new().with_panic_entry(PANIC_SYMBOL).into_shared();
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared()).with_runtime(runtime);
-    let controller = Controller::spawn(session, ControllerOptions::default());
+    let controller = Controller::spawn(session, ControllerOptions::default()).expect("spawn");
 
     controller
         .start(Target::Launch(LaunchSpec::new("/mock/prog")))

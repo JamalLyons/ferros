@@ -156,14 +156,12 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
         return Err("this debug session already has a process".to_owned());
     }
     let (session, capture) = (server.engine)().map_err(|error| format!("cannot start the debugger: {error}"))?;
-    let options = ControllerOptions {
-        suppress_on_continue: crate::platform::terminal_signals().suppress_on_continue.to_vec(),
-        event_wake: server.event_wake.clone(),
+    let options = ControllerOptions::new()
+        .suppress_on_continue(crate::platform::terminal_signals().suppress_on_continue.to_vec())
+        .event_wake_opt(server.event_wake.clone())
         // This thread serves one request at a time and must still answer `pause` and
         // `disconnect` while a step runs, so an edit then is refused, not held.
-        step_edits: StepEditPolicy::Reject,
-        ..ControllerOptions::default()
-    };
+        .step_edits(StepEditPolicy::Reject);
     let launched = matches!(target, Target::Launch(_));
     let target = match (target, capture.is_some()) {
         // Without capture the program would share our stdout, the protocol stream.
@@ -173,7 +171,8 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
     let controller = match capture {
         Some(capture) => Controller::spawn_capturing(session, options, capture),
         None => Controller::spawn(session, options),
-    };
+    }
+    .map_err(|error| format!("cannot start the debugger: {error}"))?;
     // Install breakpoints the client set before the process existed so unresolved ones
     // stay pending in the session and resolve when libraries load later.
     let panics = super::breakpoints::install_before_start(&mut server.breakpoints, &controller);

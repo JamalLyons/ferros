@@ -41,6 +41,8 @@ pub enum ValueOrigin
         address: Option<Address>,
         /// The static's link-time address in the image file, from the debug information.
         file_address: u64,
+        /// The static's qualified name (for example `my_crate::config::LIMIT`).
+        name: String,
     },
 }
 
@@ -97,8 +99,10 @@ impl ValueOrigin
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Evaluation
 {
-    /// The value the path selects. [`RenderedValue::name`] is the root variable's (for a
-    /// static, its qualified name), not the path's.
+    /// The value the path selects. [`RenderedValue::name`] is the path when it has
+    /// projections (fields, indices, dereferences), or the resolved variable's name (for
+    /// a static, its qualified name) when the path is a bare variable name — matching
+    /// [`NodeEvaluation::Value`].
     Value(RenderedValue),
     /// No local of the selected frame and no static is named by the path's root.
     NotFound,
@@ -110,7 +114,9 @@ pub enum Evaluation
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeEvaluation
 {
-    /// The node of the value the path selects, named by the path.
+    /// The node of the value the path selects. [`ValueNode::name`] is the path when it
+    /// has projections, or the resolved variable's name (for a static, its qualified
+    /// name) when the path is a bare variable name — matching [`Evaluation::Value`].
     Value(ValueNode),
     /// No local of the frame and no static is named by the path's root.
     NotFound,
@@ -230,6 +236,7 @@ pub(super) fn globals(session: &mut Session, filter: Option<&str>) -> Result<Vec
             let origin = ValueOrigin::Static {
                 address: found.address,
                 file_address: found.file_address,
+                name: found.variable.name.clone(),
             };
             RenderedValue::new(found.variable.name, formatted, origin)
         })
@@ -254,11 +261,17 @@ pub(super) fn evaluate(session: &mut Session, path: &Path) -> Result<Evaluation>
         let origin = ValueOrigin::Static {
             address: found.address,
             file_address: found.file_address,
+            name: found.variable.name.clone(),
         };
         (found.variable, origin)
     };
+    let name = if path.is_variable() {
+        variable.name.clone()
+    } else {
+        path.to_string()
+    };
     Ok(match session.format_path(&variable, path, FormatOptions::default()) {
-        Ok(formatted) => Evaluation::Value(RenderedValue::new(variable.name, formatted, origin)),
+        Ok(formatted) => Evaluation::Value(RenderedValue::new(name, formatted, origin)),
         Err(error) => Evaluation::Invalid(error),
     })
 }

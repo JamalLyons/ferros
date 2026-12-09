@@ -725,11 +725,14 @@ impl Print
     #[must_use]
     pub fn new(path: impl Into<String>, value: &RenderedValue) -> Self
     {
-        let is_static = matches!(value.origin, controller::ValueOrigin::Static { .. });
+        let static_name = match &value.origin {
+            controller::ValueOrigin::Static { name, .. } => Some(name.clone()),
+            _ => None,
+        };
         Self {
             path: path.into(),
-            is_static,
-            static_name: is_static.then(|| value.name.clone()),
+            is_static: static_name.is_some(),
+            static_name,
             variable: Variable::from(value),
         }
     }

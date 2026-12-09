@@ -119,14 +119,12 @@ impl Debugger
         capture: Option<Box<dyn StdioCapture>>,
     ) -> ferros_core::Result<(Self, String)>
     {
-        let options = ControllerOptions {
-            suppress_on_continue: terminal_signals.suppress_on_continue.to_vec(),
-            step_edits: StepEditPolicy::Reject,
-            ..ControllerOptions::default()
-        };
+        let options = ControllerOptions::new()
+            .suppress_on_continue(terminal_signals.suppress_on_continue.to_vec())
+            .step_edits(StepEditPolicy::Reject);
         let controller = match capture {
-            Some(capture) => Controller::spawn_capturing(session, options, capture),
-            None => Controller::spawn(session, options),
+            Some(capture) => Controller::spawn_capturing(session, options, capture)?,
+            None => Controller::spawn(session, options)?,
         };
         let launched = matches!(target, Target::Launch(_));
         let pid = controller.start(target)?;

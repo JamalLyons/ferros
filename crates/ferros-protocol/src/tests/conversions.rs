@@ -532,6 +532,7 @@ fn variables_from_rendered_values()
         origin: ValueOrigin::Static {
             address: Some(Address::new(0x1_0000_8000)),
             file_address: 0x8000,
+            name: "demo::COUNT".into(),
         },
     };
     let print = Print::new("COUNT", &stat);
@@ -611,18 +612,12 @@ fn payloads_from_core()
     let started = Started::new(ferros_core::ProcessId(10), &[pending]);
     assert_eq!((started.pid, started.pending_breakpoints.len()), (10, 1));
 
-    let mut status = controller::Status {
-        state: SessionState::Stopped,
-        pid: Some(ferros_core::ProcessId(10)),
-        ownership: None,
-        target: None,
-        at_entry: true,
-        running: false,
-        last_stop: Some(StopEvent::Interrupted { thread: Some(THREAD) }),
-        selected_thread: Some(THREAD),
-        selected_frame: 0,
-        stop_generation: 1,
-    };
+    let mut status = controller::Status::new(SessionState::Stopped)
+        .pid(Some(ferros_core::ProcessId(10)))
+        .at_entry(true)
+        .last_stop(Some(StopEvent::Interrupted { thread: Some(THREAD) }))
+        .selected_thread(Some(THREAD))
+        .stop_generation(1);
     let wire = Status::from(&status);
     assert_eq!(wire.state, State::Stopped);
     assert_eq!((wire.pid, wire.selected_thread, wire.at_entry), (Some(10), Some(259), true));

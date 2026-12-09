@@ -1,0 +1,15 @@
+[package]
+name = "dx-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+# Standalone: not a member of the ferros workspace, and no ferros crates as
+# dependencies, so it debugs like a user's project. No dependencies at all, so it
+# builds offline.
+[workspace]
+
+[profile.dev]
+debug = 2
+split-debuginfo = "packed"

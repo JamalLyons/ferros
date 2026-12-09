@@ -1,0 +1,71 @@
+# dx-walkthrough
+
+A reusable kit for walking through ferros as a user would, before a release or after a batch of engine and front-end changes: install, REPL, `--json`, JSON-lines, `ferros rpc`, `ferros dap` in Zed, VS Code and nvim-dap, and the `ferros-sdk` embedder path. First used by epic [#758](https://github.com/JamalLyons/ferros/issues/758) (Phase 3.6). It is a manual tool like [`tools/zed-e2e`](../zed-e2e/README.md), not a CI gate: the editor parts take over the keyboard and need a logged-in GUI session.
+
+The walker follows only the published docs. A failure, a confusing step, or a shipped feature the docs do not cover becomes an issue with a reproduction.
+
+## Files
+
+| File | What it is |
+|---|---|
+| [`CHECKLIST.md`](CHECKLIST.md) | Numbered checks per surface, each naming the doc it follows, the demo marker it uses and the expected result, with empty Result and Issue columns. Ends with a coverage map of the epic criteria and Phase 3.5 features. |
+| [`demo/`](demo/README.md) | Standalone Cargo project to debug (own `[workspace]`, no dependencies, no ferros crates): a panic path behind `--panic`, a linked shared library, a library loaded with `dlopen`, an `#[inline(always)]` helper, `std::thread::scope` workers, a struct, `Vec` and `HashMap`, a static, and a `--loop SECS` mode for attach. `// BP-<NAME>` comments mark the lines to break on. |
+| `drive.swift` | GUI driver for any app by bundle id: `activate`, `key <combo>`, `type <text>`, `click <x> <y>`, `shot <png>`, `wid`, `running`. Generalizes `tools/zed-e2e/zedctl.swift`. AppKit and CoreGraphics only. |
+| `results/` | Per-run output: `results/<YYYY-MM-DD>-<surface>.md` summaries are tracked; screenshots, DAP logs and traces under it are git-ignored. |
+
+DAP logging reuses [`tools/zed-e2e/ferros-logged`](../zed-e2e/ferros-logged) by path; this kit has no copy.
+
+## Setup
+
+1. **Permissions** (owner task [#759](https://github.com/JamalLyons/ferros/issues/759)). Only the GUI parts need them. In System Settings → Privacy & Security, grant the terminal app that runs `dx-drive` (Terminal, iTerm, Ghostty, or the agent host app):
+   - **Accessibility**, to send keystrokes and clicks (`key`, `type`, `click`).
+   - **Screen & System Audio Recording**, to capture windows (`shot`). `wid` and `running` need neither.
+
+   macOS asks for each the first time it is used, and the app may need a restart to pick the grant up. To revoke after a walkthrough, untick (or remove with `−`) the app in both lists. A rebuilt `target/dx-drive` does not need its own entry: the permission belongs to the terminal app that runs it. If `shot` writes nothing or `key` does nothing, check both lists first; `tccutil reset Accessibility <app-bundle-id>` and `tccutil reset ScreenCapture <app-bundle-id>` clear a stale grant so macOS asks again.
+
+2. **A signed ferros.** Follow the docs being walked: `just install` puts a signed release build at `~/.cargo/bin/ferros` ([installation](../../docs/guide/installation.mdx)). A debug build needs `just sign-debugger target/debug/ferros` after every rebuild.
+
+3. **Build the demo and the driver**, from the repository root:
+   ```sh
+   cargo build --manifest-path tools/dx-walkthrough/demo/Cargo.toml
+   swiftc -O tools/dx-walkthrough/drive.swift -o target/dx-drive
+   ```
+   The demo is outside the ferros workspace (the root `Cargo.toml` lists members explicitly), so it has its own `target/` and `Cargo.lock` under `demo/`, both git-ignored.
+
+4. **DAP logs.** Point the editor's adapter binary at `tools/zed-e2e/ferros-logged` (absolute path) instead of `ferros`, with `args: ["dap"]`. It tees each session into `<stamp>-<pid>.{in,out,err}`. Keep this run's logs with the results:
+   ```sh
+   FERROS_BIN=$HOME/.cargo/bin/ferros FERROS_DAP_LOG_DIR=$PWD/tools/dx-walkthrough/results/dap-logs zed tools/dx-walkthrough/demo
+   ```
+   An editor starts the shim itself, so set both variables where the editor inherits them (launch the editor from that shell, e.g. `zed tools/dx-walkthrough/demo`), or leave them unset: the shim then runs `target/debug/ferros` (sign it first) and writes to `tools/zed-e2e/dap-logs/`.
+
+5. **CLI traces.** `FERROS_RECORD_TRACE=<path>` on any `ferros` command records the backend trace as JSONL for offline replay ([cli.md](../../docs/guide/cli.md#environment-variables)). Put them under `results/`, e.g. `FERROS_RECORD_TRACE=tools/dx-walkthrough/results/r11-panic.jsonl ferros launch ...`.
+
+## Driving an app
+
+```sh
+D=target/dx-drive
+$D --app dev.zed.Zed running          # pid, or "not running" (exit 1); never launches the app
+$D --app dev.zed.Zed wid              # the app's largest on-screen window id, or "none" (exit 1)
+mkdir -p tools/dx-walkthrough/results/shots
+$D --app dev.zed.Zed shot tools/dx-walkthrough/results/shots/zed-launch.png
+DX_APP=com.microsoft.VSCode $D key f5
+$D type "Ferros: Launch"              # pasted through the clipboard, which is then restored
+$D click 120 340                      # window points: screenshot pixels / display scale
+```
+
+The target is `--app <bundle-id>`, else `$DX_APP`, else `dev.zed.Zed`. `key`, `type` and `click` activate the app first; `activate` never launches it, so open the app with the right project yourself. Exit status: 0 success, 1 runtime failure (app not running, no window, capture failed), 2 usage.
+
+| Editor | Bundle id | Notes |
+|---|---|---|
+| Zed | `dev.zed.Zed` | Keys and quirks in [tools/zed-e2e/README.md](../zed-e2e/README.md#driving-zed). Drops synthetic unicode keys, hence `type` pastes. `dx-drive` has no `palette`: use `key cmd+shift+p`, `type <command>`, `key enter`. |
+| VS Code | `com.microsoft.VSCode` | Installed for #762 (W3). Default debug keys: F5 continue/start, F9 toggle breakpoint, F10 over, F11 into, Shift+F11 out, F6 pause, Shift+F5 stop, Cmd+Shift+D Run and Debug view, Cmd+Shift+Y Debug Console. |
+| Neovim (nvim-dap) | n/a | Runs in a terminal: drive it with `:lua require("dap")...` commands, not `dx-drive`. |
+
+**Rules.** Don't use the Mac while the driver runs: synthetic input goes to whatever has focus, and a keystroke from you lands in the editor. Never run two GUI-driving tasks at once (no parallel agents driving editors); keep them serial. Check every step with a `shot` before the next key.
+
+## Recording results
+
+1. From the repository root, `mkdir -p tools/dx-walkthrough/results` and copy `CHECKLIST.md` to `tools/dx-walkthrough/results/<YYYY-MM-DD>-<surface>.md` (one file per surface or per run) and fill Result and Issue there; the template stays clean.
+2. Save evidence next to it: `results/shots/<check>.png`, `results/dap-logs/`, `results/*.jsonl` traces. These are git-ignored; attach the ones an issue needs to that issue.
+3. After every session, `pgrep -fl dx-demo` must print nothing. Kill a leftover by its pid. `just kill-fixtures` cleans this worktree's test fixtures after an interrupted `just test-integration`; never `pkill -f ferros-fixture-`, which kills other worktrees' fixtures.
+4. Post the summary on the epic and link each filed issue from its row.

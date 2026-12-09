@@ -1,0 +1,11 @@
+/.build/
+/demo/target/
+/demo/Cargo.lock
+/demo/.zed/settings.json
+/demo/.vscode/
+/dap-logs/
+# Run artifacts: keep only the Markdown summaries under results/.
+/results/**
+!/results/
+!/results/**/
+!/results/**/*.md

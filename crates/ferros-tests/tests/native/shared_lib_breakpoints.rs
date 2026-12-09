@@ -183,7 +183,7 @@ fn the_repl_names_the_library_of_a_site()
         let before_call = marker("main.rs", "before_call");
         let in_exported = marker("lib.rs", "in_exported");
         let break_main = format!("break shared_lib/main.rs:{before_call}");
-        let break_line = format!("break lib.rs:{in_exported}");
+        let break_line = format!("break shared_lib/lib.rs:{in_exported}");
         let commands = vec![
             break_main.as_str(),
             "continue",

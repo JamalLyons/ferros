@@ -174,7 +174,7 @@ fn pointers_and_paths_expand_and_handles_end_at_resume()
         d.step_over().expect("step over");
         d.wait(Some(Duration::from_secs(5))).expect("wait").expect("a stop");
         let error = d.expand_value(handle, 0, 2).expect_err("a handle from the previous stop");
-        assert!(matches!(error, DebuggerError::InvalidArgument(_)), "got {error:?}");
+        assert!(matches!(error, DebuggerError::StaleHandle), "got {error:?}");
     });
 }
 
@@ -237,7 +237,7 @@ fn memory_and_register_writes_invalidate_value_handles()
         let error = d
             .expand_value(before_mem_write, 0, 1)
             .expect_err("handle from before write_memory must be stale");
-        assert!(matches!(error, DebuggerError::InvalidArgument(_)), "got {error:?}");
+        assert!(matches!(error, DebuggerError::StaleHandle), "got {error:?}");
 
         // Minting a new handle after the write must not resurrect the pre-write handle.
         let after_mem_write = d.variable_node(inventory, options).expect("fresh inventory node");
@@ -245,13 +245,13 @@ fn memory_and_register_writes_invalidate_value_handles()
         let error = d
             .expand_value(before_mem_write, 0, 1)
             .expect_err("pre-write handle must stay stale after minting a new handle");
-        assert!(matches!(error, DebuggerError::InvalidArgument(_)), "got {error:?}");
+        assert!(matches!(error, DebuggerError::StaleHandle), "got {error:?}");
 
         d.write_registers(&regs).expect("write registers");
         let error = d
             .expand_value(before_reg_write, 0, 1)
             .expect_err("handle from before write_registers must be stale");
-        assert!(matches!(error, DebuggerError::InvalidArgument(_)), "got {error:?}");
+        assert!(matches!(error, DebuggerError::StaleHandle), "got {error:?}");
     });
 }
 

@@ -248,6 +248,10 @@ pub mod ferros_core::error
 pub ferros_core::error::DebuggerError::AlreadyAttached
 pub ferros_core::error::DebuggerError::Backend(ferros_core::BackendError)
 pub ferros_core::error::DebuggerError::BreakpointIdNotFound(u64)
+pub ferros_core::error::DebuggerError::ControllerStopped
+pub ferros_core::error::DebuggerError::FrameNotFound
+pub ferros_core::error::DebuggerError::FrameNotFound::count: usize
+pub ferros_core::error::DebuggerError::FrameNotFound::index: usize
 pub ferros_core::error::DebuggerError::ImageMapping
 pub ferros_core::error::DebuggerError::ImageMapping::detail: alloc::string::String
 pub ferros_core::error::DebuggerError::ImageMapping::path: std::path::PathBuf
@@ -263,6 +267,7 @@ pub ferros_core::error::DebuggerError::NotStopped
 pub ferros_core::error::DebuggerError::PermissionDenied(alloc::string::String)
 pub ferros_core::error::DebuggerError::ResourceExhausted(alloc::string::String)
 pub ferros_core::error::DebuggerError::SourceLookup(ferros_core::symbols::SourceLookupError)
+pub ferros_core::error::DebuggerError::StaleHandle
 pub ferros_core::error::DebuggerError::SymbolLoad
 pub ferros_core::error::DebuggerError::SymbolLoad::path: std::path::PathBuf
 pub ferros_core::error::DebuggerError::SymbolLoad::source: alloc::boxed::Box<ferros_core::error::DebuggerError>
@@ -1171,6 +1176,10 @@ pub fn ferros_core::CompareOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core
 pub ferros_core::DebuggerError::AlreadyAttached
 pub ferros_core::DebuggerError::Backend(ferros_core::BackendError)
 pub ferros_core::DebuggerError::BreakpointIdNotFound(u64)
+pub ferros_core::DebuggerError::ControllerStopped
+pub ferros_core::DebuggerError::FrameNotFound
+pub ferros_core::DebuggerError::FrameNotFound::count: usize
+pub ferros_core::DebuggerError::FrameNotFound::index: usize
 pub ferros_core::DebuggerError::ImageMapping
 pub ferros_core::DebuggerError::ImageMapping::detail: alloc::string::String
 pub ferros_core::DebuggerError::ImageMapping::path: std::path::PathBuf
@@ -1186,6 +1195,7 @@ pub ferros_core::DebuggerError::NotStopped
 pub ferros_core::DebuggerError::PermissionDenied(alloc::string::String)
 pub ferros_core::DebuggerError::ResourceExhausted(alloc::string::String)
 pub ferros_core::DebuggerError::SourceLookup(ferros_core::symbols::SourceLookupError)
+pub ferros_core::DebuggerError::StaleHandle
 pub ferros_core::DebuggerError::SymbolLoad
 pub ferros_core::DebuggerError::SymbolLoad::path: std::path::PathBuf
 pub ferros_core::DebuggerError::SymbolLoad::source: alloc::boxed::Box<ferros_core::error::DebuggerError>

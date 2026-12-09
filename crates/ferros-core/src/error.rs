@@ -192,6 +192,26 @@ pub enum DebuggerError
     #[error("No thread is selected")]
     NoThreadSelected,
 
+    /// A stop-scoped value handle is no longer valid because the target has stopped again,
+    /// its memory or registers were modified, or the process ended.
+    #[error("value handle is not from the current stop")]
+    StaleHandle,
+
+    /// The requested stack frame index is past the end of the thread's stack.
+    #[error("no frame {index} (the stack has {count} frames)")]
+    FrameNotFound
+    {
+        /// The requested 0-based frame index.
+        index: usize,
+        /// The number of frames on the stack.
+        count: usize,
+    },
+
+    /// The controller worker thread has stopped and can no longer serve requests or
+    /// deliver events.
+    #[error("the controller thread has stopped")]
+    ControllerStopped,
+
     /// An error reported by a [`Backend`](crate::backend::Backend), kept as is. A process
     /// that does not exist is [`BackendError::NotFound`]; any other operating-system
     /// failure is [`BackendError::Os`], with its raw code.
@@ -243,6 +263,12 @@ impl DebuggerError
             Self::NotRunning => Self::NotRunning,
             Self::ThreadNotFound(id) => Self::ThreadNotFound(*id),
             Self::NoThreadSelected => Self::NoThreadSelected,
+            Self::StaleHandle => Self::StaleHandle,
+            Self::FrameNotFound { index, count } => Self::FrameNotFound {
+                index: *index,
+                count: *count,
+            },
+            Self::ControllerStopped => Self::ControllerStopped,
             Self::Backend(error) => Self::Backend(error.clone()),
             Self::SourceLookup(error) => Self::SourceLookup(error.clone()),
         }

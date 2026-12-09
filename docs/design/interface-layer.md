@@ -318,7 +318,7 @@ Session methods return `DebuggerError`. `From<BackendError>` turns `BackendError
 | `parse_error` | Malformed JSON line on stdin | `-32700` |
 | `invalid_request` | Missing/invalid envelope or JSON-RPC fields | `-32600` |
 | `unknown_command` | Unknown command or RPC method | `-32601` |
-| `invalid_argument` | `DebuggerError::InvalidArgument`, bad CLI/command args, path parse error | `-32602` |
+| `invalid_argument` | `DebuggerError::InvalidArgument`, `DebuggerError::FrameNotFound`, bad CLI/command args, path parse error | `-32602` |
 | `unsupported_version` | Request `version` other than `1` | `-32602` |
 | `not_attached` | `DebuggerError::NotAttached` | `-32001` |
 | `not_stopped` | `DebuggerError::NotStopped` | `-32002` |
@@ -341,8 +341,8 @@ Session methods return `DebuggerError`. `From<BackendError>` turns `BackendError
 | `os_error` | `BackendError::Os` | `-32018` |
 | `io_error` | `DebuggerError::Io` | `-32019` |
 | `invalid_state` | `BackendError::InvalidState` | `-32020` |
-| `stale_handle` | Expired stop-scoped frame or value-tree handle | `-32021` |
-| `internal_error` | Unexpected controller/channel failure, or an error variant this build does not map | `-32603` |
+| `stale_handle` | `DebuggerError::StaleHandle`, expired stop-scoped frame or value-tree handle | `-32021` |
+| `internal_error` | `DebuggerError::ControllerStopped`, unexpected controller/channel failure, or an error variant this build does not map | `-32603` |
 
 #### 3. `Breakpoint` (`breakpoint`)
 

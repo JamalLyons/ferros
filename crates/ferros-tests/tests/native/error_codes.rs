@@ -8,12 +8,15 @@
 
 use std::time::Duration;
 
+use ferros_controller::{Controller, ControllerOptions, Request};
 #[cfg(target_arch = "aarch64")]
 use ferros_core::types::VectorRegisterValue;
-use ferros_core::{Address, BackendError, DebuggerError, MemoryRegion, StopEvent};
+use ferros_core::values::FormatOptions;
+use ferros_core::{Address, BackendError, BreakpointLocation, DebuggerError, MemoryRegion, StopEvent};
 #[cfg(target_arch = "aarch64")]
 use ferros_macos::registers::arm64::fail_next_arm64_neon_write;
 use ferros_macos::{MacOSBackend, diagnostics};
+use ferros_protocol::{ErrorCode, ErrorObject};
 use ferros_tests::{fixture, harness};
 
 /// `MACH_SEND_INVALID_DEST`: Mach IPC error for a null or dead destination port.
@@ -313,5 +316,110 @@ fn refused_memory_protection_change_is_permission_denied_and_preserves_bytes()
         }
         let after = diagnostics::raw_memory(pid, backing, SPAN).expect("reread the backing page without the cache");
         assert_eq!(after, before, "failed write changed target memory");
+    });
+}
+
+/// Expanding a value handle from an earlier stop returns [`DebuggerError::StaleHandle`],
+/// which `ferros-protocol` maps to `stale_handle` (`-32021`) (issue #657).
+#[test]
+fn stale_value_handle_after_continue_maps_to_stale_handle_code()
+{
+    harness::run(|t| {
+        let fixture = fixture!("values_paths");
+        let mut d = t.launch(&fixture);
+        d.set_breakpoint(BreakpointLocation::Line {
+            file: "values_paths.rs".to_owned(),
+            line: fixture.marker_line("collections"),
+        })
+        .expect("break at collections");
+        d.set_breakpoint(BreakpointLocation::Line {
+            file: "values_paths.rs".to_owned(),
+            line: fixture.marker_line("value_tree"),
+        })
+        .expect("break at value_tree");
+
+        d.resume().expect("continue to collections");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait for collections");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+
+        let variables = d.selected_frame_variables().expect("collections locals");
+        let list = variables
+            .iter()
+            .find(|variable| variable.name == "list")
+            .expect("local `list`");
+        let node = d.variable_node(list, FormatOptions::default()).expect("list node");
+        let handle = node.children.expect("list has children").handle;
+        assert!(
+            !d.expand_value(handle, 0, 1).expect("expand at current stop").is_empty(),
+            "list should expand at the stop that minted the handle"
+        );
+
+        d.resume().expect("continue to value_tree");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait for value_tree");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+
+        let error = d
+            .expand_value(handle, 0, 1)
+            .expect_err("expanding a handle after continuing must fail");
+        assert!(matches!(error, DebuggerError::StaleHandle), "got {error:?}");
+
+        let wire = ErrorObject::from(&error);
+        assert_eq!(wire.code, ErrorCode::StaleHandle);
+        assert_eq!(wire.code.as_str(), "stale_handle");
+        assert_eq!(wire.code.json_rpc_code(), -32021);
+    });
+}
+
+/// An out-of-range frame index returns [`DebuggerError::FrameNotFound`] with the
+/// requested index and actual frame count, and a request sent to a stopped controller
+/// returns [`DebuggerError::ControllerStopped`] mapped to `internal_error` (issue #657).
+#[test]
+fn frame_not_found_and_controller_stopped_are_typed_errors()
+{
+    harness::run(|t| {
+        let mut d = t.launch(&fixture!("loop_counter"));
+        let frames = d.stack_trace(64).expect("stack trace");
+        let count = frames.len();
+        let out_of_range = count + 5;
+
+        let select_err = d.select_frame(out_of_range).expect_err("out-of-range select_frame must fail");
+        assert!(
+            matches!(
+                select_err,
+                DebuggerError::FrameNotFound {
+                    index,
+                    count: reported,
+                } if index == out_of_range && reported == count
+            ),
+            "got {select_err:?}"
+        );
+        let select_wire = ErrorObject::from(&select_err);
+        assert_eq!(select_wire.code, ErrorCode::InvalidArgument);
+        assert_eq!(select_wire.code.json_rpc_code(), -32602);
+
+        let vars_err = d
+            .frame_variables(out_of_range)
+            .expect_err("out-of-range frame_variables must fail");
+        assert!(
+            matches!(
+                vars_err,
+                DebuggerError::FrameNotFound {
+                    index,
+                    count: reported,
+                } if index == out_of_range && reported == count
+            ),
+            "got {vars_err:?}"
+        );
+
+        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let requester = controller.requester();
+        drop(controller);
+        let stopped_err = requester
+            .request(Request::Status)
+            .expect_err("request after controller drop must fail");
+        assert!(matches!(stopped_err, DebuggerError::ControllerStopped), "got {stopped_err:?}");
+        let stopped_wire = ErrorObject::from(&stopped_err);
+        assert_eq!(stopped_wire.code, ErrorCode::InternalError);
+        assert_eq!(stopped_wire.code.json_rpc_code(), -32603);
     });
 }

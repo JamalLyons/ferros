@@ -39,10 +39,7 @@ pub(crate) enum Message
 /// The error of a handle whose worker has ended.
 fn disconnected() -> DebuggerError
 {
-    DebuggerError::Io(std::io::Error::new(
-        std::io::ErrorKind::BrokenPipe,
-        "the controller thread has stopped",
-    ))
+    DebuggerError::ControllerStopped
 }
 
 /// The error of a typed handle method given the wrong kind of answer.
@@ -192,7 +189,8 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// The session's error for the request, or an I/O error when the worker has ended.
+    /// The session's error for the request, or [`DebuggerError::ControllerStopped`] when
+    /// the worker has ended.
     pub fn request(&self, request: Request) -> Result<Response>
     {
         call(&self.requests, self.worker_id, request)
@@ -325,7 +323,7 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// An I/O error when the worker has ended.
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
     pub fn status(&self) -> Result<Status>
     {
         match self.request(Request::Status)? {
@@ -515,7 +513,7 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// An I/O error when the worker has ended.
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
     pub fn breakpoints(&self) -> Result<Vec<LogicalBreakpoint>>
     {
         match self.request(Request::Breakpoints)? {
@@ -683,7 +681,7 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// An I/O error when the worker has ended.
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
     pub fn stop_details(&self, event: StopEvent) -> Result<StopDetails>
     {
         match self.request(Request::StopDetails(event))? {
@@ -890,8 +888,9 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// An I/O error when the worker has ended or `task` panicked (the controller then
-    /// shuts down); [`DebuggerError::InvalidArgument`] when called from inside a task.
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended or `task` panicked
+    /// (the controller then shuts down); [`DebuggerError::InvalidArgument`] when called
+    /// from inside a task.
     #[cfg(any(test, feature = "test-util"))]
     pub fn with_session<R>(&self, task: impl FnOnce(&mut Session) -> R + Send + 'static) -> Result<R>
     where
@@ -912,7 +911,8 @@ impl Controller
     ///
     /// # Errors
     ///
-    /// An I/O error when the worker has ended and every event was read.
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended and every event was
+    /// read.
     pub fn next_event(&self, timeout: Option<Duration>) -> Result<Option<ControllerEvent>>
     {
         match timeout {
@@ -989,7 +989,8 @@ impl Interrupter
     ///
     /// # Errors
     ///
-    /// The session's interrupt error, or an I/O error when the controller has shut down.
+    /// The session's interrupt error, or [`DebuggerError::ControllerStopped`] when the
+    /// controller has shut down.
     pub fn interrupt(&self) -> Result<()>
     {
         interrupt(&self.requests, self.worker_id)
@@ -1021,8 +1022,8 @@ impl Requester
     ///
     /// # Errors
     ///
-    /// The session's error for the request, or an I/O error when the controller has shut
-    /// down.
+    /// The session's error for the request, or [`DebuggerError::ControllerStopped`] when
+    /// the controller has shut down.
     pub fn request(&self, request: Request) -> Result<Response>
     {
         call(&self.requests, self.worker_id, request)
@@ -1036,8 +1037,9 @@ impl Requester
     ///
     /// # Errors
     ///
-    /// The receiver yields the session's error, or an I/O error when the controller has
-    /// shut down or the call was made on the worker thread.
+    /// The receiver yields the session's error, [`DebuggerError::ControllerStopped`] when
+    /// the controller has shut down, or [`DebuggerError::InvalidArgument`] when the call
+    /// was made on the worker thread.
     #[cfg(any(test, feature = "test-util"))]
     #[must_use]
     pub fn submit(&self, request: Request) -> mpsc::Receiver<Result<Response>>

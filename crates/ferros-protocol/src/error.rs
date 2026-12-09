@@ -304,7 +304,7 @@ fn debugger_code(error: &DebuggerError) -> (ErrorCode, ErrorDetail)
     };
     let code = match error {
         DebuggerError::PermissionDenied(_) => ErrorCode::PermissionDenied,
-        DebuggerError::InvalidArgument(_) => ErrorCode::InvalidArgument,
+        DebuggerError::InvalidArgument(_) | DebuggerError::FrameNotFound { .. } => ErrorCode::InvalidArgument,
         DebuggerError::NoDebugInfo { path: file, .. } => return (ErrorCode::NoDebugInfo, path(file)),
         DebuggerError::ImageMapping { path: file, .. } => return (ErrorCode::ImageMapping, path(file)),
         DebuggerError::SymbolLoad { path: file, .. } => return (ErrorCode::SymbolLoad, path(file)),
@@ -333,9 +333,11 @@ fn debugger_code(error: &DebuggerError) -> (ErrorCode, ErrorDetail)
             );
         }
         DebuggerError::NoThreadSelected => ErrorCode::NoThreadSelected,
+        DebuggerError::StaleHandle => ErrorCode::StaleHandle,
         DebuggerError::Backend(backend) => return backend_code(backend),
         DebuggerError::SourceLookup(_) => ErrorCode::SourceLookup,
-        // `DebuggerError` is `#[non_exhaustive]`; a variant this build does not know is internal.
+        // `ControllerStopped` is an internal controller/channel failure; any future
+        // `#[non_exhaustive]` variant this build does not know also maps to `InternalError`.
         _ => ErrorCode::InternalError,
     };
     (code, ErrorDetail::default())

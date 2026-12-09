@@ -143,7 +143,7 @@ fn end_of_stack(error: DebuggerError, direction: Direction) -> CommandError
         Direction::Down => "already at the newest frame",
     };
     match error {
-        DebuggerError::InvalidArgument(message) if message.starts_with("no frame ") => CommandError::invalid(at_end),
+        DebuggerError::FrameNotFound { .. } => CommandError::invalid(at_end),
         other => other.into(),
     }
 }

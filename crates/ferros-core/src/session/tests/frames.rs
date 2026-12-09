@@ -24,6 +24,10 @@ fn select_frame_rejects_an_index_past_the_only_frame()
     assert_eq!(session.selected_frame(), 0);
     session.select_frame(0).expect("innermost");
     let error = session.select_frame(1).expect_err("one frame");
+    assert!(
+        matches!(error, DebuggerError::FrameNotFound { index: 1, count: 1 }),
+        "{error:?}"
+    );
     assert!(error.to_string().contains("no frame 1"), "{error}");
     assert_eq!(session.selected_frame(), 0);
     assert_eq!(session.selected_stack_frame().expect("frame").pc, Address::new(CODE));
@@ -58,6 +62,10 @@ fn outer_frame_resets_when_the_thread_is_selected_or_the_process_runs()
     assert_eq!(session.selected_frame(), 1);
     assert_eq!(session.selected_stack_frame().expect("caller").pc, Address::new(0x1010));
     let error = session.select_frame(2).expect_err("past the end");
+    assert!(
+        matches!(error, DebuggerError::FrameNotFound { index: 2, count: 2 }),
+        "{error:?}"
+    );
     assert!(error.to_string().contains("no frame 2"), "{error}");
     assert_eq!(session.selected_frame(), 1);
 

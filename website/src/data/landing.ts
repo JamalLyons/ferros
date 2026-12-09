@@ -70,7 +70,7 @@ export const compareRows: { label: string; cells: Cell[] }[] = [
   {
     label: 'Editor protocol (DAP)',
     cells: [
-      'Breakpoints and stepping today',
+      { text: 'Built in: breakpoints, stepping, variables, hovers', tone: 'good' },
       { text: 'lldb-dap', tone: 'good' },
       { text: 'Built in since GDB 14', tone: 'good' },
       { text: 'Is an adapter', tone: 'good' },

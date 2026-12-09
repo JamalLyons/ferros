@@ -55,7 +55,7 @@ LLDB and GDB were tested by hand on an Apple Silicon Mac against the `docs/guide
 
 | Tool | Cell | Source |
 |---|---|---|
-| Ferros | Breakpoints and stepping today | `crates/ferros/src/dap/`; `crates/ferros-tests/tests/native/dap_breakpoints.rs` |
+| Ferros | Built in: breakpoints, stepping, variables, hovers | `crates/ferros/src/dap/`; `crates/ferros-tests/tests/native/dap_breakpoints.rs`, `dap_inspect.rs` |
 | LLDB | lldb-dap | https://lldb.llvm.org/use/lldbdap.html; LLVM 18 release notes ("lldb-vscode was renamed to lldb-dap") |
 | GDB | Built in since GDB 14 | GDB 14 NEWS: "initial built-in support for the Debugger Adapter Protocol" |
 | CodeLLDB | Is an adapter | README |

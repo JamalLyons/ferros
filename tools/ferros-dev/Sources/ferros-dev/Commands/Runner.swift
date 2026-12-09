@@ -201,7 +201,8 @@ enum Runner {
                 throw error
             }
         } catch {
-            warn("cargo-test-runner: warning: could not prepare \(mode.rawValue) copy of \(exe); running original")
+            let reason = (error as? PrepareError)?.message ?? "\(error)"
+            warn("cargo-test-runner: warning: could not prepare \(mode.rawValue) copy of \(exe): \(reason); running original")
             return Prepared(executable: exe, lockFd: nil)
         }
     }
@@ -388,13 +389,16 @@ enum Runner {
 
     private static func makeTempDir(in parent: String) throws -> String {
         var template = Array("\(parent)/.ferros-signing.XXXXXXXX".utf8CString)
-        let result: UnsafeMutablePointer<CChar>? = template.withUnsafeMutableBufferPointer { buf in
-            mkdtemp(buf.baseAddress)
+        // Read the path inside the closure: `mkdtemp` returns a pointer into `template`'s
+        // buffer, which is only valid there. Reading it after the closure returned an empty
+        // path with some Swift toolchains (the macOS 15 runners' Xcode), so the copy went to `/bin`.
+        let result: String? = template.withUnsafeMutableBufferPointer { buf in
+            mkdtemp(buf.baseAddress).map { String(cString: $0) }
         }
-        guard let result else {
+        guard let result, !result.isEmpty else {
             throw PrepareError(message: "mkdtemp in \(parent): \(String(cString: strerror(errno)))")
         }
-        return String(cString: result)
+        return result
     }
 
     // MARK: - Hashing

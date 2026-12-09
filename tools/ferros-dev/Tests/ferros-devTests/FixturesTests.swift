@@ -19,7 +19,7 @@ final class FixturesTests: XCTestCase {
         let root = dir
         addTeardownBlock { try? FileManager.default.removeItem(atPath: root) }
         exe = dir + "/ferros"
-        try fm.copyItem(atPath: "/usr/bin/true", toPath: exe)
+        try TestExecutables.copy(TestExecutables.trueSource, to: exe)
         entitlements = dir + "/ferros.entitlements"
         try entitlementsPlist(debugger: true).write(toFile: entitlements, atomically: true, encoding: .utf8)
         signed = exe + "-signed"

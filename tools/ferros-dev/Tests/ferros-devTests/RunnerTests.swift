@@ -350,7 +350,7 @@ final class RunnerTests: XCTestCase {
     func testRealCodesignAppliesDebuggerEntitlementAndHitsStamp() throws {
         let fm = FileManager.default
         let realExe = dir + "/real-true"
-        try fm.copyItem(atPath: "/usr/bin/true", toPath: realExe)
+        try TestExecutables.copy(TestExecutables.trueSource, to: realExe)
         var warnings: [String] = []
 
         let first = Runner.resolve(

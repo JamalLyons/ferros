@@ -5,22 +5,25 @@ description: What Ferros is, what works today, and how it differs from LLDB, GDB
 
 import { Aside, LinkCard, CardGrid } from '@astrojs/starlight/components';
 
-Ferros is a debugger for Rust programs, written in Rust. It runs on macOS on Apple Silicon (arm64). It does not wrap LLDB or GDB: the macOS backend talks to Mach exception ports itself, reads Mach-O and dSYM bundles, consumes DWARF with [gimli](https://docs.rs/gimli/), unwinds the stack, and plants its own software breakpoints. The command-line front end is `ferros`, which also serves JSON-lines (`--json`), JSON-RPC 2.0 (`ferros rpc`), and the Debug Adapter Protocol (`ferros dap`) for editors.
+Ferros is a debugger for Rust programs, written in Rust. It runs on macOS on Apple Silicon (arm64).
+
+It does not wrap LLDB or GDB. Ferros does the low-level work itself: it receives the kernel's notifications when a program stops, reads the program's executable and debug information (parsing DWARF with [gimli](https://docs.rs/gimli/)), unwinds the stack, and writes its own breakpoint instructions into the program's memory.
+
+You use it through the `ferros` command. It has an interactive prompt, and it can also speak JSON (`--json`), JSON-RPC 2.0 (`ferros rpc`) for scripts and AI agents, and the Debug Adapter Protocol (`ferros dap`) for editors.
 
 These pages track the `trunk` branch. Ferros has no tagged release yet, so there is one set of docs.
 
 <Aside type="caution" title="Early and pre-1.0">
-Ferros is not published to crates.io. You build it from source. macOS arm64 is the only platform with a backend. Linux and Windows are planned, and neither has a crate yet.
+Ferros is not on crates.io yet, so you build it from source. macOS on Apple Silicon is the only supported platform. Linux and Windows are planned, but no work on them has started.
 </Aside>
 
 ## What works today
 
-Every item below is exercised by an automated test in [`crates/ferros-tests`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests) or by the REPL tests in `crates/ferros`. The [roadmap](/docs/roadmap/) names the test files.
+Everything below is covered by automated tests, most of which debug real processes. The [roadmap](/docs/roadmap/) lists which tests cover what.
 
 - **Process control.** Launch a program suspended at its entry, attach to a running process by pid, resume, interrupt, detach, and kill. Signals the program stops for are passed on or suppressed.
-- **Stops.** The Mach exception loop reports breakpoints, single steps, signals, faults, interrupts, and exits to the engine without polling.
 - **Breakpoints.** Software breakpoints by `file:line`, by Rust function path, or by address, with hit counts, value conditions, logpoints, panic catching (`catch panic`), enable, and disable. One breakpoint can cover several locations (generic instantiations, inlined copies).
-- **Stepping.** `next`, `step`, `finish`, and `stepi`.
+- **Stepping.** By source line (`next` over calls, `step` into them, `finish` out of the current function) and by machine instruction (`stepi`).
 - **Backtraces.** Symbolicated call stacks with demangled names, source lines, and inlined frames, from compact unwind and DWARF call frame information.
 - **Values.** Frame selection (`frame`, `up`, `down`), `locals`, `print <path>` into fields, elements, map values, and pointees, and `globals` for statics. Standard library types such as `Vec`, `HashMap`, `Rc`, and `Option` are pretty-printed.
 - **Machine and editor interfaces.** `--json` (batch or interactive JSON-lines), `ferros rpc` (JSON-RPC 2.0 on stdio), and `ferros dap` (Debug Adapter Protocol for [VS Code, Zed, and Neovim](/docs/editors/)).
@@ -28,11 +31,11 @@ Every item below is exercised by an automated test in [`crates/ferros-tests`](ht
 ## What it does not do yet
 
 - No expression evaluation: there is no `expr` command, and `print` does not call functions or apply operators.
-- No watchpoints and no hardware breakpoints. Debug-register helpers exist inside `ferros-macos`, but they are not on the engine and no test covers them.
-- No x86-64 macOS, Linux, or Windows support.
-- No ownership, lifetime, or MIR awareness. Those are the project's goals, not current behavior. The `ferros-mir` crate is empty.
+- No watchpoints and no hardware breakpoints.
+- No support for Intel Macs, Linux, or Windows.
+- No understanding of ownership, lifetimes, or the compiler's MIR. Those are long-term goals.
 - No async-aware debugging. That is Phase 4 on the [roadmap](/docs/roadmap/).
-- The terminal UI (`ferros-ui`) is parked and does not build against the current engine.
+- No terminal UI. An earlier one (`ferros-ui`) is being rebuilt and does not compile right now.
 
 ## How Ferros differs from other debuggers
 

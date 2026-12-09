@@ -58,14 +58,72 @@ breakpoint <id>: <n> locations
 
 | Command | What it does |
 | --- | --- |
-| `breakpoints` | List every breakpoint as `<id> <requested location> <enabled\|disabled> hits=<count>`. A breakpoint with several locations adds one line per location. An unresolved one shows `pending: <reason>`. |
+| `breakpoints` | List every breakpoint as `<id> <requested location> <enabled\|disabled> hits=<count>`. A breakpoint with several locations adds one line per location. A breakpoint that could not be resolved shows `pending: <reason>`. |
 | `disable <id>` | Stop trapping at every location of the breakpoint, but keep it in the list. |
 | `enable <id>` | Re-arm every location of a disabled breakpoint. |
-| `condition <id> <hit <op> <n> \| if <cond> \| log <msg> \| clear>` | Set or clear a hit-count condition, value condition, or logpoint message (alias `cond`; run `help condition` for syntax). |
-| `catch [panic [on\|off]]` | Show, or turn on or off, stopping when a Rust panic begins (caught or not); persists across relaunches. |
+| `condition <id> ...` | Set or clear a hit-count condition, value condition, or logpoint message (alias `cond`). See [Conditions, logpoints and panics](#conditions-logpoints-and-panics). |
+| `catch [panic [on\|off]]` | Show, or turn on or off, stopping when a Rust panic begins. |
 | `delete <id>` (alias `d`) | Remove the breakpoint and all its locations, restoring the original instructions. |
 
 `info-breakpoints` is an alias of `breakpoints`. Enabling an enabled breakpoint, or disabling a disabled one, does nothing.
+
+## Conditions, logpoints and panics
+
+A breakpoint can stop only when a condition holds, or print a message instead of stopping. Add the clause when you set it, or later with `condition <id>` (alias `cond`).
+
+### Stop when a value matches
+
+```text
+(ferros) break main.rs:17 if seed == 40
+(ferros) break parse if input.len != 0
+(ferros) break main.rs:20 if name == "bob"
+```
+
+The left side is a path like the ones `print` accepts: a local, argument or static, followed by `.field`, `[index]` or `*`. The operator is `==`, `!=`, `<`, `<=`, `>` or `>=`. The right side is an integer, `true` or `false`, a `'c'` char, or a `"string"`, which compares with both `String` and `&str`. Function calls, arithmetic and floating-point values are not supported.
+
+If the condition cannot be evaluated, for example because the variable was optimized out, the program stops anyway and the stop says why.
+
+### Stop after a number of hits
+
+```text
+(ferros) break process_item hits >= 100
+(ferros) break process_item hits == 3
+(ferros) break process_item hits % 10
+```
+
+These stop on the 100th hit and every hit after it, on the 3rd hit only, and on every 10th hit. Every hit is counted, whether or not it stops. The hit condition is checked first, then any value condition.
+
+### Print instead of stopping (logpoints)
+
+```text
+(ferros) break ferros_walkthrough::add_one log value is {value}
+(ferros) continue
+log 1: value is 40
+result: 41
+```
+
+A logpoint prints its message each time it is hit and keeps going. Each `{path}` in the message is replaced by the value `print <path>` would show. Write `{{` and `}}` for literal braces. In `--json` mode each message is a `log` event.
+
+### Changing a condition later
+
+```text
+(ferros) condition 2 if seed == 40
+(ferros) condition 2 hits >= 5
+(ferros) condition 2 log reached with seed={seed}
+(ferros) condition 2 clear log
+(ferros) condition 2 clear
+```
+
+`clear log` turns a logpoint back into a breakpoint that stops, `clear if` removes the value condition, and `clear` on its own removes the hit condition. Changing a condition keeps the current hit count.
+
+### Stop when the program panics
+
+```text
+(ferros) catch panic
+catch panic: on
+```
+
+With `catch panic` on, the program stops as soon as a Rust panic begins, before it unwinds, so you can look at the stack and values at the point of failure. It catches panics that `catch_unwind` would recover from as well as ones that would end the program. `catch panic off` turns it off again, and `catch` alone shows the current setting. The setting persists across relaunches.
 
 ## What a stop looks like
 

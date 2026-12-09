@@ -24,7 +24,9 @@ The selected frame has `*` after its address. A caller's pc is its return addres
 | `up [n]` | Select the frame `n` callers out (default 1) and print it. |
 | `down [n]` | Select the frame `n` calls in (default 1) and print it. |
 
-Moving past the oldest or newest frame is an error and leaves the selection unchanged. Every stop, resume, step, and `thread` selects frame 0 again.
+Moving past the oldest or newest frame is an error and leaves the selection unchanged.
+
+Every stop, resume, step, and `thread` resets the selection. A stop selects the frame of the function named in the stop line, which is usually frame 0. In optimized builds (`opt-level = 1` or higher), frame 0 is often a small function the compiler inlined into the one you stopped in, such as `core::hint::black_box` or an iterator's `next`. `backtrace` still lists that inlined frame, but the `*` marks the function from the stop line, because that is the frame you most likely want to read. `down` selects the inlined frame.
 
 `locals`, `print`, and `globals` read relative to the selected frame.
 
@@ -79,7 +81,7 @@ ages["ada"]: i32 = 36
 - A map key is an integer (including a negative signed key), `true`, `false`, a `char` such as `'c'`, or a quoted string `"text"` for `&str` and `String` keys.
 - Quoted keys accept the escapes `\n`, `\r`, `\t`, `\0`, `\\`, `\'`, and `\"`.
 
-Map lookup reads target memory and limits how many entries it scans.
+Map lookup reads the map from the program's memory and gives up after scanning a bounded number of entries, so a lookup in a very large map can fail even when the key exists.
 
 ### Looking through pointers
 
@@ -93,7 +95,7 @@ If no local has the name, `print` looks for a static of the main executable, by 
 GREETING (static ferros_walkthrough::GREETING): &str = "hello"
 ```
 
-A name that several statics share is an error that lists each with its address. A static inside an impl method is named after its impl, as `globals` lists it, for example `<crate::Type>::f::NAME`.
+If several statics share the name, `print` reports an error that lists each one with its address; use a longer path to pick one. A static inside an impl method is named after its impl, as `globals` lists it, for example `<crate::Type>::f::NAME`.
 
 <Aside type="note" title="Not supported">
 Function calls and operators are not supported in `print`. There is no `expr` command.

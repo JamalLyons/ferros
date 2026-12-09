@@ -235,22 +235,32 @@ fn line_without_code_reports_the_line_used()
     });
 }
 
-/// Unknown and ambiguous files and functions keep their `SourceLookupError` variant, add
-/// nothing, and leave the session usable. AC4, AC7.
+/// Unknown and ambiguous files and functions keep their `SourceLookupError` variant (with
+/// an unknown `file:line` kept pending for libraries loaded later, #706), add no bad
+/// traps, and leave the session usable. AC4, AC7.
 #[test]
 fn lookup_errors_are_typed_and_leave_the_session_usable()
 {
     harness::run(|t| {
         let fixture = fixture!("symbols");
         let mut d = t.launch(&fixture);
+        // Issue #706: a `file:line` naming a file no loaded image has stays pending.
+        let pending_id = d
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "no_such_file.rs".into(),
+                line: 1,
+            })
+            .expect("unknown file stays pending");
+        let pending_bp = d
+            .logical_breakpoints()
+            .iter()
+            .find(|bp| bp.id == pending_id)
+            .expect("pending breakpoint");
+        assert!(pending_bp.pending.is_some(), "{pending_bp:?}");
+        assert!(pending_bp.sites.is_empty(), "{pending_bp:?}");
+        d.delete_breakpoint(pending_id).expect("delete pending breakpoint");
+
         let cases: Vec<(BreakpointLocation, IsExpected)> = vec![
-            (
-                BreakpointLocation::Line {
-                    file: "no_such_file.rs".into(),
-                    line: 1,
-                },
-                |error| matches!(error, SourceLookupError::UnknownFile { .. }),
-            ),
             (
                 BreakpointLocation::Line {
                     file: "twin.rs".into(),
@@ -285,6 +295,57 @@ fn lookup_errors_are_typed_and_leave_the_session_usable()
         // The session still works: a good breakpoint is set and hit.
         let id = set(&mut d, function("Counter::bump"));
         assert_eq!(continue_to_hit(&mut d).id, id);
+    });
+}
+
+/// Issue #705: in the optimized `inlined_calls` fixture, lines whose code exists only as
+/// inlined call sites (`before_call`, `call_scaled`, `in_scaled`, `after_call`) resolve
+/// directly to those sites instead of sliding to the next line-table row, and stop there
+/// with the expected function and source line.
+#[test]
+fn line_breakpoints_resolve_through_inlined_call_sites()
+{
+    harness::run(|t| {
+        const CASES: &[(&str, &str)] = &[
+            ("before_call", "inlined_calls::caller"),
+            ("call_scaled", "inlined_calls::caller"),
+            ("in_scaled", "inlined_calls::scaled"),
+            ("after_call", "inlined_calls::caller"),
+        ];
+        let fixture = fixture!("inlined_calls");
+        for &(marker, expected_fn) in CASES {
+            let mut d = t.launch(&fixture);
+            let line = fixture.marker_line(marker);
+            let id = set(
+                &mut d,
+                BreakpointLocation::Line {
+                    file: "inlined_calls.rs".into(),
+                    line,
+                },
+            );
+            let resolved = sites(&d, id);
+            assert_eq!(resolved.len(), 1, "{marker}: expected one site, got {resolved:?}");
+            assert_eq!(
+                resolved[0].position.line,
+                Some(line),
+                "{marker}: breakpoint slid away from line {line}: {resolved:?}"
+            );
+            assert_eq!(
+                resolved[0].position.function.as_deref(),
+                Some(expected_fn),
+                "{marker}: {resolved:?}"
+            );
+
+            let hit = continue_to_hit(&mut d);
+            assert_eq!(hit.id, id, "{marker}");
+            assert_eq!(hit.site.position.line, Some(line), "{marker}: {hit:?}");
+            assert_eq!(hit.site.position.function.as_deref(), Some(expected_fn), "{marker}: {hit:?}");
+
+            d.delete_breakpoint(id).expect("delete");
+            d.resume().expect("resume to exit");
+            let end = d.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
+            assert!(matches!(end, StopEvent::Exited { code: 0 }), "{marker}: {end:?}");
+        }
     });
 }
 

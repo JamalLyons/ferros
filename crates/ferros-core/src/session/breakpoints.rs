@@ -79,6 +79,7 @@ use crate::breakpoints::{
     BreakpointEntry, BreakpointId, BreakpointInfo, BreakpointKind, BreakpointPayload, BreakpointRequest, BreakpointState,
 };
 use crate::error::{DebuggerError, Result};
+use crate::symbols::SourceLookupError;
 use crate::types::Address;
 use crate::values::{LogMessage, ValueCondition};
 
@@ -558,16 +559,18 @@ impl Session
 {
     /// Add a logical breakpoint at `location` and insert a trap at each of its sites.
     ///
-    /// With a stopped process the location is resolved immediately and an error adds
-    /// nothing. With no process, a source location is kept pending and resolved when
-    /// a process is launched or attached.
+    /// With a stopped process the location is resolved immediately. A `file:line` location
+    /// naming a file no currently loaded image has (`SourceLookupError::UnknownFile`) is
+    /// kept pending and the dynamic image-load hook is armed so it resolves when a library
+    /// with that file loads; any other lookup error adds nothing. With no process, a source
+    /// location is kept pending and resolved when a process is launched or attached.
     ///
     /// # Errors
     ///
     /// [`DebuggerError::NotStopped`] while running; [`DebuggerError::NotAttached`] for an
-    /// address with no process; [`DebuggerError::SourceLookup`] for an unknown or
-    /// ambiguous file or function, or a line with no code at or after it; the main image's
-    /// symbol-loading error; or an error inserting a trap (as for
+    /// address with no process; [`DebuggerError::SourceLookup`] for an ambiguous file, an
+    /// unknown or ambiguous function, or a line with no code at or after it; the main
+    /// image's symbol-loading error; or an error inserting a trap (as for
     /// [`add_breakpoint`](Self::add_breakpoint); traps already inserted are removed).
     pub fn set_breakpoint(&mut self, location: BreakpointLocation) -> Result<LogicalBreakpointId>
     {
@@ -595,11 +598,16 @@ impl Session
         }
         let (sites, pending) = match self.state {
             super::SessionState::Running => return Err(DebuggerError::NotStopped),
-            super::SessionState::Stopped => {
-                let sites = self.resolve_location(&location)?;
-                self.insert_sites(&sites)?;
-                (sites, None)
-            }
+            super::SessionState::Stopped => match self.resolve_location(&location) {
+                Ok(sites) => {
+                    self.insert_sites(&sites)?;
+                    (sites, None)
+                }
+                Err(error @ DebuggerError::SourceLookup(SourceLookupError::UnknownFile { .. })) => {
+                    (Vec::new(), Some(error.to_string()))
+                }
+                Err(error) => return Err(error),
+            },
             super::SessionState::NotStarted | super::SessionState::Exited => {
                 if matches!(location, BreakpointLocation::Address(_)) {
                     return Err(DebuggerError::NotAttached);
@@ -607,6 +615,7 @@ impl Session
                 (Vec::new(), Some(NO_PROCESS.to_owned()))
             }
         };
+        let is_pending = pending.is_some();
         self.next_logical = self.next_logical.wrapping_add(1);
         let id = LogicalBreakpointId(self.next_logical);
         self.logical.push(LogicalBreakpoint {
@@ -620,6 +629,9 @@ impl Session
             sites,
             pending,
         });
+        if is_pending && self.state == super::SessionState::Stopped {
+            self.sync_image_load_hook();
+        }
         Ok(id)
     }
 
@@ -690,7 +702,16 @@ impl Session
         if self.state == super::SessionState::Stopped {
             let sites = if self.logical[index].pending.is_some() {
                 let location = self.logical[index].location.clone();
-                self.resolve_location(&location)?
+                match self.resolve_location(&location) {
+                    Ok(sites) => sites,
+                    Err(error @ DebuggerError::SourceLookup(SourceLookupError::UnknownFile { .. })) => {
+                        self.logical[index].pending = Some(error.to_string());
+                        self.logical[index].enabled = true;
+                        self.sync_image_load_hook();
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                }
             } else {
                 self.logical[index].sites.clone()
             };

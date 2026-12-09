@@ -180,6 +180,7 @@ impl LineIndex
     {
         let mut index = Self::with_fragments(fragments);
         let mut paths = HashMap::<String, u32>::new();
+        let mut inlined_calls = Vec::new();
         let mut units = dwarf.units();
         loop {
             let header = match units.next() {
@@ -199,9 +200,7 @@ impl LineIndex
                     continue;
                 }
             };
-            if let Err(error) = index.add_unit(dwarf, &unit, &mut paths) {
-                index.skipped.push(SkippedDebugInfo::new(offset, "line program", error));
-            }
+            index.add_unit(dwarf, &unit, offset, &mut paths, &mut inlined_calls);
         }
 
         let mut files = vec![String::new(); paths.len()];
@@ -214,39 +213,75 @@ impl LineIndex
         for sequence in &index.sequences {
             index_statements(&mut index.lines, sequence, &index.boundaries);
         }
+        index.index_inlined_calls(inlined_calls);
         index
     }
 
-    /// Add the sequences of one unit's line program. On a parse error, the sequences
-    /// completed before it are kept.
+    /// Add the sequences and inlined call sites of one unit. On a parse error, the
+    /// sequences and call sites completed before it are kept and the error is recorded in
+    /// `self.skipped`.
     fn add_unit(
         &mut self,
         dwarf: &OwnedDwarf,
         unit: &Unit<OwnedReader>,
+        offset: Option<u64>,
         paths: &mut HashMap<String, u32>,
-    ) -> gimli::Result<()>
+        inlined_calls: &mut Vec<(u32, u32, Range<u64>)>,
+    )
     {
         // DWARF file index -> index into files, for this unit.
         let mut unit_files = HashMap::<u64, u32>::new();
-        let (_, result) = read_sequences(unit, &mut self.sequences, |header, file_index| {
-            let file = match unit_files.get(&file_index) {
-                Some(&file) => file,
-                None => {
-                    let path = header
-                        .file(file_index)
-                        .map(|entry| render_file(dwarf, unit, entry, header))
-                        .transpose()?
-                        .map(|path| normalize_path(&path))
-                        .unwrap_or_default();
-                    let next = u32::try_from(paths.len()).unwrap_or(u32::MAX);
-                    let file = *paths.entry(path).or_insert(next);
-                    unit_files.insert(file_index, file);
-                    file
-                }
-            };
-            Ok(file)
+        let (header, result) = read_sequences(unit, &mut self.sequences, |header, file_index| {
+            resolve_unit_file(dwarf, unit, header, file_index, &mut unit_files, paths)
         });
-        result
+        if let Err(error) = result {
+            self.skipped.push(SkippedDebugInfo::new(offset, "line program", error));
+        }
+        if let Some(header) = header
+            && let Err(error) = read_inlined_calls(dwarf, unit, &header, &mut unit_files, paths, inlined_calls)
+        {
+            self.skipped.push(SkippedDebugInfo::new(offset, "inlined call sites", error));
+        }
+    }
+
+    /// Record inlined call-site start addresses for `(file, line)` pairs that have no
+    /// line-table statement in the same function fragment. Adjacent or overlapping call
+    /// sites on the same line within one fragment (such as chained inlined calls on one
+    /// statement) merge into a single run; non-adjacent copies stay distinct.
+    fn index_inlined_calls(&mut self, mut calls: Vec<(u32, u32, Range<u64>)>)
+    {
+        calls.sort_unstable_by_key(|(file, line, range)| (*file, *line, range.start, range.end));
+        let mut merged: Vec<(u32, u32, Range<u64>)> = Vec::new();
+        for (file, line, range) in calls {
+            let bounds = self.function_bounds(range.start);
+            match merged.last_mut() {
+                Some((prev_file, prev_line, prev_range))
+                    if *prev_file == file
+                        && *prev_line == line
+                        && prev_range.end >= range.start
+                        && self.function_bounds(prev_range.start) == bounds =>
+                {
+                    prev_range.end = prev_range.end.max(range.end);
+                }
+                _ => merged.push((file, line, range)),
+            }
+        }
+        let mut to_insert: Vec<(u32, u32, u64)> = Vec::new();
+        for (file, line, range) in merged {
+            let bounds = self.function_bounds(range.start);
+            let has_line_table_stmt = self.lines[file as usize]
+                .get(&line)
+                .is_some_and(|addresses| addresses.iter().any(|&addr| bounds.contains(&addr)));
+            if !has_line_table_stmt {
+                to_insert.push((file, line, range.start));
+            }
+        }
+        for (file, line, address) in to_insert {
+            let addresses = self.lines[file as usize].entry(line).or_default();
+            if let Err(at) = addresses.binary_search(&address) {
+                addresses.insert(at, address);
+            }
+        }
     }
 
     /// Debug info left out of this index because it could not be parsed.
@@ -361,6 +396,86 @@ impl LineIndex
         let row = sequence.rows.partition_point(|row| row.address <= address).checked_sub(1)?;
         Some((sequence, row))
     }
+}
+
+/// Resolve a unit's DWARF file index to an index in `paths`, caching per unit.
+fn resolve_unit_file(
+    dwarf: &OwnedDwarf,
+    unit: &Unit<OwnedReader>,
+    header: &LineProgramHeader<OwnedReader>,
+    file_index: u64,
+    unit_files: &mut HashMap<u64, u32>,
+    paths: &mut HashMap<String, u32>,
+) -> gimli::Result<u32>
+{
+    if let Some(&file) = unit_files.get(&file_index) {
+        return Ok(file);
+    }
+    let path = header
+        .file(file_index)
+        .map(|entry| render_file(dwarf, unit, entry, header))
+        .transpose()?
+        .map(|path| normalize_path(&path))
+        .unwrap_or_default();
+    let next = u32::try_from(paths.len()).unwrap_or(u32::MAX);
+    let file = *paths.entry(path).or_insert(next);
+    unit_files.insert(file_index, file);
+    Ok(file)
+}
+
+/// Collect `(file, call_line, range)` for every `DW_TAG_inlined_subroutine` DIE in `unit`.
+fn read_inlined_calls(
+    dwarf: &OwnedDwarf,
+    unit: &Unit<OwnedReader>,
+    header: &LineProgramHeader<OwnedReader>,
+    unit_files: &mut HashMap<u64, u32>,
+    paths: &mut HashMap<String, u32>,
+    out: &mut Vec<(u32, u32, Range<u64>)>,
+) -> gimli::Result<()>
+{
+    let unit_ref = gimli::UnitRef::new(dwarf, unit);
+    let mut entries = unit.entries_raw(None)?;
+    while !entries.is_empty() {
+        let offset = entries.next_offset();
+        let Some(abbrev) = entries.read_abbreviation()? else {
+            continue;
+        };
+        if abbrev.tag() == gimli::DW_TAG_inlined_subroutine {
+            let die = unit.entry(offset)?;
+            if let Some(AttributeValue::FileIndex(file_index)) = die.attr_value(gimli::DW_AT_call_file)?
+                && (file_index != 0 || unit.header.version() >= 5)
+                && let Some(call_line) = die
+                    .attr(gimli::DW_AT_call_line)?
+                    .and_then(|attr| attr.udata_value())
+                    .and_then(|value| u32::try_from(value).ok())
+                    .filter(|&value| value != 0)
+            {
+                let mut ranges: Vec<Range<u64>> = super::frames::checked_die_ranges(unit_ref, &die)?
+                    .into_iter()
+                    .filter(|range| range.begin < range.end)
+                    .map(|range| range.begin..range.end)
+                    .collect();
+                if !ranges.is_empty() {
+                    ranges.sort_unstable_by_key(|range| (range.start, range.end));
+                    let entry_pc = die
+                        .attr_value(gimli::DW_AT_entry_pc)?
+                        .and_then(|attr| super::frames::safe_attr_address(dwarf, unit, attr).ok().flatten());
+                    let primary = match entry_pc {
+                        Some(pc) => ranges
+                            .iter()
+                            .find(|range| range.contains(&pc))
+                            .map(|range| pc..range.end)
+                            .unwrap_or_else(|| ranges[0].clone()),
+                        None => ranges[0].clone(),
+                    };
+                    let file = resolve_unit_file(dwarf, unit, header, file_index, unit_files, paths)?;
+                    out.push((file, call_line, primary));
+                }
+            }
+        }
+        entries.skip_attributes(abbrev.attributes())?;
+    }
+    Ok(())
 }
 
 /// Read and collapse rows for one unit. Return the header with any dynamically defined
@@ -1310,5 +1425,106 @@ mod tests
         assert_eq!(lines.function_bounds(0x1018), 0x1010..0x1020);
         assert_eq!(lines.function_bounds(0x1044), 0x1040..0x1050);
         assert_eq!(lines.function_bounds(0x104c), 0x1040..0x1050);
+    }
+
+    /// Issue #705: lines reached only through `DW_TAG_inlined_subroutine` `DW_AT_call_line`
+    /// resolve to their call-site start addresses; adjacent calls on the same line merge,
+    /// non-adjacent inlined copies stay distinct, and lines that already have a line-table
+    /// statement in the same fragment do not gain a duplicate site.
+    #[test]
+    fn inlined_call_sites_resolve_lines_missing_from_line_table()
+    {
+        use gimli::write::{Address, AttributeValue, DwarfUnit, EndianVec, LineProgram, LineString, Sections};
+        use gimli::{
+            DW_AT_call_file, DW_AT_call_line, DW_AT_comp_dir, DW_AT_high_pc, DW_AT_linkage_name, DW_AT_low_pc, DW_AT_name,
+            DW_TAG_inlined_subroutine, DW_TAG_subprogram, LineEncoding, LittleEndian,
+        };
+
+        let mut line_program = LineProgram::new(
+            synthetic::ENCODING,
+            LineEncoding::default(),
+            LineString::String("/w".into()),
+            None,
+            LineString::String("src/main.rs".into()),
+            None,
+        );
+        let dir = line_program.default_directory();
+        let main_file = line_program.add_file(LineString::String("src/main.rs".into()), dir, None);
+        let callee_file = line_program.add_file(LineString::String("src/callee.rs".into()), dir, None);
+        let helper_file = line_program.add_file(LineString::String("src/helper.rs".into()), dir, None);
+
+        // Line table has `main.rs:10` (prologue) at 0x1000 and `main.rs:20` (epilogue) at 0x1020;
+        // everything in between belongs to `callee.rs` in the line table.
+        line_program.begin_sequence(Some(Address::Constant(0x1000)));
+        for &(addr, file, line) in &[
+            (0x1000, main_file, 10),
+            (0x1004, callee_file, 99),
+            (0x1008, callee_file, 100),
+            (0x100c, callee_file, 99),
+            (0x1014, callee_file, 99),
+            (0x1020, main_file, 20),
+        ] {
+            let row = line_program.row();
+            row.address_offset = addr - 0x1000;
+            row.file = file;
+            row.line = line;
+            row.is_statement = true;
+            line_program.generate_row();
+        }
+        line_program.end_sequence(0x28);
+
+        let mut unit = DwarfUnit::new(synthetic::ENCODING);
+        unit.unit.line_program = line_program;
+        let root = unit.unit.root();
+        unit.unit
+            .get_mut(root)
+            .set(DW_AT_comp_dir, AttributeValue::String("/w".into()));
+        let sub = unit.unit.add(root, DW_TAG_subprogram);
+        {
+            let die = unit.unit.get_mut(sub);
+            die.set(DW_AT_name, AttributeValue::String("caller".into()));
+            die.set(DW_AT_linkage_name, AttributeValue::String("caller".into()));
+            die.set(DW_AT_low_pc, AttributeValue::Address(Address::Constant(0x1000)));
+            die.set(DW_AT_high_pc, AttributeValue::Udata(0x28));
+        }
+        let add_inline = |unit: &mut DwarfUnit, file: gimli::write::FileId, line: u64, start: u64, size: u64| {
+            let id = unit.unit.add(sub, DW_TAG_inlined_subroutine);
+            let die = unit.unit.get_mut(id);
+            die.set(DW_AT_call_file, AttributeValue::FileIndex(Some(file)));
+            die.set(DW_AT_call_line, AttributeValue::Udata(line));
+            die.set(DW_AT_low_pc, AttributeValue::Address(Address::Constant(start)));
+            die.set(DW_AT_high_pc, AttributeValue::Udata(size));
+        };
+        // Two adjacent inlined calls on `main.rs:12` -> should merge to a single site at 0x1004.
+        add_inline(&mut unit, main_file, 12, 0x1004, 4);
+        add_inline(&mut unit, main_file, 12, 0x1008, 4);
+        // Two non-adjacent inlined copies of `helper.rs:5` (a file with no line-table rows) -> both kept.
+        add_inline(&mut unit, helper_file, 5, 0x100c, 4);
+        add_inline(&mut unit, helper_file, 5, 0x1014, 4);
+        // An inlined call on `main.rs:10` (already has a line-table statement at 0x1000) -> no duplicate site.
+        add_inline(&mut unit, main_file, 10, 0x1018, 4);
+
+        let mut dwarf_write = gimli::write::Dwarf::new();
+        dwarf_write.units.add(unit.unit);
+        let mut sections = Sections::new(EndianVec::new(LittleEndian));
+        dwarf_write.write(&mut sections).expect("write");
+        let mut bytes = std::collections::HashMap::new();
+        sections
+            .for_each(|id, section| {
+                bytes.insert(id, section.slice().to_vec());
+                Ok::<_, gimli::Error>(())
+            })
+            .expect("collect");
+        let dwarf = synthetic::TestDwarf { sections: bytes }.load();
+        let functions = super::super::functions::FunctionIndex::build(&dwarf);
+        let index = LineIndex::build(&dwarf, functions.fragments());
+        assert!(index.skipped().is_empty(), "{:?}", index.skipped());
+
+        let main_id = index.resolve_file("main.rs").expect("main.rs");
+        assert_eq!(index.lines[main_id as usize].get(&12), Some(&vec![0x1004]));
+        assert_eq!(index.lines[main_id as usize].get(&10), Some(&vec![0x1000]));
+
+        let helper_id = index.resolve_file("helper.rs").expect("helper.rs");
+        assert_eq!(index.lines[helper_id as usize].get(&5), Some(&vec![0x100c, 0x1014]));
     }
 }

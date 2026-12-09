@@ -22,9 +22,9 @@
 # A library a dlopen call loads: markers in fixtures/dlopen_lib/main.rs and lib.rs.
 dlopen_lib after_dlopen
 dlopen_lib before_dlopen
-dlopen_lib call_loaded skip: ferros cannot set a line breakpoint in a library before it loads (#706)
+dlopen_lib call_loaded
 dlopen_lib call_loaded_entry
-dlopen_lib in_loaded skip: ferros cannot set a line breakpoint in a library before it loads (#706)
+dlopen_lib in_loaded
 
 caught_panic after_catch
 caught_panic call_inner
@@ -112,9 +112,9 @@ recursion recurse
 
 # A library linked at launch: markers in fixtures/shared_lib/main.rs and lib.rs.
 shared_lib before_call
-shared_lib call_exported skip: ferros cannot set a line breakpoint in a library before it loads (#706)
+shared_lib call_exported
 shared_lib call_library
-shared_lib in_exported skip: ferros cannot set a line breakpoint in a library before it loads (#706)
+shared_lib in_exported
 
 # A self-raised SIGUSR1, passed to the handler: the line after it returns.
 signal_handler after_signal pass=SIGUSR1 -- --step-resume

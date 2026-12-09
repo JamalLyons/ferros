@@ -75,7 +75,7 @@ ferros launch --json -c 'break main' -c continue -c locals -c quit ./target/debu
 ferros attach --json --batch script.ferros <pid>
 ```
 
-Emits an initial `"launched"` (or `"attached"`) event, interleaved `"output"` events, and one `"response"` or `"error"` JSON line per command. Resuming commands (`run`, `continue`, `next`, `step`, `finish`, `stepi`) wait for the stop and return `"type": "stop"`. Exits `0` if every command succeeded, `1` otherwise.
+Emits an initial `"launched"` (or `"attached"`) event, interleaved `"output"` (and logpoint `"log"`) events, and one `"response"` or `"error"` JSON line per command. Resuming commands (`run`, `continue`, `next`, `step`, `finish`, `stepi`) and `kill` wait for the stop and return `"type": "stop"`. Exits `0` if every command succeeded, `1` otherwise.
 
 ### Interactive JSON-lines (`--json` without `--batch`/`--command`)
 
@@ -107,7 +107,7 @@ ferros rpc attach <pid>
 - **Request:** `{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:10"}}`, or with structured arguments `{"jsonrpc":"2.0","id":1,"method":"break","params":{"file":"src/main.rs","line":10}}` (also `memory` `{"address","length"}`, `backtrace` `{"limit"}`, `delete`/`enable`/`disable` `{"id"}`, `print` `{"path"}`, `expand_value` `{"handle","start","count"}`; see the interface layer doc for every field).
 - **Response:** `{"jsonrpc":"2.0","id":1,"result":{"version":1,"type":"breakpoint","data":{...}}}`
 - **Notification (no `id`):** `{"jsonrpc":"2.0","method":"interrupt"}` — executes with no reply; any stop it causes arrives as an `event/stopped` notification.
-- **Event notification:** `{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint",...}}` (and `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`).
+- **Event notification:** `{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint",...}}` (and `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`, and `event/log` for a logpoint hit).
 - **Error response:** `{"jsonrpc":"2.0","id":9,"error":{"code":-32008,"message":"No breakpoint with id 99","data":{"version":1,"code":"breakpoint_not_found","detail":{"breakpoint_id":99}}}}`
 
 In both interactive JSON-lines and `ferros rpc`, resuming commands (`continue`, `run` from entry, `next`, `step`, `finish`, `stepi`) return a `status` payload (`"state": "running"`) immediately, and the eventual stop arrives asynchronously as a `stopped` or `exited` event. While running, `status` and breakpoint edits (`break`, `delete`, `enable`, `disable`) are served live; `interrupt` with an `id` waits for and answers with the `stop` it caused. A malformed line returns a `parse_error` (`-32700`) and the session continues.

@@ -303,3 +303,156 @@ fn read_and_write_near_u64_max_return_not_found()
         }
     });
 }
+
+/// Launch `values_basic` under a controller with `options` and stop at `format_locals`.
+/// Keep the returned tag alive while the process is used: dropping it kills the process.
+fn controller_at_format_locals(
+    t: &harness::TestContext,
+    options: ferros_controller::ControllerOptions,
+) -> (ferros_controller::Controller, harness::Tag, ferros_core::ThreadId, u32)
+{
+    use std::time::Duration;
+
+    use ferros_controller::{Controller, ControllerEvent, ResumeMode, Target};
+    use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent};
+
+    let fixture = fixture!("values_basic");
+    let line = fixture.marker_line("format_locals");
+    let controller = Controller::spawn(ferros_macos::new_session().expect("session"), options).expect("spawn");
+    let tag = t.tag();
+    controller
+        .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+        .expect("launch values_basic");
+    controller
+        .set_breakpoint(BreakpointLocation::Line {
+            file: "values_basic.rs".to_owned(),
+            line,
+        })
+        .expect("break at format_locals");
+    controller.resume(ResumeMode::Continue).expect("resume");
+    let thread = loop {
+        match controller.next_event(Some(Duration::from_secs(5))).expect("controller alive") {
+            Some(ControllerEvent::Stopped(StopEvent::Breakpoint { thread, .. })) => break thread,
+            Some(ControllerEvent::Continued { .. } | ControllerEvent::Output(_)) => {}
+            other => panic!("expected the breakpoint stop, got {other:?}"),
+        }
+    };
+    (controller, tag, thread, line)
+}
+
+/// The controller writes memory and registers and reads them back, lists memory regions,
+/// symbolicates the pc and toggles scheduler locking (issue #662).
+#[test]
+fn controller_writes_memory_and_registers_and_reads_them_back()
+{
+    use ferros_controller::{ControllerOptions, Evaluation, ValueOrigin};
+    use ferros_core::values::Path;
+
+    harness::run(|t| {
+        let (controller, _tag, thread, line) = controller_at_format_locals(t, ControllerOptions::default());
+        let evaluate = |text: &str| match controller.evaluate(Path::parse(text).expect("path")).expect("evaluate") {
+            Evaluation::Value(value) => value,
+            other => panic!("{text}: {other:?}"),
+        };
+
+        // A projected path is named by the whole path.
+        let count = evaluate("nested.inner.count");
+        assert_eq!((count.name.as_str(), count.text.as_str()), ("nested.inner.count", "-4"));
+
+        // Memory: overwrite `number` and read it back raw and as a value.
+        let number = evaluate("number");
+        assert_eq!(number.text, "-17");
+        let ValueOrigin::Local { address: Some(at) } = number.origin else {
+            panic!("number is not in memory: {number:?}");
+        };
+        let regions = controller.memory_regions().expect("memory regions");
+        assert!(
+            regions
+                .iter()
+                .any(|region| region.start <= at && at < region.end && region.permissions.starts_with("rw")),
+            "no writable region holds {at}: {regions:?}"
+        );
+        controller
+            .write_memory(at, 99_i32.to_le_bytes().to_vec())
+            .expect("write number");
+        assert_eq!(controller.read_memory(at, 4).expect("read number"), 99_i32.to_le_bytes());
+        assert_eq!(evaluate("number").text, "99");
+
+        // Registers: the selected thread, then by thread id.
+        let original = controller.registers().expect("registers");
+        let mut changed = original.clone();
+        changed.general[9] = 0x1234_5678_9abc_def0;
+        controller.write_registers(changed.clone()).expect("write registers");
+        assert_eq!(controller.registers().expect("registers").general, changed.general);
+        changed.general[10] = 0x0fed_cba9_8765_4321;
+        controller
+            .write_thread_registers(thread, changed.clone())
+            .expect("write thread registers");
+        assert_eq!(
+            controller.thread_registers(thread).expect("registers").general,
+            changed.general
+        );
+        controller.write_registers(original.clone()).expect("restore registers");
+        assert_eq!(controller.registers().expect("registers").general, original.general);
+
+        // Symbols and source position of the pc.
+        let position = controller.source_position(original.pc).expect("source position");
+        assert_eq!(position.line, Some(line), "{position:?}");
+        assert!(
+            position.function.as_deref().is_some_and(|f| f.ends_with("formatted_samples")),
+            "{position:?}"
+        );
+        let symbols = controller
+            .symbolicate(original.pc)
+            .expect("symbolicate")
+            .expect("symbols at the pc");
+        assert!(
+            symbols
+                .frames
+                .iter()
+                .any(|frame| frame.symbol.display_name().contains("formatted_samples")),
+            "{symbols:?}"
+        );
+
+        // Scheduler locking.
+        assert!(!controller.scheduler_locking().expect("locking"));
+        controller.set_scheduler_locking(true).expect("lock");
+        assert!(controller.scheduler_locking().expect("locking"));
+    });
+}
+
+/// Values render with `ControllerOptions::format`, and one request can override it
+/// (issue #662).
+#[test]
+fn controller_format_options_apply_by_default_and_per_request()
+{
+    use ferros_controller::{ControllerOptions, Evaluation, FormatOptions};
+    use ferros_core::values::Path;
+
+    harness::run(|t| {
+        let four = FormatOptions {
+            max_depth: 8,
+            max_elements: 4,
+        };
+        let (controller, _tag, _, _) = controller_at_format_locals(t, ControllerOptions::new().format(four));
+        let path = || Path::parse("large_array").expect("path");
+        let text = |evaluation: Evaluation| match evaluation {
+            Evaluation::Value(value) => value.text,
+            other => panic!("large_array: {other:?}"),
+        };
+        assert_eq!(text(controller.evaluate(path()).expect("evaluate")), "[42, 42, 42, 42, ...]");
+        let locals = controller.locals().expect("locals");
+        let local = locals
+            .iter()
+            .find(|value| value.name == "large_array")
+            .expect("large_array local");
+        assert_eq!(local.text, "[42, 42, 42, 42, ...]");
+        let two = FormatOptions { max_elements: 2, ..four };
+        assert_eq!(
+            text(controller.evaluate_with(path(), two).expect("evaluate")),
+            "[42, 42, ...]"
+        );
+        // The override is for that request only.
+        assert_eq!(text(controller.evaluate(path()).expect("evaluate")), "[42, 42, 42, 42, ...]");
+    });
+}

@@ -507,6 +507,36 @@ fn each_typed_inspection_request_is_served()
     assert_eq!(controller.breakpoints().expect("list")[0].hit_count, 1);
 }
 
+/// Issue #662: scheduler locking is set through the controller and reaches the session,
+/// and a format override is refused on a request that renders no values.
+#[test]
+fn scheduler_locking_and_format_overrides_are_served()
+{
+    use ferros_controller::{FormatOptions, Response};
+
+    let mock = mock();
+    let controller = spawn(&mock, Vec::new());
+    assert!(!controller.scheduler_locking().expect("locking"));
+    controller.set_scheduler_locking(true).expect("lock");
+    assert!(controller.scheduler_locking().expect("locking"));
+    assert!(controller.with_session(|session| session.scheduler_locking()).expect("task"));
+    let refused = controller.request(Request::WithFormat {
+        format: FormatOptions::default(),
+        request: Box::new(Request::Status),
+    });
+    assert!(matches!(refused, Err(DebuggerError::InvalidArgument(_))), "{refused:?}");
+    // A wrapped request that renders values is served as itself (here: no process yet).
+    let locals = controller.request(Request::WithFormat {
+        format: FormatOptions::default(),
+        request: Box::new(Request::Locals),
+    });
+    assert!(matches!(locals, Err(DebuggerError::NotAttached)), "{locals:?}");
+    assert!(matches!(
+        controller.request(Request::SchedulerLocking),
+        Ok(Response::SchedulerLocking(true))
+    ));
+}
+
 /// Issue #454: a formal parameter is reported as an argument and a local as a local,
 /// and a value in memory carries its runtime address (a register-resident one has none).
 #[test]

@@ -183,10 +183,13 @@
 //!   `LogicalBreakpoint`, `LogicalBreakpointId`, `LogpointMessage`, `ValueCondition`,
 //!   `CompareOp`, `LogMessage`.
 //! - Frames, registers and memory: `StackFrame`, `StackTrace`, `FrameId`, `FrameKind`,
-//!   `FrameRegisters`, `Registers`, `Architecture`, `Address`.
+//!   `FrameRegisters`, `Registers`, `Architecture`, `Address`, `MemoryRegion`,
+//!   `MemoryRegionId`.
+//! - Symbols ([`Request::Symbolicate`]): `Symbolication`, `SymbolFrame`.
 //! - Images: `LoadedImage`, `ImageRole`, `BuildIdentity`.
 //! - Values: `Path`, `PathError`, `ValueHandle`, `ValueNode`, `ValueChildren`, `ChildKind`,
-//!   and `MAX_PAGE` (the most children one [`Request::ExpandValue`] returns).
+//!   `FormatOptions`, and `MAX_PAGE` (the most children one [`Request::ExpandValue`]
+//!   returns).
 //!
 //! All of these but `RecordingBackend` (behind `ferros-core`'s `record` feature) are
 //! re-exported here.
@@ -227,10 +230,11 @@ pub use ferros_core::backend::{CaptureEndpoints, CapturedStream, StdioCapture, S
 // in this API" list above.
 pub use ferros_core::{
     Address, Architecture, BackendError, BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, ChildKind,
-    CompareOp, DebuggerError, DetachMode, Environment, FaultKind, FrameId, FrameKind, FrameRegisters, HitCondition,
-    ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_PAGE, Path,
-    PathError, ProcessGroup, ProcessId, ProcessOwnership, Registers, Result, Session, SessionState, SourcePosition,
-    StackFrame, StackTrace, StdioSpec, StopEvent, ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode,
+    CompareOp, DebuggerError, DetachMode, Environment, FaultKind, FormatOptions, FrameId, FrameKind, FrameRegisters,
+    HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage,
+    MAX_PAGE, MemoryRegion, MemoryRegionId, Path, PathError, ProcessGroup, ProcessId, ProcessOwnership, Registers, Result,
+    Session, SessionState, SourcePosition, StackFrame, StackTrace, StdioSpec, StopEvent, SymbolFrame, Symbolication,
+    ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

@@ -25,6 +25,8 @@
 
 pub(crate) mod compact_unwind;
 pub mod debuginfo;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 pub mod image;
 pub(crate) mod symtab;
 

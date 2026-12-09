@@ -415,7 +415,25 @@ pub(crate) fn open(
 ) -> Result<(ImageContents, Option<DebugInfoRetry>)>
 {
     let bytes = fs::read(path)?;
-    let data = image_slice(path, &bytes, target)?;
+    parse_image(path, &bytes, load_address, target, |file| {
+        image_debug_info(path, file, options)
+    })
+}
+
+/// [`open`] over the file's `bytes`, with `debug` reading the DWARF of the parsed image
+/// (the slice `target` names, for a universal file).
+///
+/// # Errors
+/// As [`open`], except that nothing is read from the file system here.
+pub(crate) fn parse_image<'data>(
+    path: &Path,
+    bytes: &'data [u8],
+    load_address: u64,
+    target: Option<&SliceIdentity>,
+    debug: impl FnOnce(&object::File<'data>) -> (Result<DebugSections>, Option<DebugInfoRetry>),
+) -> Result<(ImageContents, Option<DebugInfoRetry>)>
+{
+    let data = image_slice(path, bytes, target)?;
     let file = object::File::parse(data)
         .map_err(|err| DebuggerError::InvalidArgument(format!("failed to parse {}: {err}", path.display())))?;
 
@@ -446,7 +464,7 @@ pub(crate) fn open(
         .map(|section| Box::new(CompactUnwind::new(section.data, load_address)) as Box<_>);
     let eh_frame = section_data(&file, &[".eh_frame", "__eh_frame"])?;
     let eh_frame_hdr = section_data(&file, &[".eh_frame_hdr", "__eh_frame_hdr"])?;
-    let (debug, retry_debug) = image_debug_info(path, &file, options);
+    let (debug, retry_debug) = debug(&file);
     Ok((
         ImageContents {
             architecture,
@@ -505,7 +523,7 @@ fn companion_sections(
 }
 
 /// The source DWARF and `__debug_frame` of a file containing debug information.
-fn debug_sections(debug_file: &object::File<'_>) -> Result<DebugSections>
+pub(crate) fn debug_sections(debug_file: &object::File<'_>) -> Result<DebugSections>
 {
     let mut dwarf = HashMap::new();
     for &id in DWARF_SECTIONS {

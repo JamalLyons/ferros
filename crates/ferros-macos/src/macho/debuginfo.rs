@@ -45,7 +45,7 @@ impl Default for DebugInfoOptions
     }
 }
 
-fn has_dwarf(file: &object::File<'_>) -> bool
+pub(crate) fn has_dwarf(file: &object::File<'_>) -> bool
 {
     [
         [".debug_info", "__debug_info"],

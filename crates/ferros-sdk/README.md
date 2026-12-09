@@ -10,6 +10,14 @@ Host-native facade crate for embedding Ferros ([ADR 0002](../../docs/adr/0002-ho
 - `native_session()` — construct a host-native `Session`.
 - `native_stdio_capture()` — construct a host-native `StdioCapture`.
 
+Depend on the crate by path from another package:
+
+```toml
+ferros-sdk = { path = "path/to/ferros/crates/ferros-sdk" }
+```
+
+On macOS, sign the calling binary with the debugger entitlement or `start` returns `DebuggerError::PermissionDenied`. From the ferros repository root, `just sign-debugger path/to/your-binary`. `cargo build` replaces the signature, so sign again after every rebuild.
+
 ## Example
 
 See [`examples/inspect_locals.rs`](examples/inspect_locals.rs):

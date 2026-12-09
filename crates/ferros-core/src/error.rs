@@ -212,6 +212,12 @@ pub enum DebuggerError
     #[error("the controller thread has stopped")]
     ControllerStopped,
 
+    /// A breakpoint edit was sent while a step runs, and the controller is set to refuse
+    /// such edits rather than hold them until the step stops. Nothing was changed; wait
+    /// for the step's stop, or interrupt it, and send the edit again.
+    #[error("cannot edit breakpoints while a step runs")]
+    EditDuringStep,
+
     /// An error reported by a [`Backend`](crate::backend::Backend), kept as is. A process
     /// that does not exist is [`BackendError::NotFound`]; any other operating-system
     /// failure is [`BackendError::Os`], with its raw code.
@@ -270,6 +276,7 @@ impl DebuggerError
                 count: *count,
             },
             Self::ControllerStopped => Self::ControllerStopped,
+            Self::EditDuringStep => Self::EditDuringStep,
             Self::Backend(error) => Self::Backend(error.clone()),
             Self::SourceLookup(error) => Self::SourceLookup(error.clone()),
         }

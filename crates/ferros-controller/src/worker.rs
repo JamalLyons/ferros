@@ -4,9 +4,10 @@
 //! here: [`Session::wait`] owns hit counts, trap step-over, source-line plans, and
 //! concurrent-stop draining, so swallowed hits never reach the worker and never publish
 //! `Continued`/`Stopped` pairs. Modifying a breakpoint's hit condition, value condition
-//! or log message is treated as a breakpoint edit (interrupted quietly while running,
-//! held across steps). Logpoint messages the session rendered are published as
-//! [`ControllerEvent::Log`] after each wait, and before any stop.
+//! or log message is treated as a breakpoint edit (interrupted quietly while running;
+//! during a step, held until it stops or refused, per [`ControllerOptions::step_edits`]).
+//! Logpoint messages the session rendered are published as [`ControllerEvent::Log`]
+//! after each wait, and before any stop.
 
 use std::collections::VecDeque;
 #[cfg(any(test, feature = "test-util"))]
@@ -20,7 +21,10 @@ use ferros_core::session::{ProcessOwnership, Session, SessionState};
 
 use super::events::EventSender;
 use super::stdio::{OutputStream, Readers};
-use super::{ControllerEvent, ControllerOptions, Message, Released, Request, Response, ResumeMode, Status, Target, inspect};
+use super::{
+    ControllerEvent, ControllerOptions, Message, Released, Request, Response, ResumeMode, Status, StepEditPolicy, Target,
+    inspect,
+};
 
 /// Most requests already queued that the worker serves after one wait slice before it
 /// waits again, so a stream of requests cannot hold back the program's stop.
@@ -172,11 +176,19 @@ impl Worker
     {
         match message {
             Message::Request(request, reply) => {
-                // A step keeps running. The edit is applied when its stop arrives,
-                // before that stop is published; answering waits until then.
+                // A step keeps running. Under `Hold` the edit is applied when its stop
+                // arrives, before that stop is published, and answering waits until
+                // then; under `Reject` it is refused at once and changes nothing.
                 if self.hold_step_edit(&request) {
-                    self.deferred.push_back(Message::Request(request, reply));
-                    self.idle_until = Instant::now();
+                    match self.options.step_edits {
+                        StepEditPolicy::Hold => {
+                            self.deferred.push_back(Message::Request(request, reply));
+                            self.idle_until = Instant::now();
+                        }
+                        StepEditPolicy::Reject => {
+                            let _ = reply.send(Err(DebuggerError::EditDuringStep));
+                        }
+                    }
                     return Flow::Continue;
                 }
                 let answer = self.serve(*request);
@@ -198,7 +210,8 @@ impl Worker
         self.running && !self.user_interrupt && self.resume_mode.is_some_and(is_step)
     }
 
-    /// Whether `request` is a breakpoint edit that must wait for an in-progress step.
+    /// Whether `request` is a breakpoint edit sent during an in-progress step, which
+    /// [`ControllerOptions::step_edits`] holds or rejects.
     fn hold_step_edit(&self, request: &Request) -> bool
     {
         self.holding_step_edits() && super::breakpoints::is_edit(request)

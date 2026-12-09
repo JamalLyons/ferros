@@ -309,7 +309,8 @@ fn debugger_code(error: &DebuggerError) -> (ErrorCode, ErrorDetail)
         DebuggerError::ImageMapping { path: file, .. } => return (ErrorCode::ImageMapping, path(file)),
         DebuggerError::SymbolLoad { path: file, .. } => return (ErrorCode::SymbolLoad, path(file)),
         DebuggerError::NotAttached => ErrorCode::NotAttached,
-        DebuggerError::NotStopped => ErrorCode::NotStopped,
+        // An edit refused during a step is a request that needs the process stopped.
+        DebuggerError::NotStopped | DebuggerError::EditDuringStep => ErrorCode::NotStopped,
         DebuggerError::BreakpointIdNotFound(id) => {
             return (
                 ErrorCode::BreakpointNotFound,

@@ -44,7 +44,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use ferros_controller::Target;
-use ferros_controller::{Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture};
+use ferros_controller::{
+    Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture, StepEditPolicy,
+};
 use ferros_core::backend::ProcessGroup;
 use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent};
 use ferros_protocol::payloads::Quit;
@@ -102,6 +104,11 @@ impl Debugger
     /// Returns the debugger and the line to print (`launched process <pid>` or
     /// `attached to process <pid>`).
     ///
+    /// A breakpoint edit sent while a step runs is refused
+    /// ([`StepEditPolicy::Reject`]): the request loop ([`crate::rpc`]) serves one request
+    /// at a time and must still answer `interrupt` and `quit`. The command loop waits for
+    /// each step's stop, so it never sends one.
+    ///
     /// # Errors
     ///
     /// The launch or attach error of the session.
@@ -114,6 +121,7 @@ impl Debugger
     {
         let options = ControllerOptions {
             suppress_on_continue: terminal_signals.suppress_on_continue.to_vec(),
+            step_edits: StepEditPolicy::Reject,
             ..ControllerOptions::default()
         };
         let controller = match capture {

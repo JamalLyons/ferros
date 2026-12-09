@@ -10,7 +10,7 @@
 //! In source order:
 //!
 //! - `---- Constants ----`: `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`.
-//! - `---- Spawn and status ----`: `Target`, `ControllerOptions`, `ResumeMode`, `Released`,
+//! - `---- Spawn and status ----`: `Target`, `ControllerOptions`, `StepEditPolicy`, `ResumeMode`, `Released`,
 //!   `BreakpointSpec`, `BreakpointEdits`, `Status`, `SessionTask`.
 //! - `---- Requests, responses and events ----`: `Request`, `Stamped`, `Response`,
 //!   `ControllerEvent`.
@@ -86,6 +86,30 @@ pub struct ControllerOptions
     /// runs on the worker or stdio reader thread. Can also be replaced or cleared after
     /// spawn with [`Controller::set_event_wake`].
     pub event_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// What the worker does with a breakpoint edit sent while a step it started still
+    /// runs. Default [`StepEditPolicy::Hold`].
+    pub step_edits: StepEditPolicy,
+}
+
+/// What a [`Controller`] does with a breakpoint edit (set, delete, enable, disable, a
+/// condition or log message, break-on-panic) sent while a step runs: a source step or
+/// [`ResumeMode::StepInstruction`] whose stop has not been published and that no
+/// [`Request::Interrupt`] has cut short. Under [`ResumeMode::Continue`] an edit is always
+/// applied at once (the program is interrupted quietly and resumed).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StepEditPolicy
+{
+    /// Keep the step running and apply the edit when it stops, before that stop is
+    /// published. The edit's answer waits until then, so a caller that waits for it
+    /// serves nothing else meanwhile; a step over a call that blocks may never stop.
+    /// Requests that are not edits are still served while the edit is held.
+    #[default]
+    Hold,
+    /// Refuse the edit at once with [`DebuggerError::EditDuringStep`], leaving the step
+    /// and the breakpoints as they were. For a front end that serves one request at a
+    /// time and must keep answering an interrupt or a disconnect while the step runs.
+    Reject,
 }
 
 impl fmt::Debug for ControllerOptions
@@ -98,6 +122,7 @@ impl fmt::Debug for ControllerOptions
             .field("output_drain_timeout", &self.output_drain_timeout)
             .field("max_queued_output_bytes", &self.max_queued_output_bytes)
             .field("event_wake", &self.event_wake.as_ref().map(|_| ".."))
+            .field("step_edits", &self.step_edits)
             .finish()
     }
 }
@@ -112,6 +137,7 @@ impl Default for ControllerOptions
             output_drain_timeout: stdio::OUTPUT_DRAIN_TIMEOUT,
             max_queued_output_bytes: DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
             event_wake: None,
+            step_edits: StepEditPolicy::Hold,
         }
     }
 }

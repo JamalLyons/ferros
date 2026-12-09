@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
+use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, StepEditPolicy, Target};
 use ferros_core::backend::{DetachMode, Environment, ProcessGroup, StdioSpec};
 use ferros_core::{LaunchSpec, ProcessId, SessionState};
 use ferros_protocol::dap::{
@@ -159,6 +159,9 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
     let options = ControllerOptions {
         suppress_on_continue: crate::platform::terminal_signals().suppress_on_continue.to_vec(),
         event_wake: server.event_wake.clone(),
+        // This thread serves one request at a time and must still answer `pause` and
+        // `disconnect` while a step runs, so an edit then is refused, not held.
+        step_edits: StepEditPolicy::Reject,
         ..ControllerOptions::default()
     };
     let launched = matches!(target, Target::Launch(_));

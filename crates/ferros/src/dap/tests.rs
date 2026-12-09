@@ -1421,10 +1421,8 @@ fn stack_trace_page_at_the_unwind_cap_is_empty()
     assert!(traces[1]["body"].get("totalFrames").is_none(), "{:?}", traces[1]);
 }
 
-/// Once a step's stop is forwarded the step is over: `stepping` is cleared, and a
-/// breakpoint edit runs. (`edit_during_step` also checks that the program runs, so the
-/// flag is asserted directly: a stale flag would refuse an edit the moment the program
-/// ran again for any other reason.)
+/// Once a step has stopped the step is over, and a breakpoint edit runs: the
+/// controller refuses edits only while the step it started still runs.
 #[test]
 fn a_breakpoint_edit_after_a_step_stops_succeeds()
 {
@@ -1446,7 +1444,6 @@ fn a_breakpoint_edit_after_a_step_stops_succeeds()
     send(&mut server, "launch", json!({"program": "/bin/prog", "stopOnEntry": true}));
     send(&mut server, "configurationDone", Value::Null);
     send(&mut server, "next", json!({"threadId": 7}));
-    assert!(server.stepping, "{:#?}", frames(&output));
 
     mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1458,7 +1455,6 @@ fn a_breakpoint_edit_after_a_step_stops_succeeds()
         server.forward_events().expect("forward");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(!server.stepping, "the forwarded stop ends the step");
 
     send(
         &mut server,

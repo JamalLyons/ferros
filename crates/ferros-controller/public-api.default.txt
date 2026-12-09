@@ -192,6 +192,9 @@ pub ferros_controller::ResumeMode::StepOut
 pub ferros_controller::ResumeMode::StepOutThread(ferros_core::types::process::ThreadId)
 pub ferros_controller::ResumeMode::StepOver
 pub ferros_controller::ResumeMode::StepOverThread(ferros_core::types::process::ThreadId)
+#[non_exhaustive] pub enum ferros_controller::StepEditPolicy
+pub ferros_controller::StepEditPolicy::Hold
+pub ferros_controller::StepEditPolicy::Reject
 pub enum ferros_controller::Target
 pub ferros_controller::Target::Attach(ferros_core::types::process::ProcessId)
 pub ferros_controller::Target::Launch(ferros_core::backend::types::LaunchSpec)
@@ -281,6 +284,7 @@ pub struct ferros_controller::ControllerOptions
 pub ferros_controller::ControllerOptions::event_wake: core::option::Option<alloc::sync::Arc<(dyn core::ops::function::Fn() + core::marker::Send + core::marker::Sync)>>
 pub ferros_controller::ControllerOptions::max_queued_output_bytes: usize
 pub ferros_controller::ControllerOptions::output_drain_timeout: core::time::Duration
+pub ferros_controller::ControllerOptions::step_edits: ferros_controller::StepEditPolicy
 pub ferros_controller::ControllerOptions::suppress_on_continue: alloc::vec::Vec<i32>
 pub ferros_controller::ControllerOptions::wait_slice: core::time::Duration
 impl core::default::Default for ferros_controller::ControllerOptions

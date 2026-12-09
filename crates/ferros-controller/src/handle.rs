@@ -1011,8 +1011,11 @@ impl Interrupter
 
 /// Sends any [`Request`] from another thread; events still go to the [`Controller`].
 /// Cloneable. Requests from every handle are served in the order they arrive. A
-/// breakpoint edit held for an in-progress step is the exception: it is applied when
-/// that step stops, and requests that are not edits are still served while it runs.
+/// breakpoint edit held for an in-progress step ([`StepEditPolicy::Hold`]) is the
+/// exception: it is applied when that step stops, and requests that are not edits are
+/// still served while it runs.
+///
+/// [`StepEditPolicy::Hold`]: crate::StepEditPolicy::Hold
 #[derive(Clone)]
 pub struct Requester
 {

@@ -50,7 +50,7 @@ Interactive: `ferros launch $BIN [-- <args>]`. Batch: `ferros launch --batch <fi
 | R16 | Value condition | `help break` (Condition grammar) | `break main.rs:<L:HITS> if step == 7` | One stop, `step` = 7, `print *running` = 42 | | |
 | R17 | Bad condition is a clear error | `help break` | `break main.rs:<L:HITS> if step +` | Rejected with a parser message, no breakpoint added | | |
 | R18 | Logpoint | `help break` (`log` clause) | `break main.rs:<L:LOG> log "step={step} running={*running}"`, `continue` | 10 lines `log <id>: step=N running=M`, no stop; ends `step=9 running=90`; exits 0 | | |
-| R19 | Breakpoint in a linked shared library | `help break` ("shared libraries with debug info"); breakpoints.mdx | `images`; `break dx_shared_checksum`; `break shared.rs:<L:SHARED>` | `images` lists `libdx_shared.dylib` at the entry stop; the breakpoint line ends ` in libdx_shared.dylib`; stops with `index`, `total` in `locals` | | |
+| R19 | Breakpoint in a linked shared library | `help break` ("shared libraries with debug info"); breakpoints.mdx | `images`; `break dx_shared_checksum`; `break shared.rs:<L:SHARED>` | `images` at the entry stop may not list `libdx_shared.dylib` yet (dyld maps it after entry); after `break dx_demo::main`, `continue` it does; the breakpoint line ends ` in libdx_shared.dylib`; stops with `index`, `total` in `locals` | | |
 | R20 | Breakpoint in a dlopen'ed library: pending then resolved | breakpoints.mdx "Breakpoints across runs" covers pending across relaunch only; resolving on an image load (dlopen) is not in docs | at entry: `break plugin.rs:<L:PLUGIN>`, `breakpoints`, `continue` | `breakpoints` shows `pending: <reason>`; `continue` stops in `dx_plugin_transform` with `value` = 14; `images` now lists `libdx_plugin.dylib` | | |
 | R21 | dlopen breakpoint by function name | same | at entry: `break dx_plugin_transform`, `continue` | Pending, then stops in the plugin | | |
 | R22 | `next` over `std::thread::scope` | walkthrough.md (rayon paragraph); stepping.mdx | at `BP-SCOPE-CALL`: `next` | Stops at `BP-AFTER-SCOPE` without hanging; `print total` = 136 | | |
@@ -95,7 +95,7 @@ Interactive: `ferros launch $BIN [-- <args>]`. Batch: `ferros launch --batch <fi
 | L6 | `interrupt` with an id | cli.md ("waits for and answers with the stop") | while running: `{"version":1,"id":9,"command":"interrupt"}` | Response is the `stop` | | |
 | L7 | Malformed line | cli.md ("parse_error") | `{not json` | `parse_error` error envelope; session continues | | |
 | L8 | Typed error | cli.md; ferros-protocol `ErrorCode` | `{"version":1,"id":10,"command":"delete","args":"99"}` | `error` envelope, `code` `breakpoint_not_found` with detail | | |
-| L9 | `kill` / `detach` and exit | cli.md table | `kill` then close stdin | `exited` event; ferros exits | | |
+| L9 | `kill` / `detach` and exit | cli.md table | `kill` then close stdin | the `kill` response carries the final `stop` (interface-layer.md); ferros exits | | |
 | L10 | Leftover processes | AGENTS.md | after L1-L9 | `pgrep -fl dx-demo` prints nothing | | |
 
 ## 5. `ferros rpc` (C3)

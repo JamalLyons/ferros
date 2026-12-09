@@ -389,7 +389,9 @@ fn unevaluable_condition_stops_and_says_why()
 {
     run_with_cli(|t| {
         let fixture = fixture!("inlined_calls");
-        let line = fixture.marker_line("after_call");
+        // Line after `after_call` is `caller`'s closing brace (epilogue), where `start`
+        // has a `DW_OP_entry_value` location that cannot be evaluated.
+        let line = fixture.marker_line("after_call") + 1;
         let condition = format!("break inlined_calls.rs:{line} if start == 4");
         let run = transcript::launch_batch(&t.tag(), &fixture, &[], &[&condition, "continue", "continue"]);
         assert!(run.status.success(), "stderr:\n{}\nstdout:\n{}", run.stderr, run.stdout);

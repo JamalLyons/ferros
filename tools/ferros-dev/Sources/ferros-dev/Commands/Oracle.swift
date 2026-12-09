@@ -75,6 +75,10 @@ enum Oracle {
             + "entry, bottom of the main thread), `_pthread_start` and `_pthread_wqthread` (bottom of a "
             + "pthread and a workqueue thread). lldb stops there; ferros also shows the caller below "
             + "(`thread_start`, `start_wqthread`) when the frame chain reaches it"),
+        ("lldb-virtual-inline", "when lldb stops at the entry of an inlined call site, its virtual inline depth can "
+            + "hide leading `[inlined]` frames that ferros still lists in `backtrace` (while selecting the caller "
+            + "frame); if dropping leading `[inlined]` frames from ferros's backtrace makes both stacks identical, "
+            + "they match"),
         ("uuid-format", "UUIDs are compared as 32 uppercase hex digits: lldb prints them dashed and uppercase, "
             + "ferros as lowercase hex; ferros's unknown/absent build id and lldb's blank UUID both count as none"),
         ("image-order", "images are compared as a set keyed by path: the two debuggers list them in different orders"),
@@ -929,8 +933,14 @@ enum Oracle {
                      fired: inout Set<String>, allowed: inout Set<String>) -> [String] {
         var out: [String] = []
         if ferros.frames != lldb.frames {
-            out.append("backtrace differs (ferros \(ferros.frames.count) frames, lldb \(lldb.frames.count)):")
-            out.append(contentsOf: frameTable(ferros: ferros.frames, lldb: lldb.frames, short: short))
+            let leadingInlined = ferros.frames.prefix(while: \.inlined).count
+            let extra = ferros.frames.count - lldb.frames.count
+            if extra > 0, extra <= leadingInlined, Array(ferros.frames.dropFirst(extra)) == lldb.frames {
+                fired.insert("lldb-virtual-inline")
+            } else {
+                out.append("backtrace differs (ferros \(ferros.frames.count) frames, lldb \(lldb.frames.count)):")
+                out.append(contentsOf: frameTable(ferros: ferros.frames, lldb: lldb.frames, short: short))
+            }
         }
         var lldbByPath: [String: [Image]] = [:]
         for i in lldb.images { lldbByPath[i.path, default: []].append(i) }

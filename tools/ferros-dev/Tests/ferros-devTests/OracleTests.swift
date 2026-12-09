@@ -609,6 +609,35 @@ final class OracleTests: XCTestCase {
         XCTAssertEqual(fired, ["path-canonical"])
     }
 
+    func testLLDBVirtualInlineMatchesWhenOnlyLeadingInlinedFramesDiffer() {
+        let caller = frame("inlined_calls::caller", "/inlined_calls.rs", 30)
+        let main = frame("inlined_calls::main", "/inlined_calls.rs", 37)
+        let inlined = frame("core::hint::black_box::<u64>", "/hint.rs", 491, inlined: true)
+        var fired = Set<String>()
+        var allowed = Set<String>()
+        let diff = Oracle.diff(
+            ferros: Oracle.Capture(frames: [inlined, caller, main], images: []),
+            lldb: Oracle.Capture(frames: [caller, main], images: []),
+            fired: &fired,
+            allowed: &allowed
+        )
+        XCTAssertTrue(diff.isEmpty, "unexpected diff: \(diff)")
+        XCTAssertEqual(fired, ["lldb-virtual-inline"])
+
+        // A wrong caller line still fails even with a leading inlined frame.
+        var badFired = Set<String>()
+        var badAllowed = Set<String>()
+        let wrongCaller = frame("inlined_calls::caller", "/inlined_calls.rs", 33)
+        let badDiff = Oracle.diff(
+            ferros: Oracle.Capture(frames: [inlined, wrongCaller, main], images: []),
+            lldb: Oracle.Capture(frames: [caller, main], images: []),
+            fired: &badFired,
+            allowed: &badAllowed
+        )
+        XCTAssertFalse(badDiff.isEmpty)
+        XCTAssertTrue(badFired.isEmpty)
+    }
+
     // MARK: Comparison over the captured samples
 
     private func compareSamples(_ name: String) throws -> (lines: [String], fired: Set<String>) {

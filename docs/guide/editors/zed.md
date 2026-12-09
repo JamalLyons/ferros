@@ -3,7 +3,7 @@ title: Zed
 description: Configure Zed to debug Rust programs with ferros dap using the CodeLLDB adapter override.
 ---
 
-> **Tested** in Zed 1.31.0 on macOS arm64 (2026-12-09). Everything in [What works](/docs/editors/#what-works) works, with three Zed limitations: there is no way to add a function breakpoint, a panic stop does not show the panic message, and a stop can occasionally be missed (see [Tips](#tips)). [Test results](https://github.com/JamalLyons/ferros/issues/758#issuecomment-7566561276).
+> **Tested** in Zed 1.31.0 on macOS arm64 (2026-12-09). Everything in [What works](/docs/editors/#what-works) works, with two Zed limitations: there is no way to add a function breakpoint, and a panic stop does not show the panic message (see [Tips](#tips)). [Test results](https://github.com/JamalLyons/ferros/issues/758#issuecomment-7566561276).
 
 Zed only runs debug adapters it already knows about, and there is no Ferros extension for Zed yet. The workaround is to borrow Zed's built-in **CodeLLDB** adapter and tell Zed to run `ferros dap` in its place.
 

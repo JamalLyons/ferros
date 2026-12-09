@@ -68,7 +68,7 @@ Leftover check after the install session: `pgrep -fl dx-demo; pgrep -fl convex-t
 | R16 | pass | `break main.rs:113 if step == 7` (2 locations, #766): one stop, `step: u32 = 7`, `*running: u64 = 42`. | #766 |
 | R17 | pass | `break main.rs:113 if step +`: `error: expected <path> <op> <literal> with an operator ==, !=, <, <=, > or >=, got step +`; `breakpoints` shows none. | |
 | R18 | pass | 10 lines `log 1: step=N running=M`, `step=0 running=0` to `step=9 running=90`, no stop, exit 0. | |
-| R19 | partial | At the entry stop `images` lists only `dx-demo` and `/usr/lib/dyld` (dyld has not loaded the linked library yet, so the CHECKLIST expectation is wrong here), and `break dx_shared_checksum` fails: `error: no function matching dx_shared_checksum`. `break shared.rs:15` goes pending and resolves; the stop shows `dx_shared_checksum at libs/shared.rs:15` with `index`, `total` in `locals`. After a stop in `main`, `images` lists `libdx_shared.dylib` and `break dx_shared_checksum` prints `... at libs/shared.rs:12 in libdx_shared.dylib`. | F4 |
+| R19 | partial | At the entry stop `images` lists only `dx-demo` and `/usr/lib/dyld` (dyld has not loaded the linked library yet; CHECKLIST R19 now says so), and `break dx_shared_checksum` fails: `error: no function matching dx_shared_checksum`. `break shared.rs:15` goes pending and resolves; the stop shows `dx_shared_checksum at libs/shared.rs:15` with `index`, `total` in `locals`. After a stop in `main`, `images` lists `libdx_shared.dylib` and `break dx_shared_checksum` prints `... at libs/shared.rs:12 in libdx_shared.dylib`. | F4 |
 | R20 | pass | `break plugin.rs:8` at entry: `pending: no source file matching plugin.rs has line information`; `continue` stops in `dx_plugin_transform at libs/plugin.rs:8`, `value: u64 = 14`; `images` now lists `libdx_plugin.dylib`; `breakpoints` shows 2 sites `in libdx_plugin.dylib`. The pending reason does not say the file may appear when a library loads. | F4 |
 | R21 | fail | `break dx_plugin_transform` at entry and after a stop in `main`: `error: no function matching dx_plugin_transform`; no breakpoint is created, so it can never resolve. Before the program starts, the same command is pending (`the program is not running`). Trace `r21-dlopen-function.jsonl`. | F4 |
 | R22 | pass | `next` at `BP-SCOPE-CALL` stops at `BP-AFTER-SCOPE` (225) at once; `print total` = 136. | |
@@ -183,7 +183,7 @@ Doc fixes made in this task (small, owned files):
 - `docs/guide/cli.md`: batch `--json` emits logpoint `log` events and `kill` also waits and returns `stop`; the `ferros rpc` event list adds `event/log`.
 - `docs/guide/installation.mdx`: the `just public-api` comment named two crates; it checks five.
 
-Notes for the checklist (not edited, not owned): R19 expects `images` to list `libdx_shared.dylib` at the entry stop; dyld has not loaded it there. L9 expects an `exited` event after `kill`; the `kill` response carries the stop instead, as interface-layer.md specifies.
+Checklist corrections made in this PR: R19 now expects the linked library in `images` only after dyld has run (not at the entry stop); L9 now expects the `kill` response to carry the final `stop`, as interface-layer.md specifies, instead of an `exited` event.
 
 ## Verification
 

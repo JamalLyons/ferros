@@ -296,6 +296,7 @@ fn error_from_debugger_error()
             ErrorCode::InternalError,
             ErrorDetail::default(),
         ),
+        (DebuggerError::EditDuringStep, ErrorCode::NotStopped, ErrorDetail::default()),
         (
             DebuggerError::SourceLookup(ferros_core::symbols::SourceLookupError::InvalidLine { line: 0 }),
             ErrorCode::SourceLookup,

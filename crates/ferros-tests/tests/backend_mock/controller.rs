@@ -1891,3 +1891,76 @@ fn event_wake_notifies_external_channel_and_can_be_replaced()
         Err(std::sync::mpsc::TryRecvError::Disconnected)
     ));
 }
+
+/// Issue #660: a breakpoint edit sent while a step runs is held until the step stops
+/// under [`StepEditPolicy::Hold`] (the default), and refused at once with
+/// [`DebuggerError::EditDuringStep`] under [`StepEditPolicy::Reject`], changing nothing.
+/// Under either, the step keeps running and an edit after its stop is applied.
+#[test]
+fn a_step_edit_is_held_or_rejected_per_the_policy()
+{
+    use ferros_controller::{Response, StepEditPolicy};
+    use ferros_core::BreakpointLocation;
+    use ferros_core::types::Address;
+
+    for policy in [StepEditPolicy::Hold, StepEditPolicy::Reject] {
+        let site = Address::new(0x1_0000_0020);
+        let mock = mock().with_region(Address::new(0x1_0000_0000), "r-x", vec![0; 0x80]);
+        let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+        let controller = Controller::spawn(
+            session,
+            ControllerOptions {
+                wait_slice: Duration::from_millis(5),
+                step_edits: policy,
+                ..ControllerOptions::default()
+            },
+        );
+        controller.start(launch()).expect("launch");
+        let bp = controller
+            .set_breakpoint(BreakpointLocation::Address(site))
+            .expect("set breakpoint");
+
+        // No scripted stop: the step runs until one is scripted.
+        controller.resume(ResumeMode::StepInstruction(THREAD)).expect("step");
+        assert!(matches!(
+            next(&controller),
+            ControllerEvent::Continued { thread: Some(THREAD) }
+        ));
+
+        let edit = controller.requester().submit(Request::DisableBreakpoint(bp.id));
+        // `status` is served after the edit, so the edit has been held or rejected.
+        assert!(controller.status().expect("status").running, "{policy:?}");
+        match policy {
+            StepEditPolicy::Hold => assert!(
+                matches!(edit.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
+                "a held edit is answered only at the step's stop"
+            ),
+            StepEditPolicy::Reject => {
+                let answer = edit.recv_timeout(EVENT_TIMEOUT).expect("rejected at once");
+                assert!(matches!(answer, Err(DebuggerError::EditDuringStep)), "{answer:?}");
+            }
+            other => unreachable!("{other:?}"),
+        }
+
+        mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }));
+        assert!(
+            matches!(
+                next(&controller),
+                ControllerEvent::Stopped(StopEvent::SingleStep { thread: THREAD })
+            ),
+            "{policy:?}: the step still stops"
+        );
+        let enabled = controller.breakpoints().expect("breakpoints")[0].enabled;
+        if policy == StepEditPolicy::Hold {
+            let answer = edit.recv_timeout(EVENT_TIMEOUT).expect("held edit answered");
+            assert!(matches!(answer, Ok(Response::Done)), "{answer:?}");
+            assert!(!enabled, "the held disable was applied at the stop");
+        } else {
+            assert!(enabled, "the rejected disable changed nothing");
+            controller
+                .disable_breakpoint(bp.id)
+                .expect("an edit after the stop is applied");
+            assert!(!controller.breakpoints().expect("breakpoints")[0].enabled);
+        }
+    }
+}

@@ -21,9 +21,9 @@
 //! (`reason: "changed"`).
 //! While the program runs, that edit interrupts it once, applies every change and
 //! resumes it without a stop the client sees (`docs/design/interface-layer.md`).
-//! While a step (`next`, `stepIn`, `stepOut`) is still outstanding the edit is refused
-//! instead: the controller would hold it until the step stops, and the server thread
-//! would wait for that reply.
+//! While a step (`next`, `stepIn`, `stepOut`) is still outstanding the controller
+//! refuses the edit instead ([`StepEditPolicy::Reject`](ferros_controller::StepEditPolicy::Reject)):
+//! holding it until the step stops would leave the server thread waiting for that reply.
 //!
 //! A deletion that fails leaves its entry and its trap. The response still lists only
 //! the breakpoints asked for, so each such entry is announced with a `breakpoint` event
@@ -46,7 +46,7 @@
 
 use ferros_controller::{BreakpointEdits, BreakpointSpec, Controller};
 use ferros_core::values::{LogMessage, ValueCondition};
-use ferros_core::{BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, StopEvent};
+use ferros_core::{BreakpointLocation, DebuggerError, HitCondition, LogicalBreakpoint, LogicalBreakpointId, StopEvent};
 use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{
     Breakpoint, BreakpointEventBody, BreakpointEventReason, ExceptionBreakMode, ExceptionInfoArguments,
@@ -212,13 +212,15 @@ impl Table
     /// never leaves a moment with neither trap.
     fn replace(
         &mut self,
+        command: &str,
         controller: Option<&Controller>,
         same_kind: impl Fn(&Key) -> bool,
         wanted: &[(Key, Options)],
     ) -> Result<Edited, String>
     {
         let plan = plan(&self.entries, controller.is_some(), &same_kind, wanted);
-        let BreakpointEdits { deleted, added } = apply_edit(controller, &self.entries, &plan)?;
+        let BreakpointEdits { deleted, added } = apply_edit(controller, &self.entries, &plan)
+            .map_err(|error| edit_error(command, &error, "cannot change breakpoints"))?;
 
         // An entry whose deletion failed stays, so its trap keeps its DAP id. The
         // other deletions and the additions have already been applied.
@@ -320,7 +322,7 @@ impl Table
 }
 
 /// Apply `plan`'s deletions and additions to `controller` as one edit.
-fn apply_edit(controller: Option<&Controller>, entries: &[Entry], plan: &Plan) -> Result<BreakpointEdits, String>
+fn apply_edit(controller: Option<&Controller>, entries: &[Entry], plan: &Plan) -> ferros_core::Result<BreakpointEdits>
 {
     let Some(controller) = controller.filter(|_| !plan.delete.is_empty() || !plan.set.is_empty()) else {
         return Ok(BreakpointEdits {
@@ -338,9 +340,20 @@ fn apply_edit(controller: Option<&Controller>, entries: &[Entry], plan: &Plan) -
         })
         .collect();
     // A failed edit changed nothing: the table stays as it was.
-    controller
-        .edit_conditional_breakpoints(delete, add)
-        .map_err(|error| format!("cannot change breakpoints: {error}"))
+    controller.edit_conditional_breakpoints(delete, add)
+}
+
+/// The message for request `command`'s failed edit: `prefix: error`, or, for an edit the
+/// controller refused because a step runs ([`StepEditPolicy::Reject`]), what to do.
+///
+/// [`StepEditPolicy::Reject`]: ferros_controller::StepEditPolicy::Reject
+fn edit_error(command: &str, error: &DebuggerError, prefix: &str) -> String
+{
+    if matches!(error, DebuggerError::EditDuringStep) {
+        format!("cannot '{command}' while a step runs; wait for its stop or send 'pause' first")
+    } else {
+        format!("{prefix}: {error}")
+    }
 }
 
 /// The controller's breakpoints after an edit. The edit is applied, so a failed read
@@ -609,9 +622,9 @@ fn set_breakpoints(server: &mut Server, request: &Request) -> Reply
         );
         wanted.push((key, options));
     }
-    server.edit_during_step("setBreakpoints")?;
     let controller = server.debuggee.as_ref().map(|debuggee| &debuggee.controller);
     let edited = server.breakpoints.replace(
+        "setBreakpoints",
         controller,
         |key| matches!(key, Key::Line { path: same, .. } if *same == path),
         &wanted,
@@ -630,11 +643,13 @@ fn set_function_breakpoints(server: &mut Server, request: &Request) -> Reply
             (Key::Function(breakpoint.name.clone()), options)
         })
         .collect();
-    server.edit_during_step("setFunctionBreakpoints")?;
     let controller = server.debuggee.as_ref().map(|debuggee| &debuggee.controller);
-    let edited = server
-        .breakpoints
-        .replace(controller, |key| matches!(key, Key::Function(_)), &wanted)?;
+    let edited = server.breakpoints.replace(
+        "setFunctionBreakpoints",
+        controller,
+        |key| matches!(key, Key::Function(_)),
+        &wanted,
+    )?;
     Ok(Some(to_value(report(server, edited))))
 }
 
@@ -651,11 +666,10 @@ fn set_exception_breakpoints(server: &mut Server, request: &Request) -> Reply
     }
     let enabled = !arguments.filters.is_empty();
     if let Some(debuggee) = &server.debuggee {
-        server.edit_during_step("setExceptionBreakpoints")?;
-        debuggee
-            .controller
-            .set_break_on_panic(enabled)
-            .map_err(|error| format!("cannot turn break-on-panic {}: {error}", if enabled { "on" } else { "off" }))?;
+        debuggee.controller.set_break_on_panic(enabled).map_err(|error| {
+            let prefix = format!("cannot turn break-on-panic {}", if enabled { "on" } else { "off" });
+            edit_error("setExceptionBreakpoints", &error, &prefix)
+        })?;
     }
     server.breakpoints.break_on_panic = enabled;
     Ok(None)

@@ -227,5 +227,5 @@ pub use self::stdio::{OUTPUT_DRAIN_TIMEOUT, Output, OutputStream};
 pub use self::types::SessionTask;
 pub use self::types::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
-    DEFAULT_WAIT_SLICE, Released, Request, Response, ResumeMode, Stamped, Status, Target,
+    DEFAULT_WAIT_SLICE, Released, Request, Response, ResumeMode, Stamped, Status, StepEditPolicy, Target,
 };

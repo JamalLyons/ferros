@@ -1200,6 +1200,7 @@ pub ferros_core::error::DebuggerError::AlreadyAttached
 pub ferros_core::error::DebuggerError::Backend(ferros_core::BackendError)
 pub ferros_core::error::DebuggerError::BreakpointIdNotFound(u64)
 pub ferros_core::error::DebuggerError::ControllerStopped
+pub ferros_core::error::DebuggerError::EditDuringStep
 pub ferros_core::error::DebuggerError::FrameNotFound
 pub ferros_core::error::DebuggerError::FrameNotFound::count: usize
 pub ferros_core::error::DebuggerError::FrameNotFound::index: usize
@@ -2485,6 +2486,7 @@ pub ferros_core::DebuggerError::AlreadyAttached
 pub ferros_core::DebuggerError::Backend(ferros_core::BackendError)
 pub ferros_core::DebuggerError::BreakpointIdNotFound(u64)
 pub ferros_core::DebuggerError::ControllerStopped
+pub ferros_core::DebuggerError::EditDuringStep
 pub ferros_core::DebuggerError::FrameNotFound
 pub ferros_core::DebuggerError::FrameNotFound::count: usize
 pub ferros_core::DebuggerError::FrameNotFound::index: usize

@@ -59,11 +59,19 @@ env:
 
 jobs:
   # Advisories, licenses, bans and sources, per deny.toml. Runs off macOS: it reads Cargo.lock only.
+  # Runs cargo-deny on the runner, not in cargo-deny-action's container: the container's rustup
+  # has only its own musl toolchain, not the one rust-toolchain.toml pins. The runner's rustup
+  # installs the pinned toolchain on first use, as in build-linux.
   deny:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v5
-    - uses: EmbarkStudios/cargo-deny-action@v2.1.2
+    - name: Install cargo-deny
+      uses: taiki-e/install-action@v2.90.5
+      with:
+        tool: cargo-deny@0.22.2
+    - name: cargo deny check
+      run: cargo deny --all-features check
 
   build-linux:
     runs-on: ubuntu-latest

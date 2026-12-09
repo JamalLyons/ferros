@@ -321,29 +321,27 @@ impl std::str::FromStr for MemoryPermissions
 {
     type Err = String;
 
+    /// Parses the canonical three-character form (`"r-x"`), or the unpadded form older
+    /// traces recorded (`"rx"`, `""`): each of `r`, `w`, `x` at most once, in that order.
     fn from_str(s: &str) -> Result<Self, Self::Err>
     {
-        let [r, w, x] = s.as_bytes() else {
-            return Err(format!(
-                "invalid memory permissions {s:?}: expected 3 characters (e.g. \"r-x\")"
-            ));
-        };
-        let read = match r {
-            b'r' => true,
-            b'-' => false,
-            _ => return Err(format!("invalid read permission in {s:?}: expected 'r' or '-'")),
-        };
-        let write = match w {
-            b'w' => true,
-            b'-' => false,
-            _ => return Err(format!("invalid write permission in {s:?}: expected 'w' or '-'")),
-        };
-        let execute = match x {
-            b'x' => true,
-            b'-' => false,
-            _ => return Err(format!("invalid execute permission in {s:?}: expected 'x' or '-'")),
-        };
-        Ok(Self::new(read, write, execute))
+        if let [r, w, x] = s.as_bytes()
+            && matches!(r, b'r' | b'-')
+            && matches!(w, b'w' | b'-')
+            && matches!(x, b'x' | b'-')
+        {
+            return Ok(Self::new(*r == b'r', *w == b'w', *x == b'x'));
+        }
+        let mut rest = s;
+        let mut flag = |c: char| rest.strip_prefix(c).inspect(|tail| rest = tail).is_some();
+        let (read, write, execute) = (flag('r'), flag('w'), flag('x'));
+        if rest.is_empty() {
+            Ok(Self::new(read, write, execute))
+        } else {
+            Err(format!(
+                "invalid memory permissions {s:?}: expected \"r-x\" style or a subset of \"rwx\""
+            ))
+        }
     }
 }
 

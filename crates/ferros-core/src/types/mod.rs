@@ -123,7 +123,17 @@ mod tests
             assert_eq!(region.is_executable(), x);
         }
 
-        for invalid in ["", "rx", "rwxw", "z--", "-z-", "--z"] {
+        // Older traces recorded the unpadded form.
+        for (legacy, perms) in [
+            ("", MemoryPermissions::NONE),
+            ("rx", MemoryPermissions::new(true, false, true)),
+            ("rw", MemoryPermissions::new(true, true, false)),
+            ("x", MemoryPermissions::new(false, false, true)),
+        ] {
+            assert_eq!(legacy.parse::<MemoryPermissions>(), Ok(perms), "{legacy:?}");
+        }
+
+        for invalid in ["xr", "rwxw", "rr", "z--", "-z-", "--z", "r-"] {
             assert!(invalid.parse::<MemoryPermissions>().is_err(), "{invalid:?} should fail");
         }
     }

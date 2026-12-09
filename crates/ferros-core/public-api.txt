@@ -913,7 +913,7 @@ pub fn ferros_core::ResumeRequest::from(ferros_core::backend::record::TraceResum
 pub const ferros_core::backend::record::TRACE_FORMAT_VERSION: u32
 pub fn ferros_core::backend::record::decode_hex(&str) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
 pub fn ferros_core::backend::record::encode_hex(&[u8]) -> alloc::string::String
-pub enum ferros_core::backend::BackendError
+#[non_exhaustive] pub enum ferros_core::backend::BackendError
 pub ferros_core::backend::BackendError::DetachCleanup(alloc::string::String)
 pub ferros_core::backend::BackendError::InvalidState(alloc::string::String)
 pub ferros_core::backend::BackendError::KillCleanup(alloc::string::String)
@@ -1231,7 +1231,7 @@ pub ferros_core::breakpoints::BreakpointInfo::watch_length: core::option::Option
 impl ferros_core::breakpoints::BreakpointInfo
 pub fn ferros_core::breakpoints::BreakpointInfo::new(ferros_core::breakpoints::BreakpointId, ferros_core::Address, ferros_core::breakpoints::BreakpointKind) -> Self
 pub mod ferros_core::error
-pub enum ferros_core::error::DebuggerError
+#[non_exhaustive] pub enum ferros_core::error::DebuggerError
 pub ferros_core::error::DebuggerError::AlreadyAttached
 pub ferros_core::error::DebuggerError::Backend(ferros_core::BackendError)
 pub ferros_core::error::DebuggerError::BreakpointIdNotFound(u64)
@@ -1240,7 +1240,6 @@ pub ferros_core::error::DebuggerError::ImageMapping::detail: alloc::string::Stri
 pub ferros_core::error::DebuggerError::ImageMapping::path: std::path::PathBuf
 pub ferros_core::error::DebuggerError::InvalidArgument(alloc::string::String)
 pub ferros_core::error::DebuggerError::Io(core::io::error::Error)
-pub ferros_core::error::DebuggerError::NoBreakpoint(u64)
 pub ferros_core::error::DebuggerError::NoDebugInfo
 pub ferros_core::error::DebuggerError::NoDebugInfo::detail: alloc::string::String
 pub ferros_core::error::DebuggerError::NoDebugInfo::path: std::path::PathBuf
@@ -1248,11 +1247,7 @@ pub ferros_core::error::DebuggerError::NoThreadSelected
 pub ferros_core::error::DebuggerError::NotAttached
 pub ferros_core::error::DebuggerError::NotRunning
 pub ferros_core::error::DebuggerError::NotStopped
-pub ferros_core::error::DebuggerError::Os
-pub ferros_core::error::DebuggerError::Os::code: i64
-pub ferros_core::error::DebuggerError::Os::message: alloc::string::String
 pub ferros_core::error::DebuggerError::PermissionDenied(alloc::string::String)
-pub ferros_core::error::DebuggerError::ProcessNotFound(u32)
 pub ferros_core::error::DebuggerError::ResourceExhausted(alloc::string::String)
 pub ferros_core::error::DebuggerError::SourceLookup(ferros_core::symbols::SourceLookupError)
 pub ferros_core::error::DebuggerError::SymbolLoad
@@ -1668,7 +1663,7 @@ pub const ferros_core::session::DROP_STOP_TIMEOUT: core::time::Duration
 pub const ferros_core::session::SIGKILL: i32
 pub const ferros_core::session::STEP_OVER_TIMEOUT: core::time::Duration
 pub mod ferros_core::symbols
-pub enum ferros_core::symbols::SourceLookupError
+#[non_exhaustive] pub enum ferros_core::symbols::SourceLookupError
 pub ferros_core::symbols::SourceLookupError::AmbiguousFile
 pub ferros_core::symbols::SourceLookupError::AmbiguousFile::candidates: alloc::vec::Vec<alloc::string::String>
 pub ferros_core::symbols::SourceLookupError::AmbiguousFile::query: alloc::string::String
@@ -2243,7 +2238,7 @@ impl core::convert::From<ferros_core::Architecture> for ferros_core::backend::re
 pub fn ferros_core::backend::record::TraceArchitecture::from(ferros_core::Architecture) -> Self
 impl core::fmt::Display for ferros_core::Architecture
 pub fn ferros_core::Architecture::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub enum ferros_core::BackendError
+#[non_exhaustive] pub enum ferros_core::BackendError
 pub ferros_core::BackendError::DetachCleanup(alloc::string::String)
 pub ferros_core::BackendError::InvalidState(alloc::string::String)
 pub ferros_core::BackendError::KillCleanup(alloc::string::String)
@@ -2315,7 +2310,7 @@ impl ferros_core::CompareOp
 pub const fn ferros_core::CompareOp::as_str(self) -> &'static str
 impl core::fmt::Display for ferros_core::CompareOp
 pub fn ferros_core::CompareOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub enum ferros_core::DebuggerError
+#[non_exhaustive] pub enum ferros_core::DebuggerError
 pub ferros_core::DebuggerError::AlreadyAttached
 pub ferros_core::DebuggerError::Backend(ferros_core::BackendError)
 pub ferros_core::DebuggerError::BreakpointIdNotFound(u64)
@@ -2324,7 +2319,6 @@ pub ferros_core::DebuggerError::ImageMapping::detail: alloc::string::String
 pub ferros_core::DebuggerError::ImageMapping::path: std::path::PathBuf
 pub ferros_core::DebuggerError::InvalidArgument(alloc::string::String)
 pub ferros_core::DebuggerError::Io(core::io::error::Error)
-pub ferros_core::DebuggerError::NoBreakpoint(u64)
 pub ferros_core::DebuggerError::NoDebugInfo
 pub ferros_core::DebuggerError::NoDebugInfo::detail: alloc::string::String
 pub ferros_core::DebuggerError::NoDebugInfo::path: std::path::PathBuf
@@ -2332,11 +2326,7 @@ pub ferros_core::DebuggerError::NoThreadSelected
 pub ferros_core::DebuggerError::NotAttached
 pub ferros_core::DebuggerError::NotRunning
 pub ferros_core::DebuggerError::NotStopped
-pub ferros_core::DebuggerError::Os
-pub ferros_core::DebuggerError::Os::code: i64
-pub ferros_core::DebuggerError::Os::message: alloc::string::String
 pub ferros_core::DebuggerError::PermissionDenied(alloc::string::String)
-pub ferros_core::DebuggerError::ProcessNotFound(u32)
 pub ferros_core::DebuggerError::ResourceExhausted(alloc::string::String)
 pub ferros_core::DebuggerError::SourceLookup(ferros_core::symbols::SourceLookupError)
 pub ferros_core::DebuggerError::SymbolLoad

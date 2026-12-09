@@ -87,6 +87,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
+use ferros_core::BackendError;
 use ferros_core::backend::{ImageLoadNotifier, ImageRole, LoadedImage};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::types::{Address, BuildId, BuildIdentity, ProcessId};
@@ -107,10 +108,10 @@ const MAX_PATH: usize = 4096;
 
 fn invalid(detail: &str) -> DebuggerError
 {
-    DebuggerError::Os {
+    DebuggerError::Backend(BackendError::Os {
         code: -1,
         message: format!("dyld image list: {detail}"),
-    }
+    })
 }
 
 /// The kernel validates remote ranges, including dyld paths in shared-cache submaps.
@@ -127,10 +128,10 @@ fn read_target(task: mach_port_t, address: Address, size: usize) -> Result<Vec<u
     let result =
         unsafe { mach_vm_read_overwrite(task, address.value(), size as u64, bytes.as_mut_ptr() as u64, &mut actual) };
     if result != KERN_SUCCESS || actual != size as u64 {
-        return Err(DebuggerError::Os {
+        return Err(DebuggerError::Backend(BackendError::Os {
             code: i64::from(result),
             message: format!("reading dyld data at {:#x}: requested {size}, read {actual}", address.value()),
-        });
+        }));
     }
     Ok(bytes)
 }
@@ -719,10 +720,10 @@ pub(crate) fn loaded_images_with(
     // words. The kernel fills it; it contains integer target addresses, not local pointers.
     let result = unsafe { task_info(task, TASK_DYLD_INFO, (&raw mut info).cast(), &mut count) };
     if result != KERN_SUCCESS {
-        return Err(DebuggerError::Os {
+        return Err(DebuggerError::Backend(BackendError::Os {
             code: i64::from(result),
             message: "task_info(TASK_DYLD_INFO) failed".into(),
-        });
+        }));
     }
     if info.all_image_info_addr == 0 {
         return bootstrap_images(task, pid, None, cache, lookup);
@@ -823,10 +824,10 @@ pub(crate) fn image_load_notifier(task: mach_port_t, pid: ProcessId) -> Result<O
     // words. The kernel fills it; it contains integer target addresses, not local pointers.
     let result = unsafe { task_info(task, TASK_DYLD_INFO, (&raw mut info).cast(), &mut count) };
     if result != KERN_SUCCESS {
-        return Err(DebuggerError::Os {
+        return Err(DebuggerError::Backend(BackendError::Os {
             code: i64::from(result),
             message: "task_info(TASK_DYLD_INFO) failed".into(),
-        });
+        }));
     }
     if info.all_image_info_addr != 0
         && info.all_image_info_format == 1
@@ -1128,7 +1129,7 @@ mod tests
         let error = finish_image_list(vec![first, library, second]).expect_err("two main executables");
         assert!(matches!(
             error,
-            DebuggerError::Os { code: -1, message }
+            DebuggerError::Backend(BackendError::Os { code: -1, message })
             if message == "dyld image list: more than one main executable (/bin/first and /bin/second)"
         ));
     }
@@ -1141,7 +1142,7 @@ mod tests
             let error = finish_image_list(images).expect_err("no main executable");
             assert!(matches!(
                 error,
-                DebuggerError::Os { code: -1, message }
+                DebuggerError::Backend(BackendError::Os { code: -1, message })
                 if message == "dyld image list: no main executable"
             ));
         }

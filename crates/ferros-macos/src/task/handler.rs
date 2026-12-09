@@ -63,7 +63,7 @@ impl MacOSBackend
                     }
 
                     if no_such_process {
-                        return Err(DebuggerError::ProcessNotFound(pid.0));
+                        return Err(BackendError::NotFound(format!("Process not found: PID {}", pid.0)).into());
                     }
                 }
 

@@ -15,6 +15,8 @@
 //! string) in JSON lines; `params` as `{"args": "..."}` or `["..."]` in JSON-RPC. A JSON-RPC
 //! request without an `id` is a notification: it runs, and nothing is written for it.
 
+use std::borrow::Cow;
+
 use ferros_protocol::{
     ErrorCode, ErrorEnvelope, ErrorObject, Event, EventData, Message, PROTOCOL_VERSION, Request, RequestArgs, RequestId,
     Response, ResponseData,
@@ -188,18 +190,29 @@ fn versioned(object: &str) -> String
 }
 
 /// An event's name and its payload as a JSON object.
-fn event_parts(event: &EventData) -> (&'static str, String)
+fn event_parts(event: &EventData) -> (Cow<'static, str>, String)
 {
     match event {
-        EventData::Launched(started) => ("launched", json(started)),
-        EventData::Attached(started) => ("attached", json(started)),
-        EventData::Stopped(stop) => ("stopped", json(stop)),
-        EventData::Continued(continued) => ("continued", json(continued)),
-        EventData::Exited(exited) => ("exited", json(exited)),
-        EventData::Output(output) => ("output", json(output)),
-        EventData::OutputDropped(dropped) => ("output_dropped", json(dropped)),
-        EventData::Breakpoint(breakpoint) => ("breakpoint", json(breakpoint)),
-        EventData::Log(log) => ("log", json(log)),
+        EventData::Launched(started) => (Cow::Borrowed("launched"), json(started)),
+        EventData::Attached(started) => (Cow::Borrowed("attached"), json(started)),
+        EventData::Stopped(stop) => (Cow::Borrowed("stopped"), json(stop)),
+        EventData::Continued(continued) => (Cow::Borrowed("continued"), json(continued)),
+        EventData::Exited(exited) => (Cow::Borrowed("exited"), json(exited)),
+        EventData::Output(output) => (Cow::Borrowed("output"), json(output)),
+        EventData::OutputDropped(dropped) => (Cow::Borrowed("output_dropped"), json(dropped)),
+        EventData::Breakpoint(breakpoint) => (Cow::Borrowed("breakpoint"), json(breakpoint)),
+        EventData::Log(log) => (Cow::Borrowed("log"), json(log)),
+        // `EventData` is `#[non_exhaustive]`; an event this build has no arm for is split
+        // from its serde form (`{"event": name, "data": payload}`).
+        _ => {
+            let value = serde_json::to_value(event).expect("protocol values always serialize");
+            let name = match value.get("event").and_then(Value::as_str) {
+                Some(name) => Cow::Owned(name.to_owned()),
+                None => Cow::Borrowed("unknown"),
+            };
+            let data = value.get("data").map_or_else(|| "{}".to_owned(), json);
+            (name, data)
+        }
     }
 }
 

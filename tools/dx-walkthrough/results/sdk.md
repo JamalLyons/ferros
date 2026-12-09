@@ -6,7 +6,7 @@
 - Rust: `rustc 1.100.0 (0ef1bc386 2026-11-09)` / `cargo 1.100.0 (3acc79c0c 2026-11-05)` (toolchain file pins 1.100.0; the out-of-tree build used the same version)
 - Demo: `tools/dx-walkthrough/demo/target/debug/dx-demo`
 - Markers from `rg -n 'BP-' tools/dx-walkthrough/demo` (not hard-coded in the search): `BP-VALUES` is `src/main.rs:206`, `BP-HITS` is `src/main.rs:113`, `BP-PANIC` is `src/main.rs:166`. The function breakpoint is `dx_demo::describe`.
-- Out-of-tree project: `/tmp/ferros-sdk-w4.ozCC` (`embedder/` and `readme-example/`). Not checked in.
+- Out-of-tree project: `$W` (a `mktemp -d /tmp/ferros-sdk-w4.XXXX` directory; `embedder/` and `readme-example/`). Not checked in. Paths in captured output are rewritten to `<repo>` and `$W`.
 - API used only from `crates/ferros-sdk/README.md`, `examples/inspect_locals.rs` (the file the README points at), and rustdoc (`cargo doc -p ferros-sdk --no-deps`, plus `ferros-controller` / `ferros-core` rustdoc for the re-exports). No `crates/*/src` bodies were read to learn the API.
 
 ## C5
@@ -15,7 +15,7 @@ Met. An out-of-tree program launched `dx-demo`, stopped at `main.rs:206` (`BP-VA
 
 `numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] (len: 16, capacity: 16)`.
 
-It also expanded that `Vec` (first four children `1`..`4`) and `inventory` (`owner` `"ferros"`, `slots` `12`, `weight` `3.5`, `active` `true`). The same stop was reached with both `native()` and `native_capturing()`. The wait blocked on the `event_wake` channel (`waiting on event_wake` in the log); it did not poll `next_event`.
+The program ends by dropping the controller (a launch is killed on drop) and, in the second session, `kill`; `detach` is for attach and was not needed. It also expanded that `Vec` (first four children `1`..`4`) and `inventory` (`owner` `"ferros"`, `slots` `12`, `weight` `3.5`, `active` `true`). The same stop was reached with both `native()` and `native_capturing()`. The wait blocked on the `event_wake` channel (`waiting on event_wake` in the log); it did not poll `next_event`.
 
 ## S1–S9
 
@@ -24,7 +24,7 @@ It also expanded that `Vec` (first four children `1`..`4`) and `inventory` (`own
 | S1 | pass | `ferros-sdk = { path = "<repo>/crates/ferros-sdk" }` built outside the workspace on Rust 1.100.0. The README did not say how to depend on the crate; a one-liner was added in this task. |
 | S2 | pass | README example compiled with only the two strings changed (`/path/to/binary` → the dx-demo path, `callee` → `dx_demo::describe`). `cargo build` exit 0. |
 | S3 | pass | A cargo-built embedder with no debugger entitlement exited 1: `DebuggerError::PermissionDenied`, Display starts `task_for_pid() failed with KERN_FAILURE`. After `just sign-debugger <embedder>`, the same program exited 0. The SDK README was silent; rustdoc names the entitlement but the wording does not match the error (finding 1). Signing one-liner added to the README. |
-| S4 | pass | README example exited 0 and printed `inventory = 0x… -> dx_demo::Inventory { owner: "ferros", slots: 12, weight: 3.5, active: true }`. That was the only live local: `describe`'s `label` is assigned on the line `step_over_and_wait` landed on, so it is not in scope yet. |
+| S4 | pass (partial) | Only `inventory`, not "the other `describe` locals": README example exited 0 and printed `inventory = 0x… -> dx_demo::Inventory { owner: "ferros", slots: 12, weight: 3.5, active: true }`. That was the only live local: `describe`'s `label` is assigned on the line `step_over_and_wait` landed on, so it is not in scope yet. |
 | S5 | pass | `cargo run -p ferros-sdk --example inspect_locals -- <dx-demo> dx_demo::describe` exited 0 and printed the same `inventory` line. The repo runner signed the example (`scripts/cargo-test-runner.sh`). |
 | S6 | pass | With `native_capturing`, `[dx-demo]` lines arrived as `ControllerEvent::Output` (`output Stdout:` / `output Stderr:`), including the panic text on stderr. `native()` inherited stdio instead, so `[dx-demo] start mode=Default` appeared on the embedder's own stdout. |
 | S7 | pass | Missing path: `not found: Program '/no/such/dx-demo-w4' does not exist` (`Backend(NotFound(...))`). Unknown function while stopped: `no function matching \`nope\`` (`SourceLookup(UnknownFunction { query: "nope" })`). Before `start`, `Function("nope")` is not an error: pending `Some("the program is not running")`, which matches `LogicalBreakpoint::pending`. |
@@ -33,7 +33,7 @@ It also expanded that `Vec` (first four children `1`..`4`) and `inventory` (`own
 
 ## Embedder
 
-`/tmp/ferros-sdk-w4.ozCC/embedder`
+`$W/embedder`
 
 ### Cargo.toml
 
@@ -49,7 +49,7 @@ name = "embedder"
 path = "src/main.rs"
 
 [dependencies]
-ferros-sdk = { path = "/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/crates/ferros-sdk" }
+ferros-sdk = { path = "<repo>/crates/ferros-sdk" }
 ```
 
 ### src/main.rs
@@ -419,7 +419,7 @@ fn pgrep_dx() -> String
 
 ## README example (S2 / S4)
 
-`/tmp/ferros-sdk-w4.ozCC/readme-example`. The body is the README snippet; the only semantic edits are the binary path and `dx_demo::describe`.
+`$W/readme-example`. The body is the README snippet; the only semantic edits are the binary path and `dx_demo::describe`.
 
 ### Cargo.toml
 
@@ -431,7 +431,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-ferros-sdk = { path = "/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/crates/ferros-sdk" }
+ferros-sdk = { path = "<repo>/crates/ferros-sdk" }
 ```
 
 ### src/main.rs
@@ -443,7 +443,7 @@ fn main() -> ferros_sdk::Result<()>
 {
     let controller = ferros_sdk::native()?;
     controller.start(Target::Launch(LaunchSpec::new(
-        "/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/target/debug/dx-demo",
+        "<repo>/tools/dx-walkthrough/demo/target/debug/dx-demo",
     )))?;
     controller.set_breakpoint(BreakpointLocation::Function("dx_demo::describe".into()))?;
     controller.continue_and_wait(None)?;
@@ -468,10 +468,10 @@ Exit 0 (`Finished dev profile` in 0.01s).
 Out-of-tree build (Rust 1.100.0, outside the ferros workspace):
 
 ```sh
-CARGO_TARGET_DIR=/tmp/ferros-sdk-w4.ozCC/target \
-  cargo build --manifest-path /tmp/ferros-sdk-w4.ozCC/embedder/Cargo.toml
-CARGO_TARGET_DIR=/tmp/ferros-sdk-w4.ozCC/target \
-  cargo build --manifest-path /tmp/ferros-sdk-w4.ozCC/readme-example/Cargo.toml
+CARGO_TARGET_DIR=$W/target \
+  cargo build --manifest-path $W/embedder/Cargo.toml
+CARGO_TARGET_DIR=$W/target \
+  cargo build --manifest-path $W/readme-example/Cargo.toml
 ```
 
 Both exit 0.
@@ -482,8 +482,8 @@ Rebuilt with cargo so the binary has a normal ad-hoc signature and no `com.apple
 
 ```sh
 FERROS_RECORD_TRACE=/tmp/ferros-sdk-w4-trace.jsonl \
-  /tmp/ferros-sdk-w4.ozCC/target/debug/embedder \
-  /Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/target/debug/dx-demo \
+  $W/target/debug/embedder \
+  <repo>/tools/dx-walkthrough/demo/target/debug/dx-demo \
   206 113
 ```
 
@@ -506,15 +506,15 @@ A binary whose signature was removed entirely (`codesign --remove-signature`) is
 From the repository root, as the error text and `just sign-debugger` describe (the SDK README did not):
 
 ```sh
-just sign-debugger /tmp/ferros-sdk-w4.ozCC/target/debug/embedder
-just sign-debugger /tmp/ferros-sdk-w4.ozCC/target/debug/ferros-sdk-readme-example
+just sign-debugger $W/target/debug/embedder
+just sign-debugger $W/target/debug/ferros-sdk-readme-example
 ```
 
 `codesign -d --entitlements -` then listed `com.apple.security.cs.debugger` = true for both.
 
 ```sh
-/tmp/ferros-sdk-w4.ozCC/target/debug/embedder \
-  /Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/target/debug/dx-demo \
+$W/target/debug/embedder \
+  <repo>/tools/dx-walkthrough/demo/target/debug/dx-demo \
   206 113
 ```
 
@@ -534,7 +534,7 @@ event: Continued { thread: None }
 waiting on event_wake (29.999988917s left)
 [dx-demo] start mode=Default
 native stop: Breakpoint { thread: ThreadId(7175), pc: Address(4300643704) }
-native position file=Some("/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/src/main.rs") line=Some(206) fn=Some("dx_demo::main")
+native position file=Some("<repo>/tools/dx-walkthrough/demo/src/main.rs") line=Some(206) fn=Some("dx_demo::main")
 local numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] (len: 16, capacity: 16)
 expand_value numbers kind=Elements count=16
   child [0] : Some("u64") = 1
@@ -553,7 +553,7 @@ event: Continued { thread: None }
 waiting on event_wake (29.999986667s left)
 output Stdout: [dx-demo] start mode=Default
 waiting on event_wake (29.998161583s left)
-stop 1: Discriminant(0) at /Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/src/main.rs : 206 in dx_demo::main
+stop 1: Discriminant(0) at <repo>/tools/dx-walkthrough/demo/src/main.rs : 206 in dx_demo::main
 function nope while stopped: no function matching `nope`
 debug: SourceLookup(UnknownFunction { query: "nope" })
 local numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] (len: 16, capacity: 16)
@@ -572,7 +572,7 @@ expand_value inventory kind=Fields count=4
 expand_value returned 4 of 4
 event: Continued { thread: None }
 waiting on event_wake (29.999989125s left)
-stop 2: Discriminant(0) at /Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/src/main.rs : 206 in dx_demo::main
+stop 2: Discriminant(0) at <repo>/tools/dx-walkthrough/demo/src/main.rs : 206 in dx_demo::main
 local numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] (len: 16, capacity: 16)
 expand_value numbers kind=Elements count=16
   child [0] : Some("u64") = 1
@@ -591,13 +591,13 @@ event: Continued { thread: None }
 waiting on event_wake (29.999994084s left)
 output Stdout: [dx-demo] path: values (3.5 true 2)
 waiting on event_wake (29.999972875s left)
-stop 3: Discriminant(0) at /Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/src/main.rs : 79 in dx_demo::describe
+stop 3: Discriminant(0) at <repo>/tools/dx-walkthrough/demo/src/main.rs : 79 in dx_demo::describe
 local inventory : Some("&dx_demo::Inventory") = 0x16dcba3f0 -> dx_demo::Inventory { owner: "ferros", slots: 12, weight: 3.5, active: true }
 event: Continued { thread: None }
 waiting on event_wake (29.999995041s left)
 output Stdout: [dx-demo] path: step ferros (12 slots)\n[dx-demo] path: inline 37
 waiting on event_wake (29.999965083s left)
-stop 4: Discriminant(0) at /Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/src/main.rs : 113 in dx_demo::accumulate
+stop 4: Discriminant(0) at <repo>/tools/dx-walkthrough/demo/src/main.rs : 113 in dx_demo::accumulate
 local step : Some("u32") = 7
 local running : Some("&mut u64") = 0x16dcba5b8 -> 42
 saw values=true describe=true hits=true
@@ -614,14 +614,14 @@ output Stdout: [dx-demo] start mode=Panic\n[dx-demo] path: values (3.5 true 2)\n
 waiting on event_wake (29.998108083s left)
 output Stdout: [dx-demo] path: scope total=136\n[dx-demo] path: shared checksum=2347
 waiting on event_wake (29.937565875s left)
-output Stdout: [dx-demo] dlopen /Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/target/debug/build/dx-demo/29b9d856e57a50e4/out/libs/libdx_plugin.dylib
+output Stdout: [dx-demo] dlopen <repo>/tools/dx-walkthrough/demo/target/debug/build/dx-demo/29b9d856e57a50e4/out/libs/libdx_plugin.dylib
 waiting on event_wake (29.93754575s left)
 output Stdout: [dx-demo] path: plugin transformed=43
 waiting on event_wake (29.937055625s left)
 output Stderr: \nthread 'main' (11536786) panicked at src/main.rs:166:5:\ndx-demo panic: --panic\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 waiting on event_wake (29.93704725s left)
 panic-session stop: Panic { thread: ThreadId(6939), pc: Address(4339607784), message: Some("dx-demo panic: --panic") }
-panic position file=Some("/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/src/main.rs") line=Some(166) fn=Some("dx_demo::explode")
+panic position file=Some("<repo>/tools/dx-walkthrough/demo/src/main.rs") line=Some(166) fn=Some("dx_demo::explode")
 panic kill returned Killed { signal: 9 }
 pgrep after panic kill: exit=1 (empty)
 == embedder done ==
@@ -630,7 +630,7 @@ pgrep after panic kill: exit=1 (empty)
 ### README example
 
 ```sh
-/tmp/ferros-sdk-w4.ozCC/target/debug/ferros-sdk-readme-example
+$W/target/debug/ferros-sdk-readme-example
 ```
 
 Exit 0.
@@ -645,7 +645,7 @@ inventory = 0x16f58a410 -> dx_demo::Inventory { owner: "ferros", slots: 12, weig
 
 ```sh
 cargo run -p ferros-sdk --example inspect_locals -- \
-  /Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/target/debug/dx-demo \
+  <repo>/tools/dx-walkthrough/demo/target/debug/dx-demo \
   dx_demo::describe
 ```
 
@@ -654,7 +654,7 @@ Exit 0. The log includes the compile and the runner line.
 ```
     Blocking waiting for file lock on build directory
    Compiling libc v0.2.177
-   Compiling ferros-core v0.1.0-alpha.0 (/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/crates/ferros-core)
+   Compiling ferros-core v0.1.0-alpha.0 (<repo>/crates/ferros-core)
 warning: unused import: `crate::objfile::ByteOrder`
   --> crates/ferros-core/src/values/format.rs:14:5
    |
@@ -666,12 +666,12 @@ warning: unused import: `crate::objfile::ByteOrder`
 
    Compiling errno v0.3.14
    Compiling libproc v0.14.11
-   Compiling ferros-macos v0.1.0-alpha.0 (/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/crates/ferros-macos)
-   Compiling ferros-controller v0.1.0-alpha.0 (/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/crates/ferros-controller)
-   Compiling ferros-sdk v0.1.0-alpha.0 (/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/crates/ferros-sdk)
+   Compiling ferros-macos v0.1.0-alpha.0 (<repo>/crates/ferros-macos)
+   Compiling ferros-controller v0.1.0-alpha.0 (<repo>/crates/ferros-controller)
+   Compiling ferros-sdk v0.1.0-alpha.0 (<repo>/crates/ferros-sdk)
 warning: `ferros-core` (lib) generated 1 warning (run `cargo fix --lib -p ferros-core` to apply 1 suggestion)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.25s
-     Running `/Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/scripts/cargo-test-runner.sh target/debug/examples/inspect_locals /Users/jamallyons/.t3/worktrees/ferros/t3-e1baf92f-681d75c8648fcd26/tools/dx-walkthrough/demo/target/debug/dx-demo 'dx_demo::describe'`
+     Running `<repo>/scripts/cargo-test-runner.sh target/debug/examples/inspect_locals <repo>/tools/dx-walkthrough/demo/target/debug/dx-demo 'dx_demo::describe'`
 [dx-demo] start mode=Default
 [dx-demo] path: values (3.5 true 2)
 inventory = 0x16d60e110 -> dx_demo::Inventory { owner: "ferros", slots: 12, weight: 3.5, active: true }
@@ -679,7 +679,7 @@ inventory = 0x16d60e110 -> dx_demo::Inventory { owner: "ferros", slots: 12, weig
 
 ## What the docs got wrong or left out
 
-Filed as sub-issues of #758 (label `backlog`): #767, #768, #766, #769.
+Filed as sub-issues of #758 (label `backlog`): #766, #767, #768, #769.
 
 ### 1. PermissionDenied rustdoc and the error string don't match an embedder
 
@@ -694,7 +694,7 @@ Command (binary built by cargo, not passed through `just sign-debugger`):
 
 ```sh
 FERROS_RECORD_TRACE=/tmp/ferros-sdk-w4-trace.jsonl \
-  /tmp/ferros-sdk-w4.ozCC/target/debug/embedder \
+  $W/target/debug/embedder \
   <dx-demo> 206 113
 ```
 
@@ -728,7 +728,7 @@ Actual: immediately after `start` returned, `drain_events` was empty (`after-sta
 - Issue: #766 (reproduced with the CLI: lldb places one location; ferros places one per `is_stmt` row)
 
 - Title: `BreakpointLocation::Line` at `main.rs:206` resolved to 2 sites and stopped twice before the next line
-- Severity: docs (may be a bug if the two sites are not two real stops on that statement)
+- Severity: bug (confirmed with the CLI and lldb in #766)
 - Doc: `BreakpointLocation::Line` ("a source line"); `LogicalBreakpoint::sites` ("every address it resolved to"). Nothing says one line breakpoint stops once per site.
 - Trace: none.
 

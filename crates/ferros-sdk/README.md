@@ -16,7 +16,7 @@ Depend on the crate by path from another package:
 ferros-sdk = { path = "path/to/ferros/crates/ferros-sdk" }
 ```
 
-On macOS, sign the calling binary with the debugger entitlement or `start` returns `DebuggerError::PermissionDenied`. From the ferros repository root, `just sign-debugger path/to/your-binary`.
+On macOS, sign the calling binary with the debugger entitlement or `start` returns `DebuggerError::PermissionDenied`. From the ferros repository root, `just sign-debugger path/to/your-binary`. `cargo build` replaces the signature, so sign again after every rebuild.
 
 ## Example
 

@@ -452,6 +452,9 @@ fn resume_runs_hello()
 - `t.spawn(&fixture!("loop_counter"), &args)` starts a fixture outside the debugger (stdio null, tagged
   and killed on the deadline like a launch), for tests that attach to a running process; dropping the
   returned `Spawned` kills and reaps it.
+- `t.session()` returns a new `Session` with no process whose backend is recorded like a launch's,
+  for a test that attaches itself or hands the session to a `Controller`. A failing test saves its
+  trace, including what the session's drop did; `ferros_macos::new_session()` records nothing.
 - The returned `Debuggee` owns the session and kills the process when dropped, including when
   the test panics. Use `d.pid()`, `d.session()`, `d.stdout()` and `d.stderr()` as needed.
 - The fixture's stdout and stderr go to two files in a per-launch temporary directory (stdin is

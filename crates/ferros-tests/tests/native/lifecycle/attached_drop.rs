@@ -46,8 +46,9 @@ fn controller_drop_releases_a_running_attached_target()
         let pid = target.pid();
         let before = diagnostics::exception_ports(pid).expect("ports before");
 
-        let controller =
-            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
+        // A recorded session: if this fails again (#750), the saved trace shows whether the
+        // session's drop detached or held the target after its interrupt timed out.
+        let controller = Controller::spawn(t.session(), ControllerOptions::default()).expect("spawn");
         assert_eq!(controller.start(Target::Attach(pid)).expect("attach"), pid);
         controller.resume(ResumeMode::Continue).expect("resume");
         assert!(matches!(

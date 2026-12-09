@@ -1,0 +1,244 @@
+//! dx-demo: a small program for the ferros DX walkthrough (tools/dx-walkthrough).
+//!
+//! Every interesting line carries a `// BP-<NAME>` marker; find one with
+//! `rg -n 'BP-<NAME>' tools/dx-walkthrough/demo` instead of hard-coding line numbers.
+//! Each section prints a `[dx-demo] path: <name>` line so a run without a debugger
+//! shows which paths ran. Flags and exit codes: tools/dx-walkthrough/demo/README.md.
+
+use std::collections::HashMap;
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::hint::black_box;
+use std::path::PathBuf;
+use std::time::Duration;
+
+const RTLD_NOW: c_int = 2;
+
+unsafe extern "C" {
+    // libSystem: always linked on macOS.
+    fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    fn dlerror() -> *const c_char;
+    // libdx_shared.dylib (libs/shared.rs), linked by build.rs.
+    fn dx_shared_checksum(ptr: *const u8, len: usize) -> u64;
+}
+
+#[derive(Debug, Clone)]
+struct Inventory
+{
+    owner: String,
+    slots: u32,
+    weight: f64,
+    active: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode
+{
+    Default,
+    Panic,
+    CaughtPanic,
+    Loop(u64),
+}
+
+/// A static for `globals` and `print BANNER`.
+static BANNER: &str = "dx-demo";
+
+const EXIT_USAGE: i32 = 2;
+const EXIT_PLUGIN: i32 = 3;
+
+fn usage() -> !
+{
+    eprintln!("usage: dx-demo [--panic | --caught-panic | --loop <SECS>]");
+    std::process::exit(EXIT_USAGE);
+}
+
+fn parse_args() -> Mode
+{
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] => Mode::Default,
+        ["--panic"] => Mode::Panic,
+        ["--caught-panic"] => Mode::CaughtPanic,
+        ["--loop", secs] => Mode::Loop(secs.parse().unwrap_or_else(|_| usage())),
+        _ => usage(),
+    }
+}
+
+/// Inlined into every caller even at opt-level 0: a stop here is an inlined frame.
+#[inline(always)]
+fn scale(value: u64, factor: u64) -> u64
+{
+    let scaled = value * factor; // BP-INLINE: inside an #[inline(always)] helper
+    scaled + 1
+}
+
+/// A plain call to step into.
+#[inline(never)]
+fn describe(inventory: &Inventory) -> String
+{
+    let label = format!("{} ({} slots)", inventory.owner, inventory.slots); // BP-STEP-IN: step lands here
+    label
+}
+
+/// Sums `numbers` on four scoped threads. `next` over the call, or `finish` out of this
+/// function, has to let the workers run to return.
+#[inline(never)]
+fn parallel_sum(numbers: &[u64]) -> u64
+{
+    let chunk = numbers.len().div_ceil(4); // BP-SCOPE-ENTER: `finish` from here returns over the joins
+    let total: u64 = std::thread::scope(|scope| {
+        let handles: Vec<_> = numbers
+            .chunks(chunk)
+            .enumerate()
+            .map(|(worker, part)| {
+                scope.spawn(move || {
+                    let partial: u64 = part.iter().sum(); // BP-WORKER: runs on each scoped worker thread
+                    std::thread::sleep(Duration::from_millis(20 * worker as u64));
+                    partial
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("worker panicked"))
+            .sum()
+    });
+    total
+}
+
+/// Loop body for hit-count conditions, value conditions and logpoints.
+#[inline(never)]
+fn accumulate(step: u32, running: &mut u64) -> u64
+{
+    *running += u64::from(step) * 2; // BP-HITS: hit-count and value conditions (`step`, `*running`)
+    let snapshot = *running; // BP-LOG: logpoint, e.g. "step={step} running={*running}"
+    snapshot
+}
+
+/// Where the `dlopen` path looks for `libdx_plugin.dylib`, in order: `$DX_PLUGIN`, next to
+/// the executable, then the path build.rs baked in.
+fn plugin_candidates() -> Vec<PathBuf>
+{
+    let mut candidates = Vec::new();
+    if let Some(path) = std::env::var_os("DX_PLUGIN") {
+        candidates.push(PathBuf::from(path));
+    }
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)) {
+        candidates.push(dir.join("libdx_plugin.dylib"));
+    }
+    candidates.push(PathBuf::from(env!("DX_PLUGIN_BUILD_PATH")));
+    candidates
+}
+
+/// `dlopen` the plugin and call `dx_plugin_transform(input)`.
+fn call_plugin(input: u64) -> u64
+{
+    let path = plugin_candidates().into_iter().find(|path| path.exists()).unwrap_or_else(|| {
+        eprintln!("[dx-demo] libdx_plugin.dylib not found (set DX_PLUGIN=<path>)");
+        std::process::exit(EXIT_PLUGIN);
+    });
+    let c_path = CString::new(path.to_string_lossy().into_owned()).expect("path has no NUL");
+    println!("[dx-demo] dlopen {}", path.display());
+    // SAFETY: `c_path` is a NUL-terminated path.
+    let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) }; // BP-PLUGIN-LOAD: before dlopen; plugin breakpoints still pending
+    if handle.is_null() {
+        // SAFETY: dlerror returns a NUL-terminated message after a failed dlopen.
+        let message = unsafe { std::ffi::CStr::from_ptr(dlerror()) };
+        eprintln!("[dx-demo] dlopen failed: {}", message.to_string_lossy());
+        std::process::exit(EXIT_PLUGIN);
+    }
+    let symbol = CString::new("dx_plugin_transform").expect("symbol has no NUL");
+    // SAFETY: `handle` is a live dlopen handle and `symbol` is NUL-terminated.
+    let raw = unsafe { dlsym(handle, symbol.as_ptr()) };
+    if raw.is_null() {
+        eprintln!("[dx-demo] dlsym(dx_plugin_transform) failed");
+        std::process::exit(EXIT_PLUGIN);
+    }
+    // SAFETY: `dx_plugin_transform` is `extern "C" fn(u64) -> u64` (libs/plugin.rs).
+    let transform: extern "C" fn(u64) -> u64 = unsafe { std::mem::transmute(raw) };
+    let result = transform(input); // BP-PLUGIN-CALL: the plugin is loaded; plugin breakpoints are resolved
+    result
+}
+
+#[inline(never)]
+fn explode(reason: &str) -> !
+{
+    panic!("dx-demo panic: {reason}"); // BP-PANIC: `catch panic` / the "Rust panic" filter stops here first
+}
+
+/// `--loop SECS`: print the pid, then a line on stdout and stderr every second.
+fn run_loop(secs: u64)
+{
+    println!("[dx-demo] pid={}", std::process::id());
+    let mut history: Vec<u64> = Vec::new();
+    for tick in 0..secs {
+        history.push(tick * 10); // BP-TICK: set while running, or after attaching
+        let total: u64 = history.iter().sum();
+        println!("[dx-demo] tick {tick} total={total}");
+        eprintln!("[dx-demo] tick {tick} (stderr)");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    println!("[dx-demo] path: loop done");
+}
+
+fn main()
+{
+    let mode = parse_args();
+    println!("[{BANNER}] start mode={mode:?}"); // BP-MAIN: first statement of main
+    if let Mode::Loop(secs) = mode {
+        run_loop(secs);
+        return;
+    }
+
+    // Values to inspect: a struct, a Vec, a HashMap, a String and a nested Option.
+    let inventory = Inventory {
+        owner: String::from("ferros"),
+        slots: 12,
+        weight: 3.5,
+        active: true,
+    };
+    let numbers: Vec<u64> = (1..=16).collect();
+    let mut stock: HashMap<&str, u32> = HashMap::new();
+    stock.insert("bolts", 40);
+    stock.insert("nuts", 7);
+    stock.insert("gears", 3);
+    let maybe: Option<Vec<&str>> = Some(vec!["a", "b"]);
+    let maybe_len = maybe.as_ref().map_or(0, Vec::len); // BP-VALUES: inventory, numbers, stock, maybe are all live
+    println!(
+        "[dx-demo] path: values ({} {} {maybe_len})",
+        inventory.weight, inventory.active
+    );
+
+    let label = describe(&inventory); // BP-STEP-CALL: `step` enters describe, `next` steps over it
+    println!("[dx-demo] path: step {label}");
+
+    let boosted = scale(black_box(u64::from(inventory.slots)), 3); // BP-INLINE-CALL: the call site of the inlined helper
+    println!("[dx-demo] path: inline {boosted}");
+
+    let mut running = 0_u64;
+    for step in 0..10 {
+        accumulate(step, &mut running);
+    }
+    println!("[dx-demo] path: hits running={running}");
+
+    let total = parallel_sum(&numbers); // BP-SCOPE-CALL: `next` over std::thread::scope workers
+    println!("[dx-demo] path: scope total={total}"); // BP-AFTER-SCOPE
+
+    let bytes = inventory.owner.as_bytes();
+    // SAFETY: `bytes` is a live slice.
+    let checksum = unsafe { dx_shared_checksum(bytes.as_ptr(), bytes.len()) }; // BP-SHARED-CALL: step into the linked library
+    println!("[dx-demo] path: shared checksum={checksum}");
+
+    let transformed = call_plugin(black_box(14));
+    println!("[dx-demo] path: plugin transformed={transformed}");
+
+    match mode {
+        Mode::Panic => explode("--panic"),
+        Mode::CaughtPanic => {
+            let caught = std::panic::catch_unwind(|| explode("--caught-panic"));
+            println!("[dx-demo] path: caught panic ok={}", caught.is_err());
+        }
+        Mode::Default | Mode::Loop(_) => {}
+    }
+    println!("[dx-demo] done stock={} numbers={}", stock.len(), numbers.len()); // BP-END
+}

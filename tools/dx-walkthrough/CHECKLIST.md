@@ -1,0 +1,282 @@
+# DX walkthrough checklist
+
+The contract the walkthrough tasks (W2, W3 of epic [#758](https://github.com/JamalLyons/ferros/issues/758)) fill in. Follow the docs a check names, as written; when the docs do not cover a shipped feature the check says so, and that gap is itself a finding. Fill **Result** with `pass`, `fail`, `confusing` or `n/a` (and a few words), and **Issue** with the issue filed for anything not `pass`. Copy this file to `results/<date>-<surface>.md` for a run instead of editing it in place.
+
+Conventions used below:
+
+- `DEMO=tools/dx-walkthrough/demo` and `BIN=$DEMO/target/debug/dx-demo`, after `cargo build --manifest-path $DEMO/Cargo.toml`. Markers are `// BP-<NAME>` comments ([demo/README.md](demo/README.md#markers)); find the line with `rg -n 'BP-<NAME>' $DEMO`. `<L:NAME>` below means that line number.
+- `ferros` is the binary from `just install` (`~/.cargo/bin/ferros`). Where a doc says `cargo run -p ferros --`, follow the doc.
+- Doc paths are under `docs/guide/` unless they start with `crates/` or `tools/`. Epic criteria: C1 install and CLI docs, C2 Phase 3.5 features (REPL and at least one editor), C3 machine interfaces, C4 editors, C5 ferros-sdk.
+- After **every** session (CLI or editor): `pgrep -fl dx-demo` must print nothing (exit 1). If a run was interrupted, `just kill-fixtures` for this worktree's test fixtures. Never `pkill -f ferros-fixture-`: it kills other worktrees' fixtures. Kill a leftover dx-demo by its own pid.
+
+## 1. Install (C1)
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| I1 | Requirements hold | installation.mdx "Requirements" | `sw_vers`, `uname -m`, `rustc --version` (in repo), `xcode-select -p`, `DevToolsSecurity -status` | arm64 macOS, Rust 1.100.0, CLT present, Developer Mode enabled | | |
+| I2 | `just install` | installation.mdx "Build" step 2; walkthrough.md intro | repo root | Release build signed and copied to `~/.cargo/bin/ferros`; no sudo prompt | | |
+| I3 | Installed binary has the entitlement | signing.md; installation.mdx step 2 | `codesign -d --entitlements - ~/.cargo/bin/ferros` | Lists `com.apple.security.cs.debugger` | | |
+| I4 | `ferros --version` and `ferros --help` | cli.md "Subcommands" | installed binary | Version `0.1.0-alpha.0`; help lists launch, attach, dap, rpc, find-logs | | |
+| I5 | Install path override | installation.mdx step 2 | `just install /tmp/dx-ferros/ferros`, then `FERROS_INSTALL_PATH=/tmp/dx-ferros/f2 just install` | Both paths written and signed; remove `/tmp/dx-ferros` afterwards | | |
+| I6 | Debug build loses the entitlement as documented | installation.mdx step 3; walkthrough.md intro | `cargo build -p ferros && target/debug/ferros launch $BIN` | Fails with `task_for_pid() failed with KERN_FAILURE` (or the documented message); `just sign-debugger target/debug/ferros` fixes it | | |
+| I7 | First session on a fixture | installation.mdx "A first session" | `ferros-fixture-nested_calls`, commands as written | `break level_a`, `bt`, `next`, `step`, `finish` behave as described; exit 0 | | |
+| I8 | Walkthrough example builds and runs | walkthrough.md "Build a small example project", "Launch, break, inspect and step" | the doc's `$FERROS_DEMO` project | Stops at lines 8, 9, 3, 10 as described; prints `result: 41`, `hello 4 two 20 36 -1`, exit status 0 | | |
+| I9 | Walkthrough values session | walkthrough.md "Inspect values" | `values.ferros` as written | Every `print`/`locals`/`globals` line matches the doc's text (types may differ by toolchain: note it) | | |
+| I10 | Logs | installation.mdx "Logs"; cli.md "Environment variables" | `ferros find-logs`; `ferros --log-level debug --log-file /tmp/dx.log launch -c quit $BIN` | Prints `~/.ferros`; `/tmp/dx.log` written; nothing logged to the terminal | | |
+| I11 | Demo builds and runs bare | [demo/README.md](demo/README.md) | `cargo build --manifest-path $DEMO/Cargo.toml`; `$BIN`; `$BIN --panic` | Default exits 0 with every `path:` line; `--panic` exits 101 | | |
+| I12 | Leftover processes | AGENTS.md "Leaked processes" | after I7-I10 | `pgrep -fl dx-demo` and `pgrep -fl ferros-fixture-nested_calls` print nothing | | |
+
+## 2. REPL (C1, C2)
+
+Interactive: `ferros launch $BIN [-- <args>]`. Batch: `ferros launch --batch <file> $BIN` or repeated `-c`.
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| R1 | Launch stops at entry; `help`, `help break` | installation.mdx "A first session"; cli.md "Session commands" | `ferros launch $BIN` | `(ferros)` prompt, stopped at entry; `help` lists the cli.md table; `help break` prints the clause grammar | | |
+| R2 | Function breakpoint, continue | breakpoints.mdx "Function" | `break dx_demo::main`, `continue` | `stopped: breakpoint 1 ...` banner with `dx_demo::main`, `src/main.rs:<L:MAIN>` and the source line | | |
+| R3 | Line breakpoint by short and long file name | breakpoints.mdx "Source line" | `break main.rs:<L:VALUES>`, `break src/main.rs:<L:END>` | Each prints `breakpoint <id> at <addr>: dx_demo::main at .../main.rs:<line>` | | |
+| R4 | `locals` | walkthrough.md "Inspect values" | at `BP-VALUES` | `inventory`, `numbers` `[1, 2, ... 16] (len: 16, ...)`, `stock` with 3 entries, `maybe` `Some([...])` | | |
+| R5 | `print` paths | walkthrough.md "Inspect values"; `help print` | `print inventory.owner`, `print numbers[3]`, `print stock["bolts"]`, `print maybe` | `"ferros"`, `4`, `40`, `Some(["a", "b"])` (format as the doc shows) | | |
+| R6 | `expand_value` by handle | not in docs beyond cli.md table: use `help expand_value` | handle from R4/R5 JSON or text output; `expand_value <h> 0 4` | First 4 children; a handle after `continue` is rejected as stale | | |
+| R7 | `globals` and static fallback | walkthrough.md "Inspect values" | `globals dx_demo`, `print BANNER` | Lists `dx_demo::BANNER`; `print BANNER` shows `BANNER (static dx_demo::BANNER): &str = "dx-demo"` | | |
+| R8 | `step`, `finish`, `next` | stepping.mdx; walkthrough.md | at `BP-STEP-CALL`: `step`, `finish`, then `next` | `step` stops at `BP-STEP-IN`; `finish` returns to `main`; `next` moves one line | | |
+| R9 | Aliases `p`, `fin`, `f`, `n`, `s`, `b`, `c`, `bt`, `d` | cli.md "Session commands" (Aliases column) | `b dx_demo::describe`, `c`, `bt`, `f`, `f 1`, `p inventory`, `fin`, `n`, `d 1` | Each behaves as its full command | | |
+| R10 | `up`/`down`/`frame` selection | walkthrough.md "Inspect values" | in `describe`: `up`, `locals`, `down` | `up` prints `#1 ... * in dx_demo::main`; `locals` shows main's | | |
+| R11 | Break on panic (`catch panic`) | breakpoints.mdx table (`catch`) | `ferros launch $BIN -- --panic`; `catch panic`, `continue` | `catch panic: on`; stop `stopped: panic: dx-demo panic: --panic at .../main.rs:<L:PANIC>`; `bt` shows `explode` | | |
+| R12 | `catch panic` with a caught panic; `catch panic off` | breakpoints.mdx table | `-- --caught-panic`: `catch panic`, `continue`, `continue`; rerun with `catch panic off` | Stops once at `BP-PANIC`, then exits 0; with `off` it runs to exit 0 without a stop | | |
+| R13 | `catch` persists across `run` | breakpoints.mdx table ("persists across relaunches") | after R11's exit: `run`, `continue` | Stops at the panic again | | |
+| R14 | Hit-count clause | `help break`; breakpoints.mdx `condition` row | `break dx_demo::accumulate hits == 4`, `continue`, `print step` | One stop, `step` = 3; `breakpoints` shows `hits=4` | | |
+| R15 | `condition <id> hit` / `% n` / `>= n` / `clear` | breakpoints.mdx `condition` row; `help condition` | on R14's breakpoint: `condition 1 hit % 3`, continue x3; `condition 1 clear` | Stops at `step` 2, 5, 8; after `clear` every hit stops | | |
+| R16 | Value condition | `help break` (Condition grammar) | `break main.rs:<L:HITS> if step == 7` | One stop, `step` = 7, `print *running` = 42 | | |
+| R17 | Bad condition is a clear error | `help break` | `break main.rs:<L:HITS> if step +` | Rejected with a parser message, no breakpoint added | | |
+| R18 | Logpoint | `help break` (`log` clause) | `break main.rs:<L:LOG> log "step={step} running={*running}"`, `continue` | 10 lines `log <id>: step=N running=M`, no stop; ends `step=9 running=90`; exits 0 | | |
+| R19 | Breakpoint in a linked shared library | `help break` ("shared libraries with debug info"); breakpoints.mdx | `images`; `break dx_shared_checksum`; `break shared.rs:<L:SHARED>` | `images` lists `libdx_shared.dylib` at the entry stop; the breakpoint line ends ` in libdx_shared.dylib`; stops with `index`, `total` in `locals` | | |
+| R20 | Breakpoint in a dlopen'ed library: pending then resolved | breakpoints.mdx "Breakpoints across runs" (pending); `help break` | at entry: `break plugin.rs:<L:PLUGIN>`, `breakpoints`, `continue` | `breakpoints` shows `pending: <reason>`; `continue` stops in `dx_plugin_transform` with `value` = 14; `images` now lists `libdx_plugin.dylib` | | |
+| R21 | dlopen breakpoint by function name | same | at entry: `break dx_plugin_transform`, `continue` | Pending, then stops in the plugin | | |
+| R22 | `next` over `std::thread::scope` | walkthrough.md (rayon paragraph); stepping.mdx | at `BP-SCOPE-CALL`: `next` | Stops at `BP-AFTER-SCOPE` without hanging; `print total` = 136 | | |
+| R23 | `finish` over the joins | stepping.mdx "Step out" | at `BP-SCOPE-ENTER`: `finish` | Returns to `main`; no hang, no stop in a worker | | |
+| R24 | Breakpoint on worker threads; `threads`, `thread <n>` | stepping.mdx "Choosing the thread" | `break main.rs:<L:WORKER>`, `continue`, `threads` | Stop on a worker; `threads` lists main plus workers with `*` on the stopped one | | |
+| R25 | Inlined-frame stop banner vs locals | walkthrough.md "Inspect values" (last paragraph); `help frame`, `help backtrace` | `break main.rs:<L:INLINE>`, `continue`, `bt`, `locals`, `down`, `locals` | Banner names the function `locals` reads; `bt` lists `dx_demo::scale` with `[inlined]` above `dx_demo::main`; `*` placement and `locals` agree with the banner; `down` selects the inlined frame | | |
+| R26 | `launch --cwd` | cli.md "Subcommand options" | `ferros launch --cwd /tmp -c 'break dx_demo::main' -c continue -c quit $BIN` (and check `$BIN` resolves when relative) | Launches with cwd `/tmp` (no error); relative program path behaviour recorded | | |
+| R27 | `launch --env` | cli.md "Subcommand options" | `ferros launch --env DX_PLUGIN=$(find $DEMO/target/debug/build -name libdx_plugin.dylib -not -path "*.dSYM/*") -c continue -c quit $BIN` | Output `[dx-demo] dlopen <that path>`; `--env DX_PLUGIN=/nonexistent` still finds the fallback | | |
+| R28 | Attach by pid, break, detach | cli.md "Subcommands" (`attach`); processes.mdx | `$BIN --loop 120 &`; `ferros attach <pid>`; `break main.rs:<L:TICK>`, `continue`, `print tick`, `detach` | Attaches; stops at `BP-TICK`; after `detach` dx-demo keeps ticking. Kill it by pid. | | |
+| R29 | `detach --suspended` and `quit` on attach | cli.md table (`detach`, `quit`) | attach again; `quit` | `quit` detaches (process keeps running); kill it by pid | | |
+| R30 | `--capture-output` | cli.md "Subcommand options" | `ferros launch --capture-output -c continue -c quit $BIN` | Program output on ferros's stderr, stdout carries only ferros lines | | |
+| R31 | Ctrl-C interrupt during `continue` | cli.md table (`continue`, `interrupt`); processes.mdx | `$BIN --loop 60` under `ferros launch`, `continue`, Ctrl-C | Stops with an interrupt banner; `kill` then `quit` | | |
+| R32 | Typed error text | not in docs: cli.md lists no errors | `delete 99`, `frame 99`, `print nope`, `thread 99` | Short, specific messages (`No breakpoint with id 99`, ...), session continues | | |
+| R33 | `FERROS_RECORD_TRACE` | cli.md "Environment variables" | `FERROS_RECORD_TRACE=tools/dx-walkthrough/results/trace.jsonl ferros launch -c 'break dx_demo::main' -c continue -c quit $BIN` | JSONL trace written | | |
+| R34 | Leftover processes | AGENTS.md "Leaked processes" | after R1-R33 | `pgrep -fl dx-demo` prints nothing | | |
+
+## 3. `--json` batch and command (C3)
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| J1 | Full session with `-c` | cli.md "Batch `--json`" | `ferros launch --json -c 'break dx_demo::describe' -c continue -c locals -c 'print inventory' -c next -c step -c finish -c quit $BIN` | `launched` event, one `response`/`error` line per command, resuming commands return `"type": "stop"`; exit 0 | | |
+| J2 | `--batch` file | cli.md "Batch `--json`" | same commands in a file with `#` comments | Same lines; comments ignored | | |
+| J3 | `expand_value` from a `children_handle` | cli.md table; `help expand_value` | `-c 'break main.rs:<L:VALUES>' -c continue -c 'print numbers' -c 'expand_value <h> 0 4'` (handle from a first run) | `print` carries `children_handle`; `expand_value` returns 4 children. Note whether handles are stable across runs. | | |
+| J4 | Program output as events | cli.md "Batch `--json`" ("interleaved output events") | J1 | `[dx-demo] ...` lines arrive as `output` events, never as raw stdout | | |
+| J5 | Panic stop in JSON | breakpoints.mdx (`catch`) | `-c 'catch panic' -c continue -c quit $BIN -- --panic` | `stop` with reason `panic` and the message | | |
+| J6 | Logpoint in JSON | `help break` ("a 'log' event in JSON mode") | `-c 'break main.rs:<L:LOG> log "step={step}"' -c continue` | 10 `log` events; exit 0 | | |
+| J7 | Error exit code | cli.md "Batch `--json`" ("Exits 1 otherwise") | `-c 'delete 99' -c quit` | `error` line with `code` `breakpoint_not_found`; process exit 1 | | |
+| J8 | Attach in batch | cli.md "Batch `--json`" | `$BIN --loop 60 &`; `ferros attach --json -c 'break main.rs:<L:TICK>' -c continue -c 'print tick' -c detach <pid>` | `attached`, stop, value, detach; dx-demo keeps running; kill by pid | | |
+| J9 | Leftover processes | AGENTS.md | after J1-J8 | `pgrep -fl dx-demo` prints nothing | | |
+
+## 4. Interactive JSON-lines (C3)
+
+`ferros launch --json $BIN`, then one request per line on stdin (pipe from a file or type).
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| L1 | Request and response envelopes | cli.md "Interactive JSON-lines" | `{"version":1,"id":1,"command":"break","args":"main.rs:<L:VALUES>"}` | `{"version":1,"kind":"response","id":1,"command":"break","type":"breakpoint",...}` | | |
+| L2 | Asynchronous resume | cli.md (resuming commands return `status` running) | `{"version":1,"id":2,"command":"continue"}` | Immediate `status` response with `"state":"running"`, then a `stopped` event | | |
+| L3 | `locals`, `print`, `expand_value` | cli.md; interface-layer doc | `locals`, `print` with `args` `stock`, `expand_value` with structured `{"handle":H,"start":0,"count":2}` | Values match R4/R5; 2 children | | |
+| L4 | `next`, `step`, `finish` | cli.md | from `BP-STEP-CALL` | Each: `status` running then `stopped` event at the expected line | | |
+| L5 | Live edits while running | cli.md ("served live") | with `$BIN --loop 60` (`-- --loop 60`): `continue`, then `break` at `BP-TICK` while running, `status` | `break` answered while running; `stopped` follows | | |
+| L6 | `interrupt` with an id | cli.md ("waits for and answers with the stop") | while running: `{"version":1,"id":9,"command":"interrupt"}` | Response is the `stop` | | |
+| L7 | Malformed line | cli.md ("parse_error") | `{not json` | `parse_error` error envelope; session continues | | |
+| L8 | Typed error | cli.md; ferros-protocol `ErrorCode` | `{"version":1,"id":10,"command":"delete","args":"99"}` | `error` envelope, `code` `breakpoint_not_found` with detail | | |
+| L9 | `kill` / `detach` and exit | cli.md table | `kill` then close stdin | `exited` event; ferros exits | | |
+| L10 | Leftover processes | AGENTS.md | after L1-L9 | `pgrep -fl dx-demo` prints nothing | | |
+
+## 5. `ferros rpc` (C3)
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| P1 | Launch and events | cli.md "JSON-RPC 2.0" | `ferros rpc launch $BIN` | `event/launched` notification | | |
+| P2 | `break` with string and structured params | cli.md "JSON-RPC 2.0" | `{"jsonrpc":"2.0","id":1,"method":"break","params":{"file":"main.rs","line":<L:VALUES>}}`; also `{"function":"dx_demo::describe"}` | `result` with `"type":"breakpoint"` | | |
+| P3 | Structured conditions | interface-layer doc (`hit_condition`, `condition`, `log_message`) | `{"file":"main.rs","line":<L:HITS>,"hit_condition":{"op":"equal","count":4}}`; `{"...","condition":"step == 7"}`; `{"file":"main.rs","line":<L:LOG>,"log_message":"step={step}"}` | Stops at `step` 3 and 7; log arrives as an event notification | | |
+| P4 | `continue`, `next`, `step`, `finish` | cli.md | as L2/L4 | `status` running result, then `event/stopped` | | |
+| P5 | `locals`, `print` `{"path"}`, `expand_value` `{"handle","start","count"}` | cli.md "JSON-RPC 2.0" | at `BP-VALUES` | Values match R4/R5; paged children | | |
+| P6 | `catch` panic over RPC | not in docs for rpc: `help catch` | `{"jsonrpc":"2.0","id":5,"method":"catch","params":{"args":"panic on"}}` then continue with `-- --panic` | `event/stopped` with reason `panic` | | |
+| P7 | `interrupt` notification | cli.md ("Notification (no id)") | while running `--loop 60`: `{"jsonrpc":"2.0","method":"interrupt"}` | No reply; `event/stopped` arrives | | |
+| P8 | Error response | cli.md "Error response" | `{"jsonrpc":"2.0","id":9,"method":"delete","params":{"id":99}}` | `error.code` -32008, `data.code` `breakpoint_not_found` | | |
+| P9 | `rpc launch --cwd/--env/--stdin` | cli.md "Subcommand options" | `ferros rpc launch --env DX_PLUGIN=<path> $BIN` | `event/output` shows `dlopen <path>` | | |
+| P10 | `rpc attach` | cli.md "JSON-RPC 2.0" | `$BIN --loop 60 &`; `ferros rpc attach <pid>`; break at `BP-TICK`, continue, `detach` | Stop, then dx-demo keeps running; kill by pid | | |
+| P11 | stdout/stderr as `event/output` | cli.md | P1 run to exit | Every `[dx-demo]` line as `event/output`; `event/exited` at the end | | |
+| P12 | Leftover processes | AGENTS.md | after P1-P11 | `pgrep -fl dx-demo` prints nothing | | |
+
+## 6. Zed (C2, C4)
+
+Setup: [editors/zed.md](../../docs/guide/editors/zed.md); open `tools/dx-walkthrough/demo` in Zed with `.zed/debug.json` per the guide (program `$ZED_WORKTREE_ROOT/target/debug/dx-demo`). For DAP logs point `dap.CodeLLDB.binary` at `tools/zed-e2e/ferros-logged` in the project-local `.zed/settings.json` (git-ignored). Drive with `target/dx-drive --app dev.zed.Zed`; keys as in [tools/zed-e2e/README.md](../zed-e2e/README.md#driving-zed). Checks 1-17 are the tools/zed-e2e checklist.
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| Z1 | Launch with the "Ferros: Launch" config | editors/index.md "Supported capabilities"; editors/zed.md setup sections | `dx-demo`, no args | Session starts, program runs to the first breakpoint or exits 0; DAP log shows `initialize`/`launch`/`configurationDone` | | |
+| Z2 | Line breakpoint set before launch | editors/zed.md; tools/zed-e2e/README.md checklist 2 | `BP-VALUES` | Stops at `BP-VALUES`, editor highlights that line; breakpoint shown verified | | |
+| Z3 | Locals | editors/index.md "Inspection" (`scopes`: Locals) | stop at `BP-VALUES` | Locals scope lists `inventory`, `numbers`, `stock`, `maybe` with values | | |
+| Z4 | Expand a `Vec` | editors/index.md "Inspection" (`variables` paging) | `numbers` at `BP-VALUES` | 16 children `1`..`16`; `stock` expands to 3 entries; `inventory` to 4 fields | | |
+| Z5 | Hover a value | editors/index.md "Inspection" (`evaluate` hover) | hover `inventory.slots` at `BP-VALUES` | Tooltip shows `12` | | |
+| Z6 | Step into | editors/index.md "Execution control" (`stepIn`) | from `BP-STEP-CALL` | Stops at `BP-STEP-IN` in `describe` | | |
+| Z7 | Step out | `stepOut` | from `BP-STEP-IN` | Back in `main` after the `describe` call | | |
+| Z8 | Step over | `next` | from `BP-STEP-CALL` (rerun) | Next line of `main`; `describe` not entered | | |
+| Z9 | Continue | `continue` | any stop | Runs to the next breakpoint or exits 0 | | |
+| Z10 | Breakpoint added while running | tools/zed-e2e/README.md checklist 10 | `dx-demo --loop 60`, add at `BP-TICK` while running | Stops at `BP-TICK` within ~1 s | | |
+| Z11 | Vec length at that stop matches the loop counter | tools/zed-e2e/README.md checklist 11 | `history` vs `tick` at `BP-TICK` | `history` has `tick` elements (push not yet run) | | |
+| Z12 | Function breakpoint | editors/index.md "Breakpoints" (`setFunctionBreakpoints`) | `dx_demo::describe` | Stops in `describe`; if the editor has no UI for it, record that (Zed 1.31 had none) | | |
+| Z13 | stdout and stderr in the Debug Console | editors/index.md (capture); nvim-dap.md Notes | `dx-demo --loop 5` | `[dx-demo] tick N` lines from both streams in the console | | |
+| Z14 | Pause | `pause` | `dx-demo --loop 60` | Stops; stack shows `run_loop` or `sleep` on the main thread | | |
+| Z15 | Stop leaves no process behind | `terminate`/`disconnect` | stop from any state | Session ends; `pgrep -fl dx-demo` prints nothing | | |
+| Z16 | Attach by pid, breakpoint, detach | editors/zed.md "Ferros: Attach" config | `dx-demo --loop 120`, pid from its first line | Attaches; `BP-TICK` hits; detach leaves dx-demo running (its ticks continue), then kill it by pid | | |
+| Z17 | Console evaluate | `evaluate` (`repl` context) | `stock["bolts"]` and `inventory.owner` at `BP-VALUES` | `40` and `"ferros"` | | |
+| Z18 | Rust panic exception filter | editors/index.md "Exception breakpoints"; editors/zed.md Notes | enable "Rust panic", run `dx-demo --panic` | `stopped` with `reason: "exception"`, text `panic: dx-demo panic: --panic`; top user frame `explode` at `BP-PANIC`; `exceptionInfo` gives the message | | |
+| Z19 | Rust panic filter, caught panic | editors/index.md "Exception breakpoints" (caught or not) | "Rust panic" on, `dx-demo --caught-panic` | Stops at `BP-PANIC`; continue reaches `done`, exit 0 | | |
+| Z20 | Hit-count condition | editors/index.md "Breakpoints" (`hitCondition`) | `BP-HITS` with hit condition `== 4` | One stop, `step` = 3 | | |
+| Z21 | Hit-count `% <n>` and `>= <n>` | same | `BP-HITS` with `% 3`, then `>= 9` | `% 3`: stops at `step` 2, 5, 8. `>= 9`: stops at `step` 8, 9 | | |
+| Z22 | Value condition | editors/index.md "Breakpoints" (`condition`, `<path> <op> <literal>`) | `BP-HITS` with `step == 7` | One stop, `step` = 7, `*running` = 42 | | |
+| Z23 | Unparsable condition | editors/index.md "Breakpoints" | `BP-HITS` with `step +` | Breakpoint shown unverified with the parser's message; session continues | | |
+| Z24 | Logpoint | editors/index.md "Breakpoints" (`logMessage`) | `BP-LOG` with `step={step} running={*running}` | 10 console lines, no stop; last is `step=9 running=90` | | |
+| Z25 | Breakpoint in a linked shared library | not in editor docs: breakpoints.mdx "Function" / `help break` ("shared libraries with debug info") | `BP-SHARED` in `libs/shared.rs` | Verified at launch; stops in `dx_shared_checksum`; locals show `index`, `total` | | |
+| Z26 | Breakpoint in a dlopen'ed library | not in editor docs: `help break` | `BP-PLUGIN` in `libs/plugin.rs`, set before launch | Unverified (pending) at launch, verified after `dlopen`; stops with `value` = 14 | | |
+| Z27 | Step over scoped-thread code | stepping.mdx; walkthrough.md "rayon" paragraph | `next` at `BP-SCOPE-CALL` | Stops at `BP-AFTER-SCOPE`, no hang, no stop in a worker | | |
+| Z28 | Step out over scoped-thread joins | stepping.mdx "Step out" | `stepOut` from `BP-SCOPE-ENTER` | Back in `main` at the `parallel_sum` call line; no hang | | |
+| Z29 | Breakpoint on worker threads | editors/index.md (`threads`) | `BP-WORKER` | Stops on a non-main thread; Threads view lists the scope workers | | |
+| Z30 | Inlined frame in the stack | editors/index.md "Inspection" (`stackTrace` includes `[inlined]` frames) | `BP-INLINE` | Top frame `dx_demo::scale` marked inlined (or `[inlined]`), next frame `dx_demo::main`; record which frame the editor selects and whose locals it shows | | |
+| Z31 | Statics and Registers scopes | editors/index.md "Inspection" (`scopes`) | any stop | Statics and Registers scopes expand with values | | |
+| Z32 | launch `cwd` and `env` | editors/index.md "Lifecycle" (`launch` `cwd`, `env`) | config with `"cwd": "/tmp"`, `"env": {"DX_PLUGIN": "/nonexistent"}` | `dx-demo` still finds the plugin (falls through to the next candidate) and exits 0; to see env apply, `"env": {"DX_PLUGIN": "<abs path of libdx_plugin.dylib>"}` makes the `dlopen` line print that path | | |
+| Z33 | Guide Status line | epic C4 | the editor's guide page | Status line updated to this run (W2/W3 PR) or a finding filed | | |
+| Z34 | Leftover processes | AGENTS.md "Leaked processes" | after the editor session | `pgrep -fl dx-demo` prints nothing (exit 1); `just kill-fixtures` reports nothing | | |
+
+## 7. VS Code (C2, C4)
+
+Setup: [editors/vscode.md](../../docs/guide/editors/vscode.md) (local `ferros-dap` extension, `.vscode/launch.json` in `tools/dx-walkthrough/demo`, git-ignored here). For DAP logs set the extension's `program` to `tools/zed-e2e/ferros-logged`. Drive with `target/dx-drive --app com.microsoft.VSCode`. VS Code is not installed until owner task #759 approves it. Checks 1-17 mirror the tools/zed-e2e checklist.
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| V1 | Launch with the "Ferros: Launch" config | editors/index.md "Supported capabilities"; editors/vscode.md setup sections | `dx-demo`, no args | Session starts, program runs to the first breakpoint or exits 0; DAP log shows `initialize`/`launch`/`configurationDone` | | |
+| V2 | Line breakpoint set before launch | editors/vscode.md; tools/zed-e2e/README.md checklist 2 | `BP-VALUES` | Stops at `BP-VALUES`, editor highlights that line; breakpoint shown verified | | |
+| V3 | Locals | editors/index.md "Inspection" (`scopes`: Locals) | stop at `BP-VALUES` | Locals scope lists `inventory`, `numbers`, `stock`, `maybe` with values | | |
+| V4 | Expand a `Vec` | editors/index.md "Inspection" (`variables` paging) | `numbers` at `BP-VALUES` | 16 children `1`..`16`; `stock` expands to 3 entries; `inventory` to 4 fields | | |
+| V5 | Hover a value | editors/index.md "Inspection" (`evaluate` hover) | hover `inventory.slots` at `BP-VALUES` | Tooltip shows `12` | | |
+| V6 | Step into | editors/index.md "Execution control" (`stepIn`) | from `BP-STEP-CALL` | Stops at `BP-STEP-IN` in `describe` | | |
+| V7 | Step out | `stepOut` | from `BP-STEP-IN` | Back in `main` after the `describe` call | | |
+| V8 | Step over | `next` | from `BP-STEP-CALL` (rerun) | Next line of `main`; `describe` not entered | | |
+| V9 | Continue | `continue` | any stop | Runs to the next breakpoint or exits 0 | | |
+| V10 | Breakpoint added while running | tools/zed-e2e/README.md checklist 10 | `dx-demo --loop 60`, add at `BP-TICK` while running | Stops at `BP-TICK` within ~1 s | | |
+| V11 | Vec length at that stop matches the loop counter | tools/zed-e2e/README.md checklist 11 | `history` vs `tick` at `BP-TICK` | `history` has `tick` elements (push not yet run) | | |
+| V12 | Function breakpoint | editors/index.md "Breakpoints" (`setFunctionBreakpoints`) | `dx_demo::describe` | Stops in `describe`; if the editor has no UI for it, record that (Zed 1.31 had none) | | |
+| V13 | stdout and stderr in the Debug Console | editors/index.md (capture); nvim-dap.md Notes | `dx-demo --loop 5` | `[dx-demo] tick N` lines from both streams in the console | | |
+| V14 | Pause | `pause` | `dx-demo --loop 60` | Stops; stack shows `run_loop` or `sleep` on the main thread | | |
+| V15 | Stop leaves no process behind | `terminate`/`disconnect` | stop from any state | Session ends; `pgrep -fl dx-demo` prints nothing | | |
+| V16 | Attach by pid, breakpoint, detach | editors/vscode.md "Ferros: Attach" config | `dx-demo --loop 120`, pid from its first line | Attaches; `BP-TICK` hits; detach leaves dx-demo running (its ticks continue), then kill it by pid | | |
+| V17 | Console evaluate | `evaluate` (`repl` context) | `stock["bolts"]` and `inventory.owner` at `BP-VALUES` | `40` and `"ferros"` | | |
+| V18 | Rust panic exception filter | editors/index.md "Exception breakpoints"; editors/vscode.md Notes | enable "Rust panic", run `dx-demo --panic` | `stopped` with `reason: "exception"`, text `panic: dx-demo panic: --panic`; top user frame `explode` at `BP-PANIC`; `exceptionInfo` gives the message | | |
+| V19 | Rust panic filter, caught panic | editors/index.md "Exception breakpoints" (caught or not) | "Rust panic" on, `dx-demo --caught-panic` | Stops at `BP-PANIC`; continue reaches `done`, exit 0 | | |
+| V20 | Hit-count condition | editors/index.md "Breakpoints" (`hitCondition`) | `BP-HITS` with hit condition `== 4` | One stop, `step` = 3 | | |
+| V21 | Hit-count `% <n>` and `>= <n>` | same | `BP-HITS` with `% 3`, then `>= 9` | `% 3`: stops at `step` 2, 5, 8. `>= 9`: stops at `step` 8, 9 | | |
+| V22 | Value condition | editors/index.md "Breakpoints" (`condition`, `<path> <op> <literal>`) | `BP-HITS` with `step == 7` | One stop, `step` = 7, `*running` = 42 | | |
+| V23 | Unparsable condition | editors/index.md "Breakpoints" | `BP-HITS` with `step +` | Breakpoint shown unverified with the parser's message; session continues | | |
+| V24 | Logpoint | editors/index.md "Breakpoints" (`logMessage`) | `BP-LOG` with `step={step} running={*running}` | 10 console lines, no stop; last is `step=9 running=90` | | |
+| V25 | Breakpoint in a linked shared library | not in editor docs: breakpoints.mdx "Function" / `help break` ("shared libraries with debug info") | `BP-SHARED` in `libs/shared.rs` | Verified at launch; stops in `dx_shared_checksum`; locals show `index`, `total` | | |
+| V26 | Breakpoint in a dlopen'ed library | not in editor docs: `help break` | `BP-PLUGIN` in `libs/plugin.rs`, set before launch | Unverified (pending) at launch, verified after `dlopen`; stops with `value` = 14 | | |
+| V27 | Step over scoped-thread code | stepping.mdx; walkthrough.md "rayon" paragraph | `next` at `BP-SCOPE-CALL` | Stops at `BP-AFTER-SCOPE`, no hang, no stop in a worker | | |
+| V28 | Step out over scoped-thread joins | stepping.mdx "Step out" | `stepOut` from `BP-SCOPE-ENTER` | Back in `main` at the `parallel_sum` call line; no hang | | |
+| V29 | Breakpoint on worker threads | editors/index.md (`threads`) | `BP-WORKER` | Stops on a non-main thread; Threads view lists the scope workers | | |
+| V30 | Inlined frame in the stack | editors/index.md "Inspection" (`stackTrace` includes `[inlined]` frames) | `BP-INLINE` | Top frame `dx_demo::scale` marked inlined (or `[inlined]`), next frame `dx_demo::main`; record which frame the editor selects and whose locals it shows | | |
+| V31 | Statics and Registers scopes | editors/index.md "Inspection" (`scopes`) | any stop | Statics and Registers scopes expand with values | | |
+| V32 | launch `cwd` and `env` | editors/index.md "Lifecycle" (`launch` `cwd`, `env`) | config with `"cwd": "/tmp"`, `"env": {"DX_PLUGIN": "/nonexistent"}` | `dx-demo` still finds the plugin (falls through to the next candidate) and exits 0; to see env apply, `"env": {"DX_PLUGIN": "<abs path of libdx_plugin.dylib>"}` makes the `dlopen` line print that path | | |
+| V33 | Guide Status line | epic C4 | the editor's guide page | Status line updated to this run (W2/W3 PR) or a finding filed | | |
+| V34 | Leftover processes | AGENTS.md "Leaked processes" | after the editor session | `pgrep -fl dx-demo` prints nothing (exit 1); `just kill-fixtures` reports nothing | | |
+
+## 8. nvim-dap (C2, C4)
+
+Setup: [editors/nvim-dap.md](../../docs/guide/editors/nvim-dap.md). Neovim runs in a terminal, so drive it with `:lua` commands, not dx-drive (e.g. `:lua require("dap").set_exception_breakpoints({"rust-panic"})`, `:lua require("dap").set_breakpoint(nil, "4")` for a hit count, `:lua require("dap").set_breakpoint("step == 7")`, `:lua require("dap").set_breakpoint(nil, nil, "step={step}")`). For DAP logs set `command` to `tools/zed-e2e/ferros-logged`. Checks 1-17 mirror the tools/zed-e2e checklist; "hover" is `require("dap.ui.widgets").hover()`.
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| N1 | Launch with the "Ferros: Launch" config | editors/index.md "Supported capabilities"; editors/nvim-dap.md setup sections | `dx-demo`, no args | Session starts, program runs to the first breakpoint or exits 0; DAP log shows `initialize`/`launch`/`configurationDone` | | |
+| N2 | Line breakpoint set before launch | editors/nvim-dap.md; tools/zed-e2e/README.md checklist 2 | `BP-VALUES` | Stops at `BP-VALUES`, editor highlights that line; breakpoint shown verified | | |
+| N3 | Locals | editors/index.md "Inspection" (`scopes`: Locals) | stop at `BP-VALUES` | Locals scope lists `inventory`, `numbers`, `stock`, `maybe` with values | | |
+| N4 | Expand a `Vec` | editors/index.md "Inspection" (`variables` paging) | `numbers` at `BP-VALUES` | 16 children `1`..`16`; `stock` expands to 3 entries; `inventory` to 4 fields | | |
+| N5 | Hover a value | editors/index.md "Inspection" (`evaluate` hover) | hover `inventory.slots` at `BP-VALUES` | Tooltip shows `12` | | |
+| N6 | Step into | editors/index.md "Execution control" (`stepIn`) | from `BP-STEP-CALL` | Stops at `BP-STEP-IN` in `describe` | | |
+| N7 | Step out | `stepOut` | from `BP-STEP-IN` | Back in `main` after the `describe` call | | |
+| N8 | Step over | `next` | from `BP-STEP-CALL` (rerun) | Next line of `main`; `describe` not entered | | |
+| N9 | Continue | `continue` | any stop | Runs to the next breakpoint or exits 0 | | |
+| N10 | Breakpoint added while running | tools/zed-e2e/README.md checklist 10 | `dx-demo --loop 60`, add at `BP-TICK` while running | Stops at `BP-TICK` within ~1 s | | |
+| N11 | Vec length at that stop matches the loop counter | tools/zed-e2e/README.md checklist 11 | `history` vs `tick` at `BP-TICK` | `history` has `tick` elements (push not yet run) | | |
+| N12 | Function breakpoint | editors/index.md "Breakpoints" (`setFunctionBreakpoints`) | `dx_demo::describe` | Stops in `describe`; if the editor has no UI for it, record that (Zed 1.31 had none) | | |
+| N13 | stdout and stderr in the Debug Console | editors/index.md (capture); nvim-dap.md Notes | `dx-demo --loop 5` | `[dx-demo] tick N` lines from both streams in the console | | |
+| N14 | Pause | `pause` | `dx-demo --loop 60` | Stops; stack shows `run_loop` or `sleep` on the main thread | | |
+| N15 | Stop leaves no process behind | `terminate`/`disconnect` | stop from any state | Session ends; `pgrep -fl dx-demo` prints nothing | | |
+| N16 | Attach by pid, breakpoint, detach | editors/nvim-dap.md "Ferros: Attach" config | `dx-demo --loop 120`, pid from its first line | Attaches; `BP-TICK` hits; detach leaves dx-demo running (its ticks continue), then kill it by pid | | |
+| N17 | Console evaluate | `evaluate` (`repl` context) | `stock["bolts"]` and `inventory.owner` at `BP-VALUES` | `40` and `"ferros"` | | |
+| N18 | Rust panic exception filter | editors/index.md "Exception breakpoints"; editors/nvim-dap.md Notes | enable "Rust panic", run `dx-demo --panic` | `stopped` with `reason: "exception"`, text `panic: dx-demo panic: --panic`; top user frame `explode` at `BP-PANIC`; `exceptionInfo` gives the message | | |
+| N19 | Rust panic filter, caught panic | editors/index.md "Exception breakpoints" (caught or not) | "Rust panic" on, `dx-demo --caught-panic` | Stops at `BP-PANIC`; continue reaches `done`, exit 0 | | |
+| N20 | Hit-count condition | editors/index.md "Breakpoints" (`hitCondition`) | `BP-HITS` with hit condition `== 4` | One stop, `step` = 3 | | |
+| N21 | Hit-count `% <n>` and `>= <n>` | same | `BP-HITS` with `% 3`, then `>= 9` | `% 3`: stops at `step` 2, 5, 8. `>= 9`: stops at `step` 8, 9 | | |
+| N22 | Value condition | editors/index.md "Breakpoints" (`condition`, `<path> <op> <literal>`) | `BP-HITS` with `step == 7` | One stop, `step` = 7, `*running` = 42 | | |
+| N23 | Unparsable condition | editors/index.md "Breakpoints" | `BP-HITS` with `step +` | Breakpoint shown unverified with the parser's message; session continues | | |
+| N24 | Logpoint | editors/index.md "Breakpoints" (`logMessage`) | `BP-LOG` with `step={step} running={*running}` | 10 console lines, no stop; last is `step=9 running=90` | | |
+| N25 | Breakpoint in a linked shared library | not in editor docs: breakpoints.mdx "Function" / `help break` ("shared libraries with debug info") | `BP-SHARED` in `libs/shared.rs` | Verified at launch; stops in `dx_shared_checksum`; locals show `index`, `total` | | |
+| N26 | Breakpoint in a dlopen'ed library | not in editor docs: `help break` | `BP-PLUGIN` in `libs/plugin.rs`, set before launch | Unverified (pending) at launch, verified after `dlopen`; stops with `value` = 14 | | |
+| N27 | Step over scoped-thread code | stepping.mdx; walkthrough.md "rayon" paragraph | `next` at `BP-SCOPE-CALL` | Stops at `BP-AFTER-SCOPE`, no hang, no stop in a worker | | |
+| N28 | Step out over scoped-thread joins | stepping.mdx "Step out" | `stepOut` from `BP-SCOPE-ENTER` | Back in `main` at the `parallel_sum` call line; no hang | | |
+| N29 | Breakpoint on worker threads | editors/index.md (`threads`) | `BP-WORKER` | Stops on a non-main thread; Threads view lists the scope workers | | |
+| N30 | Inlined frame in the stack | editors/index.md "Inspection" (`stackTrace` includes `[inlined]` frames) | `BP-INLINE` | Top frame `dx_demo::scale` marked inlined (or `[inlined]`), next frame `dx_demo::main`; record which frame the editor selects and whose locals it shows | | |
+| N31 | Statics and Registers scopes | editors/index.md "Inspection" (`scopes`) | any stop | Statics and Registers scopes expand with values | | |
+| N32 | launch `cwd` and `env` | editors/index.md "Lifecycle" (`launch` `cwd`, `env`) | config with `"cwd": "/tmp"`, `"env": {"DX_PLUGIN": "/nonexistent"}` | `dx-demo` still finds the plugin (falls through to the next candidate) and exits 0; to see env apply, `"env": {"DX_PLUGIN": "<abs path of libdx_plugin.dylib>"}` makes the `dlopen` line print that path | | |
+| N33 | Guide Status line | epic C4 | the editor's guide page | Status line updated to this run (W2/W3 PR) or a finding filed | | |
+| N34 | Leftover processes | AGENTS.md "Leaked processes" | after the editor session | `pgrep -fl dx-demo` prints nothing (exit 1); `just kill-fixtures` reports nothing | | |
+
+## 9. ferros-sdk embedder (C5)
+
+Build an out-of-tree program (a fresh `cargo new` outside the repository, depending on `ferros-sdk` by `path` or `git`) from [crates/ferros-sdk/README.md](../../crates/ferros-sdk/README.md) and rustdoc (`cargo doc -p ferros-sdk --open`) only.
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| S1 | Add the dependency | crates/ferros-sdk/README.md (does it say how? if not, a finding) | `ferros-sdk = { path = "<repo>/crates/ferros-sdk" }` or `git = ...` | Builds outside the ferros workspace with the pinned toolchain or stable | | |
+| S2 | The example compiles as written | crates/ferros-sdk/README.md "Example" | README code with `/path/to/binary` = `$BIN`, `callee` = `dx_demo::describe` | Compiles with no edits beyond the two strings | | |
+| S3 | Signing the embedder | not in the SDK README: signing.md / `just sign-debugger` | the built embedder binary | Without the entitlement it fails with a clear `permission_denied`-style error; after `just sign-debugger <bin>` it runs (or the doc gap is filed) | | |
+| S4 | Launch, stop at a breakpoint, read a local | epic C5; README example | run it against `$BIN` | Prints `inventory = ...` and the other `describe` locals after `step_over_and_wait` | | |
+| S5 | Repo example runs | crates/ferros-sdk/README.md (`examples/inspect_locals.rs`) | `cargo run -p ferros-sdk --example inspect_locals -- $BIN dx_demo::describe` | Prints `describe`'s locals | | |
+| S6 | `native_capturing` output events | rustdoc `ferros_sdk::native_capturing`, `ControllerEvent::Output` | capture `$BIN`'s stdout | `[dx-demo]` lines arrive as `ControllerEvent::Output` | | |
+| S7 | Typed errors | rustdoc `ferros_controller::Error` | `set_breakpoint(BreakpointLocation::Function("nope".into()))`; `start` with a missing path | Errors are typed and their `Display` is actionable | | |
+| S8 | Controller drop cleans up | AGENTS.md "Key interfaces" (`Controller` drop kills a launch) | drop the controller mid-session | `pgrep -fl dx-demo` prints nothing afterwards | | |
+| S9 | Leftover processes | AGENTS.md | after S1-S8 | `pgrep -fl dx-demo` prints nothing | | |
+
+## Coverage map
+
+Every epic criterion and Phase 3.5 feature, and the checks that cover it.
+
+| Item | Checks |
+|---|---|
+| C1 install and CLI docs | I1-I12, R1-R34 |
+| C2 break on panic | R11-R13, J5, P6; Z18-Z19, V18-V19, N18-N19 |
+| C2 hit-count conditions | R14-R15, P3; Z20-Z21, V20-V21, N20-N21 |
+| C2 value conditions | R16-R17, P3; Z22-Z23, V22-V23, N22-N23 |
+| C2 logpoints | R18, J6, P3; Z24, V24, N24 |
+| C2 breakpoint in a linked shared library | R19; Z25, V25, N25 |
+| C2 breakpoint in a dlopen'ed library (pending, then resolved) | R20-R21; Z26, V26, N26 |
+| C2 next/finish over scoped-thread code | R22-R24; Z27-Z29, V27-V29, N27-N29 |
+| C2 inlined-frame stop banner vs locals | R25; Z30, V30, N30 |
+| REPL aliases (`p`, `fin`, `f`, ...) | R9 |
+| `launch --cwd` / `--env` | R26-R27, P9; Z32, V32, N32 |
+| Attach by pid | R28-R29, J8, P10; Z16, V16, N16 |
+| `expand_value` over JSON and RPC | R6, J3, L3, P5 |
+| Typed errors | R32, J7, L8, P8, S7 |
+| C3 `--json` batch/command | J1-J9 |
+| C3 interactive JSON-lines | L1-L10 |
+| C3 `ferros rpc` | P1-P12 |
+| C4 Zed / VS Code / nvim-dap smoke (17 tools/zed-e2e checks each) | Z1-Z17, V1-V17, N1-N17; Status lines Z33, V33, N33 |
+| C5 ferros-sdk | S1-S9 |
+| Leftover processes after each session | I12, R34, J9, L10, P12, Z34, V34, N34, S9 |

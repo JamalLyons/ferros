@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gimli::RunTimeEndian;
 
 use super::PrettyPrinter;
-use crate::values::format::{ValueFormatter, ValueView, unavailable, unsigned};
+use crate::values::format::{ValueFormatter, ValueView, unsigned};
 use crate::values::tree::{self, Children};
 use crate::values::types::{Discriminant, Member, RustEnum, Type, TypeKind, TypeTable, Variant};
 
@@ -22,13 +22,13 @@ impl PrettyPrinter for EnumPrinter
     fn format(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> String
     {
         let Some(ty) = formatter.types().get(value.ty) else {
-            return unavailable("enum type unknown");
+            return formatter.unavailable("enum type unknown");
         };
         match &ty.kind {
             TypeKind::Enum(layout) => format_rust_enum(value, ty.name.as_deref(), layout, formatter),
             TypeKind::Enumeration(layout) => {
                 let Some(raw) = unsigned(value.bytes, formatter.endian()) else {
-                    return unavailable("enum discriminant bytes invalid");
+                    return formatter.unavailable("enum discriminant bytes invalid");
                 };
                 layout
                     .enumerators
@@ -37,7 +37,7 @@ impl PrettyPrinter for EnumPrinter
                     .find_map(|enumerator| enumerator.name.clone())
                     .unwrap_or_else(|| unknown_variant(raw))
             }
-            _ => unavailable("enum layout unknown"),
+            _ => formatter.unavailable("enum layout unknown"),
         }
     }
 
@@ -69,7 +69,7 @@ fn format_rust_enum(
     match active_variant(value, layout, formatter.types(), formatter.endian()) {
         Ok(variant) => format_variant(value, enum_name, variant, formatter),
         Err(VariantError::Unknown(raw)) => unknown_variant(raw),
-        Err(VariantError::Unreadable(reason)) => unavailable(reason),
+        Err(VariantError::Unreadable(reason)) => formatter.unavailable(reason),
     }
 }
 
@@ -188,7 +188,7 @@ fn format_variant(
             return name.to_owned();
         }
         let Some(payload_view) = value.member(payload.member, formatter.types()) else {
-            return unavailable("variant payload layout or bytes unknown");
+            return formatter.unavailable("variant payload layout or bytes unknown");
         };
         return formatter.format_members(payload_view, payload.fields(), Some(name));
     }

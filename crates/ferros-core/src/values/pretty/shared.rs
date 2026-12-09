@@ -5,7 +5,7 @@ use gimli::RunTimeEndian;
 
 use super::{PrettyPrinter, fat_pointer, field, raw_layout, strings, thin_pointer, usize_value, word};
 use crate::types::Address;
-use crate::values::format::{ValueFormatter, ValueView, unavailable};
+use crate::values::format::{ValueFormatter, ValueView};
 use crate::values::location::Unavailable;
 use crate::values::tree::{Children, children_of};
 use crate::values::types::{BaseEncoding, Member, Type, TypeId, TypeKind, TypeTable};
@@ -79,7 +79,7 @@ impl PrettyPrinter for SharedPrinter
             return raw_layout(value, formatter);
         };
         if layout.base == Address::ZERO {
-            return unavailable("null shared allocation pointer");
+            return formatter.unavailable("null shared allocation pointer");
         }
         // `Weak::new` points at no allocation: its address is the target's usize::MAX.
         if layout.is_weak && layout.base.value() == u64::MAX >> (64 - 8 * layout.pointer_size) {
@@ -92,14 +92,14 @@ impl PrettyPrinter for SharedPrinter
         let (strong, weak) = match counts {
             Ok(Some((strong, weak))) => (strong.raw, weak),
             Ok(None) => return raw_layout(value, formatter),
-            Err(reason) => return unavailable(reason),
+            Err(reason) => return formatter.unavailable(reason),
         };
         if strong == 0 {
             // The allocation outlives its value while weak references remain.
             if layout.is_weak {
                 return "Weak(dangling)".to_owned();
             }
-            return unavailable("shared allocation has no strong owners");
+            return formatter.unavailable("shared allocation has no strong owners");
         }
         // The strong owners collectively hold one implicit weak reference. An Arc may
         // temporarily lock that sole weak reference with the target's usize::MAX.
@@ -108,10 +108,10 @@ impl PrettyPrinter for SharedPrinter
         } else if let Some(weak) = weak.raw.checked_sub(1) {
             weak
         } else {
-            return unavailable("shared allocation is missing its implicit weak reference");
+            return formatter.unavailable("shared allocation is missing its implicit weak reference");
         };
         let Some(address) = layout.base.checked_add(layout.data_offset) else {
-            return unavailable("shared pointee address overflows");
+            return formatter.unavailable("shared pointee address overflows");
         };
         let pointee = match layout.pointee {
             Pointee::Sized(ty) => formatter.format_at(ty, address),

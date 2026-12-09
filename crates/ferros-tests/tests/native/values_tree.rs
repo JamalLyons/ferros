@@ -66,7 +66,7 @@ fn a_struct_expands_to_fields_a_vec_map_and_paged_large_vec()
         assert_eq!(root.type_name.as_deref(), Some(format!("{FIXTURE}::Inventory").as_str()));
         assert_eq!(
             root.summary,
-            d.format_variable(inventory, options).1,
+            d.format_variable(inventory, options).text,
             "summary is the print text"
         );
         assert!(
@@ -85,9 +85,9 @@ fn a_struct_expands_to_fields_a_vec_map_and_paged_large_vec()
         // Every child's summary is what `print` renders for its path.
         for field in &fields {
             let path = Path::parse(&format!("inventory.{}", field.name)).expect("path");
-            let (type_name, text) = d.format_path(inventory, &path, options).expect("format path");
-            assert_eq!(field.summary, text, "{}", field.name);
-            assert_eq!(field.type_name, type_name, "{}", field.name);
+            let formatted = d.format_path(inventory, &path, options).expect("format path");
+            assert_eq!(field.summary, formatted.text, "{}", field.name);
+            assert_eq!(field.type_name, formatted.type_name, "{}", field.name);
         }
 
         let items = &fields[1];
@@ -156,7 +156,7 @@ fn pointers_and_paths_expand_and_handles_end_at_resume()
 
         let shared = variable(&variables, "shared");
         let node = d.variable_node(shared, options).expect("shared");
-        assert_eq!(node.summary, d.format_variable(shared, options).1);
+        assert_eq!(node.summary, d.format_variable(shared, options).text);
         let pointee = children(&node);
         assert_eq!((pointee.kind, pointee.count), (ChildKind::Pointee, 1));
         let target = expand_all(&mut d, &node);
@@ -167,7 +167,7 @@ fn pointers_and_paths_expand_and_handles_end_at_resume()
         let path = Path::parse("inventory.counts[7]").expect("path");
         let node = d.path_node(inventory, &path, options).expect("path node");
         assert_eq!(node.name, "inventory.counts[7]");
-        assert_eq!(node.summary, d.format_path(inventory, &path, options).expect("print").1);
+        assert_eq!(node.summary, d.format_path(inventory, &path, options).expect("print").text);
         assert_eq!(summaries(&expand_all(&mut d, &node)), vec![("x", "70"), ("y", "71")]);
 
         let handle = children(&node).handle;
@@ -325,7 +325,7 @@ fn a_static_node_expands_and_an_unknown_static_is_none()
         assert_eq!(table.type_name.as_deref(), Some("[u32; 4]"));
         assert_eq!(table.summary, "[1, 2, 3, 4]");
         let found = d.static_variable("TABLE").expect("static_variable").expect("TABLE");
-        assert_eq!(table.summary, d.format_variable(&found.variable, options).1);
+        assert_eq!(table.summary, d.format_variable(&found.variable, options).text);
         let elements = children(&table);
         assert_eq!((elements.kind, elements.count), (ChildKind::Elements, 4));
         assert_eq!(

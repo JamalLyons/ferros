@@ -102,7 +102,10 @@ fn queue_rwlock_shows_active_readers_with_a_waiting_writer()
             .into_iter()
             .find(|var| var.name == "lock")
             .expect("queued lock");
-        assert_eq!(d.format_variable(&lock, FormatOptions::default()).1, "RwLock(readers: 3) 23");
+        assert_eq!(
+            d.format_variable(&lock, FormatOptions::default()).text,
+            "RwLock(readers: 3) 23"
+        );
         d.resume().expect("resume queued writer");
         assert_eq!(
             d.wait(Some(Duration::from_secs(5))).expect("exit"),
@@ -192,7 +195,7 @@ fn without_a_runtime_an_allocated_system_mutex_shows_no_lock_state()
         let variables = session.selected_frame_variables().expect("locals");
         let mut rendered = |name: &str| {
             let variable = variables.iter().find(|variable| variable.name == name).expect(name);
-            session.format_variable(variable, FormatOptions::default()).1
+            session.format_variable(variable, FormatOptions::default()).text
         };
         assert_eq!(rendered("mutex"), "Mutex(unlocked) 9");
         assert_eq!(rendered("released"), "Mutex 10");

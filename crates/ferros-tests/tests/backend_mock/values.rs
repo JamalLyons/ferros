@@ -464,8 +464,10 @@ fn oversized_piece_is_unavailable_through_session()
         vars[0].value.bytes,
         Err(Unavailable::InvalidDwarf(DwarfError::invalid_piece()))
     );
-    let (_, text) = session.format_variable(&vars[0], FormatOptions::default());
-    assert_eq!(text, format!("<unavailable: {}>", vars[0].value.bytes.as_ref().unwrap_err()));
+    let formatted = session.format_variable(&vars[0], FormatOptions::default());
+    let reason = vars[0].value.bytes.as_ref().unwrap_err().to_string();
+    assert_eq!(formatted.text, format!("<unavailable: {reason}>"));
+    assert_eq!(formatted.unavailable, Some(reason));
 }
 
 #[test]
@@ -546,7 +548,7 @@ fn trait_objects_distinguish_exact_inferred_and_unknown_vtable_types()
         let bytes = [data.value().to_le_bytes(), vtable.value().to_le_bytes()].concat();
         session.write_memory(storage, &bytes).expect("store fat pointer");
         let vars = session.selected_frame_variables().expect("read locals");
-        assert_eq!(session.format_variable(&vars[0], FormatOptions::default()).1, expected);
+        assert_eq!(session.format_variable(&vars[0], FormatOptions::default()).text, expected);
     };
     assert_rendered(table, "Reading { count: 42 }");
     assert_rendered(inferred, "Reading { count: 42 } (type inferred from vtable methods)");
@@ -622,7 +624,7 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
     images.retain(|image| image.load_address != Address::new(LIBRARY));
     let mut print = |name: &str| {
         let var = vars.iter().find(|var| var.name == name).expect(name);
-        session.format_variable(var, FormatOptions::default()).1
+        session.format_variable(var, FormatOptions::default()).text
     };
     assert_eq!(print("entry"), format!("{:#x} <c_entry>", LIBRARY + 0x1000));
     assert_eq!(print("inside"), format!("{:#x}", LIBRARY + 0x1004), "not an entry");
@@ -670,7 +672,7 @@ fn function_pointers_without_dwarf_name_only_an_exact_symbol_table_entry()
     mock.set_images(images);
     let pair = vars.iter().find(|var| var.name == "pair").expect("pair");
     assert_eq!(
-        session.format_variable(pair, FormatOptions::default()).1,
+        session.format_variable(pair, FormatOptions::default()).text,
         format!("Pair {{ first: {:#x}, second: {:#x} }}", LIBRARY + 0x1000, LIBRARY + 0x1004),
         "the library was unloaded"
     );
@@ -693,8 +695,8 @@ fn check_function_pointer_batches(
     for images in lists {
         mock.set_images(images);
         let rendered = session.format_variables(&batch, FormatOptions::default());
-        assert_eq!(rendered[0].1, format!("{entry:#x} <c_entry>"));
-        assert_eq!(rendered[1].1, format!("{:#x} <function>", BASE + 0x100));
+        assert_eq!(rendered[0].text, format!("{entry:#x} <c_entry>"));
+        assert_eq!(rendered[1].text, format!("{:#x} <function>", BASE + 0x100));
         let refreshes = mock.take_calls().into_iter().filter(|call| *call == MockCall::Images).count();
         assert_eq!(refreshes, 1, "each batch shares one refresh");
     }
@@ -743,7 +745,7 @@ fn function_pointers_find_exact_entries_in_unlisted_images()
     let vars = session.selected_frame_variables().expect("read locals");
     let print = |session: &mut Session, name: &str| {
         let var = vars.iter().find(|var| var.name == name).expect(name);
-        session.format_variable(var, FormatOptions::default()).1
+        session.format_variable(var, FormatOptions::default()).text
     };
 
     // Issue #433: only the exact entry in the unlisted library gets a name.
@@ -1144,11 +1146,12 @@ fn print_path_indexes_a_register_backed_root()
     let root = &vars[0];
     assert_eq!(root.value.location, Some(ValueLocation::Register(0)));
     let path = Path::parse("array[0]").expect("parse path");
-    let (ty, text) = session
+    let formatted = session
         .format_path(root, &path, FormatOptions::default())
         .expect("format register-backed element");
-    assert_eq!(ty.as_deref(), Some("u8"));
-    assert_eq!(text, "7");
+    assert_eq!(formatted.type_name.as_deref(), Some("u8"));
+    assert_eq!(formatted.text, "7");
+    assert!(formatted.is_available());
 }
 
 #[test]
@@ -1279,9 +1282,12 @@ fn formatting_cuts_cycles_and_lets_a_printer_recurse()
     let (mut session, image_path) = session(&mut dwarf, None);
     let vars = session.selected_frame_variables().expect("locals");
     let options = FormatOptions::default();
-    assert_eq!(session.format_variable(&vars[0], options).1, "Recursive { child: <cycle> }");
+    assert_eq!(
+        session.format_variable(&vars[0], options).text,
+        "Recursive { child: <cycle> }"
+    );
     let shallow = FormatOptions { max_depth: 1, ..options };
-    assert_eq!(session.format_variable(&vars[0], shallow).1, "Recursive { ... }");
+    assert_eq!(session.format_variable(&vars[0], shallow).text, "Recursive { ... }");
 
     let image = SymbolCache::new(MockObjectFormat::shared())
         .load_image(ImageDescriptor {
@@ -1342,7 +1348,10 @@ fn unavailable_pointee_preserves_the_rest_of_the_value()
     bytes[8] = 42;
     session.write_memory(address, &bytes).expect("store mock record");
     let vars = session.selected_frame_variables().expect("record bytes");
-    let text = session.format_variable(&vars[0], FormatOptions::default()).1;
+    let formatted = session.format_variable(&vars[0], FormatOptions::default());
+    // An unreadable field does not make the record unavailable as a whole.
+    assert_eq!(formatted.unavailable, None, "{formatted:?}");
+    let text = formatted.text;
     assert!(
         text.starts_with(&format!("Record {{ reference: {unmapped:#x} -> <unavailable: ")),
         "{text}"
@@ -1396,7 +1405,7 @@ fn unknown_standard_library_layouts_show_raw_fields()
     for name in NAMES {
         let var = vars.iter().find(|var| var.name == *name).expect(name);
         assert_eq!(
-            session.format_variable(var, FormatOptions::default()).1,
+            session.format_variable(var, FormatOptions::default()).text,
             format!("{name} {{ unknown: 7 }} <unrecognized layout>")
         );
     }
@@ -1431,7 +1440,7 @@ fn lock_and_guard_reject_incompatible_data_field()
     let vars = session.selected_frame_variables().expect("mock values");
     for &(name, ty) in CASES {
         let var = vars.iter().find(|var| var.name == name).expect(name);
-        let text = session.format_variable(var, FormatOptions::default()).1;
+        let text = session.format_variable(var, FormatOptions::default()).text;
         assert!(text.starts_with(ty) && text.ends_with(" <unrecognized layout>"), "{text}");
     }
 }
@@ -1488,7 +1497,7 @@ fn queue_rwlock_reads_the_tail_using_dwarf_and_rejects_bad_links()
         session.write_memory(LOCK, &words(&[state, 42])).expect("store lock");
         let vars = session.selected_frame_variables().expect("read lock");
         assert_eq!(
-            session.format_variable(&vars[0], FormatOptions::default()).1,
+            session.format_variable(&vars[0], FormatOptions::default()).text,
             format!("RwLock({expected}) 42"),
             "state {state:#x}"
         );
@@ -1636,7 +1645,7 @@ fn vec_deque_reads_each_span_once_and_collections_reject_corrupt_headers()
         let vars = session.selected_frame_variables().expect("collection locals");
         let var = vars.iter().find(|var| var.name == name).expect(name);
         let _ = mock.take_calls();
-        session.format_variable(var, FormatOptions::default()).1
+        session.format_variable(var, FormatOptions::default()).text
     };
     let ptr = buffer.value();
     // VecDeque: head, len, ptr, cap.
@@ -1680,6 +1689,16 @@ fn vec_deque_reads_each_span_once_and_collections_reject_corrupt_headers()
         render("heap", heap_at, &[ptr, 4, 5]),
         "<unavailable: heap length 5 exceeds capacity 4>"
     );
+    // A printer's own refusal marks the value unavailable, with the reason alone.
+    let vars = session.selected_frame_variables().expect("collection locals");
+    let heap_var = vars.iter().find(|var| var.name == "heap").expect("heap");
+    assert_eq!(
+        session
+            .format_variable(heap_var, FormatOptions::default())
+            .unavailable
+            .as_deref(),
+        Some("heap length 5 exceeds capacity 4")
+    );
 }
 
 #[test]
@@ -1722,7 +1741,7 @@ fn linked_list_stops_at_a_repeated_or_missing_node()
             .write_memory(list_at, &words(&[first.value(), len]))
             .expect("store list header");
         let vars = session.selected_frame_variables().expect("list local");
-        session.format_variable(&vars[0], FormatOptions::default()).1
+        session.format_variable(&vars[0], FormatOptions::default()).text
     };
     assert_eq!(render(2, Address::ZERO), "[10, 20]");
     assert_eq!(render(3, first), "[10, 20, <unavailable: repeated LinkedList node>] (len: 3)");
@@ -1759,7 +1778,7 @@ fn vec_into_iter_rejects_a_reversed_range_and_truncates_at_max_elements()
     let mut render = |ptr: u64, end: u64, options: FormatOptions| {
         session.write_memory(iter_at, &words(&[ptr, end])).expect("store iterator");
         let vars = session.selected_frame_variables().expect("iterator local");
-        session.format_variable(&vars[0], options).1
+        session.format_variable(&vars[0], options).text
     };
     let start = buffer.value();
     assert_eq!(render(start + 1, start + 4, FormatOptions::default()), "[2, 3, 4]");
@@ -1810,7 +1829,7 @@ fn print_path_through_an_rc_reports_an_unreadable_payload_instead_of_the_rcs_own
         let vars = session.selected_frame_variables().expect("rc local");
         session
             .format_path(&vars[0], &path, FormatOptions::default())
-            .map(|(_, text)| text)
+            .map(|formatted| formatted.text)
             .map_err(|error| error.to_string())
     };
     // The payload's `ptr` wins over the Rc's own `ptr`, as Rust's auto-dereference does.
@@ -1856,7 +1875,7 @@ fn std_values_older_than_the_window_show_raw_fields_and_one_note()
         let (mut session, _image) = session(&mut dwarf, None);
         let vars = session.selected_frame_variables().expect("mock values");
         let cell = vars.iter().find(|var| var.name == "cell").expect("cell");
-        session.format_variable(cell, FormatOptions::default()).1
+        session.format_variable(cell, FormatOptions::default()).text
     };
 
     // The nested `UnsafeCell` is raw too, and only the outermost value has the note.
@@ -1913,7 +1932,7 @@ fn guard_over_a_pre_1_98_slice_of_arrays_reads_whole_elements()
     let vars = session.selected_frame_variables().expect("mock values");
     let var = vars.iter().find(|var| var.name == "guard").expect("guard");
     assert_eq!(
-        session.format_variable(var, FormatOptions::default()).1,
+        session.format_variable(var, FormatOptions::default()).text,
         "MutexGuard [[1, 2], [3, 4]]"
     );
 }

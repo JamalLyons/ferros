@@ -234,7 +234,8 @@ impl DebuggerError
     /// A copy of this error, so a kept failure can be reported again. An [`Io`](Self::Io)
     /// error keeps its kind and OS code (or, without one, its message) but not a custom
     /// payload's type.
-    pub(crate) fn duplicate(&self) -> Self
+    #[must_use]
+    pub fn duplicate(&self) -> Self
     {
         match self {
             Self::PermissionDenied(message) => Self::PermissionDenied(message.clone()),

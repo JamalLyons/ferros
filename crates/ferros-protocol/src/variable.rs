@@ -53,17 +53,11 @@ pub struct Variable
     pub older_release_note: Option<String>,
 }
 
-/// The reason inside a `<unavailable: reason>` rendering, when `text` is one.
-fn unavailable_reason(text: &str) -> Option<&str>
-{
-    text.strip_prefix("<unavailable: ")?.strip_suffix('>')
-}
-
 impl From<&RenderedValue> for Variable
 {
     fn from(value: &RenderedValue) -> Self
     {
-        let reason = unavailable_reason(&value.text).map(str::to_owned);
+        let reason = value.unavailable.clone();
         let (scope, address) = match &value.origin {
             ValueOrigin::Argument { address } => (VariableScope::Argument, address.map(HexAddress::from)),
             ValueOrigin::Local { address } => (VariableScope::Local, address.map(HexAddress::from)),

@@ -569,6 +569,43 @@ fn frame_values_report_their_scope_and_address()
     ));
 }
 
+/// Issue #658: a value that cannot be read carries its reason in
+/// [`RenderedValue::unavailable`](ferros_controller::RenderedValue::unavailable), so a
+/// front end never parses the text; a readable value has none.
+#[test]
+fn unreadable_values_carry_their_reason()
+{
+    use gimli::write::{AttributeValue as Attr, Expression};
+
+    use crate::values::{dwarf_function, local, session_with, variable};
+
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let mut constant = Expression::new();
+    constant.op_constu(5);
+    constant.op(gimli::DW_OP_stack_value);
+    local(unit, function, "present", byte, constant);
+    // No location at all: optimized out.
+    variable(unit, function, gimli::DW_TAG_variable, Attr::String(b"gone".to_vec()), byte);
+
+    let (session, _mock, _image) = session_with(&mut dwarf, None, |backend| backend);
+    let controller = Controller::spawn(session, ControllerOptions::default());
+    let locals = controller.locals().expect("locals");
+    let found: Vec<_> = locals
+        .iter()
+        .map(|value| (value.name.as_str(), value.text.as_str(), value.unavailable.as_deref()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("present", "5", None),
+            ("gone", "<unavailable: optimized out>", Some("optimized out")),
+        ]
+    );
+}
+
 /// A [`StdioCapture`] over in-memory readers: the program's "output" is whatever the
 /// readers hold, and the spec the backend sees names a fake path per stream.
 struct MemoryCapture

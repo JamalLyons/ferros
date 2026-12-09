@@ -476,6 +476,7 @@ fn variables_from_rendered_values()
         name: "n".into(),
         type_name: Some("i32".into()),
         text: "7".into(),
+        unavailable: None,
         origin: ValueOrigin::Local { address: None },
     };
     golden(
@@ -505,16 +506,28 @@ fn variables_from_rendered_values()
     );
     let missing = RenderedValue {
         text: "<unavailable: optimized out>".into(),
+        unavailable: Some("optimized out".into()),
         ..local.clone()
     };
     let variable = Variable::from(&missing);
     assert!(!variable.available);
     assert_eq!(variable.unavailable_reason.as_deref(), Some("optimized out"));
+    assert_eq!(variable.value, "<unavailable: optimized out>");
+    // Availability comes from the controller, not from the text: a readable value whose
+    // text looks like the marker (a string, say) stays available.
+    let lookalike = RenderedValue {
+        text: "<unavailable: optimized out>".into(),
+        ..local.clone()
+    };
+    let variable = Variable::from(&lookalike);
+    assert!(variable.available);
+    assert_eq!(variable.unavailable_reason, None);
 
     let stat = RenderedValue {
         name: "demo::COUNT".into(),
         type_name: Some("u64".into()),
         text: "3".into(),
+        unavailable: None,
         origin: ValueOrigin::Static {
             address: Some(Address::new(0x1_0000_8000)),
             file_address: 0x8000,

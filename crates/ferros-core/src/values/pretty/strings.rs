@@ -10,7 +10,7 @@ use gimli::RunTimeEndian;
 
 use super::{BOX_NAME, PrettyPrinter, enums, fat_pointer, field, raw_layout, vec};
 use crate::types::Address;
-use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView, unavailable};
+use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView};
 use crate::values::types::{BaseEncoding, Type, TypeId, TypeKind, TypeTable};
 
 const MAX_STRING_BYTES: u64 = 256;
@@ -47,7 +47,7 @@ impl PrettyPrinter for StringPrinter
                 return raw_layout(value, formatter);
             };
             if vec.len > vec.capacity {
-                return unavailable(format!("string length {} exceeds capacity {}", vec.len, vec.capacity));
+                return formatter.unavailable(format!("string length {} exceeds capacity {}", vec.len, vec.capacity));
             }
             Some((vec.address, vec.len, vec.element))
         } else {
@@ -182,12 +182,12 @@ fn decode_string_view(
 pub(super) fn format_string(address: Address, len: u64, formatter: &mut ValueFormatter<'_>) -> String
 {
     if address == Address::ZERO {
-        return unavailable("null string data pointer");
+        return formatter.unavailable("null string data pointer");
     }
     let truncated = len > MAX_STRING_BYTES;
     let bytes = match formatter.read_memory(address, len.min(MAX_STRING_BYTES) as usize) {
         Ok(bytes) => bytes,
-        Err(reason) => return unavailable(reason),
+        Err(reason) => return formatter.unavailable(reason),
     };
     let text = match std::str::from_utf8(&bytes) {
         Err(error) if truncated && error.error_len().is_none() => std::str::from_utf8(&bytes[..error.valid_up_to()]),
@@ -196,7 +196,7 @@ pub(super) fn format_string(address: Address, len: u64, formatter: &mut ValueFor
     match text {
         Ok(text) if truncated => format!("{text:?}{ELLIPSIS}"),
         Ok(text) => format!("{text:?}"),
-        Err(error) => unavailable(error),
+        Err(error) => formatter.unavailable(error),
     }
 }
 
@@ -254,7 +254,7 @@ impl PrettyPrinter for ByteStringPrinter
         for _ in 0..MAX_INNER_DEPTH {
             if let Some(vec) = vec::layout(current, types, endian) {
                 if vec.len > vec.capacity {
-                    return unavailable(format!("string length {} exceeds capacity {}", vec.len, vec.capacity));
+                    return formatter.unavailable(format!("string length {} exceeds capacity {}", vec.len, vec.capacity));
                 }
                 layout = Some((vec.address, vec.len, vec.element));
                 break;
@@ -312,7 +312,7 @@ pub(super) fn format_byte_string(address: Address, len: u64, is_c: bool, formatt
         return format_bytes(address, len, formatter);
     }
     let Some(len) = len.checked_sub(1) else {
-        return unavailable("C string has no NUL terminator");
+        return formatter.unavailable("C string has no NUL terminator");
     };
     format!("c{}", format_bytes(address, len, formatter))
 }
@@ -346,12 +346,12 @@ fn format_bytes(address: Address, len: u64, formatter: &mut ValueFormatter<'_>) 
         return "\"\"".to_owned();
     }
     if address == Address::ZERO {
-        return unavailable("null string data pointer");
+        return formatter.unavailable("null string data pointer");
     }
     let truncated = len > MAX_STRING_BYTES;
     let bytes = match formatter.read_memory(address, len.min(MAX_STRING_BYTES) as usize) {
         Ok(bytes) => bytes,
-        Err(reason) => return unavailable(reason),
+        Err(reason) => return formatter.unavailable(reason),
     };
     let mut text = String::from("\"");
     let mut chunks = bytes.utf8_chunks().peekable();

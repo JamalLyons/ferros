@@ -13,7 +13,8 @@ use ferros_core::session::{
 };
 use ferros_core::types::{Address, ThreadId};
 use ferros_core::values::{
-    FormatOptions, LogMessage, Path, PathError, ValueCondition, ValueLocation, ValueNode, Variable, VariableKind,
+    FormatOptions, FormattedValue, LogMessage, Path, PathError, ValueCondition, ValueLocation, ValueNode, Variable,
+    VariableKind,
 };
 
 /// Where a [`RenderedValue`] lives.
@@ -52,10 +53,28 @@ pub struct RenderedValue
     pub name: String,
     /// The value's type name, when known.
     pub type_name: Option<String>,
-    /// The value's text.
+    /// The value's text; `<unavailable: reason>` when [`unavailable`](Self::unavailable)
+    /// is set.
     pub text: String,
+    /// Why the value as a whole could not be read ([`FormattedValue::unavailable`]);
+    /// `None` when it rendered, even with unreadable parts inside it.
+    pub unavailable: Option<String>,
     /// An argument, a local or a static.
     pub origin: ValueOrigin,
+}
+
+impl RenderedValue
+{
+    fn new(name: String, formatted: FormattedValue, origin: ValueOrigin) -> Self
+    {
+        Self {
+            name,
+            type_name: formatted.type_name,
+            text: formatted.text,
+            unavailable: formatted.unavailable,
+            origin,
+        }
+    }
 }
 
 impl ValueOrigin
@@ -193,11 +212,9 @@ pub(super) fn locals(session: &mut Session) -> Result<Vec<RenderedValue>>
     Ok(variables
         .into_iter()
         .zip(rendered)
-        .map(|(variable, (type_name, text))| RenderedValue {
-            origin: ValueOrigin::frame(&variable),
-            name: variable.name,
-            type_name,
-            text,
+        .map(|(variable, formatted)| {
+            let origin = ValueOrigin::frame(&variable);
+            RenderedValue::new(variable.name, formatted, origin)
         })
         .collect())
 }
@@ -209,16 +226,12 @@ pub(super) fn globals(session: &mut Session, filter: Option<&str>) -> Result<Vec
     Ok(statics
         .into_iter()
         .map(|found| {
-            let (type_name, text) = session.format_variable(&found.variable, FormatOptions::default());
-            RenderedValue {
-                name: found.variable.name,
-                type_name,
-                text,
-                origin: ValueOrigin::Static {
-                    address: found.address,
-                    file_address: found.file_address,
-                },
-            }
+            let formatted = session.format_variable(&found.variable, FormatOptions::default());
+            let origin = ValueOrigin::Static {
+                address: found.address,
+                file_address: found.file_address,
+            };
+            RenderedValue::new(found.variable.name, formatted, origin)
         })
         .collect())
 }
@@ -245,12 +258,7 @@ pub(super) fn evaluate(session: &mut Session, path: &Path) -> Result<Evaluation>
         (found.variable, origin)
     };
     Ok(match session.format_path(&variable, path, FormatOptions::default()) {
-        Ok((type_name, text)) => Evaluation::Value(RenderedValue {
-            name: variable.name,
-            type_name,
-            text,
-            origin,
-        }),
+        Ok(formatted) => Evaluation::Value(RenderedValue::new(variable.name, formatted, origin)),
         Err(error) => Evaluation::Invalid(error),
     })
 }

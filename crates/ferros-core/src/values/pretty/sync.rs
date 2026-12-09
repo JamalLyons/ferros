@@ -23,7 +23,7 @@ use super::{
 };
 use crate::runtime::{LockState, TargetRuntime};
 use crate::types::Address;
-use crate::values::format::{ValueFormatter, ValueView, unavailable, unsigned};
+use crate::values::format::{ValueFormatter, ValueView, unsigned};
 use crate::values::tree::{Children, children_of};
 use crate::values::types::{BaseEncoding, Member, Type, TypeId, TypeKind, TypeTable};
 
@@ -230,7 +230,7 @@ impl PrettyPrinter for AtomicPrinter
         match unsigned(storage.bytes, formatter.endian()) {
             Some(0) => "false".to_owned(),
             Some(1) => "true".to_owned(),
-            _ => unavailable("invalid bool"),
+            _ => formatter.unavailable("invalid bool"),
         }
     }
 }

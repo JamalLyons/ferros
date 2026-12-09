@@ -144,14 +144,34 @@ pub struct BreakpointSpec
 
 /// The answer to [`Request::EditBreakpoints`] and [`Request::EditConditionalBreakpoints`]:
 /// one result per deletion and per addition, in request order. One failing part does not
-/// stop the others.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// stop the others. Each failure keeps the session's typed error.
+#[derive(Debug)]
 pub struct BreakpointEdits
 {
     /// Per deletion: `None` when deleted, else why not.
-    pub deleted: Vec<Option<String>>,
+    pub deleted: Vec<Option<DebuggerError>>,
     /// Per addition: the new breakpoint, or why it was not set.
-    pub added: Vec<std::result::Result<LogicalBreakpoint, String>>,
+    pub added: Vec<std::result::Result<LogicalBreakpoint, DebuggerError>>,
+}
+
+impl Clone for BreakpointEdits
+{
+    /// Errors are copied with [`DebuggerError::duplicate`].
+    fn clone(&self) -> Self
+    {
+        Self {
+            deleted: self
+                .deleted
+                .iter()
+                .map(|error| error.as_ref().map(DebuggerError::duplicate))
+                .collect(),
+            added: self
+                .added
+                .iter()
+                .map(|added| added.as_ref().cloned().map_err(DebuggerError::duplicate))
+                .collect(),
+        }
+    }
 }
 
 /// A snapshot of the controller and its session, answered by [`Request::Status`].

@@ -268,7 +268,7 @@ impl Table
                         entry.logical = Some(logical.id);
                         entry.reported = resolved(entry.id, &entry.key, &logical);
                     }
-                    Some(Err(error)) => entry.reported = unverified(entry.id, &entry.key, &error),
+                    Some(Err(error)) => entry.reported = unverified(entry.id, &entry.key, &error.to_string()),
                     None => {}
                 }
             }

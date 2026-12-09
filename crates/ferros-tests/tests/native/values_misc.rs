@@ -266,7 +266,11 @@ fn assert_function_pointer_names(t: &harness::TestContext, fixture: &Fixture, ex
         } else {
             format!("{:#x}", address.value())
         };
-        assert_eq!(d.format_variable(&callback, FormatOptions::default()).1, expected, "{name}");
+        assert_eq!(
+            d.format_variable(&callback, FormatOptions::default()).text,
+            expected,
+            "{name}"
+        );
     }
 }
 

@@ -3,7 +3,9 @@ title: Command reference
 description: Every ferros subcommand, flag, machine interface (--json, rpc, dap), and session command with aliases.
 ---
 
-This page is the canonical reference for the `ferros` binary. The subcommand, option, and session command tables below are generated directly from [`crates/ferros/src/main.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/main.rs) and [`crates/ferros/src/repl/commands/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/repl/commands) (`just gen-docs`). Inside a session, `help` lists the commands and `help <command>` prints one command's usage.
+This page lists every `ferros` subcommand, flag and session command. Inside a session, `help` lists the commands and `help <command>` explains one in detail.
+
+The tables are generated from the source code ([`crates/ferros/src/main.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/main.rs) and [`crates/ferros/src/repl/commands/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/repl/commands)) by `just gen-docs`, so they always match the binary.
 
 ## Subcommands
 
@@ -62,11 +64,20 @@ Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary 
 | `RUST_LOG` | Log level/filter, when `--log-level` is not given. |
 | `FERROS_LOG_FORMAT` | Log format (`pretty` or `json`), when `--log-format` is not given. |
 | `FERROS_LOG_FILE` | Log file path, when `--log-file` is not given. |
-| `FERROS_RECORD_TRACE` | When set to a file path, records the backend trace as JSONL (`RecordingBackend`) for offline replay. |
+| `FERROS_RECORD_TRACE` | When set to a file path, records every low-level debugger operation to that file (JSON lines) so a session can be replayed later. Useful for bug reports. |
 
 ## Machine interfaces (`--json`, `ferros rpc`, `ferros dap`)
 
-All machine modes share the `Controller` in `ferros-controller` and capture launched program stdout/stderr as structured events so protocol output on stdout is never corrupted. See [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) for the full schema and error codes.
+Ferros has three ways for other programs to drive it:
+
+| Interface | Use it for |
+| --- | --- |
+| `--json` with `--command` or `--batch` | Running a fixed list of commands from a script and reading the results as JSON. |
+| `--json` on its own | A long-lived session where your program sends one JSON request per line and reads responses and events. |
+| `ferros rpc` | The same, using standard JSON-RPC 2.0 messages. |
+| `ferros dap` | Editors and IDEs, through the Debug Adapter Protocol. |
+
+When Ferros launches the program, its stdout and stderr are captured and delivered as `output` events, so they never get mixed into the protocol stream. An attached program keeps writing to wherever its output already goes. The full message schema and error codes are in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
 ### Batch `--json`
 
@@ -75,7 +86,7 @@ ferros launch --json -c 'break main' -c continue -c locals -c quit ./target/debu
 ferros attach --json --batch script.ferros <pid>
 ```
 
-Emits an initial `"launched"` (or `"attached"`) event, interleaved `"output"` (and logpoint `"log"`) events, and one `"response"` or `"error"` JSON line per command. Resuming commands (`run`, `continue`, `next`, `step`, `finish`, `stepi`) and `kill` wait for the stop and return `"type": "stop"`. Exits `0` if every command succeeded, `1` otherwise.
+The output starts with a `launched` (or `attached`) event, followed by one `response` or `error` line per command. The program's output arrives as `output` events, and logpoint messages as `log` events, in between. Commands that resume the program (`run`, `continue`, `next`, `step`, `finish`, `stepi`) and `kill` wait until it stops, and their response has `"type": "stop"`. The exit status is `0` if every command succeeded and `1` otherwise.
 
 ### Interactive JSON-lines (`--json` without `--batch`/`--command`)
 
@@ -84,12 +95,14 @@ ferros launch --json ./target/debug/my_app
 ferros attach --json <pid>
 ```
 
-Reads one JSON request line per `\n` on stdin and writes one envelope line (`"kind": "response" | "event" | "error"`) per `\n` on stdout:
+Send one JSON request per line on stdin:
 
 ```json
 {"version":1,"id":1,"command":"break","args":"src/main.rs:10"}
 {"version":1,"id":2,"command":"continue"}
 ```
+
+Each line on stdout is one message, and its `kind` is `response`, `event` or `error`:
 
 ```json
 {"version":1,"kind":"response","id":1,"command":"break","type":"breakpoint","data":{...}}
@@ -104,21 +117,59 @@ ferros rpc launch --stdin input.txt ./target/debug/my_app
 ferros rpc attach <pid>
 ```
 
-- **Request:** `{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:10"}}`, or with structured arguments `{"jsonrpc":"2.0","id":1,"method":"break","params":{"file":"src/main.rs","line":10}}` (also `memory` `{"address","length"}`, `backtrace` `{"limit"}`, `delete`/`enable`/`disable` `{"id"}`, `print` `{"path"}`, `expand_value` `{"handle","start","count"}`; see the interface layer doc for every field).
-- **Response:** `{"jsonrpc":"2.0","id":1,"result":{"version":1,"type":"breakpoint","data":{...}}}`
-- **Notification (no `id`):** `{"jsonrpc":"2.0","method":"interrupt"}` — executes with no reply; any stop it causes arrives as an `event/stopped` notification.
-- **Event notification:** `{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint",...}}` (and `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`, and `event/log` for a logpoint hit).
-- **Error response:** `{"jsonrpc":"2.0","id":9,"error":{"code":-32008,"message":"No breakpoint with id 99","data":{"version":1,"code":"breakpoint_not_found","detail":{"breakpoint_id":99}}}}`
+A request names the command as `method`. Arguments can be the same text you would type at the prompt, in `args`:
 
-In both interactive JSON-lines and `ferros rpc`, resuming commands (`continue`, `run` from entry, `next`, `step`, `finish`, `stepi`) return a `status` payload (`"state": "running"`) immediately, and the eventual stop arrives asynchronously as a `stopped` or `exited` event. While running, `status` and breakpoint edits (`break`, `delete`, `enable`, `disable`) are served live; `interrupt` with an `id` waits for and answers with the `stop` it caused. A malformed line returns a `parse_error` (`-32700`) and the session continues.
+```json
+{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:10"}}
+```
+
+or structured fields:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"break","params":{"file":"src/main.rs","line":10}}
+```
+
+Other commands with structured fields include `memory` (`address`, `length`), `backtrace` (`limit`), `delete`, `enable` and `disable` (`id`), `print` (`path`) and `expand_value` (`handle`, `start`, `count`). The interface layer document lists every field.
+
+A successful response wraps the same payload `--json` prints:
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"type":"breakpoint","data":{...}}}
+```
+
+A failure is a JSON-RPC error, with Ferros's own error code and details in `data`:
+
+```json
+{"jsonrpc":"2.0","id":9,"error":{"code":-32008,"message":"No breakpoint with id 99","data":{"version":1,"code":"breakpoint_not_found","detail":{"breakpoint_id":99}}}}
+```
+
+A request without an `id` is a notification: it runs, but gets no reply. This is useful for `interrupt`, since the stop it causes arrives as an event anyway:
+
+```json
+{"jsonrpc":"2.0","method":"interrupt"}
+```
+
+Events arrive as notifications whose method starts with `event/`:
+
+```json
+{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint",...}}
+```
+
+The events are `event/launched`, `event/attached`, `event/continued`, `event/stopped`, `event/exited`, `event/output`, `event/output_dropped`, and `event/log` for a logpoint hit.
+
+### How interactive sessions handle a running program
+
+In interactive `--json` mode and in `ferros rpc`, commands that resume the program (`continue`, `run` from the entry stop, `next`, `step`, `finish`, `stepi`) answer right away with a `status` payload saying `"state": "running"`. When the program stops later, a `stopped` or `exited` event follows.
+
+While the program runs, you can still send `status` and edit breakpoints (`break`, `delete`, `enable`, `disable`). An `interrupt` sent with an `id` waits for the program to stop and answers with that stop. A line that is not valid JSON gets a `parse_error` (`-32700`), and the session carries on.
 
 ### Debug Adapter Protocol (`ferros dap`)
 
-`ferros dap` reads `Content-Length` framed DAP messages on stdin and writes them on stdout (or listens on `127.0.0.1:<PORT>` with `--port <PORT>`). The program comes from the client's `launch` (`program`, `args`, `cwd`, `env`, `stopOnEntry`) or `attach` (`pid`) request. See [Editor integrations](/docs/editors/) for supported DAP requests and VS Code, Zed, and Neovim configurations.
+`ferros dap` speaks the Debug Adapter Protocol on stdin and stdout, or on `127.0.0.1:<PORT>` with `--port <PORT>`. It takes no program argument: the editor's `launch` request names the program (with `program`, `args`, `cwd`, `env` and `stopOnEntry`), or its `attach` request names a `pid`. [Editor integrations](/docs/editors/) has setups for VS Code, Zed and Neovim and lists the supported requests.
 
 ## Session commands
 
-Every command registered in [`crates/ferros/src/repl/commands/mod.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/repl/commands/mod.rs), in the order `help` prints them. For deeper guides, see [Breakpoints](/docs/breakpoints/), [Stepping](/docs/stepping/), and [Inspecting values](/docs/values/).
+These are the commands you type at the `(ferros)` prompt or put in a batch file, in the order `help` prints them. [Breakpoints](/docs/breakpoints/), [Stepping](/docs/stepping/) and [Inspecting values](/docs/values/) explain them in more depth.
 
 <!-- BEGIN GENERATED: repl-commands -->
 | Command | Aliases | What it does |

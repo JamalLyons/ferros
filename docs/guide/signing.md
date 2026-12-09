@@ -3,19 +3,35 @@ title: Signing and permissions
 description: Why Ferros needs the debugger entitlement, how to sign it, and what to do when macOS denies access.
 ---
 
-macOS does not let one process control another without permission. Ferros calls `task_for_pid` to get the target's task port, then reads and writes its memory and controls its threads through that port. macOS allows this only for root, or for a binary signed with the `com.apple.security.cs.debugger` entitlement.
+macOS does not let one program control another without permission. To debug a program, Ferros asks the kernel for that program's *task port* (with `task_for_pid`), a handle that lets it read and write the program's memory and pause and resume its threads. macOS only hands out task ports to programs running as root, or to programs signed with the `com.apple.security.cs.debugger` entitlement.
 
-The entitlement file is [`crates/ferros-macos/ferros.entitlements`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-macos/ferros.entitlements). An ad-hoc signature with it is the verified path. Running Ferros with `sudo` is not needed.
+So Ferros has to be signed with that entitlement before it can debug anything. The entitlement file is [`crates/ferros-macos/ferros.entitlements`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-macos/ferros.entitlements). The signature is *ad hoc*, which means no Apple developer certificate is needed. This page explains how signing happens, and what to do when it goes wrong.
+
+## The short version
+
+| How you run Ferros | What to do |
+| --- | --- |
+| `cargo run -p ferros -- ...` from the repository | Nothing. Cargo signs it for you. |
+| An installed binary, for example from an editor | Run `just install` once. It installs a signed copy to `~/.cargo/bin/ferros`. |
+| `target/debug/ferros` directly | Run `just sign-debugger target/debug/ferros` after every build. |
+
+You never need `sudo`.
+
+## Why the debug build loses its signature
+
+`cargo build` and `cargo run` rewrite `target/debug/ferros` every time they rebuild it, and the new file has no entitlement. `cargo run` still works because it does not run that file: the repository's Cargo runner signs a private copy and runs the copy instead. Starting `target/debug/ferros` yourself after a rebuild fails with `task_for_pid() failed with KERN_FAILURE`.
+
+That is why editors should point at the binary from `just install`. A later debug build never replaces it.
 
 ## Binaries Cargo runs are signed for you
 
 On arm64 macOS, [`.cargo/config.toml`](https://github.com/JamalLyons/ferros/blob/trunk/.cargo/config.toml) sets [`scripts/cargo-test-runner.sh`](https://github.com/JamalLyons/ferros/blob/trunk/scripts/cargo-test-runner.sh) as the target runner. Cargo hands it every executable it runs: `cargo run`, `cargo test`, `cargo nextest run`, and doctests. The script ad-hoc signs the executable with the entitlement, then executes it with the same arguments.
 
-So `cargo run -p ferros -- launch ...` works with no separate step. When the signature needs to change, the runner signs a private copy kept next to the Cargo artifact, and reuses it until the executable or the entitlements file changes.
+So `cargo run -p ferros -- launch ...` works with no extra step. When the signature needs to change, the runner signs a private copy kept next to the Cargo build output, and reuses it until the executable or the entitlements file changes.
 
 ## Signing a binary you run yourself
 
-A binary you start directly, such as `./target/debug/ferros` or a copy moved elsewhere, needs its own signature. From the repository root, after `cargo build -p ferros`:
+A binary you start directly, such as `./target/debug/ferros` or a copy you moved elsewhere, needs its own signature. From the repository root, after `cargo build -p ferros`:
 
 ```sh
 just sign-debugger target/debug/ferros
@@ -29,19 +45,19 @@ codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign -
 
 `--sign -` makes an ad-hoc signature, so no certificate is needed. Rebuilding replaces the binary, so sign it again after each build. `just build-sign` builds the workspace and signs `target/debug/ferros` in one step.
 
-`just install` avoids that cycle for a binary you start by path. It builds a release `ferros`, signs the installed copy, and writes it to `~/.cargo/bin/ferros` (override with `just install /other/path` or `FERROS_INSTALL_PATH`). A later debug rebuild does not replace that file. Editors should use it.
+`just install` avoids that cycle. It builds a release `ferros`, signs it, and writes it to `~/.cargo/bin/ferros` (pass a path, as in `just install /other/path`, or set `FERROS_INSTALL_PATH` to install elsewhere). A later debug build does not replace that file, so editors should use it.
 
 ## Programs you debug
 
-The entitlement goes on the debugger, not the target. Ferros launches the program with `posix_spawn`, suspended at its entry, or attaches to a process you already started.
+The program you debug needs no signature or special build settings. The entitlement goes on the debugger, not the target. Ferros either launches the program itself, paused before its first instruction, or attaches to a process you already started.
 
 ## Troubleshooting
 
-Run `just doctor` first. It checks the debugger signature and entitlement, the cargo runner's cached signed copies, the `system.privilege.taskport` authorization rule, Developer Mode, `_developer` group membership, and the local toolchains without sudo or changing anything.
+If you have a clone of the repository, run `just doctor` first. It checks the debugger's signature and entitlement, Developer Mode, the macOS authorization rule that controls debugging, your `_developer` group membership, and your toolchains. It needs no sudo and changes nothing, and for each problem it prints the command that fixes it.
 
 ### `task_for_pid` was denied
 
-- **The binary is unsigned.** Sign it with the command above, or start it through `cargo run` so the runner signs it.
+- **The binary is not signed.** This usually means `target/debug/ferros` was rebuilt. Sign it with `just sign-debugger target/debug/ferros`, run it through `cargo run`, or use the copy from `just install`.
 - **Developer Mode is off.** Check it:
 
   ```sh
@@ -50,16 +66,16 @@ Run `just doctor` first. It checks the debugger signature and entitlement, the c
 
 ### Launch does not return within 5 seconds
 
-If the error detail says the session did not return within 5 seconds, macOS is waiting for a **Developer Tools Access** authorization dialog. Approve it once in a desktop session.
+If the error says the session did not return within 5 seconds, macOS is waiting for you to approve a **Developer Tools Access** dialog. It may be hidden behind other windows. Approve it once and it will not ask again.
 
-> **Machines with nobody at the screen:** A CI runner or a remote machine cannot answer that dialog. The `integration-macos` job in [`.github/workflows/rust.yml`](https://github.com/JamalLyons/ferros/blob/trunk/.github/workflows/rust.yml) shows the setup step that removes it.
+> **Machines with nobody at the screen:** On a CI runner, or a Mac you reach over SSH, nobody can answer that dialog. The `integration-macos` job in [`.github/workflows/rust.yml`](https://github.com/JamalLyons/ferros/blob/trunk/.github/workflows/rust.yml) shows the setup step that removes it.
 
-### Test switches
+### For contributors: test switches
 
-Three environment variables exist for diagnostics and to verify failure paths in the test harness:
+These environment variables only matter when working on Ferros's own test suite. They exist for diagnostics and to test the harness's failure paths:
 
 - `FERROS_TEST_UNSIGNED=1` runs without the debugger entitlement, to exercise the permission-failure path.
 - `FERROS_RUNNER_SKIP=1` execs the Cargo artifact unchanged without checking signatures (`just test` sets this).
 - `FERROS_TEST_FORCE_FAIL=1` makes the harness fail on purpose with a running fixture, to check that it cleans up.
 
-The full contributor troubleshooting notes (including `just doctor` and `just log-capture`) are in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md#-troubleshooting).
+The full contributor troubleshooting notes, including every `just doctor` check and `just log-capture`, are in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md#troubleshooting).

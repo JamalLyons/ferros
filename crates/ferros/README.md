@@ -1,8 +1,6 @@
 # ferros
 
-The command-line interface for the Ferros debugger.
-
-`ferros` parses CLI arguments (`src/main.rs`), initializes file-only logging via `ferros-utils`, constructs the platform session in `src/platform.rs`, and drives a `ferros-controller::Controller` through three front ends:
+The `ferros` command-line debugger. It parses arguments (`src/main.rs`), sets up file-only logging through `ferros-utils`, creates the platform session in `src/platform.rs`, and hands it to a `ferros-controller::Controller`, which one of three front ends drives:
 
 - **REPL** (`src/repl/`): interactive, piped, and `--batch`/`--command` sessions (`ferros launch`, `ferros attach`).
 - **JSON-lines & JSON-RPC 2.0** (`src/rpc/`): `--json` and `ferros rpc` over contract v1 (`ferros-protocol`).
@@ -10,7 +8,7 @@ The command-line interface for the Ferros debugger.
 
 ## Documentation
 
-Canonical user and reference documentation lives under [`docs/guide/`](../../docs/guide/):
+The user documentation lives in [`docs/guide/`](../../docs/guide/) and is published at [ferros.jamallyons.com/docs](https://ferros.jamallyons.com/docs/):
 
 - **CLI flags, subcommands, REPL commands, `--json`, `rpc`, and `dap`:** [`docs/guide/cli.md`](../../docs/guide/cli.md)
 - **Install, build, and signing:** [`docs/guide/installation.mdx`](../../docs/guide/installation.mdx) and [`docs/guide/signing.md`](../../docs/guide/signing.md)

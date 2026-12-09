@@ -5,11 +5,20 @@ description: How Ferros walks an arm64 stack from compact unwind, DWARF CFI, pro
 
 import { Aside } from '@astrojs/starlight/components';
 
-A backtrace starts from the stopped thread's registers and recovers each caller's registers in turn. Ferros does this in `ferros-core` ([`symbols/unwind/`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/symbols/unwind/mod.rs)), on arm64. A frame is either derived from unwind information or not produced: there is no stack-scanning heuristic.
+A backtrace starts from the stopped thread's registers and works outward, one caller at a time. For each frame, the unwinder has to answer the same question: given this function's registers, what were the caller's registers when it made the call? The answer gives the caller's program counter (where it will resume) and stack pointer (where its frame is), and the process repeats.
+
+The compiler records how to answer that question in several places, and none of them covers every case:
+
+- **Apple's compact unwind table** has a short entry for nearly every function, but for most Rust functions the entry just points at a DWARF record.
+- **DWARF call frame information (CFI)** describes, instruction by instruction, where each register was saved. It is precise, but only once the function's setup code (the *prologue*) has run.
+- **The frame-pointer chain** links each frame to its caller's through the `x29` register. It is simple and nearly always present on arm64 macOS, but says nothing about other saved registers.
+- **The instructions themselves** can be decoded when the program is stopped in the middle of a prologue or epilogue, where the tables do not apply yet or any more.
+
+Ferros combines them in a fixed order, described below. The code is in `ferros-core` ([`symbols/unwind/`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/symbols/unwind/mod.rs)) and handles arm64. A frame is either derived from unwind information or not produced at all: Ferros never guesses by scanning the stack for things that look like return addresses.
 
 ## Sources, in order
 
-An image's `ObjectFormat` can supply a per-function unwind table (unwind hints) besides the image's call frame information. On macOS that table is Apple's compact unwind. On an arm64 Rust binary it has an entry for every function, and most entries point at a DWARF FDE in `eh_frame`.
+Besides the image's call frame information, an image's `ObjectFormat` can supply a per-function unwind table, which Ferros calls *unwind hints*. On macOS that table is Apple's compact unwind. In an arm64 Rust binary it has an entry for every function, and most entries point at a DWARF FDE (frame description entry) in `eh_frame`.
 
 For each frame, the unwinder looks up the hint for the function containing the lookup address and uses:
 

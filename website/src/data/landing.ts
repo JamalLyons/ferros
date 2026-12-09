@@ -70,7 +70,7 @@ export const compareRows: { label: string; cells: Cell[] }[] = [
   {
     label: 'Editor protocol (DAP)',
     cells: [
-      'Breakpoints and stepping today',
+      { text: 'Built in: breakpoints, stepping, variables, hovers', tone: 'good' },
       { text: 'lldb-dap', tone: 'good' },
       { text: 'Built in since GDB 14', tone: 'good' },
       { text: 'Is an adapter', tone: 'good' },
@@ -137,7 +137,7 @@ export const faq: { q: string; a: string }[] = [
   },
   {
     q: 'Can I use it from my editor?',
-    a: '`ferros dap` is a Debug Adapter Protocol server. Launch, attach, breakpoints and stepping work today; the stack and variables views are next. There is no published VS Code extension yet.',
+    a: '`ferros dap` is a Debug Adapter Protocol server. Launch, attach, breakpoints, stepping, the stack and variables views, and hovers work today. There is no published VS Code extension yet.',
   },
   {
     q: 'Can it evaluate expressions?',

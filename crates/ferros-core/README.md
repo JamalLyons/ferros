@@ -1,24 +1,17 @@
 # ferros-core
 
-Portable debugging engine for Ferros. No OS-specific code and no `unsafe`. `Session` applies policy; a platform crate supplies a `Backend`.
+The portable debugging engine behind Ferros. It decides what to do (where breakpoints go, how to step, how to unwind the stack and format a value), and a platform crate's `Backend` carries it out on a real operating system. The engine itself contains no OS-specific code and no `unsafe`.
 
-## Platform Support
+## Platform support
 
-`ferros-core` holds no OS-specific code and no `unsafe`. Each operating system is
-implemented in its own crate.
+Each operating system is implemented in its own crate, which supplies a `Backend`, an
+object-file format and a runtime.
 
-### macOS
-
-Implemented by [`ferros-macos`](../ferros-macos/), which also holds the debugger
-entitlement file (`ferros.entitlements`) and the macOS requirements.
-
-### Linux
-
-⏳ Coming soon
-
-### Windows
-
-⏳ Coming soon
+| Platform | Crate |
+| --- | --- |
+| macOS (Apple Silicon) | [`ferros-macos`](../ferros-macos/), which also holds the debugger entitlement file (`ferros.entitlements`) |
+| Linux | Planned |
+| Windows | Planned |
 
 ## Usage
 
@@ -53,11 +46,13 @@ workflow over the scripted mock backend is the example at the top of the crate d
 
 ## Features
 
-- ✅ Process launching and attaching
-- ✅ Register reading and writing (ARM64; x86_64 untested)
-- ✅ Memory reading and writing
-- ✅ Memory region enumeration
-- ✅ Thread enumeration
-- ✅ Software breakpoints (insert, remove, hit counts)
-- ✅ Stepping over breakpoints and single-step execution (issue #33)
-- ✅ Process exit detection, signal pass-through, interrupt and kill
+- Launching, attaching, detaching, resuming, interrupting and killing processes, with exit detection and signal pass-through.
+- Software breakpoints by `file:line`, function or address, with hit counts, hit-count and value conditions, logpoints and Rust panic catchpoints.
+- Instruction stepping, and source-line step over, into and out.
+- Stack unwinding from compact unwind hints, DWARF call frame information and prologue and epilogue analysis, including signal frames and inlined frames.
+- Symbols, line tables and function lookup from DWARF, with Rust demangling.
+- Value inspection: locals, arguments, statics and `print` paths, formatted by Rust type with pretty-printers for standard library types.
+- Register and memory reads and writes, thread and memory-region lists (arm64; the x86-64 register code is untested).
+- Backend traces that can be recorded and replayed on any OS.
+
+The [roadmap](https://ferros.jamallyons.com/docs/roadmap/) lists which tests cover each feature.

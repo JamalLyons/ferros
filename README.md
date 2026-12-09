@@ -2,7 +2,7 @@
 
 # Ferros
 
-**A Rust-native debugger built from the same element as Rust itself.**
+**A debugger for Rust, written in Rust.**
 
 [![GitHub stars](https://img.shields.io/github/stars/jamallyons/ferros.svg?style=social&label=Star)](https://github.com/jamallyons/ferros)
 ![Crates.io Downloads (recent)](https://img.shields.io/crates/dr/ferros)
@@ -12,159 +12,144 @@
 
 <img src="https://raw.githubusercontent.com/JamalLyons/ferros/refs/heads/trunk/assets/Ferros_Logo_v3.png" alt="Ferros Logo" width="300" style="border-radius: 50%;">
 
-**Ferros** (from *ferrum* — Latin for iron) is a next-generation debugger designed specifically for the Rust programming language.
-
-Unlike traditional debuggers that retrofit C-style semantics onto Rust programs, Ferros is built from the ground up to understand Rust's unique memory model, lifetimes, ownership system, and mid-level intermediate representation (MIR).
-
 </div>
 
----
+Ferros (from *ferrum*, Latin for iron) is a standalone debugger for Rust programs on macOS (Apple Silicon). It does not wrap LLDB or GDB. It talks to the macOS kernel directly, reads the debug information Rust emits, unwinds the stack itself, and formats Rust values such as `Vec`, `HashMap`, `Option` and `Rc` with built-in pretty-printers instead of external scripts.
 
-## Mission
+You can use it from the terminal, from scripts and AI agents through a JSON interface, or from VS Code, Zed and Neovim through the Debug Adapter Protocol.
 
-To give Rust developers a **first-class, language-native debugging experience** — fast, intuitive, and designed for Rust's safety guarantees.
+The longer-term goal is a debugger that understands Rust itself: ownership, lifetimes and the compiler's mid-level IR (MIR), on Linux and Windows as well as macOS. None of that exists yet. Today Ferros is a working source-level debugger for one platform.
 
-Ferros aims to become the Rust ecosystem's standard debugging platform, complementing `cargo` and integrating cleanly with editors, IDEs, and build tools.
+## What a session looks like
 
----
-
-## Goals
-
-Ferros aims to be a Rust-aware debugger: ownership, lifetimes, and MIR-level understanding, starting on macOS with Linux and Windows planned. These are goals, not current features.
-
----
-
-## Current Status
-
-Ferros is **early and actively developed**. What is verified today:
-
-- The workspace targets Rust 1.100.0 (Edition 2024); formatting uses nightly rustfmt.
-- **Process lifecycle & control**: On macOS arm64, launching suspended, attaching by PID, task port acquisition, thread and memory-region enumeration, resuming, detaching, timed wait, process exit detection and reaping, signal pass-through/suppression, interrupt and kill (verified by `tests/native/lifecycle/` and `tests/native/smoke.rs`).
-- **Mach exception loop**: Queueing simultaneous stops, exception port rights lifecycle, port restoration on detach, and signal delivery (verified by `tests/exceptions.rs`).
-- **Single-stepping**: Hardware single-step (`MDSCR_EL1.SS`) and per-thread single-stepping while other threads remain suspended (verified by `tests/native/single_step/`). Source-level step over, into, and out (verified by `tests/native/stepping.rs`).
-- **Software breakpoints**: Trap insertion, hit counting, transparent trap-hiding in memory reads, automatic serial step-over on resume, and trap restoration on detach and drop (verified by `tests/native/breakpoints.rs`). Source breakpoints by file:line and function name (verified by `tests/native/source_breakpoints.rs`).
-- **Stack unwinding**: Call stacks with demangled names, source locations, and inlined frames (verified by `tests/native/backtrace.rs` and `tests/unwind_eh_frame.rs`).
-- **Symbols, DWARF, and images**: Line tables, function lookup, dSYM loading, and loader-reported images (verified by `tests/native/symbols.rs`, `tests/native/debuginfo.rs`, `tests/images.rs`, and `tests/native/universal_images.rs`).
-- **Platform boundary**: Zero unsafe code and zero OS dependencies in `ferros-core`, strictly enforced by `just check-boundary` and `tests/platform_boundary.rs`.
-
-- **Command line & DAP**: `ferros launch` and `attach` open a line-oriented session (interactive, piped or batch with `--batch`/`--command`, with `--json` for contract v1 JSON-lines output, batch or interactive, and `ferros rpc` for JSON-RPC 2.0 on stdio) with run control, breakpoints, stepping, backtrace, registers, memory, threads and images (verified by `tests/native/cli.rs`, `tests/native/cli_json.rs` and `tests/native/cli_rpc.rs`), and value inspection: `frame`/`up`/`down`, `locals`, `print <path>` and `globals` (verified by `tests/native/frames.rs` and `tests/native/values*.rs`; see [docs/guide/walkthrough.md](docs/guide/walkthrough.md)). `ferros dap` serves the Debug Adapter Protocol (lifecycle, breakpoints, stepping, `stackTrace`, `scopes` for Locals/Statics/Registers, paged `variables`, and `evaluate` including hovers) over stdio or `--port` TCP, backed by the shared `Controller` in `ferros-controller` with stdio capture and live breakpoint edits. The interactive TUI is being rebuilt. Still open: hardware breakpoints and watchpoints, x86-64 macOS, and Linux support. The owner walkthrough [#40](https://github.com/JamalLyons/ferros/issues/40) is unblocked now that Phase 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) closed on 2026-11-26. It does not block Phase 2.
-
-Phase 1 ([#26](https://github.com/JamalLyons/ferros/issues/26)) closed on 2026-11-24. Phase 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) closed on 2026-11-26. Phase 2, inspecting values ([#380](https://github.com/JamalLyons/ferros/issues/380)), has shipped value inspection (`frame`/`up`/`down`, `locals`, `print <path>`, `globals`). Phase 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)) delivers the shared `Controller`, `--json` / `ferros rpc` machine interface, and `ferros dap` server. The owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is unblocked and does not block Phase 2. See [ROADMAP.md](./ROADMAP.md) for milestone tracking.
-
----
-
-## Architecture
-
-Ferros is structured as a **workspace of multiple crates**, each with a specific responsibility:
-
-```
-ferros/
-├── crates/
-│   ├── ferros/            # Command-line interface (REPL, --json, rpc, dap)
-│   ├── ferros-controller/ # Controller: worker thread owning Session for front ends
-│   ├── ferros-core/       # Portable debugging engine (no OS-specific code)
-│   ├── ferros-lints/      # Workspace boundary and layering lints
-│   ├── ferros-macos/      # macOS implementation (Mach APIs, Mach-O)
-│   ├── ferros-tests/      # Integration test suite, harness, and fixture programs
-│   ├── ferros-utils/      # Shared utilities & structured logging
-│   ├── ferros-mir/        # MIR integration & analysis (reserved)
-│   ├── ferros-protocol/   # JSON contract v1 and DAP serde types
-│   ├── ferros-sdk/        # Host-native embedder facade (one-call Controller)
-│   └── ferros-ui/         # TUI (excluded from workspace while being rebuilt)
+```text
+$ ferros launch target/debug/my_app
+launched process 71927
+(ferros) break my_app::main
+breakpoint 1 at 0x10044cc50: my_app::main at src/main.rs:8
+(ferros) continue
+stopped: breakpoint 1 at 0x10044cc50 (thread 3331)
+  my_app::main at src/main.rs:8
+  8      let seed = std::hint::black_box(40);
+(ferros) next
+stopped: step at 0x10044cc6c (thread 3331)
+  my_app::main at src/main.rs:9
+  9      let result = add_one(seed);
+...
+(ferros) locals
+seed: u64 = 40
+result: u64 = 41
+point: my_app::Point = my_app::Point { x: 3, y: -4 }
+numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3)
+ages: std::collections::hash::map::HashMap<&str, i32, ...> = {"ada": 36}
+(ferros) print ages["ada"]
+ages["ada"]: i32 = 36
 ```
 
-📖 **Learn more:** See [Architecture](./docs/guide/architecture.md) for detailed architecture documentation.
+The [walkthrough](./docs/guide/walkthrough.md) builds this program and runs the whole session.
 
----
+## Quick start
 
-## Quick Start
+Ferros is not on crates.io yet, so build it from a clone. You need macOS on Apple Silicon and the Xcode command-line tools. The repository pins Rust 1.100.0 in [`rust-toolchain.toml`](./rust-toolchain.toml), so `cargo` picks the right version for you.
 
-Not published to crates.io yet. Build from source:
+Try it on one of the test programs that ship with the repository:
 
 ```bash
+git clone https://github.com/JamalLyons/ferros.git
+cd ferros
 cargo build -p ferros-tests --bin ferros-fixture-nested_calls
-cargo run -p ferros -- launch \
-  --command 'break level_a' --command continue --command bt \
-  --command next --command step --command finish --command quit \
-  target/debug/ferros-fixture-nested_calls
+cargo run -p ferros -- launch target/debug/ferros-fixture-nested_calls
 ```
 
-`next` (`n`) steps over calls, `step` (`s`) enters a callee after its prologue,
-`finish` returns to the caller, and `stepi` (`si`) executes one instruction.
-Other threads stay suspended during stepping. Any user breakpoint ends the step.
+That opens a `(ferros)` prompt with the program stopped at its first instruction. Type `help` to see the commands, or start with `break level_a`, `continue`, `bt`, `next`, `step` and `finish`.
 
-See the [complete walkthrough](./docs/guide/walkthrough.md) to build a small standalone
-example and run a full session, interactively or through a batch file.
-
-`cargo run` works because the repository runner signs a private copy. That copy is
-not `target/debug/ferros`: any rebuild leaves that file without the debugger
-entitlement, and starting it directly fails with `task_for_pid`. Install a signed
-binary that rebuilds do not replace:
+To use Ferros outside the repository, or from an editor, install a signed copy:
 
 ```bash
-just install
-# ~/.cargo/bin/ferros
-# override: just install /other/path
-# or: FERROS_INSTALL_PATH=/other/path just install
+just install    # builds a release binary and installs it to ~/.cargo/bin/ferros
 ```
 
-### Requirements
+macOS only lets a program debug another one if it is signed with a debugger entitlement. `cargo run` and `just install` take care of that for you. If you run `target/debug/ferros` directly, sign it first with `just sign-debugger target/debug/ferros`; [Signing and permissions](./docs/guide/signing.md) explains why.
 
-- **Rust**: 1.100.0 or newer, Edition 2024; version 1.100.0 is selected automatically by [`rust-toolchain.toml`](./rust-toolchain.toml)
-- **macOS** (Apple Silicon is what CI and development use): the only supported platform today
-- **Linux / Windows**: not implemented
+## Using Ferros from editors and scripts
 
-> **Note**: On macOS, debugging other processes needs the binary to be code-signed with the debugger entitlement. `just install` ad-hoc signs a release build with `crates/ferros-macos/ferros.entitlements` and installs it to `~/.cargo/bin/ferros`. To run `target/debug/ferros` itself, sign it after each build with `just sign-debugger target/debug/ferros`.
+**Editors.** `ferros dap` speaks the Debug Adapter Protocol. Point your editor at the absolute path of the installed binary (editors do not expand `~`) with the argument `dap`. There are tested setups for [VS Code, Zed and nvim-dap](./docs/guide/editors/index.md).
 
----
+**Scripts and agents.** Add `--json` to get one JSON object per line instead of text, or run `ferros rpc` for JSON-RPC 2.0 over stdin and stdout:
 
-### Agent & Editor Integration
+```bash
+ferros launch --json -c 'break main' -c continue -c locals -c quit ./my_app
+```
 
-- **Agents & scripts (`--json` and `ferros rpc`):** Run `ferros launch --json -c 'break main' -c continue -c locals -c quit <prog>` for batch JSON-lines, `ferros launch --json <prog>` for interactive JSON-lines, or `ferros rpc launch <prog>` for JSON-RPC 2.0 on stdio. See [Command reference](./docs/guide/cli.md) and [docs/design/interface-layer.md](./docs/design/interface-layer.md).
-- **Editors (`ferros dap`):** Run `just install` and point the editor at `~/.cargo/bin/ferros` (the absolute path; editor configs do not expand `~`) with argument `dap`. See [Editor Configurations](./docs/guide/editors/index.md) for VS Code, Zed, and `nvim-dap` configs (Zed is smoke-tested; VS Code and `nvim-dap` are tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
+The [command reference](./docs/guide/cli.md) covers both.
 
----
+## Status
+
+Ferros is early and under active development. Everything listed as working below is covered by automated tests that debug real processes; the [roadmap](./docs/guide/roadmap.md) lists which test covers what.
+
+**Works today on macOS arm64:**
+
+- Launching a program or attaching to a running one, then resuming, interrupting, detaching or killing it.
+- Breakpoints by `file:line`, function name or address, with conditions, hit counts, logpoints and a `catch panic` breakpoint.
+- Stepping by source line (`next`, `step`, `finish`) and by instruction (`stepi`).
+- Backtraces with demangled names, source lines and inlined frames.
+- Reading values: `locals`, `print` with paths like `point.x`, `numbers[1]` or `ages["ada"]`, and `globals` for statics.
+- An interactive prompt, batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
+
+**Not yet:** watchpoints, hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows. The terminal UI in `crates/ferros-ui` is being rebuilt and does not compile right now.
+
+**Milestones:**
+
+| Phase | What it delivered | State |
+| --- | --- | --- |
+| 1 | Process control, breakpoints, stepping, backtraces, symbols, the CLI | Done (Nov 2026) |
+| 1.5 | Reliability fixes across the engine before value inspection | Done (Nov 2026) |
+| 2 | Inspecting values: frames, locals, `print`, statics, pretty-printers | Done |
+| 3 | A shared session controller, JSON and JSON-RPC output, the DAP server, conditional and panic breakpoints | Done |
+| 3.6 | A second round of real-world use to find rough edges before the TUI | In progress ([#758](https://github.com/JamalLyons/ferros/issues/758)) |
+| 4 | Async debugging | Planned |
+
+Progress across all phases is tracked in [#41](https://github.com/JamalLyons/ferros/issues/41).
+
+## How it is built
+
+Ferros is a Cargo workspace. The engine, `ferros-core`, holds breakpoints, stepping, symbols, unwinding and value formatting. It contains no `unsafe` code and no operating-system code, so a Linux or Windows backend can be added later without touching it. Everything macOS-specific lives in `ferros-macos`.
+
+```
+crates/
+├── ferros/             command-line interface: the prompt, --json, rpc, dap
+├── ferros-controller/  runs a debugging session on a worker thread for front ends
+├── ferros-core/        portable debugging engine (no OS code, no unsafe)
+├── ferros-macos/       macOS backend: Mach APIs and the Mach-O file format
+├── ferros-protocol/    JSON and DAP message types
+├── ferros-sdk/         one-call setup for embedding Ferros in your own tool
+├── ferros-tests/       integration tests and the small programs they debug
+├── ferros-lints/       checks that keep the engine free of OS code
+├── ferros-utils/       shared logging
+├── ferros-mir/         empty, reserved for future compiler integration
+└── ferros-ui/          terminal UI, parked while it is rebuilt
+```
+
+The [architecture guide](./docs/guide/architecture.md) explains how the pieces fit together.
 
 ## Documentation
 
-- **[User & Architecture Guide](./docs/guide/)** — Canonical documentation published at [ferros.jamallyons.com/docs/](https://ferros.jamallyons.com/docs/)
-- **[Architecture](./docs/guide/architecture.md)** — Deep dive into Ferros' design and structure
-- **[Command Reference](./docs/guide/cli.md)** — CLI subcommands, flags, REPL commands, `--json`, `rpc`, and `dap`
-- **[Editor Configurations](./docs/guide/editors/index.md)** — VS Code, Zed, and `nvim-dap` setup for `ferros dap`
-- **[Interface Layer Design](./docs/design/interface-layer.md)** — Controller, JSON contract v1, and DAP wire spec
-- **[Roadmap](./docs/guide/roadmap.md)** — Development milestones and planned features
-- **[Contributing](./CONTRIBUTING.md)** — Guidelines for contributing to Ferros
-- **[Website](./website/README.md)** — Landing page and the docs site in `website/`
+The full documentation is published at [ferros.jamallyons.com/docs](https://ferros.jamallyons.com/docs/). Its source is in [`docs/guide/`](./docs/guide/). Good places to start:
 
----
+- [Install and build](./docs/guide/installation.mdx)
+- [Walkthrough](./docs/guide/walkthrough.md), a complete session from start to finish
+- [Command reference](./docs/guide/cli.md)
+- [Editor setup](./docs/guide/editors/index.md)
+- [Roadmap](./docs/guide/roadmap.md)
 
 ## Contributing
 
-We welcome contributions! Ferros is built with ❤️ by the Rust community.
-
-Check out [CONTRIBUTING.md](./CONTRIBUTING.md).
-
----
-
-## License
-
-Licensed under the [Apache License](./LICENSE).
-
----
+Contributions are welcome. [CONTRIBUTING.md](./CONTRIBUTING.md) covers setup, running the tests and opening a pull request. Bug reports go to [GitHub Issues](https://github.com/jamallyons/ferros/issues).
 
 ## Acknowledgments
 
-Ferros draws inspiration from:
-- The Rust compiler's MIR representation
-- Existing debuggers like `gdb`, `lldb`, and `rr`
-- Projects like `probe-rs` and `miri`
+Ferros draws on ideas from `gdb`, `lldb` and `rr`, from projects like `probe-rs` and `miri`, and from the Rust compiler's MIR.
 
----
+## License
 
-<div align="center">
-
-**Ferros** — built from the same element as Rust.
-
-[⭐ Star us on GitHub](https://github.com/jamallyons/ferros) • [Read the Docs](./docs) • [Report Issues](https://github.com/jamallyons/ferros/issues)
-
-</div>
+Apache License 2.0. See [LICENSE](./LICENSE).

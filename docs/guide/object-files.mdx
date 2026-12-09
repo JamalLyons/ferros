@@ -5,7 +5,9 @@ description: The ObjectFormat boundary from ADR 0001, how Mach-O and dSYM bundle
 
 import { Aside } from '@astrojs/starlight/components';
 
-A debugger has to answer container questions about every image in the target: where its code is mapped, which build it is, where its symbol table and unwind tables are, and where its debug information lives. The answers depend on the object-file format. Ferros keeps that knowledge out of the portable engine.
+A running program is made of several *images*: the executable itself plus every shared library it has loaded. For each one, a debugger needs to know where its code sits in memory, which exact build it is, where its symbol table and unwind tables are, and where to find its debug information.
+
+The answers depend on the object-file format, which differs per operating system: Mach-O on macOS, ELF on Linux, PE/COFF on Windows. Ferros keeps all format-specific code out of the portable engine, so the engine works the same way whichever format the platform uses. This page explains how that split works, how Ferros finds debug information on macOS, and what the engine does with it.
 
 ## The decision
 
@@ -41,7 +43,11 @@ The format never sees a `Backend`. It reads target memory through a narrow `Targ
 
 ### Same build or new build
 
-When an image reappears, the session reuses its cached debug information only while the build identity matches. Two different known ids mean a new build. An unknown id is no evidence either way, which covers a macOS UUID read that fails at one stop and succeeds at the next. An absent id never matches.
+Ferros caches each image's debug information. When an image appears again, for example after a relaunch, the cache is reused only if the build identity still matches:
+
+- Two different known ids mean a new build, so the cache is dropped.
+- An id that could not be read is no evidence either way. This covers a macOS UUID read that fails at one stop and succeeds at the next.
+- An image with no id at all never matches, so it is always reloaded.
 
 ## Mach-O on macOS
 
@@ -58,11 +64,11 @@ Generated DWARF is validated before it is published to the cache, with a 30-seco
 Set `split-debuginfo = "packed"` in your Cargo profile. Cargo then writes the dSYM bundle next to the executable, and Ferros finds it without running `dsymutil`. The [walkthrough](/docs/walkthrough/) does this.
 </Aside>
 
-`dsymutil` needs the debug-map object files from an unpacked build to still exist. Ferros does not parse them itself.
+Running `dsymutil` only works while the object files from the build still exist, because the executable only records where they were. Ferros does not read those object files itself.
 
 ### Images
 
-The image list comes from the backend, which reads dyld's image array in the stopped target. Before dyld has filled that array, at the first suspended stop of a launch, the backend locates only the main executable's mapped header, so breakpoints can be planted before any code runs. Images present only in the system shared cache are enumerated and named from their symbol tables without loading debug information.
+The list of loaded images comes from the backend, which reads the dynamic loader's (dyld's) image list from the stopped program. At the very first stop of a launch, dyld has not filled in that list yet, so the backend finds the main executable on its own. That is what lets you set breakpoints before any of the program's code runs. System libraries that live only in macOS's shared cache are listed and named from their symbol tables, but their debug information is not loaded.
 
 ## DWARF in the engine
 

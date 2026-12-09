@@ -11,7 +11,7 @@ Ferros has four stepping commands. Three work in source lines and one works in m
 | --- | --- | --- |
 | `next` | `n` | Advance one source line, stepping over calls. |
 | `step` | `s` | Advance one source line, entering a call that has line information. Stops after the callee's prologue. Calls without line information are stepped over. |
-| `finish` | | Run until the current frame returns to its caller. |
+| `finish` | `fin` | Run until the current frame returns to its caller. |
 | `stepi` | `si` | Execute one machine instruction. |
 
 ## Step over: `next`
@@ -38,11 +38,26 @@ stopped: step at <pc> (thread <tid>)
 
 or another stop, if one happened first.
 
-## Other threads stay suspended
+## What other threads do while you step
 
-Every stepping command holds every other thread suspended for the whole step, including while `next` runs over a call or `finish` runs back to the caller. Only the selected thread moves.
+Your program may have more than one thread. Which ones run during a step depends on what the step is doing:
 
-This keeps stops predictable, with one consequence: a call that waits on another thread can block, because that thread is not running. A `next` on a line that never ends, such as `loop {}`, also keeps stepping. Press **Ctrl-C** to interrupt either.
+| During | Other threads |
+| --- | --- |
+| `stepi`, and the single-instruction steps inside `next`, `step` and `finish` | Stay suspended. Only the selected thread moves. |
+| `next` or `step` running over a call, and `finish` running back to the caller | Run, as in LLDB and GDB. |
+
+Letting the other threads run during a call matters when the call waits on one of them. Joining a thread, waiting on a channel, or handing work to a thread pool such as rayon would never return if the threads doing the work were frozen.
+
+A few details follow from this:
+
+- Only the selected thread returning to its own frame ends the step. If another thread passes the same return address, Ferros steps it past silently.
+- A thread that still holds a signal Ferros has not delivered yet stays suspended, so the signal is not lost.
+- A `next` on a line that never finishes, such as `loop {}`, keeps stepping. Press **Ctrl-C** to interrupt it.
+
+<Aside type="note" title="Freezing every other thread">
+A program that embeds Ferros can keep every other thread suspended for the whole step by calling `Session::set_scheduler_locking(true)`. A call that waits on another thread then blocks until you interrupt it. This is not a command at the `(ferros)` prompt yet.
+</Aside>
 
 `continue` and `run` resume every thread.
 
@@ -50,8 +65,8 @@ This keeps stops predictable, with one consequence: a call that waits on another
 
 A step ends early when something else happens first:
 
-- a user breakpoint is hit,
-- a signal or another exception arrives,
+- any thread hits a user breakpoint,
+- any thread gets a signal or another exception,
 - the process exits, which is reported as an exit.
 
 The stop that ended it is printed instead of a step stop.
@@ -61,5 +76,5 @@ The stop that ended it is printed instead of a step stop.
 `threads` lists the threads with an index, and `*` marks the selected one. `thread <index>` selects another. `stepi`, `registers`, and the source steps use the selected thread. Every stop selects the thread that stopped.
 
 <Aside type="tip">
-Each stepping command also resets the selected frame to frame 0. Use `frame`, `up`, or `down` after the step to look at callers. See [Inspecting values](/docs/values/).
+After each step, Ferros selects the frame of the function the stop names, which is normally frame 0. Use `frame`, `up`, or `down` to look at callers. See [Inspecting values](/docs/values/).
 </Aside>

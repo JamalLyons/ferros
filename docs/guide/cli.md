@@ -77,7 +77,7 @@ Ferros has three ways for other programs to drive it:
 | `ferros rpc` | The same, using standard JSON-RPC 2.0 messages. |
 | `ferros dap` | Editors and IDEs, through the Debug Adapter Protocol. |
 
-In all of them, the debugged program's own stdout and stderr are captured and delivered as `output` events, so they never get mixed into the protocol stream. The full message schema and error codes are in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
+When Ferros launches the program, its stdout and stderr are captured and delivered as `output` events, so they never get mixed into the protocol stream. An attached program keeps writing to wherever its output already goes. The full message schema and error codes are in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
 ### Batch `--json`
 

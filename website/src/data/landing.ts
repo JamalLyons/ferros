@@ -137,7 +137,7 @@ export const faq: { q: string; a: string }[] = [
   },
   {
     q: 'Can I use it from my editor?',
-    a: '`ferros dap` is a Debug Adapter Protocol server. Launch, attach, breakpoints and stepping work today; the stack and variables views are next. There is no published VS Code extension yet.',
+    a: '`ferros dap` is a Debug Adapter Protocol server. Launch, attach, breakpoints, stepping, the stack and variables views, and hovers work today. There is no published VS Code extension yet.',
   },
   {
     q: 'Can it evaluate expressions?',

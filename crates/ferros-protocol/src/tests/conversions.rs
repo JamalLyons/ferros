@@ -479,10 +479,15 @@ fn variables_from_rendered_values()
         text: "7".into(),
         unavailable: None,
         origin: ValueOrigin::Local { address: None },
+        children: None,
     };
     golden(
         &Variable::from(&local),
-        r#"{"name":"n","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":null,"scope":"local","children_handle":null,"has_children":false,"older_release_note":null}"#,
+        r#"{"name":"n","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":null,"scope":"local","children_handle":null,"has_children":false}"#,
+    );
+    golden(
+        &Variable::from(&local).with_children_handle(Some(4)),
+        r#"{"name":"n","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":null,"scope":"local","children_handle":4,"has_children":true}"#,
     );
     let in_memory = RenderedValue {
         origin: ValueOrigin::Local {
@@ -492,7 +497,7 @@ fn variables_from_rendered_values()
     };
     golden(
         &Variable::from(&in_memory),
-        r#"{"name":"n","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":"0x16fdff0","scope":"local","children_handle":null,"has_children":false,"older_release_note":null}"#,
+        r#"{"name":"n","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":"0x16fdff0","scope":"local","children_handle":null,"has_children":false}"#,
     );
     let argument = RenderedValue {
         name: "count".into(),
@@ -503,7 +508,7 @@ fn variables_from_rendered_values()
     };
     golden(
         &Variable::from(&argument),
-        r#"{"name":"count","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":"0x16fdfe8","scope":"argument","children_handle":null,"has_children":false,"older_release_note":null}"#,
+        r#"{"name":"count","type_name":"i32","value":"7","available":true,"unavailable_reason":null,"address":"0x16fdfe8","scope":"argument","children_handle":null,"has_children":false}"#,
     );
     let missing = RenderedValue {
         text: "<unavailable: optimized out>".into(),
@@ -534,6 +539,7 @@ fn variables_from_rendered_values()
             file_address: 0x8000,
             name: "demo::COUNT".into(),
         },
+        children: None,
     };
     let print = Print::new("COUNT", &stat);
     assert!(print.is_static);
@@ -546,6 +552,21 @@ fn variables_from_rendered_values()
         (HexAddress(0x8000), Some(HexAddress(0x1_0000_8000)))
     );
     assert_eq!(Locals::new(2, &[local]).variables.len(), 1);
+
+    let child_node = ferros_controller::ValueNode {
+        name: "[0]".into(),
+        type_name: Some("u32".into()),
+        summary: "10".into(),
+        children: None,
+    };
+    golden(
+        &Variable::from_node(&child_node, None),
+        r#"{"name":"[0]","type_name":"u32","value":"10","available":true,"unavailable_reason":null,"address":null,"scope":null,"children_handle":null,"has_children":false}"#,
+    );
+    golden(
+        &Variable::from_node(&child_node, Some(9)),
+        r#"{"name":"[0]","type_name":"u32","value":"10","available":true,"unavailable_reason":null,"address":null,"scope":null,"children_handle":9,"has_children":true}"#,
+    );
 }
 
 #[test]

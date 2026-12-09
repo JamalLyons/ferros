@@ -151,6 +151,7 @@ Every command registered in [`crates/ferros/src/repl/commands/mod.rs`](https://g
 | `help` | `h`, `?` | list the commands, or show one: help &lt;command&gt; |
 | `locals` |  | show the selected frame's arguments and locals |
 | `print` |  | show a local or static, or a field, element or pointee inside one |
+| `expand_value` |  | expand a value's children by handle |
 | `globals` |  | list the main executable's statics and their values |
 <!-- END GENERATED: repl-commands -->
 

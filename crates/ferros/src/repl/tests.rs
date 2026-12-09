@@ -821,6 +821,10 @@ fn every_command_returns_its_structured_payload()
         run("frobnicate").map_err(|error| error.0.code),
         Err(ErrorCode::UnknownCommand)
     );
+    assert_eq!(
+        run("expand_value 99").map_err(|error| error.0.code),
+        Err(ErrorCode::StaleHandle)
+    );
 
     mock.script(MockStop::new(StopEvent::SingleStep { thread: THREAD }).set_pc(THREAD, Address::new(PC + 4)));
     assert_eq!(stop(ok(run("stepi"))).reason, StopReason::SingleStep);

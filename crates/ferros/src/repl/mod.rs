@@ -37,7 +37,7 @@ pub mod jobs;
 pub mod json;
 pub mod output;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -45,7 +45,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use ferros_controller::Target;
 use ferros_controller::{
-    Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture, StepEditPolicy,
+    Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture, StepEditPolicy, ValueChildren,
+    ValueHandle,
 };
 use ferros_core::backend::ProcessGroup;
 use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent};
@@ -83,6 +84,38 @@ pub struct TerminalSignals
     pub background_io: &'static [i32],
 }
 
+/// A registered value-tree child handle for the current stop.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ValueHandleEntry
+{
+    /// The engine's stop-scoped handle.
+    pub handle: ValueHandle,
+    /// The total number of children this handle expands to.
+    pub count: u64,
+}
+
+/// Wire handle table mapping monotonically increasing `u64` ids to engine [`ValueHandle`]s
+/// for the current stop generation.
+#[derive(Debug)]
+struct ValueHandles
+{
+    next: u64,
+    stop_generation: Option<u64>,
+    entries: HashMap<u64, ValueHandleEntry>,
+}
+
+impl Default for ValueHandles
+{
+    fn default() -> Self
+    {
+        Self {
+            next: 1,
+            stop_generation: None,
+            entries: HashMap::new(),
+        }
+    }
+}
+
 /// The controller that owns the session, and what the loop needs from the platform.
 ///
 /// No front-end struct holds the [`Session`]: commands reach it through the controller's
@@ -93,6 +126,7 @@ pub struct Debugger
     /// The handle of the controller thread.
     pub controller: Controller,
     terminal_signals: TerminalSignals,
+    value_handles: ValueHandles,
 }
 
 impl Debugger
@@ -137,9 +171,43 @@ impl Debugger
             Self {
                 controller,
                 terminal_signals,
+                value_handles: ValueHandles::default(),
             },
             message,
         ))
+    }
+
+    /// Synchronize the wire value-handle table with `stop_generation`, clearing handles
+    /// from any earlier stop.
+    pub(crate) fn sync_value_handles(&mut self, stop_generation: u64)
+    {
+        if self.value_handles.stop_generation != Some(stop_generation) {
+            self.value_handles.entries.clear();
+            self.value_handles.stop_generation = Some(stop_generation);
+        }
+    }
+
+    /// Register `children` under a new monotonically increasing wire handle id, or return
+    /// `None` for a leaf.
+    pub(crate) fn register_value_children(&mut self, children: Option<ValueChildren>) -> Option<u64>
+    {
+        let children = children?;
+        let id = self.value_handles.next;
+        self.value_handles.next = self.value_handles.next.saturating_add(1);
+        self.value_handles.entries.insert(
+            id,
+            ValueHandleEntry {
+                handle: children.handle,
+                count: children.count,
+            },
+        );
+        Some(id)
+    }
+
+    /// Look up a wire handle id in the current stop's table.
+    pub(crate) fn lookup_value_handle(&self, id: u64) -> Option<ValueHandleEntry>
+    {
+        self.value_handles.entries.get(&id).copied()
     }
 
     /// Release the process: kill it if it was launched, detach if attached.

@@ -34,16 +34,20 @@ impl ReplCommand for Globals
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         let filter = (!args.is_empty()).then(|| args.to_owned());
-        let statics = ctx
-            .controller()
-            .globals(filter.clone())?
+        let values = ctx.controller().globals(filter.clone())?;
+        let status = ctx.status()?;
+        ctx.debugger.sync_value_handles(status.stop_generation);
+        let statics = values
             .iter()
             .map(|found| {
                 let file_address = match found.origin {
                     ValueOrigin::Static { file_address, .. } => file_address,
                     ValueOrigin::Argument { .. } | ValueOrigin::Local { .. } => 0,
                 };
-                StaticEntry::new(file_address, found)
+                let handle = ctx.debugger.register_value_children(found.children);
+                let mut entry = StaticEntry::new(file_address, found);
+                entry.variable = entry.variable.with_children_handle(handle);
+                entry
             })
             .collect();
         Ok(ResponseData::Globals(GlobalsData { filter, statics }))

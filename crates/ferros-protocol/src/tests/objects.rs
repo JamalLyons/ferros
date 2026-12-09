@@ -299,11 +299,10 @@ pub(super) fn variable() -> Variable
         scope: Some(VariableScope::Local),
         children_handle: Some(4),
         has_children: true,
-        older_release_note: None,
     }
 }
 
-pub(super) const VARIABLE_JSON: &str = r#"{"name":"items","type_name":"alloc::vec::Vec<i32, alloc::alloc::Global>","value":"vec![10, 20, 30]","available":true,"unavailable_reason":null,"address":"0x16fdfea18","scope":"local","children_handle":4,"has_children":true,"older_release_note":null}"#;
+pub(super) const VARIABLE_JSON: &str = r#"{"name":"items","type_name":"alloc::vec::Vec<i32, alloc::alloc::Global>","value":"vec![10, 20, 30]","available":true,"unavailable_reason":null,"address":"0x16fdfea18","scope":"local","children_handle":4,"has_children":true}"#;
 
 #[test]
 fn variable_object()

@@ -161,6 +161,7 @@ pub enum ErrorKind
 /// A response payload: its `type` and `data`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ResponseData
 {
     /// The stop a run, continue, step or kill waited for.
@@ -244,6 +245,7 @@ impl Response
 /// An event payload: its `event` name and `data`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum EventData
 {
     /// The session launched a process.

@@ -172,16 +172,15 @@ enum BackendState
 /// This is the one place where `DebuggerError` (and, through it, [`MachError`]) becomes a
 /// `BackendError`, at the [`Backend`] boundary:
 ///
-/// - `ProcessNotFound`, and I/O errors of kind `NotFound` -> `NotFound`
+/// - I/O errors of kind `NotFound` -> `NotFound`
 /// - `PermissionDenied`, and I/O errors of kind `PermissionDenied` -> `PermissionDenied`
 /// - `NotAttached`, `NotStopped`, `NotRunning`, `AlreadyAttached` -> `InvalidState`
 /// - `InvalidArgument` -> `Unsupported` (unsupported architecture, bad argument strings)
-/// - `ThreadNotFound`, `NoThreadSelected`, `NoBreakpoint`, `BreakpointIdNotFound` ->
-///   `NotFound`
+/// - `ThreadNotFound`, `NoThreadSelected`, `BreakpointIdNotFound` -> `NotFound`
 /// - `ResourceExhausted` -> `Unsupported`
-/// - `Os { code, .. }` keeps its code; an I/O error keeps its errno (or -1 without one)
+/// - an I/O error keeps its errno (or -1 without one)
 /// - the engine's symbol and source errors, which no Mach helper returns, -> `Os` with
-///   code -1, each named so a new category cannot fall into that arm unnoticed
+///   code -1; any variant added to the `#[non_exhaustive]` `DebuggerError` later does too
 ///
 /// Mach helpers build their `BackendError` with [`mach_failure`](crate::error::mach_failure)
 /// while the `kern_return_t` is known, and it passes through unchanged.
@@ -190,11 +189,9 @@ pub(crate) fn backend_error(err: DebuggerError) -> BackendError
     let message = err.to_string();
     match err {
         DebuggerError::Backend(err) => err,
-        DebuggerError::ProcessNotFound(_)
-        | DebuggerError::ThreadNotFound(_)
-        | DebuggerError::NoThreadSelected
-        | DebuggerError::NoBreakpoint(_)
-        | DebuggerError::BreakpointIdNotFound(_) => BackendError::NotFound(message),
+        DebuggerError::ThreadNotFound(_) | DebuggerError::NoThreadSelected | DebuggerError::BreakpointIdNotFound(_) => {
+            BackendError::NotFound(message)
+        }
         DebuggerError::PermissionDenied(detail) => BackendError::PermissionDenied(detail),
         DebuggerError::NotAttached
         | DebuggerError::NotStopped
@@ -203,7 +200,6 @@ pub(crate) fn backend_error(err: DebuggerError) -> BackendError
         DebuggerError::InvalidArgument(detail) | DebuggerError::ResourceExhausted(detail) => {
             BackendError::Unsupported(detail)
         }
-        DebuggerError::Os { code, message } => BackendError::Os { code, message },
         DebuggerError::Io(io) => match io.kind() {
             std::io::ErrorKind::NotFound => BackendError::NotFound(io.to_string()),
             std::io::ErrorKind::PermissionDenied => BackendError::PermissionDenied(io.to_string()),
@@ -216,6 +212,9 @@ pub(crate) fn backend_error(err: DebuggerError) -> BackendError
         | DebuggerError::ImageMapping { .. }
         | DebuggerError::SymbolLoad { .. }
         | DebuggerError::SourceLookup(_) => BackendError::Os { code: -1, message },
+        // `DebuggerError` is `#[non_exhaustive]`; a category added later lands here until
+        // it is mapped above.
+        _ => BackendError::Os { code: -1, message },
     }
 }
 

@@ -26,25 +26,21 @@ use self::source_lookup::SourceLookupError;
 ///
 /// ## Error Categories
 ///
-/// 1. **Process errors**: ProcessNotFound, NotAttached, AlreadyAttached
+/// 1. **Process errors**: NotAttached, AlreadyAttached
 /// 2. **State errors**: NotStopped, NotRunning
-/// 3. **Breakpoint errors**: NoBreakpoint, BreakpointIdNotFound
+/// 3. **Breakpoint errors**: BreakpointIdNotFound
 /// 4. **Permission errors**: PermissionDenied
 /// 5. **Resource errors**: ResourceExhausted (hardware breakpoint/watchpoint limits)
-/// 6. **OS errors**: Os (any other operating-system failure, with the raw OS code)
+/// 6. **Backend errors**: Backend (a missing process or thread, any other operating-system
+///    failure with its raw OS code, and the rest of [`BackendError`])
 /// 7. **I/O errors**: Io (for file operations, etc.)
+///
+/// The enum is `#[non_exhaustive]`: a new variant is not a breaking change, so a `match`
+/// outside this crate needs a wildcard arm.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum DebuggerError
 {
-    /// The process with the given PID doesn't exist or has exited
-    ///
-    /// This happens when:
-    /// - You provide an invalid PID
-    /// - The process exited between when you got its PID and when you tried to attach
-    /// - The PID was from a different system (if doing remote debugging)
-    #[error("Process not found: PID {0}")]
-    ProcessNotFound(u32),
-
     /// Insufficient permissions to debug the target process
     ///
     /// On macOS, this typically means:
@@ -127,13 +123,6 @@ pub enum DebuggerError
     #[error("Process must be stopped for this operation")]
     NotStopped,
 
-    /// No breakpoint found at the specified address
-    ///
-    /// This error occurs when trying to remove, disable, or query a breakpoint
-    /// that doesn't exist at the given address.
-    #[error("No breakpoint at address 0x{0:016x}")]
-    NoBreakpoint(u64),
-
     /// No breakpoint exists for the given identifier.
     #[error("No breakpoint with id {0}")]
     BreakpointIdNotFound(u64),
@@ -179,16 +168,6 @@ pub enum DebuggerError
     #[error("Resource exhausted: {0}")]
     ResourceExhausted(String),
 
-    /// Any other operating-system failure, carrying the raw OS code and message.
-    #[error("OS error {code}: {message}")]
-    Os
-    {
-        /// Raw error code reported by the operating system (errno, kern_return_t, ...).
-        code: i64,
-        /// Human-readable description of the failure.
-        message: String,
-    },
-
     /// I/O error (for file operations, etc.)
     ///
     /// Used for errors when reading/writing files, sockets, etc.
@@ -220,7 +199,9 @@ pub enum DebuggerError
     #[error("No thread is selected")]
     NoThreadSelected,
 
-    /// An error reported by a [`Backend`](crate::backend::Backend), kept as is.
+    /// An error reported by a [`Backend`](crate::backend::Backend), kept as is. A process
+    /// that does not exist is [`BackendError::NotFound`]; any other operating-system
+    /// failure is [`BackendError::Os`], with its raw code.
     ///
     /// [`BackendError::PermissionDenied`] is not wrapped: it converts to
     /// [`DebuggerError::PermissionDenied`] instead, so callers that match on that
@@ -243,7 +224,6 @@ impl DebuggerError
     pub(crate) fn duplicate(&self) -> Self
     {
         match self {
-            Self::ProcessNotFound(pid) => Self::ProcessNotFound(*pid),
             Self::PermissionDenied(message) => Self::PermissionDenied(message.clone()),
             Self::InvalidArgument(message) => Self::InvalidArgument(message.clone()),
             Self::NoDebugInfo { path, detail } => Self::NoDebugInfo {
@@ -260,13 +240,8 @@ impl DebuggerError
             },
             Self::NotAttached => Self::NotAttached,
             Self::NotStopped => Self::NotStopped,
-            Self::NoBreakpoint(address) => Self::NoBreakpoint(*address),
             Self::BreakpointIdNotFound(id) => Self::BreakpointIdNotFound(*id),
             Self::ResourceExhausted(message) => Self::ResourceExhausted(message.clone()),
-            Self::Os { code, message } => Self::Os {
-                code: *code,
-                message: message.clone(),
-            },
             Self::Io(error) => Self::Io(match error.raw_os_error() {
                 Some(code) => std::io::Error::from_raw_os_error(code),
                 None => std::io::Error::new(error.kind(), error.to_string()),
@@ -322,7 +297,10 @@ pub(crate) mod backend
     ///
     /// The variants are deliberately few and portable: every operating system's failure
     /// is mapped onto one of them by the backend, so engine code never sees an OS type.
+    ///
+    /// The enum is `#[non_exhaustive]`: a `match` outside this crate needs a wildcard arm.
     #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+    #[non_exhaustive]
     pub enum BackendError
     {
         /// The process, thread, or program does not exist, or the process has exited.
@@ -381,7 +359,10 @@ pub(crate) mod source_lookup
 {
     /// Failure to translate a source location or a function name to addresses, or to read
     /// the debug info.
+    ///
+    /// The enum is `#[non_exhaustive]`: a `match` outside this crate needs a wildcard arm.
     #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+    #[non_exhaustive]
     pub enum SourceLookupError
     {
         /// The requested line is not a valid 1-based line number (line 0).

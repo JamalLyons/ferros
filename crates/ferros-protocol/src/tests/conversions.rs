@@ -193,14 +193,6 @@ fn error_from_debugger_error()
 {
     let cases: Vec<(DebuggerError, ErrorCode, ErrorDetail)> = vec![
         (
-            DebuggerError::ProcessNotFound(5),
-            ErrorCode::ProcessNotFound,
-            ErrorDetail {
-                pid: Some(5),
-                ..ErrorDetail::default()
-            },
-        ),
-        (
             DebuggerError::PermissionDenied("no".into()),
             ErrorCode::PermissionDenied,
             ErrorDetail::default(),
@@ -246,11 +238,6 @@ fn error_from_debugger_error()
         (DebuggerError::NotAttached, ErrorCode::NotAttached, ErrorDetail::default()),
         (DebuggerError::NotStopped, ErrorCode::NotStopped, ErrorDetail::default()),
         (
-            DebuggerError::NoBreakpoint(0x10),
-            ErrorCode::BreakpointNotFound,
-            ErrorDetail::default(),
-        ),
-        (
             DebuggerError::BreakpointIdNotFound(99),
             ErrorCode::BreakpointNotFound,
             ErrorDetail {
@@ -264,10 +251,10 @@ fn error_from_debugger_error()
             ErrorDetail::default(),
         ),
         (
-            DebuggerError::Os {
+            DebuggerError::Backend(BackendError::Os {
                 code: 5,
                 message: "eio".into(),
-            },
+            }),
             ErrorCode::OsError,
             ErrorDetail {
                 os_code: Some(5),

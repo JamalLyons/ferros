@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 /// A stable, machine-readable error code (`code`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ErrorCode
 {
     /// Malformed JSON on input.
@@ -33,7 +34,9 @@ pub enum ErrorCode
     AlreadyAttached,
     /// The process must be running.
     NotRunning,
-    /// The requested process does not exist.
+    /// The requested process does not exist. No error in this build maps here: a missing
+    /// process is a backend [`NotFound`](Self::NotFound). Kept so contract v1's codes do
+    /// not change.
     ProcessNotFound,
     /// The backend could not find a process, thread or program.
     NotFound,
@@ -286,6 +289,8 @@ fn backend_code(error: &BackendError) -> (ErrorCode, ErrorDetail)
                 },
             );
         }
+        // `BackendError` is `#[non_exhaustive]`; a variant this build does not know is internal.
+        _ => ErrorCode::InternalError,
     };
     (code, ErrorDetail::default())
 }
@@ -298,15 +303,6 @@ fn debugger_code(error: &DebuggerError) -> (ErrorCode, ErrorDetail)
         ..ErrorDetail::default()
     };
     let code = match error {
-        DebuggerError::ProcessNotFound(pid) => {
-            return (
-                ErrorCode::ProcessNotFound,
-                ErrorDetail {
-                    pid: Some(*pid),
-                    ..ErrorDetail::default()
-                },
-            );
-        }
         DebuggerError::PermissionDenied(_) => ErrorCode::PermissionDenied,
         DebuggerError::InvalidArgument(_) => ErrorCode::InvalidArgument,
         DebuggerError::NoDebugInfo { path: file, .. } => return (ErrorCode::NoDebugInfo, path(file)),
@@ -314,8 +310,6 @@ fn debugger_code(error: &DebuggerError) -> (ErrorCode, ErrorDetail)
         DebuggerError::SymbolLoad { path: file, .. } => return (ErrorCode::SymbolLoad, path(file)),
         DebuggerError::NotAttached => ErrorCode::NotAttached,
         DebuggerError::NotStopped => ErrorCode::NotStopped,
-        // `NoBreakpoint` carries an address, not an id, so it adds no detail.
-        DebuggerError::NoBreakpoint(_) => ErrorCode::BreakpointNotFound,
         DebuggerError::BreakpointIdNotFound(id) => {
             return (
                 ErrorCode::BreakpointNotFound,
@@ -326,15 +320,6 @@ fn debugger_code(error: &DebuggerError) -> (ErrorCode, ErrorDetail)
             );
         }
         DebuggerError::ResourceExhausted(_) => ErrorCode::ResourceExhausted,
-        DebuggerError::Os { code, .. } => {
-            return (
-                ErrorCode::OsError,
-                ErrorDetail {
-                    os_code: Some(*code),
-                    ..ErrorDetail::default()
-                },
-            );
-        }
         DebuggerError::Io(_) => ErrorCode::IoError,
         DebuggerError::AlreadyAttached => ErrorCode::AlreadyAttached,
         DebuggerError::NotRunning => ErrorCode::NotRunning,
@@ -350,6 +335,8 @@ fn debugger_code(error: &DebuggerError) -> (ErrorCode, ErrorDetail)
         DebuggerError::NoThreadSelected => ErrorCode::NoThreadSelected,
         DebuggerError::Backend(backend) => return backend_code(backend),
         DebuggerError::SourceLookup(_) => ErrorCode::SourceLookup,
+        // `DebuggerError` is `#[non_exhaustive]`; a variant this build does not know is internal.
+        _ => ErrorCode::InternalError,
     };
     (code, ErrorDetail::default())
 }

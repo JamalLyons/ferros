@@ -86,6 +86,9 @@ impl Text<'_>
                     variable_line(&mut text, &child.name, child.type_name.as_deref(), &child.value);
                 }
             }
+            // `ResponseData` is `#[non_exhaustive]`; a payload this build cannot render
+            // prints nothing.
+            _ => {}
         }
         text
     }
@@ -392,7 +395,8 @@ pub fn describe_stop(stop: &Stop) -> String
         StopReason::Interrupted => on_thread("stopped: interrupted".to_owned()),
         StopReason::Exited => format!("process exited with status {}", stop.exit_code.unwrap_or(0)),
         StopReason::Killed => format!("process killed by signal {}", stop.signal.unwrap_or(0)),
-        StopReason::Other => on_thread(format!("stopped: {}", stop.detail.as_deref().unwrap_or("unknown"))),
+        // `Other`, and any reason a later contract adds (`StopReason` is `#[non_exhaustive]`).
+        _ => on_thread(format!("stopped: {}", stop.detail.as_deref().unwrap_or("unknown"))),
     }
 }
 

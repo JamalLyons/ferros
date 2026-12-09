@@ -324,11 +324,11 @@ Session methods return `DebuggerError`. `From<BackendError>` turns `BackendError
 | `not_stopped` | `DebuggerError::NotStopped` | `-32002` |
 | `already_attached` | `DebuggerError::AlreadyAttached` | `-32003` |
 | `not_running` | `DebuggerError::NotRunning` | `-32004` |
-| `process_not_found` | `DebuggerError::ProcessNotFound` | `-32005` |
+| `process_not_found` | Reserved; no error maps here (a missing process is `not_found`) | `-32005` |
 | `not_found` | `BackendError::NotFound` (a process, thread, or program the backend could not find) | `-32022` |
 | `thread_not_found` | `DebuggerError::ThreadNotFound` | `-32006` |
 | `no_thread_selected` | `DebuggerError::NoThreadSelected` | `-32007` |
-| `breakpoint_not_found` | `DebuggerError::NoBreakpoint`, `DebuggerError::BreakpointIdNotFound` | `-32008` |
+| `breakpoint_not_found` | `DebuggerError::BreakpointIdNotFound` | `-32008` |
 | `permission_denied` | `DebuggerError::PermissionDenied` | `-32009` |
 | `source_lookup` | `DebuggerError::SourceLookup` (`InvalidLine`, `UnknownFile`, `AmbiguousFile`, etc.) | `-32010` |
 | `no_debug_info` | `DebuggerError::NoDebugInfo` | `-32011` |
@@ -338,11 +338,11 @@ Session methods return `DebuggerError`. `From<BackendError>` turns `BackendError
 | `backend_unsupported` | `BackendError::Unsupported` | `-32015` |
 | `stop_pending` | `BackendError::StopPending` | `-32016` |
 | `cleanup_failed` | `BackendError::DetachCleanup`, `BackendError::KillCleanup` | `-32017` |
-| `os_error` | `DebuggerError::Os`, `BackendError::Os` | `-32018` |
+| `os_error` | `BackendError::Os` | `-32018` |
 | `io_error` | `DebuggerError::Io` | `-32019` |
 | `invalid_state` | `BackendError::InvalidState` | `-32020` |
 | `stale_handle` | Expired stop-scoped frame or value-tree handle | `-32021` |
-| `internal_error` | Unexpected controller/channel failure | `-32603` |
+| `internal_error` | Unexpected controller/channel failure, or an error variant this build does not map | `-32603` |
 
 #### 3. `Breakpoint` (`breakpoint`)
 

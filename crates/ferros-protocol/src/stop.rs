@@ -14,6 +14,7 @@ use crate::hex::HexAddress;
 /// Why the target stopped (`reason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum StopReason
 {
     /// A software breakpoint trapped.

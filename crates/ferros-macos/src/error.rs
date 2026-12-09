@@ -137,9 +137,9 @@ impl From<libc::kern_return_t> for MachError
 /// mapping is:
 ///
 /// - `ProtectionFailure` -> `DebuggerError::PermissionDenied`
-/// - `InvalidArgument` -> `DebuggerError::Os` with code `KERN_INVALID_ARGUMENT`
-/// - `ProcessNotFound` (`KERN_FAILURE`) -> `DebuggerError::Os` with code `KERN_FAILURE`
-/// - `Unknown(code)` -> `DebuggerError::Os` with that code
+/// - `InvalidArgument` -> `DebuggerError::Backend(BackendError::Os)` with code `KERN_INVALID_ARGUMENT`
+/// - `ProcessNotFound` (`KERN_FAILURE`) -> `DebuggerError::Backend(BackendError::Os)` with code `KERN_FAILURE`
+/// - `Unknown(code)` -> `DebuggerError::Backend(BackendError::Os)` with that code
 ///
 /// Every variant carries the `MachError` display text as its message. A
 /// `KERN_INVALID_ARGUMENT` from a Mach call is an OS failure (for example a thread port
@@ -154,18 +154,18 @@ impl From<MachError> for ferros_core::DebuggerError
         let message = err.to_string();
         match err {
             MachError::ProtectionFailure => ferros_core::DebuggerError::PermissionDenied(message),
-            MachError::InvalidArgument => ferros_core::DebuggerError::Os {
+            MachError::InvalidArgument => ferros_core::DebuggerError::Backend(ferros_core::BackendError::Os {
                 code: i64::from(libc::KERN_INVALID_ARGUMENT),
                 message,
-            },
-            MachError::ProcessNotFound => ferros_core::DebuggerError::Os {
+            }),
+            MachError::ProcessNotFound => ferros_core::DebuggerError::Backend(ferros_core::BackendError::Os {
                 code: i64::from(libc::KERN_FAILURE),
                 message,
-            },
-            MachError::Unknown(code) => ferros_core::DebuggerError::Os {
+            }),
+            MachError::Unknown(code) => ferros_core::DebuggerError::Backend(ferros_core::BackendError::Os {
                 code: i64::from(code),
                 message,
-            },
+            }),
         }
     }
 }
@@ -212,7 +212,8 @@ pub(crate) fn reword(error: ferros_core::BackendError, reword: impl FnOnce(&str)
             code,
             message: reword(&message),
         },
-        BackendError::StopPending => BackendError::StopPending,
+        // `StopPending` has no message; a future category keeps its own.
+        other => other,
     }
 }
 
@@ -272,7 +273,7 @@ mod tests
     {
         let err = DebuggerError::from(MachError::from(libc::KERN_INVALID_ARGUMENT));
         match err {
-            DebuggerError::Os { code, message } => {
+            DebuggerError::Backend(BackendError::Os { code, message }) => {
                 assert_eq!(code, i64::from(libc::KERN_INVALID_ARGUMENT));
                 assert_eq!(message, MachError::InvalidArgument.to_string());
             }
@@ -285,7 +286,7 @@ mod tests
     {
         let err = DebuggerError::from(MachError::from(libc::KERN_FAILURE));
         match err {
-            DebuggerError::Os { code, message } => {
+            DebuggerError::Backend(BackendError::Os { code, message }) => {
                 assert_eq!(code, i64::from(libc::KERN_FAILURE));
                 assert_eq!(message, MachError::ProcessNotFound.to_string());
             }
@@ -299,7 +300,7 @@ mod tests
         let kr = libc::KERN_INVALID_ADDRESS;
         let err = DebuggerError::from(MachError::from(kr));
         match err {
-            DebuggerError::Os { code, message } => {
+            DebuggerError::Backend(BackendError::Os { code, message }) => {
                 assert_eq!(code, i64::from(kr));
                 assert_eq!(message, MachError::Unknown(kr).to_string());
             }

@@ -2,7 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use ferros_core::{Address, Backend, BreakpointRequest, ResumeRequest, StopEvent, ThreadAction, ThreadId};
+use ferros_core::spi::Backend;
+use ferros_core::{Address, BreakpointRequest, ResumeRequest, StopEvent, ThreadAction, ThreadId};
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::arm64::{Flow, flow};
 use ferros_tests::control::ControlDir;

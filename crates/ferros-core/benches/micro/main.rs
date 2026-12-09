@@ -14,7 +14,7 @@ use divan::{Bencher, black_box};
 use ferros_core::arch::{self, Arch};
 use ferros_core::backend::mock::arm64_registers;
 use ferros_core::error::DebuggerError;
-use ferros_core::objfile::RunTimeEndian;
+use ferros_core::objfile::ByteOrder;
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::runtime::MemoryAccess;
 use ferros_core::symbols::{BinaryImage, ImageDescriptor, SymbolCache};
@@ -257,7 +257,7 @@ mod values
                 "no memory at {address} ({len} bytes)"
             )))
         };
-        let mut formatter = ValueFormatter::new(types(), RunTimeEndian::Little, FormatOptions::default(), &mut read);
+        let mut formatter = ValueFormatter::new(types(), ByteOrder::Little, FormatOptions::default(), &mut read);
         formatter.format(ValueView {
             ty,
             bytes,

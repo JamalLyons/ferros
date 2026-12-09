@@ -510,10 +510,11 @@ impl Session
 
     /// The backend this session drives, mutably.
     ///
-    /// This is an escape hatch for tests and diagnostics. Calls made through it bypass
-    /// the session: the session state is not updated, and writing or removing trap
-    /// bytes through it bypasses the breakpoint table, which then no longer matches
-    /// the target's memory.
+    /// This is an escape hatch for tests, built only with the `test-util` feature. Calls
+    /// made through it bypass the session: the session state is not updated, and writing
+    /// or removing trap bytes through it bypasses the breakpoint table, which then no
+    /// longer matches the target's memory.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn backend_mut(&mut self) -> &mut dyn Backend
     {
         self.invalidate_stack_cache();

@@ -1,7 +1,7 @@
 # ferros-macos
 
 The macOS backend of the Ferros debugger. `MacOSBackend` implements the
-`ferros_core::Backend` trait on top of Mach APIs (`task_for_pid`, `thread_get_state`,
+`ferros_core::spi::Backend` trait on top of Mach APIs (`task_for_pid`, `thread_get_state`,
 exception ports, `posix_spawn`). It provides mechanism only; the portable engine
 `ferros_core::Session` drives it and owns breakpoints, thread selection, stack traces
 and symbolication:

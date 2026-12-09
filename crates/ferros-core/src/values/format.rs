@@ -11,6 +11,7 @@ use super::pretty::{PRINTERS, PrettyPrinter};
 use super::release::{RustRelease, older_release_note};
 use super::types::{BaseEncoding, Member, PointerKind, PointerType, Type, TypeId, TypeKind, TypeTable};
 use crate::error::Result as DebuggerResult;
+use crate::objfile::ByteOrder;
 use crate::symbols::BinaryImage;
 use crate::types::Address;
 
@@ -104,7 +105,19 @@ pub struct ValueFormatter<'a>
 impl<'a> ValueFormatter<'a>
 {
     /// Use the built-in pretty-printer registry and the image's target byte order.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn new(
+        types: &'a TypeTable,
+        order: ByteOrder,
+        options: FormatOptions,
+        read: &'a mut dyn FnMut(Address, usize) -> DebuggerResult<Vec<u8>>,
+    ) -> Self
+    {
+        Self::reading(types, order.runtime(), options, read)
+    }
+
+    /// [`new`](Self::new) with the DWARF reader's byte order.
+    pub(crate) fn reading(
         types: &'a TypeTable,
         endian: RunTimeEndian,
         options: FormatOptions,
@@ -165,8 +178,18 @@ impl<'a> ValueFormatter<'a>
     }
 
     /// Byte order for target scalars and addresses.
+    #[cfg(any(test, feature = "test-util"))]
     #[must_use]
-    pub const fn endian(&self) -> RunTimeEndian
+    pub const fn byte_order(&self) -> ByteOrder
+    {
+        match self.endian {
+            RunTimeEndian::Little => ByteOrder::Little,
+            RunTimeEndian::Big => ByteOrder::Big,
+        }
+    }
+
+    /// Byte order for target scalars and addresses, as the DWARF reader's.
+    pub(crate) const fn endian(&self) -> RunTimeEndian
     {
         self.endian
     }

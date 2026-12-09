@@ -199,7 +199,7 @@ fn locals_use_the_owning_unit_in_packed_dwarf()
             .expect("open executable")
             .debug
             .expect("adjacent dSYM");
-        let aranges = &sections.dwarf[&gimli::SectionId::DebugAranges];
+        let aranges = &sections.dwarf[&ferros_core::objfile::DwarfSection::DebugAranges];
         let aranges = gimli::DebugAranges::new(aranges, gimli::LittleEndian);
         let mut headers = aranges.headers();
         let first = headers.next().expect("first aranges header").expect("first CU");

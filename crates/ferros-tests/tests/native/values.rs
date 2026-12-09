@@ -255,8 +255,8 @@ fn assert_value(vars: &[Variable], name: &str, expected_type: &str, bytes: &[u8]
         .find(|var| var.name == name)
         .unwrap_or_else(|| panic!("missing {name}: {vars:?}"));
     assert_eq!(var.type_name.as_deref(), Some(expected_type), "{var:?}");
-    assert!(var.type_offset.is_some_and(|offset| offset.0 > 0), "{var:?}");
-    assert!(var.die_offset.0 > 0, "{var:?}");
+    assert!(var.type_offset().is_some_and(|offset| offset > 0), "{var:?}");
+    assert!(var.die_offset() > 0, "{var:?}");
     assert!(matches!(var.value.location, Some(ValueLocation::Memory(_))), "{var:?}");
     assert_eq!(var.value.bytes.as_deref(), Ok(bytes), "{name}");
 }

@@ -470,7 +470,7 @@ impl Evaluator<'_>
                     bytes: &bytes,
                     address: None,
                 };
-                let mut reader = ValueFormatter::new(self.types, self.endian, FormatOptions::default(), self.read);
+                let mut reader = ValueFormatter::reading(self.types, self.endian, FormatOptions::default(), self.read);
                 let (ty, address) = kind
                     .lookup(view, literal, &mut reader)
                     .map_err(|reason| PathError::at(expr, reason))?;
@@ -515,7 +515,7 @@ impl Evaluator<'_>
             CollectionKind::LinkedList => {
                 let list = list_layout(view, self.types, self.endian).ok_or_else(layout_error)?;
                 check_bounds(expr, index, list.len)?;
-                let mut reader = ValueFormatter::new(self.types, self.endian, FormatOptions::default(), self.read);
+                let mut reader = ValueFormatter::reading(self.types, self.endian, FormatOptions::default(), self.read);
                 let address = list
                     .element_address(index, &mut reader)
                     .map_err(|reason| PathError::at(expr, reason))?;

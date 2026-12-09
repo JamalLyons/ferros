@@ -4,11 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferros_core::error::{DebuggerError, Result};
-use ferros_core::objfile::{FunctionUnwind, ImageContents, SectionId, UnwindHint};
+use ferros_core::objfile::{FunctionUnwind, ImageContents, UnwindHint};
 use ferros_core::symbols::{BinaryImage, ImageDescriptor, SymbolCache};
 use ferros_core::types::{Address, Architecture};
 use gimli::write::{Address as WriteAddress, AttributeValue, DwarfUnit, EndianVec, LineProgram, LineString, Sections};
-use gimli::{DW_AT_high_pc, DW_AT_low_pc, DW_AT_name, DW_TAG_subprogram, Encoding, Format, LineEncoding, LittleEndian};
+use gimli::{
+    DW_AT_high_pc, DW_AT_low_pc, DW_AT_name, DW_TAG_subprogram, Encoding, Format, LineEncoding, LittleEndian, SectionId,
+};
 
 use super::*;
 use crate::macho::{DebugInfoOptions, MachOFormat};

@@ -91,7 +91,7 @@ pub fn check_dwarf_types(data: &[u8])
         let stripped = table.strip_aliases(id);
         assert!(table.get(id).is_some(), "resolved TypeId missing from arena");
         let _ = table.release(stripped);
-        let mut formatter = ValueFormatter::new(table, image.endian(), FormatOptions::default(), &mut read_mem);
+        let mut formatter = ValueFormatter::reading(table, image.endian(), FormatOptions::default(), &mut read_mem);
         let _ = formatter.format(ValueView {
             ty: stripped,
             bytes: value_bytes,

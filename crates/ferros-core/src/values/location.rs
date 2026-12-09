@@ -79,10 +79,10 @@ pub enum Unavailable
     UnsupportedLocation,
     /// Malformed DWARF or a piece that does not fit its stated size.
     #[error("invalid DWARF location: {0}")]
-    InvalidDwarf(#[from] gimli::Error),
+    InvalidDwarf(DwarfError),
     /// The variable's type or other metadata could not be read.
     #[error("invalid DWARF variable metadata: {0}")]
-    InvalidMetadata(gimli::Error),
+    InvalidMetadata(DwarfError),
     /// A file address from DWARF could not be mapped into the loaded image.
     #[error("unmapped DWARF address 0x{0:x}")]
     UnmappedAddress(u64),
@@ -90,6 +90,47 @@ pub enum Unavailable
     #[error("{0}")]
     Memory(String),
 }
+
+/// Why the DWARF reader rejected debug information, as text.
+///
+/// It wraps the reader's own error, which is not part of this crate's API: compare two
+/// with `==`, print one with `Display`, and match on [`Unavailable`]'s variant for the
+/// kind of failure.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DwarfError(gimli::Error);
+
+impl DwarfError
+{
+    pub(crate) const fn new(error: gimli::Error) -> Self
+    {
+        Self(error)
+    }
+
+    /// A malformed location piece, such as one whose size does not fit its value.
+    #[must_use]
+    pub const fn invalid_piece() -> Self
+    {
+        Self(gimli::Error::InvalidPiece)
+    }
+}
+
+impl std::fmt::Display for DwarfError
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::fmt::Debug for DwarfError
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_tuple("DwarfError").field(&self.0).finish()
+    }
+}
+
+impl std::error::Error for DwarfError {}
 
 /// Plain-language reason for a DWARF register the frame did not recover.
 fn register_unknown_reason(number: &u16) -> String
@@ -104,6 +145,12 @@ fn register_unknown_reason(number: &u16) -> String
 const MAX_VALUE_BYTES: usize = 1024 * 1024;
 
 type EvalResult<T> = Result<T, Unavailable>;
+
+/// A DWARF reader error as [`Unavailable::InvalidDwarf`].
+pub(super) const fn dwarf(error: gimli::Error) -> Unavailable
+{
+    Unavailable::InvalidDwarf(DwarfError::new(error))
+}
 pub(super) type LocationExpression = Expression<OwnedReader>;
 
 /// Resolve a direct expression or the entry for `pc` in a location list. A DWARF 5
@@ -121,28 +168,31 @@ pub(super) fn expression_at(
     if let AttributeValue::DebugLocListsIndex(index) = attribute
         && index.0.checked_mul(usize::from(unit.encoding().format.word_size())).is_none()
     {
-        return Err(gimli::Error::UnsupportedOffset.into());
+        return Err(dwarf(gimli::Error::UnsupportedOffset));
     }
     let addr_size = usize::from(unit.encoding().address_size);
     let valid_addr_index = |index: gimli::DebugAddrIndex<usize>| addr_size != 0 && index.0.checked_mul(addr_size).is_some();
-    let mut list = unit.attr_locations(attribute)?.ok_or(Unavailable::UnsupportedLocation)?;
+    let mut list = unit
+        .attr_locations(attribute)
+        .map_err(dwarf)?
+        .ok_or(Unavailable::UnsupportedLocation)?;
     let mut default = None;
-    while let Some(raw) = list.next_raw()? {
+    while let Some(raw) = list.next_raw().map_err(dwarf)? {
         match &raw {
             RawLocListEntry::BaseAddressx { addr } if !valid_addr_index(*addr) => {
-                return Err(gimli::Error::UnsupportedOffset.into());
+                return Err(dwarf(gimli::Error::UnsupportedOffset));
             }
             RawLocListEntry::StartxEndx { begin, end, .. } if !valid_addr_index(*begin) || !valid_addr_index(*end) => {
-                return Err(gimli::Error::UnsupportedOffset.into());
+                return Err(dwarf(gimli::Error::UnsupportedOffset));
             }
             RawLocListEntry::StartxLength { begin, .. } if !valid_addr_index(*begin) => {
-                return Err(gimli::Error::UnsupportedOffset.into());
+                return Err(dwarf(gimli::Error::UnsupportedOffset));
             }
             _ => {}
         }
         if let RawLocListEntry::DefaultLocation { data } = raw {
             default = Some(data);
-        } else if let Some(entry) = list.convert_raw(raw)?
+        } else if let Some(entry) = list.convert_raw(raw).map_err(dwarf)?
             && entry.range.begin <= pc
             && pc < entry.range.end
         {
@@ -222,13 +272,13 @@ where
         let size = byte_size.map(|size| value_size(Some(size))).transpose()?;
         let mut bytes = Vec::new();
         for piece in pieces {
-            let bits = piece.size_in_bits.ok_or(gimli::Error::InvalidPiece)?;
+            let bits = piece.size_in_bits.ok_or(dwarf(gimli::Error::InvalidPiece))?;
             let len = byte_aligned(bits)?;
             if bytes.len() + len > MAX_VALUE_BYTES {
                 return Err(Unavailable::TooLarge);
             }
             if size.is_some_and(|size| bytes.len() + len > size) {
-                return Err(gimli::Error::InvalidPiece.into());
+                return Err(dwarf(gimli::Error::InvalidPiece));
             }
             bytes.extend(self.read_piece(piece, len)?);
         }
@@ -253,31 +303,31 @@ where
             });
         }
         let encoding = self.unit.encoding();
-        validate_piece_sizes(expression.0.clone(), encoding)?;
+        validate_piece_sizes(expression.0.clone(), encoding).map_err(dwarf)?;
         let mut evaluation = expression.evaluation(encoding);
         evaluation.set_max_iterations(4096);
-        let mut state = evaluation.evaluate()?;
+        let mut state = evaluation.evaluate().map_err(dwarf)?;
         loop {
             state = match state {
                 EvaluationResult::Complete => return Ok(evaluation.result()),
-                EvaluationResult::RequiresRegister { register, base_type } if base_type.0 == 0 => {
-                    evaluation.resume_with_register(Value::Generic(self.register(register.0)?))?
-                }
+                EvaluationResult::RequiresRegister { register, base_type } if base_type.0 == 0 => evaluation
+                    .resume_with_register(Value::Generic(self.register(register.0)?))
+                    .map_err(dwarf)?,
                 EvaluationResult::RequiresFrameBase if allow_frame_base => {
-                    evaluation.resume_with_frame_base(self.frame_base()?)?
+                    evaluation.resume_with_frame_base(self.frame_base()?).map_err(dwarf)?
                 }
                 EvaluationResult::RequiresFrameBase => return Err(Unavailable::FrameBaseUnknown),
                 EvaluationResult::RequiresCallFrameCfa => {
                     let cfa = self.registers.cfa().ok_or(Unavailable::CfaUnknown)?;
-                    evaluation.resume_with_call_frame_cfa(cfa.value())?
+                    evaluation.resume_with_call_frame_cfa(cfa.value()).map_err(dwarf)?
                 }
-                EvaluationResult::RequiresRelocatedAddress(address) => {
-                    evaluation.resume_with_relocated_address(self.runtime_address(address)?)?
-                }
+                EvaluationResult::RequiresRelocatedAddress(address) => evaluation
+                    .resume_with_relocated_address(self.runtime_address(address)?)
+                    .map_err(dwarf)?,
                 EvaluationResult::RequiresIndexedAddress { index, relocate } => {
-                    let address = safe_address(self.unit.dwarf, self.unit.unit, index)?;
+                    let address = safe_address(self.unit.dwarf, self.unit.unit, index).map_err(dwarf)?;
                     let address = if relocate { self.runtime_address(address)? } else { address };
-                    evaluation.resume_with_indexed_address(address)?
+                    evaluation.resume_with_indexed_address(address).map_err(dwarf)?
                 }
                 EvaluationResult::RequiresMemory {
                     address,
@@ -290,7 +340,7 @@ where
                         RunTimeEndian::Little => bytes.iter().rev().fold(0, |n, &byte| (n << 8) | u64::from(byte)),
                         RunTimeEndian::Big => bytes.iter().fold(0, |n, &byte| (n << 8) | u64::from(byte)),
                     };
-                    evaluation.resume_with_memory(Value::Generic(bits))?
+                    evaluation.resume_with_memory(Value::Generic(bits)).map_err(dwarf)?
                 }
                 _ => return Err(Unavailable::UnsupportedLocation),
             };
@@ -320,7 +370,7 @@ where
         match piece.location {
             Location::Address { address } => Ok(address),
             Location::Register { register } => self.register(register.0),
-            Location::Value { value } => Ok(value.to_u64(u64::MAX)?),
+            Location::Value { value } => Ok(value.to_u64(u64::MAX).map_err(dwarf)?),
             _ => Err(Unavailable::FrameBaseUnknown),
         }
     }
@@ -330,7 +380,7 @@ where
         let offset = byte_aligned(piece.bit_offset.unwrap_or(0))?;
         match &piece.location {
             Location::Address { address } => {
-                let address = address.checked_add(offset as u64).ok_or(gimli::Error::InvalidPiece)?;
+                let address = address.checked_add(offset as u64).ok_or(dwarf(gimli::Error::InvalidPiece))?;
                 self.memory(Address::new(address), len)
             }
             Location::Register { register } => scalar_bytes(self.endian(), self.register(register.0)?, offset, len),
@@ -338,7 +388,7 @@ where
                 let bits = match value {
                     Value::F32(value) => u64::from(value.to_bits()),
                     Value::F64(value) => value.to_bits(),
-                    other => other.to_u64(u64::MAX)?,
+                    other => other.to_u64(u64::MAX).map_err(dwarf)?,
                 };
                 scalar_bytes(self.endian(), bits, offset, len)
             }
@@ -390,7 +440,7 @@ pub(super) fn read_constant(
     let constant = match constant {
         Ok(Some(constant)) => constant,
         Ok(None) => return VariableValue::unavailable(Unavailable::OptimizedOut),
-        Err(error) => return VariableValue::unavailable(Unavailable::InvalidMetadata(error)),
+        Err(error) => return VariableValue::unavailable(Unavailable::InvalidMetadata(DwarfError::new(error))),
     };
     VariableValue {
         location: Some(ValueLocation::Implicit),
@@ -484,8 +534,8 @@ fn byte_aligned(bits: u64) -> EvalResult<usize>
 fn reader_bytes(reader: &OwnedReader, offset: usize, len: usize) -> EvalResult<Vec<u8>>
 {
     let mut reader = reader.clone();
-    reader.skip(offset)?;
-    Ok(reader.split(len)?.to_slice()?.into_owned())
+    reader.skip(offset).map_err(dwarf)?;
+    Ok(reader.split(len).map_err(dwarf)?.to_slice().map_err(dwarf)?.into_owned())
 }
 
 #[cfg(test)]
@@ -723,6 +773,6 @@ pub(super) mod tests
         ops.write_u8(op::DW_OP_piece.0).unwrap();
         ops.write_uleb128(u64::MAX / 8 + 1).unwrap();
         let value = evaluator.read_value(expr(ops.slice(), endian), Some(1));
-        assert_eq!(value.bytes, Err(Unavailable::InvalidDwarf(gimli::Error::InvalidPiece)));
+        assert_eq!(value.bytes, Err(Unavailable::InvalidDwarf(DwarfError::invalid_piece())));
     }
 }

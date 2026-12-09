@@ -8,15 +8,14 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use gimli::{RunTimeEndian, SectionId};
-
 use super::unwind::StackUnwinder;
 use super::{BinaryImage, ImageDescriptor, SymbolCache};
 use crate::arch;
 use crate::error::{DebuggerError, Result as EngineResult};
 use crate::objfile::{
-    DWARF_SECTIONS, DebugSections, FunctionUnwind, ImageContents, ImageMapping, ImageProbe, ImageSegment, ImageSlice,
-    MappedImage, MappedSymbols, ObjectFormat, SavedRegisterSlots, SectionData, TargetMemory, UnwindHint, UnwindHints,
+    ByteOrder, DWARF_SECTIONS, DebugSections, DwarfSection, FunctionUnwind, ImageContents, ImageMapping, ImageProbe,
+    ImageSegment, ImageSlice, MappedImage, MappedSymbols, ObjectFormat, SavedRegisterSlots, SectionData, TargetMemory,
+    UnwindHint, UnwindHints,
 };
 use crate::runtime::MemoryAccess;
 use crate::types::{Address, Architecture, BuildIdentity, Registers, ThreadId};
@@ -188,16 +187,12 @@ pub(crate) fn load_dwarf_image(data: &[u8]) -> Option<(SymbolCache, Arc<BinaryIm
 {
     let mut cursor = ByteCursor::new(data);
     let flags = cursor.take_u8();
-    let endian = if flags & 1 == 0 {
-        RunTimeEndian::Little
-    } else {
-        RunTimeEndian::Big
-    };
+    let endian = if flags & 1 == 0 { ByteOrder::Little } else { ByteOrder::Big };
     let slide = if flags & 2 == 0 { 0 } else { SLIDE };
     let load_address = FILE_BASE + slide;
 
     let section_count = usize::from(cursor.take_u8()).min(MAX_SECTIONS);
-    let mut dwarf: HashMap<SectionId, Arc<[u8]>> = HashMap::new();
+    let mut dwarf: HashMap<DwarfSection, Arc<[u8]>> = HashMap::new();
     let mut debug_frame = None;
     for _ in 0..section_count {
         if cursor.rest().is_empty() {
@@ -205,7 +200,7 @@ pub(crate) fn load_dwarf_image(data: &[u8]) -> Option<(SymbolCache, Arc<BinaryIm
         }
         let id = DWARF_SECTIONS[usize::from(cursor.take_u8()) % DWARF_SECTIONS.len()];
         let bytes: Arc<[u8]> = cursor.take_slice(MAX_SECTION_LEN).into();
-        if id == SectionId::DebugFrame {
+        if id == DwarfSection::DebugFrame {
             debug_frame = Some(SectionData {
                 address: FILE_BASE + 0x400,
                 data: bytes.clone(),
@@ -385,11 +380,7 @@ pub fn check_unwind_eh_frame(data: &[u8])
 {
     let mut cursor = ByteCursor::new(data);
     let flags = cursor.take_u8();
-    let endian = if flags & 1 == 0 {
-        RunTimeEndian::Little
-    } else {
-        RunTimeEndian::Big
-    };
+    let endian = if flags & 1 == 0 { ByteOrder::Little } else { ByteOrder::Big };
     let slide = if flags & 2 == 0 { 0 } else { SLIDE };
     let has_hdr = flags & 4 != 0;
     let has_debug_frame = flags & 8 != 0;

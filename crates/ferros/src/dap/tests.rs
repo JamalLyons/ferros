@@ -1066,6 +1066,7 @@ fn a_breakpoint_edit_during_a_step_is_refused_so_pause_still_runs()
 /// with no slide.
 fn line_table_executable(base: u64, lines: &[(u64, u64)]) -> (std::path::PathBuf, Vec<u8>)
 {
+    use ferros_core::objfile::DwarfSection;
     use ferros_core::objfile::mock::{MockObjectFile, MockObjectImage};
     use gimli::write::{Address as WriteAddress, AttributeValue, DwarfUnit, EndianVec, LineProgram, LineString, Sections};
     use gimli::{Encoding, Format, LineEncoding, RunTimeEndian};
@@ -1115,8 +1116,10 @@ fn line_table_executable(base: u64, lines: &[(u64, u64)]) -> (std::path::PathBuf
     let mut file_bytes = MockObjectFile::new(base, 0x2000);
     sections
         .for_each(|id, data| {
-            if !data.slice().is_empty() {
-                file_bytes = std::mem::replace(&mut file_bytes, MockObjectFile::new(0, 0)).with_dwarf(id, data.slice());
+            if let Some(section) = DwarfSection::from_name(id.name())
+                && !data.slice().is_empty()
+            {
+                file_bytes = std::mem::replace(&mut file_bytes, MockObjectFile::new(0, 0)).with_dwarf(section, data.slice());
             }
             Ok::<(), gimli::write::Error>(())
         })

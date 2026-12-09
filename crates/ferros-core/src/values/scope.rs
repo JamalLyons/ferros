@@ -7,7 +7,7 @@ use gimli::{
     UnitSectionOffset,
 };
 
-use super::location::{LocationEvaluator, Unavailable, VariableValue, expression_at, read_constant};
+use super::location::{DwarfError, LocationEvaluator, Unavailable, VariableValue, dwarf, expression_at, read_constant};
 use crate::error::Result;
 use crate::symbols::frames::{DwarfFrames, checked_die_ranges, die_error};
 use crate::symbols::{ImageId, OwnedReader};
@@ -38,14 +38,36 @@ pub struct Variable
     /// The image whose debug information contains these DIEs.
     pub image_id: ImageId,
     /// Section-relative `.debug_info` offset of the variable DIE. Uses the abstract
-    /// DIE when there is no concrete instance.
-    pub die_offset: DebugInfoOffset<usize>,
+    /// DIE when there is no concrete instance. Crate-internal: the offset's type is the
+    /// DWARF reader's, which is not part of this crate's API.
+    pub(crate) die_offset: DebugInfoOffset<usize>,
     /// Section-relative `.debug_info` offset of the type named by `DW_AT_type`.
     /// Absolute references to other units may require a scan of their headers.
     /// Type units referenced by signature (`DW_FORM_ref_sig8`) have no offset here.
-    pub type_offset: Option<DebugInfoOffset<usize>>,
+    /// Crate-internal, like `die_offset`.
+    pub(crate) type_offset: Option<DebugInfoOffset<usize>>,
     /// The raw bytes and storage location, or why the variable could not be read.
     pub value: VariableValue,
+}
+
+impl Variable
+{
+    /// Section-relative `.debug_info` offset of the variable's DIE, the abstract DIE when
+    /// there is no concrete instance. Two variables of one image with the same offset are
+    /// the same declaration.
+    #[must_use]
+    pub fn die_offset(&self) -> u64
+    {
+        self.die_offset.0 as u64
+    }
+
+    /// Section-relative `.debug_info` offset of the variable's type (`DW_AT_type`), when
+    /// the type is in `.debug_info`. Types referenced by signature have none.
+    #[must_use]
+    pub fn type_offset(&self) -> Option<u64>
+    {
+        self.type_offset.map(|offset| offset.0 as u64)
+    }
 }
 
 type Unit<'a> = UnitRef<'a, OwnedReader>;
@@ -72,13 +94,13 @@ pub(crate) fn frame_variables(
         .map_err(|error| die_error(unit, frames.owner, error))?;
     let frame_base = owner_die
         .attr_value(gimli::DW_AT_frame_base)
-        .map_err(Unavailable::from)
+        .map_err(dwarf)
         .and_then(|attr| expression_at(unit, attr, pc));
     let mut evaluator = LocationEvaluator::new(unit, registers, read_memory, relocate, frame_base);
     let inspect = |entry: &Entry<'_, '_>, byte_size, constant| {
         let location = entry
             .attr_value(gimli::DW_AT_location)
-            .map_err(Unavailable::from)
+            .map_err(dwarf)
             .and_then(|attr| expression_at(unit, attr, pc));
         match location {
             Ok(Some(location)) => evaluator.read_value(location, byte_size),
@@ -226,7 +248,7 @@ impl FrameScope
             }
             Err(error) => (
                 TypeDescription::default(),
-                VariableValue::unavailable(Unavailable::InvalidMetadata(error)),
+                VariableValue::unavailable(Unavailable::InvalidMetadata(DwarfError::new(error))),
             ),
         };
         Some((

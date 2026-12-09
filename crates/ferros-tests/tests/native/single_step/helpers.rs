@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ferros_core::{Address, Backend, BackendError, ResumeRequest, StopEvent, ThreadAction, ThreadId};
+use ferros_core::spi::Backend;
+use ferros_core::{Address, BackendError, ResumeRequest, StopEvent, ThreadAction, ThreadId};
 use ferros_macos::diagnostics;
 use ferros_tests::Fixture;
 use ferros_tests::arm64::{Flow, TRAP, flow};

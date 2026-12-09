@@ -24,7 +24,7 @@ const LATE_ID_CALLER: Address = Address::new(0x7_0000_0000);
 fn late_id_file(name: &str, build_id: &[u8]) -> Vec<u8>
 {
     use ferros_core::objfile::mock::MockObjectFile;
-    use ferros_core::objfile::{SectionId, UnwindHint};
+    use ferros_core::objfile::{DwarfSection, UnwindHint};
 
     // DWARF 4: a compile unit covering the function (low_pc, data4 high_pc), so an address
     // lookup finds it, and one subprogram with name, low_pc and a data4 high_pc.
@@ -44,9 +44,9 @@ fn late_id_file(name: &str, build_id: &[u8]) -> Vec<u8>
     let length = u32::try_from(info.len() - 4).unwrap();
     info[..4].copy_from_slice(&length.to_le_bytes());
     MockObjectFile::new(LATE_ID_IMAGE.value(), 0x2000)
-        .with_dwarf(SectionId::DebugInfo, &info)
-        .with_dwarf(SectionId::DebugAbbrev, &abbrev)
-        .with_dwarf(SectionId::DebugLine, &[0])
+        .with_dwarf(DwarfSection::DebugInfo, &info)
+        .with_dwarf(DwarfSection::DebugAbbrev, &abbrev)
+        .with_dwarf(DwarfSection::DebugLine, &[0])
         .with_hint(
             LATE_ID_FUNCTION.value(),
             UnwindHint::Leaf {

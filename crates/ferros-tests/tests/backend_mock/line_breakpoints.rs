@@ -16,6 +16,7 @@ use crate::helpers::*;
 /// sites. Returns the file to remove and the mapped bytes.
 fn line_table_image(prefix: &str, base: Address, file: &str, lines: &[(u64, &[Address])]) -> (std::path::PathBuf, Vec<u8>)
 {
+    use ferros_core::objfile::DwarfSection;
     use ferros_core::objfile::mock::MockObjectFile;
     use gimli::write::{Address as WriteAddress, AttributeValue, DwarfUnit, EndianVec, LineProgram, LineString, Sections};
     use gimli::{Encoding, Format, LineEncoding, RunTimeEndian};
@@ -71,8 +72,10 @@ fn line_table_image(prefix: &str, base: Address, file: &str, lines: &[(u64, &[Ad
     let mut file_bytes = MockObjectFile::new(base.value(), 0x2000);
     sections
         .for_each(|id, data| {
-            if !data.slice().is_empty() {
-                file_bytes = std::mem::replace(&mut file_bytes, MockObjectFile::new(0, 0)).with_dwarf(id, data.slice());
+            if let Some(section) = DwarfSection::from_name(id.name())
+                && !data.slice().is_empty()
+            {
+                file_bytes = std::mem::replace(&mut file_bytes, MockObjectFile::new(0, 0)).with_dwarf(section, data.slice());
             }
             Ok::<(), ()>(())
         })

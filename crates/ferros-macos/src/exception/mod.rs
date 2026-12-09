@@ -15,7 +15,7 @@
 //! ## Stops
 //!
 //! When an exception arrives, the loop suspends the whole task (`task_suspend`)
-//! before it reports anything, because the [`Backend`](ferros_core::Backend) contract
+//! before it reports anything, because the [`Backend`](ferros_core::spi::Backend) contract
 //! says every thread is stopped when `wait` returns an event. `task_suspend` returns once
 //! the running threads have stopped, so a thread that raised an exception at the same
 //! moment has queued its message by then: the loop drains the port without blocking and

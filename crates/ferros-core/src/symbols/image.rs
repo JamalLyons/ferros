@@ -4,7 +4,7 @@
 //! image's file ([`ImageContents`]) into a [`BinaryImage`]: the image's DWARF and call
 //! frame information, indexed for lookups. It handles:
 //!
-//! - DWARF section access (`.debug_info`, `.debug_line`, etc.) by [`SectionId`]
+//! - DWARF section access (`.debug_info`, `.debug_line`, etc.) by [`DwarfSection`](crate::objfile::DwarfSection)
 //! - Address relocation (mapping runtime addresses to file addresses)
 //! - Symbolication (mapping addresses to function names and source locations)
 //! - An opaque per-image extension slot, where higher layers keep their own indexes of
@@ -51,7 +51,8 @@ use super::lines::LineIndex;
 use super::{OwnedDwarf, OwnedReader, SourceLookupError};
 use crate::error::{DebuggerError, Result};
 use crate::objfile::{
-    DebugInfoRetry, DebugSections, ImageContents, ImageMapping, ImageSlice, LoadInputs, SectionData, UnwindHints,
+    ByteOrder, DebugInfoRetry, DebugSections, DwarfSection, ImageContents, ImageMapping, ImageSlice, LoadInputs,
+    SectionData, UnwindHints,
 };
 use crate::types::{Address, Architecture};
 
@@ -203,7 +204,7 @@ struct ExecutableImage
     id: ImageId,
     path: PathBuf,
     architecture: Architecture,
-    endian: RunTimeEndian,
+    endian: ByteOrder,
     mapping: ImageMapping,
     eh_frame: Option<SectionData>,
     eh_frame_hdr: Option<SectionData>,
@@ -295,7 +296,7 @@ impl BinaryImage
 
     pub(crate) fn endian(&self) -> RunTimeEndian
     {
-        self.executable.endian
+        self.executable.endian.runtime()
     }
 
     pub(crate) fn relocated_address(&self, vmaddr: u64) -> u64
@@ -528,12 +529,11 @@ impl BinaryImage
 
     fn section_reader(&self, sections: &DebugSections, id: SectionId) -> OwnedReader
     {
-        let data = sections
-            .dwarf
-            .get(&id)
+        let data = DwarfSection::from_id(id)
+            .and_then(|section| sections.dwarf.get(&section))
             .cloned()
             .unwrap_or_else(|| Arc::<[u8]>::from(Vec::new()));
-        EndianArcSlice::new(data, self.executable.endian)
+        EndianArcSlice::new(data, self.executable.endian.runtime())
     }
 
     pub(crate) fn dwarf_frames(&self, pc: u64) -> std::result::Result<Option<DwarfFrames<'_>>, String>

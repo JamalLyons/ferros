@@ -55,7 +55,7 @@ use ferros_protocol::payloads::{Exited, State};
 use ferros_protocol::{ErrorCode, ErrorObject, EventData, ResponseData, Stop};
 use ferros_utils::warn;
 
-use self::wire::{Framing, Incoming};
+use self::wire::{Args, Framing, Incoming};
 use crate::repl::commands::{self, CommandError};
 use crate::repl::jobs::NoJobControl;
 use crate::repl::{Ctx, Debugger, OutputFormat};
@@ -271,7 +271,10 @@ impl<'a> Loop<'a>
             return false;
         };
         let name = command.names()[0];
-        let args = request.args.trim().to_owned();
+        let args = match &request.args {
+            Args::Text(text) => Args::Text(text.trim().to_owned()),
+            structured @ Args::Structured(_) => structured.clone(),
+        };
 
         let mut sink = io::sink();
         let mut err = io::sink();
@@ -347,8 +350,14 @@ enum Answer
 
 /// Run `command` without waiting for the program: resume for a command that lets it run,
 /// interrupt for `interrupt` while it runs, otherwise run the command as the REPL does.
-fn run_request(ctx: &mut Ctx<'_>, command: &dyn commands::ReplCommand, args: &str) -> Result<Answer, CommandError>
+/// Structured arguments go to [`ReplCommand::run_structured`](commands::ReplCommand::run_structured);
+/// no command that resumes takes them.
+fn run_request(ctx: &mut Ctx<'_>, command: &dyn commands::ReplCommand, args: &Args) -> Result<Answer, CommandError>
 {
+    let args = match args {
+        Args::Text(text) => text.as_str(),
+        Args::Structured(map) => return command.run_structured(ctx, map).map(|data| Answer::Now(Box::new(data))),
+    };
     if command.names()[0] == "interrupt" && args.is_empty() && ctx.status()?.running {
         ctx.controller().interrupt()?;
         return Ok(Answer::AtStop);

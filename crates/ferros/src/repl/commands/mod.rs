@@ -19,6 +19,8 @@ use std::fmt;
 use ferros_controller::ResumeMode;
 use ferros_core::{Address, DebuggerError};
 use ferros_protocol::{ErrorCode, ErrorObject, ResponseData};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
 
 use super::Ctx;
 
@@ -89,6 +91,23 @@ pub trait ReplCommand: Sync
     /// A [`CommandError`] the loop prints as `error: <message>`; the session continues.
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult;
 
+    /// Run the command with structured arguments: a JSON object of named fields
+    /// (`ferros_protocol::params`), from the JSON-lines and JSON-RPC front ends. A command
+    /// that takes them decodes the object into the same typed request [`run`](Self::run)
+    /// parses its string into. The default rejects every object.
+    ///
+    /// # Errors
+    ///
+    /// `invalid_argument` for an object the command does not take, as
+    /// [`run`](Self::run)'s errors otherwise.
+    fn run_structured(&self, _ctx: &mut Ctx<'_>, _args: &Map<String, Value>) -> CommandResult
+    {
+        Err(CommandError::invalid(format!(
+            "'{}' takes no structured arguments; send {{\"args\": \"...\"}} in the command's syntax",
+            self.names()[0]
+        )))
+    }
+
     /// The resume this command starts with `args` in the session's current state, for a
     /// front end that answers at once and reports the stop later (interactive JSON-lines
     /// and JSON-RPC, `crate::rpc`). `None` when the command does not let the program run
@@ -117,6 +136,13 @@ pub fn run_resuming(command: &dyn ReplCommand, ctx: &mut Ctx<'_>, args: &str) ->
         ))
     })?;
     Ok(ResponseData::Stop(ctx.run_program(mode)?))
+}
+
+/// Decode `args` into `command`'s parameter type `T`, or an `invalid_argument` naming the
+/// command.
+pub fn decode<T: DeserializeOwned>(command: &str, args: &Map<String, Value>) -> Result<T, CommandError>
+{
+    ferros_protocol::params::decode(args).map_err(|message| CommandError::invalid(format!("{command}: {message}")))
 }
 
 /// The command named `name` (or with that alias), if any.

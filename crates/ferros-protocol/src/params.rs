@@ -1,0 +1,256 @@
+//! Structured request arguments: the typed `args` objects (JSON lines) and `params`
+//! objects (JSON-RPC) that commands accept in place of their CLI argument string.
+//!
+//! Every command still takes the CLI string (`"args": "main.rs:10"`, or
+//! `{"args": "main.rs:10"}`). The commands below also take an object of named fields,
+//! decoded with [`decode`]. A field not listed for the command, a field of the wrong type,
+//! or a missing required field is `invalid_argument`; any other command given an object
+//! other than `{}` or `{"args": "..."}` is `invalid_argument` too.
+//!
+//! | Command (aliases) | Object | Type |
+//! |---|---|---|
+//! | `break` (`b`) | `{"file", "line"}`, `{"function"}` or `{"address"}`, plus optional `hit_condition`, `condition`, `log_message` | [`BreakParams`] |
+//! | `delete` (`d`), `enable`, `disable` | `{"id"}` | [`BreakpointIdParams`] |
+//! | `memory` (`x`) | `{"address", "length"?}` | [`MemoryParams`] |
+//! | `backtrace` (`bt`) | `{"limit"?}` | [`BacktraceParams`] |
+//! | `print` | `{"path"}` (or `{"expression"}`) | [`PrintParams`] |
+//! | `expand_value` | `{"handle", "start"?, "count"?}` | [`ExpandValueParams`] |
+//!
+//! An address ([`AddressParam`]) is a JSON unsigned integer or a string in the CLI's number
+//! syntax (`"0x1000"`, `"4096"`, `_` separators allowed).
+//!
+//! ```
+//! use ferros_protocol::params::{BreakParams, MemoryParams, decode};
+//!
+//! let object = serde_json::json!({"file": "src/main.rs", "line": 42});
+//! let args: BreakParams = decode(object.as_object().unwrap()).unwrap();
+//! assert_eq!(args.line, Some(42));
+//!
+//! let object = serde_json::json!({"address": "0x1000", "length": 16});
+//! let memory: MemoryParams = decode(object.as_object().unwrap()).unwrap();
+//! assert_eq!((memory.address.0, memory.length), (0x1000, Some(16)));
+//!
+//! let object = serde_json::json!({"adress": "0x1000"});
+//! assert!(decode::<MemoryParams>(object.as_object().unwrap()).is_err());
+//! ```
+
+use std::fmt;
+
+use serde::de::{self, DeserializeOwned, Unexpected, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{Map, Value};
+
+use crate::breakpoint::{BreakpointLocation, HitCondition};
+use crate::hex::HexAddress;
+
+/// Decode a structured arguments object into the command's parameter type.
+///
+/// # Errors
+///
+/// serde's message for an unknown field, a field of the wrong type, or a missing required
+/// field (`unknown field "fle", expected one of ...`).
+pub fn decode<T: DeserializeOwned>(object: &Map<String, Value>) -> Result<T, String>
+{
+    T::deserialize(Value::Object(object.clone())).map_err(|error| error.to_string())
+}
+
+/// A target address in a structured argument: a JSON unsigned integer, or a string
+/// holding `0x`-prefixed hex or decimal (`_` separators allowed). Serialized as `"0x..."`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AddressParam(pub u64);
+
+impl From<AddressParam> for ferros_core::Address
+{
+    fn from(address: AddressParam) -> Self
+    {
+        Self::from(address.0)
+    }
+}
+
+impl Serialize for AddressParam
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    {
+        HexAddress(self.0).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AddressParam
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error>
+    {
+        struct AddressVisitor;
+
+        impl Visitor<'_> for AddressVisitor
+        {
+            type Value = AddressParam;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+            {
+                f.write_str("an unsigned integer or a \"0x...\" or decimal address string")
+            }
+
+            fn visit_u64<E: de::Error>(self, value: u64) -> Result<AddressParam, E>
+            {
+                Ok(AddressParam(value))
+            }
+
+            fn visit_str<E: de::Error>(self, text: &str) -> Result<AddressParam, E>
+            {
+                let cleaned = text.trim().replace('_', "");
+                let parsed = match cleaned.strip_prefix("0x").or_else(|| cleaned.strip_prefix("0X")) {
+                    Some(hex) => u64::from_str_radix(hex, 16),
+                    None => cleaned.parse::<u64>(),
+                };
+                parsed
+                    .map(AddressParam)
+                    .map_err(|_| E::invalid_value(Unexpected::Str(text), &self))
+            }
+        }
+
+        deserializer.deserialize_any(AddressVisitor)
+    }
+}
+
+/// `break` arguments: exactly one location (`file` with `line`, `function`, or
+/// `address`), and the clauses the CLI's `hits`, `if` and `log` set.
+///
+/// ```json
+/// {"file": "src/main.rs", "line": 42}
+/// {"function": "my_crate::parse", "hit_condition": {"op": "multiple", "count": 3}}
+/// {"address": "0x100003f40", "condition": "i == 7"}
+/// {"file": "main.rs", "line": 12, "log_message": "i={i}"}
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BreakParams
+{
+    /// A source file (full path or its last components), with `line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The 1-based line in `file`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// A Rust function path (`parse`, `my_crate::parse`, `Counter::bump`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function: Option<String>,
+    /// A runtime instruction address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<AddressParam>,
+    /// When a hit stops (`{"op": "equal" | "greater_or_equal" | "multiple", "count": n}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_condition: Option<HitCondition>,
+    /// A value condition, `<path> <op> <literal>` (`i == 7`), as after the CLI's `if`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
+    /// A logpoint message template (`i={i}`), taken as written: no quoting or escapes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_message: Option<String>,
+}
+
+impl BreakParams
+{
+    /// The one location these arguments name.
+    ///
+    /// # Errors
+    ///
+    /// A message when no location is given, more than one is, or `file` and `line` are
+    /// not given together.
+    pub fn location(&self) -> Result<BreakpointLocation, String>
+    {
+        match (&self.file, self.line, &self.function, self.address) {
+            (Some(file), Some(line), None, None) => Ok(BreakpointLocation::Line {
+                file: file.clone(),
+                line,
+            }),
+            (None, None, Some(function), None) => Ok(BreakpointLocation::Function {
+                function: function.clone(),
+            }),
+            (None, None, None, Some(address)) => Ok(BreakpointLocation::Address {
+                address: HexAddress(address.0),
+            }),
+            (Some(_), None, None, None) => Err("\"file\" needs \"line\"".to_owned()),
+            (None, Some(_), None, None) => Err("\"line\" needs \"file\"".to_owned()),
+            (None, None, None, None) => {
+                Err("break needs a location: {\"file\", \"line\"}, {\"function\"} or {\"address\"}".to_owned())
+            }
+            _ => Err("break takes one location: {\"file\", \"line\"}, {\"function\"} or {\"address\"}".to_owned()),
+        }
+    }
+}
+
+/// `delete`, `enable` and `disable` arguments: one breakpoint id.
+///
+/// ```json
+/// {"id": 2}
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BreakpointIdParams
+{
+    /// The breakpoint's id, as `break` and `breakpoints` report it.
+    pub id: u64,
+}
+
+/// `memory` arguments: where to read and how many bytes.
+///
+/// ```json
+/// {"address": "0x16fdfe2a0", "length": 32}
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryParams
+{
+    /// The first byte's address.
+    pub address: AddressParam,
+    /// Bytes to read, 1 to 1 MiB; 64 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<u64>,
+}
+
+/// `backtrace` arguments.
+///
+/// ```json
+/// {"limit": 8}
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacktraceParams
+{
+    /// Most frames to return, at least 1; 256 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+}
+
+/// `print` arguments: a value path in `print`'s grammar (`v`, `point.x`, `v[2]`, `*p`).
+///
+/// ```json
+/// {"path": "inventory.items[0]"}
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintParams
+{
+    /// The path; `expression` is accepted as another name for it.
+    #[serde(alias = "expression")]
+    pub path: String,
+}
+
+/// `expand_value` arguments: a `children_handle` and the page of children to return.
+///
+/// ```json
+/// {"handle": 4, "start": 2, "count": 2}
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpandValueParams
+{
+    /// The `children_handle` from `locals`, `globals`, `print` or `expand_value`.
+    pub handle: u64,
+    /// The first child; 0 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<u64>,
+    /// Children to return; the page limit when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
+}

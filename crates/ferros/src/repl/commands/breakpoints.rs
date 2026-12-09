@@ -2,10 +2,12 @@
 
 use ferros_core::values::{LogMessage, ValueCondition};
 use ferros_core::{BreakpointLocation, HitCondition, LogicalBreakpointId};
+use ferros_protocol::params::{BreakParams, BreakpointIdParams};
 use ferros_protocol::payloads::{BreakpointDeleted, BreakpointToggled, BreakpointsList};
 use ferros_protocol::{Breakpoint, ResponseData};
+use serde_json::{Map, Value};
 
-use super::{CommandError, CommandResult, ReplCommand, no_args, parse_address, parse_number};
+use super::{CommandError, CommandResult, ReplCommand, decode, no_args, parse_address, parse_number};
 use crate::repl::Ctx;
 
 /// Parse the argument of `break`: `*<address>` (or a bare number), `<file>:<line>`,
@@ -151,7 +153,13 @@ fn parse_value_condition(text: &str) -> Result<ValueCondition, CommandError>
 /// Parse a logpoint message (`text {path} text`).
 fn parse_log_message(text: &str) -> Result<LogMessage, CommandError>
 {
-    LogMessage::parse(&parse_log_text(text)?).map_err(|error| CommandError::invalid(format!("log message: {error}")))
+    parse_log_template(&parse_log_text(text)?)
+}
+
+/// Parse a logpoint template as written, without the CLI's quoting.
+fn parse_log_template(text: &str) -> Result<LogMessage, CommandError>
+{
+    LogMessage::parse(text).map_err(|error| CommandError::invalid(format!("log message: {error}")))
 }
 
 /// Parse a hit condition expression: `== <n>`, `>= <n>`, or `% <n>`.
@@ -208,6 +216,67 @@ fn parse_break_args(args: &str) -> Result<BreakArgs, CommandError>
     })
 }
 
+impl BreakArgs
+{
+    /// The typed request of a structured `break` object.
+    fn from_params(params: &BreakParams) -> Result<Self, CommandError>
+    {
+        let location = params.location().map_err(CommandError::invalid)?;
+        let hit_condition = params.hit_condition.map(HitCondition::from);
+        if hit_condition == Some(HitCondition::Multiple(0)) {
+            return Err(CommandError::invalid("hit condition modulo must be at least 1"));
+        }
+        Ok(Self {
+            location: BreakpointLocation::from(&location),
+            hit_condition,
+            condition: params.condition.as_deref().map(parse_value_condition).transpose()?,
+            log_message: params.log_message.as_deref().map(parse_log_template).transpose()?,
+        })
+    }
+
+    /// Set the breakpoint.
+    fn set(self, ctx: &mut Ctx<'_>) -> CommandResult
+    {
+        let Self {
+            location,
+            hit_condition,
+            condition,
+            log_message,
+        } = self;
+        let breakpoint = if condition.is_some() || log_message.is_some() {
+            ctx.controller()
+                .set_conditional_breakpoint(location, hit_condition, condition, log_message)?
+        } else if hit_condition.is_some() {
+            ctx.controller().set_breakpoint_with_condition(location, hit_condition)?
+        } else {
+            ctx.controller().set_breakpoint(location)?
+        };
+        Ok(ResponseData::Breakpoint(Breakpoint::from(&breakpoint)))
+    }
+}
+
+/// The breakpoint id of a structured `delete`, `enable` or `disable` object.
+fn structured_id(command: &str, args: &Map<String, Value>) -> Result<LogicalBreakpointId, CommandError>
+{
+    decode::<BreakpointIdParams>(command, args).map(|params| LogicalBreakpointId::from_raw(params.id))
+}
+
+fn delete(ctx: &mut Ctx<'_>, id: LogicalBreakpointId) -> CommandResult
+{
+    ctx.controller().delete_breakpoint(id)?;
+    Ok(ResponseData::BreakpointDeleted(BreakpointDeleted::from(id)))
+}
+
+fn toggle(ctx: &mut Ctx<'_>, id: LogicalBreakpointId, enabled: bool) -> CommandResult
+{
+    if enabled {
+        ctx.controller().enable_breakpoint(id)?;
+    } else {
+        ctx.controller().disable_breakpoint(id)?;
+    }
+    Ok(ResponseData::BreakpointToggled(BreakpointToggled { id: id.raw(), enabled }))
+}
+
 fn parse_id(command: &str, args: &str) -> Result<LogicalBreakpointId, CommandError>
 {
     if args.is_empty() {
@@ -262,21 +331,12 @@ impl ReplCommand for Break
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        let BreakArgs {
-            location,
-            hit_condition,
-            condition,
-            log_message,
-        } = parse_break_args(args)?;
-        let breakpoint = if condition.is_some() || log_message.is_some() {
-            ctx.controller()
-                .set_conditional_breakpoint(location, hit_condition, condition, log_message)?
-        } else if hit_condition.is_some() {
-            ctx.controller().set_breakpoint_with_condition(location, hit_condition)?
-        } else {
-            ctx.controller().set_breakpoint(location)?
-        };
-        Ok(ResponseData::Breakpoint(Breakpoint::from(&breakpoint)))
+        parse_break_args(args)?.set(ctx)
+    }
+
+    fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+    {
+        BreakArgs::from_params(&decode("break", args)?)?.set(ctx)
     }
 }
 
@@ -363,9 +423,12 @@ impl ReplCommand for Delete
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        let id = parse_id("delete", args)?;
-        ctx.controller().delete_breakpoint(id)?;
-        Ok(ResponseData::BreakpointDeleted(BreakpointDeleted::from(id)))
+        delete(ctx, parse_id("delete", args)?)
+    }
+
+    fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+    {
+        delete(ctx, structured_id("delete", args)?)
     }
 }
 
@@ -392,12 +455,12 @@ impl ReplCommand for Enable
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        let id = parse_id("enable", args)?;
-        ctx.controller().enable_breakpoint(id)?;
-        Ok(ResponseData::BreakpointToggled(BreakpointToggled {
-            id: id.raw(),
-            enabled: true,
-        }))
+        toggle(ctx, parse_id("enable", args)?, true)
+    }
+
+    fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+    {
+        toggle(ctx, structured_id("enable", args)?, true)
     }
 }
 
@@ -424,12 +487,12 @@ impl ReplCommand for Disable
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        let id = parse_id("disable", args)?;
-        ctx.controller().disable_breakpoint(id)?;
-        Ok(ResponseData::BreakpointToggled(BreakpointToggled {
-            id: id.raw(),
-            enabled: false,
-        }))
+        toggle(ctx, parse_id("disable", args)?, false)
+    }
+
+    fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+    {
+        toggle(ctx, structured_id("disable", args)?, false)
     }
 }
 

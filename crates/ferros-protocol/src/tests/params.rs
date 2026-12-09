@@ -1,0 +1,151 @@
+//! Structured request arguments (#664): accepted shapes and rejections.
+
+use serde_json::{Value, json};
+
+use super::golden;
+use crate::breakpoint::{BreakpointLocation, HitCondition};
+use crate::hex::HexAddress;
+use crate::params::{
+    AddressParam, BacktraceParams, BreakParams, BreakpointIdParams, ExpandValueParams, MemoryParams, PrintParams, decode,
+};
+
+fn object(value: &Value) -> &serde_json::Map<String, Value>
+{
+    value.as_object().expect("an object")
+}
+
+#[test]
+fn break_params()
+{
+    golden(
+        &BreakParams {
+            file: Some("src/main.rs".into()),
+            line: Some(42),
+            ..BreakParams::default()
+        },
+        r#"{"file":"src/main.rs","line":42}"#,
+    );
+    golden(
+        &BreakParams {
+            address: Some(AddressParam(0x1000)),
+            hit_condition: Some(HitCondition::Multiple { count: 3 }),
+            condition: Some("i == 7".into()),
+            log_message: Some("i={i}".into()),
+            ..BreakParams::default()
+        },
+        r#"{"address":"0x1000","hit_condition":{"op":"multiple","count":3},"condition":"i == 7","log_message":"i={i}"}"#,
+    );
+    let line: BreakParams = decode(object(&json!({"file": "main.rs", "line": 3}))).unwrap();
+    assert_eq!(
+        line.location(),
+        Ok(BreakpointLocation::Line {
+            file: "main.rs".into(),
+            line: 3
+        })
+    );
+    let function: BreakParams = decode(object(&json!({"function": "a::b"}))).unwrap();
+    assert_eq!(
+        function.location(),
+        Ok(BreakpointLocation::Function { function: "a::b".into() })
+    );
+    let address: BreakParams = decode(object(&json!({"address": 4096}))).unwrap();
+    assert_eq!(
+        address.location(),
+        Ok(BreakpointLocation::Address {
+            address: HexAddress(0x1000)
+        })
+    );
+}
+
+#[test]
+fn break_params_need_one_location()
+{
+    for (args, needle) in [
+        (json!({}), "needs a location"),
+        (json!({"file": "main.rs"}), "\"file\" needs \"line\""),
+        (json!({"line": 3}), "\"line\" needs \"file\""),
+        (json!({"function": "f", "address": 1}), "one location"),
+        (json!({"file": "m.rs", "line": 1, "function": "f"}), "one location"),
+    ] {
+        let params: BreakParams = decode(object(&args)).unwrap();
+        let error = params.location().unwrap_err();
+        assert!(error.contains(needle), "{args}: {error}");
+    }
+}
+
+#[test]
+fn unknown_fields_and_wrong_types_are_rejected()
+{
+    for (error, needle) in [
+        (
+            decode::<BreakParams>(object(&json!({"fle": "x", "line": 1}))).unwrap_err(),
+            "unknown field `fle`",
+        ),
+        (
+            decode::<BreakParams>(object(&json!({"file": "x", "line": "1"}))).unwrap_err(),
+            "invalid type",
+        ),
+        (
+            decode::<BreakParams>(object(&json!({"file": "x", "line": -1}))).unwrap_err(),
+            "invalid value",
+        ),
+        (
+            decode::<MemoryParams>(object(&json!({"length": 4}))).unwrap_err(),
+            "missing field `address`",
+        ),
+        (
+            decode::<MemoryParams>(object(&json!({"address": "zz"}))).unwrap_err(),
+            "invalid value",
+        ),
+        (
+            decode::<MemoryParams>(object(&json!({"address": true}))).unwrap_err(),
+            "invalid type",
+        ),
+        (
+            decode::<BreakpointIdParams>(object(&json!({"ids": [1]}))).unwrap_err(),
+            "unknown field `ids`",
+        ),
+        (
+            decode::<BacktraceParams>(object(&json!({"thread": 1}))).unwrap_err(),
+            "unknown field `thread`",
+        ),
+        (
+            decode::<PrintParams>(object(&json!({"path": 1}))).unwrap_err(),
+            "invalid type",
+        ),
+        (
+            decode::<ExpandValueParams>(object(&json!({"handle": 1, "page": 2}))).unwrap_err(),
+            "unknown field `page`",
+        ),
+    ] {
+        assert!(error.contains(needle), "{error}");
+    }
+}
+
+#[test]
+fn other_params()
+{
+    golden(
+        &MemoryParams {
+            address: AddressParam(0x16fd_fe2a0),
+            length: Some(32),
+        },
+        r#"{"address":"0x16fdfe2a0","length":32}"#,
+    );
+    let decimal: MemoryParams = decode(object(&json!({"address": "4_096"}))).unwrap();
+    assert_eq!((decimal.address, decimal.length), (AddressParam(4096), None));
+    golden(&BreakpointIdParams { id: 2 }, r#"{"id":2}"#);
+    golden(&BacktraceParams { limit: Some(8) }, r#"{"limit":8}"#);
+    golden(&BacktraceParams::default(), "{}");
+    golden(&PrintParams { path: "v[2]".into() }, r#"{"path":"v[2]"}"#);
+    let expression: PrintParams = decode(object(&json!({"expression": "point.x"}))).unwrap();
+    assert_eq!(expression.path, "point.x");
+    golden(
+        &ExpandValueParams {
+            handle: 4,
+            start: Some(2),
+            count: None,
+        },
+        r#"{"handle":4,"start":2}"#,
+    );
+}

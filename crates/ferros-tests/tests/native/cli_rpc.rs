@@ -645,3 +645,128 @@ fn json_lines_expands_vec_children_and_rejects_stale_handles()
 {
     run(|t| expand_value_scenario(t, Framing::Lines));
 }
+
+/// Breakpoint edits by structured `{"id"}` and the payload type each answers with.
+const TOGGLES: &[(&str, &str)] = &[
+    ("disable", "breakpoint_toggled"),
+    ("enable", "breakpoint_toggled"),
+    ("delete", "breakpoint_deleted"),
+];
+
+/// #664: typed structured arguments (`{"file", "line"}`, `{"address", "length"}`, ...) run
+/// the same commands as their CLI strings, and the string form still works beside them.
+fn structured_args_scenario(t: &TestContext, framing: Framing)
+{
+    let fixture = fixture!("loop_counter");
+    let tick = fixture.marker_line("tick_body");
+    let mut client = Client::launch(t, framing, &fixture, &["1000000"]);
+    client.expect_event("launched");
+
+    // `break` with `{"file", "line"}` and a hit condition.
+    let id = client.send_structured(
+        "break",
+        &json!({"file": "loop_counter.rs", "line": tick, "hit_condition": {"op": "equal", "count": 2}}),
+    );
+    let (kind, data) = client.expect_response(&id);
+    assert_eq!(kind, "breakpoint", "{data}");
+    assert_eq!(data["id"], 1, "{data}");
+    assert_eq!(
+        data["location"],
+        json!({"kind": "line", "file": "loop_counter.rs", "line": tick}),
+        "{data}"
+    );
+    assert_eq!(data["hit_condition"], json!({"op": "equal", "count": 2}), "{data}");
+    assert!(!data["sites"].as_array().expect("sites").is_empty(), "{data}");
+
+    let (kind, _) = client.request("continue", "");
+    assert_eq!(kind, "status");
+    let stop = client.expect_event("stopped");
+    assert_eq!(
+        (&stop["breakpoint_id"], &stop["location"]["line"]),
+        (&json!(1), &json!(tick)),
+        "{stop}"
+    );
+
+    // `memory` with `{"address", "length"}` reads what the string form reads.
+    let (_, registers) = client.request("registers", "");
+    let sp = registers["sp"].as_str().expect("sp").to_owned();
+    let id = client.send_structured("memory", &json!({"address": sp, "length": 16}));
+    let (kind, structured) = client.expect_response(&id);
+    assert_eq!(kind, "memory", "{structured}");
+    assert_eq!(
+        (&structured["address"], &structured["length"]),
+        (&json!(sp), &json!(16)),
+        "{structured}"
+    );
+    let (kind, text) = client.request("memory", &format!("{sp} 16"));
+    assert_eq!(kind, "memory");
+    assert_eq!(structured, text, "structured and string memory reads differ");
+    let address = u64::from_str_radix(sp.trim_start_matches("0x"), 16).expect("hex sp");
+    let id = client.send_structured("x", &json!({"address": address, "length": 4}));
+    let (_, numeric) = client.expect_response(&id);
+    assert_eq!(
+        numeric["hex"].as_str(),
+        text["hex"].as_str().map(|hex| &hex[..8]),
+        "{numeric}"
+    );
+
+    // `backtrace` with `{"limit"}`, `print` with `{"path"}`.
+    let id = client.send_structured("bt", &json!({"limit": 1}));
+    let (kind, backtrace) = client.expect_response(&id);
+    assert_eq!(kind, "backtrace");
+    assert_eq!(backtrace["frames"].as_array().expect("frames").len(), 1, "{backtrace}");
+    let id = client.send_structured("print", &json!({"path": "counter"}));
+    let (kind, printed) = client.expect_response(&id);
+    assert_eq!(
+        (kind.as_str(), &printed["variable"]["name"]),
+        ("print", &json!("counter")),
+        "{printed}"
+    );
+
+    // `disable`, `enable` and `delete` with `{"id"}`.
+    for &(command, kind) in TOGGLES {
+        let id = client.send_structured(command, &json!({"id": 1}));
+        let (got, data) = client.expect_response(&id);
+        assert_eq!(got, kind, "{command}: {data}");
+    }
+    let (_, list) = client.request("breakpoints", "");
+    assert_eq!(list["breakpoints"], json!([]), "{list}");
+
+    // A function breakpoint by structured args, then by string: ids keep counting.
+    let id = client.send_structured("b", &json!({"function": "ferros_fixture_loop_counter::tick"}));
+    let (kind, data) = client.expect_response(&id);
+    assert_eq!((kind.as_str(), &data["id"]), ("breakpoint", &json!(2)), "{data}");
+    let (kind, data) = client.request("break", &format!("loop_counter.rs:{tick}"));
+    assert_eq!((kind.as_str(), &data["id"]), ("breakpoint", &json!(3)), "{data}");
+
+    // An unknown field, a wrong type, and an object for a command without structured args.
+    let rejected = vec![
+        ("memory", json!({"adress": sp}), "unknown field `adress`"),
+        ("break", json!({"file": "loop_counter.rs", "line": "12"}), "invalid type"),
+        ("status", json!({"verbose": true}), "takes no structured arguments"),
+    ];
+    for (command, params, needle) in rejected {
+        let id = client.send_structured(command, &params);
+        let (code, message) = client.expect_error(&id);
+        assert_eq!(code, "invalid_argument", "{command}: {message}");
+        assert!(message.contains(needle), "{command}: {message}");
+    }
+
+    let (kind, _) = client.request("quit", "");
+    assert_eq!(kind, "quit");
+    let (status, rest) = client.session.finish();
+    assert!(status.success(), "status {status}");
+    assert!(rest.is_empty(), "lines after quit: {rest:?}");
+}
+
+#[test]
+fn json_rpc_takes_structured_arguments()
+{
+    run(|t| structured_args_scenario(t, Framing::JsonRpc));
+}
+
+#[test]
+fn json_lines_take_structured_arguments()
+{
+    run(|t| structured_args_scenario(t, Framing::Lines));
+}

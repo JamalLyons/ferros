@@ -12,8 +12,10 @@
 //! | event | `{"version":1,"kind":"event","event":"stopped","data":{...}}` | `{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,...}}` |
 //!
 //! Arguments are the CLI argument string: `args` (a string, or an object with an `args`
-//! string) in JSON lines; `params` as `{"args": "..."}` or `["..."]` in JSON-RPC. A JSON-RPC
-//! request without an `id` is a notification: it runs, and nothing is written for it.
+//! string) in JSON lines; `params` as `{"args": "..."}` or `["..."]` in JSON-RPC. Any other
+//! object is a command's structured arguments ([`Args::Structured`]), decoded by the command
+//! into the shapes of [`ferros_protocol::params`]. A JSON-RPC request without an `id` is a
+//! notification: it runs, and nothing is written for it.
 
 use std::borrow::Cow;
 
@@ -44,8 +46,27 @@ pub struct Incoming
     pub notification: bool,
     /// The command name or alias.
     pub command: String,
-    /// The arguments, in the CLI's syntax.
-    pub args: String,
+    /// The arguments.
+    pub args: Args,
+}
+
+/// A request's arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Args
+{
+    /// In the CLI's syntax (absent, `{}`, `{"args": "..."}`, a string or `["..."]`).
+    Text(String),
+    /// Any other object: named fields the command decodes
+    /// ([`ferros_protocol::params`]), or rejects when it takes none.
+    Structured(Map<String, Value>),
+}
+
+impl From<&str> for Args
+{
+    fn from(text: &str) -> Self
+    {
+        Self::Text(text.to_owned())
+    }
 }
 
 /// A line that is not a valid request: the id to answer with (when it could be read) and
@@ -82,8 +103,9 @@ impl Framing
     ///
     /// `parse_error` for text that is not JSON, `invalid_request` for JSON that is not a
     /// request of this framing, `unsupported_version` for a JSON-lines `version` other than
-    /// 1, `invalid_argument` for an arguments object or array that is not one argument
-    /// string. In JSON lines, `args` that is neither a string nor an object (`"args": 123`)
+    /// 1, `invalid_argument` for a `params` array that is not one argument string. An
+    /// arguments object other than `{}` or `{"args": "..."}` is passed on as
+    /// [`Args::Structured`] for the command to decode. In JSON lines, `args` that is neither a string nor an object (`"args": 123`)
     /// does not match the request schema and is `invalid_request`.
     pub fn parse(self, line: &str) -> Result<Incoming, Rejected>
     {
@@ -240,10 +262,9 @@ fn parse_lines(value: Value) -> Result<Incoming, Rejected>
         error,
     })?;
     let args = match request.args {
-        None => String::new(),
-        Some(RequestArgs::Text(text)) => text,
-        Some(RequestArgs::Structured(map)) => args_object(&request.command, &map)
-            .map_err(|message| Rejected::new(id.clone(), ErrorCode::InvalidArgument, message))?,
+        None => Args::Text(String::new()),
+        Some(RequestArgs::Text(text)) => Args::Text(text),
+        Some(RequestArgs::Structured(map)) => args_object(map),
     };
     Ok(Incoming {
         id: request.id,
@@ -289,11 +310,11 @@ fn parse_rpc(value: Value) -> Result<Incoming, Rejected>
         });
     };
     let args = match object.get("params") {
-        None | Some(Value::Null) => Ok(String::new()),
-        Some(Value::Object(map)) => args_object(method, map),
+        None | Some(Value::Null) => Ok(Args::Text(String::new())),
+        Some(Value::Object(map)) => Ok(args_object(map.clone())),
         Some(Value::Array(items)) => match items.as_slice() {
-            [] => Ok(String::new()),
-            [Value::String(text)] => Ok(text.clone()),
+            [] => Ok(Args::Text(String::new())),
+            [Value::String(text)] => Ok(Args::Text(text.clone())),
             _ => Err("\"params\" must be [] or one string".to_owned()),
         },
         Some(_) => Err("\"params\" must be an object or an array".to_owned()),
@@ -313,48 +334,18 @@ fn parse_rpc(value: Value) -> Result<Incoming, Rejected>
     }
 }
 
-/// The argument string of a structured `args`/`params` object: its `args` string,
-/// nothing for an empty object, or structured parameters for `expand_value`.
-fn args_object(command: &str, map: &Map<String, Value>) -> Result<String, String>
+/// The arguments of an `args`/`params` object: nothing for `{}`, its string for
+/// `{"args": "..."}`, otherwise the object as structured arguments.
+fn args_object(mut map: Map<String, Value>) -> Args
 {
     match (map.get("args"), map.len()) {
-        (None, 0) => Ok(String::new()),
-        (Some(Value::String(text)), 1) => Ok(text.clone()),
-        _ if command == "expand_value" && map.contains_key("handle") => expand_value_args(map),
-        _ => Err("structured arguments take one field, \"args\", a string in the command's syntax".to_owned()),
+        (None, 0) => Args::Text(String::new()),
+        (Some(Value::String(_)), 1) => match map.remove("args") {
+            Some(Value::String(text)) => Args::Text(text),
+            _ => unreachable!("checked above"),
+        },
+        _ => Args::Structured(map),
     }
-}
-
-/// Convert structured `expand_value` arguments (`handle`, optional `start` and `count`)
-/// into the CLI argument string.
-fn expand_value_args(map: &Map<String, Value>) -> Result<String, String>
-{
-    for key in map.keys() {
-        if !matches!(key.as_str(), "handle" | "start" | "count") {
-            return Err(format!("unknown expand_value parameter \"{key}\""));
-        }
-    }
-    let handle = map
-        .get("handle")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "\"handle\" must be an unsigned integer".to_owned())?;
-    let parse_opt = |field: &str| -> Result<Option<u64>, String> {
-        match map.get(field) {
-            None | Some(Value::Null) => Ok(None),
-            Some(value) => value
-                .as_u64()
-                .map(Some)
-                .ok_or_else(|| format!("\"{field}\" must be an unsigned integer")),
-        }
-    };
-    let start = parse_opt("start")?;
-    let count = parse_opt("count")?;
-    Ok(match (start, count) {
-        (Some(start), Some(count)) => format!("{handle} {start} {count}"),
-        (None, Some(count)) => format!("{handle} 0 {count}"),
-        (Some(start), None) => format!("{handle} {start}"),
-        (None, None) => format!("{handle}"),
-    })
 }
 
 /// Fuzz check (`just fuzz rpc_line`, and the corpus replay test): parse `data` in both
@@ -369,18 +360,26 @@ pub fn check_line(data: &[u8])
     for framing in [Framing::Lines, Framing::JsonRpc] {
         match framing.parse(line) {
             Ok(request) => {
+                let args = match &request.args {
+                    Args::Text(text) => Value::String(text.clone()),
+                    Args::Structured(map) => Value::Object(map.clone()),
+                };
                 let written = match framing {
                     Framing::Lines => serde_json::json!({
                         "version": PROTOCOL_VERSION,
                         "id": request.id,
                         "command": request.command,
-                        "args": request.args,
+                        "args": args,
                     }),
                     Framing::JsonRpc => {
+                        let params = match args {
+                            Value::String(text) => serde_json::json!([text]),
+                            object => object,
+                        };
                         let mut object = serde_json::json!({
                             "jsonrpc": "2.0",
                             "method": request.command,
-                            "params": [request.args],
+                            "params": params,
                         });
                         if !request.notification {
                             object["id"] = serde_json::json!(request.id);
@@ -416,7 +415,18 @@ mod tests
             id,
             notification: false,
             command: command.to_owned(),
-            args: args.to_owned(),
+            args: Args::from(args),
+        }
+    }
+
+    fn structured(id: u64, command: &str, args: Value) -> Incoming
+    {
+        let Value::Object(map) = args else { panic!("an object") };
+        Incoming {
+            id: Some(RequestId::Number(id)),
+            notification: false,
+            command: command.to_owned(),
+            args: Args::Structured(map),
         }
     }
 
@@ -434,16 +444,22 @@ mod tests
         );
         assert_eq!(framing.parse(r#"{"command":"status"}"#), Ok(incoming(None, "status", "")));
         assert_eq!(
-            framing.parse(r#"{"id":8,"command":"expand_value","args":{"handle":4}}"#),
-            Ok(incoming(Some(RequestId::Number(8)), "expand_value", "4"))
+            framing.parse(r#"{"id":8,"command":"expand_value","args":{"handle":4,"start":1,"count":2}}"#),
+            Ok(structured(
+                8,
+                "expand_value",
+                serde_json::json!({"handle": 4, "start": 1, "count": 2})
+            ))
         );
         assert_eq!(
-            framing.parse(r#"{"id":9,"command":"expand_value","args":{"handle":4,"start":1,"count":2}}"#),
-            Ok(incoming(Some(RequestId::Number(9)), "expand_value", "4 1 2"))
+            framing.parse(r#"{"id":9,"command":"break","args":{"file":"main.rs","line":3}}"#),
+            Ok(structured(9, "break", serde_json::json!({"file": "main.rs", "line": 3})))
         );
+        // An `args` field beside others, or not a string, is structured too: the command
+        // rejects it.
         assert_eq!(
-            framing.parse(r#"{"id":10,"command":"expand_value","args":{"handle":4,"count":5}}"#),
-            Ok(incoming(Some(RequestId::Number(10)), "expand_value", "4 0 5"))
+            framing.parse(r#"{"id":10,"command":"memory","args":{"args":"0x10","length":4}}"#),
+            Ok(structured(10, "memory", serde_json::json!({"args": "0x10", "length": 4})))
         );
     }
 
@@ -462,13 +478,6 @@ mod tests
         assert_eq!(
             (version.id, version.error.code),
             (Some(RequestId::Number(4)), ErrorCode::UnsupportedVersion)
-        );
-        let args = framing
-            .parse(r#"{"id":5,"command":"break","args":{"file":"x"}}"#)
-            .expect_err("args");
-        assert_eq!(
-            (args.id, args.error.code),
-            (Some(RequestId::Number(5)), ErrorCode::InvalidArgument)
         );
         let array = framing.parse("[1]").expect_err("array");
         assert_eq!(array.error.code, ErrorCode::InvalidRequest);
@@ -491,8 +500,8 @@ mod tests
             Ok(incoming(None, "status", ""))
         );
         assert_eq!(
-            framing.parse(r#"{"jsonrpc":"2.0","id":2,"method":"expand_value","params":{"handle":7,"start":2,"count":3}}"#),
-            Ok(incoming(Some(RequestId::Number(2)), "expand_value", "7 2 3"))
+            framing.parse(r#"{"jsonrpc":"2.0","id":2,"method":"x","params":{"address":"0x10","length":3}}"#),
+            Ok(structured(2, "x", serde_json::json!({"address": "0x10", "length": 3})))
         );
         let notification = framing
             .parse(r#"{"jsonrpc":"2.0","method":"interrupt"}"#)

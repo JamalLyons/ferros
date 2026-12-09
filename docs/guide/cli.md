@@ -102,7 +102,7 @@ ferros rpc launch --stdin input.txt ./target/debug/my_app
 ferros rpc attach <pid>
 ```
 
-- **Request:** `{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:10"}}`
+- **Request:** `{"jsonrpc":"2.0","id":1,"method":"break","params":{"args":"src/main.rs:10"}}`, or with structured arguments `{"jsonrpc":"2.0","id":1,"method":"break","params":{"file":"src/main.rs","line":10}}` (also `memory` `{"address","length"}`, `backtrace` `{"limit"}`, `delete`/`enable`/`disable` `{"id"}`, `print` `{"path"}`, `expand_value` `{"handle","start","count"}`; see the interface layer doc for every field).
 - **Response:** `{"jsonrpc":"2.0","id":1,"result":{"version":1,"type":"breakpoint","data":{...}}}`
 - **Notification (no `id`):** `{"jsonrpc":"2.0","method":"interrupt"}` — executes with no reply; any stop it causes arrives as an `event/stopped` notification.
 - **Event notification:** `{"jsonrpc":"2.0","method":"event/stopped","params":{"version":1,"reason":"breakpoint",...}}` (and `event/launched`, `event/attached`, `event/continued`, `event/exited`, `event/output`, `event/output_dropped`).

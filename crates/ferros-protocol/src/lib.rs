@@ -16,6 +16,8 @@
 //! - [`error`]: the `error` object and its stable [`ErrorCode`]s.
 //! - [`breakpoint`], [`frame`], [`variable`]: the other core object shapes.
 //! - [`payloads`]: every other response and event payload.
+//! - [`params`]: the structured request arguments commands take in place of their CLI
+//!   argument string.
 //! - [`hex`]: address and frame-id encoding (`0x`-prefixed lowercase hex, never padded).
 //! - [`dap`]: the Debug Adapter Protocol messages of `ferros dap`, a separate protocol
 //!   with its own framing and field names (not contract v1).
@@ -73,6 +75,7 @@ pub mod envelope;
 pub mod error;
 pub mod frame;
 pub mod hex;
+pub mod params;
 pub mod payloads;
 pub mod stop;
 pub mod variable;

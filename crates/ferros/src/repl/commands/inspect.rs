@@ -1,9 +1,12 @@
 //! State inspection: `registers`, `memory`.
 
-use ferros_protocol::payloads::{Memory as MemoryData, RegisterSet};
+use ferros_core::Address;
 use ferros_protocol::ResponseData;
+use ferros_protocol::params::MemoryParams;
+use ferros_protocol::payloads::{Memory as MemoryData, RegisterSet};
+use serde_json::{Map, Value};
 
-use super::{CommandError, CommandResult, ReplCommand, no_args, parse_address, parse_number};
+use super::{CommandError, CommandResult, ReplCommand, decode, no_args, parse_address, parse_number};
 use crate::repl::Ctx;
 use crate::repl::output::DEFAULT_MEMORY_LEN;
 
@@ -74,11 +77,27 @@ impl ReplCommand for Memory
         if words.next().is_some() {
             return Err(CommandError::invalid("usage: memory <address> [len]"));
         }
-        if len == 0 || len > MAX_MEMORY_LEN {
-            return Err(CommandError::invalid(format!("length must be between 1 and {MAX_MEMORY_LEN}")));
-        }
-        let len = usize::try_from(len).map_err(|_| CommandError::invalid("length too large"))?;
-        let bytes = ctx.controller().read_memory(address, len)?;
-        Ok(ResponseData::Memory(MemoryData::new(address, &bytes)))
+        read_memory(ctx, address, len)
     }
+
+    fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+    {
+        let params: MemoryParams = decode("memory", args)?;
+        read_memory(
+            ctx,
+            Address::from(params.address),
+            params.length.unwrap_or(DEFAULT_MEMORY_LEN as u64),
+        )
+    }
+}
+
+/// Read `len` bytes at `address`.
+fn read_memory(ctx: &mut Ctx<'_>, address: Address, len: u64) -> CommandResult
+{
+    if len == 0 || len > MAX_MEMORY_LEN {
+        return Err(CommandError::invalid(format!("length must be between 1 and {MAX_MEMORY_LEN}")));
+    }
+    let len = usize::try_from(len).map_err(|_| CommandError::invalid("length too large"))?;
+    let bytes = ctx.controller().read_memory(address, len)?;
+    Ok(ResponseData::Memory(MemoryData::new(address, &bytes)))
 }

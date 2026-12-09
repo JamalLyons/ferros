@@ -201,11 +201,28 @@ Every line emitted in JSON-lines mode is tagged by `"version": 1` and `"kind": "
 | `version` | `u32` | optional (defaults to `1`) | Protocol version; non-`1` returns `unsupported_version` / `invalid_argument`. |
 | `id` | `u64 \| string \| null` | optional | Caller-chosen correlation ID echoed in the matching `response` or `error`. |
 | `command` | `string` | required | Command name or alias from the command table (or `"expand_value"` for lazy value children). |
-| `args` | `string \| object` | optional | Either raw argument string (same syntax as CLI) or structured parameter object. |
+| `args` | `string \| object` | optional | The argument string in the CLI's syntax, `{"args": "<string>"}`, or a structured object for the commands in [Structured arguments](#structured-arguments). |
 
 ```json
 {"version":1,"id":7,"command":"break","args":"src/main.rs:42"}
+{"version":1,"id":8,"command":"break","args":{"file":"src/main.rs","line":42}}
+{"version":1,"id":9,"command":"memory","args":{"address":"0x16fdfe2a0","length":32}}
 ```
+
+#### Structured Arguments
+
+The same objects are JSON-lines `args` and JSON-RPC `params`. Every command still takes its CLI string.
+
+| Command (aliases) | Structured object | Same as |
+|---|---|---|
+| `break` (`b`) | `{"file": string, "line": u32}`, `{"function": string}` or `{"address": addr}` (exactly one), plus optional `"hit_condition": {"op": "equal" \| "greater_or_equal" \| "multiple", "count": u64}`, `"condition": string` (`<path> <op> <literal>`), `"log_message": string` (template taken as written: no quoting or escapes) | `break <location> [hits <op> <n>] [if <cond>] [log <msg>]` |
+| `delete` (`d`), `enable`, `disable` | `{"id": u64}` | `delete <id>` |
+| `memory` (`x`) | `{"address": addr, "length"?: u64}` (`length` 1 to 1 MiB, default 64) | `memory <address> [len]` |
+| `backtrace` (`bt`) | `{"limit"?: u64}` (at least 1, default 256) | `backtrace [n]` |
+| `print` | `{"path": string}` (`"expression"` is an alias of `"path"`) | `print <path>` |
+| `expand_value` | `{"handle": u64, "start"?: u64, "count"?: u64}` | `expand_value <handle> [start [count]]` |
+
+`addr` is a JSON unsigned integer or a string in the CLI number syntax (`"0x1000"`, `"4096"`, `_` separators allowed). A structured object decodes straight into the typed request the CLI string parses into (`ferros_protocol::params`, `ReplCommand::run_structured`); nothing is re-serialized as CLI text. An unknown field, a field of the wrong type, a missing required field, or a `break` without exactly one location is `invalid_argument` naming the field; so is any object other than `{}` or `{"args": "..."}` sent to a command not listed here (including `{"args": ...}` beside other fields). There is no `{"ids": [...]}` form or `backtrace` thread selector, because the CLI commands take neither ([#664](https://github.com/JamalLyons/ferros/issues/664)).
 
 #### Response Envelope
 
@@ -535,7 +552,7 @@ Invoked as `ferros rpc launch [options] <program> [-- args...]` or `ferros rpc a
 
 Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` holds the two framings). A reader thread sends stdin lines over a channel; the loop owns the controller and stdout, and between requests writes the controller's queued events, so every output line is one whole object.
 
-- **Requests:** JSON lines take `args` as the CLI string or `{"args": "..."}`; JSON-RPC takes `params` as `{"args": "..."}`, `["..."]`, `[]` or absent. `method`/`command` is any command name or alias; the reply names the canonical command.
+- **Requests:** JSON lines take `args` as the CLI string or `{"args": "..."}`; JSON-RPC takes `params` as `{"args": "..."}`, `["..."]`, `[]` or absent. Either takes the structured objects of [Structured arguments](#structured-arguments) for `break`, `delete`, `enable`, `disable`, `memory`, `backtrace`, `print` and `expand_value`; `wire.rs` passes such an object on unparsed and the command decodes it. `method`/`command` is any command name or alias; the reply names the canonical command.
 - **Resuming commands** (`continue`, `run` from the entry stop, `next`, `step`, `finish`, `stepi`) resume and answer at once with a `status` payload (`state: "running"`, `at_entry: false`). Their stop is reported once, as a `stopped` or `exited` event after the answer (no request is waiting on it, per "One stop record per stop").
 - **`interrupt` while running** is answered with the `stop` it caused when that stop arrives (the stop is not also an event); while stopped it answers `status`.
 - **`kill`, `quit` and `detach`** answer with their `stop` / `quit` payload; the `exited` the controller publishes for them is not repeated as an event. The end of stdin releases the process as `quit` does, with no reply, and an `interrupt` still waiting for its stop gets none either.

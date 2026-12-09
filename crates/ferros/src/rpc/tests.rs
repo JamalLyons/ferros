@@ -470,3 +470,74 @@ fn rpc_run_wakes_on_controller_event_while_stdin_is_idle()
         assert!(ok);
     });
 }
+
+/// Request ids of [`structured_arguments_run_the_typed_command`] that fail, and a part of
+/// each message.
+const ERRORS: &[(u64, &str)] = &[
+    (7, "adress"),
+    (8, "invalid type"),
+    (9, "\"file\" needs \"line\""),
+    (10, "one location"),
+    (11, "takes no structured arguments"),
+    (12, "unknown field `args`"),
+    (13, "at least 1"),
+];
+
+/// #664: structured arguments run the same commands as their CLI strings; an unknown
+/// field, a wrong type, or an object for a command that takes none is `invalid_argument`.
+#[test]
+fn structured_arguments_run_the_typed_command()
+{
+    let mock = mock().with_region(Address::new(0x1_0000), "r-x", vec![0; 16]).with_region(
+        Address::new(0x2_0000),
+        "rw-",
+        b"ferros!!".to_vec(),
+    );
+    let input = vec![
+        r#"{"jsonrpc":"2.0","id":1,"method":"memory","params":{"address":"0x20000","length":6}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"x","params":{"address":131074,"length":2}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"break","params":{"address":"0x10000","hit_condition":{"op":"multiple","count":2}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"disable","params":{"id":1}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"enable","params":{"id":1}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"delete","params":{"id":1}}"#,
+        r#"{"jsonrpc":"2.0","id":7,"method":"memory","params":{"adress":"0x20000"}}"#,
+        r#"{"jsonrpc":"2.0","id":8,"method":"memory","params":{"address":"0x20000","length":"6"}}"#,
+        r#"{"jsonrpc":"2.0","id":9,"method":"break","params":{"file":"main.rs"}}"#,
+        r#"{"jsonrpc":"2.0","id":10,"method":"break","params":{"function":"f","address":16}}"#,
+        r#"{"jsonrpc":"2.0","id":11,"method":"status","params":{"verbose":true}}"#,
+        r#"{"jsonrpc":"2.0","id":12,"method":"memory","params":{"args":"0x20000","length":2}}"#,
+        r#"{"jsonrpc":"2.0","id":13,"method":"backtrace","params":{"limit":0}}"#,
+        "",
+    ]
+    .join("\n");
+    let (ok, lines) = serve(&mock, Framing::JsonRpc, &input);
+    assert!(ok);
+    let reply = |id: u64| {
+        lines
+            .iter()
+            .find(|line| line["id"] == id)
+            .unwrap_or_else(|| panic!("no reply {id}: {lines:#?}"))
+    };
+    let memory = &reply(1)["result"];
+    assert_eq!(
+        (&memory["type"], &memory["data"]["address"]),
+        (&Value::from("memory"), &Value::from("0x20000"))
+    );
+    assert_eq!(memory["data"]["hex"], "666572726f73", "{memory}");
+    assert_eq!(reply(2)["result"]["data"]["hex"], "7272", "{lines:#?}");
+    let breakpoint = &reply(3)["result"]["data"];
+    assert_eq!(
+        breakpoint["location"],
+        serde_json::json!({"kind": "address", "address": "0x10000"})
+    );
+    assert_eq!(breakpoint["hit_condition"], serde_json::json!({"op": "multiple", "count": 2}));
+    assert_eq!(reply(4)["result"]["data"], serde_json::json!({"id": 1, "enabled": false}));
+    assert_eq!(reply(5)["result"]["data"], serde_json::json!({"id": 1, "enabled": true}));
+    assert_eq!(reply(6)["result"]["type"], "breakpoint_deleted");
+    for &(id, needle) in ERRORS {
+        let error = &reply(id)["error"];
+        assert_eq!(error["data"]["code"], "invalid_argument", "{id}: {error}");
+        let message = error["message"].as_str().expect("message");
+        assert!(message.contains(needle), "{id}: {message}");
+    }
+}

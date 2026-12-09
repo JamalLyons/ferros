@@ -3,10 +3,12 @@
 use ferros_controller::{Evaluation, MAX_PAGE, SessionState};
 use ferros_core::DebuggerError;
 use ferros_core::values::Path;
+use ferros_protocol::params::{ExpandValueParams, PrintParams};
 use ferros_protocol::payloads::{Locals as LocalsData, Print as PrintData, ValueChildren as ValueChildrenData};
 use ferros_protocol::{ResponseData, Variable};
+use serde_json::{Map, Value};
 
-use super::{CommandError, CommandResult, ReplCommand, no_args, parse_number};
+use super::{CommandError, CommandResult, ReplCommand, decode, no_args, parse_number};
 use crate::repl::Ctx;
 
 /// `locals`: show the selected frame's variables.
@@ -86,27 +88,38 @@ impl ReplCommand for Print
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
-        if args.is_empty() {
-            return Err(CommandError::invalid("usage: print <path>"));
-        }
-        let path = Path::parse(args).map_err(|error| CommandError::invalid(format!("invalid path '{args}': {error}")))?;
-        let value = match ctx.controller().evaluate(path.clone())? {
-            Evaluation::Value(value) => value,
-            Evaluation::NotFound => {
-                return Err(CommandError::invalid(format!(
-                    "no variable or static named '{}' in the selected frame",
-                    path.root()
-                )));
-            }
-            Evaluation::Invalid(error) => return Err(CommandError::invalid(format!("cannot evaluate '{path}': {error}"))),
-        };
-        let status = ctx.status()?;
-        ctx.debugger.sync_value_handles(status.stop_generation);
-        let handle = ctx.debugger.register_value_children(value.children);
-        let mut data = PrintData::new(path.to_string(), &value);
-        data.variable = data.variable.with_children_handle(handle);
-        Ok(ResponseData::Print(data))
+        print(ctx, args)
     }
+
+    fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+    {
+        print(ctx, decode::<PrintParams>("print", args)?.path.trim())
+    }
+}
+
+/// Evaluate the path `args` in the selected frame.
+fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
+{
+    if args.is_empty() {
+        return Err(CommandError::invalid("usage: print <path>"));
+    }
+    let path = Path::parse(args).map_err(|error| CommandError::invalid(format!("invalid path '{args}': {error}")))?;
+    let value = match ctx.controller().evaluate(path.clone())? {
+        Evaluation::Value(value) => value,
+        Evaluation::NotFound => {
+            return Err(CommandError::invalid(format!(
+                "no variable or static named '{}' in the selected frame",
+                path.root()
+            )));
+        }
+        Evaluation::Invalid(error) => return Err(CommandError::invalid(format!("cannot evaluate '{path}': {error}"))),
+    };
+    let status = ctx.status()?;
+    ctx.debugger.sync_value_handles(status.stop_generation);
+    let handle = ctx.debugger.register_value_children(value.children);
+    let mut data = PrintData::new(path.to_string(), &value);
+    data.variable = data.variable.with_children_handle(handle);
+    Ok(ResponseData::Print(data))
 }
 
 /// `expand_value <handle> [start [count]]`: expand a page of a value's children by handle.
@@ -145,51 +158,60 @@ impl ReplCommand for ExpandValue
             Some(text) => parse_number(text)?,
             None => 0,
         };
-        let start = usize::try_from(start_u64)
-            .map_err(|_| CommandError::invalid(format!("start index '{start_u64}' is too large")))?;
-        let count = match count_str {
-            Some(text) => {
-                let raw = parse_number(text)?;
-                usize::try_from(raw)
-                    .map_err(|_| CommandError::invalid(format!("count '{raw}' is too large")))?
-            }
-            None => MAX_PAGE,
-        };
-
-        let status = ctx.status()?;
-        if status.state == SessionState::NotStarted {
-            return Err(DebuggerError::NotAttached.into());
-        }
-        if status.running || status.state != SessionState::Stopped {
-            return Err(DebuggerError::NotStopped.into());
-        }
-
-        ctx.debugger.sync_value_handles(status.stop_generation);
-        let entry = ctx
-            .debugger
-            .lookup_value_handle(handle_id)
-            .ok_or(DebuggerError::StaleHandle)?;
-
-        let stamped = ctx.controller().expand_value_stamped(entry.handle, start_u64, count)?;
-        if stamped.stop_generation != status.stop_generation {
-            ctx.debugger.sync_value_handles(stamped.stop_generation);
-            return Err(DebuggerError::StaleHandle.into());
-        }
-
-        let children = stamped
-            .value
-            .iter()
-            .map(|node| {
-                let child_handle = ctx.debugger.register_value_children(node.children);
-                Variable::from_node(node, child_handle)
-            })
-            .collect();
-
-        Ok(ResponseData::ValueChildren(ValueChildrenData {
-            handle: handle_id,
-            start,
-            total: usize::try_from(entry.count).ok(),
-            children,
-        }))
+        let count = count_str.map(parse_number).transpose()?;
+        expand_value(ctx, handle_id, start_u64, count)
     }
+
+    fn run_structured(&self, ctx: &mut Ctx<'_>, args: &Map<String, Value>) -> CommandResult
+    {
+        let params: ExpandValueParams = decode("expand_value", args)?;
+        expand_value(ctx, params.handle, params.start.unwrap_or(0), params.count)
+    }
+}
+
+/// Expand `count` (default [`MAX_PAGE`]) children of handle `handle_id` from `start_u64`.
+fn expand_value(ctx: &mut Ctx<'_>, handle_id: u64, start_u64: u64, count: Option<u64>) -> CommandResult
+{
+    let start = usize::try_from(start_u64)
+        .map_err(|_| CommandError::invalid(format!("start index '{start_u64}' is too large")))?;
+    let count = match count {
+        Some(raw) => usize::try_from(raw).map_err(|_| CommandError::invalid(format!("count '{raw}' is too large")))?,
+        None => MAX_PAGE,
+    };
+
+    let status = ctx.status()?;
+    if status.state == SessionState::NotStarted {
+        return Err(DebuggerError::NotAttached.into());
+    }
+    if status.running || status.state != SessionState::Stopped {
+        return Err(DebuggerError::NotStopped.into());
+    }
+
+    ctx.debugger.sync_value_handles(status.stop_generation);
+    let entry = ctx
+        .debugger
+        .lookup_value_handle(handle_id)
+        .ok_or(DebuggerError::StaleHandle)?;
+
+    let stamped = ctx.controller().expand_value_stamped(entry.handle, start_u64, count)?;
+    if stamped.stop_generation != status.stop_generation {
+        ctx.debugger.sync_value_handles(stamped.stop_generation);
+        return Err(DebuggerError::StaleHandle.into());
+    }
+
+    let children = stamped
+        .value
+        .iter()
+        .map(|node| {
+            let child_handle = ctx.debugger.register_value_children(node.children);
+            Variable::from_node(node, child_handle)
+        })
+        .collect();
+
+    Ok(ResponseData::ValueChildren(ValueChildrenData {
+        handle: handle_id,
+        start,
+        total: usize::try_from(entry.count).ok(),
+        children,
+    }))
 }

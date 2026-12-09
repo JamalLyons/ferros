@@ -86,7 +86,7 @@ fn invalid_tags_report_the_raw_discriminant()
         let corrupted = d.selected_frame_variables().expect("locals with invalid tags");
         for &(name, _, expected) in TAGS {
             let variable = corrupted.iter().find(|var| var.name == name).expect(name);
-            assert_eq!(d.format_variable(variable, FormatOptions::default()).1, expected);
+            assert_eq!(d.format_variable(variable, FormatOptions::default()).text, expected);
         }
     });
 }

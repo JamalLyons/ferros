@@ -168,6 +168,6 @@ pub use types::{
     SymbolName, SymbolSource, ThreadId, VectorRegisterValue,
 };
 pub use values::{
-    ChildKind, CompareOp, FormatOptions, LogMessage, MAX_PAGE, Path, PathError, Static, Unavailable, ValueChildren,
-    ValueCondition, ValueHandle, ValueLocation, ValueNode, Variable, VariableKind, VariableValue,
+    ChildKind, CompareOp, FormatOptions, FormattedValue, LogMessage, MAX_PAGE, Path, PathError, Static, Unavailable,
+    ValueChildren, ValueCondition, ValueHandle, ValueLocation, ValueNode, Variable, VariableKind, VariableValue,
 };

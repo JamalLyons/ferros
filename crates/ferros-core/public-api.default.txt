@@ -272,6 +272,8 @@ pub ferros_core::error::DebuggerError::SymbolLoad
 pub ferros_core::error::DebuggerError::SymbolLoad::path: std::path::PathBuf
 pub ferros_core::error::DebuggerError::SymbolLoad::source: alloc::boxed::Box<ferros_core::error::DebuggerError>
 pub ferros_core::error::DebuggerError::ThreadNotFound(u64)
+impl ferros_core::error::DebuggerError
+pub fn ferros_core::error::DebuggerError::duplicate(&self) -> Self
 impl core::convert::From<ferros_core::BackendError> for ferros_core::error::DebuggerError
 pub fn ferros_core::error::DebuggerError::from(ferros_core::BackendError) -> Self
 pub type ferros_core::error::Result<T> = core::result::Result<T, ferros_core::error::DebuggerError>
@@ -570,9 +572,9 @@ pub fn ferros_core::session::Session::images(&mut self) -> ferros_core::error::R
 pub fn ferros_core::session::Session::runtime_address(&mut self, &ferros_core::LoadedImage, u64) -> ferros_core::error::Result<core::option::Option<ferros_core::Address>>
 pub fn ferros_core::session::Session::with_object_format(self, alloc::sync::Arc<dyn ferros_core::objfile::ObjectFormat>) -> Self
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::format_path(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<(core::option::Option<alloc::string::String>, alloc::string::String), ferros_core::PathError>
-pub fn ferros_core::session::Session::format_variable(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> (core::option::Option<alloc::string::String>, alloc::string::String)
-pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core::Variable], ferros_core::FormatOptions) -> alloc::vec::Vec<(core::option::Option<alloc::string::String>, alloc::string::String)>
+pub fn ferros_core::session::Session::format_path(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::FormattedValue, ferros_core::PathError>
+pub fn ferros_core::session::Session::format_variable(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::FormattedValue
+pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core::Variable], ferros_core::FormatOptions) -> alloc::vec::Vec<ferros_core::FormattedValue>
 pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
@@ -1059,6 +1061,14 @@ pub ferros_core::values::FormatOptions::max_depth: usize
 pub ferros_core::values::FormatOptions::max_elements: usize
 impl core::default::Default for ferros_core::FormatOptions
 pub fn ferros_core::FormatOptions::default() -> Self
+#[non_exhaustive] pub struct ferros_core::values::FormattedValue
+pub ferros_core::values::FormattedValue::text: alloc::string::String
+pub ferros_core::values::FormattedValue::type_name: core::option::Option<alloc::string::String>
+pub ferros_core::values::FormattedValue::unavailable: core::option::Option<alloc::string::String>
+impl ferros_core::FormattedValue
+pub const fn ferros_core::FormattedValue::is_available(&self) -> bool
+pub fn ferros_core::FormattedValue::new(core::option::Option<alloc::string::String>, alloc::string::String) -> Self
+pub fn ferros_core::FormattedValue::unavailable(core::option::Option<alloc::string::String>, impl core::fmt::Display) -> Self
 pub struct ferros_core::values::LogMessage
 impl ferros_core::LogMessage
 pub fn ferros_core::LogMessage::parse(&str) -> core::result::Result<Self, alloc::string::String>
@@ -1200,6 +1210,8 @@ pub ferros_core::DebuggerError::SymbolLoad
 pub ferros_core::DebuggerError::SymbolLoad::path: std::path::PathBuf
 pub ferros_core::DebuggerError::SymbolLoad::source: alloc::boxed::Box<ferros_core::error::DebuggerError>
 pub ferros_core::DebuggerError::ThreadNotFound(u64)
+impl ferros_core::error::DebuggerError
+pub fn ferros_core::error::DebuggerError::duplicate(&self) -> Self
 impl core::convert::From<ferros_core::BackendError> for ferros_core::error::DebuggerError
 pub fn ferros_core::error::DebuggerError::from(ferros_core::BackendError) -> Self
 pub enum ferros_core::DetachMode
@@ -1404,6 +1416,14 @@ pub ferros_core::FormatOptions::max_depth: usize
 pub ferros_core::FormatOptions::max_elements: usize
 impl core::default::Default for ferros_core::FormatOptions
 pub fn ferros_core::FormatOptions::default() -> Self
+#[non_exhaustive] pub struct ferros_core::FormattedValue
+pub ferros_core::FormattedValue::text: alloc::string::String
+pub ferros_core::FormattedValue::type_name: core::option::Option<alloc::string::String>
+pub ferros_core::FormattedValue::unavailable: core::option::Option<alloc::string::String>
+impl ferros_core::FormattedValue
+pub const fn ferros_core::FormattedValue::is_available(&self) -> bool
+pub fn ferros_core::FormattedValue::new(core::option::Option<alloc::string::String>, alloc::string::String) -> Self
+pub fn ferros_core::FormattedValue::unavailable(core::option::Option<alloc::string::String>, impl core::fmt::Display) -> Self
 pub struct ferros_core::FrameId(_)
 impl ferros_core::FrameId
 pub fn ferros_core::FrameId::as_u128(self) -> u128
@@ -1590,9 +1610,9 @@ pub fn ferros_core::session::Session::images(&mut self) -> ferros_core::error::R
 pub fn ferros_core::session::Session::runtime_address(&mut self, &ferros_core::LoadedImage, u64) -> ferros_core::error::Result<core::option::Option<ferros_core::Address>>
 pub fn ferros_core::session::Session::with_object_format(self, alloc::sync::Arc<dyn ferros_core::objfile::ObjectFormat>) -> Self
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::format_path(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<(core::option::Option<alloc::string::String>, alloc::string::String), ferros_core::PathError>
-pub fn ferros_core::session::Session::format_variable(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> (core::option::Option<alloc::string::String>, alloc::string::String)
-pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core::Variable], ferros_core::FormatOptions) -> alloc::vec::Vec<(core::option::Option<alloc::string::String>, alloc::string::String)>
+pub fn ferros_core::session::Session::format_path(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::FormattedValue, ferros_core::PathError>
+pub fn ferros_core::session::Session::format_variable(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::FormattedValue
+pub fn ferros_core::session::Session::format_variables(&mut self, &[ferros_core::Variable], ferros_core::FormatOptions) -> alloc::vec::Vec<ferros_core::FormattedValue>
 pub fn ferros_core::session::Session::frame_variables(&mut self, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::frame_variables_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>
 pub fn ferros_core::session::Session::selected_frame_variables(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Variable>>

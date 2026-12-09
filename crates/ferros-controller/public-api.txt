@@ -214,8 +214,10 @@ pub ferros_controller::ValueOrigin::Static
 pub ferros_controller::ValueOrigin::Static::address: core::option::Option<ferros_core::types::address::Address>
 pub ferros_controller::ValueOrigin::Static::file_address: u64
 pub struct ferros_controller::BreakpointEdits
-pub ferros_controller::BreakpointEdits::added: alloc::vec::Vec<core::result::Result<ferros_core::session::breakpoints::LogicalBreakpoint, alloc::string::String>>
-pub ferros_controller::BreakpointEdits::deleted: alloc::vec::Vec<core::option::Option<alloc::string::String>>
+pub ferros_controller::BreakpointEdits::added: alloc::vec::Vec<core::result::Result<ferros_core::session::breakpoints::LogicalBreakpoint, ferros_core::error::DebuggerError>>
+pub ferros_controller::BreakpointEdits::deleted: alloc::vec::Vec<core::option::Option<ferros_core::error::DebuggerError>>
+impl core::clone::Clone for ferros_controller::BreakpointEdits
+pub fn ferros_controller::BreakpointEdits::clone(&self) -> Self
 pub struct ferros_controller::BreakpointSpec
 pub ferros_controller::BreakpointSpec::condition: core::option::Option<ferros_core::values::condition::ValueCondition>
 pub ferros_controller::BreakpointSpec::hit_condition: core::option::Option<ferros_core::session::breakpoints::HitCondition>
@@ -306,6 +308,7 @@ pub ferros_controller::RenderedValue::name: alloc::string::String
 pub ferros_controller::RenderedValue::origin: ferros_controller::ValueOrigin
 pub ferros_controller::RenderedValue::text: alloc::string::String
 pub ferros_controller::RenderedValue::type_name: core::option::Option<alloc::string::String>
+pub ferros_controller::RenderedValue::unavailable: core::option::Option<alloc::string::String>
 pub struct ferros_controller::Requester
 impl ferros_controller::Requester
 pub fn ferros_controller::Requester::request(&self, ferros_controller::Request) -> ferros_core::error::Result<ferros_controller::Response>

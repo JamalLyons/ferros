@@ -66,11 +66,11 @@ impl Session
         self.require_stopped()?;
         let images_current = OnceCell::new();
         let leaf = |session: &mut Self| {
-            let (type_name, summary) = session.format_variable_with_images(variable, options, &images_current);
+            let formatted = session.format_variable_with_images(variable, options, &images_current);
             Ok(ValueNode {
                 name: variable.name.clone(),
-                type_name,
-                summary,
+                type_name: formatted.type_name,
+                summary: formatted.text,
                 children: None,
             })
         };

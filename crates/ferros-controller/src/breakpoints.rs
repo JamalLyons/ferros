@@ -245,21 +245,15 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
         Request::DisableBreakpoint(id) => session.disable_breakpoint(id).map(|()| Response::Done),
         Request::SetBreakOnPanic(enabled) => session.set_break_on_panic(enabled).map(|()| Response::Done),
         Request::EditBreakpoints { delete, add } => {
-            let deleted = delete
-                .into_iter()
-                .map(|id| session.delete_breakpoint(id).err().map(|error| error.to_string()))
-                .collect();
+            let deleted = delete.into_iter().map(|id| session.delete_breakpoint(id).err()).collect();
             let added = add
                 .into_iter()
-                .map(|location| inspect::set_breakpoint(session, location).map_err(|error| error.to_string()))
+                .map(|location| inspect::set_breakpoint(session, location))
                 .collect();
             Ok(Response::BreakpointEdits(super::BreakpointEdits { deleted, added }))
         }
         Request::EditConditionalBreakpoints { delete, add } => {
-            let deleted = delete
-                .into_iter()
-                .map(|id| session.delete_breakpoint(id).err().map(|error| error.to_string()))
-                .collect();
+            let deleted = delete.into_iter().map(|id| session.delete_breakpoint(id).err()).collect();
             let added = add
                 .into_iter()
                 .map(|spec| {
@@ -270,7 +264,6 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
                         spec.condition,
                         spec.log_message,
                     )
-                    .map_err(|error| error.to_string())
                 })
                 .collect();
             Ok(Response::BreakpointEdits(super::BreakpointEdits { deleted, added }))

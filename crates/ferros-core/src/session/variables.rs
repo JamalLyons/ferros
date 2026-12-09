@@ -7,7 +7,7 @@ use super::Session;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::BinaryImage;
 use crate::types::{Address, ThreadId};
-use crate::values::format::{FormatOptions, ValueFormatter, format_raw};
+use crate::values::format::{FormatOptions, FormattedValue, ValueFormatter, format_raw};
 use crate::values::location::{Unavailable, ValueLocation};
 use crate::values::path::{Path, PathError, Place, Storage};
 use crate::values::pretty::{LockPrinter, PRINTERS, PrettyPrinter};
@@ -93,15 +93,16 @@ impl Session
         .map_err(debug_info_error)
     }
 
-    /// Render a variable from the current stop. Returns its type name, if known,
-    /// and its value text. Readable bytes fall back to hex when the type is missing.
-    pub fn format_variable(&mut self, variable: &Variable, options: FormatOptions) -> (Option<String>, String)
+    /// Render a variable from the current stop: its type name, if known, its text and,
+    /// when it could not be read, why. Readable bytes fall back to hex when the type is
+    /// missing.
+    pub fn format_variable(&mut self, variable: &Variable, options: FormatOptions) -> FormattedValue
     {
         self.format_variable_with_images(variable, options, &OnceCell::new())
     }
 
     /// Render variables in input order, sharing one image refresh if a symbol lookup is needed.
-    pub fn format_variables(&mut self, variables: &[Variable], options: FormatOptions) -> Vec<(Option<String>, String)>
+    pub fn format_variables(&mut self, variables: &[Variable], options: FormatOptions) -> Vec<FormattedValue>
     {
         let images_current = OnceCell::new();
         variables
@@ -116,43 +117,46 @@ impl Session
         variable: &Variable,
         options: FormatOptions,
         images_current: &OnceCell<bool>,
-    ) -> (Option<String>, String)
+    ) -> FormattedValue
     {
-        let bytes = variable.value.bytes.as_deref();
-        let fallback = || (variable.type_name.clone(), format_raw(bytes));
+        let raw = |type_name: Option<String>| match variable.value.bytes.as_deref() {
+            Ok(bytes) => FormattedValue::new(type_name, format_raw(Ok(bytes))),
+            Err(reason) => FormattedValue::unavailable(type_name, reason),
+        };
         let Some(image) = self.symbols.image_by_id(variable.image_id) else {
-            return fallback();
+            return raw(variable.type_name.clone());
         };
         let Ok(types) = image.types() else {
-            return fallback();
+            return raw(variable.type_name.clone());
         };
         let Some(ty) = variable
             .type_offset
             .and_then(|offset| types.type_at(DieOffset(offset.0 as u64)))
         else {
-            return fallback();
+            return raw(variable.type_name.clone());
         };
         let name = types
             .get(ty)
             .and_then(|ty| ty.name.clone())
             .or_else(|| variable.type_name.clone());
-        let Ok(bytes) = bytes else {
-            return (name, format_raw(bytes));
+        let Ok(bytes) = variable.value.bytes.as_deref() else {
+            return raw(name);
         };
-        let text = self.format_storage(
+        self.format_storage(
             &image,
             ty,
+            name,
             &Storage::Bytes(bytes.to_vec(), memory_address(variable)),
             options,
             images_current,
-        );
-        (name, text)
+        )
     }
 
     /// Evaluate `path` from `root`, the variable named by [`Path::root`], and render the
-    /// value it selects. Returns the value's type name, if known, and its text. A path
-    /// that is only the variable's name renders as [`Self::format_variable`]. A path into
-    /// a memory-backed variable can use its address when the complete value is unavailable.
+    /// value it selects: its type name, if known, its text and, when it could not be read,
+    /// why. A path that is only the variable's name renders as [`Self::format_variable`].
+    /// A path into a memory-backed variable can use its address when the complete value
+    /// is unavailable.
     ///
     /// # Errors
     ///
@@ -164,7 +168,7 @@ impl Session
         root: &Variable,
         path: &Path,
         options: FormatOptions,
-    ) -> std::result::Result<(Option<String>, String), PathError>
+    ) -> std::result::Result<FormattedValue, PathError>
     {
         if path.is_variable() {
             return Ok(self.format_variable(root, options));
@@ -172,25 +176,32 @@ impl Session
         let (image, place) = self.evaluate_path(root, path)?;
         let types = image.types().map_err(|_| PathError::root(path, "type unknown"))?;
         let name = types.get(place.ty).and_then(|ty| ty.name.clone());
-        let text = self.format_storage(&image, place.ty, &place.storage, options, &OnceCell::new());
-        Ok((name, text))
+        Ok(self.format_storage(&image, place.ty, name, &place.storage, options, &OnceCell::new()))
     }
 
     fn format_storage(
         &mut self,
         image: &Arc<BinaryImage>,
         ty: TypeId,
+        type_name: Option<String>,
         storage: &Storage,
         options: FormatOptions,
         images_current: &OnceCell<bool>,
-    ) -> String
+    ) -> FormattedValue
     {
         let place = Place {
             ty,
             storage: storage.clone(),
         };
-        self.with_formatter(image, options, images_current, |formatter| tree::summary(&place, formatter))
-            .unwrap_or_else(|| format_raw(Err(&Unavailable::SizeUnknown)))
+        let rendered = self.with_formatter(image, options, images_current, |formatter| {
+            let text = tree::summary(&place, formatter);
+            (text, formatter.whole_unavailable())
+        });
+        match rendered {
+            Some((text, None)) => FormattedValue::new(type_name, text),
+            Some((_, Some(reason))) => FormattedValue::unavailable(type_name, reason),
+            None => FormattedValue::unavailable(type_name, Unavailable::SizeUnknown),
+        }
     }
 
     /// Run `f` with a formatter for `image`'s types that reads the stopped target, names

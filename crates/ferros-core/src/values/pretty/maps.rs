@@ -9,7 +9,7 @@ use gimli::RunTimeEndian;
 use self::keys::Key;
 use super::{PrettyPrinter, field, raw_layout, thin_pointer, usize_value, word};
 use crate::types::Address;
-use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView, unavailable, unsigned};
+use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView, unsigned};
 use crate::values::path::IndexLiteral;
 use crate::values::tree::Children;
 use crate::values::types::{BaseEncoding, Type, TypeId, TypeKind, TypeTable};
@@ -165,7 +165,7 @@ impl PrettyPrinter for MapPrinter
         };
         let entries = match entries {
             Ok(entries) => entries,
-            Err(reason) => return unavailable(reason),
+            Err(reason) => return formatter.unavailable(reason),
         };
         let mut children = Vec::new();
         for entry in entries {

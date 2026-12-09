@@ -5,7 +5,7 @@ use gimli::RunTimeEndian;
 
 use super::{BOX_NAME, PrettyPrinter, fat_pointer, field, manually_drop_value, raw_layout, thin_pointer, usize_value};
 use crate::types::Address;
-use crate::values::format::{ValueFormatter, ValueView, unavailable};
+use crate::values::format::{ValueFormatter, ValueView};
 use crate::values::path::Storage;
 use crate::values::tree::Children;
 use crate::values::types::{PointerKind, Type, TypeId, TypeKind, TypeTable};
@@ -120,7 +120,7 @@ pub(super) fn format_contents(layout: &VecLayout, noun: &str, formatter: &mut Va
         element,
     } = *layout;
     if len > capacity {
-        return unavailable(format!("{noun} length {len} exceeds capacity {capacity}"));
+        return formatter.unavailable(format!("{noun} length {len} exceeds capacity {capacity}"));
     }
     let elements = format_elements(address, len, element, formatter);
     format!("{elements} (len: {len}, capacity: {capacity})")
@@ -306,7 +306,7 @@ impl PrettyPrinter for BoxPrinter
             return raw_layout(value, formatter);
         };
         if address == Address::ZERO {
-            return unavailable("null Box pointer");
+            return formatter.unavailable("null Box pointer");
         }
         formatter.format_at(pointee, address)
     }
@@ -321,7 +321,7 @@ impl PrettyPrinter for BoxPrinter
 pub(super) fn format_elements(address: Address, len: u64, element: TypeId, formatter: &mut ValueFormatter<'_>) -> String
 {
     if address == Address::ZERO {
-        return unavailable("null element data pointer");
+        return formatter.unavailable("null element data pointer");
     }
     formatter.format_sequence(Some(element), &[Some(len)], Some(address), None)
 }

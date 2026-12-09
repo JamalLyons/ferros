@@ -40,6 +40,54 @@ impl Default for FormatOptions
     }
 }
 
+/// A value rendered as text, with its type name and, when it could not be read, why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FormattedValue
+{
+    /// The value's type name, when known.
+    pub type_name: Option<String>,
+    /// The value's text; `<unavailable: reason>` when [`unavailable`](Self::unavailable)
+    /// is set.
+    pub text: String,
+    /// Why the value as a whole could not be read; `None` when it rendered, even with
+    /// unreadable fields or elements inside it.
+    pub unavailable: Option<String>,
+}
+
+impl FormattedValue
+{
+    /// A value that rendered as `text`.
+    #[must_use]
+    pub fn new(type_name: Option<String>, text: String) -> Self
+    {
+        Self {
+            type_name,
+            text,
+            unavailable: None,
+        }
+    }
+
+    /// A value that could not be read, for `reason`.
+    #[must_use]
+    pub fn unavailable(type_name: Option<String>, reason: impl Display) -> Self
+    {
+        let reason = reason.to_string();
+        Self {
+            type_name,
+            text: unavailable_text(&reason),
+            unavailable: Some(reason),
+        }
+    }
+
+    /// Whether the value could be read.
+    #[must_use]
+    pub const fn is_available(&self) -> bool
+    {
+        self.unavailable.is_none()
+    }
+}
+
 /// Readable bytes of a value, in target memory order.
 #[derive(Debug, Clone, Copy)]
 pub struct ValueView<'a>
@@ -100,6 +148,10 @@ pub struct ValueFormatter<'a>
     in_pointee: bool,
     // Inside the raw fields of a value from a release older than the printers know.
     in_older_release: bool,
+    // The reason of the latest unavailable rendering in this top-level value.
+    last_unavailable: Option<String>,
+    // Why the latest top-level value is unavailable as a whole.
+    whole_unavailable: Option<String>,
 }
 
 impl<'a> ValueFormatter<'a>
@@ -137,6 +189,8 @@ impl<'a> ValueFormatter<'a>
             remaining: MAX_NODES,
             in_pointee: false,
             in_older_release: false,
+            last_unavailable: None,
+            whole_unavailable: None,
         }
     }
 
@@ -254,8 +308,11 @@ impl<'a> ValueFormatter<'a>
     {
         // One span per top-level value; children render inside it.
         let _span = (self.depth == 0).then(|| tracing::trace_span!("format_value", ?ty, ?address).entered());
-        if self.depth == 0 {
+        let top = self.depth == 0;
+        if top {
             self.remaining = MAX_NODES;
+            self.last_unavailable = None;
+            self.whole_unavailable = None;
         }
         if self.remaining == 0 {
             return ELLIPSIS.to_owned();
@@ -275,13 +332,35 @@ impl<'a> ValueFormatter<'a>
         if let Some(key) = key {
             self.active.remove(&key);
         }
+        if top {
+            // The value is unavailable only when its text is the marker itself, not one
+            // that a field or element renders inside it.
+            self.whole_unavailable = self.last_unavailable.take().filter(|reason| text == unavailable_text(reason));
+        }
+        text
+    }
+
+    /// Why the latest top-level value ([`format`](Self::format) or
+    /// [`format_at`](Self::format_at)) could not be rendered as a whole: `None` when it
+    /// rendered, even with unreadable parts inside it.
+    pub(crate) fn whole_unavailable(&mut self) -> Option<String>
+    {
+        self.whole_unavailable.take()
+    }
+
+    /// The text of a value that cannot be read, kept as the latest unavailable reason.
+    pub(super) fn unavailable(&mut self, reason: impl Display) -> String
+    {
+        let reason = reason.to_string();
+        let text = unavailable_text(&reason);
+        self.last_unavailable = Some(reason);
         text
     }
 
     fn render_value(&mut self, mut id: TypeId, address: Option<Address>, bytes: Option<&[u8]>) -> String
     {
         let Some(mut ty) = self.types().get(id) else {
-            return unavailable("type unknown");
+            return self.unavailable("type unknown");
         };
         let mut printer = self.printer(&ty);
         if printer.is_none() {
@@ -306,16 +385,16 @@ impl<'a> ValueFormatter<'a>
             (None, Some(address)) => {
                 owned = match value_size(ty.size).and_then(|size| self.read_memory(address, size)) {
                     Ok(bytes) => bytes,
-                    Err(reason) => return unavailable(reason),
+                    Err(reason) => return self.unavailable(reason),
                 };
                 &owned
             }
-            (None, None) => return unavailable("no storage"),
+            (None, None) => return self.unavailable("no storage"),
         };
         if let Some(size) = ty.size
             && size != bytes.len() as u64
         {
-            return unavailable(format!("expected {size} value bytes, got {}", bytes.len()));
+            return self.unavailable(format!("expected {size} value bytes, got {}", bytes.len()));
         }
         let value = ValueView { ty: id, bytes, address };
         if let Some(printer) = printer {
@@ -333,7 +412,9 @@ impl<'a> ValueFormatter<'a>
         }
         let name = ty.name.as_deref().unwrap_or("?");
         match &ty.kind {
-            TypeKind::Base(encoding) => format_base(*encoding, name, self.endian, value.bytes),
+            TypeKind::Base(encoding) => {
+                format_base(*encoding, name, self.endian, value.bytes).unwrap_or_else(|reason| self.unavailable(reason))
+            }
             TypeKind::Struct(fields) if !ty.declaration => self.format_members(value, &fields.members, Some(name)),
             TypeKind::Tuple(fields) if !ty.declaration => self.format_members(value, &fields.members, None),
             // Every member is a view of the same bytes; show each reading.
@@ -341,7 +422,7 @@ impl<'a> ValueFormatter<'a>
             TypeKind::Array(array) => self.format_sequence(array.element, &array.lengths, address, Some(bytes)),
             TypeKind::Pointer(pointer) => self.format_pointer(value, pointer),
             TypeKind::Enum(_) | TypeKind::Enumeration(_) => format!("<enum {name}>"),
-            TypeKind::Unreadable(reason) => unavailable(reason),
+            TypeKind::Unreadable(reason) => self.unavailable(reason),
             _ => format_raw(Ok(value.bytes)),
         }
     }
@@ -439,7 +520,7 @@ impl<'a> ValueFormatter<'a>
                 Some(child) => self.format(child),
                 None => {
                     self.remaining -= 1;
-                    unavailable("member layout or bytes unknown")
+                    self.unavailable("member layout or bytes unknown")
                 }
             };
             children.push(if name.is_some() && !tuple_struct {
@@ -466,10 +547,10 @@ impl<'a> ValueFormatter<'a>
     ) -> String
     {
         let Some(element) = element else {
-            return unavailable("array element type unknown");
+            return self.unavailable("array element type unknown");
         };
         let Some(size) = self.types().get(element).and_then(|ty| ty.size) else {
-            return unavailable("array element size unknown");
+            return self.unavailable("array element size unknown");
         };
         self.format_dimensions(address, bytes, element, size, lengths)
     }
@@ -490,10 +571,10 @@ impl<'a> ValueFormatter<'a>
     ) -> String
     {
         let Some((&Some(len), inner)) = lengths.split_first() else {
-            return unavailable("array length unknown");
+            return self.unavailable("array length unknown");
         };
         let Some(stride) = inner.iter().try_fold(size, |stride, len| stride.checked_mul((*len)?)) else {
-            return unavailable("invalid array layout");
+            return self.unavailable("invalid array layout");
         };
         let owned;
         let bytes = match (bytes, address) {
@@ -502,11 +583,11 @@ impl<'a> ValueFormatter<'a>
                 let count = len.min(self.options.max_elements.min(self.remaining_children()) as u64);
                 owned = match self.read_sequence_prefix(address, count, stride) {
                     Ok(bytes) => bytes,
-                    Err(reason) => return unavailable(reason),
+                    Err(reason) => return self.unavailable(reason),
                 };
                 &owned
             }
-            (None, None) => return unavailable("no storage"),
+            (None, None) => return self.unavailable("no storage"),
         };
         let value = ValueView {
             ty: element,
@@ -525,7 +606,7 @@ impl<'a> ValueFormatter<'a>
             let text = match child {
                 None => {
                     self.remaining -= 1;
-                    unavailable("array element bytes missing")
+                    self.unavailable("array element bytes missing")
                 }
                 Some(child) if inner.is_empty() => self.format(child),
                 Some(child) => {
@@ -544,10 +625,10 @@ impl<'a> ValueFormatter<'a>
     fn format_pointer(&mut self, value: ValueView<'_>, pointer: &PointerType) -> String
     {
         if value.bytes.len() > 8 {
-            return unavailable("invalid pointer width");
+            return self.unavailable("invalid pointer width");
         }
         let Some(address) = unsigned(value.bytes, self.endian).and_then(|raw| u64::try_from(raw).ok()) else {
-            return unavailable("invalid pointer bytes");
+            return self.unavailable("invalid pointer bytes");
         };
         let text = format!("{address:#x}");
         if self.points_to_function(pointer) {
@@ -561,9 +642,9 @@ impl<'a> ValueFormatter<'a>
         }
         self.in_pointee = true;
         let pointee = match pointer.pointee {
-            _ if address == 0 => unavailable("null reference"),
+            _ if address == 0 => self.unavailable("null reference"),
             Some(ty) => self.format_at(ty, Address::new(address)),
-            None => unavailable("pointee type unknown"),
+            None => self.unavailable("pointee type unknown"),
         };
         self.in_pointee = false;
         format!("{text} -> {pointee}")
@@ -596,7 +677,7 @@ pub(crate) fn format_raw(bytes: Result<&[u8], &Unavailable>) -> String
 {
     let bytes = match bytes {
         Ok(bytes) => bytes,
-        Err(reason) => return unavailable(reason),
+        Err(reason) => return unavailable_text(&reason.to_string()),
     };
     let mut text = String::from("0x");
     for byte in bytes {
@@ -605,7 +686,7 @@ pub(crate) fn format_raw(bytes: Result<&[u8], &Unavailable>) -> String
     text
 }
 
-pub(super) fn unavailable(reason: impl Display) -> String
+fn unavailable_text(reason: &str) -> String
 {
     format!("<unavailable: {reason}>")
 }
@@ -622,15 +703,16 @@ pub(super) fn unsigned(bytes: &[u8], endian: RunTimeEndian) -> Option<u128>
     })
 }
 
-fn format_base(encoding: BaseEncoding, name: &str, endian: RunTimeEndian, bytes: &[u8]) -> String
+/// A base-type value's text, or why its bytes are not a valid value.
+fn format_base(encoding: BaseEncoding, name: &str, endian: RunTimeEndian, bytes: &[u8]) -> Result<String, &'static str>
 {
     if name == "()" && bytes.is_empty() {
-        return "()".to_owned();
+        return Ok("()".to_owned());
     }
     let Some(bits) = unsigned(bytes, endian) else {
-        return format_raw(Ok(bytes));
+        return Ok(format_raw(Ok(bytes)));
     };
-    match encoding {
+    Ok(match encoding {
         BaseEncoding::Signed | BaseEncoding::SignedChar => {
             let shift = 128 - 8 * bytes.len();
             (((bits << shift) as i128) >> shift).to_string()
@@ -644,12 +726,13 @@ fn format_base(encoding: BaseEncoding, name: &str, endian: RunTimeEndian, bytes:
         BaseEncoding::Boolean => match bits {
             0 => "false".to_owned(),
             1 => "true".to_owned(),
-            _ => unavailable("invalid bool"),
+            _ => return Err("invalid bool"),
         },
         BaseEncoding::Char => u32::try_from(bits)
             .ok()
             .and_then(char::from_u32)
-            .map_or_else(|| unavailable("invalid char"), |ch| format!("{ch:?}")),
+            .map(|ch| format!("{ch:?}"))
+            .ok_or("invalid char")?,
         BaseEncoding::Other(_) => format_raw(Ok(bytes)),
-    }
+    })
 }

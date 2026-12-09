@@ -708,7 +708,7 @@ fn a_batched_edit_while_running_interrupts_once()
             ],
         )
         .expect("edit while running");
-    assert_eq!(edits.deleted, vec![None]);
+    assert!(matches!(edits.deleted.as_slice(), [None]), "{edits:?}");
     assert_eq!(edits.added.len(), 2);
     assert_eq!(edits.added[0].as_ref().expect("added").sites[0].address, OTHER);
     assert_quiet(&controller);
@@ -736,7 +736,11 @@ fn a_batched_edit_reports_each_part()
             vec![BreakpointLocation::Address(SITE)],
         )
         .expect("edit");
-    assert!(edits.deleted[0].is_some(), "{edits:?}");
+    // The failure keeps the session's typed error, not just its text.
+    assert!(
+        matches!(edits.deleted[0], Some(DebuggerError::BreakpointIdNotFound(99))),
+        "{edits:?}"
+    );
     assert!(edits.added[0].is_ok(), "{edits:?}");
 }
 

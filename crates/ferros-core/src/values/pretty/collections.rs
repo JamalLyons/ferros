@@ -7,7 +7,7 @@ use gimli::RunTimeEndian;
 use super::vec::VecLayout;
 use super::{PrettyPrinter, field, raw_layout, usize_value, vec, vec_layout, word};
 use crate::types::Address;
-use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView, unavailable};
+use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView};
 use crate::values::tree::Children;
 use crate::values::types::{Type, TypeId, TypeKind, TypeTable};
 
@@ -104,7 +104,7 @@ fn format_elements(
         match next(formatter) {
             Ok(address) => children.push(formatter.format_at(ty, address)),
             Err(reason) => {
-                children.push(unavailable(reason));
+                children.push(formatter.unavailable(reason));
                 truncated = true;
                 break;
             }
@@ -191,7 +191,7 @@ impl Ring
     fn format(&self, formatter: &mut ValueFormatter<'_>) -> String
     {
         if let Err(reason) = self.check() {
-            return unavailable(reason);
+            return formatter.unavailable(reason);
         }
         let tail_len = self.len.min(self.capacity.saturating_sub(self.head));
         let limit = formatter.options().max_elements;
@@ -210,7 +210,7 @@ impl Ring
             let (address, bytes) = match span {
                 Ok(span) => span,
                 Err(reason) => {
-                    children.push(unavailable(reason));
+                    children.push(formatter.unavailable(reason));
                     return self.format_summary(&children);
                 }
             };
@@ -226,7 +226,7 @@ impl Ring
                 match view.slice(self.element, index * self.stride, self.stride) {
                     Some(child) => children.push(formatter.format(child)),
                     None => {
-                        children.push(unavailable("incomplete element read".to_owned()));
+                        children.push(formatter.unavailable("incomplete element read".to_owned()));
                         return self.format_summary(&children);
                     }
                 }

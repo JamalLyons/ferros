@@ -274,7 +274,7 @@ impl Session
                 LogPiece::Value(path) => {
                     let rendered = self.path_root(thread, frame, path).and_then(|root| {
                         self.format_path(&root, path, FormatOptions::default())
-                            .map(|(_, value)| value)
+                            .map(|value| value.text)
                             .map_err(path_reason)
                     });
                     match rendered {

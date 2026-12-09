@@ -3,7 +3,7 @@ import FerrosDevKit
 @testable import ferros_dev
 import XCTest
 
-/// `reap` against live processes: a re-signed copy of /bin/sleep named `ferros-fixture-x`
+/// `reap` against live processes: a sleeper built by `TestExecutables`, named `ferros-fixture-x`,
 /// runs under `<tmp>/a b/target/`, and a sibling under `<tmp>/a b/target2/` that no
 /// command may touch. The command line runs as the built `ferros-dev` binary, so its
 /// stdout and exit status are the real ones. Every test kills and waits for its children
@@ -28,7 +28,6 @@ final class ReapSystemTests: XCTestCase {
         try fm.createDirectory(atPath: root + "/real", withIntermediateDirectories: true)
         try fm.createSymbolicLink(atPath: root + "/link", withDestinationPath: root + "/real")
         target = root + "/link/a b/target"
-        try XCTSkipUnless(fm.fileExists(atPath: "/bin/sleep"), "/bin/sleep missing")
         (fixture, fixturePath) = try start(in: target)
         (sibling, siblingPath) = try start(in: root + "/link/a b/target2")
         canonicalTarget = try realPath(target)
@@ -87,14 +86,12 @@ final class ReapSystemTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Copies /bin/sleep to `<dir>/ferros-fixture-x`, re-signs it ad hoc (a plain copy of
-    /// a platform binary is killed at exec), and runs it for 60 s with stdio on /dev/null.
+    /// Copies a `TestExecutables` sleeper to `<dir>/ferros-fixture-x` and runs it for 60 s
+    /// with stdio on /dev/null.
     private func start(in dir: String) throws -> (Process, String) {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let exe = dir + "/ferros-fixture-x"
-        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: exe)
-        let sign = FerrosDevKit.run("codesign", ["--force", "--sign", "-", exe])
-        guard sign.status == 0 else { throw Failure(message: "codesign \(exe): \(sign.stderr)") }
+        try TestExecutables.copy(TestExecutables.sleepSource, to: exe)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = ["60"]

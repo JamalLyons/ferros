@@ -121,11 +121,13 @@ jobs:
     - name: Check rustdoc
       run: just doc-check
     # Local runs and the other jobs build only arm64, so nothing else compiles the
-    # x86_64 register code. Clippy denies warnings, as `just lint` does.
+    # x86_64 register code. Clippy denies warnings, as `just lint` does. `--all-features`
+    # matches `just lint`, where workspace feature unification turns on `test-util` (the
+    # test-only hooks are dead code without it).
     - name: Lint ferros-macos for x86_64-apple-darwin
       run: |
         rustup target add x86_64-apple-darwin
-        cargo clippy -p ferros-macos --target x86_64-apple-darwin --all-targets -- -D warnings
+        cargo clippy -p ferros-macos --target x86_64-apple-darwin --all-targets --all-features -- -D warnings
     - name: Check platform boundary
       run: just check-boundary
     # Each public-API crate against both checked-in snapshots. Runs on macOS, where they

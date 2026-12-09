@@ -201,7 +201,8 @@ enum Runner {
                 throw error
             }
         } catch {
-            warn("cargo-test-runner: warning: could not prepare \(mode.rawValue) copy of \(exe); running original")
+            let reason = (error as? PrepareError)?.message ?? "\(error)"
+            warn("cargo-test-runner: warning: could not prepare \(mode.rawValue) copy of \(exe): \(reason); running original")
             return Prepared(executable: exe, lockFd: nil)
         }
     }

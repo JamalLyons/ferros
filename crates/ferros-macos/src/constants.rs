@@ -94,6 +94,7 @@ pub const MAX_VM_READ_CHUNK: usize = 64 * 1024;
 /// Mask for extracting the lower 32 bits of a u64
 ///
 /// Used when splitting 64-bit values into two 32-bit values for Mach APIs.
+#[cfg(target_arch = "aarch64")]
 pub const U32_MASK: u64 = 0xFFFF_FFFF;
 
 // ============================================================================

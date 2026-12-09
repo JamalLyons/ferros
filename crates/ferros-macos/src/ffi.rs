@@ -193,6 +193,7 @@ unsafe extern "C" {
     /// - Invalid flavors can cause undefined behavior
     ///
     /// See: [thread_get_state(3) man page](https://developer.apple.com/documentation/kernel/1418576-thread_get_state/)
+    #[cfg(target_arch = "aarch64")]
     pub fn thread_get_state(
         target_act: thread_act_t,
         flavor: c_int,
@@ -231,6 +232,7 @@ unsafe extern "C" {
     /// - Must match the architecture flavor exactly
     ///
     /// See: [thread_set_state(3) man page](https://developer.apple.com/documentation/kernel/1418827-thread_set_state/)
+    #[cfg(target_arch = "aarch64")]
     pub fn thread_set_state(
         target_act: thread_act_t,
         flavor: c_int,

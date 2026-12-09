@@ -222,46 +222,12 @@ pub fn ferros_core::backend::StreamProbe::unread(&self) -> core::io::error::Resu
 pub fn ferros_core::backend::StreamProbe::wait_readable(&self) -> core::io::error::Result<()>
 pub type ferros_core::backend::BackendResult<T> = core::result::Result<T, ferros_core::BackendError>
 pub mod ferros_core::breakpoints
-pub mod ferros_core::breakpoints::builder
-pub struct ferros_core::breakpoints::builder::BreakpointBuilder
-impl ferros_core::breakpoints::builder::BreakpointBuilder
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::commands(&self) -> &[alloc::string::String]
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::for_thread(self, ferros_core::ThreadId) -> Self
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::hardware(ferros_core::Address) -> Self
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::hit_count(&self) -> core::option::Option<u64>
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::request(&self) -> &ferros_core::breakpoints::BreakpointRequest
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::software(ferros_core::Address) -> Self
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::thread_id(&self) -> core::option::Option<ferros_core::ThreadId>
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::watchpoint(ferros_core::Address, usize, ferros_core::breakpoints::WatchpointAccess) -> Self
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::with_command(self, impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::with_condition<F>(self, F) -> Self where F: core::ops::function::Fn(&ferros_core::Registers) -> bool + core::marker::Send + core::marker::Sync + 'static
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::with_hit_count(self, u64) -> Self
-impl ferros_core::breakpoints::builder::BreakpointBuilder
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::install(self, &mut ferros_core::session::Session) -> ferros_core::error::Result<ferros_core::breakpoints::BreakpointId>
-impl core::fmt::Debug for ferros_core::breakpoints::builder::BreakpointBuilder
-pub fn ferros_core::breakpoints::builder::BreakpointBuilder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub type ferros_core::breakpoints::builder::BreakpointCondition = alloc::boxed::Box<(dyn core::ops::function::Fn(&ferros_core::Registers) -> bool + core::marker::Send + core::marker::Sync)>
-pub enum ferros_core::breakpoints::BreakpointKind
-pub ferros_core::breakpoints::BreakpointKind::Hardware
+#[non_exhaustive] pub enum ferros_core::breakpoints::BreakpointKind
 pub ferros_core::breakpoints::BreakpointKind::Software
-pub ferros_core::breakpoints::BreakpointKind::Watchpoint
-pub enum ferros_core::breakpoints::BreakpointRequest
-pub ferros_core::breakpoints::BreakpointRequest::Hardware
-pub ferros_core::breakpoints::BreakpointRequest::Hardware::address: ferros_core::Address
-pub ferros_core::breakpoints::BreakpointRequest::Software
-pub ferros_core::breakpoints::BreakpointRequest::Software::address: ferros_core::Address
-pub ferros_core::breakpoints::BreakpointRequest::Watchpoint
-pub ferros_core::breakpoints::BreakpointRequest::Watchpoint::access: ferros_core::breakpoints::WatchpointAccess
-pub ferros_core::breakpoints::BreakpointRequest::Watchpoint::address: ferros_core::Address
-pub ferros_core::breakpoints::BreakpointRequest::Watchpoint::length: usize
 pub enum ferros_core::breakpoints::BreakpointState
 pub ferros_core::breakpoints::BreakpointState::Disabled
 pub ferros_core::breakpoints::BreakpointState::Requested
 pub ferros_core::breakpoints::BreakpointState::Resolved
-pub enum ferros_core::breakpoints::WatchpointAccess
-pub ferros_core::breakpoints::WatchpointAccess::Read
-pub ferros_core::breakpoints::WatchpointAccess::ReadWrite
-pub ferros_core::breakpoints::WatchpointAccess::Write
 pub struct ferros_core::breakpoints::BreakpointId(_)
 impl ferros_core::breakpoints::BreakpointId
 pub const fn ferros_core::breakpoints::BreakpointId::from_raw(u64) -> Self
@@ -275,8 +241,6 @@ pub ferros_core::breakpoints::BreakpointInfo::kind: ferros_core::breakpoints::Br
 pub ferros_core::breakpoints::BreakpointInfo::requested_at: std::time::SystemTime
 pub ferros_core::breakpoints::BreakpointInfo::resolved_at: core::option::Option<std::time::SystemTime>
 pub ferros_core::breakpoints::BreakpointInfo::state: ferros_core::breakpoints::BreakpointState
-pub ferros_core::breakpoints::BreakpointInfo::watch_access: core::option::Option<ferros_core::breakpoints::WatchpointAccess>
-pub ferros_core::breakpoints::BreakpointInfo::watch_length: core::option::Option<usize>
 impl ferros_core::breakpoints::BreakpointInfo
 pub fn ferros_core::breakpoints::BreakpointInfo::new(ferros_core::breakpoints::BreakpointId, ferros_core::Address, ferros_core::breakpoints::BreakpointKind) -> Self
 pub mod ferros_core::error
@@ -1164,10 +1128,8 @@ pub ferros_core::BackendError::StopPending
 pub ferros_core::BackendError::Unsupported(alloc::string::String)
 impl core::convert::From<ferros_core::BackendError> for ferros_core::error::DebuggerError
 pub fn ferros_core::error::DebuggerError::from(ferros_core::BackendError) -> Self
-pub enum ferros_core::BreakpointKind
-pub ferros_core::BreakpointKind::Hardware
+#[non_exhaustive] pub enum ferros_core::BreakpointKind
 pub ferros_core::BreakpointKind::Software
-pub ferros_core::BreakpointKind::Watchpoint
 pub enum ferros_core::BreakpointLocation
 pub ferros_core::BreakpointLocation::Address(ferros_core::Address)
 pub ferros_core::BreakpointLocation::Function(alloc::string::String)
@@ -1176,15 +1138,6 @@ pub ferros_core::BreakpointLocation::Line::file: alloc::string::String
 pub ferros_core::BreakpointLocation::Line::line: u32
 impl core::fmt::Display for ferros_core::BreakpointLocation
 pub fn ferros_core::BreakpointLocation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub enum ferros_core::BreakpointRequest
-pub ferros_core::BreakpointRequest::Hardware
-pub ferros_core::BreakpointRequest::Hardware::address: ferros_core::Address
-pub ferros_core::BreakpointRequest::Software
-pub ferros_core::BreakpointRequest::Software::address: ferros_core::Address
-pub ferros_core::BreakpointRequest::Watchpoint
-pub ferros_core::BreakpointRequest::Watchpoint::access: ferros_core::breakpoints::WatchpointAccess
-pub ferros_core::BreakpointRequest::Watchpoint::address: ferros_core::Address
-pub ferros_core::BreakpointRequest::Watchpoint::length: usize
 pub enum ferros_core::BreakpointState
 pub ferros_core::BreakpointState::Disabled
 pub ferros_core::BreakpointState::Requested
@@ -1364,10 +1317,6 @@ pub enum ferros_core::VariableKind
 pub ferros_core::VariableKind::Argument
 pub ferros_core::VariableKind::Local
 pub ferros_core::VariableKind::Static
-pub enum ferros_core::WatchpointAccess
-pub ferros_core::WatchpointAccess::Read
-pub ferros_core::WatchpointAccess::ReadWrite
-pub ferros_core::WatchpointAccess::Write
 pub struct ferros_core::Address(_)
 impl ferros_core::Address
 pub const ferros_core::Address::ZERO: Self
@@ -1406,8 +1355,6 @@ pub ferros_core::BreakpointInfo::kind: ferros_core::breakpoints::BreakpointKind
 pub ferros_core::BreakpointInfo::requested_at: std::time::SystemTime
 pub ferros_core::BreakpointInfo::resolved_at: core::option::Option<std::time::SystemTime>
 pub ferros_core::BreakpointInfo::state: ferros_core::breakpoints::BreakpointState
-pub ferros_core::BreakpointInfo::watch_access: core::option::Option<ferros_core::breakpoints::WatchpointAccess>
-pub ferros_core::BreakpointInfo::watch_length: core::option::Option<usize>
 impl ferros_core::breakpoints::BreakpointInfo
 pub fn ferros_core::breakpoints::BreakpointInfo::new(ferros_core::breakpoints::BreakpointId, ferros_core::Address, ferros_core::breakpoints::BreakpointKind) -> Self
 pub struct ferros_core::BreakpointSite

@@ -123,12 +123,6 @@ fn assert_all_refused(session: &mut Session, expect: fn(&DebuggerError) -> bool,
         ("memory_regions", session.memory_regions().err()),
         ("add_breakpoint", session.add_address_breakpoint(software(BP)).err()),
         (
-            "add_breakpoint(hardware)",
-            session
-                .add_address_breakpoint(BreakpointRequest::Hardware { address: a })
-                .err(),
-        ),
-        (
             "remove_breakpoint",
             session.remove_address_breakpoint(BreakpointId::from_raw(1)).err(),
         ),

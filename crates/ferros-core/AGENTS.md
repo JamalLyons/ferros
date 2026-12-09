@@ -11,7 +11,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 ## `src/session/`
 - `mod.rs`: `Session` and the process state machine.
 - `lifecycle.rs`: `launch`, `attach`, `detach`, `resume`, `kill`, `wait`.
-- `breakpoints.rs`: software-breakpoint table (file, function, address), and `BreakpointBuilder::install`.
+- `breakpoints.rs`: software-breakpoint table (file, function, address).
 - `conditions.rs`: judging a breakpoint hit: hit conditions, value conditions and logpoints (`LogpointMessage`).
 - `stepping.rs`: step-over of software breakpoints.
 - `line_stepping.rs`: source-line step over, into, and out.
@@ -112,8 +112,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `x86_64.rs`: x86_64 placeholder.
 
 ## `src/breakpoints/`
-- `mod.rs`: breakpoint and watchpoint bookkeeping (`Session` owns the store).
-- `builder.rs`: `BreakpointBuilder` (its `install` is in `session/breakpoints.rs`).
+- `mod.rs`: software breakpoint bookkeeping (`Session` owns the store).
 
 ## `src/types/`
 - `mod.rs`: shared type re-exports.

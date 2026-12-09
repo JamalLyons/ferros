@@ -213,3 +213,265 @@ fn json_without_batch_or_command_reads_requests_until_the_end_of_input()
         }
     });
 }
+
+/// `ferros launch --json <fixture> -- <args>...` reading requests from a pipe, driven
+/// directly so the launched program can outlive it: the program carries the caller's
+/// [`Tag`](ferros_tests::harness::Tag), which outlives this client.
+struct JsonLines
+{
+    child: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    lines: std::sync::mpsc::Receiver<String>,
+    next_id: u64,
+    log: Vec<String>,
+}
+
+impl JsonLines
+{
+    fn launch(t: &TestContext, fixture: &ferros_tests::Fixture, args: &[&str]) -> Self
+    {
+        use std::io::BufRead as _;
+
+        let log_path = ferros_tests::scratch::unique_path("ferros-cli-json-log", ".log");
+        t.remove_on_cleanup(log_path.clone());
+        let mut command_line = vec!["launch".to_owned(), "--json".to_owned(), fixture.path().display().to_string()];
+        command_line.push("--".to_owned());
+        command_line.extend(args.iter().map(|arg| (*arg).to_owned()));
+        let mut child = Command::new(transcript::ferros_bin())
+            .env("FERROS_LOG_FILE", &log_path)
+            .args(&command_line)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start ferros");
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().expect("piped stdout");
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            lines,
+            next_id: 1,
+            log: Vec::new(),
+        }
+    }
+
+    /// The next line as a contract v1 message.
+    fn next(&mut self) -> Message
+    {
+        let line = self
+            .lines
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap_or_else(|_| panic!("no line from ferros; so far:\n{}", self.log.join("\n")));
+        self.log.push(line.clone());
+        Message::from_line(&line).unwrap_or_else(|err| panic!("invalid JSON line: {err}: {line}"))
+    }
+
+    /// Send `command` with `args`; returns its id.
+    fn send(&mut self, command: &str, args: &str) -> u64
+    {
+        let id = self.next_id;
+        self.next_id += 1;
+        let line = serde_json::json!({"version": 1, "id": id, "command": command, "args": args});
+        let stdin = self.stdin.as_mut().expect("stdin open");
+        writeln!(stdin, "{line}").expect("write request");
+        stdin.flush().expect("flush request");
+        id
+    }
+
+    /// Messages up to and including the answer (response or error) to request `id`.
+    fn until_answer(&mut self, id: u64) -> Vec<Message>
+    {
+        let mut messages = Vec::new();
+        loop {
+            let message = self.next();
+            let answered = match &message {
+                Message::Response(response) => response.id == Some(id.into()),
+                Message::Error(error) => error.id == Some(id.into()),
+                Message::Event(_) => false,
+            };
+            messages.push(message);
+            if answered {
+                return messages;
+            }
+        }
+    }
+
+    /// Close stdin and wait for ferros to exit; returns its status and the lines it wrote
+    /// after the last one read.
+    fn finish(mut self) -> (std::process::ExitStatus, Vec<String>)
+    {
+        drop(self.stdin.take());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("check ferros") {
+                break status;
+            }
+            assert!(std::time::Instant::now() < deadline, "ferros did not exit");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let rest = self.lines.try_iter().collect();
+        (status, rest)
+    }
+}
+
+impl Drop for JsonLines
+{
+    fn drop(&mut self)
+    {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// #669: the detach policy is one across surfaces. `detach` releases a *launched*
+/// program too (as DAP's `disconnect` with `terminateDebuggee: false` does): the answer is
+/// `quit` with `action: "detached"`, ferros exits 0, and the program runs on past its
+/// exit gate on its own. `detach --suspended` is refused for a CLI launch (it shares
+/// ferros's session, so its stopped group would get `SIGHUP` once ferros exits) and the
+/// session goes on. Before #669 both were refused with "only an attached process can be
+/// detached".
+#[test]
+fn detach_releases_a_launched_program_which_runs_on()
+{
+    use std::time::Duration;
+
+    use ferros_protocol::payloads::QuitAction;
+
+    run(|t| {
+        let tag = t.tag();
+        let (_, gate) = t.scratch_file("ferros-json-detach", ".gate");
+        let gate_path = gate.to_str().expect("UTF-8 gate path").to_owned();
+        let args = vec!["0", "--exit-gate", &gate_path, tag.as_str()];
+        let mut client = JsonLines::launch(t, &fixture!("loop_counter"), &args);
+        let pid = match client.next() {
+            Message::Event(event) => match event.data {
+                EventData::Launched(started) => started.pid,
+                other => panic!("expected launched, got {other:?}"),
+            },
+            other => panic!("expected the launched event, got {other:?}"),
+        };
+
+        let id = client.send("detach", "--suspended");
+        match client.until_answer(id).pop() {
+            Some(Message::Error(error)) => {
+                assert_eq!(error.error.code, ErrorCode::InvalidArgument, "{error:?}");
+                assert!(error.error.message.contains("--suspended"), "{error:?}");
+            }
+            other => panic!("expected an error, got {other:?}"),
+        }
+
+        let id = client.send("detach", "");
+        match client.until_answer(id).pop() {
+            Some(Message::Response(response)) => match response.data {
+                ResponseData::Quit(quit) => {
+                    assert_eq!((quit.action, quit.pid), (QuitAction::Detached, Some(pid)), "{quit:?}");
+                }
+                other => panic!("expected quit, got {other:?}"),
+            },
+            other => panic!("expected the detach response, got {other:?}"),
+        }
+        let (status, rest) = client.finish();
+        assert!(status.success(), "ferros exited with {status}");
+        assert!(rest.is_empty(), "lines after detach: {rest:?}");
+
+        // Released running: still there (not killed) and not stopped.
+        for sample in 0..6 {
+            if sample != 0 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let state = harness::process_state(pid);
+            assert!(
+                !state.is_empty() && !state.starts_with('T') && !state.starts_with('Z'),
+                "the detached program is not running (state {state:?})"
+            );
+        }
+        std::fs::write(&gate, b"exit\n").expect("open exit gate");
+        assert!(
+            harness::wait_until_gone(pid, Duration::from_secs(5)),
+            "the detached program did not run on to its end (state {})",
+            harness::process_state(pid)
+        );
+    });
+}
+
+/// #669: the continue response, one rule per execution model. Batch `--json` waits for
+/// the stop and answers `continue` with `type: "stop"`; the interactive request loop
+/// (JSON lines here, `ferros rpc` alike) answers at once with `type: "status"`
+/// (`state: "running"`) and reports the same stop as a `stopped` event after it. Both
+/// write addresses unpadded (`"0x1000..."`, never `"0x0000..."`), JSON's one address
+/// format.
+#[test]
+fn continue_answers_stop_in_batch_and_status_then_stopped_interactively()
+{
+    use ferros_protocol::payloads::State;
+
+    fn assert_json_address(pc: &str)
+    {
+        let digits = pc.strip_prefix("0x").unwrap_or_else(|| panic!("not 0x-prefixed: {pc}"));
+        assert!(!digits.is_empty() && !digits.starts_with('0'), "JSON pads no address: {pc}");
+        assert_eq!(digits, digits.to_lowercase(), "{pc}");
+    }
+
+    run(|t| {
+        let fixture = fixture!("loop_counter");
+        let break_cmd = format!("break loop_counter.rs:{}", fixture.marker_line("tick_body"));
+
+        let batch_tag = t.tag();
+        let out = transcript::launch_batch_with(&batch_tag, &fixture, &["--json"], &["1"], &[&break_cmd, "continue"], None);
+        assert!(out.status.success(), "status {}: {out:?}", out.status);
+        let messages = parse_messages(&out.stdout);
+        let batch_stop = messages
+            .iter()
+            .find_map(|message| match message {
+                Message::Response(response) if response.command == "continue" => Some(response.data.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no continue response: {messages:#?}"));
+        let ResponseData::Stop(batch_stop) = batch_stop else {
+            panic!("batch continue answers stop, not {batch_stop:?}");
+        };
+        assert_eq!(batch_stop.reason, StopReason::Breakpoint, "{batch_stop:?}");
+        assert_json_address(&batch_stop.pc.expect("a pc").to_string());
+        drop(batch_tag);
+
+        let tag = t.tag();
+        let mut client = JsonLines::launch(t, &fixture, &["1", tag.as_str()]);
+        client.next();
+        let id = client.send("break", &break_cmd["break ".len()..]);
+        client.until_answer(id);
+        let id = client.send("continue", "");
+        let answer = client.until_answer(id).pop();
+        match answer {
+            Some(Message::Response(response)) => match response.data {
+                ResponseData::Status(status) => {
+                    assert_eq!(status.state, State::Running, "{status:?}");
+                    assert!(!status.at_entry, "{status:?}");
+                }
+                other => panic!("interactive continue answers status, not {other:?}"),
+            },
+            other => panic!("expected the continue response, got {other:?}"),
+        }
+        let stop = loop {
+            match client.next() {
+                Message::Event(event) => match event.data {
+                    EventData::Stopped(stop) => break stop,
+                    EventData::Output(_) | EventData::Continued(_) => {}
+                    other => panic!("unexpected event: {other:?}"),
+                },
+                other => panic!("expected the stopped event, got {other:?}"),
+            }
+        };
+        assert_eq!(stop.reason, StopReason::Breakpoint, "{stop:?}");
+        assert_json_address(&stop.pc.expect("a pc").to_string());
+    });
+}

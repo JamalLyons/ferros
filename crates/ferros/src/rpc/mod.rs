@@ -14,6 +14,8 @@
 //!   `step`, `finish`, `stepi`; [`ReplCommand::resume_mode`](crate::repl::commands::ReplCommand::resume_mode)) resume and answer at once
 //!   with a `status` payload (`"state": "running"`). The stop arrives later as a `stopped`
 //!   or `exited` event, after a `continued` event.
+//!   Batch `--json` answers the same commands with the `stop` itself, as it waits for it:
+//!   one rule per execution model, documented in `docs/design/interface-layer.md` (#669).
 //! - **`interrupt` while the program runs** answers with the `stop` it caused, when that
 //!   stop arrives; that stop is not also sent as an event. Requests that come in meanwhile
 //!   are served in order. While the program is stopped, `interrupt` answers `status`.

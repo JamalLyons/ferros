@@ -128,7 +128,7 @@ Every command registered in [`crates/ferros/src/repl/commands/mod.rs`](https://g
 | `interrupt` |  | stop the program (Ctrl-C does this while it runs) |
 | `kill` |  | terminate the program ('run' launches it again) |
 | `status` |  | show whether the program is stopped or exited, and why |
-| `detach` |  | release an attached process and end the session ('--suspended' leaves it stopped) |
+| `detach` |  | release the process (launched or attached) and end the session ('--suspended' leaves it stopped) |
 | `quit` | `q`, `exit` | end the session: kill a launched program, detach from an attached one |
 | `next` | `n` | advance one source line, over calls |
 | `step` | `s` | advance one source line, into calls |

@@ -4,7 +4,7 @@ use ferros_controller::{Evaluation, MAX_PAGE, SessionState};
 use ferros_core::DebuggerError;
 use ferros_core::values::Path;
 use ferros_protocol::params::{ExpandValueParams, PrintParams};
-use ferros_protocol::payloads::{Locals as LocalsData, Print as PrintData, ValueChildren as ValueChildrenData};
+use ferros_protocol::payloads::{Locals as LocalsData, Print as PrintData, ValueChildrenPage};
 use ferros_protocol::{ResponseData, Variable};
 use serde_json::{Map, Value};
 
@@ -208,7 +208,7 @@ fn expand_value(ctx: &mut Ctx<'_>, handle_id: u64, start_u64: u64, count: Option
         })
         .collect();
 
-    Ok(ResponseData::ValueChildren(ValueChildrenData {
+    Ok(ResponseData::ValueChildren(ValueChildrenPage {
         handle: handle_id,
         start,
         total: usize::try_from(entry.count).ok(),

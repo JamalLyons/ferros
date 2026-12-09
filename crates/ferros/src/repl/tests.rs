@@ -389,24 +389,43 @@ fn detach_without_arguments_resumes_an_attached_process()
     assert_eq!(detaches, [DetachMode::Resume]);
 }
 
-/// #534: a launched process cannot be detached; the session goes on and the end of
-/// input kills it. A bad argument is refused before anything happens.
+/// #669: a launched process can be detached, as DAP's `disconnect` does; it keeps
+/// running. `--suspended` is refused for a launch sharing ferros's session (its stopped
+/// group would be sent `SIGHUP` once ferros exits), and so is a bad argument; the
+/// session goes on after both.
 #[test]
-fn detach_refuses_a_launched_process_and_bad_arguments()
+fn detach_releases_a_launched_process_but_not_suspended()
 {
+    use ferros_core::DetachMode;
+    use ferros_core::backend::mock::MockCall;
+
     let mock = mock();
-    let t = batch(&mock, &["detach --suspended", "detach --frozen", "status"]);
+    let commands = vec!["detach --suspended", "detach --frozen", "status", "detach", "status"];
+    let t = batch(&mock, &commands);
     assert!(!t.ok);
-    assert!(t.err.contains("error: only an attached process can be detached"), "{}", t.err);
+    assert!(
+        t.err
+            .contains("error: 'detach --suspended' cannot leave this launched program stopped"),
+        "{}",
+        t.err
+    );
     assert!(
         t.err.contains("error: 'detach' takes no argument but '--suspended'"),
         "{}",
         t.err
     );
     assert!(t.out.contains("status: stopped"), "{}", t.out);
-    assert!(t.out.ends_with("killed process 42\n"), "{}", t.out);
-    let kinds: Vec<_> = mock.calls().iter().map(ferros_core::backend::mock::MockCall::kind).collect();
-    assert!(!kinds.contains(&MockCallKind::Detach), "{kinds:?}");
+    assert!(t.out.ends_with("detached from process 42\n"), "{}", t.out);
+    let calls = mock.calls();
+    let detaches: Vec<_> = calls
+        .iter()
+        .filter_map(|call| match call {
+            MockCall::Detach(mode) => Some(*mode),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(detaches, [DetachMode::Resume], "{calls:?}");
+    assert!(!calls.iter().any(|call| call.kind() == MockCallKind::Kill), "{calls:?}");
 }
 
 #[test]
@@ -875,8 +894,11 @@ fn every_command_returns_its_structured_payload()
     assert_eq!((interrupted.signal, interrupted.suppressed), (Some(2), Some(true)));
     assert_eq!(stop(ok(run("kill"))).reason, StopReason::Killed);
     assert!(matches!(ok(run("run")), Data::Launched(started) if started.pid == 42));
-    // Only an attached process detaches (`Quit` payload; tested in the detach tests).
-    assert_eq!(run("detach").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
+    // A CLI launch cannot be left stopped (its `Quit` payloads are in the detach tests).
+    assert_eq!(
+        run("detach --suspended").map_err(|error| error.0.code),
+        Err(ErrorCode::InvalidArgument)
+    );
     assert!(matches!(
         ok(run("quit")),
         Data::Quit(quit) if quit.action == ferros_protocol::payloads::QuitAction::Killed

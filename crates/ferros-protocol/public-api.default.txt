@@ -551,7 +551,7 @@ pub ferros_protocol::envelope::ResponseData::Status(ferros_protocol::payloads::S
 pub ferros_protocol::envelope::ResponseData::Stop(ferros_protocol::stop::Stop)
 pub ferros_protocol::envelope::ResponseData::ThreadSelected(ferros_protocol::payloads::ThreadSelected)
 pub ferros_protocol::envelope::ResponseData::ThreadsList(ferros_protocol::payloads::ThreadsList)
-pub ferros_protocol::envelope::ResponseData::ValueChildren(ferros_protocol::payloads::ValueChildren)
+pub ferros_protocol::envelope::ResponseData::ValueChildren(ferros_protocol::payloads::ValueChildrenPage)
 pub enum ferros_protocol::envelope::ResponseKind
 pub ferros_protocol::envelope::ResponseKind::Response
 pub struct ferros_protocol::envelope::ErrorEnvelope
@@ -928,11 +928,11 @@ pub ferros_protocol::payloads::ThreadsList::selected_thread: core::option::Optio
 pub ferros_protocol::payloads::ThreadsList::threads: alloc::vec::Vec<ferros_protocol::payloads::ThreadEntry>
 impl ferros_protocol::payloads::ThreadsList
 pub fn ferros_protocol::payloads::ThreadsList::new(&[ferros_core::types::process::ThreadId], core::option::Option<ferros_core::types::process::ThreadId>) -> Self
-pub struct ferros_protocol::payloads::ValueChildren
-pub ferros_protocol::payloads::ValueChildren::children: alloc::vec::Vec<ferros_protocol::variable::Variable>
-pub ferros_protocol::payloads::ValueChildren::handle: u64
-pub ferros_protocol::payloads::ValueChildren::start: usize
-pub ferros_protocol::payloads::ValueChildren::total: core::option::Option<usize>
+pub struct ferros_protocol::payloads::ValueChildrenPage
+pub ferros_protocol::payloads::ValueChildrenPage::children: alloc::vec::Vec<ferros_protocol::variable::Variable>
+pub ferros_protocol::payloads::ValueChildrenPage::handle: u64
+pub ferros_protocol::payloads::ValueChildrenPage::start: usize
+pub ferros_protocol::payloads::ValueChildrenPage::total: core::option::Option<usize>
 pub mod ferros_protocol::stop
 pub enum ferros_protocol::stop::FaultKind
 pub ferros_protocol::stop::FaultKind::Arithmetic
@@ -1143,7 +1143,7 @@ pub ferros_protocol::ResponseData::Status(ferros_protocol::payloads::Status)
 pub ferros_protocol::ResponseData::Stop(ferros_protocol::stop::Stop)
 pub ferros_protocol::ResponseData::ThreadSelected(ferros_protocol::payloads::ThreadSelected)
 pub ferros_protocol::ResponseData::ThreadsList(ferros_protocol::payloads::ThreadsList)
-pub ferros_protocol::ResponseData::ValueChildren(ferros_protocol::payloads::ValueChildren)
+pub ferros_protocol::ResponseData::ValueChildren(ferros_protocol::payloads::ValueChildrenPage)
 pub enum ferros_protocol::ResponseKind
 pub ferros_protocol::ResponseKind::Response
 #[non_exhaustive] pub enum ferros_protocol::StopReason

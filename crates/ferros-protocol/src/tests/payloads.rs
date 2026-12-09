@@ -8,7 +8,7 @@ use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointEventReason, BreakpointToggled, BreakpointsList, BuildIdInfo,
     Continued, ExitReason, Exited, FrameSelected, Globals, Help, HelpEntry, Image, ImageRole, ImagesList, Locals, Memory,
     Print, Quit, QuitAction, RegisterSet, RegisterValue, Started, State, StaticEntry, Status, ThreadEntry, ThreadSelected,
-    ThreadsList, ValueChildren,
+    ThreadsList, ValueChildrenPage,
 };
 use crate::stop::{Stop, StopReason};
 
@@ -310,7 +310,7 @@ fn values()
         ),
     );
     golden(
-        &ValueChildren {
+        &ValueChildrenPage {
             handle: 4,
             start: 0,
             total: Some(3),

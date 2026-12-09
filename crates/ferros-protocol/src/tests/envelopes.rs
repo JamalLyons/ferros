@@ -204,7 +204,7 @@ fn every_response_type()
     use super::payloads::{PENDING_JSON, pending_breakpoint};
     use crate::payloads::{
         Backtrace, BreakpointToggled, BreakpointsList, Globals, Help, HelpEntry, ImagesList, Locals, Memory, Print, Quit,
-        QuitAction, RegisterSet, RegisterValue, State, Status, ThreadEntry, ThreadSelected, ThreadsList, ValueChildren,
+        QuitAction, RegisterSet, RegisterValue, State, Status, ThreadEntry, ThreadSelected, ThreadsList, ValueChildrenPage,
     };
 
     let cases: Vec<(&str, ResponseData, &str, String)> = vec![
@@ -392,7 +392,7 @@ fn every_response_type()
         ),
         (
             "children",
-            ResponseData::ValueChildren(ValueChildren {
+            ResponseData::ValueChildren(ValueChildrenPage {
                 handle: 4,
                 start: 0,
                 total: None,

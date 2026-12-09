@@ -102,15 +102,6 @@ jobs:
     # synthetic eh_frame unwinder. Neither is gated on macOS.
     - name: Test backend_mock and unwind_eh_frame
       run: cargo test -p ferros-tests --test backend_mock --test unwind_eh_frame
-    # ferros-core's public API against both checked-in snapshots. Pinned to the
-    # cargo-public-api that made them (each snapshot's first line names it); the
-    # rust-toolchain.toml toolchain generates the listing, as locally.
-    - name: Install just and cargo-public-api
-      uses: taiki-e/install-action@v2.90.5
-      with:
-        tool: just,cargo-public-api@0.53.0
-    - name: Public API snapshot
-      run: just public-api
 
   macos:
     runs-on: macos-15
@@ -137,6 +128,16 @@ jobs:
         cargo clippy -p ferros-macos --target x86_64-apple-darwin --all-targets -- -D warnings
     - name: Check platform boundary
       run: just check-boundary
+    # Each public-API crate against both checked-in snapshots. Runs on macOS, where they
+    # are blessed: ferros-macos is gated to macOS and exposes no API on Linux. Pinned to
+    # the cargo-public-api that made them (each snapshot's first line names it); the
+    # rust-toolchain.toml toolchain generates the listing, as locally.
+    - name: Install cargo-public-api
+      uses: taiki-e/install-action@v2.90.5
+      with:
+        tool: cargo-public-api@0.53.0
+    - name: Public API snapshot
+      run: just public-api
     - name: Install cargo-nextest
       uses: taiki-e/install-action@v2.90.5
       with:

@@ -40,6 +40,7 @@ mod process_group;
 mod recording;
 mod repl_pty;
 mod replay;
+mod sdk;
 mod shared_lib_breakpoints;
 mod signal_tracing;
 mod single_step;

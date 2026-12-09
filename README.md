@@ -69,6 +69,7 @@ ferros/
 │   ├── ferros-utils/      # Shared utilities & structured logging
 │   ├── ferros-mir/        # MIR integration & analysis (reserved)
 │   ├── ferros-protocol/   # JSON contract v1 and DAP serde types
+│   ├── ferros-sdk/        # Host-native embedder facade (one-call Controller)
 │   └── ferros-ui/         # TUI (excluded from workspace while being rebuilt)
 ```
 

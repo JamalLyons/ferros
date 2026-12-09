@@ -7,6 +7,7 @@ members = [
     "crates/ferros-macos",
     "crates/ferros-mir",
     "crates/ferros-protocol",
+    "crates/ferros-sdk",
     "crates/ferros-tests",
     "crates/ferros-utils",
 ]

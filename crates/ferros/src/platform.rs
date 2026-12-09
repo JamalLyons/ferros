@@ -1,8 +1,9 @@
 //! Selection of the backend, object format, terminal signals and job control for the host operating system.
 //!
-//! `ferros-core` holds no OS-specific code, so the choice of backend is made here, in
-//! the binary. This module is the only place outside the platform crates (and the test
-//! crate) that switches on the target operating system.
+//! `ferros-core` holds no OS-specific code, so the CLI's OS-specific choices (entitlement
+//! checks, trace recording, terminal signals, and job control) live here. Host session
+//! and stdio-capture construction delegate to `ferros-sdk` (ADR 0002). This module is the
+//! only place in the `ferros` CLI crate that switches on the target operating system.
 
 use std::io;
 
@@ -54,48 +55,26 @@ pub fn create_session() -> ferros_core::Result<Session>
         if let Some(path) = std::env::var_os(RECORD_TRACE_ENV).filter(|value| !value.is_empty()) {
             let backend = ferros_macos::MacOSBackend::new()?;
             let recording = ferros_core::backend::record::RecordingBackend::to_file(backend, &path)?;
-            Ok(Session::new(Box::new(recording), ferros_macos::MachOFormat::shared())
-                .with_runtime(ferros_macos::MacOSRuntime::shared()))
-        } else {
-            ferros_macos::new_session()
+            return Ok(Session::new(Box::new(recording), ferros_macos::MachOFormat::shared())
+                .with_runtime(ferros_macos::MacOSRuntime::shared()));
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
-    {
-        Err(ferros_core::DebuggerError::Backend(ferros_core::BackendError::Unsupported(
-            format!("no debugger backend for platform: {}", std::env::consts::OS),
-        )))
-    }
+    ferros_sdk::native_session()
 }
 
 /// The capture of a launched program's stdout and stderr for the current operating
-/// system (`launch --capture-output`, and the future JSON and DAP modes).
+/// system (`launch --capture-output`, and the JSON and DAP modes).
 ///
-/// - macOS: `ferros_macos::PipeCapture`, two pipes per launch
-/// - any other OS: not implemented yet, returns an error
+/// Delegates to [`ferros_sdk::native_stdio_capture`].
 ///
 /// # Errors
 ///
-/// On any OS but macOS, an unsupported error naming the platform.
-#[cfg_attr(
-    target_os = "macos",
-    expect(clippy::unnecessary_wraps, reason = "fails on other operating systems")
-)]
+/// On any OS without stdio capture support, returns an unsupported error naming the
+/// platform.
 pub fn stdio_capture() -> io::Result<Box<dyn StdioCapture>>
 {
-    #[cfg(target_os = "macos")]
-    {
-        Ok(Box::new(ferros_macos::PipeCapture::new()))
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!("capturing program output is not supported on {}", std::env::consts::OS),
-        ))
-    }
+    ferros_sdk::native_stdio_capture()
 }
 
 /// Classify the current operating system's terminal signals for the command loop.

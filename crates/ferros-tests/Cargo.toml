@@ -13,6 +13,10 @@ categories = ["development-tools"]
 
 # The macOS debugger. The crate keeps building on other OSes because the harness and
 # symbol modules that use these are gated on macOS.
+[dependencies]
+# `fixture::Fixture::marker_location` returns a `BreakpointLocation` on every OS.
+ferros-core = { path = "../ferros-core" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # `record`: the harness records each launch's backend calls (`harness::trace`).
 ferros-core = { path = "../ferros-core", features = ["record"] }

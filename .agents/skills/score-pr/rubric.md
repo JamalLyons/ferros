@@ -73,3 +73,9 @@ When a reviewer catches a problem a passing score missed, add a rule here with a
 - Evidence: docs files changed with it (`pass`), or `review` with the changed front-end files. The reviewer runs `just docs-drift` and checks the claims the change touches.
 - N/A: no front-end change.
 - Origin: `docs-drift` skill.
+
+### R10: Doc claims true at head
+- Holds when: every changed sentence in a README, `docs/guide/` or `website/src/` that describes CLI, REPL, JSON, RPC, DAP or engine behavior is true of the code at the PR head. Applies whether or not code changed with it; R9 only covers docs that a front-end change should have touched.
+- Evidence: `review` with the changed doc files. The reviewer reads each behavioral claim the diff adds or rewrites and cites the code that confirms it (file and line), or fails the rule on one the code contradicts.
+- N/A: no README, `docs/guide/` or `website/src/` change.
+- Origin: PR #788 (a docs rewrite scored pass while `docs/guide/cli.md` said attach sessions capture program output; attach passes capture `false`).

@@ -615,6 +615,10 @@ fn non_selected_thread_can_be_inspected_and_stepped_by_thread_id()
     harness::run(|t| {
         let fixture = fixture!("threads");
         let mut d = t.launch_with_args(&fixture, &["0", "1"]);
+        // Without scheduler locking, `step_over_for` over a call and `step_out_for`
+        // resume peers while running to their return trap, allowing the other worker
+        // to exit and wake `main` from `join`. Lock peers so `main` must stay put.
+        d.set_scheduler_locking(true);
         let main = d.selected_thread().expect("main thread");
         start(&mut d, &fixture, "worker_body");
         while d

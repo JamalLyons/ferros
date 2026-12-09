@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use ferros_core::{Address, BreakpointId, BreakpointRequest, DebuggerError, Session, SessionState, StopEvent, ThreadId};
+use ferros_core::{Address, DebuggerError, LogicalBreakpointId, Session, SessionState, StopEvent, ThreadId};
 use ferros_tests::arm64::{Flow, NOP, TRAP, flow, sp_decrement};
 use ferros_tests::harness::{self, Spawned};
 use ferros_tests::symbols::function_address;
@@ -46,10 +46,10 @@ fn instruction_at(session: &mut Session, address: Address) -> u32
 }
 
 /// Add a software breakpoint at `address`.
-fn add(session: &mut Session, address: Address) -> BreakpointId
+fn add(session: &mut Session, address: Address) -> LogicalBreakpointId
 {
     session
-        .add_breakpoint(BreakpointRequest::Software { address })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
         .unwrap_or_else(|err| panic!("add_breakpoint at {address}: {err}"))
 }
 
@@ -85,9 +85,9 @@ fn pc_of(session: &mut Session, thread: ThreadId) -> Address
 }
 
 /// The hit count of breakpoint `id`.
-fn hits(session: &Session, id: BreakpointId) -> u64
+fn hits(session: &Session, id: LogicalBreakpointId) -> u64
 {
-    session.breakpoint_info(id).expect("breakpoint_info").hit_count
+    session.breakpoint(id).expect("breakpoint_info").hit_count
 }
 
 /// Resume and expect the process to exit with status 0 within [`STOP_TIMEOUT`].
@@ -170,7 +170,7 @@ fn breakpoint_writes_trap_and_remove_restores_original_bytes()
             "Session::read_memory shows the trap at {pc}"
         );
 
-        d.remove_breakpoint(id).expect("remove_breakpoint");
+        d.delete_breakpoint(id).expect("remove_breakpoint");
         assert_eq!(raw(&mut d, pc), original, "original bytes not restored at {pc}");
         assert_eq!(d.read_memory(pc, 4).expect("session read"), original);
         assert!(
@@ -426,12 +426,12 @@ fn write_memory_over_a_breakpoint_keeps_it_armed()
         d.write_memory(tick, &NOP).expect("write over the breakpoint");
         assert_eq!(raw(&mut d, tick), TRAP, "the write replaced the trap");
         assert_eq!(d.read_memory(tick, 4).expect("session read"), NOP, "the session view");
-        assert!(d.breakpoint_info(id).expect("breakpoint_info").enabled);
+        assert!(d.breakpoint(id).expect("breakpoint_info").enabled);
 
         run_to(&mut d, tick);
         assert_eq!(hits(&d, id), 1);
 
-        d.remove_breakpoint(id).expect("remove_breakpoint");
+        d.delete_breakpoint(id).expect("remove_breakpoint");
         assert_eq!(raw(&mut d, tick), NOP, "remove restored the stale original bytes");
 
         // Its code was changed: never run it on.
@@ -487,7 +487,7 @@ fn overlapping_breakpoint_is_refused()
         let id = add(&mut d, tick);
 
         let overlap = Address::from(tick.value() + 2);
-        let refused = d.add_breakpoint(BreakpointRequest::Software { address: overlap });
+        let refused = d.set_breakpoint(ferros_core::BreakpointLocation::Address(overlap));
         assert!(
             matches!(refused, Err(DebuggerError::InvalidArgument(_))),
             "an overlapping breakpoint at {overlap} was not refused: {refused:?}"
@@ -580,7 +580,7 @@ fn removing_the_breakpoint_at_the_stop_runs_to_completion()
         let id = add(&mut d, tick);
         run_to(&mut d, tick);
 
-        d.remove_breakpoint(id).expect("remove at the stop");
+        d.delete_breakpoint(id).expect("remove at the stop");
         assert_eq!(raw(&mut d, tick), original);
         run_to_exit(&mut d);
         assert!(d.wait_for_stdout("final count: 5", STOP_TIMEOUT), "stdout: {:?}", d.stdout());

@@ -17,7 +17,7 @@ fn resume_retries_failed_step_out_hook_cleanup()
     use ferros_core::runtime::ExitSource;
     use ferros_core::runtime::mock::MockRuntime;
     use ferros_core::types::Address;
-    use ferros_core::{BreakpointRequest, DebuggerError, SessionState};
+    use ferros_core::{DebuggerError, SessionState};
 
     const BASE: u64 = 0x2_0000_0000;
     const USER: Address = Address::new(BASE + 0x400);
@@ -45,7 +45,7 @@ fn resume_retries_failed_step_out_hook_cleanup()
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared()).with_runtime(runtime);
     session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
     let user = session
-        .add_breakpoint(BreakpointRequest::Software { address: USER })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(USER))
         .expect("add user breakpoint");
     session.disable_breakpoint(user).expect("disable user breakpoint");
 
@@ -73,6 +73,7 @@ fn resume_retries_failed_step_out_hook_cleanup()
     assert_eq!(breakpoints.len(), 1, "only the user breakpoint remains");
     assert_eq!(breakpoints[0].id, user);
     assert!(!breakpoints[0].enabled, "the user breakpoint is disabled again");
+    assert!(session.address_traps().is_empty(), "no trap remains armed");
 }
 
 fn step_out_with_failed_return_restore(mock: &MockBackend, queued: Option<MockStop>) -> Session
@@ -124,16 +125,14 @@ fn source_step_drops_queued_stop_at_line_return_trap_pending_cleanup()
 #[test]
 fn step_out_cleanup_preserves_a_new_low_level_breakpoint()
 {
-    use ferros_core::BreakpointRequest;
-
     let mock = returning_to_breakpoint();
     let mut session = step_out_with_failed_return_restore(&mock, None);
     let id = session
-        .add_breakpoint(BreakpointRequest::Software { address: BREAKPOINT })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
         .expect("claim the existing return trap");
     session.resume().expect("retry cleanup before continuing");
 
-    assert!(session.breakpoint_info(id).expect("claimed breakpoint survived").enabled);
+    assert!(session.breakpoint(id).expect("claimed breakpoint survived").enabled);
     assert_eq!(mock.peek_memory(BREAKPOINT, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
 }
 
@@ -149,7 +148,7 @@ fn step_out_cleanup_preserves_a_new_logical_breakpoint()
         .expect("claim the existing return trap");
     session.resume().expect("retry cleanup before continuing");
 
-    assert_eq!(session.logical_breakpoint_at(BREAKPOINT).map(|bp| bp.id), Some(logical));
+    assert_eq!(session.breakpoint_at(BREAKPOINT).map(|bp| bp.id), Some(logical));
     assert_eq!(
         mock.peek_memory(BREAKPOINT, 4),
         Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()),
@@ -201,7 +200,7 @@ fn step_out_drops_a_stale_trap_stop_queued_for_its_return_continue()
     assert_eq!(session.wait(None).unwrap(), Some(StopEvent::SingleStep { thread: THREAD }));
     assert_eq!(session.read_registers_for(THREAD).unwrap().pc, BREAKPOINT);
     assert_eq!(mock.script_len(), 0);
-    assert!(session.breakpoints().is_empty());
+    assert!(session.address_traps().is_empty());
 }
 
 /// #148: the first stop `start_line_step` drains can be another thread's, from a private
@@ -238,8 +237,6 @@ fn step_out_drops_another_threads_stale_trap_stop_queued_before_it()
 #[test]
 fn step_out_reports_a_real_breakpoint_stop_queued_for_its_return_continue()
 {
-    use ferros_core::BreakpointRequest;
-
     let other = ThreadId(2);
     let user = CALLEE + 16;
     let mut registers = arm64_registers();
@@ -249,7 +246,7 @@ fn step_out_reports_a_real_breakpoint_stop_queued_for_its_return_continue()
     session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
     session.select_thread(THREAD).expect("select the stepping thread");
     let id = session
-        .add_breakpoint(BreakpointRequest::Software { address: user })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(user))
         .expect("user breakpoint");
     step_out_interrupted_at_return_trap(
         &mock,
@@ -269,20 +266,18 @@ fn step_out_reports_a_real_breakpoint_stop_queued_for_its_return_continue()
         session.wait(None).unwrap(),
         Some(StopEvent::Breakpoint { thread: other, pc: user })
     );
-    assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 1);
+    assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 1);
     assert_eq!(mock.pending_len(), 0);
 }
 
 /// `step_out` from a user breakpoint at the stepping thread's pc, with another thread
 /// `other`: the step first steps `THREAD` off that breakpoint (resume 1), then issues the
 /// step's continue (resume 2) and runs to its return trap. Returns the breakpoint's id.
-fn step_out_from_a_user_breakpoint(mock: &MockBackend, session: &mut Session) -> ferros_core::BreakpointId
+fn step_out_from_a_user_breakpoint(mock: &MockBackend, session: &mut Session) -> ferros_core::LogicalBreakpointId
 {
-    use ferros_core::BreakpointRequest;
-
     session.select_thread(THREAD).expect("select the stepping thread");
     let id = session
-        .add_breakpoint(BreakpointRequest::Software { address: CALLEE })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(CALLEE))
         .expect("breakpoint at the pc");
     mock.script(
         MockStop::new(StopEvent::SingleStep { thread: THREAD })
@@ -329,7 +324,7 @@ fn step_out_from_a_breakpoint_drops_a_stale_trap_stop_that_refuses_its_continue(
         Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()),
         "re-armed"
     );
-    assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 0);
+    assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 0);
     assert_eq!(mock.script_len(), 0);
     assert_eq!(mock.pending_len(), 0);
 }
@@ -427,8 +422,6 @@ fn step_out_reports_a_program_trap_stop_queued_for_its_return_continue()
 #[test]
 fn step_out_drops_an_abandoned_steps_completion_that_refuses_its_continue()
 {
-    use ferros_core::BreakpointRequest;
-
     let mock = returning_to_breakpoint();
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
@@ -436,13 +429,13 @@ fn step_out_drops_an_abandoned_steps_completion_that_refuses_its_continue()
     // `resume` steps THREAD over the breakpoint at its pc; an interrupt is reported
     // first, so that step is abandoned and its completion is still to come.
     let id = session
-        .add_breakpoint(BreakpointRequest::Software { address: CALLEE })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(CALLEE))
         .expect("breakpoint at the pc");
     let cut = StopEvent::Interrupted { thread: Some(THREAD) };
     mock.script(MockStop::new(cut.clone()).expect_resume(ResumeRequest::step(THREAD)));
     session.resume().expect("step over the breakpoint");
     assert_eq!(session.wait(None).expect("wait"), Some(cut));
-    session.remove_breakpoint(id).expect("remove the breakpoint");
+    session.delete_breakpoint(id).expect("remove the breakpoint");
 
     mock.stop_before_next_resume(std::iter::once(MockStop::new(StopEvent::SingleStep { thread: THREAD })));
     script_return_trap(&mock, &mut session);

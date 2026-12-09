@@ -5,9 +5,9 @@ fn dropping_a_stopped_session_restores_every_trap()
 {
     let mock = process();
     let mut session = launched(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
-    let disabled = session.add_breakpoint(software(BP2)).expect("add second");
-    session.disable_breakpoint(disabled).expect("disable");
+    session.add_address_breakpoint(software(BP)).expect("add");
+    let disabled = session.add_address_breakpoint(software(BP2)).expect("add second");
+    session.disable_address_breakpoint(disabled).expect("disable");
     assert_eq!(mock.peek_memory(Address::new(BP), 4).expect("peek"), TRAP);
 
     drop(session);
@@ -108,7 +108,7 @@ fn assert_killed(session: &Session)
     assert_eq!(session.last_stop(), Some(&StopEvent::Killed { signal: SIGKILL }));
     assert_eq!(session.pid(), None);
     assert_eq!(session.selected_thread(), None);
-    assert!(session.breakpoints().is_empty());
+    assert!(session.address_traps().is_empty());
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn kill_while_stopped_exits_and_allows_relaunch()
 {
     let mock = process();
     let mut session = launched(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP)).expect("add");
     let _ = mock.take_calls();
 
     assert_eq!(session.kill().expect("kill"), StopEvent::Killed { signal: 9 });
@@ -135,7 +135,7 @@ fn kill_while_running_exits()
 {
     let mock = process();
     let mut session = launched(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP)).expect("add");
     session.resume().expect("resume");
     let _ = mock.take_calls();
 
@@ -149,12 +149,12 @@ fn kill_failure_leaves_state_and_breakpoints_unchanged()
 {
     let mock = process();
     let mut session = launched(&mock);
-    let id = session.add_breakpoint(software(BP)).expect("add");
+    let id = session.add_address_breakpoint(software(BP)).expect("add");
     mock.fail_next(MockCallKind::Kill, BackendError::PermissionDenied("no".into()));
     assert!(matches!(session.kill(), Err(DebuggerError::PermissionDenied(_))));
     assert_eq!(session.state(), SessionState::Stopped);
     assert_eq!(session.pid(), Some(ProcessId(42)));
-    assert!(session.breakpoint_info(id).expect("info").enabled);
+    assert!(session.address_breakpoint_info(id).expect("info").enabled);
     assert_eq!(peek(&mock, BP), TRAP);
 }
 
@@ -183,7 +183,7 @@ fn dropping_an_attached_stopped_session_restores_traps_then_detaches()
 {
     let mock = process();
     let mut session = attached(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP)).expect("add");
     let _ = mock.take_calls();
 
     drop(session);
@@ -198,7 +198,7 @@ fn dropping_an_attached_running_session_interrupts_restores_and_detaches()
 {
     let mock = process();
     let mut session = attached(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP)).expect("add");
     session.resume().expect("resume");
     let _ = mock.take_calls();
 
@@ -223,7 +223,7 @@ fn dropping_an_attached_running_session_without_a_stop_holds_the_target()
 {
     let mock = process();
     let mut session = attached(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP)).expect("add");
     session.resume().expect("resume");
     mock.fail_next(
         MockCallKind::Interrupt,
@@ -258,7 +258,7 @@ fn dropping_an_attached_running_session_drains_simultaneous_events_before_detach
         }),
     ]);
     let mut session = attached(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP)).expect("add");
     session.resume().expect("resume");
     // The interrupt raced the scripted stops; either way every event is drained.
     drop(session);

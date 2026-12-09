@@ -150,7 +150,7 @@ impl Session
             None => SiteOwner::Private,
         };
         let id = self.add_software_breakpoint(address)?;
-        self.enable_breakpoint(id)?;
+        self.enable_address_breakpoint(id)?;
         Ok((id, owner))
     }
 
@@ -161,12 +161,12 @@ impl Session
             return Ok(());
         };
         // An enabled logical breakpoint, panic trap, or image-load hook can claim the still-armed site while cleanup is pending.
-        if self.logical_breakpoint_at(address).is_some() || self.is_panic_trap(address) || self.is_image_load_trap(address) {
+        if self.breakpoint_at(address).is_some() || self.is_panic_trap(address) || self.is_image_load_trap(address) {
             return Ok(());
         }
         match owner {
-            SiteOwner::Private => self.remove_breakpoint(id)?,
-            SiteOwner::Disabled => self.disable_breakpoint(id)?,
+            SiteOwner::Private => self.remove_address_breakpoint(id)?,
+            SiteOwner::Disabled => self.disable_address_breakpoint(id)?,
             SiteOwner::User => {}
         }
         Ok(())

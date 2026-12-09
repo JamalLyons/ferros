@@ -13,17 +13,14 @@
 //!
 //! # Logical breakpoints
 //!
-//! On top of that address table, [`Session::set_breakpoint`] adds a *logical* breakpoint
-//! for a [`BreakpointLocation`] (a source line, a function name or an address). One
-//! logical breakpoint can resolve to several addresses (*sites*: inlined copies, generic
-//! instantiations), and is listed, counted, disabled and deleted as one. Each site is a
-//! software breakpoint in the address table; several logical breakpoints at one address
-//! share its trap, which stays inserted while any of them is enabled.
-//!
-//! The address table does not record which logical breakpoint created an entry, so a
-//! caller should not mix [`Session::add_breakpoint`] / [`Session::remove_breakpoint`]
-//! with logical breakpoints at the same address: deleting the logical breakpoint removes
-//! the trap, and removing the trap leaves the logical breakpoint without it.
+//! On top of that internal address table, [`Session::set_breakpoint`] adds a *logical*
+//! breakpoint for a [`BreakpointLocation`] (a source line, a function name or an
+//! address). One logical breakpoint can resolve to several addresses (*sites*: inlined
+//! copies, generic instantiations), and is listed, counted, disabled and deleted as one.
+//! Each site is a software breakpoint in the address table; several logical breakpoints
+//! at one address share its trap, which stays inserted while any of them is enabled.
+//! The raw address-trap table is crate-internal so callers cannot mix it with logical
+//! breakpoints.
 //!
 //! A logical breakpoint set while there is no process is *pending*. Every source
 //! breakpoint is resolved again when a process is launched or attached, at its first stop,
@@ -56,14 +53,16 @@
 //!
 //! - `---- Logical breakpoint types ----`: `LogicalBreakpointId`, `HitCondition`,
 //!   `LogicalBreakpoint`, `BreakpointHit`, `NO_PROCESS`.
-//! - `---- Address breakpoint table ----`: `Session` address-table operations
-//!   (`add_breakpoint`, `claim_site`, `remove_breakpoint`, `enable_breakpoint`,
-//!   `disable_breakpoint`, `restore_original`, `restore_all_traps`).
+//! - `---- Address breakpoint table ----`: crate-internal `Session` address-table
+//!   operations (`add_address_breakpoint`, `claim_site`, `remove_address_breakpoint`,
+//!   `enable_address_breakpoint`, `disable_address_breakpoint`, `address_traps`,
+//!   `restore_original`, `restore_all_traps`).
 //! - `---- Memory trap overlay ----`: `overlap`, `TrapOriginals`, `overlay_traps`,
 //!   `trap_originals`, `overlay_originals`, `write_through_breakpoints`.
-//! - `---- Logical breakpoints ----`: `Session` logical breakpoint operations
-//!   (`set_breakpoint`, `delete_breakpoint`, `enable_logical_breakpoint`,
-//!   `disable_logical_breakpoint`, `insert_sites`, `release_sites`).
+//! - `---- Logical breakpoints ----`: public `Session` breakpoint operations
+//!   (`set_breakpoint`, `delete_breakpoint`, `enable_breakpoint`, `disable_breakpoint`,
+//!   `breakpoints`, `breakpoint`, `breakpoint_at`, `breakpoint_hit`, `insert_sites`,
+//!   `release_sites`).
 //! - `---- BreakpointBuilder install ----`: `BreakpointBuilder::install`.
 
 use std::fmt;
@@ -241,7 +240,7 @@ impl Session
     /// architecture without trap support, [`DebuggerError::InvalidArgument`] if the trap
     /// would overlap another breakpoint's trap, or the backend's error from reading or
     /// writing memory (the table is then unchanged).
-    pub fn add_breakpoint(&mut self, request: BreakpointRequest) -> Result<BreakpointId>
+    pub(crate) fn add_address_breakpoint(&mut self, request: BreakpointRequest) -> Result<BreakpointId>
     {
         self.require_stopped()?;
         let address = match request {
@@ -326,7 +325,7 @@ impl Session
     /// [`DebuggerError::NotAttached`] with no process, [`DebuggerError::NotStopped`]
     /// while running, [`DebuggerError::BreakpointIdNotFound`] for an unknown id, or the
     /// backend's error from writing memory (the breakpoint then stays in the table).
-    pub fn remove_breakpoint(&mut self, id: BreakpointId) -> Result<()>
+    pub(crate) fn remove_address_breakpoint(&mut self, id: BreakpointId) -> Result<()>
     {
         self.require_stopped()?;
         let entry = self.entry(id)?.clone();
@@ -345,9 +344,8 @@ impl Session
     ///
     /// # Errors
     ///
-    /// As for [`remove_breakpoint`](Self::remove_breakpoint); on a failed write the
-    /// breakpoint stays disabled.
-    pub fn enable_breakpoint(&mut self, id: BreakpointId) -> Result<()>
+    /// As for `remove_address_breakpoint`; on a failed write the breakpoint stays disabled.
+    pub(crate) fn enable_address_breakpoint(&mut self, id: BreakpointId) -> Result<()>
     {
         self.require_stopped()?;
         if !self.entry(id)?.info.enabled {
@@ -376,9 +374,8 @@ impl Session
     ///
     /// # Errors
     ///
-    /// As for [`remove_breakpoint`](Self::remove_breakpoint); on a failed write the
-    /// breakpoint stays enabled.
-    pub fn disable_breakpoint(&mut self, id: BreakpointId) -> Result<()>
+    /// As for `remove_address_breakpoint`; on a failed write the breakpoint stays enabled.
+    pub(crate) fn disable_address_breakpoint(&mut self, id: BreakpointId) -> Result<()>
     {
         self.require_stopped()?;
         let entry = self.entry(id)?.clone();
@@ -390,21 +387,28 @@ impl Session
         Ok(())
     }
 
-    /// Public information about one breakpoint.
+    /// Information about one entry in the internal address-trap table.
     ///
     /// # Errors
     ///
     /// [`DebuggerError::NotAttached`] with no process, or
     /// [`DebuggerError::BreakpointIdNotFound`] for an unknown id.
-    pub fn breakpoint_info(&self, id: BreakpointId) -> Result<BreakpointInfo>
+    #[cfg(test)]
+    pub(crate) fn address_breakpoint_info(&self, id: BreakpointId) -> Result<BreakpointInfo>
     {
         self.require_process()?;
         self.breakpoints.info(id).ok_or(DebuggerError::BreakpointIdNotFound(id.raw()))
     }
 
-    /// Every breakpoint in the table, ordered by id. Empty when there is no process.
+    /// Every entry in the internal address-trap table, ordered by id. Empty when there is
+    /// no process.
+    ///
+    /// Test-only escape hatch, built only with the `test-util` feature, for verifying
+    /// that internal traps (step-over, return, exit, panic, image-load) were cleaned up
+    /// or shared as expected. Embedders use [`Session::breakpoints`].
+    #[cfg(any(test, feature = "test-util"))]
     #[must_use]
-    pub fn breakpoints(&self) -> Vec<BreakpointInfo>
+    pub fn address_traps(&self) -> Vec<BreakpointInfo>
     {
         let mut list = self.breakpoints.list();
         list.sort_by_key(|info| info.id.raw());
@@ -570,8 +574,9 @@ impl Session
     /// [`DebuggerError::NotStopped`] while running; [`DebuggerError::NotAttached`] for an
     /// address with no process; [`DebuggerError::SourceLookup`] for an ambiguous file, an
     /// unknown or ambiguous function, or a line with no code at or after it; the main
-    /// image's symbol-loading error; or an error inserting a trap (as for
-    /// [`add_breakpoint`](Self::add_breakpoint); traps already inserted are removed).
+    /// image's symbol-loading error; or an error inserting a trap (overlapping trap,
+    /// unsupported architecture, or memory read/write failure; traps already inserted are
+    /// removed).
     pub fn set_breakpoint(&mut self, location: BreakpointLocation) -> Result<LogicalBreakpointId>
     {
         self.set_breakpoint_with_condition(location, None)
@@ -692,7 +697,7 @@ impl Session
     /// [`DebuggerError::NotStopped`] while running, [`DebuggerError::BreakpointIdNotFound`]
     /// for an unknown id, the lookup error of a pending breakpoint, or an error inserting
     /// a trap; the breakpoint then stays disabled.
-    pub fn enable_logical_breakpoint(&mut self, id: LogicalBreakpointId) -> Result<()>
+    pub fn enable_breakpoint(&mut self, id: LogicalBreakpointId) -> Result<()>
     {
         self.require_not_running()?;
         let index = self.logical_index(id)?;
@@ -733,7 +738,7 @@ impl Session
     /// As for [`delete_breakpoint`](Self::delete_breakpoint): a failed write rolls back
     /// earlier sites and keeps the breakpoint enabled, unless rollback also fails, in
     /// which case logical owners of any unarmed site are marked disabled.
-    pub fn disable_logical_breakpoint(&mut self, id: LogicalBreakpointId) -> Result<()>
+    pub fn disable_breakpoint(&mut self, id: LogicalBreakpointId) -> Result<()>
     {
         self.require_not_running()?;
         let index = self.logical_index(id)?;
@@ -749,19 +754,25 @@ impl Session
         Ok(())
     }
 
-    /// Every logical breakpoint, ordered by id.
+    /// Every breakpoint, ordered by id.
     #[must_use]
-    pub fn logical_breakpoints(&self) -> &[LogicalBreakpoint]
+    pub fn breakpoints(&self) -> &[LogicalBreakpoint]
     {
         &self.logical
     }
 
-    /// The enabled logical breakpoint with the lowest id that has a site at `address`:
-    /// the one a breakpoint stop at `address` belongs to. When several enabled logical
-    /// breakpoints share `address`, one whose hit condition matches its current
-    /// `hit_count` is preferred.
+    /// Look up one breakpoint by id.
     #[must_use]
-    pub fn logical_breakpoint_at(&self, address: Address) -> Option<&LogicalBreakpoint>
+    pub fn breakpoint(&self, id: LogicalBreakpointId) -> Option<&LogicalBreakpoint>
+    {
+        self.logical.iter().find(|breakpoint| breakpoint.id == id)
+    }
+
+    /// The enabled breakpoint with the lowest id that has a site at `address`: the one a
+    /// breakpoint stop at `address` belongs to. When several enabled breakpoints share
+    /// `address`, one whose hit condition matches its current `hit_count` is preferred.
+    #[must_use]
+    pub fn breakpoint_at(&self, address: Address) -> Option<&LogicalBreakpoint>
     {
         self.logical
             .iter()
@@ -790,7 +801,7 @@ impl Session
         let (judged, condition_error) = self.judged_hit(*thread, *pc);
         let breakpoint = judged
             .and_then(|id| self.logical.iter().find(|breakpoint| breakpoint.id == id))
-            .or_else(|| self.logical_breakpoint_at(*pc))?;
+            .or_else(|| self.breakpoint_at(*pc))?;
         Some(BreakpointHit {
             id: breakpoint.id,
             thread: *thread,
@@ -908,12 +919,12 @@ impl Session
         }
         if result.is_err() {
             for id in added.into_iter().rev() {
-                if let Err(rollback_error) = self.remove_breakpoint(id) {
+                if let Err(rollback_error) = self.remove_address_breakpoint(id) {
                     tracing::warn!("could not roll back inserted breakpoint {}: {rollback_error}", id.raw());
                 }
             }
             for id in enabled.into_iter().rev() {
-                if let Err(rollback_error) = self.disable_breakpoint(id) {
+                if let Err(rollback_error) = self.disable_address_breakpoint(id) {
                     tracing::warn!("could not roll back re-enabled breakpoint {}: {rollback_error}", id.raw());
                 }
             }
@@ -1005,8 +1016,8 @@ impl BreakpointBuilder
 {
     /// Install the breakpoint using the configured options.
     ///
-    /// This method creates the breakpoint request and installs it with
-    /// [`Session::add_breakpoint`].
+    /// This method creates the breakpoint request and installs it in the session's
+    /// internal address-trap table.
     ///
     /// A hit count, condition, thread filter, or command is not honored by the
     /// breakpoint hit handler yet. If any is set, this returns an error before
@@ -1048,6 +1059,6 @@ impl BreakpointBuilder
     pub fn install(self, session: &mut Session) -> Result<BreakpointId>
     {
         let request = self.supported_request()?;
-        session.add_breakpoint(request)
+        session.add_address_breakpoint(request)
     }
 }

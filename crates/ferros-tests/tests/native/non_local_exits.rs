@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use ferros_core::{BreakpointRequest, Session, StopEvent};
+use ferros_core::{Session, StopEvent};
 use ferros_tests::{Fixture, fixture, harness};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -30,9 +30,9 @@ fn function(session: &mut Session) -> String
 fn finish_in_main(session: &mut Session, fixture: &Fixture)
 {
     assert!(
-        session.breakpoints().is_empty(),
+        session.address_traps().is_empty(),
         "private breakpoints leaked: {:?}",
-        session.breakpoints()
+        session.address_traps()
     );
     let after = session
         .set_breakpoint(fixture.marker_location("after_jump"))
@@ -104,7 +104,7 @@ fn a_handler_that_leaves_by_siglongjmp_gives_up_its_rendezvous()
         assert!(matches!(stop(&mut d), StopEvent::Signal { signal: 30, .. }));
         let pc = d.read_registers().expect("signal registers").pc;
         let original = d
-            .add_breakpoint(BreakpointRequest::Software { address: pc })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(pc))
             .expect("break at signal pc");
         let handler = d.set_breakpoint(fixture.marker_location("in_handler")).expect("in handler");
         d.resume_with_signal().expect("pass SIGUSR1 through step-resume");
@@ -118,12 +118,12 @@ fn a_handler_that_leaves_by_siglongjmp_gives_up_its_rendezvous()
             StopEvent::Breakpoint { thread, pc },
             "the second raise reaches the original breakpoint"
         );
-        assert_eq!(d.breakpoint_info(original).expect("original breakpoint").hit_count, 1);
-        d.remove_breakpoint(original).expect("remove original breakpoint");
+        assert_eq!(d.breakpoint(original).expect("original breakpoint").hit_count, 1);
+        d.delete_breakpoint(original).expect("remove original breakpoint");
         assert!(
-            d.breakpoints().is_empty(),
+            d.address_traps().is_empty(),
             "private breakpoints leaked: {:?}",
-            d.breakpoints()
+            d.address_traps()
         );
         d.resume().expect("finish");
         assert_eq!(stop(&mut d), StopEvent::Exited { code: 0 });

@@ -99,8 +99,6 @@ fn forwarding_continue_after_a_fault_passes_only_the_peers_signal()
 #[test]
 fn refused_step_out_keeps_a_signal_carried_for_another_thread()
 {
-    use ferros_core::BreakpointRequest;
-
     let other = ThreadId(2);
     let mut registers = arm64_registers();
     registers.pc = CALLEE + 32;
@@ -118,7 +116,7 @@ fn refused_step_out_keeps_a_signal_carried_for_another_thread()
     // The step over the breakpoint at THREAD's pc is cut short, so the signal meant for
     // the final continue is carried.
     session
-        .add_breakpoint(BreakpointRequest::Software { address: CALLEE })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(CALLEE))
         .expect("breakpoint at the pc");
     let cut = StopEvent::Interrupted { thread: Some(THREAD) };
     mock.script(MockStop::new(cut.clone()).expect_resume(ResumeRequest::step(THREAD)));
@@ -151,7 +149,6 @@ fn refused_step_out_keeps_a_signal_carried_for_another_thread()
 #[test]
 fn refused_step_over_keeps_a_stopped_handlers_rendezvous()
 {
-    use ferros_core::BreakpointRequest;
     use ferros_core::backend::ThreadAction;
 
     // `handler` is the thread whose signal handler stops; `stepper` later sits at the
@@ -181,10 +178,10 @@ fn refused_step_over_keeps_a_stopped_handlers_rendezvous()
     session.resume().expect("run to the signal");
     assert!(matches!(session.wait(None).expect("wait"), Some(StopEvent::Signal { .. })));
     let id = session
-        .add_breakpoint(BreakpointRequest::Software { address: original })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(original))
         .expect("breakpoint at the signal pc");
     let handler_bp = session
-        .add_breakpoint(BreakpointRequest::Software { address: in_handler })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(in_handler))
         .expect("breakpoint in the handler");
     let mut handler_registers = registers.clone();
     handler_registers.pc = in_handler;
@@ -206,7 +203,7 @@ fn refused_step_over_keeps_a_stopped_handlers_rendezvous()
         session.wait(None).expect("wait"),
         Some(StopEvent::Breakpoint { pc, .. }) if pc == in_handler
     ));
-    session.remove_breakpoint(handler_bp).expect("remove the handler breakpoint");
+    session.delete_breakpoint(handler_bp).expect("remove the handler breakpoint");
 
     // The other thread arrives at the original breakpoint; the step over it is refused.
     let mut at_original = session.read_registers_for(stepper).expect("registers");
@@ -242,7 +239,7 @@ fn refused_step_over_keeps_a_stopped_handlers_rendezvous()
     mock.script(MockStop::new(end.clone()).expect_resume(ResumeRequest::continue_all()));
     session.resume().expect("let the handler return");
     assert_eq!(session.wait(None).expect("wait"), Some(end));
-    assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 0);
+    assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 0);
     assert_eq!(mock.script_len(), 0);
 }
 
@@ -307,8 +304,6 @@ fn failed_step_instruction_keeps_the_threads_carried_signal()
 #[test]
 fn unstarted_step_over_elsewhere_keeps_a_stopped_handlers_rendezvous()
 {
-    use ferros_core::BreakpointRequest;
-
     for refused in [true, false] {
         let mock = handler_stopped_process();
         let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
@@ -319,7 +314,7 @@ fn unstarted_step_over_elsewhere_keeps_a_stopped_handlers_rendezvous()
         // nothing.
         let elsewhere = INTERRUPTED + 8;
         session
-            .add_breakpoint(BreakpointRequest::Software { address: elsewhere })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(elsewhere))
             .expect("breakpoint elsewhere");
         let mut at_elsewhere = session.read_registers_for(THREAD).expect("registers");
         at_elsewhere.pc = elsewhere;
@@ -367,7 +362,7 @@ fn unstarted_step_over_elsewhere_keeps_a_stopped_handlers_rendezvous()
         mock.script(MockStop::new(end.clone()).expect_resume(ResumeRequest::continue_all()));
         session.resume().expect("let the handler return");
         assert_eq!(session.wait(None).expect("wait"), Some(end), "refused: {refused}");
-        assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 0);
+        assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 0);
         assert_eq!(mock.script_len(), 0);
     }
 }
@@ -415,7 +410,7 @@ fn handler_return_continue_passes_a_signal_carried_from_a_deferred_resume()
     mock.script(MockStop::new(end.clone()).expect_resume(with_signal.clone()));
     assert_eq!(session.wait(None).expect("wait"), Some(end));
     assert_eq!(resumes(&mock), vec![ResumeRequest::step(HANDLER), with_signal]);
-    assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 0);
+    assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 0);
 
     mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
     session.resume_with_signal().expect("nothing is carried any more");
@@ -448,7 +443,7 @@ fn refused_step_over_final_continue_keeps_another_threads_signal()
     session.resume().expect("run to the signal");
     assert_eq!(session.wait(None).expect("wait"), Some(signal));
     session
-        .add_breakpoint(ferros_core::BreakpointRequest::Software { address: BREAKPOINT })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
         .expect("breakpoint at THREAD's pc");
 
     // Resume 1 steps THREAD over the breakpoint; the late stop races resume 2, the final

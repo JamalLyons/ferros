@@ -544,13 +544,6 @@ pub ferros_core::session::LogpointMessage::text: alloc::string::String
 pub ferros_core::session::LogpointMessage::thread: ferros_core::ThreadId
 pub struct ferros_core::session::Session
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::add_breakpoint(&mut self, ferros_core::breakpoints::BreakpointRequest) -> ferros_core::error::Result<ferros_core::breakpoints::BreakpointId>
-pub fn ferros_core::session::Session::breakpoint_info(&self, ferros_core::breakpoints::BreakpointId) -> ferros_core::error::Result<ferros_core::breakpoints::BreakpointInfo>
-pub fn ferros_core::session::Session::breakpoints(&self) -> alloc::vec::Vec<ferros_core::breakpoints::BreakpointInfo>
-pub fn ferros_core::session::Session::disable_breakpoint(&mut self, ferros_core::breakpoints::BreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::enable_breakpoint(&mut self, ferros_core::breakpoints::BreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::remove_breakpoint(&mut self, ferros_core::breakpoints::BreakpointId) -> ferros_core::error::Result<()>
-impl ferros_core::session::Session
 pub fn ferros_core::session::Session::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::session::Session::backend(&self) -> &dyn ferros_core::backend::Backend
 pub fn ferros_core::session::Session::last_stop(&self) -> core::option::Option<&ferros_core::StopEvent>
@@ -587,12 +580,13 @@ pub fn ferros_core::session::Session::break_on_panic(&self) -> bool
 pub fn ferros_core::session::Session::panic_origin(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<core::option::Option<(usize, ferros_core::SourcePosition)>>
 pub fn ferros_core::session::Session::set_break_on_panic(&mut self, bool) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::breakpoint(&self, ferros_core::LogicalBreakpointId) -> core::option::Option<&ferros_core::LogicalBreakpoint>
+pub fn ferros_core::session::Session::breakpoint_at(&self, ferros_core::Address) -> core::option::Option<&ferros_core::LogicalBreakpoint>
 pub fn ferros_core::session::Session::breakpoint_hit(&self) -> core::option::Option<ferros_core::BreakpointHit>
+pub fn ferros_core::session::Session::breakpoints(&self) -> &[ferros_core::LogicalBreakpoint]
 pub fn ferros_core::session::Session::delete_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::disable_logical_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::enable_logical_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::logical_breakpoint_at(&self, ferros_core::Address) -> core::option::Option<&ferros_core::LogicalBreakpoint>
-pub fn ferros_core::session::Session::logical_breakpoints(&self) -> &[ferros_core::LogicalBreakpoint]
+pub fn ferros_core::session::Session::disable_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::enable_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint(&mut self, ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 pub fn ferros_core::session::Session::set_breakpoint_hit_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_with_condition(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
@@ -1582,13 +1576,6 @@ pub fn ferros_core::ResumeRequest::with_signal(self, ferros_core::ThreadId, i32)
 pub fn ferros_core::ResumeRequest::with_thread(self, ferros_core::ThreadId, ferros_core::ThreadAction) -> Self
 pub struct ferros_core::Session
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::add_breakpoint(&mut self, ferros_core::breakpoints::BreakpointRequest) -> ferros_core::error::Result<ferros_core::breakpoints::BreakpointId>
-pub fn ferros_core::session::Session::breakpoint_info(&self, ferros_core::breakpoints::BreakpointId) -> ferros_core::error::Result<ferros_core::breakpoints::BreakpointInfo>
-pub fn ferros_core::session::Session::breakpoints(&self) -> alloc::vec::Vec<ferros_core::breakpoints::BreakpointInfo>
-pub fn ferros_core::session::Session::disable_breakpoint(&mut self, ferros_core::breakpoints::BreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::enable_breakpoint(&mut self, ferros_core::breakpoints::BreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::remove_breakpoint(&mut self, ferros_core::breakpoints::BreakpointId) -> ferros_core::error::Result<()>
-impl ferros_core::session::Session
 pub fn ferros_core::session::Session::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::session::Session::backend(&self) -> &dyn ferros_core::backend::Backend
 pub fn ferros_core::session::Session::last_stop(&self) -> core::option::Option<&ferros_core::StopEvent>
@@ -1625,12 +1612,13 @@ pub fn ferros_core::session::Session::break_on_panic(&self) -> bool
 pub fn ferros_core::session::Session::panic_origin(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<core::option::Option<(usize, ferros_core::SourcePosition)>>
 pub fn ferros_core::session::Session::set_break_on_panic(&mut self, bool) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::breakpoint(&self, ferros_core::LogicalBreakpointId) -> core::option::Option<&ferros_core::LogicalBreakpoint>
+pub fn ferros_core::session::Session::breakpoint_at(&self, ferros_core::Address) -> core::option::Option<&ferros_core::LogicalBreakpoint>
 pub fn ferros_core::session::Session::breakpoint_hit(&self) -> core::option::Option<ferros_core::BreakpointHit>
+pub fn ferros_core::session::Session::breakpoints(&self) -> &[ferros_core::LogicalBreakpoint]
 pub fn ferros_core::session::Session::delete_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::disable_logical_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::enable_logical_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_core::session::Session::logical_breakpoint_at(&self, ferros_core::Address) -> core::option::Option<&ferros_core::LogicalBreakpoint>
-pub fn ferros_core::session::Session::logical_breakpoints(&self) -> &[ferros_core::LogicalBreakpoint]
+pub fn ferros_core::session::Session::disable_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
+pub fn ferros_core::session::Session::enable_breakpoint(&mut self, ferros_core::LogicalBreakpointId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint(&mut self, ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>
 pub fn ferros_core::session::Session::set_breakpoint_hit_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_with_condition(&mut self, ferros_core::BreakpointLocation, core::option::Option<ferros_core::HitCondition>) -> ferros_core::error::Result<ferros_core::LogicalBreakpointId>

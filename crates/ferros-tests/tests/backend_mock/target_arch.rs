@@ -5,6 +5,7 @@
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
 
+use ferros_core::Session;
 #[cfg(target_os = "macos")]
 use ferros_core::arch::UndefinedReturnAddress;
 use ferros_core::arch::{Arch, Arm64};
@@ -14,7 +15,6 @@ use ferros_core::backend::mock::{MockBackend, MockStop, arm64_registers};
 use ferros_core::backend::{BackendResult, ImageRole, LaunchSpec, LoadedImage, StopEvent};
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat, MockObjectImage};
 use ferros_core::types::{Address, Architecture, BuildIdentity, Registers};
-use ferros_core::{BreakpointRequest, Session};
 
 use crate::helpers::*;
 
@@ -140,7 +140,7 @@ fn breakpoint_stops_use_the_backend_configured_arch()
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
     let id = session
-        .add_breakpoint(BreakpointRequest::Software { address: BREAKPOINT })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
         .expect("breakpoint");
     mock.script(
         MockStop::new(StopEvent::Breakpoint {
@@ -157,7 +157,7 @@ fn breakpoint_stops_use_the_backend_configured_arch()
             pc: BREAKPOINT,
         })
     );
-    assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 1);
+    assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 1);
 }
 
 /// The first CFI row leaves X3 alone. The caller's row uses it as a return address,

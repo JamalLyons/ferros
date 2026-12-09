@@ -13,7 +13,7 @@ use ferros_core::backend::LaunchSpec;
 use ferros_core::backend::record::{BackendCall, RecordingBackend, ReplayBackend, Trace, TraceLaunchSpec};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::{Session, SessionState};
-use ferros_macos::{MacOSBackend, MacOSRuntime, MachOFormat};
+use ferros_macos::{MacOSBackend, MacOSRuntime};
 use ferros_tests::{fixture, golden, harness};
 
 #[path = "../replay_common/scenario.rs"]
@@ -44,7 +44,7 @@ fn recorded_break_step_exit_replays_without_a_process()
         let tag = t.tag();
         let buffer = Buffer::default();
         let recording = RecordingBackend::new(MacOSBackend::new().expect("backend"), buffer.clone()).expect("recorder");
-        let mut session = Session::new(Box::new(recording), MachOFormat::shared()).with_runtime(MacOSRuntime::shared());
+        let mut session = Session::new(Box::new(recording), MockObjectFormat::shared()).with_runtime(MacOSRuntime::shared());
         let spec = LaunchSpec::new(fixture.path())
             .arg(tag.as_str())
             .stdout(ferros_core::backend::StdioSpec::Null)

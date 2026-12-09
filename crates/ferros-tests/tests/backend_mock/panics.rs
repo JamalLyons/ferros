@@ -190,17 +190,17 @@ fn user_breakpoint_on_panic_entry_delete_and_disarm_leaves_no_leak()
     let stop = session.wait(None).expect("wait").expect("stop");
     assert!(matches!(stop, StopEvent::Panic { .. }));
     assert!(
-        session.logical_breakpoints().iter().all(|bp| bp.hit_count == 0),
+        session.breakpoints().iter().all(|bp| bp.hit_count == 0),
         "panic stop must not record a user breakpoint hit"
     );
     assert!(
-        session.breakpoints().iter().all(|bp| bp.hit_count == 0),
+        session.address_traps().iter().all(|bp| bp.hit_count == 0),
         "panic stop must not record a low-level breakpoint hit"
     );
 
     // Disable both user breakpoints -> owner transitions User -> Disabled while trap stays armed.
-    session.disable_logical_breakpoint(first).expect("disable first");
-    session.disable_logical_breakpoint(second).expect("disable second");
+    session.disable_breakpoint(first).expect("disable first");
+    session.disable_breakpoint(second).expect("disable second");
     assert_eq!(
         mock.peek_memory(Address::new(PANIC_ENTRY), 4).expect("entry bytes"),
         arch::Arm64::TRAP_INSTRUCTION
@@ -219,43 +219,48 @@ fn user_breakpoint_on_panic_entry_delete_and_disarm_leaves_no_leak()
     session.set_break_on_panic(false).expect("disarm");
     assert_eq!(mock.peek_memory(Address::new(PANIC_ENTRY), 4).expect("entry bytes"), NOP);
     assert!(
-        session.breakpoints().is_empty(),
+        session.address_traps().is_empty(),
         "no leaked breakpoint entry after disarming: {:?}",
-        session.breakpoints()
+        session.address_traps()
     );
 }
 
 #[test]
 fn remove_breakpoint_on_panic_hook_id_rearms_on_sync()
 {
+    use ferros_core::backend::BackendError;
+    use ferros_core::backend::mock::MockCallKind;
+
     let mock = panic_mock();
     let runtime = MockRuntime::new().with_panic_entry(PANIC_SYMBOL).into_shared();
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared()).with_runtime(runtime);
     session.launch(&LaunchSpec::new("/mock/prog")).expect("launch");
     session.set_break_on_panic(true).expect("arm");
 
-    let initial = session.breakpoints();
+    let initial = session.address_traps();
     assert_eq!(initial.len(), 1);
-    let hook_id = initial[0].id;
+    assert!(initial[0].enabled);
 
-    // Low-level remove_breakpoint removes the table entry and restores NOP.
-    session.remove_breakpoint(hook_id).expect("remove hook id");
+    // A failed detach restores traps and marks them disabled without ending the session.
+    mock.fail_next(MockCallKind::Detach, BackendError::PermissionDenied("detach refused".into()));
+    session.detach().expect_err("detach fails");
     assert_eq!(mock.peek_memory(Address::new(PANIC_ENTRY), 4).expect("entry bytes"), NOP);
+    assert!(!session.address_traps()[0].enabled);
 
-    // Re-arming notices the removed id, re-takes the site with a new id, and plants the trap.
+    // Re-arming notices the disabled trap and plants it again.
     session.set_break_on_panic(true).expect("re-arm");
     assert_eq!(
         mock.peek_memory(Address::new(PANIC_ENTRY), 4).expect("entry bytes"),
         arch::Arm64::TRAP_INSTRUCTION
     );
-    let rearmed = session.breakpoints();
+    let rearmed = session.address_traps();
     assert_eq!(rearmed.len(), 1);
-    assert_ne!(rearmed[0].id, hook_id);
+    assert!(rearmed[0].enabled);
 
-    // Disarm uses the updated id and cleans up completely.
+    // Disarm cleans up completely.
     session.set_break_on_panic(false).expect("disarm");
     assert_eq!(mock.peek_memory(Address::new(PANIC_ENTRY), 4).expect("entry bytes"), NOP);
-    assert!(session.breakpoints().is_empty());
+    assert!(session.address_traps().is_empty());
 }
 
 #[test]
@@ -332,7 +337,7 @@ fn failed_delete_rollback_keeps_panic_hook_owner_intact()
         .set_breakpoint(BreakpointLocation::Function("multi".into()))
         .expect("two-site logical bp");
     assert_eq!(
-        session.logical_breakpoints()[0]
+        session.breakpoints()[0]
             .sites
             .iter()
             .map(|site| site.address)
@@ -402,7 +407,7 @@ fn unloaded_library_drops_stale_panic_hook()
         mock.peek_memory(Address::new(LIB_PANIC), 4).expect("lib entry bytes"),
         arch::Arm64::TRAP_INSTRUCTION
     );
-    assert_eq!(session.breakpoints().len(), 2);
+    assert_eq!(session.address_traps().len(), 2);
 
     // Simulate dlclose: remove the library from the image list, then take a stop so
     // sync_panic_hooks runs and prunes the unloaded hook.
@@ -415,13 +420,13 @@ fn unloaded_library_drops_stale_panic_hook()
     let _ = session.wait(None).expect("wait");
 
     assert_eq!(
-        session.breakpoints().len(),
+        session.address_traps().len(),
         1,
         "stale hook from unloaded library must be dropped"
     );
     session.set_break_on_panic(false).expect("disarm remaining");
     assert_eq!(mock.peek_memory(Address::new(PANIC_ENTRY), 4).expect("main entry"), NOP);
-    assert!(session.breakpoints().is_empty());
+    assert!(session.address_traps().is_empty());
 }
 
 #[test]
@@ -435,7 +440,7 @@ fn failed_image_listing_at_a_stop_keeps_panic_hooks_and_restores_on_disarm()
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared()).with_runtime(runtime);
     session.launch(&LaunchSpec::new("/mock/prog")).expect("launch");
     session.set_break_on_panic(true).expect("arm");
-    assert_eq!(session.breakpoints().len(), 1);
+    assert_eq!(session.address_traps().len(), 1);
 
     mock.script(MockStop::new(StopEvent::Signal {
         thread: THREAD,
@@ -451,7 +456,7 @@ fn failed_image_listing_at_a_stop_keeps_panic_hooks_and_restores_on_disarm()
     );
     let _ = session.wait(None).expect("wait");
     assert!(
-        session.breakpoints().len() == 1,
+        session.address_traps().len() == 1,
         "a failed image listing must not drop the panic hook"
     );
 
@@ -465,7 +470,7 @@ fn failed_image_listing_at_a_stop_keeps_panic_hooks_and_restores_on_disarm()
     let _ = session.wait(None).expect("wait");
     session.set_break_on_panic(false).expect("disarm");
     assert_eq!(mock.peek_memory(Address::new(PANIC_ENTRY), 4).expect("entry bytes"), NOP);
-    assert!(session.breakpoints().is_empty());
+    assert!(session.address_traps().is_empty());
 }
 
 #[test]

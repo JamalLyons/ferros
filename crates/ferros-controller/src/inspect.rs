@@ -129,9 +129,7 @@ pub(super) fn set_breakpoint_with_condition(
 {
     let id = session.set_breakpoint_with_condition(location, hit_condition)?;
     session
-        .logical_breakpoints()
-        .iter()
-        .find(|breakpoint| breakpoint.id == id)
+        .breakpoint(id)
         .cloned()
         .ok_or_else(|| DebuggerError::Io(std::io::Error::other("the new breakpoint disappeared")))
 }
@@ -145,9 +143,7 @@ pub(super) fn set_breakpoint_hit_condition(
 {
     session.set_breakpoint_hit_condition(id, condition)?;
     session
-        .logical_breakpoints()
-        .iter()
-        .find(|breakpoint| breakpoint.id == id)
+        .breakpoint(id)
         .cloned()
         .ok_or_else(|| DebuggerError::Io(std::io::Error::other("the breakpoint disappeared")))
 }
@@ -184,9 +180,7 @@ pub(super) fn update_breakpoint(
 {
     update(session)?;
     session
-        .logical_breakpoints()
-        .iter()
-        .find(|breakpoint| breakpoint.id == id)
+        .breakpoint(id)
         .cloned()
         .ok_or_else(|| DebuggerError::Io(std::io::Error::other("the breakpoint disappeared")))
 }

@@ -64,7 +64,7 @@ fn attach_with_an_unreached_trap(backend: MacOSBackend, pid: ProcessId) -> (Sess
         })
         .expect("set breakpoint");
     let site = session
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .and_then(|breakpoint| breakpoint.sites.first())

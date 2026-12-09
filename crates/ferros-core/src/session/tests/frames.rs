@@ -118,8 +118,8 @@ fn handler_return_resume_clears_a_frame_selected_after_the_peer_stop()
 {
     let mock = framed_process();
     let mut session = launched(&mock);
-    session.add_breakpoint(software(BP)).expect("breakpoint");
-    session.add_breakpoint(software(BP2)).expect("peer breakpoint");
+    session.add_address_breakpoint(software(BP)).expect("breakpoint");
+    session.add_address_breakpoint(software(BP2)).expect("peer breakpoint");
     session.write_registers_for(T1, &framed_registers(BP)).expect("registers");
     session.last_stop = Some(StopEvent::Signal { thread: T1, signal: 11 });
 

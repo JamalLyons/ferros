@@ -4,7 +4,7 @@ fn at_breakpoint() -> (MockBackend, Session, BreakpointId)
 {
     let mock = process();
     let mut session = launched(&mock);
-    let id = session.add_breakpoint(software(BP)).unwrap();
+    let id = session.add_address_breakpoint(software(BP)).unwrap();
     session.write_registers_for(T1, &regs_at(BP)).unwrap();
     let _ = mock.take_calls();
     (mock, session, id)
@@ -49,7 +49,7 @@ fn step_over_is_hidden_and_hits_are_only_real_events()
         })
     );
     assert_eq!(peek(&mock, BP), TRAP);
-    assert_eq!(session.breakpoint_info(id).unwrap().hit_count, 1);
+    assert_eq!(session.address_breakpoint_info(id).unwrap().hit_count, 1);
     let calls: Vec<_> = mock
         .calls()
         .into_iter()
@@ -76,7 +76,7 @@ fn step_over_is_hidden_and_hits_are_only_real_events()
 fn two_threads_step_over_serially_in_thread_order()
 {
     let (mock, mut session, _) = at_breakpoint();
-    session.add_breakpoint(software(BP2)).unwrap();
+    session.add_address_breakpoint(software(BP2)).unwrap();
     session.write_registers_for(T2, &regs_at(BP2)).unwrap();
     step(&mock, T1, BP + 4, ResumeRequest::step(T1));
     step(&mock, T2, BP2 + 4, ResumeRequest::step(T2));
@@ -92,7 +92,7 @@ fn two_threads_step_over_serially_in_thread_order()
 fn consecutive_breakpoints_hit_in_order_on_each_pass()
 {
     let (mock, mut session, a) = at_breakpoint();
-    let b = session.add_breakpoint(software(BP + 4)).unwrap();
+    let b = session.add_address_breakpoint(software(BP + 4)).unwrap();
     for _ in 0..2 {
         step(&mock, T1, BP + 4, ResumeRequest::step(T1));
         hit(&mock, BP + 4);
@@ -117,8 +117,8 @@ fn consecutive_breakpoints_hit_in_order_on_each_pass()
             })
         );
     }
-    assert_eq!(session.breakpoint_info(a).unwrap().hit_count, 2);
-    assert_eq!(session.breakpoint_info(b).unwrap().hit_count, 2);
+    assert_eq!(session.address_breakpoint_info(a).unwrap().hit_count, 2);
+    assert_eq!(session.address_breakpoint_info(b).unwrap().hit_count, 2);
 }
 
 #[test]
@@ -127,9 +127,9 @@ fn disabled_and_removed_breakpoints_are_not_stepped_over()
     for remove in [false, true] {
         let (mock, mut session, id) = at_breakpoint();
         if remove {
-            session.remove_breakpoint(id).unwrap();
+            session.remove_address_breakpoint(id).unwrap();
         } else {
-            session.disable_breakpoint(id).unwrap();
+            session.disable_address_breakpoint(id).unwrap();
         }
         hit(&mock, BP2);
         session.resume().unwrap();
@@ -149,7 +149,7 @@ fn instruction_step_reports_completion_at_breakpoint_and_plain_pc()
     for breakpoint in [false, true] {
         let (mock, mut session, id) = at_breakpoint();
         if !breakpoint {
-            session.remove_breakpoint(id).unwrap();
+            session.remove_address_breakpoint(id).unwrap();
         }
         step(&mock, T1, BP + 4, ResumeRequest::step(T1));
         session.step_instruction(T1).unwrap();
@@ -304,7 +304,7 @@ fn passed_signal_moves_only_to_its_own_step()
 fn memory_reads_overlay_partial_and_multiple_traps()
 {
     let (mock, mut session, _) = at_breakpoint();
-    session.add_breakpoint(software(BP + 4)).unwrap();
+    session.add_address_breakpoint(software(BP + 4)).unwrap();
     for (address, len) in [(BP - 1, 2), (BP + 1, 2), (BP + 3, 3), (BP - 1, 10), (BP + 7, 2)] {
         assert_eq!(
             session.read_memory(Address::new(address), len).unwrap(),
@@ -320,8 +320,8 @@ fn memory_reads_overlay_partial_and_multiple_traps()
 fn writes_preserve_armed_traps_and_update_disabled_originals_atomically()
 {
     let (mock, mut session, a) = at_breakpoint();
-    let b = session.add_breakpoint(software(BP + 4)).unwrap();
-    session.disable_breakpoint(b).unwrap();
+    let b = session.add_address_breakpoint(software(BP + 4)).unwrap();
+    session.disable_address_breakpoint(b).unwrap();
     let data = vec![77; 8];
     mock.fail_next(
         MockCallKind::WriteMemory,
@@ -334,11 +334,11 @@ fn writes_preserve_armed_traps_and_update_disabled_originals_atomically()
     assert_eq!(session.read_memory(Address::new(BP), 4).unwrap(), original(BP));
     session.write_memory(Address::new(BP + 1), &data).unwrap();
     assert_eq!(peek(&mock, BP), TRAP);
-    session.enable_breakpoint(b).unwrap();
+    session.enable_address_breakpoint(b).unwrap();
     assert_eq!(peek(&mock, BP + 4), TRAP);
-    session.disable_breakpoint(b).unwrap();
+    session.disable_address_breakpoint(b).unwrap();
     assert_eq!(peek(&mock, BP + 4), vec![77; 4]);
-    session.remove_breakpoint(a).unwrap();
+    session.remove_address_breakpoint(a).unwrap();
     assert_eq!(peek(&mock, BP), vec![8, 77, 77, 77]);
 }
 
@@ -387,8 +387,8 @@ fn drop_attached_with_active_plan_restores_all_originals()
     let mock = process();
     let mut session = session(&mock);
     session.attach(ProcessId(42)).unwrap();
-    session.add_breakpoint(software(BP)).unwrap();
-    session.add_breakpoint(software(BP2)).unwrap();
+    session.add_address_breakpoint(software(BP)).unwrap();
+    session.add_address_breakpoint(software(BP2)).unwrap();
     session.write_registers_for(T1, &regs_at(BP)).unwrap();
     session.resume().unwrap();
     drop(session);
@@ -431,7 +431,7 @@ fn rearm_failure_disables_breakpoint_and_stops_session()
     assert!(session.wait(None).is_err());
     assert_eq!(session.state(), SessionState::Stopped);
     assert!(session.last_stop().is_none());
-    assert!(!session.breakpoint_info(id).unwrap().enabled);
+    assert!(!session.address_breakpoint_info(id).unwrap().enabled);
     assert_eq!(peek(&mock, BP), original(BP));
 }
 
@@ -477,7 +477,7 @@ fn event_reported_with_the_internal_step_is_not_skipped()
     let (mock, mut session, _) = at_breakpoint();
     // A real trap at T2's stop: a breakpoint stop with no trap in memory is a stale one
     // (see `stale_trap`), which the drain after the internal step drops (#158).
-    session.add_breakpoint(software(BP2)).unwrap();
+    session.add_address_breakpoint(software(BP2)).unwrap();
     mock.script_simultaneous([
         MockStop::new(StopEvent::SingleStep { thread: T1 })
             .set_pc(T1, Address::new(BP + 4))
@@ -647,7 +647,7 @@ fn refused_step_off_a_breakpoint_on_a_dying_target_reports_its_death()
     assert_eq!(session.state(), SessionState::Running);
     assert!(session.step_plan.is_none(), "the refused step left no plan");
     assert!(
-        !session.breakpoint_info(id).unwrap().enabled,
+        !session.address_breakpoint_info(id).unwrap().enabled,
         "the trap that could not go back is disabled"
     );
     assert_eq!(session.wait(None).unwrap(), Some(StopEvent::Exited { code: 4 }));
@@ -775,7 +775,7 @@ fn conditional_breakpoint_swallows_non_matching_hit_and_reports_concurrent_stop(
         })
     );
 
-    let list = session.logical_breakpoints();
+    let list = session.breakpoints();
     assert_eq!(list.iter().find(|bp| bp.id == bp1).unwrap().hit_count, 1);
     assert_eq!(list.iter().find(|bp| bp.id == bp2).unwrap().hit_count, 1);
     assert_eq!(session.state(), SessionState::Stopped);
@@ -811,10 +811,7 @@ fn interrupt_racing_swallowed_conditional_breakpoint_stops_with_interrupted()
         session.wait(None).expect("wait"),
         Some(StopEvent::Interrupted { thread: Some(T1) })
     );
-    assert_eq!(
-        session.logical_breakpoints().iter().find(|b| b.id == bp).unwrap().hit_count,
-        1
-    );
+    assert_eq!(session.breakpoints().iter().find(|b| b.id == bp).unwrap().hit_count, 1);
     assert_eq!(peek(&mock, BP), TRAP);
 }
 

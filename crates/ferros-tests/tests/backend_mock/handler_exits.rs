@@ -76,9 +76,7 @@ fn handler_peer_stop(session: &mut Session, trap: PeerTrap) -> MockStop
         PeerTrap::Stale => stop,
         PeerTrap::Armed => {
             session
-                .add_breakpoint(ferros_core::BreakpointRequest::Software {
-                    address: HANDLER_PEER_SITE,
-                })
+                .set_breakpoint(ferros_core::BreakpointLocation::Address(HANDLER_PEER_SITE))
                 .expect("breakpoint at the peer's stop");
             stop
         }
@@ -145,7 +143,7 @@ fn handler_return_reports_a_real_trap_stop_reported_with_it()
         assert_eq!(session.wait(None).expect("wait"), Some(reported), "{trap:?}");
         assert_eq!(resumes(&mock), vec![ResumeRequest::continue_all()], "{trap:?}");
         assert_eq!(session.state(), SessionState::Stopped);
-        assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 0);
+        assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 0);
         assert_eq!(mock.pending_len(), 0);
     }
 }
@@ -257,7 +255,7 @@ fn handler_continue_reports_a_real_trap_stop_that_refuses_it()
         );
         assert_eq!(mock.peek_memory(INTERRUPTED, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
         assert_eq!(session.state(), SessionState::Stopped);
-        assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 0);
+        assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 0);
         assert_eq!(mock.script_len(), 0);
         assert_eq!(mock.pending_len(), 0);
     }
@@ -349,7 +347,7 @@ fn handler_exit_reports_a_real_trap_stop_reported_with_it()
         assert_eq!(session.wait(None).expect("wait"), Some(reported), "{trap:?}");
         assert_eq!(resumes(&mock), vec![ResumeRequest::continue_all()], "{trap:?}");
         assert_eq!(session.state(), SessionState::Stopped);
-        assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 0);
+        assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 0);
         assert_eq!(mock.pending_len(), 0);
     }
 }
@@ -418,7 +416,7 @@ fn handler_exit_step_reports_a_real_trap_stop_that_refuses_it()
             "{trap:?}: the refused exit step was not issued again"
         );
         assert_eq!(session.state(), SessionState::Stopped);
-        assert_eq!(session.breakpoint_info(id).expect("breakpoint").hit_count, 0);
+        assert_eq!(session.breakpoint(id).expect("breakpoint").hit_count, 0);
         assert_eq!(mock.script_len(), 0);
         assert_eq!(mock.pending_len(), 0);
     }
@@ -433,8 +431,6 @@ fn handler_exit_step_reports_a_real_trap_stop_that_refuses_it()
 #[test]
 fn handler_continue_drops_an_abandoned_steps_completion_that_refuses_it()
 {
-    use ferros_core::BreakpointRequest;
-
     let mock = handler_stopped_process();
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     session
@@ -444,7 +440,7 @@ fn handler_continue_drops_an_abandoned_steps_completion_that_refuses_it()
 
     let elsewhere = INTERRUPTED + 8;
     session
-        .add_breakpoint(BreakpointRequest::Software { address: elsewhere })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(elsewhere))
         .expect("breakpoint elsewhere");
     let mut at_elsewhere = session.read_registers_for(THREAD).expect("registers");
     at_elsewhere.pc = elsewhere;
@@ -480,8 +476,6 @@ fn handler_continue_drops_an_abandoned_steps_completion_that_refuses_it()
 #[test]
 fn handler_continue_consumes_a_fresh_step_of_the_previously_stepped_thread()
 {
-    use ferros_core::BreakpointRequest;
-
     let mock = handler_stopped_process();
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     session
@@ -491,7 +485,7 @@ fn handler_continue_consumes_a_fresh_step_of_the_previously_stepped_thread()
 
     let address = HANDLER_PEER_SITE;
     session
-        .add_breakpoint(BreakpointRequest::Software { address })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
         .expect("peer breakpoint");
     let peer_breakpoint = StopEvent::Breakpoint {
         thread: THREAD,
@@ -604,8 +598,6 @@ fn step_out_arms_the_replacement_exit_images_entry()
 #[test]
 fn handler_exit_step_consumes_a_fresh_step_of_the_previously_stepped_thread()
 {
-    use ferros_core::BreakpointRequest;
-
     let mock = handler_stopped_with_long_jump();
     let mut session = exit_session(&mock);
     session.launch(&LaunchSpec::new("scripted-exit-fresh-step")).expect("launch");
@@ -613,9 +605,7 @@ fn handler_exit_step_consumes_a_fresh_step_of_the_previously_stepped_thread()
 
     // The handler is stopped at a breakpoint that stays: the continue steps it off first.
     session
-        .add_breakpoint(BreakpointRequest::Software {
-            address: INTERRUPTED + 32,
-        })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(INTERRUPTED + 32))
         .expect("breakpoint at the handler's stop");
 
     // The handler's step is cut short by its hit of the exit trap, so that step is
@@ -706,7 +696,7 @@ fn resume_retries_a_failed_handler_exit_hook_release()
     );
     assert!(
         session
-            .breakpoints()
+            .address_traps()
             .iter()
             .all(|info| info.address != LONG_JUMP || info.kind != BreakpointKind::Software),
         "the private exit trap left the table"
@@ -764,11 +754,9 @@ fn source_step_drops_queued_stop_at_handler_hook_pending_cleanup()
 #[test]
 fn handler_exit_cleanup_preserves_a_new_low_level_breakpoint()
 {
-    use ferros_core::BreakpointRequest;
-
     let (mock, mut session, original) = handler_return_with_failed_exit_restore();
     let id = session
-        .add_breakpoint(BreakpointRequest::Software { address: LONG_JUMP })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(LONG_JUMP))
         .expect("claim the existing exit hook");
     let hit = StopEvent::Breakpoint {
         thread: THREAD,
@@ -782,11 +770,11 @@ fn handler_exit_cleanup_preserves_a_new_low_level_breakpoint()
     );
     session.resume().expect("retry cleanup before continuing");
 
-    assert!(session.breakpoint_info(id).expect("claimed breakpoint survived").enabled);
+    assert!(session.breakpoint(id).expect("claimed breakpoint survived").enabled);
     assert_eq!(mock.peek_memory(LONG_JUMP, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
     assert_eq!(session.wait(None).expect("report the breakpoint"), Some(hit));
-    assert_eq!(session.breakpoint_info(id).expect("claimed breakpoint").hit_count, 1);
-    session.remove_breakpoint(id).expect("remove the claimed breakpoint");
+    assert_eq!(session.breakpoint(id).expect("claimed breakpoint").hit_count, 1);
+    session.delete_breakpoint(id).expect("remove the claimed breakpoint");
     assert_eq!(mock.peek_memory(LONG_JUMP, 4), Ok(original));
 }
 
@@ -800,7 +788,7 @@ fn handler_exit_cleanup_preserves_a_new_logical_breakpoint()
     mock.script(handler_step_off());
     session.resume().expect("retry cleanup before continuing");
 
-    assert_eq!(session.logical_breakpoint_at(LONG_JUMP).map(|bp| bp.id), Some(logical));
+    assert_eq!(session.breakpoint_at(LONG_JUMP).map(|bp| bp.id), Some(logical));
     assert_eq!(
         mock.peek_memory(LONG_JUMP, 4),
         Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()),
@@ -836,11 +824,11 @@ fn resume_retries_failed_rollback_of_partially_armed_handler_exit_hooks()
 
     // Give up the rendezvous so the next continue needs no new exit hooks.
     session
-        .remove_breakpoint(rendezvous)
+        .delete_breakpoint(rendezvous)
         .expect("remove the handler's return trap");
     mock.script(MockStop::new(StopEvent::Exited { code: 0 }).expect_resume(ResumeRequest::continue_all()));
     session.resume().expect("retry the failed rollback before continuing");
     assert_eq!(mock.peek_memory(LONG_JUMP, 4), Ok(original), "the first hook was restored");
-    assert!(session.breakpoints().is_empty());
+    assert!(session.address_traps().is_empty());
     assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::Exited { code: 0 }));
 }

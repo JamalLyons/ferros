@@ -311,13 +311,13 @@ fn stack_cache_invalidates_on_mutations_steps_and_image_changes()
     assert_reunwinds(&mut session, &mock, "write_memory");
 
     // Breakpoint insert/disable/enable/remove invalidate.
-    let bp = session.add_breakpoint(software(BP)).expect("add breakpoint");
+    let bp = session.add_address_breakpoint(software(BP)).expect("add breakpoint");
     assert_reunwinds(&mut session, &mock, "add_breakpoint");
-    session.disable_breakpoint(bp).expect("disable breakpoint");
+    session.disable_address_breakpoint(bp).expect("disable breakpoint");
     assert_reunwinds(&mut session, &mock, "disable_breakpoint");
-    session.enable_breakpoint(bp).expect("enable breakpoint");
+    session.enable_address_breakpoint(bp).expect("enable breakpoint");
     assert_reunwinds(&mut session, &mock, "enable_breakpoint");
-    session.remove_breakpoint(bp).expect("remove breakpoint");
+    session.remove_address_breakpoint(bp).expect("remove breakpoint");
     assert_reunwinds(&mut session, &mock, "remove_breakpoint");
 
     // Step instruction invalidates.

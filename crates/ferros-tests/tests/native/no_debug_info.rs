@@ -13,9 +13,7 @@ use ferros_core::backend::StdioSpec;
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat};
 use ferros_core::objfile::{ImageContents, ImageSlice, MappedImage, MappedSymbols, ObjectFormat, TargetMemory};
 use ferros_core::symbols::ImageDescriptor;
-use ferros_core::{
-    Address, BreakpointLocation, BreakpointRequest, DebuggerError, LaunchSpec, Session, StopEvent, SymbolCache, ThreadId,
-};
+use ferros_core::{Address, BreakpointLocation, DebuggerError, LaunchSpec, Session, StopEvent, SymbolCache, ThreadId};
 use ferros_macos::{DebugInfoOptions, MacOSBackend, MacOSRuntime, MachOFormat};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::{Fixture, fixture, harness, scratch};
@@ -193,7 +191,7 @@ fn stop_in_stripped_code(d: &mut Session, fixture: &Fixture) -> (Address, Thread
             u32::from_le_bytes(bytes.try_into().expect("four bytes")) == 0xD503_201F // nop
         })
         .expect("the callee's nop");
-    d.add_breakpoint(BreakpointRequest::Software { address: stop })
+    d.set_breakpoint(ferros_core::BreakpointLocation::Address(stop))
         .expect("break on the callee's nop");
     d.resume().expect("resume");
     let thread = match d.wait(Some(Duration::from_secs(10))).expect("wait") {
@@ -226,7 +224,7 @@ fn line_breakpoint_in_an_image_without_debug_info_reports_no_debug_info()
                 matches!(&error, DebuggerError::NoDebugInfo { path, .. } if path == stripped.fixture.path()),
                 "{error}"
             );
-            assert!(d.logical_breakpoints().is_empty(), "a failed breakpoint was added");
+            assert!(d.breakpoints().is_empty(), "a failed breakpoint was added");
         }
     });
 }

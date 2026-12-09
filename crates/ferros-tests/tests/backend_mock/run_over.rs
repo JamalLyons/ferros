@@ -109,7 +109,7 @@ fn a_peer_private_trap_does_not_resume_a_thread_leaving_an_exit()
         BREAKPOINT,
         "the peer was resumed off its private trap"
     );
-    assert!(session.breakpoints().is_empty(), "private traps leaked");
+    assert!(session.address_traps().is_empty(), "private traps leaked");
     assert_eq!(mock.script_len(), 0);
     assert_eq!(mock.pending_len(), 0);
 }
@@ -163,6 +163,6 @@ fn run_over_continues_after_a_peer_thread_exits()
         Some(StopEvent::SingleStep { thread: THREAD })
     );
     assert_eq!(session.threads().expect("threads"), vec![THREAD]);
-    assert!(session.breakpoints().is_empty(), "private return breakpoint leaked");
+    assert!(session.address_traps().is_empty(), "private return breakpoint leaked");
     assert_eq!(mock.script_len(), 0);
 }

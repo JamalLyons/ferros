@@ -32,13 +32,13 @@
 //! | `interrupt`                                                | `NotAttached`       | yes (no-op)         | yes            |
 //! | `kill`                                                     | `NotAttached`       | yes                 | yes            |
 //! | `threads`, `select_thread`, registers, memory, regions     | `NotAttached`       | yes                 | `NotStopped`   |
-//! | breakpoint add/remove/enable/disable                       | `NotAttached`       | yes                 | `NotStopped`   |
+//! | `set_breakpoint` (source), `delete_breakpoint`, `enable_breakpoint`, `disable_breakpoint` | yes | yes | `NotStopped` |
+//! | `set_breakpoint` (address)                                 | `NotAttached`       | yes                 | `NotStopped`   |
 //! | `stack_trace`, `symbolicate`, `images`                     | `NotAttached`       | yes                 | `NotStopped`   |
 //! | `select_frame`, `selected_stack_frame`                     | `NotAttached`       | yes                 | `NotStopped`   |
-//! | `breakpoint_info`                                          | `NotAttached`       | yes                 | yes            |
 //! | `wait(Some(timeout))`                                      | `NotAttached`       | yes (drains events) | yes            |
 //! | `wait(None)`                                               | `NotAttached`       | pending event, else `NotRunning` | yes |
-//! | `state`, `pid`, `architecture`, `last_stop`, `breakpoints` | yes                 | yes                 | yes            |
+//! | `state`, `pid`, `architecture`, `last_stop`, `breakpoints`, `breakpoint` | yes   | yes                 | yes            |
 //!
 //! Each error in the table is a [`DebuggerError`] variant and is returned before the
 //! backend is called. A call that fails leaves the session in the state it was in, except when

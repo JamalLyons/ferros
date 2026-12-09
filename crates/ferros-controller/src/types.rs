@@ -298,10 +298,10 @@ pub enum Request
     /// Remove a breakpoint ([`Session::delete_breakpoint`]). Answered with
     /// [`Response::Done`].
     DeleteBreakpoint(LogicalBreakpointId),
-    /// Re-arm a breakpoint ([`Session::enable_logical_breakpoint`]). Answered with
+    /// Re-arm a breakpoint ([`Session::enable_breakpoint`]). Answered with
     /// [`Response::Done`].
     EnableBreakpoint(LogicalBreakpointId),
-    /// Stop trapping at a breakpoint ([`Session::disable_logical_breakpoint`]). Answered
+    /// Stop trapping at a breakpoint ([`Session::disable_breakpoint`]). Answered
     /// with [`Response::Done`].
     DisableBreakpoint(LogicalBreakpointId),
     /// Delete some breakpoints and add others as one edit: while the program runs, under
@@ -324,7 +324,7 @@ pub enum Request
         /// Breakpoints to add, in order.
         add: Vec<BreakpointSpec>,
     },
-    /// Every breakpoint ([`Session::logical_breakpoints`]). Answered with
+    /// Every breakpoint ([`Session::breakpoints`]). Answered with
     /// [`Response::Breakpoints`].
     Breakpoints,
     /// Enable or disable stopping when the debuggee panics

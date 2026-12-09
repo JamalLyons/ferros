@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use ferros_core::backend::StopEvent;
-use ferros_core::{Address, BreakpointRequest, Session, SessionState};
+use ferros_core::{Address, Session, SessionState};
 
 /// How long a step of the scenario waits for its stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -32,7 +32,7 @@ pub(crate) fn break_step_exit(session: &mut Session) -> Observed
     let entry_pc = session.read_registers().expect("entry registers").pc;
     let target = Address::new(entry_pc.value() + 8);
     let id = session
-        .add_breakpoint(BreakpointRequest::Software { address: target })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(target))
         .expect("add breakpoint");
     session.resume().expect("resume to breakpoint");
     let breakpoint_stop = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("breakpoint stop");
@@ -40,7 +40,7 @@ pub(crate) fn break_step_exit(session: &mut Session) -> Observed
     let pc_at_breakpoint = session.read_registers_for(thread).expect("registers at breakpoint").pc;
     session.step_instruction(thread).expect("step");
     let step_stop = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("step stop");
-    session.remove_breakpoint(id).expect("remove breakpoint");
+    session.delete_breakpoint(id).expect("remove breakpoint");
     session.resume().expect("resume to exit");
     let exit = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
     assert_eq!(session.state(), SessionState::Exited);

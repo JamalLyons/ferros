@@ -61,12 +61,12 @@ fn pending_function_breakpoint_resolves_and_stops_on_dlopen()
         let id = session
             .set_breakpoint(BreakpointLocation::Function("dlopen_lib::loaded_fn".into()))
             .expect("set pending function breakpoint before launch");
-        assert!(session.logical_breakpoints()[0].pending.is_some());
-        assert_eq!(session.logical_breakpoints()[0].sites.len(), 0);
+        assert!(session.breakpoints()[0].pending.is_some());
+        assert_eq!(session.breakpoints()[0].sites.len(), 0);
 
         session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
         assert!(
-            session.logical_breakpoints()[0].pending.is_some(),
+            session.breakpoints()[0].pending.is_some(),
             "library is not loaded yet at launch stop"
         );
 
@@ -113,10 +113,10 @@ fn pending_line_breakpoint_resolves_and_stops_on_dlopen()
                 line: in_loaded,
             })
             .expect("set pending line breakpoint before launch");
-        assert!(session.logical_breakpoints()[0].pending.is_some());
+        assert!(session.breakpoints()[0].pending.is_some());
 
         session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
-        assert!(session.logical_breakpoints()[0].pending.is_some());
+        assert!(session.breakpoints()[0].pending.is_some());
 
         session.resume().expect("resume");
         let (stop, changes) = wait_for_stop(&mut session);
@@ -277,7 +277,7 @@ fn pending_function_breakpoint_resolves_for_linked_shared_library()
         let id = session
             .set_breakpoint(BreakpointLocation::Function("shared_lib::exported_fn".into()))
             .expect("set pending breakpoint before launch");
-        assert!(session.logical_breakpoints()[0].pending.is_some());
+        assert!(session.breakpoints()[0].pending.is_some());
 
         session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
         session.resume().expect("resume");
@@ -308,9 +308,9 @@ fn no_notifier_trap_is_armed_without_pending_breakpoints()
         let mut session = ferros_macos::new_session().expect("session");
         session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
         assert!(
-            session.breakpoints().is_empty(),
+            session.address_traps().is_empty(),
             "no internal trap should be armed without pending breakpoints: {:?}",
-            session.breakpoints()
+            session.address_traps()
         );
         session.resume().expect("resume");
         let exit = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
@@ -338,7 +338,7 @@ fn post_launch_line_breakpoint_stays_pending_and_resolves_for_linked_shared_libr
                 line: in_exported,
             })
             .expect("unknown-file line breakpoint after launch stays pending");
-        let bp = &session.logical_breakpoints()[0];
+        let bp = &session.breakpoints()[0];
         assert_eq!(bp.id, id);
         assert!(bp.pending.is_some(), "should stay pending until library loads: {bp:?}");
         assert!(bp.sites.is_empty(), "{bp:?}");
@@ -381,7 +381,7 @@ fn post_launch_line_breakpoint_stays_pending_and_resolves_on_dlopen()
                 line: in_loaded,
             })
             .expect("unknown-file line breakpoint after launch stays pending");
-        assert!(session.logical_breakpoints()[0].pending.is_some());
+        assert!(session.breakpoints()[0].pending.is_some());
 
         session.resume().expect("resume");
         let (stop, changes) = wait_for_stop(&mut session);

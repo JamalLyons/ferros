@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use ferros_core::{Address, BreakpointRequest, ProcessId, ResumeRequest, Session, StopEvent, ThreadAction, ThreadId};
+use ferros_core::{Address, ProcessId, ResumeRequest, Session, StopEvent, ThreadAction, ThreadId};
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::arm64::TRAP;
 use ferros_tests::control::ControlDir;
@@ -132,7 +132,7 @@ fn session_breakpoint_on_thread_start_survives_a_step_over()
         let fixture = fixture!("spawn_thread");
         let (mut d, _control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
         let spawn_later = function_address(&mut d, &fixture, "spawn_later");
-        d.add_breakpoint(BreakpointRequest::Software { address: spawn_later })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(spawn_later))
             .expect("break on spawn_later");
         d.resume().expect("run to spawn_later");
         let creator = match d.wait(Some(STOP_TIMEOUT)).expect("wait") {
@@ -146,7 +146,7 @@ fn session_breakpoint_on_thread_start_survives_a_step_over()
             .find(|id| *id != creator)
             .expect("the first worker");
         let entry = thread_start_of(&mut d, worker);
-        d.add_breakpoint(BreakpointRequest::Software { address: entry })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(entry))
             .expect("break on _thread_start");
         // Leaving spawn_later steps over its trap with every other thread suspended,
         // which arms the birth traps, and then continues every thread.
@@ -181,9 +181,9 @@ fn armed_birth_trap_is_hidden_from_reads_and_breakpoints()
             "read_memory showed the backend's own trap"
         );
         let id = d
-            .add_breakpoint(BreakpointRequest::Software { address: pc })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(pc))
             .expect("break on the held entry");
-        d.remove_breakpoint(id).expect("remove the breakpoint");
+        d.delete_breakpoint(id).expect("remove the breakpoint");
         let_spawn_thread_finish(&control);
         backend(&mut d).resume(&ResumeRequest::continue_all()).expect("continue");
         assert!(
@@ -251,7 +251,7 @@ fn breakpoint_on_main_is_reported_while_the_entry_trap_is_armed()
         assert_eq!(step(&mut d, main), StopEvent::SingleStep { thread: main });
         assert_eq!(raw_instruction_at(&d, entry), BRK, "the step did not arm the entry trap");
         let id = d
-            .add_breakpoint(BreakpointRequest::Software { address: entry })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(entry))
             .expect("break on the executable entry");
         let from_launch = ResumeRequest::all(ThreadAction::Suspend).with_thread(main, ThreadAction::Continue);
         backend(&mut d).resume(&from_launch).expect("resume from the launch stop");
@@ -260,7 +260,7 @@ fn breakpoint_on_main_is_reported_while_the_entry_trap_is_armed()
             Some(StopEvent::Breakpoint { thread: main, pc: entry }),
             "the executable entry trap swallowed the breakpoint on it"
         );
-        d.remove_breakpoint(id).expect("remove the entry breakpoint");
+        d.delete_breakpoint(id).expect("remove the entry breakpoint");
         let before = thread_ids_now(&d);
         backend(&mut d).resume(&from_launch).expect("resume main");
         wait_for_held_newborns(&d, &before, 1, "new worker ran");

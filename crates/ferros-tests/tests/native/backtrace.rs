@@ -8,9 +8,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ferros_core::{
-    Address, BreakpointRequest, DebuggerError, FrameKind, FrameStatus, Session, StackFrame, StopEvent, SymbolSource,
-};
+use ferros_core::{Address, DebuggerError, FrameKind, FrameStatus, Session, StackFrame, StopEvent, SymbolSource};
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::symbols::{function_address, marker_address, raw_symbol_address};
@@ -47,7 +45,7 @@ fn mapped_uuid(session: &mut Session, address: Address) -> ferros_core::BuildIde
 fn run_to(session: &mut Session, address: Address)
 {
     session
-        .add_breakpoint(BreakpointRequest::Software { address })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
         .unwrap_or_else(|err| panic!("add_breakpoint at {address}: {err}"));
     session.resume().expect("resume");
     match session.wait(Some(STOP_TIMEOUT)).expect("wait") {
@@ -728,10 +726,10 @@ fn backtrace_in_a_signal_handler_shows_the_interrupted_function()
         run_to(&mut d, spin_line);
         let ids: Vec<_> = d.breakpoints().iter().map(|bp| bp.id).collect();
         for id in ids {
-            d.remove_breakpoint(id).expect("remove the spin breakpoint");
+            d.delete_breakpoint(id).expect("remove the spin breakpoint");
         }
         let in_handler = marker_address(&mut d, &fixture, "in_handler");
-        d.add_breakpoint(BreakpointRequest::Software { address: in_handler })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(in_handler))
             .expect("break in the handler");
 
         // Sent while stopped; the spinning thread takes it once resumed.
@@ -811,10 +809,10 @@ fn backtrace_in_a_signal_handler_on_an_alternate_stack_shows_the_interrupted_fun
         run_to(&mut d, spin_line);
         let ids: Vec<_> = d.breakpoints().iter().map(|bp| bp.id).collect();
         for id in ids {
-            d.remove_breakpoint(id).expect("remove the spin breakpoint");
+            d.delete_breakpoint(id).expect("remove the spin breakpoint");
         }
         let in_handler = marker_address(&mut d, &fixture, "in_handler");
-        d.add_breakpoint(BreakpointRequest::Software { address: in_handler })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(in_handler))
             .expect("break in the handler");
 
         // Sent while stopped; the spinning thread takes it once resumed.
@@ -933,7 +931,7 @@ fn backtrace_in_the_prologue_of_a_frame_function_keeps_its_caller()
         let stops: Vec<Address> = (entry.value() + 4..=sets_fp.value()).step_by(4).map(Address::new).collect();
         assert!(!stops.is_empty(), "exit_success has a prologue after its entry");
         for &stop in &stops {
-            d.add_breakpoint(BreakpointRequest::Software { address: stop })
+            d.set_breakpoint(ferros_core::BreakpointLocation::Address(stop))
                 .unwrap_or_else(|err| panic!("add_breakpoint at {stop}: {err}"));
         }
 
@@ -973,9 +971,9 @@ fn backtrace_after_the_epilogue_of_a_frame_function_keeps_its_caller()
             .unwrap_or_else(|| panic!("no C `main` frame: {frames:#?}"));
         let ret = find_instruction(&mut d, shim.pc, |insn| insn == 0xD65F_03C0);
         let start = frames[shim.index + 1].pc;
-        let breakpoints: Vec<_> = d.breakpoints().into_iter().map(|info| info.id).collect();
+        let breakpoints: Vec<_> = d.breakpoints().iter().map(|info| info.id).collect();
         for id in breakpoints {
-            d.remove_breakpoint(id).expect("remove breakpoint");
+            d.delete_breakpoint(id).expect("remove breakpoint");
         }
         run_to(&mut d, ret);
 
@@ -1206,7 +1204,7 @@ fn backtrace_after_the_epilogue_of_a_frameless_function_keeps_the_callers_sp()
         assert_eq!(ret.value(), release.value() + 4, "the `ret` follows the `add sp`");
         let return_address = find_instruction(&mut d, caller, is_branch_with_link) + 4;
         for stop in [release, ret] {
-            d.add_breakpoint(BreakpointRequest::Software { address: stop })
+            d.set_breakpoint(ferros_core::BreakpointLocation::Address(stop))
                 .unwrap_or_else(|err| panic!("add_breakpoint at {stop}: {err}"));
         }
 
@@ -1427,7 +1425,7 @@ fn backtrace_at_a_self_raised_signal_lists_pthread_kill()
         let fixture = fixture!("signal_handler");
         let mut d = t.launch_with_args(&fixture, &["--handler-stop"]);
         let in_handler = marker_address(&mut d, &fixture, "in_handler");
-        d.add_breakpoint(BreakpointRequest::Software { address: in_handler })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(in_handler))
             .expect("break in the handler");
         d.resume().expect("resume into the raise");
         match d.wait(Some(STOP_TIMEOUT)).expect("wait for the signal") {

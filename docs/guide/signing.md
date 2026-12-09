@@ -62,4 +62,4 @@ Three environment variables exist for diagnostics and to verify failure paths in
 - `FERROS_RUNNER_SKIP=1` execs the Cargo artifact unchanged without checking signatures (`just test` sets this).
 - `FERROS_TEST_FORCE_FAIL=1` makes the harness fail on purpose with a running fixture, to check that it cleans up.
 
-The full contributor troubleshooting notes (including `just doctor` and `just log-capture`) are in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md#-troubleshooting).
+The full contributor troubleshooting notes (including `just doctor` and `just log-capture`) are in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md#troubleshooting).

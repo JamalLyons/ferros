@@ -174,9 +174,9 @@ fn finish_returns_to_the_caller()
     });
 }
 
-/// A breakpoint on a call line has a site before the call and one after it returns.
-/// After `step` into the callee and `finish` back, `next` reaches the following line
-/// instead of stopping at the line's second site (issue #580).
+/// A call line has a line-table statement before the call and another after it returns
+/// (issue #580); its breakpoint has one site, at the first (issue #766). After `step` into
+/// the callee and `finish` back, `next` reaches the following line.
 #[test]
 fn next_after_finish_skips_the_call_lines_second_site()
 {
@@ -192,7 +192,7 @@ fn next_after_finish_skips_the_call_lines_second_site()
             .expect("call breakpoint")
             .sites
             .clone();
-        assert_eq!(sites.len(), 2, "a call line with a site on each side of the call: {sites:?}");
+        assert_eq!(sites.len(), 1, "one site for the call line's statements: {sites:?}");
 
         let thread = thread_before_step(&d);
         d.step_into().expect("step");
@@ -206,7 +206,7 @@ fn next_after_finish_skips_the_call_lines_second_site()
         d.step_over().expect("next");
         stepped(&mut d, thread);
         assert_eq!(line(&mut d), fixture.marker_line("after_add"));
-        assert_eq!(d.breakpoints()[0].hit_count, 1, "the second site was not a hit");
+        assert_eq!(d.breakpoints()[0].hit_count, 1, "the statement after the call was not a hit");
     });
 }
 

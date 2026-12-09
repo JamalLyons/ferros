@@ -3,7 +3,7 @@ title: Neovim (nvim-dap)
 description: Configure Neovim and nvim-dap to debug Rust programs with ferros dap.
 ---
 
-> **Status:** Not yet manually smoke-tested (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
+> **Status:** Smoke-tested in Neovim 0.12.7 with `nvim-dap` `cfa2d58` on macOS 27.2 arm64 on 2026-12-09, driven headless through the `dap` Lua API with the configuration below: the 17 base checks and the Phase 3.5 checks pass, except that `nvim-dap` has no function-breakpoint API ([results](https://github.com/JamalLyons/ferros/issues/758#issuecomment-7566561276)).
 
 `nvim-dap` can run `ferros dap` directly as an `executable` adapter over stdio.
 
@@ -54,6 +54,6 @@ dap.configurations.rust = {
 ### Notes
 
 - `ferros dap` requires `linesStartAt1: true` and `columnsStartAt1: true` in `initialize` (`nvim-dap`'s default).
-- Function breakpoints, conditional breakpoints (`<path> <op> <literal>`), hit counts (`<n>`, `== <n>`, `>= <n>`, `% <n>`), logpoints (`text {path} text`, written to the Debug Console), and hover `evaluate` (`values::path` expressions) are supported.
-- Stop when the program panics with the `rust-panic` exception filter: `require("dap").set_exception_breakpoints({ "rust-panic" })`, or choose "Rust panic" from `set_exception_breakpoints()` with no arguments. `exceptionInfo` gives the panic message.
+- Conditional breakpoints (`<path> <op> <literal>`, `require("dap").set_breakpoint("step == 7")`), hit counts (`<n>`, `== <n>`, `>= <n>`, `% <n>`, `set_breakpoint(nil, "% 3")`), logpoints (`text {path} text`, `set_breakpoint(nil, nil, "step={step}")`, written to the REPL), and hover `evaluate` (`values::path` expressions, `require("dap.ui.widgets").hover()`) are supported. `ferros dap` supports function breakpoints, but `nvim-dap` has no command or API that sends `setFunctionBreakpoints`.
+- Stop when the program panics with the `rust-panic` exception filter. Before a session starts, set `require("dap").defaults.ferros.exception_breakpoints = { "rust-panic" }`; during a session, `require("dap").set_exception_breakpoints({ "rust-panic" })` or choose "Rust panic" from `set_exception_breakpoints()` with no arguments (both print "No active session" without one). `exceptionInfo` gives the panic message.
 - Debuggee stdout/stderr are captured and sent to the DAP Debug Console as `output` events; stdin for launched programs is `/dev/null`.

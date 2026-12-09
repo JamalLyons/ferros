@@ -3,7 +3,7 @@ title: Editor integrations
 description: Configure VS Code, Zed, and Neovim (nvim-dap) to debug Rust programs with ferros dap.
 ---
 
-> **Status:** Zed is smoke-tested (see [Zed](/docs/editors/zed/)). VS Code and `nvim-dap` are not yet (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
+> **Status:** Smoke-tested on 2026-12-09 in Zed 1.31.0, VS Code 1.150.0 and Neovim 0.12.7 with `nvim-dap` ([results](https://github.com/JamalLyons/ferros/issues/758#issuecomment-7566561276)). Each editor guide lists what its editor cannot do.
 
 Ferros ships a built-in Debug Adapter Protocol (DAP) server via `ferros dap` over stdio (or `--port <PORT>` for TCP adapter debugging).
 

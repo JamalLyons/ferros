@@ -3,7 +3,7 @@ title: VS Code
 description: Configure VS Code to debug Rust programs with ferros dap using a minimal local extension.
 ---
 
-> **Status:** Not yet manually smoke-tested (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
+> **Status:** Smoke-tested in VS Code 1.150.0 on macOS 27.2 arm64 on 2026-12-09 with the extension and `launch.json` below: the 17 base checks and the Phase 3.5 checks pass, except attaching to a process started with a relative path ([results](https://github.com/JamalLyons/ferros/issues/758#issuecomment-7566561276)).
 
 No Ferros VS Code extension is published yet, and `.vscode/launch.json` cannot launch an arbitrary debug adapter binary directly. VS Code starts an adapter from an extension's `contributes.debuggers[]` manifest, so you can use a minimal local extension until an official extension is published.
 
@@ -73,4 +73,6 @@ Use `"type": "ferros"` in `.vscode/launch.json`:
 - `ferros dap` requires `linesStartAt1: true` and `columnsStartAt1: true` in `initialize` (VS Code's default).
 - Function breakpoints, conditional breakpoints (`<path> <op> <literal>`), hit counts (`<n>`, `== <n>`, `>= <n>`, `% <n>`), logpoints (`text {path} text`, written to the Debug Console), and hover `evaluate` (`values::path` expressions) are supported.
 - Tick **Rust panic** under Breakpoints to stop when the program panics (the `rust-panic` exception filter); the stop shows the panic message.
+- Trust the folder when VS Code asks: Restricted Mode does not start debug adapters.
+- On macOS, F11 (Step Into) may be taken by Mission Control's Show Desktop shortcut; use the debug toolbar or **Debug: Step Into** from the Command Palette.
 - For adapter debugging, `ferros dap --port <PORT>` listens on `127.0.0.1:<PORT>` instead of stdio.

@@ -30,7 +30,7 @@ use std::ops::{Add, Sub};
 ///
 /// let addr = Address::from(0x1000);
 /// let next_addr = addr + 0x100; // Add offset
-/// assert_eq!(next_addr.value(), 0x1100);
+/// assert_eq!(next_addr.raw(), 0x1100);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Address(u64);
@@ -45,7 +45,7 @@ impl Address
 
     /// Create a new address from a `u64` value
     ///
-    /// This is equivalent to `Address::from(value)` but can be used in const contexts.
+    /// This is equivalent to `Address::from(raw)` but can be used in const contexts.
     ///
     /// ## Example
     ///
@@ -54,9 +54,26 @@ impl Address
     ///
     /// const STACK_BASE: Address = Address::new(0x7fff00000000);
     /// ```
-    pub const fn new(value: u64) -> Self
+    #[must_use]
+    pub const fn new(raw: u64) -> Self
     {
-        Address(value)
+        Address(raw)
+    }
+
+    /// Get the raw `u64` value of this address.
+    ///
+    /// ## Example
+    ///
+    /// ```rust
+    /// use ferros_core::types::Address;
+    ///
+    /// let addr = Address::new(0x1000);
+    /// assert_eq!(addr.raw(), 0x1000);
+    /// ```
+    #[must_use]
+    pub const fn raw(self) -> u64
+    {
+        self.0
     }
 
     /// Get the raw `u64` value of this address

@@ -181,7 +181,7 @@ fn detach_restores_the_exception_ports_from_before_attach()
             "detach left other exception ports than the process had before attach"
         );
         // The detached process keeps running.
-        assert!(!harness::process_is_gone(pid.0), "the process died after detach");
+        assert!(!harness::process_is_gone(pid.raw()), "the process died after detach");
     });
 }
 
@@ -357,7 +357,7 @@ fn deferred_signal_survives_a_failed_exception_suspend()
         let backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
         let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], backend);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         assert!(
             std::process::Command::new("/bin/kill")
                 .args(["-USR1", &pid.to_string()])
@@ -399,7 +399,7 @@ fn external_kill_ends_a_target_whose_exception_suspend_keeps_failing()
         let backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
         let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], backend);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         let address = marker_address(&mut d, &fixture, "tick_body");
         d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at tick_body");
@@ -452,7 +452,7 @@ fn failed_exception_suspend_during_attach_fails_attach_promptly()
         let err = result.expect_err("attach succeeded although its task_suspend failed");
         assert!(err.to_string().contains("task_suspend"), "attach error: {err}");
         assert!(took < Duration::from_secs(3), "attach took {took:?} to fail");
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -474,7 +474,7 @@ fn failed_exception_suspend_during_detach_fails_detach_promptly()
         let err = result.expect_err("detach reported success although its task_suspend failed");
         assert!(err.to_string().contains("task_suspend"), "detach error: {err}");
         assert!(took < Duration::from_secs(3), "detach took {took:?} to fail");
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -487,7 +487,7 @@ fn assert_runs(pid: u32)
     assert!(!stat.is_empty(), "the target died");
     assert!(!stat.starts_with('T'), "the target was left stopped: {stat}");
     assert!(!stat.contains('X'), "the target was left traced: {stat}");
-    let counts = diagnostics::process_suspend_counts(ferros_core::ProcessId(pid)).expect("suspend counts");
+    let counts = diagnostics::process_suspend_counts(ferros_core::ProcessId::new(pid)).expect("suspend counts");
     assert_eq!(counts.task.expect("task suspend count"), 0, "the target was left suspended");
     for (index, thread) in counts.threads.expect("thread suspend counts").into_iter().enumerate() {
         let thread = thread.expect("thread suspend count");
@@ -514,7 +514,7 @@ fn held_client_sigstop_does_not_satisfy_a_detach_handshake()
         faults.fail_exception_suspends(u32::MAX);
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-STOP", &pid.0.to_string()])
+                .args(["-STOP", &pid.raw().to_string()])
                 .status()
                 .expect("SIGSTOP")
                 .success()
@@ -526,7 +526,7 @@ fn held_client_sigstop_does_not_satisfy_a_detach_handshake()
         // The backend is still running: dropping it detaches from a running target.
         drop(backend);
         faults.fail_exception_suspends(0);
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -555,7 +555,7 @@ fn detach_during_a_suspend_retry_still_receives_its_private_stop()
         faults.fail_exception_suspends(u32::MAX);
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-STOP", &pid.0.to_string()])
+                .args(["-STOP", &pid.raw().to_string()])
                 .status()
                 .expect("SIGSTOP")
                 .success()
@@ -581,7 +581,7 @@ fn detach_during_a_suspend_retry_still_receives_its_private_stop()
             took < Duration::from_secs(3),
             "detach took {took:?}: its private SIGSTOP was held back by a fresh suspend"
         );
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -598,7 +598,7 @@ fn failing_signal_suppression_holds_its_thread_once()
         let backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
         let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], backend);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         let b = d.session_mut().backend_mut();
         b.resume(&ResumeRequest::continue_all()).expect("resume");
         faults.fail_exception_suspends(u32::MAX);
@@ -659,7 +659,7 @@ fn external_kill_while_a_breakpoint_stop_is_held_is_reported()
     harness::run_with_timeout(Duration::from_secs(60), |t| {
         let fixture = fixture!("loop_counter");
         let mut d = t.launch_with_args(&fixture, &[LONG_LOOP]);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         let address = marker_address(&mut d, &fixture, "tick_body");
         d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at tick_body");
@@ -692,7 +692,7 @@ fn external_kill_after_a_signal_arrives_at_a_breakpoint_is_reported()
     harness::run(|t| {
         let fixture = fixture!("loop_counter");
         let mut d = t.launch_with_args(&fixture, &[LONG_LOOP, "--progress"]);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         let address = marker_address(&mut d, &fixture, "tick_body");
         d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("breakpoint");
@@ -739,7 +739,7 @@ fn ordinary_signals_do_not_release_a_breakpoint_stop()
         for other in "-USR2 -TERM -CONT -STOP".split_whitespace() {
             let fixture = fixture!("loop_counter");
             let mut d = t.launch_with_args(&fixture, &["25", "--progress"]);
-            let pid = d.pid().0;
+            let pid = d.pid().raw();
             let address = marker_address(&mut d, &fixture, "tick_body");
             d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
                 .expect("breakpoint");
@@ -842,7 +842,7 @@ fn resume_with_signal_from_breakpoint_then_passes_pending_signal()
         expect_breakpoint(&mut d, address, "breakpoint");
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-USR1", &d.pid().0.to_string()])
+                .args(["-USR1", &d.pid().raw().to_string()])
                 .status()
                 .expect("signal")
                 .success()
@@ -957,13 +957,13 @@ fn failing_exception_suspend_backs_off_then_gives_up_once()
 
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-9", &pid.0.to_string()])
+                .args(["-9", &pid.raw().to_string()])
                 .status()
                 .expect("SIGKILL")
                 .success()
         );
         assert!(
-            harness::wait_until_gone(pid.0, STOP_TIMEOUT),
+            harness::wait_until_gone(pid.raw(), STOP_TIMEOUT),
             "the held thread kept SIGKILL from ending the target after the give-up"
         );
         faults.fail_exception_suspends(0);
@@ -1046,18 +1046,18 @@ fn failed_thread_freeze_leaves_the_exception_unanswered_until_a_retry_holds_it()
 
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-9", &pid.0.to_string()])
+                .args(["-9", &pid.raw().to_string()])
                 .status()
                 .expect("SIGKILL")
                 .success()
         );
         assert!(
-            !harness::wait_until_gone(pid.0, Duration::from_secs(1)),
+            !harness::wait_until_gone(pid.raw(), Duration::from_secs(1)),
             "SIGKILL ended a target whose exception is unanswered: the documented limit no longer holds"
         );
         faults.fail_thread_freezes(0);
         assert!(
-            harness::wait_until_gone(pid.0, STOP_TIMEOUT),
+            harness::wait_until_gone(pid.raw(), STOP_TIMEOUT),
             "a retried freeze did not answer the exception, so SIGKILL never took effect"
         );
         faults.fail_exception_suspends(0);
@@ -1087,7 +1087,7 @@ fn detach_after_a_suspend_give_up_completes_its_handshake()
         faults.fail_exception_suspends(u32::MAX);
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-STOP", &pid.0.to_string()])
+                .args(["-STOP", &pid.raw().to_string()])
                 .status()
                 .expect("SIGSTOP")
                 .success()
@@ -1111,7 +1111,7 @@ fn detach_after_a_suspend_give_up_completes_its_handshake()
             faults.exception_suspend_attempts() > attempts,
             "the detach handshake's private SIGSTOP took no task_suspend after the give-up"
         );
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -1147,7 +1147,7 @@ fn detach_armed_before_a_suspend_retry_takes_no_fresh_suspend()
         faults.fail_exception_suspends(u32::MAX);
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-STOP", &pid.0.to_string()])
+                .args(["-STOP", &pid.raw().to_string()])
                 .status()
                 .expect("SIGSTOP")
                 .success()
@@ -1180,7 +1180,7 @@ fn detach_armed_before_a_suspend_retry_takes_no_fresh_suspend()
             took < Duration::from_secs(3),
             "detach took {took:?}: its private SIGSTOP was held back by a fresh suspend"
         );
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -1214,7 +1214,7 @@ fn unanswered_client_sigstop_does_not_satisfy_a_later_detach_handshake()
         faults.fail_thread_freezes(u32::MAX);
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-STOP", &pid.0.to_string()])
+                .args(["-STOP", &pid.raw().to_string()])
                 .status()
                 .expect("SIGSTOP")
                 .success()
@@ -1249,7 +1249,7 @@ fn unanswered_client_sigstop_does_not_satisfy_a_later_detach_handshake()
              would take it for its own: {replay:?}"
         );
         assert!(took < Duration::from_secs(3), "detach took {took:?}");
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -1266,7 +1266,7 @@ fn detach_holding_client_signal(pid: ferros_core::ProcessId, signal: &str) -> fe
     faults.fail_thread_freezes(u32::MAX);
     assert!(
         std::process::Command::new("/bin/kill")
-            .args([&format!("-{signal}"), &pid.0.to_string()])
+            .args([&format!("-{signal}"), &pid.raw().to_string()])
             .status()
             .expect("kill")
             .success()
@@ -1352,7 +1352,7 @@ fn unanswered_default_sigtstp_is_dropped_on_detach()
             "detach replayed a default-action SIGTSTP; its stop can land before the private one is answered and detach's \
              wait would take it for its own: {replay:?}"
         );
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -1382,7 +1382,7 @@ fn unanswered_handled_sigtstp_is_replayed_on_detach()
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -1418,7 +1418,7 @@ fn exception_queued_just_before_detach_teardown_is_answered()
             status.is_none(),
             "the released target ended ({status:?}): the exception queued before teardown was destroyed unhandled"
         );
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -1477,7 +1477,7 @@ fn exception_queued_before_teardown_without_held_exception_is_answered()
             status.is_none(),
             "the target ended ({status:?}): the exception queued before teardown was destroyed unhandled"
         );
-        assert_runs(pid.0);
+        assert_runs(pid.raw());
     });
 }
 
@@ -1591,13 +1591,13 @@ fn exceptions_arriving_during_a_suspend_backoff_do_not_advance_the_retry()
 
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-9", &pid.0.to_string()])
+                .args(["-9", &pid.raw().to_string()])
                 .status()
                 .expect("SIGKILL")
                 .success()
         );
         assert!(
-            harness::wait_until_gone(pid.0, STOP_TIMEOUT),
+            harness::wait_until_gone(pid.raw(), STOP_TIMEOUT),
             "a signal held during the backoff kept SIGKILL from ending the target"
         );
         faults.fail_exception_suspends(0);

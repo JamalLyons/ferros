@@ -264,23 +264,20 @@ fn process_cpu_type(pid: ProcessId) -> BackendResult<u32>
     let mut info = [0_u32; 2];
     let size = std::mem::size_of_val(&info) as c_int;
     // SAFETY: `info` is aligned for both native 32-bit words and writable for `size` bytes.
-    let written = unsafe { libc::proc_pidinfo(pid.0 as c_int, PROC_PIDARCHINFO, 0, info.as_mut_ptr().cast(), size) };
+    let written = unsafe { libc::proc_pidinfo(pid.raw() as c_int, PROC_PIDARCHINFO, 0, info.as_mut_ptr().cast(), size) };
     if written == size {
         return Ok(info[0]);
     }
     if written <= 0 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() == Some(libc::ESRCH) {
-            return Err(BackendError::NotFound(format!("process {} has exited", pid.0)));
+            return Err(BackendError::NotFound(format!("process {pid} has exited")));
         }
         return Err(backend_error(error.into()));
     }
     Err(BackendError::Os {
         code: -1,
-        message: format!(
-            "proc_pidinfo returned {written} bytes of architecture data for process {}",
-            pid.0
-        ),
+        message: format!("proc_pidinfo returned {written} bytes of architecture data for process {pid}"),
     })
 }
 
@@ -520,7 +517,7 @@ impl MacOSBackend
         Self {
             task: 0,
             threads: Vec::new(),
-            pid: ProcessId(0),
+            pid: ProcessId::new(0),
             architecture: Architecture::current(),
             state: BackendState::NoProcess,
             launched: false,
@@ -698,7 +695,7 @@ impl MacOSBackend
             u32::try_from(fault.load(Ordering::SeqCst))
                 .ok()
                 .filter(|&pid| pid != 0)
-                .map(ProcessId)
+                .map(ProcessId::new)
         }
     }
 

@@ -10,21 +10,22 @@
 //! uses it on the one thread that owns the backend.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::time::SystemTime;
 
 use crate::types::Address;
 
 /// Unique identifier for a breakpoint managed by the debugger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BreakpointId(u64);
 
 impl BreakpointId
 {
     /// Create a new identifier from a raw value.
     #[must_use]
-    pub const fn from_raw(value: u64) -> Self
+    pub const fn new(raw: u64) -> Self
     {
-        Self(value)
+        Self(raw)
     }
 
     /// Get the raw numeric representation (useful for logging / errors).
@@ -32,6 +33,30 @@ impl BreakpointId
     pub const fn raw(self) -> u64
     {
         self.0
+    }
+}
+
+impl fmt::Display for BreakpointId
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<u64> for BreakpointId
+{
+    fn from(raw: u64) -> Self
+    {
+        Self::new(raw)
+    }
+}
+
+impl From<BreakpointId> for u64
+{
+    fn from(id: BreakpointId) -> Self
+    {
+        id.raw()
     }
 }
 
@@ -150,7 +175,7 @@ impl BreakpointStore
     fn allocate_id(&mut self) -> BreakpointId
     {
         self.next_id = self.next_id.wrapping_add(1);
-        BreakpointId::from_raw(self.next_id)
+        BreakpointId::new(self.next_id)
     }
 
     /// Insert a new breakpoint entry and return the identifier that should be used
@@ -232,5 +257,32 @@ impl BreakpointStore
     {
         self.by_kind.clear();
         self.by_id.drain().map(|(_, entry)| entry).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::collections::HashSet;
+
+    use super::BreakpointId;
+
+    #[test]
+    fn breakpoint_id_conventions()
+    {
+        const ID: BreakpointId = BreakpointId::new(9);
+        const RAW: u64 = ID.raw();
+        assert_eq!(RAW, 9);
+
+        let high = BreakpointId::new(u64::MAX);
+        assert_eq!(BreakpointId::from(9_u64), ID);
+        assert_eq!(u64::from(ID), 9_u64);
+        assert_eq!(ID.to_string(), "9");
+        assert!(ID < high);
+
+        let mut set = HashSet::new();
+        set.insert(ID);
+        set.insert(high);
+        assert_eq!(set.len(), 2);
     }
 }

@@ -199,7 +199,7 @@ mod tests
         let byte = types.type_named("u8").expect("byte type");
 
         let mut backend = MockBackend::new().with_region(address, "r--", bytes);
-        backend.attach(ProcessId(1)).expect("stop mock target");
+        backend.attach(ProcessId::new(1)).expect("stop mock target");
         let mut read = |address, len| Ok(backend.read_memory(address, len)?);
         let mut formatter = ValueFormatter::reading(&types, endian, FormatOptions::default(), &mut read);
         test(byte, &mut formatter);

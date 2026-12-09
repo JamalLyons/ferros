@@ -147,7 +147,7 @@ fn stepping_an_exited_thread_is_not_found()
         let fixture = fixture!("threads");
         // Keep the process alive for a while after both workers exit.
         let mut d = t.launch_with_args(&fixture, &["20000"]);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         let worker_body = function_address(&mut d, &fixture, "worker_body");
         let original = plant_trap(&mut d, worker_body);
         let (worker, _) = run_to_both_workers(&mut d, worker_body);
@@ -209,7 +209,7 @@ fn detach_after_a_step_leaves_the_process_running()
         drop(session);
 
         for _ in 0..5 {
-            let state = process_state(pid.0);
+            let state = process_state(pid.raw());
             assert!(
                 !state.is_empty() && !state.starts_with('T'),
                 "the detached process is stopped or gone (state {state:?})"
@@ -227,7 +227,7 @@ fn detach_after_a_step_leaves_the_process_running()
             assert!(
                 Instant::now() < deadline,
                 "the detached process did not run to completion (state {})",
-                process_state(pid.0)
+                process_state(pid.raw())
             );
             std::thread::sleep(Duration::from_millis(50));
         };
@@ -244,7 +244,7 @@ fn kill_after_a_step_leaves_no_process()
         let fixture = fixture!("threads");
         for in_flight in [false, true] {
             let mut d = t.launch(&fixture);
-            let pid = d.pid().0;
+            let pid = d.pid().raw();
             let worker_body = function_address(&mut d, &fixture, "worker_body");
             let original = plant_trap(&mut d, worker_body);
             let (stepped, _) = run_to_both_workers(&mut d, worker_body);

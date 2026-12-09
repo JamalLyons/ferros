@@ -189,7 +189,7 @@ fn with_task<T>(pid: ProcessId, operation: impl FnOnce(mach_port_t) -> Result<T>
 {
     let mut task: mach_port_t = MACH_PORT_NULL;
     // SAFETY: `task` is valid for writes.
-    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task) };
+    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task) };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -584,7 +584,7 @@ pub fn thread_count(pid: ProcessId) -> Option<usize>
     let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_taskinfo>() as c_int;
     // SAFETY: `info` is writable for `size` bytes and outlives the call.
-    let written = unsafe { libc::proc_pidinfo(pid.0 as c_int, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size) };
+    let written = unsafe { libc::proc_pidinfo(pid.raw() as c_int, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size) };
     (written == size).then(|| usize::try_from(info.pti_threadnum).unwrap_or(0))
 }
 
@@ -601,7 +601,7 @@ pub fn send_sigusr1_to_thread(pid: ProcessId, index: usize) -> Result<usize>
 {
     let mut task = MACH_PORT_NULL;
     // SAFETY: `task` is writable; the acquired send right is released below.
-    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task) };
+    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task) };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -612,8 +612,7 @@ pub fn send_sigusr1_to_thread(pid: ProcessId, index: usize) -> Result<usize>
             Some(&port) if unsafe { ffi::__pthread_kill(port, libc::SIGUSR1) } == 0 => Ok(threads.len()),
             Some(_) => Err(DebuggerError::Io(std::io::Error::last_os_error())),
             None => Err(DebuggerError::InvalidArgument(format!(
-                "process {} has {} threads, not {}",
-                pid.0,
+                "process {pid} has {} threads, not {}",
                 threads.len(),
                 index.saturating_add(1)
             ))),
@@ -776,7 +775,7 @@ pub fn process_suspend_counts(pid: ProcessId) -> Result<ProcessSuspendCounts>
 
     let mut task = MACH_PORT_NULL;
     // SAFETY: `task` is writable; the acquired send right is released below.
-    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task) };
+    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task) };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -840,7 +839,7 @@ pub fn thread_suspend_states(pid: ProcessId) -> Result<Vec<ThreadSuspendState>>
 {
     let mut task = MACH_PORT_NULL;
     // SAFETY: `task` is writable; the acquired send right is released below.
-    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task) };
+    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task) };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }

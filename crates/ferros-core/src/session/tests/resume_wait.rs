@@ -70,14 +70,14 @@ fn selection_falls_back_to_first_thread_when_selected_thread_exits()
     mock.script(
         MockStop::new(StopEvent::Interrupted { thread: None })
             .remove_thread(T2)
-            .add_thread(ThreadId(3), regs_at(CODE)),
+            .add_thread(ThreadId::new(3), regs_at(CODE)),
     );
     let mut session = launched(&mock);
     session.select_thread(T2).expect("select");
     session.resume().expect("resume");
     session.wait(None).expect("wait");
     assert_eq!(session.selected_thread(), Some(T1));
-    assert_eq!(session.threads().expect("threads"), vec![T1, ThreadId(3)]);
+    assert_eq!(session.threads().expect("threads"), vec![T1, ThreadId::new(3)]);
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn terminal_event_exits_clears_process_and_allows_relaunch()
     // The traps went away with the process: the table is cleared.
     assert!(session.address_traps().is_empty());
 
-    assert_eq!(session.launch(&spec()).expect("relaunch"), ProcessId(42));
+    assert_eq!(session.launch(&spec()).expect("relaunch"), ProcessId::new(42));
     assert_eq!(session.state(), SessionState::Stopped);
     assert!(session.last_stop().is_none());
     assert_eq!(session.selected_thread(), Some(T1));

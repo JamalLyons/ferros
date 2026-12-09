@@ -36,7 +36,7 @@ impl Started
     pub fn new(pid: ProcessId, pending_breakpoints: &[ferros_core::LogicalBreakpoint]) -> Self
     {
         Self {
-            pid: pid.0,
+            pid: pid.raw(),
             pending_breakpoints: pending_breakpoints.iter().map(Breakpoint::from).collect(),
         }
     }
@@ -183,7 +183,7 @@ impl From<&ferros_core::LogpointMessage> for Log
     {
         Self {
             breakpoint_id: message.id.raw(),
-            thread_id: message.thread.0,
+            thread_id: message.thread.raw(),
             text: message.text.clone(),
             dropped_before: message.dropped_before,
         }
@@ -279,8 +279,8 @@ impl From<&controller::Status> for Status
         };
         Self {
             state,
-            pid: status.pid.map(|pid| pid.0),
-            selected_thread: status.selected_thread.map(|thread| thread.raw()),
+            pid: status.pid.map(ProcessId::raw),
+            selected_thread: status.selected_thread.map(ThreadId::raw),
             at_entry: status.at_entry,
             last_stop: status.last_stop.as_ref().map(Stop::from),
         }
@@ -321,11 +321,11 @@ impl From<Option<Released>> for Quit
         match released {
             Some(Released::Killed(pid)) => Self {
                 action: QuitAction::Killed,
-                pid: Some(pid.0),
+                pid: Some(pid.raw()),
             },
             Some(Released::Detached(pid)) => Self {
                 action: QuitAction::Detached,
-                pid: Some(pid.0),
+                pid: Some(pid.raw()),
             },
             None => Self {
                 action: QuitAction::None,
@@ -522,7 +522,7 @@ impl ThreadsList
     pub fn new(threads: &[ThreadId], selected: Option<ThreadId>) -> Self
     {
         Self {
-            selected_thread: selected.map(|thread| thread.raw()),
+            selected_thread: selected.map(ThreadId::raw),
             threads: threads
                 .iter()
                 .enumerate()

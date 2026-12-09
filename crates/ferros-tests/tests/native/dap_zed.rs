@@ -210,7 +210,7 @@ fn zed_attach_verifies_pending_breakpoints_and_detach_leaves_it_running()
     run(|t| {
         let fixture = fixture!("loop_counter");
         let mut target = t.spawn(&fixture, &["100000"]);
-        let pid = target.pid().0;
+        let pid = target.pid().raw();
         let mut dap = DapClient::start();
 
         ok(&mut dap, "initialize", zed_initialize());

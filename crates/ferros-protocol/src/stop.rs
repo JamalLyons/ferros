@@ -256,7 +256,7 @@ impl From<&StopEvent> for Stop
                 ..Self::new(StopReason::Other)
             },
         };
-        stop.thread_id = event.thread().map(|thread| thread.raw());
+        stop.thread_id = event.thread().map(ferros_core::ThreadId::raw);
         stop.terminal = event.is_terminal();
         stop
     }

@@ -424,7 +424,7 @@ fn session_preserves_typed_missing_debug_info_but_returns_raw_stack_frames()
         let mut registers = Registers::default();
         registers.pc = address;
         let mock = with_mapped_header(MockBackend::new(), &executable, 0x2_0000_0000)
-            .with_thread(ThreadId(1), registers)
+            .with_thread(ThreadId::new(1), registers)
             .with_image(LoadedImage {
                 path: executable,
                 load_address: Address::new(0x2_0000_0000),
@@ -471,7 +471,7 @@ fn session_reports_a_transient_symbol_load_failure_and_retries_later()
             .runtime_address(file)
             .expect("runtime");
         let mock = with_mapped_header(MockBackend::new(), fixture.path(), load_address)
-            .with_thread(ThreadId(1), Registers::default())
+            .with_thread(ThreadId::new(1), Registers::default())
             .with_image(LoadedImage {
                 path: executable.clone(),
                 load_address: Address::new(load_address),
@@ -575,7 +575,7 @@ fn session_does_not_reread_an_unchanged_image_whose_symbol_load_failed()
         let mut registers = Registers::default();
         registers.pc = address;
         let mock = with_mapped_header(MockBackend::new(), fixture.path(), load_address)
-            .with_thread(ThreadId(1), registers)
+            .with_thread(ThreadId::new(1), registers)
             .with_image(LoadedImage {
                 path: executable.clone(),
                 load_address: Address::new(load_address),
@@ -698,7 +698,7 @@ fn late_build_id_retries_an_unchanged_universal_file()
         };
         let mock = MockBackend::new()
             .with_region(load_address, "r-x", mapped_header)
-            .with_thread(ThreadId(1), Registers::default())
+            .with_thread(ThreadId::new(1), Registers::default())
             .with_image(image.clone());
         let mut session = Session::new(
             Box::new(mock.clone()),
@@ -761,7 +761,7 @@ fn session_symbolicates_the_replacement_build_at_the_same_address()
         // The first loader report omits the UUID, even though the mapped header has it.
         let mock = MockBackend::new()
             .with_region(load_address, "r-x", header)
-            .with_thread(ThreadId(1), Registers::default())
+            .with_thread(ThreadId::new(1), Registers::default())
             .with_image(loaded(None));
         let mut session = Session::new(
             Box::new(mock.clone()),
@@ -827,7 +827,7 @@ fn session_refuses_a_rebuilt_file_while_the_old_build_is_mapped()
         // The loader reports no UUID; the session reads it from the mapped header.
         let mock = MockBackend::new()
             .with_region(load_address, "r-x", header)
-            .with_thread(ThreadId(1), Registers::default())
+            .with_thread(ThreadId::new(1), Registers::default())
             .with_image(LoadedImage {
                 path: executable.clone(),
                 load_address,
@@ -900,7 +900,7 @@ fn session_refreshes_unloaded_and_relocated_images()
         let mock = MockBackend::new();
         let mock = with_mapped_header(mock, fixture.path(), first.load_address.value());
         let mock = with_mapped_header(mock, fixture.path(), second.load_address.value())
-            .with_thread(ThreadId(1), Registers::default())
+            .with_thread(ThreadId::new(1), Registers::default())
             .with_image(first.clone());
         let mut session = Session::new(Box::new(mock.clone()), ferros_macos::MachOFormat::shared());
         session.launch(&LaunchSpec::new(fixture.path())).expect("mock launch");
@@ -936,7 +936,7 @@ fn relative_image_paths_keep_symbols_across_refreshes()
             .runtime_address(file)
             .expect("runtime");
         let mock = with_mapped_header(MockBackend::new(), fixture.path(), image.load_address.value())
-            .with_thread(ThreadId(1), Registers::default())
+            .with_thread(ThreadId::new(1), Registers::default())
             .with_image(image);
         let mut session = Session::new(Box::new(mock), ferros_macos::MachOFormat::shared());
         session.launch(&LaunchSpec::new(fixture.path())).expect("mock launch");
@@ -967,7 +967,7 @@ fn relative_image_keeps_symbols_after_its_path_stops_resolving()
             .runtime_address(file)
             .expect("runtime");
         let mock = with_mapped_header(MockBackend::new(), fixture.path(), load_address)
-            .with_thread(ThreadId(1), Registers::default())
+            .with_thread(ThreadId::new(1), Registers::default())
             .with_image(LoadedImage {
                 path: relative.clone(),
                 load_address: Address::new(load_address),

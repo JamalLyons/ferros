@@ -9,8 +9,8 @@ use crate::backend::{BackendError, LaunchSpec, LoadedImage, ResumeRequest, Threa
 use crate::breakpoints::{BreakpointId, BreakpointState};
 use crate::objfile::mock::MockObjectFormat;
 
-const T1: ThreadId = ThreadId(1);
-const T2: ThreadId = ThreadId(2);
+const T1: ThreadId = ThreadId::new(1);
+const T2: ThreadId = ThreadId::new(2);
 const CODE: u64 = 0x1000;
 const BP: u64 = 0x1008;
 const BP2: u64 = 0x1010;
@@ -27,7 +27,7 @@ fn regs_at(pc: u64) -> Registers
 fn process() -> MockBackend
 {
     MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(T1, regs_at(CODE))
         .with_thread(T2, regs_at(CODE + 4))
         .with_region(Address::new(CODE), "r-x", (0u8..32).collect::<Vec<_>>())

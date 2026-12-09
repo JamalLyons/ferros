@@ -163,9 +163,9 @@ impl Debugger
         let launched = matches!(target, Target::Launch(_));
         let pid = controller.start(target)?;
         let message = if launched {
-            format!("launched process {}", pid.0)
+            format!("launched process {pid}")
         } else {
-            format!("attached to process {}", pid.0)
+            format!("attached to process {pid}")
         };
         Ok((
             Self {

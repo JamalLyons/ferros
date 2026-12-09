@@ -258,7 +258,7 @@ impl BreakArgs
 /// The breakpoint id of a structured `delete`, `enable` or `disable` object.
 fn structured_id(command: &str, args: &Map<String, Value>) -> Result<LogicalBreakpointId, CommandError>
 {
-    decode::<BreakpointIdParams>(command, args).map(|params| LogicalBreakpointId::from_raw(params.id))
+    decode::<BreakpointIdParams>(command, args).map(|params| LogicalBreakpointId::new(params.id))
 }
 
 fn delete(ctx: &mut Ctx<'_>, id: LogicalBreakpointId) -> CommandResult
@@ -282,7 +282,7 @@ fn parse_id(command: &str, args: &str) -> Result<LogicalBreakpointId, CommandErr
     if args.is_empty() {
         return Err(CommandError::invalid(format!("usage: {command} <id>")));
     }
-    Ok(LogicalBreakpointId::from_raw(parse_number(args)?))
+    Ok(LogicalBreakpointId::new(parse_number(args)?))
 }
 
 /// `break <file:line | function | *address>`: add a breakpoint.
@@ -381,7 +381,7 @@ impl ReplCommand for Condition
             Some(idx) => (&args[..idx], args[idx..].trim()),
             None => (args, ""),
         };
-        let id = LogicalBreakpointId::from_raw(parse_number(id_text)?);
+        let id = LogicalBreakpointId::new(parse_number(id_text)?);
         let (word, body) = match rest.find(char::is_whitespace) {
             Some(idx) => (&rest[..idx], rest[idx..].trim()),
             None => (rest, ""),

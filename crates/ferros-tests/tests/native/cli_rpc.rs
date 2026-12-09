@@ -347,7 +347,7 @@ fn attach_and_detach(
     let (_, gate) = t.scratch_file("ferros-rpc-detach", ".gate");
     let gate_path = gate.to_str().expect("UTF-8 gate path").to_owned();
     let target = t.spawn(&fixture!("loop_counter"), &["0", "--exit-gate", &gate_path]);
-    let pid = target.pid().0;
+    let pid = target.pid().raw();
     let mut client = Client::attach(t, framing, pid);
     let attached = client.expect_event("attached");
     assert_eq!(attached["pid"], pid, "{attached}");
@@ -370,7 +370,7 @@ fn detach_suspended(t: &TestContext, framing: Framing)
     use crate::lifecycle::{TIMEOUT, process_state, signal};
 
     let (mut target, gate) = attach_and_detach(t, framing, "--suspended", "detached_suspended");
-    let pid = target.pid().0;
+    let pid = target.pid().raw();
     std::fs::write(&gate, b"exit\n").expect("open exit gate");
     for sample in 0..6 {
         if sample != 0 {

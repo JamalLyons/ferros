@@ -162,8 +162,8 @@ impl Drop for Debuggee
         let empty = ferros_macos::new_session().expect("empty session");
         drop(std::mem::replace(&mut self.session, empty));
         self.shared.finish(&self.entry);
-        if !process_is_gone(self.pid.0) {
-            eprintln!("ferros-tests: cleanup left pid {} present", self.pid.0);
+        if !process_is_gone(self.pid.raw()) {
+            eprintln!("ferros-tests: cleanup left pid {} present", self.pid);
         }
     }
 }

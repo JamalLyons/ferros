@@ -100,7 +100,7 @@ fn step_out_with_failed_return_restore(mock: &MockBackend, queued: Option<MockSt
 #[test]
 fn source_step_drops_queued_stop_at_line_return_trap_pending_cleanup()
 {
-    let peer = ThreadId(2);
+    let peer = ThreadId::new(2);
     let mock = returning_to_breakpoint().with_thread(peer, arm64_registers());
     let queued = MockStop::new(StopEvent::Breakpoint {
         thread: peer,
@@ -180,7 +180,7 @@ fn script_return_trap(mock: &MockBackend, session: &mut Session)
 #[test]
 fn step_out_drops_a_stale_trap_stop_queued_for_its_return_continue()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let mut registers = arm64_registers();
     registers.pc = CALLEE + 32;
     let mock = returning_to_breakpoint().with_thread(other, registers);
@@ -208,7 +208,7 @@ fn step_out_drops_a_stale_trap_stop_queued_for_its_return_continue()
 #[test]
 fn step_out_drops_another_threads_stale_trap_stop_queued_before_it()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let mut registers = arm64_registers();
     registers.pc = CALLEE + 32;
     let mock = returning_to_breakpoint().with_thread(other, registers);
@@ -237,7 +237,7 @@ fn step_out_drops_another_threads_stale_trap_stop_queued_before_it()
 #[test]
 fn step_out_reports_a_real_breakpoint_stop_queued_for_its_return_continue()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let user = CALLEE + 16;
     let mut registers = arm64_registers();
     registers.pc = CALLEE + 32;
@@ -295,7 +295,7 @@ fn step_out_from_a_user_breakpoint(mock: &MockBackend, session: &mut Session) ->
 #[test]
 fn step_out_from_a_breakpoint_drops_a_stale_trap_stop_that_refuses_its_continue()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let mut registers = arm64_registers();
     registers.pc = CALLEE + 32;
     let mock = returning_to_breakpoint().with_thread(other, registers);
@@ -352,7 +352,7 @@ fn returning_to_breakpoint_with_program_trap(other: ThreadId) -> MockBackend
 #[test]
 fn step_out_reports_another_threads_program_trap_queued_before_it()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let program_trap = CALLEE + 16;
     let mock = returning_to_breakpoint_with_program_trap(other);
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
@@ -386,7 +386,7 @@ fn step_out_reports_another_threads_program_trap_queued_before_it()
 #[test]
 fn step_out_reports_a_program_trap_stop_queued_for_its_return_continue()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let program_trap = CALLEE + 16;
     let mock = returning_to_breakpoint_with_program_trap(other);
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
@@ -466,7 +466,7 @@ fn step_out_drops_an_abandoned_steps_completion_that_refuses_its_continue()
 #[test]
 fn step_out_drops_a_stale_trap_stop_that_refuses_its_recursive_continue()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let mut registers = arm64_registers();
     registers.pc = CALLEE + 32;
     let mock = returning_to_breakpoint().with_thread(other, registers);

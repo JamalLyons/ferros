@@ -179,7 +179,7 @@ fn remote_path(task: mach_port_t, mut address: u64) -> Result<PathBuf>
 /// The path of the executable's vnode. It is unavailable once that file is unlinked.
 fn vnode_path(pid: ProcessId) -> Option<PathBuf>
 {
-    libproc::libproc::proc_pid::pidpath(pid.0 as i32).ok().map(PathBuf::from)
+    libproc::libproc::proc_pid::pidpath(pid.raw() as i32).ok().map(PathBuf::from)
 }
 
 /// The exec path the kernel stored with the process's arguments (`KERN_PROCARGS2`), as
@@ -187,7 +187,7 @@ fn vnode_path(pid: ProcessId) -> Option<PathBuf>
 /// working directory that may have changed since exec.
 fn exec_path(pid: ProcessId) -> Option<PathBuf>
 {
-    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid.0 as libc::c_int];
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid.raw() as libc::c_int];
     let mut size: libc::size_t = 0;
     // SAFETY: mib holds three valid ints; a null buffer asks the kernel only for the size.
     let result = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) };

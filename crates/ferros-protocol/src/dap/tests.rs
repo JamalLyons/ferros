@@ -128,7 +128,7 @@ fn capabilities_state_every_flag()
 #[test]
 fn stopped_bodies_follow_the_design_mapping()
 {
-    let thread = ThreadId(259);
+    let thread = ThreadId::new(259);
     let body = |event: StopEvent| StoppedEventBody::from_stop(&event).expect("a stopped body");
 
     golden(
@@ -216,11 +216,11 @@ fn continued_exited_and_output_bodies()
 fn thread_ids_round_trip_every_u64()
 {
     for raw in [0, 259, u64::MAX] {
-        assert_eq!(core_thread(thread_id(ThreadId(raw))), ThreadId(raw));
+        assert_eq!(core_thread(thread_id(ThreadId::new(raw))), ThreadId::new(raw));
     }
     golden(
         &ThreadsResponseBody {
-            threads: vec![Thread::from(ThreadId(259))],
+            threads: vec![Thread::from(ThreadId::new(259))],
         },
         r#"{"threads":[{"id":259,"name":"thread 259"}]}"#,
     );

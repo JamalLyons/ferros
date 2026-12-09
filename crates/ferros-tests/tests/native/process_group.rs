@@ -12,7 +12,7 @@ fn new_group_is_distinct_and_default_inherits()
     harness::run(|t| {
         let tag = t.tag();
         let fixture = fixture!("hello");
-        let parent = process_group(ProcessId(std::process::id())).expect("test process group");
+        let parent = process_group(ProcessId::new(std::process::id())).expect("test process group");
         for new_group in [false, true] {
             let mut session = ferros_macos::new_session().expect("backend");
             let mut spec = LaunchSpec::new(fixture.path())
@@ -46,7 +46,7 @@ fn new_session_leads_its_own_group()
     harness::run(|t| {
         let tag = t.tag();
         let fixture = fixture!("hello");
-        let parent = process_group(ProcessId(std::process::id())).expect("test process group");
+        let parent = process_group(ProcessId::new(std::process::id())).expect("test process group");
         let mut session = ferros_macos::new_session().expect("backend");
         let spec = LaunchSpec::new(fixture.path())
             .arg(tag.as_str())

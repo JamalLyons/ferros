@@ -110,7 +110,7 @@ fn framed_process() -> MockBackend
     let mut stack = vec![0u8; 16];
     stack[8..].copy_from_slice(&0x1004u64.to_le_bytes());
     MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(T1, framed_registers(BP))
         .with_thread(T2, framed_registers(CODE + 4))
         .with_region(Address::new(CODE), "r-x", (0u8..32).collect::<Vec<_>>())

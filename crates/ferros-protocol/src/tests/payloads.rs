@@ -49,7 +49,7 @@ fn continued()
 {
     golden(&Continued::all(), r#"{"all_threads":true,"thread_id":null}"#);
     golden(
-        &Continued::thread(ferros_core::ThreadId(9)),
+        &Continued::thread(ferros_core::ThreadId::new(9)),
         r#"{"all_threads":false,"thread_id":9}"#,
     );
 }

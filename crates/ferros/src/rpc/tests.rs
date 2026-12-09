@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::wire::Framing;
 use crate::repl::{Debugger, Target, TerminalSignals};
 
-const THREAD: ThreadId = ThreadId(7);
+const THREAD: ThreadId = ThreadId::new(7);
 const SIGNALS: TerminalSignals = TerminalSignals {
     suppress_on_continue: &[2, 18],
     background_io: &[21, 22],
@@ -25,7 +25,7 @@ fn mock() -> MockBackend
 {
     let mut registers = arm64_registers();
     registers.pc = Address::new(0x1_0000);
-    MockBackend::new().with_pid(ProcessId(42)).with_thread(THREAD, registers)
+    MockBackend::new().with_pid(ProcessId::new(42)).with_thread(THREAD, registers)
 }
 
 /// Run the loop over `input` and return its success and every line it wrote, parsed.

@@ -16,7 +16,7 @@ fn hello_exits_without_exposing_the_attach_sigstop()
 {
     harness::run(|t| {
         let mut d = t.launch(&fixture!("hello"));
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         assert_eq!(d.ownership(), Some(ProcessOwnership::Launched));
         d.resume().expect("resume");
         // Also exercises the blocking wait: the harness bounds the whole test.
@@ -31,7 +31,7 @@ fn wait_reports_exit_code()
 {
     harness::run(|t| {
         let mut d = t.launch(&fixture!("exit_code"));
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         d.resume().expect("resume");
         assert_eq!(d.wait(Some(TIMEOUT)).expect("wait"), Some(StopEvent::Exited { code: 7 }));
         assert_eq!(d.state(), SessionState::Exited);
@@ -45,7 +45,7 @@ fn kill_terminates_and_reaps_at_entry_and_while_running()
     harness::run(|t| {
         for running in [false, true] {
             let mut d = t.launch(&fixture!("loop_counter"));
-            let pid = d.pid().0;
+            let pid = d.pid().raw();
             if running {
                 d.resume().expect("resume");
             }
@@ -144,7 +144,7 @@ fn failed_launches_are_typed_and_leave_no_process()
             .launch(&LaunchSpec::new(fixture!("hello").path()).arg(launch_tag.as_str()))
             .expect("valid launch");
         backend.kill().expect("kill");
-        assert_reaped(pid.0);
+        assert_reaped(pid.raw());
     });
 }
 
@@ -164,14 +164,14 @@ fn launch_discards_a_child_whose_task_cannot_be_acquired()
         ));
         let pid = discarded().expect("the fault fired after spawning a child");
         // Checked before dropping the tag: the backend must do the reaping.
-        assert_reaped(pid.0);
+        assert_reaped(pid.raw());
         // The fault is one-shot and the backend remains usable.
         let launch_tag = t.tag();
         let pid = backend
             .launch(&LaunchSpec::new(fixture!("hello").path()).arg(launch_tag.as_str()))
             .expect("valid launch");
         backend.kill().expect("kill");
-        assert_reaped(pid.0);
+        assert_reaped(pid.raw());
     });
 }
 
@@ -189,7 +189,7 @@ fn session_drop_reaps_at_entry_and_while_running()
             }
             drop(session);
             // Checked before dropping any harness guard: the session must do the reaping.
-            assert_reaped(pid.0);
+            assert_reaped(pid.raw());
         }
     });
 }

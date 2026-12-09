@@ -272,7 +272,7 @@ fn released_processes_run_to_completion()
         assert!(
             d.wait_for_stdout("final count: 0", TIMEOUT),
             "the detached launched process did not run to completion: state/Mach={:?}, stdout/stderr={:?}",
-            (process_state(d.pid().0), diagnostics::process_suspend_counts(d.pid())),
+            (process_state(d.pid().raw()), diagnostics::process_suspend_counts(d.pid())),
             (d.stdout(), d.stderr())
         );
     });
@@ -386,7 +386,7 @@ fn ordinary_signals_do_not_release_a_signal_stop()
     harness::run(|t| {
         for other in "-USR2 -TERM -CONT -STOP".split_whitespace() {
             let mut d = t.launch_with_args(&fixture!("loop_counter"), &["25", "--progress"]);
-            let pid = d.pid().0;
+            let pid = d.pid().raw();
             // Queue the signal before any fixture code runs.
             signal(pid, "-USR1");
             d.resume().expect("resume to the signal");
@@ -423,7 +423,7 @@ fn early_reply_and_task_resume_failures_are_reported_once_each()
         let mut d = t.launch_with_backend(&fixture!("loop_counter"), &["100000"], backend);
         d.resume().expect("resume");
         faults.fail_next_exception_reply();
-        signal(d.pid().0, "-USR1");
+        signal(d.pid().raw(), "-USR1");
         assert!(matches!(
             d.wait(Some(TIMEOUT)).expect("signal stop"),
             Some(StopEvent::Signal { signal: SIGUSR1, .. })
@@ -476,7 +476,7 @@ fn held_signal_survives_a_forwarding_resume_whose_task_resume_fails()
 
         for forward in [true, false] {
             // Sent while stopped; the spinning thread takes it once resumed.
-            signal(d.pid().0, "-USR1");
+            signal(d.pid().raw(), "-USR1");
             d.resume().expect("resume into the signal");
             assert!(matches!(
                 d.wait(Some(TIMEOUT)).expect("signal stop"),
@@ -519,7 +519,7 @@ fn held_signal_survives_a_forwarding_resume_whose_task_resume_fails()
         assert_eq!(hits(&d), 1, "the handler ran once");
 
         // After the recovery a new held signal is still forwarded.
-        signal(d.pid().0, "-USR1");
+        signal(d.pid().raw(), "-USR1");
         d.resume().expect("resume into the next signal");
         assert!(matches!(
             d.wait(Some(TIMEOUT)).expect("next signal stop"),
@@ -569,7 +569,7 @@ fn held_sigusr1(
         })
         .expect("break in the handler");
     // Sent while stopped; the spinning thread takes it once resumed.
-    signal(d.pid().0, "-USR1");
+    signal(d.pid().raw(), "-USR1");
     d.resume().expect("resume into the signal");
     assert!(matches!(
         d.wait(Some(TIMEOUT)).expect("signal stop"),
@@ -682,7 +682,7 @@ fn partial_task_resume_failure_leaves_the_target_running()
             ));
             if forward {
                 // Hold a new signal for the plain resume.
-                signal(d.pid().0, "-USR1");
+                signal(d.pid().raw(), "-USR1");
                 d.resume().expect("resume into the next signal");
                 assert!(matches!(
                     d.wait(Some(TIMEOUT)).expect("signal stop"),
@@ -729,7 +729,7 @@ fn detach_resumes_a_target_stopped_before_attach()
     harness::run(|t| {
         let exit_gate = ReleaseFile::exit_gate(t);
         let mut target = t.spawn(&fixture!("loop_counter"), &exit_gate.gate_args());
-        let pid = target.pid().0;
+        let pid = target.pid().raw();
         signal(pid, "-STOP");
         let deadline = Instant::now() + TIMEOUT;
         while !process_state(pid).contains('T') {
@@ -786,7 +786,7 @@ fn harness_reaping_claim_is_consumed_by_the_actual_reaper()
             let cleanup = backend.child_cleanup();
             let faults = backend.reply_fault_injector();
             let mut d = t.launch_with_backend(&fixture!("loop_counter"), &["1"], backend);
-            let pid = d.pid().0;
+            let pid = d.pid().raw();
             assert!(!cleanup.reap().expect("backend still owns the child"));
             match case {
                 "exit" => {
@@ -837,7 +837,7 @@ fn detach_leaving_suspended_releases_a_stopped_target()
     harness::run(|t| {
         let exit_gate = ReleaseFile::exit_gate(t);
         let mut target = t.spawn(&fixture!("loop_counter"), &exit_gate.gate_args());
-        let pid = target.pid().0;
+        let pid = target.pid().raw();
         let mut session = ferros_macos::new_session().expect("backend");
         session.attach(target.pid()).expect("attach");
         session
@@ -878,7 +878,7 @@ fn detach_leaving_suspended_keeps_a_target_stopped_before_attach()
     harness::run(|t| {
         let exit_gate = ReleaseFile::exit_gate(t);
         let mut target = t.spawn(&fixture!("loop_counter"), &exit_gate.gate_args());
-        let pid = target.pid().0;
+        let pid = target.pid().raw();
         signal(pid, "-STOP");
         let deadline = Instant::now() + TIMEOUT;
         while !process_state(pid).starts_with('T') {

@@ -575,7 +575,7 @@ fn assert_finishes(target: &mut Spawned, what: &str)
         assert!(
             Instant::now() < deadline,
             "{what} did not let the process finish: {}",
-            process_state(pid.0)
+            process_state(pid.raw())
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -623,11 +623,11 @@ fn kill_releases_a_held_new_thread()
         let _held = hold_new_thread(&mut d, &fixture);
         backend(&mut d).kill().expect("kill");
         let deadline = Instant::now() + STOP_TIMEOUT;
-        while !process_state(pid.0).is_empty() {
+        while !process_state(pid.raw()).is_empty() {
             assert!(
                 Instant::now() < deadline,
                 "killed process still present: {}",
-                process_state(pid.0)
+                process_state(pid.raw())
             );
             std::thread::sleep(Duration::from_millis(20));
         }

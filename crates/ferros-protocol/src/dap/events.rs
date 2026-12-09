@@ -11,14 +11,14 @@ use serde::{Deserialize, Serialize};
 #[must_use]
 pub const fn thread_id(thread: ThreadId) -> i64
 {
-    thread.0.cast_signed()
+    thread.raw().cast_signed()
 }
 
 /// The thread a DAP thread id names (the inverse of [`thread_id`]).
 #[must_use]
 pub const fn core_thread(id: i64) -> ThreadId
 {
-    ThreadId(id.cast_unsigned())
+    ThreadId::new(id.cast_unsigned())
 }
 
 /// Why the debuggee stopped (`stopped.reason`).

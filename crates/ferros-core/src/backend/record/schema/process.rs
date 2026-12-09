@@ -9,7 +9,7 @@ use crate::backend::{
     DetachMode, Environment, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec,
     ThreadAction,
 };
-use crate::types::{Address, BuildId, BuildIdentity, MemoryRegion, MemoryRegionId, ThreadId};
+use crate::types::{Address, BuildId, BuildIdentity, MemoryPermissions, MemoryRegion, MemoryRegionId, ThreadId};
 
 /// Serializable representation of [`StdioSpec`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,12 +284,12 @@ impl From<TraceResumeRequest> for ResumeRequest
             thread_actions: request
                 .thread_actions
                 .into_iter()
-                .map(|(thread, action)| (ThreadId(thread), action.into()))
+                .map(|(thread, action)| (ThreadId::new(thread), action.into()))
                 .collect(),
             signals: request
                 .signals
                 .into_iter()
-                .map(|(thread, signal)| (ThreadId(thread), signal))
+                .map(|(thread, signal)| (ThreadId::new(thread), signal))
                 .collect(),
         }
     }
@@ -316,10 +316,10 @@ impl From<&MemoryRegion> for TraceMemoryRegion
     fn from(region: &MemoryRegion) -> Self
     {
         Self {
-            id: region.id.value() as u64,
+            id: region.id.raw() as u64,
             start: region.start.value(),
             end: region.end.value(),
-            permissions: region.permissions.clone(),
+            permissions: region.permissions.to_string(),
             name: region.name.clone(),
         }
     }
@@ -332,11 +332,12 @@ impl TryFrom<TraceMemoryRegion> for MemoryRegion
     fn try_from(region: TraceMemoryRegion) -> Result<Self, Self::Error>
     {
         let id = usize::try_from(region.id).map_err(|_| format!("memory region id {} overflows usize", region.id))?;
+        let permissions = region.permissions.parse::<MemoryPermissions>()?;
         Ok(MemoryRegion::new(
-            MemoryRegionId(id),
+            MemoryRegionId::new(id),
             Address::new(region.start),
             Address::new(region.end),
-            region.permissions,
+            permissions,
             region.name,
         ))
     }

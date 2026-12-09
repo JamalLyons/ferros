@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::transport::{read_frame, write_frame};
 use super::{Engine, Server};
 
-const THREAD: ThreadId = ThreadId(7);
+const THREAD: ThreadId = ThreadId::new(7);
 const CODE: u64 = 0x1_0000;
 
 fn mock() -> MockBackend
@@ -24,7 +24,7 @@ fn mock() -> MockBackend
     let mut registers = arm64_registers();
     registers.pc = Address::new(CODE);
     MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(THREAD, registers)
         .with_region(Address::new(CODE), "r-x", vec![0u8; 64])
         .with_image(LoadedImage {
@@ -53,7 +53,7 @@ fn mock_without_debug_info() -> (MockBackend, RemoveFile)
     let mut registers = arm64_registers();
     registers.pc = Address::new(CODE);
     let mock = MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(THREAD, registers)
         .with_region(Address::new(CODE), "r-x", header)
         .with_image(LoadedImage {
@@ -521,7 +521,11 @@ fn disconnect_detaches_an_attached_process()
     assert_eq!(response(&messages, "threads")["body"]["threads"][0]["id"], 7);
     assert_eq!(response(&messages, "disconnect")["success"], true);
     let calls = mock.calls();
-    assert!(calls.iter().any(|call| matches!(call, MockCall::Attach(ProcessId(42)))));
+    assert!(
+        calls
+            .iter()
+            .any(|call| matches!(call, MockCall::Attach(pid) if *pid == ProcessId::new(42)))
+    );
     assert!(
         calls
             .iter()
@@ -1194,7 +1198,7 @@ fn a_partial_delete_reports_the_breakpoints_that_remain()
     let mut registers = arm64_registers();
     registers.pc = Address::new(LINE_9);
     let mock = MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(THREAD, registers)
         .with_region(Address::new(BASE), "r-x", bytes)
         .with_image(LoadedImage {

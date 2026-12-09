@@ -291,7 +291,7 @@ impl<B: Backend> Backend for RecordingBackend<B>
     {
         let result = self.inner.threads();
         let trace_result = match &result {
-            Ok(threads) => TraceResult::Ok(BackendOutcome::Threads(threads.iter().map(ThreadId::raw).collect())),
+            Ok(threads) => TraceResult::Ok(BackendOutcome::Threads(threads.iter().copied().map(ThreadId::raw).collect())),
             Err(err) => TraceResult::Err(err.into()),
         };
         self.record_call(BackendCall::Threads, trace_result);
@@ -498,7 +498,7 @@ mod tests
     #[test]
     fn records_header_and_every_backend_call_in_order()
     {
-        let thread = ThreadId(7);
+        let thread = ThreadId::new(7);
         let mut regs = Registers::new().with_arch(Architecture::Arm64);
         regs.pc = Address::new(0x1000_0000);
         regs.sp = Address::new(0x1_6fff_f000);
@@ -613,7 +613,7 @@ mod tests
         let pid = rec
             .launch(&LaunchSpec::new("/bin/true"))
             .expect("inner launch still succeeds");
-        assert_eq!(pid, ProcessId(1));
+        assert_eq!(pid, ProcessId::new(1));
         assert!(rec.write_error().is_some(), "write error should be recorded");
         assert_eq!(rec.call_count(), 1);
     }
@@ -623,26 +623,28 @@ mod tests
     {
         let events = vec![
             StopEvent::Breakpoint {
-                thread: ThreadId(1),
+                thread: ThreadId::new(1),
                 pc: Address::new(0x1000),
             },
             StopEvent::Panic {
-                thread: ThreadId(2),
+                thread: ThreadId::new(2),
                 pc: Address::new(0x2000),
                 message: Some("boom".into()),
             },
-            StopEvent::SingleStep { thread: ThreadId(3) },
+            StopEvent::SingleStep {
+                thread: ThreadId::new(3),
+            },
             StopEvent::Signal {
-                thread: ThreadId(4),
+                thread: ThreadId::new(4),
                 signal: 11,
             },
             StopEvent::Fault {
-                thread: ThreadId(5),
+                thread: ThreadId::new(5),
                 kind: FaultKind::MemoryAccess,
                 detail: "bad access".into(),
             },
             StopEvent::Interrupted {
-                thread: Some(ThreadId(6)),
+                thread: Some(ThreadId::new(6)),
             },
             StopEvent::Exited { code: 42 },
             StopEvent::Killed { signal: 9 },

@@ -120,7 +120,7 @@ fn memory_regions_on_a_dead_task_preserves_the_mach_error_code()
 {
     harness::run(|t| {
         let mut d = t.launch(&fixture!("loop_counter"));
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         assert_ne!(d.memory_regions().expect("live task's memory regions"), []);
 
         assert!(harness::kill_tagged(d.tag()).contains(&pid), "kill fixture {pid}");
@@ -160,9 +160,7 @@ fn write_across_a_region_boundary_is_unsupported()
         let regions = regions(&mut d);
         let boundary = regions
             .windows(2)
-            .find(|pair| {
-                pair[0].permissions.starts_with('r') && pair[1].permissions.starts_with('r') && pair[0].end == pair[1].start
-            })
+            .find(|pair| pair[0].is_readable() && pair[1].is_readable() && pair[0].end == pair[1].start)
             .map(|pair| pair[1].start)
             .expect("two adjacent readable regions");
         let at = Address::from(boundary.value() - SPAN as u64 / 2);
@@ -189,7 +187,9 @@ fn write_that_runs_into_an_unmapped_hole_is_not_found()
         let regions = regions(&mut d);
         let end = regions
             .windows(2)
-            .find(|pair| pair[0].permissions.starts_with("rw") && pair[1].start.value() >= pair[0].end.value() + SPAN as u64)
+            .find(|pair| {
+                pair[0].is_readable() && pair[0].is_writable() && pair[1].start.value() >= pair[0].end.value() + SPAN as u64
+            })
             .map(|pair| pair[0].end)
             .expect("a writable region followed by an unmapped hole");
         let at = Address::from(end.value() - SPAN as u64 / 2);

@@ -35,7 +35,7 @@ fn kill_releases_backend_and_session_after_a_watcher_reaping_error()
         let backend = MacOSBackend::new().expect("backend");
         backend.reply_fault_injector().reap_before_exit_watcher();
         let mut d = t.launch_with_backend(&fixture!("loop_counter"), &[], backend);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         assert!(matches!(
             d.kill(),
             Err(ferros_core::error::DebuggerError::Backend(BackendError::KillCleanup(_)))

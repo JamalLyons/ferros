@@ -28,6 +28,7 @@ pub use ferros_controller::LogicalBreakpoint
 pub use ferros_controller::LogicalBreakpointId
 pub use ferros_controller::LogpointMessage
 pub use ferros_controller::MAX_PAGE
+pub use ferros_controller::MemoryPermissions
 pub use ferros_controller::MemoryRegion
 pub use ferros_controller::MemoryRegionId
 pub use ferros_controller::Path

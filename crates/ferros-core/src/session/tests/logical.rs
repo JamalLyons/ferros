@@ -80,7 +80,7 @@ fn address_breakpoints_end_with_the_process()
     session.kill().expect("kill");
     assert!(session.breakpoints().is_empty());
     assert!(matches!(
-        session.delete_breakpoint(LogicalBreakpointId::from_raw(9)),
+        session.delete_breakpoint(LogicalBreakpointId::new(9)),
         Err(DebuggerError::BreakpointIdNotFound(9))
     ));
 }
@@ -95,4 +95,25 @@ fn failed_insert_adds_nothing()
     assert!(session.set_breakpoint(at(0x9000)).is_err());
     assert!(session.breakpoints().is_empty());
     assert!(session.address_traps().is_empty());
+}
+
+#[test]
+fn logical_breakpoint_id_conventions()
+{
+    use std::collections::HashSet;
+
+    const ID: LogicalBreakpointId = LogicalBreakpointId::new(11);
+    const RAW: u64 = ID.raw();
+    assert_eq!(RAW, 11);
+
+    let high = LogicalBreakpointId::new(u64::MAX);
+    assert_eq!(LogicalBreakpointId::from(11_u64), ID);
+    assert_eq!(u64::from(ID), 11_u64);
+    assert_eq!(ID.to_string(), "11");
+    assert!(ID < high);
+
+    let mut set = HashSet::new();
+    set.insert(ID);
+    set.insert(high);
+    assert_eq!(set.len(), 2);
 }

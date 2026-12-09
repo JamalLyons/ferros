@@ -92,13 +92,13 @@ impl Backend for MacOSBackend
         self.require_stopped("detach")?;
         let alive = !lock_shared(&self.exception_state).dead && !crate::lifecycle::task_is_dead(self.task);
         if !alive {
-            return Err(BackendError::NotFound(format!("process {} has exited", self.pid.0)));
+            return Err(BackendError::NotFound(format!("process {} has exited", self.pid)));
         }
 
-        let pid = self.pid.0;
-        info!("Detaching from process {}", pid);
+        let pid = self.pid;
+        info!("Detaching from process {pid}");
         self.detach_target(mode)?;
-        info!("Successfully detached from process {}", pid);
+        info!("Successfully detached from process {pid}");
         Ok(())
     }
 
@@ -129,7 +129,7 @@ impl Backend for MacOSBackend
                 } else {
                     tracing::error!(
                         "could not suspend retained target {}: {}",
-                        self.pid.0,
+                        self.pid,
                         mach_error(kr, "task_suspend failed")
                     );
                 }
@@ -146,7 +146,7 @@ impl Backend for MacOSBackend
             if dead {
                 drop(ManuallyDrop::into_inner(retained));
             } else {
-                tracing::error!("could not wait for retained target {} to exit: {waited:?}", retained.pid.0);
+                tracing::error!("could not wait for retained target {} to exit: {waited:?}", retained.pid);
             }
         }) {
             tracing::error!("could not start cleanup for retained target: {err}");
@@ -160,7 +160,7 @@ impl Backend for MacOSBackend
             return Err(self.invalid_state("kill"));
         }
 
-        let pid = self.pid.0 as libc::pid_t;
+        let pid = self.pid.raw() as libc::pid_t;
         {
             let shared = lock_shared(&self.exception_state);
             // The watcher marks death before it can reap, under this lock. Never
@@ -545,7 +545,7 @@ impl Backend for MacOSBackend
             }
         }
         self.state = BackendState::Running;
-        info!("Resumed process {}", self.pid.0);
+        info!("Resumed process {}", self.pid);
         Ok(())
     }
 

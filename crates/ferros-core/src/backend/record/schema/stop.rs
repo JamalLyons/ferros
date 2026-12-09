@@ -164,33 +164,33 @@ impl From<TraceStopEvent> for StopEvent
     {
         match event {
             TraceStopEvent::Breakpoint { thread, pc } => Self::Breakpoint {
-                thread: ThreadId(thread),
+                thread: ThreadId::new(thread),
                 pc: Address::new(pc),
             },
             TraceStopEvent::Panic { thread, pc, message } => Self::Panic {
-                thread: ThreadId(thread),
+                thread: ThreadId::new(thread),
                 pc: Address::new(pc),
                 message,
             },
             TraceStopEvent::SingleStep { thread } => Self::SingleStep {
-                thread: ThreadId(thread),
+                thread: ThreadId::new(thread),
             },
             TraceStopEvent::Signal { thread, signal } => Self::Signal {
-                thread: ThreadId(thread),
+                thread: ThreadId::new(thread),
                 signal,
             },
             TraceStopEvent::Fault { thread, kind, detail } => Self::Fault {
-                thread: ThreadId(thread),
+                thread: ThreadId::new(thread),
                 kind: kind.into(),
                 detail,
             },
             TraceStopEvent::Interrupted { thread } => Self::Interrupted {
-                thread: thread.map(ThreadId),
+                thread: thread.map(ThreadId::new),
             },
             TraceStopEvent::Exited { code } => Self::Exited { code },
             TraceStopEvent::Killed { signal } => Self::Killed { signal },
             TraceStopEvent::Other { thread, reason } => Self::Other {
-                thread: thread.map(ThreadId),
+                thread: thread.map(ThreadId::new),
                 reason,
             },
         }

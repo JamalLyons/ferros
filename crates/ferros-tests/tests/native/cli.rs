@@ -525,9 +525,8 @@ fn controller_interrupt_from_another_thread_stops_the_running_debuggee()
 
         drop(controller);
         assert!(
-            harness::wait_until_gone(pid.0, Duration::from_secs(5)),
-            "pid {} is still alive",
-            pid.0
+            harness::wait_until_gone(pid.raw(), Duration::from_secs(5)),
+            "pid {pid} is still alive"
         );
     });
 }

@@ -14,7 +14,7 @@ use crate::helpers::*;
 #[test]
 fn signal_of_a_refused_resume_is_passed_by_the_next_resume_with_signal()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let mut registers = arm64_registers();
     registers.pc = Address::new(0x1_0000_0020);
     let mock = MockBackend::new()
@@ -99,7 +99,7 @@ fn forwarding_continue_after_a_fault_passes_only_the_peers_signal()
 #[test]
 fn refused_step_out_keeps_a_signal_carried_for_another_thread()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let mut registers = arm64_registers();
     registers.pc = CALLEE + 32;
     let mock = returning_to_breakpoint().with_thread(other, registers);
@@ -153,8 +153,8 @@ fn refused_step_over_keeps_a_stopped_handlers_rendezvous()
 
     // `handler` is the thread whose signal handler stops; `stepper` later sits at the
     // same breakpoint and is stepped over it.
-    let stepper = ThreadId(1);
-    let handler = ThreadId(2);
+    let stepper = ThreadId::new(1);
+    let handler = ThreadId::new(2);
     let original = Address::new(0x1000);
     let in_handler = Address::new(0x1020);
     let mut registers = arm64_registers();
@@ -423,7 +423,7 @@ fn handler_return_continue_passes_a_signal_carried_from_a_deferred_resume()
 #[test]
 fn refused_step_over_final_continue_keeps_another_threads_signal()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let mut registers = arm64_registers();
     registers.pc = BREAKPOINT;
     let mock = MockBackend::new()

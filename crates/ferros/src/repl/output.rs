@@ -696,7 +696,7 @@ mod tests
         let mut registers = ferros_core::Registers::new().with_arch(Architecture::Arm64);
         registers.general = (0..31).collect();
         registers.pc = Address::new(0x1234);
-        let text = format_registers(&RegisterSet::new(ThreadId(1), &registers));
+        let text = format_registers(&RegisterSet::new(ThreadId::new(1), &registers));
         assert!(text.starts_with("pc   0x0000000000001234\n"), "{text}");
         assert!(text.contains("\nlr   0x000000000000001e\ncpsr "), "{text}");
         assert!(text.contains("\nx28  0x000000000000001c\n"), "{text}");
@@ -724,7 +724,7 @@ mod tests
     {
         let thread = ThreadId::from(1);
         StackFrame {
-            id: FrameId::new(thread, 0, 0, Address::new(0x1000), Address::new(0x2000)),
+            id: FrameId::from_parts(thread, 0, 0, Address::new(0x1000), Address::new(0x2000)),
             thread,
             index: 3,
             kind,
@@ -755,7 +755,7 @@ mod tests
         let main = frame(Kind::Physical, Some("app::main"), Some(7));
         assert_eq!(show(&main, false), "#3 0x0000000000001000 in app::main at src/main.rs:7");
         assert_eq!(show(&main, true), "#3 0x0000000000001000 * in app::main at src/main.rs:7");
-        let physical = FrameId::new(ThreadId::from(1), 0, 0, Address::new(0x1000), Address::new(0x2000));
+        let physical = FrameId::from_parts(ThreadId::from(1), 0, 0, Address::new(0x1000), Address::new(0x2000));
         assert_eq!(
             show(&frame(Kind::Inlined { physical, depth: 0 }, Some("app::f"), Some(2)), false),
             "#3 0x0000000000001000 in app::f at src/main.rs:2 [inlined]"

@@ -9,7 +9,7 @@ use ferros_core::{Session, arch};
 
 use crate::helpers::*;
 
-const PEER: ThreadId = ThreadId(2);
+const PEER: ThreadId = ThreadId::new(2);
 
 fn with_peer(mock: MockBackend) -> MockBackend
 {

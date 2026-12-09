@@ -3,7 +3,7 @@
 
 use ferros_core::BackendError;
 use ferros_core::error::{DebuggerError, Result};
-use ferros_core::types::{Address, MemoryRegion, MemoryRegionId};
+use ferros_core::types::{Address, MemoryPermissions, MemoryRegion, MemoryRegionId};
 use libc::{c_int, mach_port_t, vm_map_t};
 use mach2::kern_return::KERN_SUCCESS;
 use mach2::vm::mach_vm_region_recurse;
@@ -89,7 +89,7 @@ pub fn get_memory_regions(task: mach_port_t) -> Result<Vec<MemoryRegion>>
             let name = region_name_from_user_tag(info.user_tag).or_else(|| region_name_from_heuristics(info.protection));
 
             regions.push(MemoryRegion::new(
-                MemoryRegionId(region_id),
+                MemoryRegionId::new(region_id),
                 Address::from(address),
                 Address::from(address + size),
                 perms,
@@ -246,19 +246,13 @@ pub(super) fn region_for_address(task: mach_port_t, addr: Address) -> Result<Opt
     }
 }
 
-fn protection_to_permissions(protection: c_int) -> String
+pub(super) fn protection_to_permissions(protection: c_int) -> MemoryPermissions
 {
-    let mut perms = String::new();
-    if (protection & libc::VM_PROT_READ) != 0 {
-        perms.push('r');
-    }
-    if (protection & libc::VM_PROT_WRITE) != 0 {
-        perms.push('w');
-    }
-    if (protection & libc::VM_PROT_EXECUTE) != 0 {
-        perms.push('x');
-    }
-    perms
+    MemoryPermissions::new(
+        (protection & libc::VM_PROT_READ) != 0,
+        (protection & libc::VM_PROT_WRITE) != 0,
+        (protection & libc::VM_PROT_EXECUTE) != 0,
+    )
 }
 
 fn region_name_from_user_tag(tag: u32) -> Option<String>

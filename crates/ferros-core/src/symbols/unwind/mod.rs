@@ -537,7 +537,7 @@ fn append_logical_frames(
     return_address: Option<Address>,
 )
 {
-    let physical_id = FrameId::new(thread, depth, 0, regs.pc, regs.sp);
+    let physical_id = FrameId::from_parts(thread, depth, 0, regs.pc, regs.sp);
     let symbol_frames: &[SymbolFrame] = symbolication.map_or(&[], |symbols| symbols.frames.as_slice());
     let frame = |kind, symbol_frame: Option<&SymbolFrame>, id, index| StackFrame {
         id,
@@ -563,7 +563,7 @@ fn append_logical_frames(
             return;
         }
         let inline_depth = u8::try_from(inline_depth).unwrap_or(u8::MAX);
-        let id = FrameId::new(thread, depth, inline_depth.saturating_add(1), regs.pc, regs.sp);
+        let id = FrameId::from_parts(thread, depth, inline_depth.saturating_add(1), regs.pc, regs.sp);
         let kind = FrameKind::Inlined {
             physical: physical_id,
             depth: inline_depth,

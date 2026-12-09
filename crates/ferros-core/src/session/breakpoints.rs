@@ -89,9 +89,9 @@ impl LogicalBreakpointId
 {
     /// An identifier from its number.
     #[must_use]
-    pub const fn from_raw(value: u64) -> Self
+    pub const fn new(raw: u64) -> Self
     {
-        Self(value)
+        Self(raw)
     }
 
     /// The number.
@@ -99,6 +99,30 @@ impl LogicalBreakpointId
     pub const fn raw(self) -> u64
     {
         self.0
+    }
+}
+
+impl fmt::Display for LogicalBreakpointId
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<u64> for LogicalBreakpointId
+{
+    fn from(raw: u64) -> Self
+    {
+        Self::new(raw)
+    }
+}
+
+impl From<LogicalBreakpointId> for u64
+{
+    fn from(id: LogicalBreakpointId) -> Self
+    {
+        id.raw()
     }
 }
 
@@ -295,7 +319,7 @@ impl Session
         }
         self.write_backend_memory(address, trap)?;
 
-        let mut info = BreakpointInfo::new(BreakpointId::from_raw(0), address, BreakpointKind::Software);
+        let mut info = BreakpointInfo::new(BreakpointId::new(0), address, BreakpointKind::Software);
         info.state = BreakpointState::Resolved;
         info.enabled = true;
         info.resolved_at = Some(SystemTime::now());

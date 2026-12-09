@@ -69,7 +69,7 @@
 //!     Address, BreakpointLocation, LaunchSpec, Session, SessionState, StopEvent, ThreadId,
 //! };
 //!
-//! let thread = ThreadId(1);
+//! let thread = ThreadId::new(1);
 //! let code = Address::new(0x1_0000_0000);
 //! let mut registers = arm64_registers();
 //! registers.pc = code;
@@ -164,8 +164,8 @@ pub use session::{
 pub use symbols::{SymbolCache, SymbolFrame, Symbolication};
 pub use types::{
     Address, Architecture, BuildId, BuildIdentity, FloatingPointState, FrameId, FrameKind, FrameRegisters, FrameStatus,
-    MemoryRegion, MemoryRegionId, ProcessId, RegisterId, Registers, SourceLocation, StackFrame, StackTrace, SymbolLanguage,
-    SymbolName, SymbolSource, ThreadId, VectorRegisterValue,
+    MemoryPermissions, MemoryRegion, MemoryRegionId, ProcessId, RegisterId, Registers, SourceLocation, StackFrame,
+    StackTrace, SymbolLanguage, SymbolName, SymbolSource, ThreadId, VectorRegisterValue,
 };
 pub use values::{
     ChildKind, CompareOp, FormatOptions, FormattedValue, LogMessage, MAX_PAGE, Path, PathError, Static, Unavailable,

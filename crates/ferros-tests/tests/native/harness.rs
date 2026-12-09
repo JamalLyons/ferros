@@ -53,7 +53,7 @@ fn panic_in_body_kills_debuggee()
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         harness::run(move |t| {
             let d = t.launch_with_args(&fixture!("loop_counter"), &["3000"]);
-            *slot.lock().expect("slot lock") = Some((d.pid().0, d.tag().to_owned()));
+            *slot.lock().expect("slot lock") = Some((d.pid().raw(), d.tag().to_owned()));
             panic!("intentional panic from the test body");
         });
     }));
@@ -73,7 +73,7 @@ fn deadline_kills_debuggee_and_reports_timeout()
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         harness::run_with_timeout(Duration::from_secs(2), move |t| {
             let d = t.launch_with_args(&fixture!("loop_counter"), &["3000"]);
-            *slot.lock().expect("slot lock") = Some((d.pid().0, d.tag().to_owned()));
+            *slot.lock().expect("slot lock") = Some((d.pid().raw(), d.tag().to_owned()));
             thread::sleep(Duration::from_secs(60));
             drop(d);
         });
@@ -98,7 +98,7 @@ fn deadline_reaps_a_spawned_child()
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         harness::run_with_timeout(Duration::from_secs(2), move |t| {
             let child = t.spawn(&fixture, &["3000"]);
-            pid_tx.send(child.pid().0).expect("send child's pid");
+            pid_tx.send(child.pid().raw()).expect("send child's pid");
             let _ = release_rx.recv();
             drop(child);
             let _ = dropped_tx.send(());
@@ -200,7 +200,7 @@ fn deadline_reaps_a_detached_debuggee()
         harness::run_with_timeout(Duration::from_secs(2), move |t| {
             let mut d = t.launch_with_args(&fixture!("loop_counter"), &["3000"]);
             d.detach().expect("detach");
-            *slot.lock().expect("slot lock") = Some((d.pid().0, d.tag().to_owned()));
+            *slot.lock().expect("slot lock") = Some((d.pid().raw(), d.tag().to_owned()));
             let _ = released.recv();
             drop(d);
         });
@@ -221,7 +221,7 @@ fn drop_while_suspended_at_entry_kills_debuggee()
     harness::run(|t| {
         let d = t.launch_with_args(&fixture!("loop_counter"), &["3000"]);
         assert_eq!(d.state(), SessionState::Stopped);
-        let (pid, tag) = (d.pid().0, d.tag().to_owned());
+        let (pid, tag) = (d.pid().raw(), d.tag().to_owned());
         let started = Instant::now();
         drop(d);
         assert!(
@@ -239,7 +239,7 @@ fn drop_while_running_kills_debuggee()
     harness::run(|t| {
         let mut d = t.launch_with_args(&fixture!("loop_counter"), &["3000"]);
         d.resume().expect("resume");
-        let (pid, tag) = (d.pid().0, d.tag().to_owned());
+        let (pid, tag) = (d.pid().raw(), d.tag().to_owned());
         thread::sleep(Duration::from_millis(100));
         let started = Instant::now();
         drop(d);
@@ -258,7 +258,7 @@ fn drop_after_process_exited_by_itself()
     harness::run(|t| {
         let mut d = t.launch(&fixture!("hello"));
         d.resume().expect("resume");
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         assert!(d.wait_for_stdout("hello from ferros fixture", Duration::from_secs(10)));
         assert!(harness::wait_until_gone(pid, Duration::from_secs(10)), "hello did not exit");
         let started = Instant::now();
@@ -277,7 +277,7 @@ fn drop_after_detach_kills_debuggee()
     harness::run(|t| {
         let mut d = t.launch_with_args(&fixture!("loop_counter"), &["3000"]);
         d.detach().expect("detach");
-        let (pid, tag) = (d.pid().0, d.tag().to_owned());
+        let (pid, tag) = (d.pid().raw(), d.tag().to_owned());
         // Detach releases session ownership; the guard's tag sweep is the backstop.
         assert_eq!(d.ownership(), None);
         thread::sleep(Duration::from_millis(100));
@@ -330,7 +330,7 @@ fn forced_failure_for_leak_check()
         d.resume().expect("resume");
         panic!(
             "FERROS_TEST_FORCE_FAIL=1: failing on purpose with a running debuggee (pid {})",
-            d.pid().0
+            d.pid().raw()
         );
     });
 }

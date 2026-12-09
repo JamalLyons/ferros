@@ -229,7 +229,7 @@ mod tests
     {
         let mut handles = Handles::default();
         let frame = FrameRef {
-            thread: ThreadId(1),
+            thread: ThreadId::new(1),
             index: 0,
         };
         let id = handles.frame_id(frame);

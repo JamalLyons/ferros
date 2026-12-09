@@ -468,7 +468,7 @@ fn a_detached_captured_program_keeps_writing()
                 tag.as_str(),
             ])))
             .expect("launch")
-            .0;
+            .raw();
         controller.detach().expect("detach");
 
         // Dozens of lines are written in this time; the first after the reader closed

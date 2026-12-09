@@ -176,18 +176,18 @@ impl Backend for MockBackend
         if let Some((thread, _)) = request
             .thread_actions
             .iter()
-            .find(|(thread, _)| !inner.threads.contains_key(&thread.0))
+            .find(|(thread, _)| !inner.threads.contains_key(&thread.raw()))
         {
             return Err(unknown_thread(*thread));
         }
         for (thread, signal) in &request.signals {
-            if !inner.threads.contains_key(&thread.0) {
+            if !inner.threads.contains_key(&thread.raw()) {
                 return Err(unknown_thread(*thread));
             }
             if request.action_for(*thread) == ThreadAction::Suspend {
                 return Err(BackendError::Unsupported(format!(
                     "resume: signal {signal} is named for thread {}, which stays suspended",
-                    thread.0
+                    thread.raw()
                 )));
             }
         }
@@ -230,7 +230,7 @@ impl Backend for MockBackend
         let mut inner = self.lock();
         inner.begin(MockCall::Threads)?;
         inner.require_stopped("threads")?;
-        Ok(inner.threads.keys().copied().map(ThreadId).collect())
+        Ok(inner.threads.keys().copied().map(ThreadId::new).collect())
     }
 
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
@@ -238,7 +238,11 @@ impl Backend for MockBackend
         let mut inner = self.lock();
         inner.begin(MockCall::ReadRegisters(thread))?;
         inner.require_stopped("read_registers")?;
-        inner.threads.get(&thread.0).cloned().ok_or_else(|| unknown_thread(thread))
+        inner
+            .threads
+            .get(&thread.raw())
+            .cloned()
+            .ok_or_else(|| unknown_thread(thread))
     }
 
     fn write_registers(&mut self, thread: ThreadId, registers: &Registers) -> BackendResult<()>
@@ -257,7 +261,7 @@ impl Backend for MockBackend
             )));
         }
         let is_arm64 = inner.architecture == Architecture::Arm64;
-        let slot = inner.threads.get_mut(&thread.0).ok_or_else(|| unknown_thread(thread))?;
+        let slot = inner.threads.get_mut(&thread.raw()).ok_or_else(|| unknown_thread(thread))?;
         *slot = registers.clone();
         // The contract says the named field wins where arm64 holds x29 twice.
         if is_arm64 && let Some(x29) = slot.general.get_mut(29) {
@@ -284,7 +288,7 @@ impl Backend for MockBackend
         })?;
         inner.require_stopped("write_memory")?;
         if inner.dying.is_some() {
-            return Err(BackendError::NotFound(format!("process {} has exited", inner.pid.0)));
+            return Err(BackendError::NotFound(format!("process {} has exited", inner.pid)));
         }
         write_bytes(&mut inner.memory, address, data)
     }
@@ -300,10 +304,10 @@ impl Backend for MockBackend
             .enumerate()
             .map(|(index, (&start, region))| {
                 MemoryRegion::new(
-                    MemoryRegionId(index),
+                    MemoryRegionId::new(index),
                     Address::new(start),
                     Address::new(start + region.bytes.len() as u64),
-                    region.permissions.clone(),
+                    region.permissions,
                     None,
                 )
             })

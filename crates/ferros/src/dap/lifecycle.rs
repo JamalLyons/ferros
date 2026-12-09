@@ -183,7 +183,7 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
             return Err(error.to_string());
         }
     };
-    ferros_utils::info!("dap: {} process {}", if launched { "launched" } else { "attached to" }, pid.0);
+    ferros_utils::info!("dap: {} process {pid}", if launched { "launched" } else { "attached to" });
     server.handles.invalidate();
     server.debuggee = Some(Debuggee {
         controller,

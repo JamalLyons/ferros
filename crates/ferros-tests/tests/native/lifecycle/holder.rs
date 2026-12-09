@@ -113,7 +113,7 @@ fn attached_session_drop_suspends_the_target_when_no_stop_arrives()
             "target exited after drop"
         );
         assert!(task_suspend_count(pid) > 0, "drop left the target running");
-        let state = process_state(pid.0);
+        let state = process_state(pid.raw());
         assert!(state.contains('X'), "target is no longer traced: {state}");
         assert_eq!(diagnostics::exception_ports(pid).expect("ports after drop"), ports);
         assert_eq!(
@@ -121,7 +121,7 @@ fn attached_session_drop_suspends_the_target_when_no_stop_arrives()
             Arm64::TRAP_INSTRUCTION
         );
         drop(target); // Harness kills and reaps the retained fixture.
-        assert_reaped(pid.0);
+        assert_reaped(pid.raw());
     });
 }
 
@@ -146,7 +146,7 @@ fn attached_session_drop_logs_a_hold_that_cannot_suspend()
         drop(guard);
         let log = log.text();
         assert!(
-            log.contains(&format!("could not suspend retained target {}", pid.0)),
+            log.contains(&format!("could not suspend retained target {}", pid.raw())),
             "failed hold suspension was not logged:\n{log}"
         );
 
@@ -156,7 +156,7 @@ fn attached_session_drop_logs_a_hold_that_cannot_suspend()
             "target exited after drop"
         );
         assert_eq!(task_suspend_count(pid), 0, "no suspension was injected away");
-        let state = process_state(pid.0);
+        let state = process_state(pid.raw());
         assert!(state.contains('X'), "target is no longer traced: {state}");
         assert_eq!(diagnostics::exception_ports(pid).expect("ports after drop"), ports);
         assert_eq!(
@@ -164,7 +164,7 @@ fn attached_session_drop_logs_a_hold_that_cannot_suspend()
             Arm64::TRAP_INSTRUCTION
         );
         drop(target); // Harness kills and reaps the retained fixture.
-        assert_reaped(pid.0);
+        assert_reaped(pid.raw());
     });
 }
 
@@ -180,7 +180,7 @@ const HOLDER_TARGET_ENV: &str = "FERROS_TEST_HOLDER_TARGET";
 fn held_target_when_the_debugger_process_exits()
 {
     if let Ok(pid) = std::env::var(HOLDER_TARGET_ENV) {
-        hold_and_exit(ProcessId(pid.parse().expect("holder target pid")));
+        hold_and_exit(ProcessId::new(pid.parse().expect("holder target pid")));
     }
     harness::run(|t| {
         let mut target = t.spawn(&fixture!("loop_counter"), &["100000"]);
@@ -191,7 +191,7 @@ fn held_target_when_the_debugger_process_exits()
             // libtest names it by module path inside the `native` binary.
             .arg("lifecycle::holder::held_target_when_the_debugger_process_exits")
             .arg(tag.as_str())
-            .env(HOLDER_TARGET_ENV, pid.0.to_string())
+            .env(HOLDER_TARGET_ENV, pid.raw().to_string())
             .output()
             .expect("run holder");
         let stdout = String::from_utf8_lossy(&holder.stdout);
@@ -220,15 +220,15 @@ fn held_target_when_the_debugger_process_exits()
             assert!(
                 Instant::now() < deadline,
                 "held target {} outlived its debugger: state {:?}, task suspends {:?}",
-                pid.0,
-                process_state(pid.0),
+                pid.raw(),
+                process_state(pid.raw()),
                 diagnostics::process_suspend_counts(pid).map(|counts| counts.task)
             );
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(status.signal(), Some(SIGKILL), "held target ended with {status:?}");
         drop(target);
-        assert_reaped(pid.0);
+        assert_reaped(pid.raw());
     });
 }
 
@@ -237,7 +237,7 @@ fn hold_and_exit(pid: ProcessId) -> !
 {
     let (session, _) = attach_with_an_unreached_trap(MacOSBackend::new().expect("backend"), pid);
     drop(session);
-    let state = process_state(pid.0);
+    let state = process_state(pid.raw());
     let suspends = task_suspend_count(pid);
     println!("holder: held state={state} task_suspends={suspends}");
     std::process::exit(0);

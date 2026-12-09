@@ -117,7 +117,7 @@ impl MacOSBackend
 
         self.task = 0;
         self.threads.clear();
-        self.pid = ProcessId(0);
+        self.pid = ProcessId::new(0);
         self.architecture = Architecture::current();
         self.launched = false;
         self.child_cleanup = launch::ChildCleanup::default();
@@ -202,7 +202,7 @@ impl MacOSBackend
         })?;
         self.requeue_handshake_signals(true)?;
         self.exit_watcher = Some(crate::lifecycle::ExitWatcher::start(
-            self.pid.0 as libc::pid_t,
+            self.pid.raw() as libc::pid_t,
             Arc::clone(&self.exception_state),
             self.events_tx.as_ref().expect("handler started").clone(),
             self.launched.then(|| self.child_cleanup.clone()),
@@ -219,7 +219,7 @@ impl MacOSBackend
         let result = unsafe {
             ffi::ptrace(
                 request,
-                self.pid.0 as libc::pid_t,
+                self.pid.raw() as libc::pid_t,
                 thread as usize as *mut libc::c_char,
                 signal,
             )
@@ -307,7 +307,7 @@ impl MacOSBackend
         let pending = {
             let mut shared = lock_shared(&self.exception_state);
             if shared.dead {
-                return Err(BackendError::NotFound(format!("process {} has exited", self.pid.0)));
+                return Err(BackendError::NotFound(format!("process {} has exited", self.pid)));
             }
             shared.arm_handshake(ready);
             self.reply_faults.detach_handshake_armed();
@@ -379,12 +379,12 @@ impl MacOSBackend
     {
         let shared = lock_shared(&self.exception_state);
         if shared.dead {
-            return Err(BackendError::NotFound(format!("process {} has exited", self.pid.0)));
+            return Err(BackendError::NotFound(format!("process {} has exited", self.pid)));
         }
         self.reply_faults.sample_detach_suspend_count();
         self.reply_faults.report_detach_stop_awaited(shared.internal_stop.is_some());
         // SAFETY: the shared lock excludes the watcher's reaping of this pid.
-        if unsafe { libc::kill(self.pid.0 as libc::pid_t, libc::SIGSTOP) } != 0 {
+        if unsafe { libc::kill(self.pid.raw() as libc::pid_t, libc::SIGSTOP) } != 0 {
             return Err(backend_error(DebuggerError::Io(std::io::Error::last_os_error())));
         }
         *private_stop_sent = true;
@@ -498,7 +498,7 @@ impl MacOSBackend
                 //
                 // Still open: a stop another process sends between PT_DETACH and the
                 // private reply is not held here, and can win the same race.
-                let pid = self.pid.0 as libc::pid_t;
+                let pid = self.pid.raw() as libc::pid_t;
                 if let Some(signals) = lock_shared(&self.exception_state).handshake_signals.as_mut() {
                     signals.retain(|signal| !crate::lifecycle::stops_without_handler(pid, signal.signal));
                 }
@@ -544,7 +544,7 @@ impl MacOSBackend
             // the SIGCONT can overtake the stop, which then leaves the process stopped
             // (#149). Keep watching for a bounded time and continue it again once the
             // stop lands; if it is never seen, report that it may stay stopped.
-            let pid = self.pid.0 as libc::pid_t;
+            let pid = self.pid.raw() as libc::pid_t;
             let real_stop = || crate::lifecycle::job_control_stop_has_taken_effect(pid, self.task);
             #[cfg(any(test, feature = "test-util"))]
             let landed = || !hide_stop && real_stop();
@@ -591,7 +591,7 @@ impl MacOSBackend
                     message: format!(
                         "detach did not see its private SIGSTOP take effect within {:?}; process {} may stay stopped",
                         stop_timeout.saturating_add(stop_recheck),
-                        self.pid.0
+                        self.pid
                     ),
                 });
             }
@@ -619,7 +619,7 @@ impl MacOSBackend
     /// caller sees the process stopped once detach returns; reports it otherwise.
     pub(super) fn confirm_left_stopped(&self, private_stop_sent: bool) -> BackendResult<()>
     {
-        let pid = self.pid.0 as libc::pid_t;
+        let pid = self.pid.raw() as libc::pid_t;
         // SAFETY: plain kill(2) on the pid this backend still holds (not yet released).
         if !private_stop_sent && unsafe { libc::kill(pid, libc::SIGSTOP) } != 0 {
             return Err(backend_error(DebuggerError::Io(std::io::Error::last_os_error())));
@@ -632,7 +632,7 @@ impl MacOSBackend
                 code: -1,
                 message: format!(
                     "detach did not see process {} stop within {bound:?}; it may still be running",
-                    self.pid.0
+                    self.pid
                 ),
             })
         }
@@ -642,11 +642,11 @@ impl MacOSBackend
     pub(super) fn send_detach_sigcont(&self)
     {
         // SAFETY: plain kill(2) on the pid this backend still holds (not yet released).
-        if unsafe { libc::kill(self.pid.0 as libc::pid_t, libc::SIGCONT) } != 0 {
+        if unsafe { libc::kill(self.pid.raw() as libc::pid_t, libc::SIGCONT) } != 0 {
             tracing::warn!(
                 "SIGCONT after detach failed: {}; process {} may stay stopped",
                 std::io::Error::last_os_error(),
-                self.pid.0
+                self.pid
             );
         }
     }

@@ -138,7 +138,7 @@ fn assert_released_clean(target: &Spawned, originals: &[(Address, Vec<u8>)])
         "the released process stopped again"
     );
     drop(fresh);
-    assert_running(target.pid().0, "after releasing the re-attached session");
+    assert_running(target.pid().raw(), "after releasing the re-attached session");
 }
 
 /// The trap bytes the engine plants are arm64 `brk #0`; the session view hides them,
@@ -402,7 +402,7 @@ fn detach_restores_original_bytes_and_leaves_the_process_running()
         session.detach().expect("detach");
         assert_eq!(session.state(), SessionState::NotStarted);
         drop(session);
-        assert_running(target.pid().0, "after detach");
+        assert_running(target.pid().raw(), "after detach");
 
         assert_released_clean(&target, &originals);
     });
@@ -466,7 +466,7 @@ fn dropping_an_attached_session_restores_original_bytes()
                 session.resume().expect("resume from the breakpoint");
             }
             drop(session);
-            assert_running(target.pid().0, &format!("after the drop (running: {running})"));
+            assert_running(target.pid().raw(), &format!("after the drop (running: {running})"));
 
             assert_released_clean(&target, &[(tick, original)]);
         }

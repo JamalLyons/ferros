@@ -62,9 +62,8 @@ impl MacOSBackend
             .find(|(thread, _)| !self.threads.iter().any(|&port| u64::from(port) == thread.raw()))
         {
             return Err(BackendError::NotFound(format!(
-                "thread {} is not part of process {}",
-                gone.raw(),
-                self.pid.0
+                "thread {gone} is not part of process {}",
+                self.pid
             )));
         }
         let mut suspend = Vec::new();

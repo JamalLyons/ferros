@@ -230,8 +230,14 @@ pub ferros_core::breakpoints::BreakpointState::Requested
 pub ferros_core::breakpoints::BreakpointState::Resolved
 pub struct ferros_core::breakpoints::BreakpointId(_)
 impl ferros_core::breakpoints::BreakpointId
-pub const fn ferros_core::breakpoints::BreakpointId::from_raw(u64) -> Self
+pub const fn ferros_core::breakpoints::BreakpointId::new(u64) -> Self
 pub const fn ferros_core::breakpoints::BreakpointId::raw(self) -> u64
+impl core::convert::From<ferros_core::breakpoints::BreakpointId> for u64
+pub fn u64::from(ferros_core::breakpoints::BreakpointId) -> Self
+impl core::convert::From<u64> for ferros_core::breakpoints::BreakpointId
+pub fn ferros_core::breakpoints::BreakpointId::from(u64) -> Self
+impl core::fmt::Display for ferros_core::breakpoints::BreakpointId
+pub fn ferros_core::breakpoints::BreakpointId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::breakpoints::BreakpointInfo
 pub ferros_core::breakpoints::BreakpointInfo::address: ferros_core::Address
 pub ferros_core::breakpoints::BreakpointInfo::enabled: bool
@@ -507,8 +513,14 @@ impl ferros_core::LogicalBreakpoint
 pub fn ferros_core::LogicalBreakpoint::site_at(&self, ferros_core::Address) -> core::option::Option<&ferros_core::BreakpointSite>
 pub struct ferros_core::session::LogicalBreakpointId(_)
 impl ferros_core::LogicalBreakpointId
-pub const fn ferros_core::LogicalBreakpointId::from_raw(u64) -> Self
+pub const fn ferros_core::LogicalBreakpointId::new(u64) -> Self
 pub const fn ferros_core::LogicalBreakpointId::raw(self) -> u64
+impl core::convert::From<ferros_core::LogicalBreakpointId> for u64
+pub fn u64::from(ferros_core::LogicalBreakpointId) -> Self
+impl core::convert::From<u64> for ferros_core::LogicalBreakpointId
+pub fn ferros_core::LogicalBreakpointId::from(u64) -> Self
+impl core::fmt::Display for ferros_core::LogicalBreakpointId
+pub fn ferros_core::LogicalBreakpointId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::session::LogpointMessage
 pub ferros_core::session::LogpointMessage::dropped_before: u64
 pub ferros_core::session::LogpointMessage::id: ferros_core::LogicalBreakpointId
@@ -781,8 +793,15 @@ pub ferros_core::symbols::ImageDescriptor::load_address: u64
 pub ferros_core::symbols::ImageDescriptor::path: std::path::PathBuf
 pub struct ferros_core::symbols::ImageId(_)
 impl ferros_core::symbols::ImageId
-pub fn ferros_core::symbols::ImageId::as_u64(self) -> u64
 pub fn ferros_core::symbols::ImageId::from_parts(&std::path::Path, u64) -> Self
+pub const fn ferros_core::symbols::ImageId::new(u64) -> Self
+pub const fn ferros_core::symbols::ImageId::raw(self) -> u64
+impl core::convert::From<ferros_core::symbols::ImageId> for u64
+pub fn u64::from(ferros_core::symbols::ImageId) -> Self
+impl core::convert::From<u64> for ferros_core::symbols::ImageId
+pub fn ferros_core::symbols::ImageId::from(u64) -> Self
+impl core::fmt::Display for ferros_core::symbols::ImageId
+pub fn ferros_core::symbols::ImageId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::symbols::LineAddresses
 pub ferros_core::symbols::LineAddresses::addresses: alloc::vec::Vec<ferros_core::Address>
 pub ferros_core::symbols::LineAddresses::file: alloc::string::String
@@ -876,6 +895,7 @@ pub const ferros_core::Address::ZERO: Self
 pub fn ferros_core::Address::checked_add(self, u64) -> core::option::Option<Self>
 pub fn ferros_core::Address::checked_sub(self, u64) -> core::option::Option<Self>
 pub const fn ferros_core::Address::new(u64) -> Self
+pub const fn ferros_core::Address::raw(self) -> u64
 pub fn ferros_core::Address::saturating_add(self, u64) -> Self
 pub const fn ferros_core::Address::value(self) -> u64
 impl core::convert::From<ferros_core::Address> for u64
@@ -907,8 +927,15 @@ pub ferros_core::types::FloatingPointState::fpsr: core::option::Option<u32>
 pub ferros_core::types::FloatingPointState::mxcsr: core::option::Option<u32>
 pub struct ferros_core::types::FrameId(_)
 impl ferros_core::FrameId
-pub fn ferros_core::FrameId::as_u128(self) -> u128
-pub fn ferros_core::FrameId::new(ferros_core::ThreadId, u32, u8, ferros_core::Address, ferros_core::Address) -> Self
+pub fn ferros_core::FrameId::from_parts(ferros_core::ThreadId, u32, u8, ferros_core::Address, ferros_core::Address) -> Self
+pub const fn ferros_core::FrameId::new(u128) -> Self
+pub const fn ferros_core::FrameId::raw(self) -> u128
+impl core::convert::From<ferros_core::FrameId> for u128
+pub fn u128::from(ferros_core::FrameId) -> Self
+impl core::convert::From<u128> for ferros_core::FrameId
+pub fn ferros_core::FrameId::from(u128) -> Self
+impl core::fmt::Display for ferros_core::FrameId
+pub fn ferros_core::FrameId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::types::FrameRegisters
 impl ferros_core::FrameRegisters
 pub fn ferros_core::FrameRegisters::cfa(&self) -> core::option::Option<ferros_core::Address>
@@ -920,27 +947,51 @@ pub ferros_core::types::FunctionParameter::type_name: core::option::Option<alloc
 impl ferros_core::types::FunctionParameter
 pub fn ferros_core::types::FunctionParameter::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ferros_core::types::FunctionParameter::with_type(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub struct ferros_core::types::MemoryPermissions
+impl ferros_core::MemoryPermissions
+pub const ferros_core::MemoryPermissions::NONE: Self
+pub const fn ferros_core::MemoryPermissions::execute(self) -> bool
+pub const fn ferros_core::MemoryPermissions::new(bool, bool, bool) -> Self
+pub const fn ferros_core::MemoryPermissions::read(self) -> bool
+pub const fn ferros_core::MemoryPermissions::write(self) -> bool
+impl core::fmt::Display for ferros_core::MemoryPermissions
+pub fn ferros_core::MemoryPermissions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::str::traits::FromStr for ferros_core::MemoryPermissions
+pub type ferros_core::MemoryPermissions::Err = alloc::string::String
+pub fn ferros_core::MemoryPermissions::from_str(&str) -> core::result::Result<Self, Self::Err>
 pub struct ferros_core::types::MemoryRegion
 pub ferros_core::types::MemoryRegion::end: ferros_core::Address
 pub ferros_core::types::MemoryRegion::id: ferros_core::MemoryRegionId
 pub ferros_core::types::MemoryRegion::name: core::option::Option<alloc::string::String>
-pub ferros_core::types::MemoryRegion::permissions: alloc::string::String
+pub ferros_core::types::MemoryRegion::permissions: ferros_core::MemoryPermissions
 pub ferros_core::types::MemoryRegion::start: ferros_core::Address
 impl ferros_core::MemoryRegion
 pub fn ferros_core::MemoryRegion::contains(&self, ferros_core::Address) -> bool
 pub fn ferros_core::MemoryRegion::is_executable(&self) -> bool
 pub fn ferros_core::MemoryRegion::is_readable(&self) -> bool
 pub fn ferros_core::MemoryRegion::is_writable(&self) -> bool
-pub fn ferros_core::MemoryRegion::new(ferros_core::MemoryRegionId, ferros_core::Address, ferros_core::Address, alloc::string::String, core::option::Option<alloc::string::String>) -> Self
+pub fn ferros_core::MemoryRegion::new(ferros_core::MemoryRegionId, ferros_core::Address, ferros_core::Address, ferros_core::MemoryPermissions, core::option::Option<alloc::string::String>) -> Self
 pub fn ferros_core::MemoryRegion::size(&self) -> u64
-pub struct ferros_core::types::MemoryRegionId(pub usize)
+pub struct ferros_core::types::MemoryRegionId(_)
 impl ferros_core::MemoryRegionId
-pub fn ferros_core::MemoryRegionId::value(self) -> usize
-pub struct ferros_core::types::ProcessId(pub u32)
+pub const fn ferros_core::MemoryRegionId::new(usize) -> Self
+pub const fn ferros_core::MemoryRegionId::raw(self) -> usize
+impl core::convert::From<ferros_core::MemoryRegionId> for usize
+pub fn usize::from(ferros_core::MemoryRegionId) -> Self
+impl core::convert::From<usize> for ferros_core::MemoryRegionId
+pub fn ferros_core::MemoryRegionId::from(usize) -> Self
+impl core::fmt::Display for ferros_core::MemoryRegionId
+pub fn ferros_core::MemoryRegionId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::types::ProcessId(_)
+impl ferros_core::ProcessId
+pub const fn ferros_core::ProcessId::new(u32) -> Self
+pub const fn ferros_core::ProcessId::raw(self) -> u32
 impl core::convert::From<ferros_core::ProcessId> for u32
 pub fn u32::from(ferros_core::ProcessId) -> Self
 impl core::convert::From<u32> for ferros_core::ProcessId
 pub fn ferros_core::ProcessId::from(u32) -> Self
+impl core::fmt::Display for ferros_core::ProcessId
+pub fn ferros_core::ProcessId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::types::Registers
 pub ferros_core::types::Registers::floating: ferros_core::FloatingPointState
 pub ferros_core::types::Registers::fp: ferros_core::Address
@@ -1000,11 +1051,16 @@ pub fn ferros_core::SymbolName::raw(&self) -> &str
 pub fn ferros_core::SymbolName::source(&self) -> ferros_core::SymbolSource
 impl core::fmt::Display for ferros_core::SymbolName
 pub fn ferros_core::SymbolName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct ferros_core::types::ThreadId(pub u64)
+pub struct ferros_core::types::ThreadId(_)
 impl ferros_core::ThreadId
-pub fn ferros_core::ThreadId::raw(&self) -> u64
+pub const fn ferros_core::ThreadId::new(u64) -> Self
+pub const fn ferros_core::ThreadId::raw(self) -> u64
+impl core::convert::From<ferros_core::ThreadId> for u64
+pub fn u64::from(ferros_core::ThreadId) -> Self
 impl core::convert::From<u64> for ferros_core::ThreadId
 pub fn ferros_core::ThreadId::from(u64) -> Self
+impl core::fmt::Display for ferros_core::ThreadId
+pub fn ferros_core::ThreadId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::types::VectorRegisterValue
 impl ferros_core::VectorRegisterValue
 pub const fn ferros_core::VectorRegisterValue::as_u128(&self) -> u128
@@ -1347,6 +1403,7 @@ pub const ferros_core::Address::ZERO: Self
 pub fn ferros_core::Address::checked_add(self, u64) -> core::option::Option<Self>
 pub fn ferros_core::Address::checked_sub(self, u64) -> core::option::Option<Self>
 pub const fn ferros_core::Address::new(u64) -> Self
+pub const fn ferros_core::Address::raw(self) -> u64
 pub fn ferros_core::Address::saturating_add(self, u64) -> Self
 pub const fn ferros_core::Address::value(self) -> u64
 impl core::convert::From<ferros_core::Address> for u64
@@ -1368,8 +1425,14 @@ pub ferros_core::BreakpointHit::site: ferros_core::BreakpointSite
 pub ferros_core::BreakpointHit::thread: ferros_core::ThreadId
 pub struct ferros_core::BreakpointId(_)
 impl ferros_core::breakpoints::BreakpointId
-pub const fn ferros_core::breakpoints::BreakpointId::from_raw(u64) -> Self
+pub const fn ferros_core::breakpoints::BreakpointId::new(u64) -> Self
 pub const fn ferros_core::breakpoints::BreakpointId::raw(self) -> u64
+impl core::convert::From<ferros_core::breakpoints::BreakpointId> for u64
+pub fn u64::from(ferros_core::breakpoints::BreakpointId) -> Self
+impl core::convert::From<u64> for ferros_core::breakpoints::BreakpointId
+pub fn ferros_core::breakpoints::BreakpointId::from(u64) -> Self
+impl core::fmt::Display for ferros_core::breakpoints::BreakpointId
+pub fn ferros_core::breakpoints::BreakpointId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::BreakpointInfo
 pub ferros_core::BreakpointInfo::address: ferros_core::Address
 pub ferros_core::BreakpointInfo::enabled: bool
@@ -1428,8 +1491,15 @@ pub fn ferros_core::FormattedValue::new(core::option::Option<alloc::string::Stri
 pub fn ferros_core::FormattedValue::unavailable(core::option::Option<alloc::string::String>, impl core::fmt::Display) -> Self
 pub struct ferros_core::FrameId(_)
 impl ferros_core::FrameId
-pub fn ferros_core::FrameId::as_u128(self) -> u128
-pub fn ferros_core::FrameId::new(ferros_core::ThreadId, u32, u8, ferros_core::Address, ferros_core::Address) -> Self
+pub fn ferros_core::FrameId::from_parts(ferros_core::ThreadId, u32, u8, ferros_core::Address, ferros_core::Address) -> Self
+pub const fn ferros_core::FrameId::new(u128) -> Self
+pub const fn ferros_core::FrameId::raw(self) -> u128
+impl core::convert::From<ferros_core::FrameId> for u128
+pub fn u128::from(ferros_core::FrameId) -> Self
+impl core::convert::From<u128> for ferros_core::FrameId
+pub fn ferros_core::FrameId::from(u128) -> Self
+impl core::fmt::Display for ferros_core::FrameId
+pub fn ferros_core::FrameId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::FrameRegisters
 impl ferros_core::FrameRegisters
 pub fn ferros_core::FrameRegisters::cfa(&self) -> core::option::Option<ferros_core::Address>
@@ -1479,29 +1549,54 @@ impl ferros_core::LogicalBreakpoint
 pub fn ferros_core::LogicalBreakpoint::site_at(&self, ferros_core::Address) -> core::option::Option<&ferros_core::BreakpointSite>
 pub struct ferros_core::LogicalBreakpointId(_)
 impl ferros_core::LogicalBreakpointId
-pub const fn ferros_core::LogicalBreakpointId::from_raw(u64) -> Self
+pub const fn ferros_core::LogicalBreakpointId::new(u64) -> Self
 pub const fn ferros_core::LogicalBreakpointId::raw(self) -> u64
+impl core::convert::From<ferros_core::LogicalBreakpointId> for u64
+pub fn u64::from(ferros_core::LogicalBreakpointId) -> Self
+impl core::convert::From<u64> for ferros_core::LogicalBreakpointId
+pub fn ferros_core::LogicalBreakpointId::from(u64) -> Self
+impl core::fmt::Display for ferros_core::LogicalBreakpointId
+pub fn ferros_core::LogicalBreakpointId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::LogpointMessage
 pub ferros_core::LogpointMessage::dropped_before: u64
 pub ferros_core::LogpointMessage::id: ferros_core::LogicalBreakpointId
 pub ferros_core::LogpointMessage::text: alloc::string::String
 pub ferros_core::LogpointMessage::thread: ferros_core::ThreadId
+pub struct ferros_core::MemoryPermissions
+impl ferros_core::MemoryPermissions
+pub const ferros_core::MemoryPermissions::NONE: Self
+pub const fn ferros_core::MemoryPermissions::execute(self) -> bool
+pub const fn ferros_core::MemoryPermissions::new(bool, bool, bool) -> Self
+pub const fn ferros_core::MemoryPermissions::read(self) -> bool
+pub const fn ferros_core::MemoryPermissions::write(self) -> bool
+impl core::fmt::Display for ferros_core::MemoryPermissions
+pub fn ferros_core::MemoryPermissions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::str::traits::FromStr for ferros_core::MemoryPermissions
+pub type ferros_core::MemoryPermissions::Err = alloc::string::String
+pub fn ferros_core::MemoryPermissions::from_str(&str) -> core::result::Result<Self, Self::Err>
 pub struct ferros_core::MemoryRegion
 pub ferros_core::MemoryRegion::end: ferros_core::Address
 pub ferros_core::MemoryRegion::id: ferros_core::MemoryRegionId
 pub ferros_core::MemoryRegion::name: core::option::Option<alloc::string::String>
-pub ferros_core::MemoryRegion::permissions: alloc::string::String
+pub ferros_core::MemoryRegion::permissions: ferros_core::MemoryPermissions
 pub ferros_core::MemoryRegion::start: ferros_core::Address
 impl ferros_core::MemoryRegion
 pub fn ferros_core::MemoryRegion::contains(&self, ferros_core::Address) -> bool
 pub fn ferros_core::MemoryRegion::is_executable(&self) -> bool
 pub fn ferros_core::MemoryRegion::is_readable(&self) -> bool
 pub fn ferros_core::MemoryRegion::is_writable(&self) -> bool
-pub fn ferros_core::MemoryRegion::new(ferros_core::MemoryRegionId, ferros_core::Address, ferros_core::Address, alloc::string::String, core::option::Option<alloc::string::String>) -> Self
+pub fn ferros_core::MemoryRegion::new(ferros_core::MemoryRegionId, ferros_core::Address, ferros_core::Address, ferros_core::MemoryPermissions, core::option::Option<alloc::string::String>) -> Self
 pub fn ferros_core::MemoryRegion::size(&self) -> u64
-pub struct ferros_core::MemoryRegionId(pub usize)
+pub struct ferros_core::MemoryRegionId(_)
 impl ferros_core::MemoryRegionId
-pub fn ferros_core::MemoryRegionId::value(self) -> usize
+pub const fn ferros_core::MemoryRegionId::new(usize) -> Self
+pub const fn ferros_core::MemoryRegionId::raw(self) -> usize
+impl core::convert::From<ferros_core::MemoryRegionId> for usize
+pub fn usize::from(ferros_core::MemoryRegionId) -> Self
+impl core::convert::From<usize> for ferros_core::MemoryRegionId
+pub fn ferros_core::MemoryRegionId::from(usize) -> Self
+impl core::fmt::Display for ferros_core::MemoryRegionId
+pub fn ferros_core::MemoryRegionId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::Path
 impl ferros_core::Path
 pub const fn ferros_core::Path::is_variable(&self) -> bool
@@ -1515,11 +1610,16 @@ pub ferros_core::PathError::segment: core::option::Option<alloc::string::String>
 impl core::error::Error for ferros_core::PathError
 impl core::fmt::Display for ferros_core::PathError
 pub fn ferros_core::PathError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct ferros_core::ProcessId(pub u32)
+pub struct ferros_core::ProcessId(_)
+impl ferros_core::ProcessId
+pub const fn ferros_core::ProcessId::new(u32) -> Self
+pub const fn ferros_core::ProcessId::raw(self) -> u32
 impl core::convert::From<ferros_core::ProcessId> for u32
 pub fn u32::from(ferros_core::ProcessId) -> Self
 impl core::convert::From<u32> for ferros_core::ProcessId
 pub fn ferros_core::ProcessId::from(u32) -> Self
+impl core::fmt::Display for ferros_core::ProcessId
+pub fn ferros_core::ProcessId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::Registers
 pub ferros_core::Registers::floating: ferros_core::FloatingPointState
 pub ferros_core::Registers::fp: ferros_core::Address
@@ -1719,11 +1819,16 @@ pub fn ferros_core::SymbolName::fmt(&self, &mut core::fmt::Formatter<'_>) -> cor
 pub struct ferros_core::Symbolication
 pub ferros_core::Symbolication::frames: alloc::vec::Vec<ferros_core::SymbolFrame>
 pub ferros_core::Symbolication::image_id: ferros_core::symbols::ImageId
-pub struct ferros_core::ThreadId(pub u64)
+pub struct ferros_core::ThreadId(_)
 impl ferros_core::ThreadId
-pub fn ferros_core::ThreadId::raw(&self) -> u64
+pub const fn ferros_core::ThreadId::new(u64) -> Self
+pub const fn ferros_core::ThreadId::raw(self) -> u64
+impl core::convert::From<ferros_core::ThreadId> for u64
+pub fn u64::from(ferros_core::ThreadId) -> Self
 impl core::convert::From<u64> for ferros_core::ThreadId
 pub fn ferros_core::ThreadId::from(u64) -> Self
+impl core::fmt::Display for ferros_core::ThreadId
+pub fn ferros_core::ThreadId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::ValueChildren
 pub ferros_core::ValueChildren::count: u64
 pub ferros_core::ValueChildren::handle: ferros_core::ValueHandle

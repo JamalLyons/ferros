@@ -37,6 +37,7 @@
 //!   slot). Line and function lookups on `BinaryImage` live in `lines.rs` and `functions.rs`.
 
 use std::any::Any;
+use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -94,11 +95,18 @@ pub struct ImageDescriptor
 /// The symbol cache keys on path and load address. When the session knows which slice
 /// and build of the file is mapped ([`ImageSlice`]), that also contributes to the key
 /// (#170, #175).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ImageId(u64);
 
 impl ImageId
 {
+    /// Create an `ImageId` from a raw `u64`.
+    #[must_use]
+    pub const fn new(raw: u64) -> Self
+    {
+        Self(raw)
+    }
+
     /// Create an `ImageId` from a path and load address.
     ///
     /// The ID is computed by hashing the path and load address together. This
@@ -150,11 +158,36 @@ impl ImageId
     /// use ferros_core::symbols::ImageId;
     ///
     /// let id = ImageId::from_parts(Path::new("/usr/bin/prog"), 0x100000000);
-    /// let raw = id.as_u64();
+    /// let raw = id.raw();
     /// ```
-    pub fn as_u64(self) -> u64
+    #[must_use]
+    pub const fn raw(self) -> u64
     {
         self.0
+    }
+}
+
+impl fmt::Display for ImageId
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "{:#x}", self.0)
+    }
+}
+
+impl From<u64> for ImageId
+{
+    fn from(raw: u64) -> Self
+    {
+        Self::new(raw)
+    }
+}
+
+impl From<ImageId> for u64
+{
+    fn from(id: ImageId) -> Self
+    {
+        id.raw()
     }
 }
 
@@ -646,5 +679,32 @@ impl BinaryImage
             .get_or_init(|| Box::new(T::default()))
             .downcast_ref()
             .expect("BinaryImage::extension is used with a single type")
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::collections::HashSet;
+
+    use super::ImageId;
+
+    #[test]
+    fn image_id_conventions()
+    {
+        const ID: ImageId = ImageId::new(0xdead_beef);
+        const RAW: u64 = ID.raw();
+        assert_eq!(RAW, 0xdead_beef);
+
+        let high = ImageId::new(u64::MAX);
+        assert_eq!(ImageId::from(0xdead_beef_u64), ID);
+        assert_eq!(u64::from(ID), 0xdead_beef_u64);
+        assert_eq!(ID.to_string(), "0xdeadbeef");
+        assert!(ID < high);
+
+        let mut set = HashSet::new();
+        set.insert(ID);
+        set.insert(high);
+        assert_eq!(set.len(), 2);
     }
 }

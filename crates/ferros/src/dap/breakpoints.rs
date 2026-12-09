@@ -833,7 +833,7 @@ mod tests
             id,
             reported: unverified(id, &key, "x"),
             key,
-            logical: logical.map(LogicalBreakpointId::from_raw),
+            logical: logical.map(LogicalBreakpointId::new),
             options,
         }
     }

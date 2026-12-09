@@ -16,9 +16,9 @@ fn launch_selects_first_thread_and_has_no_last_stop()
     assert_eq!(session.pid(), None);
     assert_eq!(session.architecture(), Architecture::Arm64);
 
-    assert_eq!(session.launch(&spec()).expect("launch"), ProcessId(42));
+    assert_eq!(session.launch(&spec()).expect("launch"), ProcessId::new(42));
     assert_eq!(session.state(), SessionState::Stopped);
-    assert_eq!(session.pid(), Some(ProcessId(42)));
+    assert_eq!(session.pid(), Some(ProcessId::new(42)));
     assert_eq!(session.selected_thread(), Some(T1));
     assert!(session.last_stop().is_none());
     assert_eq!(session.threads().expect("threads"), vec![T1, T2]);
@@ -26,7 +26,7 @@ fn launch_selects_first_thread_and_has_no_last_stop()
     session.select_thread(T2).expect("select");
     assert_eq!(session.read_registers().expect("registers").pc, Address::new(CODE + 4));
     assert!(matches!(
-        session.select_thread(ThreadId(9)),
+        session.select_thread(ThreadId::new(9)),
         Err(DebuggerError::ThreadNotFound(9))
     ));
     assert_eq!(session.selected_thread(), Some(T2));
@@ -37,12 +37,12 @@ fn attach_records_pid_and_stops()
 {
     let mock = process();
     let mut session = session(&mock);
-    session.attach(ProcessId(77)).expect("attach");
+    session.attach(ProcessId::new(77)).expect("attach");
     assert_eq!(session.state(), SessionState::Stopped);
-    assert_eq!(session.pid(), Some(ProcessId(77)));
+    assert_eq!(session.pid(), Some(ProcessId::new(77)));
     assert_eq!(session.selected_thread(), Some(T1));
     assert!(session.last_stop().is_none());
-    assert_eq!(mock.calls()[0], MockCall::Attach(ProcessId(77)));
+    assert_eq!(mock.calls()[0], MockCall::Attach(ProcessId::new(77)));
 }
 
 #[test]
@@ -124,15 +124,15 @@ fn assert_all_refused(session: &mut Session, expect: fn(&DebuggerError) -> bool,
         ("add_breakpoint", session.add_address_breakpoint(software(BP)).err()),
         (
             "remove_breakpoint",
-            session.remove_address_breakpoint(BreakpointId::from_raw(1)).err(),
+            session.remove_address_breakpoint(BreakpointId::new(1)).err(),
         ),
         (
             "enable_breakpoint",
-            session.enable_address_breakpoint(BreakpointId::from_raw(1)).err(),
+            session.enable_address_breakpoint(BreakpointId::new(1)).err(),
         ),
         (
             "disable_breakpoint",
-            session.disable_address_breakpoint(BreakpointId::from_raw(1)).err(),
+            session.disable_address_breakpoint(BreakpointId::new(1)).err(),
         ),
         ("stack_trace", session.stack_trace(8).err()),
         ("symbolicate", session.symbolicate(a).err()),
@@ -153,7 +153,7 @@ fn calls_before_launch_are_not_attached_and_reach_no_backend()
     assert!(matches!(session.wait(Some(Duration::ZERO)), Err(DebuggerError::NotAttached)));
     assert!(matches!(session.wait(None), Err(DebuggerError::NotAttached)));
     assert!(matches!(
-        session.address_breakpoint_info(BreakpointId::from_raw(1)),
+        session.address_breakpoint_info(BreakpointId::new(1)),
         Err(DebuggerError::NotAttached)
     ));
     assert!(session.address_traps().is_empty());
@@ -173,7 +173,10 @@ fn calls_while_running_are_not_stopped_and_reach_no_backend()
 
     assert_all_refused(&mut session, |e| matches!(e, DebuggerError::NotStopped), "while running");
     assert!(matches!(session.launch(&spec()), Err(DebuggerError::AlreadyAttached)));
-    assert!(matches!(session.attach(ProcessId(5)), Err(DebuggerError::AlreadyAttached)));
+    assert!(matches!(
+        session.attach(ProcessId::new(5)),
+        Err(DebuggerError::AlreadyAttached)
+    ));
     // Reading the table is fine while running.
     assert!(session.address_breakpoint_info(id).expect("info").enabled);
     assert!(mock.calls().is_empty(), "{:?}", mock.calls());
@@ -190,7 +193,10 @@ fn launch_and_attach_while_stopped_are_already_attached()
     let mock = process();
     let mut session = launched(&mock);
     assert!(matches!(session.launch(&spec()), Err(DebuggerError::AlreadyAttached)));
-    assert!(matches!(session.attach(ProcessId(5)), Err(DebuggerError::AlreadyAttached)));
+    assert!(matches!(
+        session.attach(ProcessId::new(5)),
+        Err(DebuggerError::AlreadyAttached)
+    ));
     assert!(mock.calls().is_empty());
 }
 
@@ -247,7 +253,7 @@ fn ownership_follows_launch_attach_detach_and_kill()
     assert_eq!(session.ownership(), Some(ProcessOwnership::Launched));
     session.kill().expect("kill");
     assert_eq!(session.ownership(), None);
-    session.attach(ProcessId(77)).expect("attach");
+    session.attach(ProcessId::new(77)).expect("attach");
     assert_eq!(session.ownership(), Some(ProcessOwnership::Attached));
     session.detach().expect("detach");
     assert_eq!(session.ownership(), None);
@@ -256,7 +262,7 @@ fn ownership_follows_launch_attach_detach_and_kill()
     for attach in [false, true] {
         mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
         if attach {
-            session.attach(ProcessId(77)).expect("attach");
+            session.attach(ProcessId::new(77)).expect("attach");
         } else {
             session.launch(&spec()).expect("launch");
         }

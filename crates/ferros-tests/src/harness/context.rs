@@ -212,6 +212,27 @@ impl TestContext
         Ok(guard)
     }
 
+    /// A new [`Session`] with no process, for a test that attaches or hands the session
+    /// to a `Controller` itself.
+    ///
+    /// Like a launch's, its backend is wrapped in a `RecordingBackend`, so a failing test
+    /// saves the trace of everything the session did, including what its drop did (see
+    /// [`trace`](super::trace)). `ferros_macos::new_session` records nothing.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the macOS backend cannot be created.
+    #[must_use]
+    pub fn session(&self) -> Session
+    {
+        let backend = ferros_macos::MacOSBackend::new().expect("create the macOS backend");
+        Session::new(
+            Box::new(self.shared.traces.record(backend)),
+            ferros_macos::MachOFormat::shared(),
+        )
+        .with_runtime(ferros_macos::MacOSRuntime::shared())
+    }
+
     /// Starts `fixture` with `args` as an ordinary child process, not under the debugger
     /// (for example to attach to it later). The harness's identifying argument is
     /// appended, stdio is the null device, and the process is killed on the test's

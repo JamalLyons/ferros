@@ -14,6 +14,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 ferros-core = { path = "../crates/ferros-core" }
+# For the macho_* targets; the crate is empty off macOS.
+ferros-macos = { path = "../crates/ferros-macos" }
 # For crates/ferros/src/rpc/wire.rs, compiled into the rpc_line target by `#[path]`.
 ferros-protocol = { path = "../crates/ferros-protocol" }
 serde = "1.0"
@@ -61,6 +63,27 @@ bench = false
 [[bin]]
 name = "unwind_eh_frame"
 path = "fuzz_targets/unwind_eh_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "macho_header"
+path = "fuzz_targets/macho_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "macho_symtab"
+path = "fuzz_targets/macho_symtab.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "macho_compact_unwind"
+path = "fuzz_targets/macho_compact_unwind.rs"
 test = false
 doc = false
 bench = false

@@ -43,7 +43,10 @@
 //! published, and a later launch does not wait for its streams. An abandoned reader keeps
 //! reading, and discards what it reads, until end of file: the program still holds its
 //! end of the stream, and closing the debugger's end would make its next write fail
-//! (`SIGPIPE`). The reader thread ends when every writer has closed.
+//! (`SIGPIPE`). The reader thread ends when every writer has closed. The reader threads
+//! end with the debugger's process, so on detach the worker also calls the launch's
+//! [`OutputHandoff`](crate::OutputHandoff), when the platform gave one: it keeps the
+//! streams read after the debugger exits.
 //!
 //! A stream still open past the drain timeout keeps being published after
 //! [`ControllerEvent::Exited`] only until the next launch or attach starts. Its readers

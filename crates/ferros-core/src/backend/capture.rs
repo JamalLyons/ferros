@@ -8,6 +8,10 @@
 //! publishes the text as output events, and uses a [`StreamProbe`] to publish everything
 //! written before a stop ahead of that stop.
 //!
+//! A program the debugger detaches keeps its end of each stream, and the debugger's
+//! readers go when it exits. [`OutputHandoff`] lets the platform keep those streams read
+//! past that point, so the program's next write does not fail.
+//!
 //! These traits sit in `backend`, beside [`StdioSpec`], so a platform crate implements
 //! them without depending on the controller.
 
@@ -65,6 +69,30 @@ pub struct CaptureEndpoints
     /// hold while the program opens its ends (for example the pipe write ends, which keep
     /// a reader from seeing end of file before the program has opened them).
     pub launch_guard: Box<dyn Send>,
+    /// Called when the debugger detaches the program: keeps both streams read after the
+    /// debugger exits. `None`: the streams are read only while the debugger runs, so a
+    /// detached program's writes fail once it exits.
+    pub handoff: Option<Box<dyn OutputHandoff>>,
+}
+
+/// Keeps a detached program's captured streams read once the debugger no longer reads
+/// them. Implemented by the platform layer, which owns the OS endpoints.
+///
+/// Without it, the debugger's readers end when the debugger exits; a program still
+/// writing to a pipe with no reader gets `SIGPIPE` (or an `EPIPE` error), which ends most
+/// programs. Dropping it without calling [`hand_off`](Self::hand_off) releases whatever
+/// it holds and changes nothing else.
+pub trait OutputHandoff: Send
+{
+    /// Start reading (and discarding) both streams independently of the debugger's
+    /// lifetime, until every writer has closed. The debugger's own readers may go on
+    /// reading too; both discard what they read.
+    ///
+    /// # Errors
+    ///
+    /// The OS error starting the reader; the streams are then read only while the
+    /// debugger runs.
+    fn hand_off(self: Box<Self>) -> std::io::Result<()>;
 }
 
 /// Makes the capture endpoints of each launch. Implemented by the platform layer.

@@ -404,6 +404,57 @@ fn detach_releases_a_launched_program_which_runs_on()
     });
 }
 
+/// #749: a detached launch whose output ferros captured keeps running after ferros
+/// exits. `loop_counter --progress` prints a line every 10 ms; before #749 its first write
+/// after ferros closed the pipe's read end failed (Rust ignores `SIGPIPE`, so `println!`
+/// panics) and the program died. Now the platform hands each pipe to a reader that
+/// outlives ferros.
+#[test]
+fn a_detached_captured_launch_keeps_writing_after_ferros_exits()
+{
+    use std::time::Duration;
+
+    use ferros_protocol::payloads::QuitAction;
+
+    run(|t| {
+        let tag = t.tag();
+        let args = vec!["3000", "--progress", tag.as_str()];
+        let mut client = JsonLines::launch(t, &fixture!("loop_counter"), &args);
+        let pid = match client.next() {
+            Message::Event(event) => match event.data {
+                EventData::Launched(started) => started.pid,
+                other => panic!("expected launched, got {other:?}"),
+            },
+            other => panic!("expected the launched event, got {other:?}"),
+        };
+        let id = client.send("detach", "");
+        match client.until_answer(id).pop() {
+            Some(Message::Response(response)) => match response.data {
+                ResponseData::Quit(quit) => {
+                    assert_eq!((quit.action, quit.pid), (QuitAction::Detached, Some(pid)), "{quit:?}");
+                }
+                other => panic!("expected quit, got {other:?}"),
+            },
+            other => panic!("expected the detach response, got {other:?}"),
+        }
+        let (status, _) = client.finish();
+        assert!(status.success(), "ferros exited with {status}");
+
+        // Dozens of lines are written in this time; the first with no reader would end
+        // the program (it then is gone, reaped by launchd, or a zombie).
+        for sample in 0..10 {
+            if sample != 0 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let state = harness::process_state(pid);
+            assert!(
+                !state.is_empty() && !state.starts_with('T') && !state.starts_with('Z'),
+                "the detached program died writing to its captured stdout after ferros exited (state {state:?})"
+            );
+        }
+    });
+}
+
 /// #669: the continue response, one rule per execution model. Batch `--json` waits for
 /// the stop and answers `continue` with `type: "stop"`; the interactive request loop
 /// (JSON lines here, `ferros rpc` alike) answers at once with `type: "status"`

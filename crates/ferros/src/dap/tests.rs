@@ -87,6 +87,7 @@ impl StdioCapture for MemoryCapture
                 probe: None,
             },
             launch_guard: Box::new(()),
+            handoff: None,
         })
     }
 }

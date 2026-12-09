@@ -205,7 +205,7 @@
 //!   is the bounded event channel and `stdio.rs` reads captured output.
 //!
 //! The capture traits a platform implements ([`StdioCapture`], [`StreamProbe`],
-//! [`CapturedStream`], [`CaptureEndpoints`]) live in `ferros_core::backend`, so a platform
+//! [`OutputHandoff`], [`CapturedStream`], [`CaptureEndpoints`]) live in `ferros_core::backend`, so a platform
 //! crate never depends on this one; they are re-exported here.
 
 #![warn(missing_docs)]
@@ -224,7 +224,7 @@ mod stdio;
 mod types;
 mod worker;
 
-pub use ferros_core::backend::{CaptureEndpoints, CapturedStream, StdioCapture, StreamProbe};
+pub use ferros_core::backend::{CaptureEndpoints, CapturedStream, OutputHandoff, StdioCapture, StreamProbe};
 // The `ferros-core` types this crate's requests, responses and events carry, so an
 // embedder needs no direct `ferros_core` import (#651). Kept in step with the "Core types
 // in this API" list above.

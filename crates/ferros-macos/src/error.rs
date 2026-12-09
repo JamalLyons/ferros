@@ -82,7 +82,7 @@ pub enum MachError
 ///
 /// This allows us to use `?` operator with Mach API calls:
 ///
-/// ```rust,no_run
+/// ```rust,ignore
 /// use ferros_macos::error::MachError;
 /// use libc::{c_int, mach_port_t};
 /// use mach2::kern_return::KERN_SUCCESS;

@@ -127,7 +127,7 @@ fmt-check:
 check-boundary:
     @sh scripts/check-boundary.sh
 
-# Compare the public API of ferros-core and ferros-controller with two snapshots each; fails
+# Compare the public API of ferros-core, ferros-controller, ferros-macos and ferros-protocol with two snapshots each; fails
 # on drift: crates/<crate>/public-api.txt (--all-features, includes the `test-util` items and
 # the mocks) and crates/<crate>/public-api.default.txt (default features, what dependents see).
 # Checking both catches a default-build signature naming a type nameable only with `test-util`.
@@ -149,7 +149,7 @@ public-api MODE="check":
     out=$(mktemp "${TMPDIR:-/tmp}/ferros-public-api.XXXXXX")
     trap 'rm -f -- "$out" "$out.err"' EXIT
     failed=0
-    for crate in ferros-core ferros-controller; do
+    for crate in ferros-core ferros-controller ferros-macos ferros-protocol; do
         json="$target_dir/doc/$(echo "$crate" | tr - _).json"
         for features in all default; do
             if [ "$features" = all ]; then

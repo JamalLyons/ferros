@@ -12,7 +12,7 @@ use ferros_controller::{
 };
 use ferros_core::backend::StdioSpec;
 use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent};
-use ferros_macos::launch::PipeCapture;
+use ferros_macos::PipeCapture;
 use ferros_tests::transcript::{self, normalize};
 use ferros_tests::{fixture, harness};
 

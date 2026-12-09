@@ -212,6 +212,7 @@ impl ExceptionPortArrays
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Read the exception ports of `task` for the types in `mask`.
 ///
 /// The returned handlers are send rights the caller now owns (release them with

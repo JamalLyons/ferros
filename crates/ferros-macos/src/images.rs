@@ -384,6 +384,7 @@ fn image_uuids(task: mach_port_t, infos: &[u8]) -> HashMap<u64, [u8; 16]>
 // ---- Mapped-UUID cache ----
 /// How `images()` obtains a UUID the dyld array does not already have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(any(test, feature = "test-util")), allow(dead_code))] // `Always`/`Never` are built only by the test hooks.
 pub(crate) enum UuidLookup
 {
     /// Read the mapped header and remember a successful parse (#182).
@@ -923,6 +924,7 @@ pub(crate) fn sync_test_epoch(cache: &mut MappedUuidCache)
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Restores the previous mapped-UUID lookup mode when dropped.
 ///
 /// Integration tests use this to time the pre-#170 and post-#170 costs. The mode is
@@ -934,6 +936,7 @@ pub struct UuidLookupGuard
     previous: UuidLookup,
 }
 
+#[cfg(any(test, feature = "test-util"))]
 impl Drop for UuidLookupGuard
 {
     fn drop(&mut self)
@@ -942,6 +945,7 @@ impl Drop for UuidLookupGuard
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 fn force_uuid_lookup(lookup: UuidLookup) -> UuidLookupGuard
 {
     UuidLookupGuard {
@@ -949,6 +953,7 @@ fn force_uuid_lookup(lookup: UuidLookup) -> UuidLookupGuard
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Skip mapped `LC_UUID` reads until the guard drops (the cost from before #170).
 #[doc(hidden)]
 #[must_use = "mapped UUID reads stay skipped until this guard drops"]
@@ -957,6 +962,7 @@ pub fn without_mapped_uuid_reads() -> UuidLookupGuard
     force_uuid_lookup(UuidLookup::Never)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Read every mapped `LC_UUID` and ignore the cache until the guard drops (the #170 cost).
 #[doc(hidden)]
 #[must_use = "mapped UUID reads stay uncached until this guard drops"]
@@ -965,6 +971,7 @@ pub fn reread_mapped_uuids() -> UuidLookupGuard
     force_uuid_lookup(UuidLookup::Always)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Forget cached UUIDs on the next `images()` call on this thread.
 #[doc(hidden)]
 pub fn invalidate_mapped_uuid_cache()
@@ -972,6 +979,7 @@ pub fn invalidate_mapped_uuid_cache()
     UUID_CACHE_EPOCH.with(|cell| cell.set(cell.get().wrapping_add(1)));
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Remote header reads performed by mapped `LC_UUID` lookup since the last reset, on
 /// this thread.
 #[doc(hidden)]
@@ -980,6 +988,7 @@ pub fn mapped_uuid_header_reads() -> u64
     MAPPED_UUID_HEADER_READS.with(Cell::get)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Zero [`mapped_uuid_header_reads`] and return the previous count.
 #[doc(hidden)]
 pub fn reset_mapped_uuid_header_reads() -> u64

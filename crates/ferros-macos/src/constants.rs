@@ -74,12 +74,6 @@ pub const ARM_DEBUG_STATE64_COUNT: mach_msg_type_number_t = 130;
 // Instruction Sizes
 // ============================================================================
 
-/// ARM64 instruction size in bytes
-///
-/// ARM64 uses fixed-length 32-bit (4-byte) instructions.
-#[cfg(target_arch = "aarch64")]
-pub const ARM64_INSTRUCTION_SIZE: u64 = 4;
-
 // ============================================================================
 // Memory Operation Constants
 // ============================================================================
@@ -92,13 +86,6 @@ pub const MAX_VM_READ_CHUNK: usize = 64 * 1024;
 // ============================================================================
 // Breakpoint Trap Instructions
 // ============================================================================
-
-/// ARM64 breakpoint instruction (`BRK #0`)
-///
-/// This is the 4-byte instruction sequence used for software breakpoints on ARM64.
-/// The instruction is: `BRK #0` encoded as `0x00, 0x00, 0x20, 0xD4`.
-#[cfg(target_arch = "aarch64")]
-pub const ARM64_BRK_INSTRUCTION: &[u8] = &[0x00, 0x00, 0x20, 0xD4];
 
 // ============================================================================
 // Bit Masks
@@ -113,24 +100,11 @@ pub const U32_MASK: u64 = 0xFFFF_FFFF;
 // ARM64 Register Layout Indices
 // ============================================================================
 
-/// ARM64 register array index for X0 (first general-purpose register)
-///
-/// In the ARM64 thread state array, general-purpose registers X0-X30 are
-/// stored at indices 0-30 (each register takes 2 u32 values).
-#[cfg(target_arch = "aarch64")]
-pub const ARM64_X0_INDEX: usize = 0;
-
 /// ARM64 register array index for FP (Frame Pointer, X29)
 ///
 /// The frame pointer is stored at index 29 in the ARM64 thread state array.
 #[cfg(target_arch = "aarch64")]
 pub const ARM64_FP_INDEX: usize = 29;
-
-/// ARM64 register array index for LR (Link Register, X30)
-///
-/// The link register (return address) is stored at index 30 in the ARM64 thread state array.
-#[cfg(target_arch = "aarch64")]
-pub const ARM64_LR_INDEX: usize = 30;
 
 /// ARM64 register array index for SP (Stack Pointer)
 ///
@@ -144,18 +118,6 @@ pub const ARM64_SP_INDEX: usize = 31;
 /// It occupies two u32 values (indices 64-65 in the raw state_words array).
 #[cfg(target_arch = "aarch64")]
 pub const ARM64_PC_INDEX: usize = 32;
-
-/// ARM64 register array index for PC low 32 bits (in state_words array)
-///
-/// The PC is stored as two u32 values. This is the index of the low 32 bits.
-#[cfg(target_arch = "aarch64")]
-pub const ARM64_PC_INDEX_LOW: usize = 64;
-
-/// ARM64 register array index for PC high 32 bits (in state_words array)
-///
-/// The PC is stored as two u32 values. This is the index of the high 32 bits.
-#[cfg(target_arch = "aarch64")]
-pub const ARM64_PC_INDEX_HIGH: usize = 65;
 
 /// ARM64 register array index for CPSR (Current Program Status Register)
 ///

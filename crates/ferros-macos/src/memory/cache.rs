@@ -123,6 +123,7 @@ impl MemoryCache
         Ok(output)
     }
 
+    #[cfg(any(test, feature = "test-util"))]
     /// Reads a 64-bit little-endian value.
     pub fn read_u64(&self, task: mach_port_t, addr: Address) -> Result<u64>
     {

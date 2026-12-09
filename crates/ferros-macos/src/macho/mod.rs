@@ -44,7 +44,9 @@ use object::macho::MachHeader64;
 use object::read::macho::MachHeader as _;
 
 pub use self::debuginfo::DebugInfoOptions;
-pub use self::image::{SliceIdentity, file_mapping, slice_mapping};
+pub use self::image::SliceIdentity;
+#[cfg(any(test, feature = "test-util"))]
+pub use self::image::{file_mapping, slice_mapping};
 use self::symtab::{Boundary, SymbolTable, SymtabLayout};
 
 /// `MH_MAGIC_64`, the first word of a 64-bit Mach-O header.

@@ -115,6 +115,7 @@ impl MemoryProtectionGuard
         })
     }
 
+    #[cfg(any(test, feature = "test-util"))]
     /// Put back the original protection, reporting a failure.
     ///
     /// A refused change is retried once. Dropping the guard also restores the

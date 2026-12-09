@@ -112,6 +112,7 @@ unsafe extern "C" {
     /// See: [mach_port_deallocate(3) man page](https://developer.apple.com/documentation/kernel/1578777-mach_port_deallocate/)
     pub fn mach_port_deallocate(target_task: mach_port_t, name: mach_port_t) -> kern_return_t;
 
+    #[cfg(any(test, feature = "test-util"))]
     /// List every port name in an IPC space and the rights each name denotes.
     ///
     /// On success `names` and `types` point to `*names_count` / `*types_count` entries
@@ -128,6 +129,7 @@ unsafe extern "C" {
         types_count: *mut libc::mach_msg_type_number_t,
     ) -> kern_return_t;
 
+    #[cfg(any(test, feature = "test-util"))]
     /// Read the user-reference count of one right (`right`, a `MACH_PORT_RIGHT_*` value)
     /// that `name` denotes in `task`'s IPC space.
     ///
@@ -136,6 +138,7 @@ unsafe extern "C" {
     /// See: [mach_port_get_refs](https://developer.apple.com/documentation/kernel/1578745-mach_port_get_refs)
     pub fn mach_port_get_refs(task: mach_port_t, name: mach_port_t, right: u32, refs: *mut u32) -> kern_return_t;
 
+    #[cfg(any(test, feature = "test-util"))]
     /// Read one attribute `flavor` (a `MACH_PORT_*` attribute flavor) of the port `name`
     /// denotes in `task`'s IPC space into `info`, `*count` natural_t words long; on
     /// return `*count` holds the words written. With `MACH_PORT_RECEIVE_STATUS` it fills
@@ -600,6 +603,7 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
+    #[cfg(any(test, feature = "test-util"))]
     /// Read a Mach thread information flavor into a caller-owned integer buffer.
     pub fn thread_info(
         thread: thread_act_t,

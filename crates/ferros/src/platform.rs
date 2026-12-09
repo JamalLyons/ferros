@@ -72,7 +72,7 @@ pub fn create_session() -> ferros_core::Result<Session>
 /// The capture of a launched program's stdout and stderr for the current operating
 /// system (`launch --capture-output`, and the future JSON and DAP modes).
 ///
-/// - macOS: `ferros_macos::launch::PipeCapture`, two pipes per launch
+/// - macOS: `ferros_macos::PipeCapture`, two pipes per launch
 /// - any other OS: not implemented yet, returns an error
 ///
 /// # Errors
@@ -86,7 +86,7 @@ pub fn stdio_capture() -> io::Result<Box<dyn StdioCapture>>
 {
     #[cfg(target_os = "macos")]
     {
-        Ok(Box::new(ferros_macos::launch::PipeCapture::new()))
+        Ok(Box::new(ferros_macos::PipeCapture::new()))
     }
 
     #[cfg(not(target_os = "macos"))]

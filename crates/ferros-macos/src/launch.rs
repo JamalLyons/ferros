@@ -468,6 +468,7 @@ pub(crate) fn reap_child(pid: libc::pid_t, timeout: std::time::Duration) -> ferr
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Look up a process's group ID using `getpgid`.
 ///
 /// # Errors

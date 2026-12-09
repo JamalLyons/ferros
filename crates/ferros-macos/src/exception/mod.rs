@@ -169,9 +169,10 @@ use mach2::ndr::NDR_record_t;
 #[cfg(target_os = "macos")]
 use mach2::port::{MACH_PORT_DEAD, MACH_PORT_NULL};
 #[cfg(target_os = "macos")]
-use mach2::task::{
-    task_get_exception_ports, task_resume, task_set_exception_ports, task_suspend, task_swap_exception_ports,
-};
+#[cfg(any(test, feature = "test-util"))]
+use mach2::task::task_get_exception_ports;
+#[cfg(target_os = "macos")]
+use mach2::task::{task_resume, task_set_exception_ports, task_suspend, task_swap_exception_ports};
 #[cfg(target_os = "macos")]
 use mach2::thread_status::thread_state_flavor_t;
 #[cfg(target_os = "macos")]
@@ -276,11 +277,13 @@ pub(crate) use event::{EXC_SOFT_SIGNAL, stop_event_from_exception, thread_state_
 pub use fault_injector::{DEFAULT_STOP_PUBLICATION_DEADLINE, DetachReplay, ReplyFaultInjector};
 #[cfg(not(any(test, feature = "test-util")))]
 pub(crate) use fault_injector_noop::ReplyFaultInjector;
+#[cfg(target_os = "macos")]
+pub(crate) use messages::SavedExceptionPorts;
+#[cfg(any(test, feature = "test-util"))]
+pub(crate) use messages::get_exception_ports;
 #[allow(clippy::wildcard_imports)]
 use messages::*;
 pub(crate) use messages::{ExceptionLoopCommand, HeldException, RequeuedSignal, wake_loop};
-#[cfg(target_os = "macos")]
-pub(crate) use messages::{SavedExceptionPorts, get_exception_ports};
 #[cfg(target_os = "macos")]
 pub(crate) use run::{answer_held_exceptions, release_held_exceptions, run_exception_loop};
 #[allow(clippy::wildcard_imports)]

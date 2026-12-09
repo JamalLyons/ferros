@@ -131,6 +131,7 @@ pub(crate) fn single_step_enabled(thread: thread_act_t) -> Result<bool>
     Ok(state.mdscr_el1 & MDSCR_EL1_SS != 0)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// A port name in the calling process that is not a thread: its own task port. Tests only.
 ///
 /// Every debug-register call on it reaches the kernel and fails in `thread_get_state`

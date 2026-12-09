@@ -1,6 +1,6 @@
 [package]
 name = "ferros-lints"
-version = "0.0.0"
+version.workspace = true
 rust-version.workspace = true
 edition = "2024"
 publish = false

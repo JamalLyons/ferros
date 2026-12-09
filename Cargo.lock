@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "ferros"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "ferros-controller"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 dependencies = [
  "ferros-controller",
  "ferros-core",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "ferros-core"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 dependencies = [
  "divan",
  "ferros-core",
@@ -391,14 +391,14 @@ dependencies = [
 
 [[package]]
 name = "ferros-lints"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "ferros-macos"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 dependencies = [
  "ferros-core",
  "gimli",
@@ -413,11 +413,11 @@ dependencies = [
 
 [[package]]
 name = "ferros-mir"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 
 [[package]]
 name = "ferros-protocol"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 dependencies = [
  "ferros-controller",
  "ferros-core",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "ferros-sdk"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 dependencies = [
  "ferros-controller",
  "ferros-macos",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "ferros-tests"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 dependencies = [
  "dispatch2",
  "ferros-controller",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "ferros-utils"
-version = "0.0.0"
+version = "0.1.0-alpha.0"
 dependencies = [
  "thiserror 2.0.17",
  "tracing",

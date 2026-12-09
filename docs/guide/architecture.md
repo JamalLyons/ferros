@@ -14,12 +14,12 @@ Ferros is a Cargo workspace with one purpose per crate (generated from [`Cargo.t
 <!-- BEGIN GENERATED: workspace-crates -->
 | Crate | Workspace | Description |
 | --- | --- | --- |
-| [`ferros`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros) | member | Ferros CLI: REPL, JSON-lines, JSON-RPC 2.0 (ferros rpc), and DAP (ferros dap). |
+| [`ferros`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros) | member | Rust debugger for macOS arm64: REPL, JSON-lines, JSON-RPC 2.0 (ferros rpc), and DAP (ferros dap) front ends. |
 | [`ferros-controller`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-controller) | member | Controller for Ferros: a worker thread that owns the debugging session and serves front ends. |
 | [`ferros-core`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core) | member | Portable debugging engine for Ferros. No OS-specific code. |
 | [`ferros-lints`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-lints) | member | Workspace platform-boundary and layering lints for Ferros. |
 | [`ferros-macos`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-macos) | member | macOS (Mach) debugger implementation for Ferros. |
-| [`ferros-mir`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir) | member | Reserved empty crate for future compiler-IR integration. |
+| [`ferros-mir`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir) | member | Reserved, empty crate for a future compiler-IR layer. Not published. |
 | [`ferros-protocol`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-protocol) | member | JSON contract v1 serde types and hand-written DAP types for Ferros (no I/O). |
 | [`ferros-sdk`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-sdk) | member | Host-native facade for embedding Ferros: one call to spawn a Controller for the current OS. |
 | [`ferros-tests`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests) | member | Integration test fixtures and test harness for Ferros. |

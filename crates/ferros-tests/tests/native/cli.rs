@@ -185,6 +185,18 @@ fn source_steps_name_the_line_they_stop_on()
     });
 }
 
+/// `ferros --version` prints the workspace version (decision on #650: lockstep alpha).
+#[test]
+fn version_flag_prints_workspace_version()
+{
+    let out = Command::new(transcript::ferros_bin())
+        .arg("--version")
+        .output()
+        .expect("run ferros --version");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "ferros 0.1.0-alpha.0\n");
+}
+
 /// An unknown command prints an error on stderr, the next command still runs, and ferros
 /// exits 1.
 #[test]

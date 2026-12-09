@@ -1,6 +1,6 @@
 [package]
 name = "ferros-utils"
-version = "0.0.0"
+version.workspace = true
 rust-version.workspace = true
 edition = "2024"
 description = "Shared structured logging (tracing) utilities for Ferros."

@@ -95,7 +95,7 @@ pub const UNWINDER_IMAGE: &str = "libunwind.dylib";
 /// The image holding `__longjmp` and `_sigtramp`.
 pub const PLATFORM_IMAGE: &str = "libsystem_platform.dylib";
 
-/// The macOS runtime of the [module documentation](self).
+/// The macOS runtime: libunwind, `__longjmp`, `_sigtramp` frames, and `pthread_mutex_t` lock state.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MacOSRuntime;
 

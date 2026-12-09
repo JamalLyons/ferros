@@ -90,6 +90,7 @@ impl ThreadSuspendGuard
         })
     }
 
+    #[cfg(any(test, feature = "test-util"))]
     /// Manually resume the thread before the guard is dropped.
     ///
     /// This is useful if you want to resume the thread early. After calling

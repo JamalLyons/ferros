@@ -15,7 +15,7 @@ use libc::c_int;
 ///
 /// ## Usage
 ///
-/// ```rust,no_run
+/// ```rust,ignore
 /// use ferros_macos::constants;
 /// use ferros_macos::types::ThreadStateFlavor;
 ///
@@ -62,7 +62,7 @@ impl From<ThreadStateFlavor> for c_int
 ///
 /// ## Usage
 ///
-/// ```rust,no_run
+/// ```rust,ignore
 /// use ferros_macos::constants;
 /// use ferros_macos::types::DebugStateFlavor;
 ///
@@ -110,7 +110,7 @@ impl From<DebugStateFlavor> for c_int
 ///
 /// ## Usage
 ///
-/// ```rust,no_run
+/// ```rust,ignore
 /// use ferros_macos::constants;
 /// use ferros_macos::types::RegisterIndex;
 ///
@@ -158,7 +158,7 @@ impl From<RegisterIndex> for usize
 ///
 /// ## Usage
 ///
-/// ```rust,no_run
+/// ```rust,ignore
 /// use ferros_macos::types::BreakpointSlot;
 ///
 /// let slot = BreakpointSlot::new(0);

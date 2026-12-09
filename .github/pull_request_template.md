@@ -16,5 +16,5 @@
 - [ ] `just test`
 - [ ] `just test-integration` (then `pgrep -fl ferros-fixture-` prints nothing from this worktree)
 - [ ] `just check-boundary`
-- [ ] `just public-api` (after a deliberate ferros-core or ferros-controller API change, `just public-api bless` in the same commit)
+- [ ] `just public-api` (after a deliberate ferros-core, ferros-controller, ferros-macos or ferros-protocol API change, `just public-api bless` in the same commit)
 - [ ] An engine change has an integration test in `crates/ferros-tests` that fails without it (or: no engine change)

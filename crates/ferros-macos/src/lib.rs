@@ -197,25 +197,50 @@
 #![warn(missing_docs)]
 
 mod birth;
-pub mod constants;
+pub(crate) mod constants;
+#[cfg(any(test, feature = "test-util"))]
 pub mod diagnostics;
 pub mod entitlement;
-pub mod error;
+pub(crate) mod error;
+#[cfg(feature = "test-util")]
 pub mod exception;
-pub mod ffi;
+#[cfg(not(feature = "test-util"))]
+pub(crate) mod exception;
+pub(crate) mod ffi;
 mod file_identity;
+#[cfg(feature = "test-util")]
 pub mod guards;
+#[cfg(not(feature = "test-util"))]
+pub(crate) mod guards;
+#[cfg(feature = "test-util")]
 pub mod images;
+#[cfg(not(feature = "test-util"))]
+pub(crate) mod images;
+#[cfg(feature = "test-util")]
 pub mod launch;
+#[cfg(not(feature = "test-util"))]
+pub(crate) mod launch;
 mod lifecycle;
+#[cfg(feature = "test-util")]
 pub mod macho;
+#[cfg(not(feature = "test-util"))]
+pub(crate) mod macho;
+#[cfg(feature = "test-util")]
 pub mod memory;
+#[cfg(not(feature = "test-util"))]
+pub(crate) mod memory;
+#[cfg(feature = "test-util")]
 pub mod registers;
-pub mod runtime;
+#[cfg(not(feature = "test-util"))]
+pub(crate) mod registers;
+pub(crate) mod runtime;
+#[cfg(feature = "test-util")]
 pub mod task;
+#[cfg(not(feature = "test-util"))]
+pub(crate) mod task;
 pub mod terminal;
-pub mod threads;
-pub mod types;
+pub(crate) mod threads;
+pub(crate) mod types;
 
 /// The `README.md` code blocks of this crate and of `ferros-core` (whose snippet needs this
 /// crate), compiled as doctests so they keep matching the API.
@@ -225,7 +250,6 @@ pub mod types;
 mod readme_doctests
 {}
 
-pub use file_identity::unix_file_identity;
 pub use launch::PipeCapture;
 pub use macho::{DebugInfoOptions, MachOFormat};
 pub use runtime::MacOSRuntime;

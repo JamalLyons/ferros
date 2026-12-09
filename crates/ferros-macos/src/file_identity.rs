@@ -11,7 +11,7 @@ use ferros_core::objfile::FileIdentity;
 
 /// The file identity `metadata` reports: device, inode and status-change time.
 #[must_use]
-pub fn unix_file_identity(metadata: &Metadata) -> Option<FileIdentity>
+pub(crate) fn unix_file_identity(metadata: &Metadata) -> Option<FileIdentity>
 {
     Some(FileIdentity::new(
         metadata.dev(),

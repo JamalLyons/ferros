@@ -111,6 +111,7 @@ fn mapping_from_file(file: &object::File<'_>, load_address: u64) -> Result<Image
     mapping_of(&segments, load_address)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Read an executable's segment layout from its file without discovering debug
 /// information.
 ///
@@ -122,6 +123,7 @@ pub fn file_mapping(path: &Path, load_address: u64) -> Result<ImageMapping>
     parse_file_mapping(path, load_address, None)
 }
 
+#[cfg(any(test, feature = "test-util"))]
 /// Read the segment layout of the selected slice of a universal file without
 /// discovering debug information (#175).
 ///
@@ -133,6 +135,7 @@ pub fn slice_mapping(path: &Path, load_address: u64, selector: &SliceIdentity) -
     parse_file_mapping(path, load_address, Some(selector))
 }
 
+#[cfg(any(test, feature = "test-util"))]
 fn parse_file_mapping(path: &Path, load_address: u64, selector: Option<&SliceIdentity>) -> Result<ImageMapping>
 {
     let bytes = fs::read(path)?;
@@ -174,6 +177,7 @@ const SELECTOR_SIZE: usize = 8;
 
 impl SliceIdentity
 {
+    #[cfg(any(test, feature = "test-util"))]
     /// Create a selector from Mach-O `cputype`, `cpusubtype`, and an optional `LC_UUID`
     /// (#175). The UUID distinguishes builds of the same CPU type and subtype.
     ///

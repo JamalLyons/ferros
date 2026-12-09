@@ -242,9 +242,8 @@ fn parse_lines(value: Value) -> Result<Incoming, Rejected>
     let args = match request.args {
         None => String::new(),
         Some(RequestArgs::Text(text)) => text,
-        Some(RequestArgs::Structured(map)) => {
-            args_object(&map).map_err(|message| Rejected::new(id.clone(), ErrorCode::InvalidArgument, message))?
-        }
+        Some(RequestArgs::Structured(map)) => args_object(&request.command, &map)
+            .map_err(|message| Rejected::new(id.clone(), ErrorCode::InvalidArgument, message))?,
     };
     Ok(Incoming {
         id: request.id,
@@ -291,7 +290,7 @@ fn parse_rpc(value: Value) -> Result<Incoming, Rejected>
     };
     let args = match object.get("params") {
         None | Some(Value::Null) => Ok(String::new()),
-        Some(Value::Object(map)) => args_object(map),
+        Some(Value::Object(map)) => args_object(method, map),
         Some(Value::Array(items)) => match items.as_slice() {
             [] => Ok(String::new()),
             [Value::String(text)] => Ok(text.clone()),
@@ -314,15 +313,48 @@ fn parse_rpc(value: Value) -> Result<Incoming, Rejected>
     }
 }
 
-/// The argument string of a structured `args`/`params` object: its `args` string, or
-/// nothing for an empty object.
-fn args_object(map: &Map<String, Value>) -> Result<String, String>
+/// The argument string of a structured `args`/`params` object: its `args` string,
+/// nothing for an empty object, or structured parameters for `expand_value`.
+fn args_object(command: &str, map: &Map<String, Value>) -> Result<String, String>
 {
     match (map.get("args"), map.len()) {
         (None, 0) => Ok(String::new()),
         (Some(Value::String(text)), 1) => Ok(text.clone()),
+        _ if command == "expand_value" && map.contains_key("handle") => expand_value_args(map),
         _ => Err("structured arguments take one field, \"args\", a string in the command's syntax".to_owned()),
     }
+}
+
+/// Convert structured `expand_value` arguments (`handle`, optional `start` and `count`)
+/// into the CLI argument string.
+fn expand_value_args(map: &Map<String, Value>) -> Result<String, String>
+{
+    for key in map.keys() {
+        if !matches!(key.as_str(), "handle" | "start" | "count") {
+            return Err(format!("unknown expand_value parameter \"{key}\""));
+        }
+    }
+    let handle = map
+        .get("handle")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "\"handle\" must be an unsigned integer".to_owned())?;
+    let parse_opt = |field: &str| -> Result<Option<u64>, String> {
+        match map.get(field) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_u64()
+                .map(Some)
+                .ok_or_else(|| format!("\"{field}\" must be an unsigned integer")),
+        }
+    };
+    let start = parse_opt("start")?;
+    let count = parse_opt("count")?;
+    Ok(match (start, count) {
+        (Some(start), Some(count)) => format!("{handle} {start} {count}"),
+        (None, Some(count)) => format!("{handle} 0 {count}"),
+        (Some(start), None) => format!("{handle} {start}"),
+        (None, None) => format!("{handle}"),
+    })
 }
 
 /// Fuzz check (`just fuzz rpc_line`, and the corpus replay test): parse `data` in both
@@ -401,6 +433,18 @@ mod tests
             Ok(incoming(Some(RequestId::from("a")), "b", "tick"))
         );
         assert_eq!(framing.parse(r#"{"command":"status"}"#), Ok(incoming(None, "status", "")));
+        assert_eq!(
+            framing.parse(r#"{"id":8,"command":"expand_value","args":{"handle":4}}"#),
+            Ok(incoming(Some(RequestId::Number(8)), "expand_value", "4"))
+        );
+        assert_eq!(
+            framing.parse(r#"{"id":9,"command":"expand_value","args":{"handle":4,"start":1,"count":2}}"#),
+            Ok(incoming(Some(RequestId::Number(9)), "expand_value", "4 1 2"))
+        );
+        assert_eq!(
+            framing.parse(r#"{"id":10,"command":"expand_value","args":{"handle":4,"count":5}}"#),
+            Ok(incoming(Some(RequestId::Number(10)), "expand_value", "4 0 5"))
+        );
     }
 
     #[test]
@@ -445,6 +489,10 @@ mod tests
         assert_eq!(
             framing.parse(r#"{"jsonrpc":"2.0","id":null,"method":"status"}"#),
             Ok(incoming(None, "status", ""))
+        );
+        assert_eq!(
+            framing.parse(r#"{"jsonrpc":"2.0","id":2,"method":"expand_value","params":{"handle":7,"start":2,"count":3}}"#),
+            Ok(incoming(Some(RequestId::Number(2)), "expand_value", "7 2 3"))
         );
         let notification = framing
             .parse(r#"{"jsonrpc":"2.0","method":"interrupt"}"#)

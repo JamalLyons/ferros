@@ -194,6 +194,31 @@ impl Client
         }
     }
 
+    /// Send `command` with structured JSON `params`/`args`; returns its id.
+    fn send_structured(&mut self, command: &str, params: &Value) -> Value
+    {
+        let id = json!(self.next_id);
+        self.next_id += 1;
+        let line = match self.framing {
+            Framing::JsonRpc => json!({"jsonrpc": "2.0", "id": id, "method": command, "params": params}),
+            Framing::Lines => json!({"version": 1, "id": id, "command": command, "args": params}),
+        };
+        self.session.send(&line.to_string());
+        id
+    }
+
+    /// Read until the error for `id`, skipping `output` and `continued` events.
+    fn expect_error(&mut self, id: &Value) -> (String, String)
+    {
+        loop {
+            match self.read() {
+                Reply::Error { id: got, code, message } if &got == id => return (code, message),
+                Reply::Event { name, .. } if name == "output" || name == "continued" => {}
+                other => panic!("expected an error for {id}, got {other:?}\n{}", self.log.join("\n")),
+            }
+        }
+    }
+
     /// Send `command` and read its response.
     fn request(&mut self, command: &str, args: &str) -> (String, Value)
     {
@@ -464,4 +489,159 @@ fn end_of_input_kills_a_running_program()
             "{rest:?}"
         );
     });
+}
+
+/// #663: `locals` and `print` return stop-scoped `children_handle`s, `expand_value` pages
+/// through a `Vec`'s elements (and nested struct fields), and handles from an earlier stop
+/// fail with `stale_handle`.
+fn expand_value_scenario(t: &TestContext, framing: Framing)
+{
+    let fixture = fixture!("values_paths");
+    let inspect_line = fixture.marker_line("inspect");
+    let tree_line = fixture.marker_line("value_tree");
+    let mut client = Client::launch(t, framing, &fixture, &[]);
+
+    client.expect_event("launched");
+    let (kind, _) = client.request("break", &format!("values_paths.rs:{inspect_line}"));
+    assert_eq!(kind, "breakpoint");
+    let (kind, _) = client.request("break", &format!("values_paths.rs:{tree_line}"));
+    assert_eq!(kind, "breakpoint");
+
+    let (kind, _) = client.request("continue", "");
+    assert_eq!(kind, "status");
+    let stop = client.expect_event("stopped");
+    assert_eq!(stop["location"]["line"], inspect_line, "{stop}");
+
+    // `locals` attaches handles to containers (`v`) and leaves scalars (`count`) without one.
+    let (kind, locals) = client.request("locals", "");
+    assert_eq!(kind, "locals");
+    let vars = locals["variables"].as_array().expect("variables");
+    let vec_var = vars
+        .iter()
+        .find(|var| var["name"] == "v")
+        .unwrap_or_else(|| panic!("no local v in {locals}"));
+    assert_eq!(vec_var["has_children"], true, "{vec_var}");
+    assert!(vec_var.get("older_release_note").is_none(), "removed field: {vec_var}");
+    let vec_handle = vec_var["children_handle"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("v missing children_handle: {vec_var}"));
+
+    let count_var = vars
+        .iter()
+        .find(|var| var["name"] == "count")
+        .unwrap_or_else(|| panic!("no local count in {locals}"));
+    assert_eq!(count_var["has_children"], false, "{count_var}");
+    assert!(count_var["children_handle"].is_null(), "{count_var}");
+
+    // Expand the whole Vec via text args (`expand_value <handle>`).
+    let (kind, page) = client.request("expand_value", &vec_handle.to_string());
+    assert_eq!(kind, "value_children");
+    assert_eq!(page["handle"], vec_handle, "{page}");
+    assert_eq!(page["start"], 0, "{page}");
+    assert_eq!(page["total"], 4, "{page}");
+    let children = page["children"].as_array().expect("children");
+    let summary: Vec<(&str, &str)> = children
+        .iter()
+        .map(|child| {
+            assert!(child["scope"].is_null(), "child scope should be null: {child}");
+            assert_eq!(child["has_children"], false, "{child}");
+            assert!(child["children_handle"].is_null(), "{child}");
+            (child["name"].as_str().expect("name"), child["value"].as_str().expect("value"))
+        })
+        .collect();
+    assert_eq!(summary, vec![("[0]", "10"), ("[1]", "20"), ("[2]", "30"), ("[3]", "40")]);
+
+    // Paging via text args (`expand_value <handle> 1 2`).
+    let (kind, slice) = client.request("expand_value", &format!("{vec_handle} 1 2"));
+    assert_eq!(kind, "value_children");
+    assert_eq!(slice["start"], 1, "{slice}");
+    assert_eq!(slice["total"], 4, "{slice}");
+    let slice_values: Vec<&str> = slice["children"]
+        .as_array()
+        .expect("children")
+        .iter()
+        .map(|child| child["value"].as_str().expect("value"))
+        .collect();
+    assert_eq!(slice_values, vec!["20", "30"]);
+
+    // Structured args (`{"handle": ..., "start": 2, "count": 2}`).
+    let id = client.send_structured("expand_value", &json!({"handle": vec_handle, "start": 2, "count": 2}));
+    let (kind, structured) = client.expect_response(&id);
+    assert_eq!(kind, "value_children");
+    assert_eq!(structured["start"], 2, "{structured}");
+    let structured_values: Vec<&str> = structured["children"]
+        .as_array()
+        .expect("children")
+        .iter()
+        .map(|child| child["value"].as_str().expect("value"))
+        .collect();
+    assert_eq!(structured_values, vec!["30", "40"]);
+
+    // `print` also returns a usable `children_handle`.
+    let (kind, printed) = client.request("print", "v");
+    assert_eq!(kind, "print");
+    assert_eq!(printed["variable"]["has_children"], true, "{printed}");
+    let print_handle = printed["variable"]["children_handle"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("print v missing children_handle: {printed}"));
+    let (kind, print_page) = client.request("expand_value", &format!("{print_handle} 0 1"));
+    assert_eq!(kind, "value_children");
+    assert_eq!(print_page["children"][0]["value"], "10", "{print_page}");
+
+    // Advance to the next stop: handles from the earlier stop must fail with `stale_handle`.
+    let (kind, _) = client.request("continue", "");
+    assert_eq!(kind, "status");
+    let stop = client.expect_event("stopped");
+    assert_eq!(stop["location"]["line"], tree_line, "{stop}");
+
+    let stale_id = client.send("expand_value", &vec_handle.to_string());
+    let (code, _message) = client.expect_error(&stale_id);
+    assert_eq!(code, "stale_handle");
+
+    assert_nested_inventory_expansion(&mut client);
+
+    let (kind, _) = client.request("quit", "");
+    assert_eq!(kind, "quit");
+    let (status, rest) = client.session.finish();
+    assert!(status.success(), "status {status}");
+    assert!(rest.is_empty(), "lines after quit: {rest:?}");
+}
+
+/// Nested expansion at `value_tree`: `inventory` -> `items` -> `[0..3]`.
+fn assert_nested_inventory_expansion(client: &mut Client)
+{
+    let (kind, inv) = client.request("print", "inventory");
+    assert_eq!(kind, "print");
+    let inv_handle = inv["variable"]["children_handle"].as_u64().expect("inventory handle");
+    let (kind, fields) = client.request("expand_value", &inv_handle.to_string());
+    assert_eq!(kind, "value_children");
+    let items_field = fields["children"]
+        .as_array()
+        .expect("fields")
+        .iter()
+        .find(|field| field["name"] == "items")
+        .unwrap_or_else(|| panic!("no items field in {fields}"));
+    assert_eq!(items_field["has_children"], true, "{items_field}");
+    let items_handle = items_field["children_handle"].as_u64().expect("items handle");
+    let (kind, elems) = client.request("expand_value", &items_handle.to_string());
+    assert_eq!(kind, "value_children");
+    let elem_values: Vec<&str> = elems["children"]
+        .as_array()
+        .expect("elements")
+        .iter()
+        .map(|el| el["value"].as_str().expect("value"))
+        .collect();
+    assert_eq!(elem_values, vec!["1", "2", "3"]);
+}
+
+#[test]
+fn json_rpc_expands_vec_children_and_rejects_stale_handles()
+{
+    run(|t| expand_value_scenario(t, Framing::JsonRpc));
+}
+
+#[test]
+fn json_lines_expands_vec_children_and_rejects_stale_handles()
+{
+    run(|t| expand_value_scenario(t, Framing::Lines));
 }

@@ -434,14 +434,13 @@ Grounded in `values::Variable`, the crate-internal `ValueFormatter` (`crates/fer
 |---|---|---|
 | `name` | `string` | Variable name, field/index label, or qualified static name. |
 | `type_name` | `string \| null` | DWARF/Rust type name, or `null` when unknown. |
-| `value` | `string` | Summary rendered by `ValueFormatter` / pretty-printers (or `<unavailable: reason>`). |
+| `value` | `string` | Summary rendered by `ValueFormatter` / pretty-printers (or `<unavailable: reason>`). For a stdlib type from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`), the older-release note is appended to `value`. |
 | `available` | `bool` | `false` when the value could not be read (`Unavailable`). |
 | `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`. |
 | `address` | `string \| null` | Target runtime address (`0x...`) when the location is `ValueLocation::Memory`; `null` otherwise. |
 | `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. `values::Variable` records it as `VariableKind` (#454); value-tree work ([#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455)) must keep it. |
-| `children_handle` | `u64 \| null` | Stop-scoped lazy expansion handle from [#450](https://github.com/JamalLyons/ferros/issues/450); `null` for leaves, invalidated on resume. |
+| `children_handle` | `u64 \| null` | Stop-scoped lazy expansion handle from [#450](https://github.com/JamalLyons/ferros/issues/450); `null` for leaves, invalidated on resume or memory/register writes. |
 | `has_children` | `bool` | `true` when expanding `children_handle` yields fields, elements, or pointees. |
-| `older_release_note` | `string \| null` | Meant for a stdlib type that came from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`). Always `null` in v1 as implemented (#454): the note is still appended to `value` (possibly on a nested field), so clients must read it there until value-tree nodes ([#450](https://github.com/JamalLyons/ferros/issues/450)) fill the field. |
 
 ```json
 {
@@ -453,8 +452,7 @@ Grounded in `values::Variable`, the crate-internal `ValueFormatter` (`crates/fer
   "address": "0x16fdfea18",
   "scope": "local",
   "children_handle": 4,
-  "has_children": true,
-  "older_release_note": null
+  "has_children": true
 }
 ```
 
@@ -501,7 +499,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`locals`:** `{ "frame_index": usize, "variables": Variable[] }`.
 - **`print`:** `{ "path": string, "is_static": bool, "static_name": string | null, "variable": Variable }`.
 - **`globals`:** `{ "filter": string | null, "statics": [{ "file_address": string, "address": string | null, "variable": Variable }] }`.
-- **`value_children` (for `expand_value`):** `{ "handle": u64, "start": usize, "total": usize | null, "children": Variable[] }`.
+- **`value_children` (for `expand_value`):** `{ "handle": u64, "start": usize, "total": usize | null, "children": Variable[] }`. Accepts CLI syntax `"<handle> [start [count]]"` or structured `{ "handle": u64, "start"?: usize, "count"?: usize }`; an expired or unknown handle fails with `stale_handle`.
 
 ---
 

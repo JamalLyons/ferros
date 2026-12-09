@@ -1,11 +1,10 @@
 //! The `variable` object: a named value rendered as text.
 //!
-//! [`Variable::from`] builds one from the controller's
-//! [`RenderedValue`]. Fields the controller does not report yet (the lazy
-//! `children_handle`, `older_release_note`) stay `null` until the value-tree work fills
-//! them; they are in the contract already so adding them later does not change `version`.
+//! [`Variable::from`] builds one from the controller's [`RenderedValue`] without a
+//! wire handle; front ends attach a stop-scoped handle with
+//! [`Variable::with_children_handle`] or build child nodes with [`Variable::from_node`].
 
-use ferros_controller::{RenderedValue, ValueOrigin};
+use ferros_controller::{RenderedValue, ValueNode, ValueOrigin};
 use serde::{Deserialize, Serialize};
 
 use crate::hex::HexAddress;
@@ -45,12 +44,35 @@ pub struct Variable
     pub children_handle: Option<u64>,
     /// `true` when expanding `children_handle` yields children.
     pub has_children: bool,
-    /// Set when a standard-library type came from an unsupported older compiler release.
-    ///
-    /// Always `null` for now: the controller renders the note only inside `value` (as
-    /// `<Rust X std layout: ...>` after the raw fields, possibly on a nested field) and
-    /// does not report it separately. The value-tree work fills it per node.
-    pub older_release_note: Option<String>,
+}
+
+impl Variable
+{
+    /// Attach a stop-scoped `children_handle` (and set `has_children` accordingly).
+    #[must_use]
+    pub fn with_children_handle(mut self, handle: Option<u64>) -> Self
+    {
+        self.children_handle = handle;
+        self.has_children = handle.is_some();
+        self
+    }
+
+    /// Build a child variable from a value-tree [`ValueNode`] and its wire handle, if any.
+    #[must_use]
+    pub fn from_node(node: &ValueNode, children_handle: Option<u64>) -> Self
+    {
+        Self {
+            name: node.name.clone(),
+            type_name: node.type_name.clone(),
+            value: node.summary.clone(),
+            available: true,
+            unavailable_reason: None,
+            address: None,
+            scope: None,
+            children_handle,
+            has_children: children_handle.is_some(),
+        }
+    }
 }
 
 impl From<&RenderedValue> for Variable
@@ -73,7 +95,6 @@ impl From<&RenderedValue> for Variable
             scope: Some(scope),
             children_handle: None,
             has_children: false,
-            older_release_note: None,
         }
     }
 }

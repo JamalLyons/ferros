@@ -180,6 +180,6 @@ registry! {
     frame: [Frame, Up, Down],
     images: [Images],
     help: [Help],
-    values: [Locals, Print],
+    values: [Locals, Print, ExpandValue],
     globals: [Globals],
 }

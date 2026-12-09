@@ -13,8 +13,8 @@ use ferros_core::session::{
 };
 use ferros_core::types::{Address, ThreadId};
 use ferros_core::values::{
-    FormatOptions, FormattedValue, LogMessage, Path, PathError, ValueCondition, ValueLocation, ValueNode, Variable,
-    VariableKind,
+    FormatOptions, FormattedValue, LogMessage, Path, PathError, ValueChildren, ValueCondition, ValueLocation, ValueNode,
+    Variable, VariableKind,
 };
 
 /// Where a [`RenderedValue`] lives.
@@ -65,11 +65,13 @@ pub struct RenderedValue
     pub unavailable: Option<String>,
     /// An argument, a local or a static.
     pub origin: ValueOrigin,
+    /// Lazy child-expansion handle and count, or `None` for a leaf.
+    pub children: Option<ValueChildren>,
 }
 
 impl RenderedValue
 {
-    fn new(name: String, formatted: FormattedValue, origin: ValueOrigin) -> Self
+    fn new(name: String, formatted: FormattedValue, origin: ValueOrigin, children: Option<ValueChildren>) -> Self
     {
         Self {
             name,
@@ -77,6 +79,7 @@ impl RenderedValue
             text: formatted.text,
             unavailable: formatted.unavailable,
             origin,
+            children,
         }
     }
 }
@@ -222,7 +225,8 @@ pub(super) fn locals(session: &mut Session, format: FormatOptions) -> Result<Vec
         .zip(rendered)
         .map(|(variable, formatted)| {
             let origin = ValueOrigin::frame(&variable);
-            RenderedValue::new(variable.name, formatted, origin)
+            let children = session.variable_node(&variable, format).ok().and_then(|node| node.children);
+            RenderedValue::new(variable.name, formatted, origin, children)
         })
         .collect())
 }
@@ -235,12 +239,16 @@ pub(super) fn globals(session: &mut Session, filter: Option<&str>, format: Forma
         .into_iter()
         .map(|found| {
             let formatted = session.format_variable(&found.variable, format);
+            let children = session
+                .variable_node(&found.variable, format)
+                .ok()
+                .and_then(|node| node.children);
             let origin = ValueOrigin::Static {
                 address: found.address,
                 file_address: found.file_address,
                 name: found.variable.name.clone(),
             };
-            RenderedValue::new(found.variable.name, formatted, origin)
+            RenderedValue::new(found.variable.name, formatted, origin, children)
         })
         .collect())
 }
@@ -273,7 +281,10 @@ pub(super) fn evaluate(session: &mut Session, path: &Path, format: FormatOptions
         path.to_string()
     };
     Ok(match session.format_path(&variable, path, format) {
-        Ok(formatted) => Evaluation::Value(RenderedValue::new(name, formatted, origin)),
+        Ok(formatted) => {
+            let children = session.path_node(&variable, path, format).ok().and_then(|node| node.children);
+            Evaluation::Value(RenderedValue::new(name, formatted, origin, children))
+        }
         Err(error) => Evaluation::Invalid(error),
     })
 }

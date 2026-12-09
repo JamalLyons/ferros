@@ -357,6 +357,7 @@ dependencies = [
  "ferros-core",
  "ferros-macos",
  "ferros-protocol",
+ "ferros-sdk",
  "ferros-utils",
  "gimli",
  "rustyline",
@@ -425,6 +426,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferros-sdk"
+version = "0.0.0"
+dependencies = [
+ "ferros-controller",
+ "ferros-macos",
+]
+
+[[package]]
 name = "ferros-tests"
 version = "0.0.0"
 dependencies = [
@@ -433,6 +442,7 @@ dependencies = [
  "ferros-core",
  "ferros-macos",
  "ferros-protocol",
+ "ferros-sdk",
  "gimli",
  "nix 0.30.1",
  "object",

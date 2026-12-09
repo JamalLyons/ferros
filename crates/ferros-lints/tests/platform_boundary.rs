@@ -220,6 +220,11 @@ fn parser_marker(line: &str, markers: &[&'static str]) -> Option<&'static str>
 /// a platform crate.
 const CLI_PLATFORM_FILE: &str = "src/platform.rs";
 
+/// The library facade crate that selects and wires the host platform crate via
+/// `cfg(target_os)` (ADR 0002). It may depend on platform crates and switch on
+/// `target_os`, while still forbidding `unsafe`, OS API crates, and object-file parsers.
+const SDK_CRATE: &str = "ferros-sdk";
+
 /// Platform backend crates, today's and the planned ones. A new platform crate is added
 /// here; a new portable `ferros-*` crate is not a platform crate.
 const PLATFORM_CRATES: &[&str] = &["ferros-macos", "ferros-linux", "ferros-windows"];
@@ -313,7 +318,7 @@ fn check_platform_edges(metadata: &Value) -> Vec<DependencyViolation<'_>>
             let portable = portable_rules(owner_name);
             let rule = match owner_name {
                 _ if let Some(rules) = portable
-                    && platform =>
+                    && (platform || name == SDK_CRATE) =>
                 {
                     rules.platform_dependency
                 }
@@ -326,6 +331,11 @@ fn check_platform_edges(metadata: &Value) -> Vec<DependencyViolation<'_>>
                     && FORMAT_DEPENDENCIES.contains(&name) =>
                 {
                     rules.format_dependency
+                }
+                SDK_CRATE if OS_DEPENDENCIES.contains(&name) => "ferros-sdk must not depend on OS crates",
+                SDK_CRATE if FORMAT_DEPENDENCIES.contains(&name) => "ferros-sdk must not depend on an object-file parser",
+                SDK_CRATE if platform && dependency["rename"].is_string() => {
+                    "ferros-sdk must not rename a platform dependency"
                 }
                 "ferros" if platform && dependency["rename"].is_string() => "the CLI must not rename a platform dependency",
                 _ if platform && owner_name != name && is_platform_crate(owner_name) => {
@@ -606,6 +616,16 @@ fn source_violation<'a>(
     if owner == "ferros" {
         return cli_violation(path, line, cli_platform_names);
     }
+    if owner == SDK_CRATE {
+        if unsafe_on_code_line(line) {
+            return Some(("ferros-sdk must not contain unsafe code", "unsafe"));
+        }
+        for marker in ["std::os::unix", "std::os::windows"] {
+            if line.contains(marker) {
+                return Some(("ferros-sdk must not name an OS-specific std module", marker));
+            }
+        }
+    }
     let portable = portable_rules(owner);
     if let Some(rules) = portable {
         if let Some((rule, marker)) = core_os_violation(rules, line) {
@@ -737,6 +757,13 @@ fn check_sources(
             && !text.lines().any(|line| line.starts_with("#![forbid(unsafe_code)]"))
         {
             offending.push(format!("{file}:1: {}", rules.missing_forbid));
+        } else if owner == SDK_CRATE
+            && relative == Path::new("src/lib.rs")
+            && !text.lines().any(|line| line.starts_with("#![forbid(unsafe_code)]"))
+        {
+            offending.push(format!(
+                "{file}:1: ferros-sdk must forbid unsafe code: missing #![forbid(unsafe_code)]"
+            ));
         }
         for (index, line) in text.lines().enumerate() {
             if let Some((rule, marker)) = source_violation(owner, relative, line, cli_platform_names) {
@@ -770,7 +797,7 @@ fn check_workspace(root: &Path, metadata: &Value) -> Vec<String>
 
     for package in packages(metadata) {
         let owner = package_name(package);
-        if owner != "ferros" && portable_rules(owner).is_none() && !is_platform_crate(owner) {
+        if owner != "ferros" && owner != SDK_CRATE && portable_rules(owner).is_none() && !is_platform_crate(owner) {
             continue;
         }
         let package_dir = manifest_path(package).parent().expect("manifest directory");
@@ -1573,6 +1600,70 @@ fn protocol_is_held_to_core_rules()
         .map(|violation| (package_name(violation.dependency), violation.rule))
         .collect::<Vec<_>>();
     assert_eq!(rules, DEPENDENCY_RULES);
+}
+
+/// `ferros-sdk` (ADR 0002) is the library host-selection facade: it may switch on
+/// `cfg(target_os)` and depend on platform crates, while still forbidding `unsafe`,
+/// OS API crates, object-file parsers, and OS-specific `std` modules. Portable crates
+/// must not depend on `ferros-sdk`.
+#[test]
+fn sdk_facade_allows_platform_switch_and_forbids_unsafe_and_os_deps()
+{
+    const FILES: &[(&str, &str)] = &[
+        (
+            "src/lib.rs",
+            "#[cfg(target_os = \"macos\")]\npub fn f() { let _ = ferros_macos::new_session(); }\n",
+        ),
+        (
+            "src/bad.rs",
+            "fn f() { unsafe { g() } }\nuse std::os::unix::fs::MetadataExt;\n",
+        ),
+    ];
+    const EXPECTED_EDGES: &[(&str, &str, &str)] = &[
+        ("ferros-sdk", "libc", "ferros-sdk must not depend on OS crates"),
+        ("ferros-sdk", "object", "ferros-sdk must not depend on an object-file parser"),
+        (
+            "ferros-controller",
+            "ferros-sdk",
+            "ferros-controller must not depend on a platform crate",
+        ),
+    ];
+    let report = synthetic_report(SDK_CRATE, "crates/ferros-sdk", FILES);
+    assert_eq!(
+        report,
+        [
+            "crates/ferros-sdk/src/lib.rs:1: ferros-sdk must forbid unsafe code: missing #![forbid(unsafe_code)]",
+            "crates/ferros-sdk/src/bad.rs:1: ferros-sdk must not contain unsafe code (unsafe): fn f() { unsafe { g() } }",
+            "crates/ferros-sdk/src/bad.rs:2: ferros-sdk must not name an OS-specific std module (std::os::unix): use \
+             std::os::unix::fs::MetadataExt;",
+        ]
+    );
+
+    let metadata = json!({
+        "version": 1,
+        "packages": [
+            {"name": "ferros-sdk", "dependencies": [
+                {"name": "ferros-controller"},
+                {"name": "ferros-macos", "target": "cfg(target_os = \"macos\")"},
+                {"name": "libc"},
+                {"name": "object", "kind": "dev"},
+            ]},
+            {"name": "ferros-controller", "dependencies": [
+                {"name": "ferros-sdk"},
+            ]},
+        ],
+    });
+    let rules = check_platform_edges(&metadata)
+        .iter()
+        .map(|violation| {
+            (
+                package_name(violation.owner),
+                package_name(violation.dependency),
+                violation.rule,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rules, EXPECTED_EDGES);
 }
 
 /// The workspace check reaches every portable crate: a crate renamed or dropped from the

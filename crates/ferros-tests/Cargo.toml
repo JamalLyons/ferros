@@ -35,6 +35,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # of ordinary workspace builds, so the `ferros` binary is not built with the mock.
 [dev-dependencies]
 ferros-protocol = { path = "../ferros-protocol" }
+ferros-sdk = { path = "../ferros-sdk" }
 # `tests/backend_mock/` writes synthetic DWARF line tables (the version ferros-core reads).
 gimli = { version = "=0.32.3", default-features = false, features = ["write"] }
 ferros-controller = { path = "../ferros-controller", features = ["test-util"] }

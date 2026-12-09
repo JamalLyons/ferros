@@ -101,7 +101,8 @@ fn output_events_carry_both_streams_and_precede_the_exit()
             ferros_macos::new_session().expect("session"),
             ControllerOptions::default(),
             Box::new(SlowCapture(PipeCapture::new())),
-        );
+        )
+        .expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
             .expect("launch");
@@ -160,7 +161,8 @@ fn output_written_before_a_stop_precedes_stopped()
             ferros_macos::new_session().expect("session"),
             ControllerOptions::default(),
             Box::new(SlowCapture(PipeCapture::new())),
-        );
+        )
+        .expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
             .expect("launch");
@@ -210,7 +212,8 @@ fn a_relaunched_program_is_captured_again()
             ferros_macos::new_session().expect("session"),
             ControllerOptions::default(),
             Box::new(PipeCapture::new()),
-        );
+        )
+        .expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
             .expect("launch");
@@ -401,7 +404,8 @@ fn a_launched_program_inherits_no_debugger_descriptor()
         fcntl(writer.as_fd(), F_SETFD(FdFlag::empty())).expect("clear close-on-exec");
         assert_eq!(fcntl(writer.as_fd(), F_GETFD).expect("flags"), 0);
 
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(
                 LaunchSpec::new(fixture.path())
@@ -455,7 +459,8 @@ fn a_detached_captured_program_keeps_writing()
             ferros_macos::new_session().expect("session"),
             ControllerOptions::default(),
             Box::new(PipeCapture::new()),
-        );
+        )
+        .expect("spawn");
         let pid = controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).args([
                 "3000",
@@ -488,13 +493,12 @@ fn a_maximal_wait_slice_and_drain_timeout_run_a_captured_program_to_its_exit()
         let tag = t.tag();
         let controller = Controller::spawn_capturing(
             ferros_macos::new_session().expect("session"),
-            ControllerOptions {
-                wait_slice: Duration::MAX,
-                output_drain_timeout: Duration::MAX,
-                ..ControllerOptions::default()
-            },
+            ControllerOptions::new()
+                .wait_slice(Duration::MAX)
+                .output_drain_timeout(Duration::MAX),
             Box::new(PipeCapture::new()),
-        );
+        )
+        .expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
             .expect("launch");
@@ -539,12 +543,10 @@ fn a_burst_past_the_queue_bound_is_dropped_with_a_marker()
         let tag = t.tag();
         let controller = Controller::spawn_capturing(
             ferros_macos::new_session().expect("session"),
-            ControllerOptions {
-                max_queued_output_bytes: ferros_controller::OUTPUT_EVENT_OVERHEAD + KEPT,
-                ..ControllerOptions::default()
-            },
+            ControllerOptions::new().max_queued_output_bytes(ferros_controller::OUTPUT_EVENT_OVERHEAD + KEPT),
             Box::new(PipeCapture::new()),
-        );
+        )
+        .expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
             .expect("launch");

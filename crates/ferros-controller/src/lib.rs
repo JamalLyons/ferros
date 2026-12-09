@@ -102,7 +102,7 @@
 //!     StopEvent::Exited { code: 0 },
 //! ));
 //! let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
-//! let controller = Controller::spawn(session, ControllerOptions::default());
+//! let controller = Controller::spawn(session, ControllerOptions::default()).unwrap();
 //! controller
 //!     .start(Target::Launch(LaunchSpec::new("/bin/prog")))
 //!     .unwrap();
@@ -117,35 +117,50 @@
 //! ));
 //! ```
 //!
-//! ### Using only this crate
+//! ### Using only this crate (no manual event loop)
 //!
 //! Every type the API names is importable from `ferros_controller`. With the `test-util`
 //! feature, the `mock` module adds a scripted backend, so an embedder's tests need no direct
-//! `ferros_core` import either:
+//! `ferros_core` import either. [`Controller::continue_and_wait`] (and its step helpers)
+//! drive a script without hand-rolling an event loop:
 //!
 //! ```
-//! use ferros_controller::mock::{MockBackend, MockObjectFormat, arm64_registers};
+//! use ferros_controller::mock::{MockBackend, MockObjectFormat, MockStop, arm64_registers};
 //! use ferros_controller::{
-//!     Address, BreakpointLocation, Controller, ControllerOptions, LaunchSpec, Session, Target,
-//!     ThreadId,
+//!     Address, BreakpointLocation, Controller, ControllerOptions, LaunchSpec, Session, StopEvent,
+//!     Target, ThreadId,
 //! };
 //!
 //! let code = Address::new(0x1_0000_0000);
 //! let mut registers = arm64_registers();
 //! registers.pc = code;
+//! let bp_addr = code + 8;
 //! let mock = MockBackend::new()
 //!     .with_thread(ThreadId(1), registers)
 //!     .with_region(code, "r-x", vec![0; 0x40]);
+//! mock.script(MockStop::new(StopEvent::Breakpoint {
+//!     thread: ThreadId(1),
+//!     pc: bp_addr,
+//! }));
 //! let session = Session::new(Box::new(mock), MockObjectFormat::shared());
-//! let controller = Controller::spawn(session, ControllerOptions::default());
+//! let controller = Controller::spawn(session, ControllerOptions::default()).unwrap();
 //! controller
 //!     .start(Target::Launch(LaunchSpec::new("/bin/prog")))
 //!     .unwrap();
 //!
 //! let breakpoint = controller
-//!     .set_breakpoint(BreakpointLocation::Address(code + 8))
+//!     .set_breakpoint(BreakpointLocation::Address(bp_addr))
 //!     .unwrap();
-//! assert_eq!(breakpoint.sites[0].address, code + 8);
+//! assert_eq!(breakpoint.sites[0].address, bp_addr);
+//!
+//! let stop = controller.continue_and_wait(None).unwrap();
+//! assert_eq!(
+//!     stop,
+//!     Some(StopEvent::Breakpoint {
+//!         thread: ThreadId(1),
+//!         pc: bp_addr,
+//!     })
+//! );
 //! // The mock image has no debug information, so the frame has no variables.
 //! assert_eq!(controller.locals().unwrap(), Vec::new());
 //! ```
@@ -227,5 +242,5 @@ pub use self::stdio::{OUTPUT_DRAIN_TIMEOUT, Output, OutputStream};
 pub use self::types::SessionTask;
 pub use self::types::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
-    DEFAULT_WAIT_SLICE, Released, Request, Response, ResumeMode, Stamped, Status, StepEditPolicy, Target,
+    DEFAULT_WAIT_SLICE, ReadRequest, Released, Request, Response, ResumeMode, Stamped, Status, StepEditPolicy, Target,
 };

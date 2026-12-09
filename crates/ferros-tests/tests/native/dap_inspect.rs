@@ -399,7 +399,8 @@ fn controller_inspects_a_worker_while_main_is_selected()
         let tag = t.tag();
         let fixture = fixture!("threads");
         let body = fixture.marker_line("worker_body");
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         // Each worker sleeps 300 ms after the marker, so both stay in `worker_body`.
         controller
             .start(Target::Launch(

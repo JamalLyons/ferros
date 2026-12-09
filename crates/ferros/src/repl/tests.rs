@@ -890,12 +890,10 @@ fn wait_for_stop_prints_output_dropped_notice()
     mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
     let controller = Controller::spawn_capturing(
         session(&mock),
-        ControllerOptions {
-            max_queued_output_bytes: OUTPUT_EVENT_OVERHEAD + 4,
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new().max_queued_output_bytes(OUTPUT_EVENT_OVERHEAD + 4),
         Box::new(CursorCapture),
-    );
+    )
+    .expect("spawn");
     controller.start(Target::Launch(LaunchSpec::new("/bin/prog"))).expect("start");
     controller.resume(ResumeMode::Continue).expect("resume");
 

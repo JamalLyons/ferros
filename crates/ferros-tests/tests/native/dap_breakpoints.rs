@@ -292,7 +292,8 @@ fn controller_steps_the_named_thread_not_the_selected_one()
         let tag = t.tag();
         let fixture = fixture!("threads");
         let body = fixture.marker_line("worker_body");
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         // No hold after the workers end; each worker sleeps 300 ms after the marker.
         controller
             .start(Target::Launch(

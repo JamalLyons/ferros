@@ -78,7 +78,8 @@ fn hit_condition_equal_stops_once_at_fifth_iteration_without_extra_events()
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
         let line = fixture.marker_line("loop_progress");
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("10").arg(tag.as_str())))
             .expect("launch");
@@ -126,7 +127,8 @@ fn hit_condition_multiple_stops_on_3_6_9()
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
         let line = fixture.marker_line("loop_progress");
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("10").arg(tag.as_str())))
             .expect("launch");
@@ -168,7 +170,8 @@ fn hit_condition_greater_or_equal_stops_from_threshold()
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
         let line = fixture.marker_line("loop_progress");
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("6").arg(tag.as_str())))
             .expect("launch");
@@ -208,7 +211,8 @@ fn second_breakpoint_hit_while_non_matching_hit_auto_resumes_is_reported()
         let tag = t.tag();
         let loop_line = fixture.marker_line("loop_call");
         let tick_line = fixture.marker_line("tick_body");
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("5").arg(tag.as_str())))
             .expect("launch");
@@ -308,7 +312,8 @@ fn value_condition_stops_once_when_it_holds()
     harness::run(|t| {
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("10").arg(tag.as_str())))
             .expect("launch");
@@ -348,7 +353,8 @@ fn logpoint_logs_every_iteration_and_never_stops()
     harness::run(|t| {
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("5").arg(tag.as_str())))
             .expect("launch");
@@ -434,7 +440,8 @@ fn condition_type_mismatch_stops_with_reason()
     harness::run(|t| {
         let fixture = fixture!("loop_counter");
         let tag = t.tag();
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         controller
             .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("3").arg(tag.as_str())))
             .expect("launch");

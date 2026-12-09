@@ -72,6 +72,28 @@ pub ferros_controller::OutputStream::Stderr
 pub ferros_controller::OutputStream::Stdout
 impl ferros_controller::OutputStream
 pub fn ferros_controller::OutputStream::as_str(self) -> &'static str
+#[non_exhaustive] pub enum ferros_controller::ReadRequest
+pub ferros_controller::ReadRequest::EvaluateNode
+pub ferros_controller::ReadRequest::EvaluateNode::index: usize
+pub ferros_controller::ReadRequest::EvaluateNode::path: ferros_core::values::path::Path
+pub ferros_controller::ReadRequest::EvaluateNode::thread: ferros_core::types::process::ThreadId
+pub ferros_controller::ReadRequest::ExpandValue
+pub ferros_controller::ReadRequest::ExpandValue::count: usize
+pub ferros_controller::ReadRequest::ExpandValue::handle: ferros_core::values::tree::ValueHandle
+pub ferros_controller::ReadRequest::ExpandValue::start: u64
+pub ferros_controller::ReadRequest::FrameNodes
+pub ferros_controller::ReadRequest::FrameNodes::index: usize
+pub ferros_controller::ReadRequest::FrameNodes::thread: ferros_core::types::process::ThreadId
+pub ferros_controller::ReadRequest::FrameRegisters
+pub ferros_controller::ReadRequest::FrameRegisters::index: usize
+pub ferros_controller::ReadRequest::FrameRegisters::thread: ferros_core::types::process::ThreadId
+pub ferros_controller::ReadRequest::StackTrace
+pub ferros_controller::ReadRequest::StackTrace::limit: usize
+pub ferros_controller::ReadRequest::StackTrace::thread: ferros_core::types::process::ThreadId
+pub ferros_controller::ReadRequest::StaticNodes
+pub ferros_controller::ReadRequest::StaticNodes::count: usize
+pub ferros_controller::ReadRequest::StaticNodes::start: usize
+pub ferros_controller::ReadRequest::ThreadRegisters(ferros_core::types::process::ThreadId)
 pub enum ferros_controller::Released
 pub ferros_controller::Released::Detached(ferros_core::types::process::ProcessId)
 pub ferros_controller::Released::Killed(ferros_core::types::process::ProcessId)
@@ -142,7 +164,7 @@ pub ferros_controller::Request::SetBreakpointWithConditions::log_message: core::
 pub ferros_controller::Request::StackTrace
 pub ferros_controller::Request::StackTrace::limit: usize
 pub ferros_controller::Request::StackTrace::thread: ferros_core::types::process::ThreadId
-pub ferros_controller::Request::Stamped(alloc::boxed::Box<ferros_controller::Request>)
+pub ferros_controller::Request::Stamped(ferros_controller::ReadRequest)
 pub ferros_controller::Request::Start(ferros_controller::Target)
 pub ferros_controller::Request::StaticNodes
 pub ferros_controller::Request::StaticNodes::count: usize
@@ -206,6 +228,7 @@ pub ferros_controller::ValueOrigin::Local::address: core::option::Option<ferros_
 pub ferros_controller::ValueOrigin::Static
 pub ferros_controller::ValueOrigin::Static::address: core::option::Option<ferros_core::types::address::Address>
 pub ferros_controller::ValueOrigin::Static::file_address: u64
+pub ferros_controller::ValueOrigin::Static::name: alloc::string::String
 pub struct ferros_controller::BreakpointEdits
 pub ferros_controller::BreakpointEdits::added: alloc::vec::Vec<core::result::Result<ferros_core::session::breakpoints::LogicalBreakpoint, ferros_core::error::DebuggerError>>
 pub ferros_controller::BreakpointEdits::deleted: alloc::vec::Vec<core::option::Option<ferros_core::error::DebuggerError>>
@@ -218,75 +241,43 @@ pub ferros_controller::BreakpointSpec::location: ferros_core::session::location:
 pub ferros_controller::BreakpointSpec::log_message: core::option::Option<ferros_core::values::condition::LogMessage>
 pub struct ferros_controller::Controller
 impl ferros_controller::Controller
-pub fn ferros_controller::Controller::backtrace(&self, usize) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_core::types::stack::StackFrame>, usize)>
-pub fn ferros_controller::Controller::break_on_panic(&self) -> ferros_core::error::Result<bool>
-pub fn ferros_controller::Controller::breakpoints(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpoint>>
-pub fn ferros_controller::Controller::delete_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_controller::Controller::detach(&self) -> ferros_core::error::Result<()>
-pub fn ferros_controller::Controller::detach_with(&self, ferros_core::backend::types::DetachMode) -> ferros_core::error::Result<()>
-pub fn ferros_controller::Controller::disable_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Controller::continue_and_wait(&self, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::backend::types::StopEvent>>
 pub fn ferros_controller::Controller::drain_events(&self) -> alloc::vec::Vec<ferros_controller::ControllerEvent>
 pub fn ferros_controller::Controller::dropped_output_bytes(&self) -> u64
-pub fn ferros_controller::Controller::edit_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_core::session::location::BreakpointLocation>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
-pub fn ferros_controller::Controller::edit_conditional_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_controller::BreakpointSpec>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
-pub fn ferros_controller::Controller::enable_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
-pub fn ferros_controller::Controller::evaluate(&self, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::Evaluation>
-pub fn ferros_controller::Controller::evaluate_node(&self, ferros_core::types::process::ThreadId, usize, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::NodeEvaluation>
-pub fn ferros_controller::Controller::evaluate_node_stamped(&self, ferros_core::types::process::ThreadId, usize, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_controller::NodeEvaluation>>
-pub fn ferros_controller::Controller::expand_value(&self, ferros_core::values::tree::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>
-pub fn ferros_controller::Controller::expand_value_stamped(&self, ferros_core::values::tree::ValueHandle, u64, usize) -> ferros_core::error::Result<ferros_controller::Stamped<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>>
-pub fn ferros_controller::Controller::frame_nodes(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>
-pub fn ferros_controller::Controller::frame_nodes_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>>
-pub fn ferros_controller::Controller::frame_registers(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::types::stack::FrameRegisters>>
-pub fn ferros_controller::Controller::frame_registers_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<core::option::Option<ferros_core::types::stack::FrameRegisters>>>
-pub fn ferros_controller::Controller::globals(&self, core::option::Option<alloc::string::String>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::RenderedValue>>
-pub fn ferros_controller::Controller::images(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::backend::types::LoadedImage>>
-pub fn ferros_controller::Controller::interrupt(&self) -> ferros_core::error::Result<()>
-pub fn ferros_controller::Controller::interrupter(&self) -> ferros_controller::Interrupter
-pub fn ferros_controller::Controller::kill(&self) -> ferros_core::error::Result<ferros_core::backend::types::StopEvent>
-pub fn ferros_controller::Controller::locals(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::RenderedValue>>
 pub fn ferros_controller::Controller::next_event(&self, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_controller::ControllerEvent>>
-pub fn ferros_controller::Controller::read_memory(&self, ferros_core::types::address::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<u8>>
-pub fn ferros_controller::Controller::registers(&self) -> ferros_core::error::Result<ferros_core::types::registers::Registers>
-pub fn ferros_controller::Controller::relaunch(&self) -> ferros_core::error::Result<ferros_core::types::process::ProcessId>
-pub fn ferros_controller::Controller::release(&self) -> ferros_core::error::Result<core::option::Option<ferros_controller::Released>>
-pub fn ferros_controller::Controller::request(&self, ferros_controller::Request) -> ferros_core::error::Result<ferros_controller::Response>
 pub fn ferros_controller::Controller::requester(&self) -> ferros_controller::Requester
-pub fn ferros_controller::Controller::resume(&self, ferros_controller::ResumeMode) -> ferros_core::error::Result<()>
-pub fn ferros_controller::Controller::select_frame(&self, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackFrame>
-pub fn ferros_controller::Controller::select_thread(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<()>
-pub fn ferros_controller::Controller::selected_frame(&self) -> ferros_core::error::Result<ferros_core::types::stack::StackFrame>
-pub fn ferros_controller::Controller::set_break_on_panic(&self, bool) -> ferros_core::error::Result<()>
-pub fn ferros_controller::Controller::set_breakpoint(&self, ferros_core::session::location::BreakpointLocation) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
-pub fn ferros_controller::Controller::set_breakpoint_condition(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::values::condition::ValueCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
-pub fn ferros_controller::Controller::set_breakpoint_hit_condition(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
-pub fn ferros_controller::Controller::set_breakpoint_log_message(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
-pub fn ferros_controller::Controller::set_breakpoint_with_condition(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
-pub fn ferros_controller::Controller::set_conditional_breakpoint(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>, core::option::Option<ferros_core::values::condition::ValueCondition>, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
+pub fn ferros_controller::Controller::resume_and_wait(&self, ferros_controller::ResumeMode, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::backend::types::StopEvent>>
 pub fn ferros_controller::Controller::set_event_wake(&self, core::option::Option<alloc::sync::Arc<(dyn core::ops::function::Fn() + core::marker::Send + core::marker::Sync)>>)
-pub fn ferros_controller::Controller::spawn(ferros_core::session::Session, ferros_controller::ControllerOptions) -> Self
-pub fn ferros_controller::Controller::spawn_capturing(ferros_core::session::Session, ferros_controller::ControllerOptions, alloc::boxed::Box<dyn ferros_core::backend::capture::StdioCapture>) -> Self
-pub fn ferros_controller::Controller::stack_trace_for(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackTrace>
-pub fn ferros_controller::Controller::stack_trace_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::types::stack::StackTrace>>
-pub fn ferros_controller::Controller::start(&self, ferros_controller::Target) -> ferros_core::error::Result<ferros_core::types::process::ProcessId>
-pub fn ferros_controller::Controller::static_nodes(&self, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::values::tree::ValueNode>)>
-pub fn ferros_controller::Controller::static_nodes_stamped(&self, usize, usize) -> ferros_core::error::Result<ferros_controller::Stamped<(usize, alloc::vec::Vec<ferros_core::values::tree::ValueNode>)>>
-pub fn ferros_controller::Controller::status(&self) -> ferros_core::error::Result<ferros_controller::Status>
-pub fn ferros_controller::Controller::stop_details(&self, ferros_core::backend::types::StopEvent) -> ferros_core::error::Result<ferros_controller::StopDetails>
-pub fn ferros_controller::Controller::thread_registers(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<ferros_core::types::registers::Registers>
-pub fn ferros_controller::Controller::thread_registers_stamped(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::types::registers::Registers>>
-pub fn ferros_controller::Controller::threads(&self) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_core::types::process::ThreadId>, core::option::Option<ferros_core::types::process::ThreadId>)>
+pub fn ferros_controller::Controller::spawn(ferros_core::session::Session, ferros_controller::ControllerOptions) -> ferros_core::error::Result<Self>
+pub fn ferros_controller::Controller::spawn_capturing(ferros_core::session::Session, ferros_controller::ControllerOptions, alloc::boxed::Box<dyn ferros_core::backend::capture::StdioCapture>) -> ferros_core::error::Result<Self>
+pub fn ferros_controller::Controller::step_instruction_and_wait(&self, ferros_core::types::process::ThreadId, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::backend::types::StopEvent>>
+pub fn ferros_controller::Controller::step_into_and_wait(&self, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::backend::types::StopEvent>>
+pub fn ferros_controller::Controller::step_out_and_wait(&self, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::backend::types::StopEvent>>
+pub fn ferros_controller::Controller::step_over_and_wait(&self, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::backend::types::StopEvent>>
+pub fn ferros_controller::Controller::wait_for_stop(&self, core::option::Option<core::time::Duration>) -> ferros_core::error::Result<core::option::Option<ferros_core::backend::types::StopEvent>>
 impl core::fmt::Debug for ferros_controller::Controller
 pub fn ferros_controller::Controller::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::deref::Deref for ferros_controller::Controller
+pub type ferros_controller::Controller::Target = ferros_controller::Requester
+pub fn ferros_controller::Controller::deref(&self) -> &Self::Target
 impl core::ops::drop::Drop for ferros_controller::Controller
 pub fn ferros_controller::Controller::drop(&mut self)
-pub struct ferros_controller::ControllerOptions
+#[non_exhaustive] pub struct ferros_controller::ControllerOptions
 pub ferros_controller::ControllerOptions::event_wake: core::option::Option<alloc::sync::Arc<(dyn core::ops::function::Fn() + core::marker::Send + core::marker::Sync)>>
 pub ferros_controller::ControllerOptions::max_queued_output_bytes: usize
 pub ferros_controller::ControllerOptions::output_drain_timeout: core::time::Duration
 pub ferros_controller::ControllerOptions::step_edits: ferros_controller::StepEditPolicy
 pub ferros_controller::ControllerOptions::suppress_on_continue: alloc::vec::Vec<i32>
 pub ferros_controller::ControllerOptions::wait_slice: core::time::Duration
+impl ferros_controller::ControllerOptions
+pub fn ferros_controller::ControllerOptions::event_wake(self, impl core::ops::function::Fn() + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn ferros_controller::ControllerOptions::event_wake_opt(self, core::option::Option<alloc::sync::Arc<(dyn core::ops::function::Fn() + core::marker::Send + core::marker::Sync)>>) -> Self
+pub fn ferros_controller::ControllerOptions::max_queued_output_bytes(self, usize) -> Self
+pub fn ferros_controller::ControllerOptions::new() -> Self
+pub fn ferros_controller::ControllerOptions::output_drain_timeout(self, core::time::Duration) -> Self
+pub fn ferros_controller::ControllerOptions::step_edits(self, ferros_controller::StepEditPolicy) -> Self
+pub fn ferros_controller::ControllerOptions::suppress_on_continue(self, impl core::convert::Into<alloc::vec::Vec<i32>>) -> Self
+pub fn ferros_controller::ControllerOptions::wait_slice(self, core::time::Duration) -> Self
 impl core::default::Default for ferros_controller::ControllerOptions
 pub fn ferros_controller::ControllerOptions::default() -> Self
 impl core::fmt::Debug for ferros_controller::ControllerOptions
@@ -307,7 +298,57 @@ pub ferros_controller::RenderedValue::type_name: core::option::Option<alloc::str
 pub ferros_controller::RenderedValue::unavailable: core::option::Option<alloc::string::String>
 pub struct ferros_controller::Requester
 impl ferros_controller::Requester
+pub fn ferros_controller::Requester::backtrace(&self, usize) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_core::types::stack::StackFrame>, usize)>
+pub fn ferros_controller::Requester::break_on_panic(&self) -> ferros_core::error::Result<bool>
+pub fn ferros_controller::Requester::breakpoints(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpoint>>
+pub fn ferros_controller::Requester::delete_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::detach(&self) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::detach_with(&self, ferros_core::backend::types::DetachMode) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::disable_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::edit_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_core::session::location::BreakpointLocation>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
+pub fn ferros_controller::Requester::edit_conditional_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_controller::BreakpointSpec>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
+pub fn ferros_controller::Requester::enable_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::evaluate(&self, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::Evaluation>
+pub fn ferros_controller::Requester::evaluate_node(&self, ferros_core::types::process::ThreadId, usize, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::NodeEvaluation>
+pub fn ferros_controller::Requester::evaluate_node_stamped(&self, ferros_core::types::process::ThreadId, usize, ferros_core::values::path::Path) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_controller::NodeEvaluation>>
+pub fn ferros_controller::Requester::expand_value(&self, ferros_core::values::tree::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>
+pub fn ferros_controller::Requester::expand_value_stamped(&self, ferros_core::values::tree::ValueHandle, u64, usize) -> ferros_core::error::Result<ferros_controller::Stamped<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>>
+pub fn ferros_controller::Requester::frame_nodes(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>
+pub fn ferros_controller::Requester::frame_nodes_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>>
+pub fn ferros_controller::Requester::frame_registers(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::types::stack::FrameRegisters>>
+pub fn ferros_controller::Requester::frame_registers_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<core::option::Option<ferros_core::types::stack::FrameRegisters>>>
+pub fn ferros_controller::Requester::globals(&self, core::option::Option<alloc::string::String>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::RenderedValue>>
+pub fn ferros_controller::Requester::images(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::backend::types::LoadedImage>>
+pub fn ferros_controller::Requester::interrupt(&self) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::interrupter(&self) -> ferros_controller::Interrupter
+pub fn ferros_controller::Requester::kill(&self) -> ferros_core::error::Result<ferros_core::backend::types::StopEvent>
+pub fn ferros_controller::Requester::locals(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::RenderedValue>>
+pub fn ferros_controller::Requester::read_memory(&self, ferros_core::types::address::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<u8>>
+pub fn ferros_controller::Requester::registers(&self) -> ferros_core::error::Result<ferros_core::types::registers::Registers>
+pub fn ferros_controller::Requester::relaunch(&self) -> ferros_core::error::Result<ferros_core::types::process::ProcessId>
+pub fn ferros_controller::Requester::release(&self) -> ferros_core::error::Result<core::option::Option<ferros_controller::Released>>
 pub fn ferros_controller::Requester::request(&self, ferros_controller::Request) -> ferros_core::error::Result<ferros_controller::Response>
+pub fn ferros_controller::Requester::resume(&self, ferros_controller::ResumeMode) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::select_frame(&self, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackFrame>
+pub fn ferros_controller::Requester::select_thread(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::selected_frame(&self) -> ferros_core::error::Result<ferros_core::types::stack::StackFrame>
+pub fn ferros_controller::Requester::set_break_on_panic(&self, bool) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::set_breakpoint(&self, ferros_core::session::location::BreakpointLocation) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
+pub fn ferros_controller::Requester::set_breakpoint_condition(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::values::condition::ValueCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
+pub fn ferros_controller::Requester::set_breakpoint_hit_condition(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
+pub fn ferros_controller::Requester::set_breakpoint_log_message(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
+pub fn ferros_controller::Requester::set_breakpoint_with_condition(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
+pub fn ferros_controller::Requester::set_conditional_breakpoint(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>, core::option::Option<ferros_core::values::condition::ValueCondition>, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
+pub fn ferros_controller::Requester::stack_trace_for(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackTrace>
+pub fn ferros_controller::Requester::stack_trace_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::types::stack::StackTrace>>
+pub fn ferros_controller::Requester::start(&self, ferros_controller::Target) -> ferros_core::error::Result<ferros_core::types::process::ProcessId>
+pub fn ferros_controller::Requester::static_nodes(&self, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::values::tree::ValueNode>)>
+pub fn ferros_controller::Requester::static_nodes_stamped(&self, usize, usize) -> ferros_core::error::Result<ferros_controller::Stamped<(usize, alloc::vec::Vec<ferros_core::values::tree::ValueNode>)>>
+pub fn ferros_controller::Requester::status(&self) -> ferros_core::error::Result<ferros_controller::Status>
+pub fn ferros_controller::Requester::stop_details(&self, ferros_core::backend::types::StopEvent) -> ferros_core::error::Result<ferros_controller::StopDetails>
+pub fn ferros_controller::Requester::thread_registers(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<ferros_core::types::registers::Registers>
+pub fn ferros_controller::Requester::thread_registers_stamped(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::types::registers::Registers>>
+pub fn ferros_controller::Requester::threads(&self) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_core::types::process::ThreadId>, core::option::Option<ferros_core::types::process::ThreadId>)>
 impl core::fmt::Debug for ferros_controller::Requester
 pub fn ferros_controller::Requester::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_controller::Stamped<T>
@@ -315,7 +356,7 @@ pub ferros_controller::Stamped::stop_generation: u64
 pub ferros_controller::Stamped::value: T
 impl<T> ferros_controller::Stamped<T>
 pub fn ferros_controller::Stamped<T>::into_value(self) -> T
-pub struct ferros_controller::Status
+#[non_exhaustive] pub struct ferros_controller::Status
 pub ferros_controller::Status::at_entry: bool
 pub ferros_controller::Status::last_stop: core::option::Option<ferros_core::backend::types::StopEvent>
 pub ferros_controller::Status::ownership: core::option::Option<ferros_core::session::ProcessOwnership>
@@ -326,6 +367,17 @@ pub ferros_controller::Status::selected_thread: core::option::Option<ferros_core
 pub ferros_controller::Status::state: ferros_core::session::SessionState
 pub ferros_controller::Status::stop_generation: u64
 pub ferros_controller::Status::target: core::option::Option<ferros_controller::Target>
+impl ferros_controller::Status
+pub const fn ferros_controller::Status::at_entry(self, bool) -> Self
+pub fn ferros_controller::Status::last_stop(self, core::option::Option<ferros_core::backend::types::StopEvent>) -> Self
+pub const fn ferros_controller::Status::new(ferros_core::session::SessionState) -> Self
+pub const fn ferros_controller::Status::ownership(self, core::option::Option<ferros_core::session::ProcessOwnership>) -> Self
+pub const fn ferros_controller::Status::pid(self, core::option::Option<ferros_core::types::process::ProcessId>) -> Self
+pub const fn ferros_controller::Status::running(self, bool) -> Self
+pub const fn ferros_controller::Status::selected_frame(self, usize) -> Self
+pub const fn ferros_controller::Status::selected_thread(self, core::option::Option<ferros_core::types::process::ThreadId>) -> Self
+pub const fn ferros_controller::Status::stop_generation(self, u64) -> Self
+pub fn ferros_controller::Status::target(self, core::option::Option<ferros_controller::Target>) -> Self
 pub struct ferros_controller::StopDetails
 pub ferros_controller::StopDetails::breakpoint: core::option::Option<ferros_core::session::breakpoints::BreakpointHit>
 pub ferros_controller::StopDetails::pc: core::option::Option<ferros_core::types::address::Address>

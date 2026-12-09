@@ -3,7 +3,8 @@
 //! ferros never dies on `SIGINT`. The handler installed by [`install`] only sets a flag;
 //! while the debuggee runs, [`wait_for_stop_with_events`] waits for the controller's next
 //! event in short slices and turns a set flag into an interrupt request
-//! ([`Controller::interrupt`]), so Ctrl-C stops the debuggee and returns to the prompt.
+//! ([`Requester::interrupt`](ferros_controller::Requester::interrupt)), so Ctrl-C stops
+//! the debuggee and returns to the prompt.
 //! The controller thread, not this loop, waits on the session.
 //!
 //! Launched debuggees have their own background process group; ferros keeps the

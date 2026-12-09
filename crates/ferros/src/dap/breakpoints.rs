@@ -13,7 +13,7 @@
 //! or waiting for the start) is kept with its id and its traps; any other is deleted and
 //! the location set anew, keeping its DAP id, so a changed condition takes effect and a
 //! set that failed is tried again. The deletions and additions of one request are one
-//! controller edit ([`Controller::edit_breakpoints`]).
+//! controller edit ([`Requester::edit_breakpoints`](ferros_controller::Requester::edit_breakpoints)).
 //!
 //! Before `launch` or `attach` there is no controller: entries are kept unverified, and
 //! [`install_before_start`] adds them to the controller before the process starts,
@@ -361,7 +361,7 @@ fn edit_error(command: &str, error: &DebuggerError, prefix: &str) -> String
 /// than failing a request whose changes took effect.
 fn read_back(controller: Option<&Controller>, notes: &mut Vec<String>) -> Vec<LogicalBreakpoint>
 {
-    match controller.map(Controller::breakpoints) {
+    match controller.map(|c| c.breakpoints()) {
         Some(Ok(current)) => current,
         Some(Err(error)) => {
             notes.push(format!("cannot read the breakpoints after the edit: {error}"));

@@ -38,14 +38,7 @@ fn mock() -> MockBackend
 fn spawn(mock: &MockBackend, wait_slice: Duration) -> Controller
 {
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
-    Controller::spawn(
-        session,
-        ControllerOptions {
-            suppress_on_continue: Vec::new(),
-            wait_slice,
-            ..ControllerOptions::default()
-        },
-    )
+    Controller::spawn(session, ControllerOptions::new().wait_slice(wait_slice)).expect("spawn")
 }
 
 fn launch() -> Target

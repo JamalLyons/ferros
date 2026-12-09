@@ -12,7 +12,7 @@
 //! - `---- Constants ----`: `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`.
 //! - `---- Spawn and status ----`: `Target`, `ControllerOptions`, `StepEditPolicy`, `ResumeMode`, `Released`,
 //!   `BreakpointSpec`, `BreakpointEdits`, `Status`, `SessionTask`.
-//! - `---- Requests, responses and events ----`: `Request`, `Stamped`, `Response`,
+//! - `---- Requests, responses and events ----`: `Request`, `ReadRequest`, `Stamped`, `Response`,
 //!   `ControllerEvent`.
 
 use std::fmt;
@@ -31,7 +31,7 @@ use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFra
 use ferros_core::values::{LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
 #[cfg(doc)]
-use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD};
+use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD, Requester};
 use crate::{Evaluation, NodeEvaluation, Output, RenderedValue, StopDetails, stdio};
 
 // ---- Constants ----
@@ -56,6 +56,7 @@ pub enum Target
 
 /// Settings of a [`Controller`], fixed when it is spawned.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct ControllerOptions
 {
     /// Signals that [`ResumeMode::Continue`] does not pass back to the program when the
@@ -142,6 +143,72 @@ impl Default for ControllerOptions
     }
 }
 
+impl ControllerOptions
+{
+    /// Options with every field at its default ([`Default::default`]).
+    #[must_use]
+    pub fn new() -> Self
+    {
+        Self::default()
+    }
+
+    /// Set [`suppress_on_continue`](Self::suppress_on_continue).
+    #[must_use]
+    pub fn suppress_on_continue(mut self, signals: impl Into<Vec<i32>>) -> Self
+    {
+        self.suppress_on_continue = signals.into();
+        self
+    }
+
+    /// Set [`wait_slice`](Self::wait_slice).
+    #[must_use]
+    pub fn wait_slice(mut self, wait_slice: Duration) -> Self
+    {
+        self.wait_slice = wait_slice;
+        self
+    }
+
+    /// Set [`output_drain_timeout`](Self::output_drain_timeout).
+    #[must_use]
+    pub fn output_drain_timeout(mut self, timeout: Duration) -> Self
+    {
+        self.output_drain_timeout = timeout;
+        self
+    }
+
+    /// Set [`max_queued_output_bytes`](Self::max_queued_output_bytes).
+    #[must_use]
+    pub fn max_queued_output_bytes(mut self, bytes: usize) -> Self
+    {
+        self.max_queued_output_bytes = bytes;
+        self
+    }
+
+    /// Set [`event_wake`](Self::event_wake) to `wake`.
+    #[must_use]
+    pub fn event_wake(mut self, wake: impl Fn() + Send + Sync + 'static) -> Self
+    {
+        self.event_wake = Some(Arc::new(wake));
+        self
+    }
+
+    /// Set or clear [`event_wake`](Self::event_wake) from an existing callback handle.
+    #[must_use]
+    pub fn event_wake_opt(mut self, wake: Option<Arc<dyn Fn() + Send + Sync>>) -> Self
+    {
+        self.event_wake = wake;
+        self
+    }
+
+    /// Set [`step_edits`](Self::step_edits).
+    #[must_use]
+    pub fn step_edits(mut self, policy: StepEditPolicy) -> Self
+    {
+        self.step_edits = policy;
+        self
+    }
+}
+
 /// How a [`Request::Resume`] lets the program run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -225,6 +292,7 @@ impl Clone for BreakpointEdits
 
 /// A snapshot of the controller and its session, answered by [`Request::Status`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Status
 {
     /// The session's state.
@@ -249,6 +317,99 @@ pub struct Status
     /// stop, including internal ones that publish no event, so a front end that keys
     /// its own stop-scoped ids by it never answers with an earlier stop's data.
     pub stop_generation: u64,
+}
+
+impl Status
+{
+    /// A snapshot with `state` and every other field empty or zero.
+    #[must_use]
+    pub const fn new(state: SessionState) -> Self
+    {
+        Self {
+            state,
+            pid: None,
+            ownership: None,
+            target: None,
+            at_entry: false,
+            running: false,
+            last_stop: None,
+            selected_thread: None,
+            selected_frame: 0,
+            stop_generation: 0,
+        }
+    }
+
+    /// Set [`pid`](Self::pid).
+    #[must_use]
+    pub const fn pid(mut self, pid: Option<ProcessId>) -> Self
+    {
+        self.pid = pid;
+        self
+    }
+
+    /// Set [`ownership`](Self::ownership).
+    #[must_use]
+    pub const fn ownership(mut self, ownership: Option<ProcessOwnership>) -> Self
+    {
+        self.ownership = ownership;
+        self
+    }
+
+    /// Set [`target`](Self::target).
+    #[must_use]
+    pub fn target(mut self, target: Option<Target>) -> Self
+    {
+        self.target = target;
+        self
+    }
+
+    /// Set [`at_entry`](Self::at_entry).
+    #[must_use]
+    pub const fn at_entry(mut self, at_entry: bool) -> Self
+    {
+        self.at_entry = at_entry;
+        self
+    }
+
+    /// Set [`running`](Self::running).
+    #[must_use]
+    pub const fn running(mut self, running: bool) -> Self
+    {
+        self.running = running;
+        self
+    }
+
+    /// Set [`last_stop`](Self::last_stop).
+    #[must_use]
+    pub fn last_stop(mut self, last_stop: Option<StopEvent>) -> Self
+    {
+        self.last_stop = last_stop;
+        self
+    }
+
+    /// Set [`selected_thread`](Self::selected_thread).
+    #[must_use]
+    pub const fn selected_thread(mut self, selected_thread: Option<ThreadId>) -> Self
+    {
+        self.selected_thread = selected_thread;
+        self
+    }
+
+    /// Set [`selected_frame`](Self::selected_frame).
+    #[must_use]
+    pub const fn selected_frame(mut self, selected_frame: usize) -> Self
+    {
+        self.selected_frame = selected_frame;
+        self
+    }
+
+    /// Set [`stop_generation`](Self::stop_generation).
+    #[must_use]
+    pub const fn stop_generation(mut self, stop_generation: u64) -> Self
+    {
+        self.stop_generation = stop_generation;
+        self
+    }
 }
 
 /// Work run on the controller thread with the session ([`Request::WithSession`]).
@@ -509,23 +670,93 @@ pub enum Request
         /// The path.
         path: Path,
     },
-    /// Serve an inspection read ([`Request::StackTrace`], [`Request::ThreadRegisters`],
-    /// [`Request::FrameRegisters`], [`Request::FrameNodes`], [`Request::StaticNodes`],
-    /// [`Request::ExpandValue`] or [`Request::EvaluateNode`]) and stamp its answer with
-    /// the stop it was served in. Answered with [`Response::Stamped`]; any other request
-    /// is refused with [`DebuggerError::InvalidArgument`].
-    Stamped(Box<Request>),
+    /// Serve an inspection read ([`ReadRequest`]) and stamp its answer with the stop it
+    /// was served in. Answered with [`Response::Stamped`].
+    Stamped(ReadRequest),
     /// Run a task with the session ([`SessionTask`] lists what a task must not do).
     /// Answered with [`Response::Done`] after it ran. Only with the `test-util` feature.
     #[cfg(any(test, feature = "test-util"))]
     WithSession(SessionTask),
 }
 
+/// An inspection read that can be stamped with the stop it was served in
+/// ([`Request::Stamped`]).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ReadRequest
+{
+    /// At most `limit` frames of `thread`, with their registers
+    /// ([`Session::stack_trace_with_registers_for`]). The selection is unchanged.
+    /// Answered with [`Response::StackTrace`].
+    StackTrace
+    {
+        /// The thread to unwind.
+        thread: ThreadId,
+        /// Most frames returned.
+        limit: usize,
+    },
+    /// `thread`'s registers ([`Session::read_registers_for`]). Answered with
+    /// [`Response::Registers`].
+    ThreadRegisters(ThreadId),
+    /// The registers known for frame `index` of `thread`
+    /// ([`Session::frame_registers_for`]). Answered with [`Response::FrameRegisters`].
+    FrameRegisters
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// Value-tree nodes for the arguments and locals of frame `index` of `thread`
+    /// ([`Session::frame_variables_for`], [`Session::variable_node`]). Answered with
+    /// [`Response::ValueNodes`].
+    FrameNodes
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+    },
+    /// Value-tree nodes for statics `start..start + count` of the main executable, and
+    /// how many it has ([`Session::statics_page`]). Only that slice is read. Answered
+    /// with [`Response::StaticNodes`].
+    StaticNodes
+    {
+        /// First static, in [`Session::statics`] order.
+        start: usize,
+        /// Most statics; `0` answers only the total.
+        count: usize,
+    },
+    /// Children `start..start + count` of a value-tree node ([`Session::expand_value`]).
+    /// Answered with [`Response::ValueNodes`].
+    ExpandValue
+    {
+        /// The node's children handle, from the current stop.
+        handle: ValueHandle,
+        /// First child.
+        start: u64,
+        /// Most children.
+        count: usize,
+    },
+    /// Evaluate a path to a value-tree node from a local of frame `index` of `thread`
+    /// or, when none has its root's name, a static ([`Session::path_node`]). Answered
+    /// with [`Response::NodeEvaluation`].
+    EvaluateNode
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame, as [`Session::stack_trace_for`] numbers it.
+        index: usize,
+        /// The path.
+        path: Path,
+    },
+}
+
 /// A read's answer and the stop it was served in.
 ///
 /// `stop_generation` is [`Session::stop_generation`] sampled in the same worker turn as
 /// the read, so it names the stop the answer describes even when the program stopped
-/// between an earlier [`Controller::status`] and the read. A front end that keys its
+/// between an earlier [`Requester::status`] and the read. A front end that keys its
 /// stop-scoped ids by generation files the ids it makes from `value` under this one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stamped<T>

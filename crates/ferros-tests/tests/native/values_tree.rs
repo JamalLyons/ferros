@@ -260,7 +260,8 @@ fn too_large_local_expands_through_frame_nodes()
 {
     harness::run(|t| {
         let fixture = fixture!("values_paths");
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         let tag = t.tag();
         controller
             .start(Target::Launch(

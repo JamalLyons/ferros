@@ -31,12 +31,11 @@ fn spawn(mock: &MockBackend, suppress_on_continue: Vec<i32>) -> Controller
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     Controller::spawn(
         session,
-        ControllerOptions {
-            suppress_on_continue,
-            wait_slice: Duration::from_millis(5),
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new()
+            .suppress_on_continue(suppress_on_continue)
+            .wait_slice(Duration::from_millis(5)),
     )
+    .expect("spawn")
 }
 
 fn launch() -> Target
@@ -403,7 +402,7 @@ fn each_typed_inspection_request_is_served()
 
     let (mut session, mock, _image) = session_with(&mut dwarf, None, |backend| backend);
     session.write_memory(limit, &[42]).expect("store the static");
-    let controller = Controller::spawn(session, ControllerOptions::default());
+    let controller = Controller::spawn(session, ControllerOptions::default()).expect("spawn");
 
     // Threads, selection, registers, memory, images.
     assert_eq!(controller.threads().expect("threads"), (vec![THREAD], Some(THREAD)));
@@ -449,6 +448,7 @@ fn each_typed_inspection_request_is_served()
     let static_origin = ValueOrigin::Static {
         address: Some(limit),
         file_address: limit.value(),
+        name: "app::LIMIT".to_owned(),
     };
     assert_eq!(globals[0].origin, static_origin);
     assert_eq!(controller.globals(Some("nothing".to_owned())).expect("globals"), Vec::new());
@@ -543,7 +543,7 @@ fn frame_values_report_their_scope_and_address()
     let (mut session, _mock, _image) = session_with(&mut dwarf, None, |backend| backend);
     session.write_memory(count, &[3]).expect("store the argument");
     session.write_memory(total, &[9]).expect("store the local");
-    let controller = Controller::spawn(session, ControllerOptions::default());
+    let controller = Controller::spawn(session, ControllerOptions::default()).expect("spawn");
 
     let locals = controller.locals().expect("locals");
     let origins: Vec<_> = locals
@@ -591,7 +591,7 @@ fn unreadable_values_carry_their_reason()
     variable(unit, function, gimli::DW_TAG_variable, Attr::String(b"gone".to_vec()), byte);
 
     let (session, _mock, _image) = session_with(&mut dwarf, None, |backend| backend);
-    let controller = Controller::spawn(session, ControllerOptions::default());
+    let controller = Controller::spawn(session, ControllerOptions::default()).expect("spawn");
     let locals = controller.locals().expect("locals");
     let found: Vec<_> = locals
         .iter()
@@ -644,16 +644,13 @@ fn captured_output_is_published_before_exited()
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
-        ControllerOptions {
-            suppress_on_continue: Vec::new(),
-            wait_slice: Duration::from_millis(5),
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new().wait_slice(Duration::from_millis(5)),
         Box::new(MemoryCapture {
             stdout: b"to stdout\n",
             stderr: b"to stderr\n",
         }),
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("launch");
     let spec = mock
         .calls()
@@ -706,7 +703,7 @@ fn an_attached_process_is_not_captured()
     }
     let mock = mock();
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
-    let controller = Controller::spawn_capturing(session, ControllerOptions::default(), Box::new(Refuse));
+    let controller = Controller::spawn_capturing(session, ControllerOptions::default(), Box::new(Refuse)).expect("spawn");
     controller.start(Target::Attach(ProcessId(4242))).expect("attach");
 }
 
@@ -775,7 +772,8 @@ fn a_detached_launch_neither_delays_the_next_nor_publishes_its_output()
         Box::new(DetachedThenFresh {
             first: Some((Held(stdout_rx), Held(stderr_rx))),
         }),
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("first launch");
     controller.detach().expect("detach the launched program");
 
@@ -822,15 +820,14 @@ fn output_of_a_stream_left_open_stops_at_the_next_launch()
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
-        ControllerOptions {
-            wait_slice: Duration::from_millis(5),
-            output_drain_timeout: Duration::from_millis(50),
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new()
+            .wait_slice(Duration::from_millis(5))
+            .output_drain_timeout(Duration::from_millis(50)),
         Box::new(DetachedThenFresh {
             first: Some((Held(stdout_rx), Held(stderr_rx))),
         }),
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("first launch");
     controller.resume(ResumeMode::Continue).expect("resume");
     loop {
@@ -873,13 +870,12 @@ fn a_maximal_wait_slice_and_drain_timeout_do_not_panic_the_worker()
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
-        ControllerOptions {
-            wait_slice: Duration::MAX,
-            output_drain_timeout: Duration::MAX,
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new()
+            .wait_slice(Duration::MAX)
+            .output_drain_timeout(Duration::MAX),
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("launch");
     stdout.write(b"before the stop\n");
     controller.resume(ResumeMode::Continue).expect("resume");
@@ -1017,13 +1013,12 @@ fn spawn_piped(mock: &MockBackend, drain: Duration) -> (Controller, ProbedPipe, 
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
-        ControllerOptions {
-            wait_slice: Duration::from_millis(5),
-            output_drain_timeout: drain,
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new()
+            .wait_slice(Duration::from_millis(5))
+            .output_drain_timeout(drain),
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
-    );
+    )
+    .expect("spawn");
     (controller, stdout, stderr)
 }
 
@@ -1250,13 +1245,12 @@ fn bounded_output_keeps_newest_tail_and_valid_utf8_across_stops()
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
-        ControllerOptions {
-            wait_slice: Duration::from_millis(5),
-            max_queued_output_bytes: ferros_controller::OUTPUT_EVENT_OVERHEAD + 16,
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new()
+            .wait_slice(Duration::from_millis(5))
+            .max_queued_output_bytes(ferros_controller::OUTPUT_EVENT_OVERHEAD + 16),
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("launch");
 
     let first = "0123456789abcdef";
@@ -1309,13 +1303,12 @@ fn bounded_output_trims_inside_multibyte_char_to_valid_utf8()
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
-        ControllerOptions {
-            wait_slice: Duration::from_millis(5),
-            max_queued_output_bytes: ferros_controller::OUTPUT_EVENT_OVERHEAD + 16,
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new()
+            .wait_slice(Duration::from_millis(5))
+            .max_queued_output_bytes(ferros_controller::OUTPUT_EVENT_OVERHEAD + 16),
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("launch");
 
     // 10 ASCII + 4-byte crab + 14 ASCII = 28 bytes. With max text = 16, cut point is 12,
@@ -1399,13 +1392,12 @@ fn bounded_output_places_drop_marker_before_affected_stop()
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
-        ControllerOptions {
-            wait_slice: Duration::from_millis(5),
-            max_queued_output_bytes: ferros_controller::OUTPUT_EVENT_OVERHEAD + 16,
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new()
+            .wait_slice(Duration::from_millis(5))
+            .max_queued_output_bytes(ferros_controller::OUTPUT_EVENT_OVERHEAD + 16),
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("launch");
 
     stdout.write(b"0123456789abcdef");
@@ -1457,13 +1449,12 @@ fn bounded_output_alternating_tiny_chunks_stay_within_memory_bound()
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
-        ControllerOptions {
-            wait_slice: Duration::from_millis(5),
-            max_queued_output_bytes: cap,
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new()
+            .wait_slice(Duration::from_millis(5))
+            .max_queued_output_bytes(cap),
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("launch");
     stdout.change(|state| state.released = true);
     stderr.change(|state| state.released = true);
@@ -1514,13 +1505,12 @@ fn bounded_output_merges_adjacent_drop_markers()
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
-        ControllerOptions {
-            wait_slice: Duration::from_millis(5),
-            max_queued_output_bytes: cap,
-            ..ControllerOptions::default()
-        },
+        ControllerOptions::new()
+            .wait_slice(Duration::from_millis(5))
+            .max_queued_output_bytes(cap),
         Box::new(PipeCapture(Some((stdout.clone(), stderr.clone())))),
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("launch");
     stdout.change(|state| state.released = true);
     stderr.change(|state| state.released = true);
@@ -1587,8 +1577,14 @@ fn stamped_reads_name_the_stop_they_were_served_in()
     assert_ne!(after.stop_generation, entry, "a new stop");
     assert_eq!(after.stop_generation, controller.status().expect("status").stop_generation);
 
-    let refused = controller.request(Request::Stamped(Box::new(Request::Status)));
-    assert!(matches!(refused, Err(DebuggerError::InvalidArgument(_))), "{refused:?}");
+    let raw = controller
+        .request(Request::Stamped(ferros_controller::ReadRequest::ThreadRegisters(THREAD)))
+        .expect("raw stamped read");
+    assert!(
+        matches!(raw, ferros_controller::Response::Stamped(stamped) if stamped.stop_generation == after.stop_generation),
+        "expected stamped registers for stop {}",
+        after.stop_generation
+    );
 }
 
 /// Killing or detaching ends the stop: its generation is not the one of the last stop.
@@ -1620,13 +1616,8 @@ fn held_step_edit_is_applied_before_an_edit_sent_after_a_mid_step_interrupt()
     let site = Address::new(0x1_0000_0020);
     let mock = mock().with_region(Address::new(0x1_0000_0000), "r-x", vec![0; 0x80]);
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
-    let controller = Controller::spawn(
-        session,
-        ControllerOptions {
-            wait_slice: Duration::from_secs(30),
-            ..ControllerOptions::default()
-        },
-    );
+    let controller =
+        Controller::spawn(session, ControllerOptions::new().wait_slice(Duration::from_secs(30))).expect("spawn");
     controller.start(launch()).expect("launch");
     let bp = controller
         .set_breakpoint(BreakpointLocation::Address(site))
@@ -1683,13 +1674,8 @@ fn held_step_edit_precedes_queued_edit_behind_mid_step_interrupt()
     let site = Address::new(0x1_0000_0020);
     let mock = mock().with_region(Address::new(0x1_0000_0000), "r-x", vec![0; 0x80]);
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
-    let controller = Controller::spawn(
-        session,
-        ControllerOptions {
-            wait_slice: Duration::from_secs(30),
-            ..ControllerOptions::default()
-        },
-    );
+    let controller =
+        Controller::spawn(session, ControllerOptions::new().wait_slice(Duration::from_secs(30))).expect("spawn");
     controller.start(launch()).expect("launch");
     let bp = controller
         .set_breakpoint(BreakpointLocation::Address(site))
@@ -1764,7 +1750,8 @@ fn partial_stdio_reader_spawn_failure_releases_event_sender_and_keeps_pipes_open
             first: Some((Held(stdout_rx), Held(stderr_rx))),
         }),
         OutputStream::Stderr,
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("launch");
 
     // Both streams stay open while the child is alive: stdout is drained by its
@@ -1806,7 +1793,8 @@ fn first_stdio_reader_spawn_failure_keeps_both_pipes_open_until_exit()
             first: Some((Held(stdout_rx), Held(stderr_rx))),
         }),
         OutputStream::Stdout,
-    );
+    )
+    .expect("spawn");
     controller.start(launch()).expect("launch");
 
     stdout_tx.send(b"from stdout\n".to_vec()).expect("stdout pipe stayed open");
@@ -1833,14 +1821,11 @@ fn event_wake_notifies_external_channel_and_can_be_replaced()
     mock.hold_scripted_stops(usize::MAX);
 
     let (wake_tx, wake_rx) = std::sync::mpsc::channel();
-    let options = ControllerOptions {
-        event_wake: Some(std::sync::Arc::new(move || {
-            let _ = wake_tx.send(());
-        })),
-        ..ControllerOptions::default()
-    };
+    let options = ControllerOptions::new().event_wake(move || {
+        let _ = wake_tx.send(());
+    });
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
-    let controller = Controller::spawn(session, options);
+    let controller = Controller::spawn(session, options).expect("spawn");
     controller.start(launch()).expect("launch");
 
     controller.resume(ResumeMode::Continue).expect("resume");
@@ -1909,12 +1894,11 @@ fn a_step_edit_is_held_or_rejected_per_the_policy()
         let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
         let controller = Controller::spawn(
             session,
-            ControllerOptions {
-                wait_slice: Duration::from_millis(5),
-                step_edits: policy,
-                ..ControllerOptions::default()
-            },
-        );
+            ControllerOptions::new()
+                .wait_slice(Duration::from_millis(5))
+                .step_edits(policy),
+        )
+        .expect("spawn");
         controller.start(launch()).expect("launch");
         let bp = controller
             .set_breakpoint(BreakpointLocation::Address(site))
@@ -1962,5 +1946,169 @@ fn a_step_edit_is_held_or_rejected_per_the_policy()
                 .expect("an edit after the stop is applied");
             assert!(!controller.breakpoints().expect("breakpoints")[0].enabled);
         }
+    }
+}
+
+/// Issue #661: a cloned `Requester` exposes every typed request method from another
+/// thread without holding the `Controller`.
+#[test]
+fn typed_requester_runs_typed_methods_from_another_thread()
+{
+    use ferros_core::BreakpointLocation;
+    use ferros_core::types::Address;
+
+    let code = Address::new(0x1_0000_0000);
+    let mock = mock().with_region(code, "r-x", vec![0; 0x80]);
+    let controller = spawn(&mock, Vec::new());
+    let requester = controller.requester();
+
+    let handle = std::thread::spawn(move || {
+        let pid = requester.start(launch()).expect("start from thread");
+        assert_eq!(pid, ProcessId(4242));
+        assert_eq!(requester.status().expect("status").state, SessionState::Stopped);
+        let bp = requester
+            .set_breakpoint(BreakpointLocation::Address(code + 8))
+            .expect("set_breakpoint");
+        assert_eq!(requester.breakpoints().expect("breakpoints").len(), 1);
+        assert_eq!(requester.registers().expect("registers").pc, code);
+        assert_eq!(requester.locals().expect("locals"), Vec::new());
+        let stamped = requester.thread_registers_stamped(THREAD).expect("stamped");
+        assert_eq!(stamped.value.pc, code);
+        requester.delete_breakpoint(bp.id).expect("delete_breakpoint");
+        assert_eq!(requester.breakpoints().expect("breakpoints"), Vec::new());
+        requester.kill().expect("kill");
+    });
+    handle.join().expect("requester thread");
+    assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
+}
+
+/// Issue #661: `wait_for_stop`, `continue_and_wait`, and `step_instruction_and_wait`
+/// skip intermediate events, honor timeouts, propagate `WaitFailed`, and discard stale
+/// events from prior runs.
+#[test]
+fn wait_for_stop_and_resume_helpers_skip_intermediate_events_and_respect_timeout()
+{
+    let code = ferros_core::types::Address::new(0x1_0000_0000);
+    let bp_stop = StopEvent::Breakpoint {
+        thread: THREAD,
+        pc: code + 8,
+    };
+    let step_stop = StopEvent::SingleStep { thread: THREAD };
+    let exit_stop = StopEvent::Exited { code: 7 };
+
+    let mock = mock().with_region(code, "r-x", vec![0; 0x80]);
+    mock.script(MockStop::new(bp_stop.clone()));
+    mock.script(MockStop::new(step_stop.clone()));
+    mock.script(MockStop::new(StopEvent::Interrupted { thread: Some(THREAD) }));
+    mock.script(MockStop::new(exit_stop.clone()));
+
+    let (controller, stdout, stderr) = spawn_piped(&mock, ferros_controller::OUTPUT_DRAIN_TIMEOUT);
+    controller.start(launch()).expect("launch");
+
+    // 1. `continue_and_wait` skips `Continued` and captured `Output` and returns the stop.
+    stdout.write(b"before breakpoint\n");
+    let hit = controller.continue_and_wait(Some(EVENT_TIMEOUT)).expect("continue_and_wait");
+    assert_eq!(hit, Some(bp_stop));
+
+    // 2. `step_instruction_and_wait` returns the single-step stop.
+    let step = controller
+        .step_instruction_and_wait(THREAD, Some(EVENT_TIMEOUT))
+        .expect("step_instruction_and_wait");
+    assert_eq!(step, Some(step_stop));
+
+    // 3. A stale unread `Stopped` from an earlier manual `resume` is discarded before
+    // `continue_and_wait` resumes again.
+    controller.resume(ResumeMode::Continue).expect("manual resume");
+    wait_until_idle(&controller);
+    // Do NOT read the `Interrupted` event; now close stdio and `continue_and_wait` to exit.
+    stdout.close();
+    stderr.close();
+    let exit = controller.continue_and_wait(Some(EVENT_TIMEOUT)).expect("exit");
+    assert_eq!(exit, Some(exit_stop));
+
+    // 4. `wait_for_stop` returns `Ok(None)` when the timeout elapses without a stop,
+    // and propagates `WaitFailed` as `Err`.
+    let mock2 = mock_with_wait_failure();
+    let controller2 = spawn(&mock2, Vec::new());
+    controller2.start(launch()).expect("launch");
+    controller2.resume(ResumeMode::Continue).expect("resume");
+    let timed_out = controller2
+        .wait_for_stop(Some(Duration::from_millis(20)))
+        .expect("timeout is Ok(None)");
+    assert_eq!(timed_out, None);
+    mock2.fail_next(
+        ferros_core::backend::mock::MockCallKind::Wait,
+        ferros_core::BackendError::Unsupported("wait boom".to_owned()),
+    );
+    let failed = controller2.wait_for_stop(Some(EVENT_TIMEOUT));
+    assert!(failed.is_err(), "expected WaitFailed error, got {failed:?}");
+}
+
+fn mock_with_wait_failure() -> MockBackend
+{
+    let mock = mock();
+    mock.hold_scripted_stops(usize::MAX);
+    mock
+}
+
+/// Issue #661 / C16: `evaluate` and `evaluate_node` name both bare variables and
+/// projected paths (`point.x`) consistently.
+#[test]
+fn evaluate_and_evaluate_node_name_projected_paths_consistently()
+{
+    use ferros_controller::{Evaluation, NodeEvaluation};
+    use ferros_core::types::Address;
+    use ferros_core::values::Path;
+    use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
+
+    use crate::values::{BASE, dwarf_function, local, session_with, variable};
+
+    const CASES: &[(&str, &str)] = &[("point", "point"), ("point.x", "point.x"), ("LIMIT", "app::LIMIT")];
+
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+
+    let root = unit.root();
+    let point_ty = unit.add(root, gimli::DW_TAG_structure_type);
+    unit.get_mut(point_ty).set(gimli::DW_AT_name, Attr::String(b"Point".to_vec()));
+    unit.get_mut(point_ty).set(gimli::DW_AT_byte_size, Attr::Data1(1));
+    let member_x = unit.add(point_ty, gimli::DW_TAG_member);
+    unit.get_mut(member_x).set(gimli::DW_AT_name, Attr::String(b"x".to_vec()));
+    unit.get_mut(member_x).set(gimli::DW_AT_type, Attr::UnitRef(byte));
+    unit.get_mut(member_x).set(gimli::DW_AT_data_member_location, Attr::Data1(0));
+
+    let point_addr = Address::new(BASE + 0x200);
+    let mut point_loc = Expression::new();
+    point_loc.op_addr(DwarfAddress::Constant(point_addr.value()));
+    local(unit, function, "point", point_ty, point_loc);
+
+    let krate = unit.add(root, gimli::DW_TAG_namespace);
+    unit.get_mut(krate).set(gimli::DW_AT_name, Attr::String(b"app".to_vec()));
+    let limit = Address::new(BASE + 0x300);
+    let mut limit_loc = Expression::new();
+    limit_loc.op_addr(DwarfAddress::Constant(limit.value()));
+    let id = variable(unit, krate, gimli::DW_TAG_variable, Attr::String(b"LIMIT".to_vec()), byte);
+    unit.get_mut(id).set(gimli::DW_AT_location, Attr::Exprloc(limit_loc));
+
+    let (mut session, _mock, _image) = session_with(&mut dwarf, None, |backend| backend);
+    session.write_memory(point_addr, &[9]).expect("store point");
+    session.write_memory(limit, &[42]).expect("store static");
+    let controller = Controller::spawn(session, ControllerOptions::default()).expect("spawn");
+
+    for &(expr, expected_name) in CASES {
+        let path = Path::parse(expr).expect("path");
+        let eval_name = match controller.evaluate(path.clone()).expect("evaluate") {
+            Evaluation::Value(value) => value.name,
+            other => panic!("evaluate({expr}): {other:?}"),
+        };
+        let node_name = match controller.evaluate_node(THREAD, 0, path).expect("evaluate_node") {
+            NodeEvaluation::Value(node) => node.name,
+            other => panic!("evaluate_node({expr}): {other:?}"),
+        };
+        assert_eq!(eval_name, expected_name, "evaluate({expr})");
+        assert_eq!(node_name, expected_name, "evaluate_node({expr})");
+        assert_eq!(eval_name, node_name, "evaluate vs evaluate_node for {expr}");
     }
 }

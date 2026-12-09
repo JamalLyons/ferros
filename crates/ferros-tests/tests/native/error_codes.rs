@@ -411,7 +411,8 @@ fn frame_not_found_and_controller_stopped_are_typed_errors()
             "got {vars_err:?}"
         );
 
-        let controller = Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default());
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
         let requester = controller.requester();
         drop(controller);
         let stopped_err = requester

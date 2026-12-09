@@ -129,7 +129,7 @@ fn check_stack(dap: &mut DapClient, fixture: &Fixture, thread: i64) -> (Value, V
     let path = frame["source"]["path"].as_str().expect("a source path");
     assert!(path.ends_with("/fixtures/values_paths.rs"), "{frame}");
     assert_eq!(frame["source"]["name"], "values_paths.rs", "{frame}");
-    assert!(frame["instructionPointerReference"].as_str().unwrap().starts_with("0x"));
+    assert_dap_address(&frame["instructionPointerReference"]);
     let trace = ok(dap, "stackTrace", json!({"threadId": thread}));
     let frames = trace["stackFrames"].as_array().expect("stackFrames");
     assert_eq!(frames[1]["name"], format!("{FIXTURE}::main"), "the caller is main: {trace}");
@@ -178,13 +178,28 @@ fn check_locals(dap: &mut DapClient, scopes: &Value)
     assert_eq!(listing(&tail), "[998] = 998; [999] = 999");
 }
 
+/// #669: DAP's one address format: `0x` and 16 lowercase hex digits, zero-padded (JSON
+/// contract v1 never pads).
+fn assert_dap_address(value: &Value)
+{
+    let text = value.as_str().unwrap_or_else(|| panic!("not a string: {value}"));
+    let digits = text.strip_prefix("0x").unwrap_or_else(|| panic!("not 0x-prefixed: {text}"));
+    assert_eq!(digits.len(), 16, "DAP pads addresses to 16 digits: {text}");
+    assert!(
+        digits.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "{text}"
+    );
+}
+
 /// The Registers scopes of the innermost frame and its caller.
 fn check_registers(dap: &mut DapClient, scopes: &Value, frame: &Value, caller: &Value)
 {
     // The innermost frame's are the thread's, named as `registers` names them.
     let registers = variables(dap, &scope(scopes, "Registers")["variablesReference"], None);
-    let pc = named(&registers, "pc")["value"].as_str().expect("pc");
-    assert_eq!(pc, frame["instructionPointerReference"], "the frame's pc is the thread's");
+    let pc = &named(&registers, "pc")["value"];
+    assert_dap_address(pc);
+    assert_dap_address(&named(&registers, "sp")["value"]);
+    assert_eq!(pc, &frame["instructionPointerReference"], "the frame's pc is the thread's");
     named(&registers, "x0");
     named(&registers, "cpsr");
     // A caller's are the ones the unwind recovered.

@@ -1,5 +1,6 @@
 //! Process control: `run`, `continue`, `interrupt`, `kill`, `status`, `detach`, `quit`.
 
+use ferros_core::backend::ProcessGroup;
 use ferros_core::{DetachMode, ProcessOwnership, SessionState};
 use ferros_controller::ResumeMode;
 use ferros_protocol::ResponseData;
@@ -202,7 +203,15 @@ impl ReplCommand for Status
     }
 }
 
-/// `detach`: release an attached process and end the session.
+/// `detach`: release the process, launched or attached, and end the session.
+///
+/// One policy on every surface (#669): the REPL, `--json`, `ferros rpc` and DAP's
+/// `disconnect` with `terminateDebuggee: false` all release a launched program as well
+/// as an attached one, and it keeps running. Leaving it stopped (`--suspended`, DAP's
+/// `suspendDebuggee`) needs a program that survives ferros's exit stopped: an attached
+/// one, or a launch in a session of its own ([`ProcessGroup::NewSession`], as DAP
+/// launches). A CLI launch shares ferros's session, so once ferros exits the kernel
+/// would send its orphaned, stopped group `SIGHUP` and end it; that is refused.
 pub struct Detach;
 
 impl ReplCommand for Detach
@@ -214,15 +223,18 @@ impl ReplCommand for Detach
 
     fn summary(&self) -> &'static str
     {
-        "release an attached process and end the session ('--suspended' leaves it stopped)"
+        "release the process (launched or attached) and end the session ('--suspended' leaves it stopped)"
     }
 
     fn help(&self) -> &'static str
     {
-        "detach [--suspended]\n\nRestore every breakpoint's original bytes, release the attached process \
-         and end the session. The process keeps running, as after 'quit'. With --suspended it stays \
-         job-control stopped (state T) until something sends it SIGCONT (for example 'kill -CONT <pid>'). \
-         Only an attached process can be detached; a launched one is killed by 'kill' or 'quit'."
+        "detach [--suspended]\n\nRestore every breakpoint's original bytes, release the process and end \
+         the session. The process keeps running, whether it was attached or launched ('quit' kills a \
+         launched one instead). With --suspended it stays job-control stopped (state T) until \
+         something sends it SIGCONT (for example 'kill -CONT <pid>'); a program launched by the CLI \
+         shares ferros's session and would be ended by a hangup once ferros exits, so --suspended is \
+         refused for it. A launched program whose output ferros captured (--json, rpc, \
+         --capture-output) loses that pipe when ferros exits: its next write fails."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
@@ -240,9 +252,10 @@ impl ReplCommand for Detach
         let Some(pid) = status.pid else {
             return Err(CommandError::new(ErrorCode::NotAttached, "there is no process to detach"));
         };
-        if status.ownership != Some(ProcessOwnership::Attached) {
+        if mode == DetachMode::LeaveSuspended && !survives_stopped(&status) {
             return Err(CommandError::invalid(
-                "only an attached process can be detached ('kill' or 'quit' ends a launched one)",
+                "'detach --suspended' cannot leave this launched program stopped: it shares ferros's session, \
+                 so the hangup its stopped group gets when ferros exits would end it ('detach' lets it run on)",
             ));
         }
         if let Err(error) = ctx.controller().detach_with(mode) {
@@ -260,6 +273,19 @@ impl ReplCommand for Detach
             action,
             pid: Some(pid.raw()),
         }))
+    }
+}
+
+/// Whether the process stays stopped after ferros exits once detached with
+/// [`DetachMode::LeaveSuspended`]: an attached one, or a launch in a session of its own.
+fn survives_stopped(status: &ferros_controller::Status) -> bool
+{
+    match (status.ownership, &status.target) {
+        (Some(ProcessOwnership::Attached), _) => true,
+        (Some(ProcessOwnership::Launched), Some(Target::Launch(spec))) => {
+            spec.process_group == Some(ProcessGroup::NewSession)
+        }
+        _ => false,
     }
 }
 

@@ -295,10 +295,11 @@ pub enum QuitAction
 {
     /// The launched process was killed.
     Killed,
-    /// The attached process was detached and keeps running.
+    /// The process (attached, or launched and released by `detach`) was detached and
+    /// keeps running.
     Detached,
-    /// The attached process was detached and left job-control stopped (`detach
-    /// --suspended`); it runs again on `SIGCONT`.
+    /// The process was detached and left job-control stopped (`detach --suspended`); it
+    /// runs again on `SIGCONT`.
     DetachedSuspended,
     /// There was no process to release.
     None,
@@ -776,8 +777,13 @@ pub struct Globals
 }
 
 /// A page of a value's children (`value_children`, answering `expand_value`).
+///
+/// Named `ValueChildrenPage`, not `ValueChildren`, so it is not confused with
+/// [`ferros_core::values::ValueChildren`], which says that a node has children (their
+/// handle, kind and count) without holding any (#669). The wire `type` stays
+/// `value_children`: it comes from [`ResponseData::ValueChildren`](crate::ResponseData::ValueChildren).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ValueChildren
+pub struct ValueChildrenPage
 {
     /// The handle expanded.
     pub handle: u64,

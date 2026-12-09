@@ -265,6 +265,59 @@ fn disconnect_with_suspend_debuggee_leaves_a_launched_program_stopped()
     });
 }
 
+/// #669: the detach policy shared with `detach` in the REPL, `--json` and `ferros rpc`:
+/// `disconnect` with `terminateDebuggee: false` releases a launched, running program,
+/// which keeps running after the adapter exits and ends on its own once its exit gate
+/// opens.
+#[test]
+fn disconnect_without_terminate_leaves_a_launched_program_running()
+{
+    use std::time::Duration;
+
+    run(|t| {
+        let tag = t.tag();
+        let (_, gate) = t.scratch_file("ferros-dap-launch-detach", ".gate");
+        let gate_path = gate.to_str().expect("UTF-8 gate path").to_owned();
+        let mut dap = DapClient::start();
+
+        assert_eq!(dap.request("initialize", json!({"adapterID": "ferros"}))["success"], true);
+        let launch = dap.request(
+            "launch",
+            json!({
+                "program": fixture!("loop_counter").path(),
+                "args": ["0", "--exit-gate", gate_path, tag.as_str()],
+            }),
+        );
+        assert_eq!(launch["success"], true, "{launch}");
+        assert_eq!(dap.request("configurationDone", Value::Null)["success"], true);
+        dap.wait_event("continued");
+        let pids = harness::tagged_pids(tag.as_str());
+        assert_eq!(pids.len(), 1, "one launched program: {pids:?}");
+        let pid = pids[0];
+
+        let disconnect = dap.request("disconnect", json!({"terminateDebuggee": false}));
+        assert_eq!(disconnect["success"], true, "{disconnect}");
+        drop(dap);
+
+        for sample in 0..6 {
+            if sample != 0 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let state = harness::process_state(pid);
+            assert!(
+                !state.is_empty() && !state.starts_with('T') && !state.starts_with('Z'),
+                "the released program is not running (state {state:?})"
+            );
+        }
+        std::fs::write(&gate, b"exit\n").expect("open exit gate");
+        assert!(
+            harness::wait_until_gone(pid, Duration::from_secs(5)),
+            "the released program did not run on to its end (state {})",
+            harness::process_state(pid)
+        );
+    });
+}
+
 /// #609: when detach fails, `disconnect` with `terminateDebuggee: false` answers an error
 /// and keeps the session, so the launched program the client asked to keep is not killed
 /// on the way out. The program unmaps the page of a function holding a breakpoint, so

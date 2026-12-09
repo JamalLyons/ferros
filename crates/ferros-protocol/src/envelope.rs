@@ -15,7 +15,7 @@ use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
     FrameSelected, Globals, Help, ImagesList, Locals, Log, Memory, Output, OutputDropped, Print, Quit, RegisterSet, Started,
-    Status, ThreadSelected, ThreadsList, ValueChildren,
+    Status, ThreadSelected, ThreadsList, ValueChildrenPage,
 };
 use crate::stop::Stop;
 
@@ -205,7 +205,7 @@ pub enum ResponseData
     /// Statics.
     Globals(Globals),
     /// A page of a value's children.
-    ValueChildren(ValueChildren),
+    ValueChildren(ValueChildrenPage),
 }
 
 /// The answer to one command.

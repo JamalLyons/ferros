@@ -39,6 +39,15 @@
 //!   inlined callees (#586). `stackTrace` still lists every frame from the innermost, as
 //!   DAP has no field for a selected frame; a client that focuses the top frame shows the
 //!   innermost inlined callee, and its requests name frames by id.
+//!
+//! ## Addresses
+//!
+//! Every address this module writes (`instructionPointerReference`, a register's
+//! `value`) goes through [`address`]: `0x` and 16 lowercase hex digits, zero-padded, the
+//! fixed width DAP clients show in their disassembly and register views and the form the
+//! REPL's register and backtrace text uses. JSON contract v1 does not pad
+//! (`ferros_protocol::HexAddress`); one format per surface (#669). A value's own summary
+//! (a pointer printed as `0x...`) is the engine's text and is left as it is.
 
 use std::ops::Range;
 
@@ -166,7 +175,7 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
                 source: location.map(|location| Source::from_path(location.file.clone())),
                 line: location.and_then(|location| location.line).map_or(0, i64::from),
                 column: location.and_then(|location| location.column).map_or(0, i64::from),
-                instruction_pointer_reference: Some(format!("{:#018x}", frame.pc.value())),
+                instruction_pointer_reference: Some(address(frame.pc.value())),
                 presentation_hint: frame.symbol.is_none().then_some(StackFramePresentationHint::Subtle),
             }
         })
@@ -392,12 +401,19 @@ fn node_variable(server: &mut Server, node: ValueNode) -> Variable
     }
 }
 
+/// `value` as a DAP address: `0x` and 16 zero-padded lowercase hex digits (see
+/// [Addresses](self#addresses)).
+fn address(value: u64) -> String
+{
+    format!("{value:#018x}")
+}
+
 /// A register as a DAP variable (a leaf).
 fn register(name: impl Into<String>, value: u64) -> Variable
 {
     Variable {
         name: name.into(),
-        value: format!("{value:#018x}"),
+        value: address(value),
         type_name: None,
         variables_reference: 0,
         named_variables: None,

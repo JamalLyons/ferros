@@ -3,6 +3,10 @@
 //! Contract v1 writes addresses as lowercase `0x`-prefixed hex without zero padding (the
 //! `{:#x}` form), and writes [`FrameId`] (a `u128`, past JSON's exact integer range) the
 //! same way. Reading accepts upper- or lowercase digits after a `0x` prefix.
+//!
+//! Each surface has one address format (#669): JSON (`--json`, `ferros rpc`) never pads;
+//! DAP (`ferros dap`) and the REPL's register, memory and backtrace text pad to 16 digits
+//! (`0x0000000100003f40`), the fixed width a disassembly or register view lines up on.
 
 use std::fmt;
 

@@ -99,14 +99,14 @@ fn detach_cleanup_error_clears_session_but_ordinary_error_keeps_it_stopped()
 {
     use ferros_core::backend::BackendError;
     use ferros_core::backend::mock::MockCallKind;
-    use ferros_core::{BreakpointRequest, Session, SessionState};
+    use ferros_core::{Session, SessionState};
 
     for teardown in [false, true] {
         let mock = scripted_process();
         let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
         session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
         session
-            .add_breakpoint(BreakpointRequest::Software { address: BREAKPOINT })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
             .expect("breakpoint");
         let error = if teardown {
             BackendError::DetachCleanup("restore failed".into())
@@ -125,12 +125,12 @@ fn detach_cleanup_error_clears_session_but_ordinary_error_keeps_it_stopped()
             assert_eq!(session.pid(), None);
             assert_eq!(session.ownership(), None);
             assert_eq!(session.selected_thread(), None);
-            assert!(session.breakpoints().is_empty());
+            assert!(session.address_traps().is_empty());
             session.launch(&LaunchSpec::new("/bin/prog")).expect("reuse session");
         } else {
             assert_eq!(session.state(), SessionState::Stopped);
             assert_eq!(mock.state(), MockState::Stopped);
-            assert!(session.breakpoints().iter().all(|bp| !bp.enabled));
+            assert!(session.address_traps().iter().all(|bp| !bp.enabled));
             session.detach().expect("retry detach");
         }
     }
@@ -141,14 +141,14 @@ fn kill_cleanup_error_clears_session_but_ordinary_error_preserves_it()
 {
     use ferros_core::backend::BackendError;
     use ferros_core::backend::mock::MockCallKind;
-    use ferros_core::{BreakpointRequest, Session, SessionState};
+    use ferros_core::{Session, SessionState};
 
     for teardown in [false, true] {
         let mock = scripted_process();
         let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
         session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
         session
-            .add_breakpoint(BreakpointRequest::Software { address: BREAKPOINT })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
             .expect("breakpoint");
         let error = if teardown {
             BackendError::KillCleanup("reaping failed".into())
@@ -164,12 +164,12 @@ fn kill_cleanup_error_clears_session_but_ordinary_error_preserves_it()
             assert_eq!(session.ownership(), None);
             assert_eq!(session.selected_thread(), None);
             assert_eq!(session.last_stop(), None);
-            assert!(session.breakpoints().is_empty());
+            assert!(session.address_traps().is_empty());
             session.launch(&LaunchSpec::new("/bin/prog")).expect("reuse session");
         } else {
             assert_eq!(session.state(), SessionState::Stopped);
             assert_eq!(mock.state(), MockState::Stopped);
-            assert!(session.breakpoints().iter().all(|bp| bp.enabled));
+            assert!(session.address_traps().iter().all(|bp| bp.enabled));
             session.kill().expect("retry kill");
         }
     }

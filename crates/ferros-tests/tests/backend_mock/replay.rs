@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use ferros_core::backend::StopEvent;
 use ferros_core::backend::record::{ReplayBackend, ReplayError, ReplayHandle, Trace};
 use ferros_core::objfile::mock::MockObjectFormat;
-use ferros_core::{Address, BreakpointRequest, DebuggerError, LaunchSpec, Session, SessionState};
+use ferros_core::{Address, DebuggerError, LaunchSpec, Session, SessionState};
 
 #[path = "../replay_common/scenario.rs"]
 mod scenario;
@@ -58,9 +58,7 @@ fn replay_fails_clearly_when_the_session_strays_from_the_trace()
     let entry_pc = session.read_registers().expect("entry registers").pc;
     // The recording set its breakpoint at entry + 8; this one reads other memory.
     let error = session
-        .add_breakpoint(BreakpointRequest::Software {
-            address: Address::new(entry_pc.value() + 12),
-        })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(Address::new(entry_pc.value() + 12)))
         .expect_err("the trace has no read at entry + 12");
     let message = error.to_string();
     assert!(
@@ -69,7 +67,7 @@ fn replay_fails_clearly_when_the_session_strays_from_the_trace()
     );
     assert!(
         message.contains(&format!(
-            "replay diverged at call #4: the engine called read_memory({:#x}, 4), but the trace has read_memory({:#x}, 4)",
+            "replay diverged at call #7: the engine called read_memory({:#x}, 4), but the trace has read_memory({:#x}, 4)",
             entry_pc.value() + 12,
             entry_pc.value() + 8
         )),
@@ -78,7 +76,7 @@ fn replay_fails_clearly_when_the_session_strays_from_the_trace()
     drop(session);
     let finished = handle.finish().expect_err("a diverged replay does not finish");
     assert!(
-        matches!(finished, ReplayError::Diverged(ref divergence) if divergence.seq == 4),
+        matches!(finished, ReplayError::Diverged(ref divergence) if divergence.seq == 7),
         "{finished}"
     );
 }

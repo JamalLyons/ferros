@@ -27,7 +27,7 @@ fn resume_to_breakpoint_stop_follows_thread_and_counts_hit()
         .expect_resume(ResumeRequest::continue_all()),
     );
     let mut session = launched(&mock);
-    let id = session.add_breakpoint(software(BP)).expect("add");
+    let id = session.add_address_breakpoint(software(BP)).expect("add");
     assert_eq!(session.selected_thread(), Some(T1));
 
     session.resume().expect("resume");
@@ -44,7 +44,7 @@ fn resume_to_breakpoint_stop_follows_thread_and_counts_hit()
     assert_eq!(session.last_stop(), Some(&expected));
     assert_eq!(session.selected_thread(), Some(T2));
     assert_eq!(session.read_registers().expect("registers").pc, Address::new(BP));
-    assert_eq!(session.breakpoint_info(id).expect("info").hit_count, 1);
+    assert_eq!(session.address_breakpoint_info(id).expect("info").hit_count, 1);
 }
 
 #[test]
@@ -56,11 +56,11 @@ fn disabled_breakpoint_hit_is_not_counted()
         pc: Address::new(BP),
     }));
     let mut session = launched(&mock);
-    let id = session.add_breakpoint(software(BP)).expect("add");
-    session.disable_breakpoint(id).expect("disable");
+    let id = session.add_address_breakpoint(software(BP)).expect("add");
+    session.disable_address_breakpoint(id).expect("disable");
     session.resume().expect("resume");
     session.wait(None).expect("wait");
-    assert_eq!(session.breakpoint_info(id).expect("info").hit_count, 0);
+    assert_eq!(session.address_breakpoint_info(id).expect("info").hit_count, 0);
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn terminal_event_exits_clears_process_and_allows_relaunch()
     let mock = process();
     mock.script(MockStop::new(StopEvent::Killed { signal: 9 }));
     let mut session = launched(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP)).expect("add");
     session.resume().expect("resume");
     assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::Killed { signal: 9 }));
 
@@ -107,7 +107,7 @@ fn terminal_event_exits_clears_process_and_allows_relaunch()
     assert_eq!(session.selected_thread(), None);
     assert_eq!(session.last_stop(), Some(&StopEvent::Killed { signal: 9 }));
     // The traps went away with the process: the table is cleared.
-    assert!(session.breakpoints().is_empty());
+    assert!(session.address_traps().is_empty());
 
     assert_eq!(session.launch(&spec()).expect("relaunch"), ProcessId(42));
     assert_eq!(session.state(), SessionState::Stopped);
@@ -115,9 +115,9 @@ fn terminal_event_exits_clears_process_and_allows_relaunch()
     assert_eq!(session.selected_thread(), Some(T1));
     // The new breakpoint reads the bytes now in memory (the old trap, since the mock
     // keeps its memory across processes) and gets a fresh entry.
-    let id = session.add_breakpoint(software(BP2)).expect("add after relaunch");
-    assert_eq!(session.breakpoints().len(), 1);
-    assert_eq!(session.breakpoints()[0].id, id);
+    let id = session.add_address_breakpoint(software(BP2)).expect("add after relaunch");
+    assert_eq!(session.address_traps().len(), 1);
+    assert_eq!(session.address_traps()[0].id, id);
 }
 
 #[test]
@@ -135,8 +135,8 @@ fn resume_drains_pending_events_first()
         }),
     ]);
     let mut session = launched(&mock);
-    let first = session.add_breakpoint(software(BP)).expect("add");
-    let second = session.add_breakpoint(software(BP2)).expect("add");
+    let first = session.add_address_breakpoint(software(BP)).expect("add");
+    let second = session.add_address_breakpoint(software(BP2)).expect("add");
     session.resume().expect("resume");
     let event = session.wait(None).expect("wait").expect("event");
     assert_eq!(event.thread(), Some(T1));
@@ -150,8 +150,8 @@ fn resume_drains_pending_events_first()
     let event = session.wait(None).expect("wait").expect("event");
     assert_eq!(event.thread(), Some(T2));
     assert_eq!(session.selected_thread(), Some(T2));
-    assert_eq!(session.breakpoint_info(first).expect("info").hit_count, 1);
-    assert_eq!(session.breakpoint_info(second).expect("info").hit_count, 1);
+    assert_eq!(session.address_breakpoint_info(first).expect("info").hit_count, 1);
+    assert_eq!(session.address_breakpoint_info(second).expect("info").hit_count, 1);
 
     // Nothing pending now: resume reaches the backend.
     let _ = mock.take_calls();
@@ -207,7 +207,7 @@ fn resume_from_breakpoint_steps_over_the_trap()
     );
     mock.script(MockStop::new(StopEvent::Exited { code: 0 }).expect_resume(ResumeRequest::continue_all()));
     let mut session = launched(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP)).expect("add");
     session.resume().expect("resume");
     session.wait(None).expect("breakpoint stop");
     session.resume().expect("resume from the breakpoint");

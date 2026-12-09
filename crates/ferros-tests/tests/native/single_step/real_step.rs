@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use ferros_core::spi::Backend;
-use ferros_core::{Address, BreakpointRequest, ResumeRequest, StopEvent, ThreadAction, ThreadId};
+use ferros_core::{Address, ResumeRequest, StopEvent, ThreadAction, ThreadId};
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::arm64::{Flow, flow};
 use ferros_tests::control::ControlDir;
@@ -75,7 +75,7 @@ fn detach_cleanup_after_starting_step_releases_suspended_threads()
             session.attach(target.pid()).expect("attach");
             let address = marker_address(&mut session, &fixture, "step_site");
             let id = session
-                .add_breakpoint(BreakpointRequest::Software { address })
+                .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
                 .expect("breakpoint");
             control.release("run-0");
             session.resume().expect("resume");
@@ -83,7 +83,7 @@ fn detach_cleanup_after_starting_step_releases_suspended_threads()
                 Some(StopEvent::Breakpoint { thread, pc }) if pc == address => thread,
                 other => panic!("expected first worker breakpoint: {other:?}"),
             };
-            session.remove_breakpoint(id).expect("remove breakpoint");
+            session.delete_breakpoint(id).expect("remove breakpoint");
             let threads = session.threads().expect("threads");
             faults.pause_next_stop_publication();
             session.step_instruction(stepped).expect("start step");
@@ -285,7 +285,9 @@ fn late_real_internal_step_is_dropped_after_abandonment()
         let faults = debugger.reply_fault_injector();
         let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], debugger);
         let address = function_address(&mut d, &fixture, "tick");
-        let id = d.add_breakpoint(BreakpointRequest::Software { address }).expect("breakpoint");
+        let id = d
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
+            .expect("breakpoint");
         d.resume().expect("resume");
         assert!(
             matches!(d.wait(Some(STOP_TIMEOUT)).expect("breakpoint"), Some(StopEvent::Breakpoint { pc, .. }) if pc == address)
@@ -306,7 +308,7 @@ fn late_real_internal_step_is_dropped_after_abandonment()
             None,
             "abandoned internal SingleStep reached the caller"
         );
-        d.remove_breakpoint(id).expect("remove breakpoint");
+        d.delete_breakpoint(id).expect("remove breakpoint");
         d.resume().expect("continue");
         assert_eq!(d.wait(Some(Duration::from_millis(100))).expect("running"), None);
         d.interrupt().expect("interrupt");
@@ -329,7 +331,9 @@ fn event_batched_with_real_internal_step_is_reported_before_resume()
         let faults = debugger.reply_fault_injector();
         let mut d = t.launch_with_backend(&fixture, &[control.path().to_str().expect("path")], debugger);
         let address = marker_address(&mut d, &fixture, "step_site");
-        let id = d.add_breakpoint(BreakpointRequest::Software { address }).expect("breakpoint");
+        let id = d
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
+            .expect("breakpoint");
         control.release("run-0");
         d.resume().expect("run first worker");
         let stepped = match d.wait(Some(STOP_TIMEOUT)).expect("breakpoint") {
@@ -390,7 +394,7 @@ fn event_batched_with_real_internal_step_is_reported_before_resume()
             assert_eq!(pc_of(&mut d, id), pc, "thread ran while pending event was reported");
         }
         assert!(!control.path().join("done-0").exists(), "worker resumed past step_site");
-        d.remove_breakpoint(id).expect("remove breakpoint");
+        d.delete_breakpoint(id).expect("remove breakpoint");
     });
 }
 
@@ -407,7 +411,9 @@ fn retained_signal_survives_abandoned_real_step_over_or_is_explicitly_dropped()
             let faults = debugger.reply_fault_injector();
             let mut d = t.launch_with_backend(&fixture, &[control.path().to_str().expect("path")], debugger);
             let address = marker_address(&mut d, &fixture, "step_site");
-            let id = d.add_breakpoint(BreakpointRequest::Software { address }).expect("breakpoint");
+            let id = d
+                .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
+                .expect("breakpoint");
             control.release("run-0");
             d.resume().expect("run worker 0");
             let stepped = match d.wait(Some(STOP_TIMEOUT)).expect("breakpoint") {
@@ -440,7 +446,7 @@ fn retained_signal_survives_abandoned_real_step_over_or_is_explicitly_dropped()
             faults.release_stop_publication();
             wait_for_published_stop(&faults);
             assert_eq!(d.wait(Some(Duration::from_millis(100))).expect("late internal step"), None);
-            d.remove_breakpoint(id).expect("remove breakpoint");
+            d.delete_breakpoint(id).expect("remove breakpoint");
             if deliver {
                 d.resume_with_signal().expect("deliver carried worker signal");
             } else {
@@ -593,7 +599,7 @@ fn handler_return_reissues_a_real_peer_breakpoint_step()
             })
         );
         let saved = d.read_registers_for(handler).expect("interrupted registers");
-        d.add_breakpoint(BreakpointRequest::Software { address: saved.pc })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(saved.pc))
             .expect("return trap");
         d.resume_with_signal().expect("run to the handler breakpoint");
         assert!(matches!(d.wait(Some(STOP_TIMEOUT)).expect("handler stop"),
@@ -601,7 +607,7 @@ fn handler_return_reissues_a_real_peer_breakpoint_step()
         assert_eq!(d.breakpoint_hit().expect("handler hit").id, handler_breakpoint);
         d.delete_breakpoint(handler_breakpoint).expect("remove handler breakpoint");
 
-        d.add_breakpoint(BreakpointRequest::Software { address: peer_site })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(peer_site))
             .expect("peer breakpoint");
         control.release(&format!("run-{peer_slot}"));
         backend(&mut d)

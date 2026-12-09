@@ -86,7 +86,7 @@ fn next_over_a_call_never_stops_inside_it()
         d.step_over().expect("next over level_a");
         stepped(&mut d, thread);
         assert_eq!(line(&mut d), fixture.marker_line("after_calls"));
-        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
     });
 }
 
@@ -105,12 +105,7 @@ fn step_enters_the_callee_after_its_prologue()
         let entry = d
             .set_breakpoint(BreakpointLocation::Function("level_a".into()))
             .expect("entry");
-        let site = &d
-            .logical_breakpoints()
-            .iter()
-            .find(|bp| bp.id == entry)
-            .expect("breakpoint")
-            .sites[0];
+        let site = &d.breakpoints().iter().find(|bp| bp.id == entry).expect("breakpoint").sites[0];
         assert_eq!(pc, site.address, "same post-prologue pc as a function breakpoint");
     });
 }
@@ -130,7 +125,7 @@ fn step_into_stops_after_the_prologue(call: &'static str, inside: &'static str)
         let pc = d.read_registers().expect("registers").pc;
         let bp = d.set_breakpoint(location(&fixture, inside)).expect("callee line");
         let sites = &d
-            .logical_breakpoints()
+            .breakpoints()
             .iter()
             .find(|logical| logical.id == bp)
             .expect("breakpoint")
@@ -191,7 +186,7 @@ fn next_after_finish_skips_the_call_lines_second_site()
         let id = at(&mut d, &fixture, "call_add");
         let call_line = fixture.marker_line("call_add");
         let sites = d
-            .logical_breakpoints()
+            .breakpoints()
             .iter()
             .find(|breakpoint| breakpoint.id == id)
             .expect("call breakpoint")
@@ -211,7 +206,7 @@ fn next_after_finish_skips_the_call_lines_second_site()
         d.step_over().expect("next");
         stepped(&mut d, thread);
         assert_eq!(line(&mut d), fixture.marker_line("after_add"));
-        assert_eq!(d.logical_breakpoints()[0].hit_count, 1, "the second site was not a hit");
+        assert_eq!(d.breakpoints()[0].hit_count, 1, "the second site was not a hit");
     });
 }
 
@@ -263,7 +258,7 @@ fn next_stops_at_a_user_breakpoint_inside_the_call()
         let hit = d.breakpoint_hit().expect("user breakpoint hit");
         assert_eq!(hit.id, id);
         assert_eq!(hit.site.position.line, Some(fixture.marker_line("in_c")));
-        assert_eq!(d.breakpoints().len(), 1, "private return breakpoint leaked");
+        assert_eq!(d.address_traps().len(), 1, "private return breakpoint leaked");
     });
 }
 
@@ -327,14 +322,14 @@ fn signal_handler_return_does_not_count_the_step_resume_breakpoint()
         assert!(matches!(stop(&mut d), StopEvent::Signal { signal: 30, .. }));
         let pc = d.read_registers().expect("signal registers").pc;
         let id = d
-            .add_breakpoint(ferros_core::BreakpointRequest::Software { address: pc })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(pc))
             .expect("break at signal pc");
         let after = d.set_breakpoint(location(&fixture, "after_signal")).expect("after handler");
         d.resume_with_signal().expect("pass SIGUSR1 through step-resume");
         assert!(matches!(stop(&mut d), StopEvent::Breakpoint { .. }));
-        assert_eq!(d.breakpoint_info(id).expect("original breakpoint").hit_count, 0);
+        assert_eq!(d.breakpoint(id).expect("original breakpoint").hit_count, 0);
         assert_eq!(d.breakpoint_hit().expect("after handler hit").id, after);
-        d.remove_breakpoint(id).expect("remove original breakpoint");
+        d.delete_breakpoint(id).expect("remove original breakpoint");
         d.delete_breakpoint(after).expect("remove after breakpoint");
         d.resume().expect("finish");
         assert_eq!(stop(&mut d), StopEvent::Exited { code: 0 });
@@ -355,7 +350,7 @@ fn a_handler_stop_during_step_resume_does_not_count_the_return_as_a_hit()
         assert!(matches!(stop(&mut d), StopEvent::Signal { signal: 30, .. }));
         let pc = d.read_registers().expect("signal registers").pc;
         let id = d
-            .add_breakpoint(ferros_core::BreakpointRequest::Software { address: pc })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(pc))
             .expect("break at signal pc");
         let handler = d.set_breakpoint(location(&fixture, "in_handler")).expect("in handler");
         let after = d.set_breakpoint(location(&fixture, "after_signal")).expect("after handler");
@@ -365,8 +360,8 @@ fn a_handler_stop_during_step_resume_does_not_count_the_return_as_a_hit()
         d.resume().expect("let the handler return");
         assert!(matches!(stop(&mut d), StopEvent::Breakpoint { .. }));
         assert_eq!(d.breakpoint_hit().expect("after handler hit").id, after);
-        assert_eq!(d.breakpoint_info(id).expect("original breakpoint").hit_count, 0);
-        d.remove_breakpoint(id).expect("remove original breakpoint");
+        assert_eq!(d.breakpoint(id).expect("original breakpoint").hit_count, 0);
+        d.delete_breakpoint(id).expect("remove original breakpoint");
         d.delete_breakpoint(handler).expect("remove handler breakpoint");
         d.delete_breakpoint(after).expect("remove after breakpoint");
         d.resume().expect("finish");
@@ -394,9 +389,9 @@ fn next_over_a_call_that_unwinds_past_its_caller_stops_in_the_outer_frame()
             "stopped in a frame outer than middle ({after} >= {before} frames)"
         );
         assert!(
-            d.breakpoints().is_empty(),
+            d.address_traps().is_empty(),
             "private breakpoints leaked: {:?}",
-            d.breakpoints()
+            d.address_traps()
         );
         let at = d.set_breakpoint(location(&fixture, "after_catch")).expect("after catch");
         d.resume().expect("continue");
@@ -428,9 +423,9 @@ fn finish_from_a_frame_that_unwinds_stops_in_the_outer_frame()
             "stopped in a frame outer than middle ({after} vs {before} frames)"
         );
         assert!(
-            d.breakpoints().is_empty(),
+            d.address_traps().is_empty(),
             "private breakpoints leaked: {:?}",
-            d.breakpoints()
+            d.address_traps()
         );
     });
 }
@@ -480,7 +475,7 @@ fn next_over_recursion_ignores_deeper_frames_at_the_same_return_pc()
                 .count(),
             before
         );
-        assert!(d.breakpoints().is_empty());
+        assert!(d.address_traps().is_empty());
     });
 }
 
@@ -495,7 +490,7 @@ fn step_reports_a_user_breakpoint_on_the_callees_first_line()
         d.step_into().expect("step");
         assert!(matches!(stop(&mut d), StopEvent::Breakpoint { .. }));
         assert_eq!(d.breakpoint_hit().expect("callee hit").id, id);
-        assert_eq!(d.logical_breakpoints()[0].hit_count, 1);
+        assert_eq!(d.breakpoints()[0].hit_count, 1);
     });
 }
 
@@ -515,12 +510,12 @@ fn finish_reports_a_user_breakpoint_at_its_return_address()
             .return_address
             .expect("return pc");
         let id = d
-            .add_breakpoint(ferros_core::BreakpointRequest::Software { address })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("return breakpoint");
         d.step_out().expect("finish");
         assert!(matches!(stop(&mut d), StopEvent::Breakpoint { pc, .. } if pc == address));
-        assert_eq!(d.breakpoint_info(id).expect("user breakpoint").hit_count, 1);
-        assert!(d.breakpoint_info(id).expect("user breakpoint").enabled);
+        assert_eq!(d.breakpoint(id).expect("user breakpoint").hit_count, 1);
+        assert!(d.breakpoint(id).expect("user breakpoint").enabled);
     });
 }
 
@@ -555,7 +550,7 @@ fn next_holds_other_threads_even_when_their_pc_is_a_user_breakpoint()
             if *thread != main {
                 continue;
             }
-            d.add_breakpoint(ferros_core::BreakpointRequest::Software { address: registers.pc })
+            d.set_breakpoint(ferros_core::BreakpointLocation::Address(registers.pc))
                 .expect("peer breakpoint");
         }
         let thread = thread_before_step(&d);
@@ -735,7 +730,7 @@ fn next_over_a_call_that_joins_a_worker_stops_on_the_next_line()
         d.step_over().expect("next over the joined worker");
         stepped(&mut d, thread);
         assert_eq!(line(&mut d), fixture.marker_line("after_join"));
-        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
     });
 }
 
@@ -765,7 +760,7 @@ fn finish_out_of_a_call_that_joins_a_worker_returns_to_the_caller()
             );
             assert_eq!(line(&mut d), fixture.marker_line(call));
         }
-        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
     });
 }
 
@@ -788,7 +783,7 @@ fn scheduler_locking_keeps_a_joined_worker_suspended()
         );
         d.interrupt().expect("interrupt");
         assert!(matches!(stop(&mut d), StopEvent::Interrupted { .. }));
-        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
     });
 }
 
@@ -810,7 +805,7 @@ fn a_worker_breakpoint_during_next_is_reported()
         };
         assert_ne!(thread, main, "the breakpoint is the worker's");
         assert_eq!(d.breakpoint_hit().expect("user breakpoint hit").id, id);
-        assert_eq!(d.breakpoints().len(), 1, "private return breakpoint leaked");
+        assert_eq!(d.address_traps().len(), 1, "private return breakpoint leaked");
     });
 }
 
@@ -838,7 +833,7 @@ fn finish_ignores_another_thread_at_its_return_address()
             "stopped in the worker's hop: {names:?}"
         );
         assert_eq!(line(&mut d), fixture.marker_line("call_leaf"));
-        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
     });
 }
 
@@ -856,7 +851,7 @@ fn next_over_recursion_continues_after_a_peer_exits()
         d.step_over().expect("next over the recursive call");
         stepped(&mut d, thread);
         assert_eq!(line(&mut d), fixture.marker_line("after_recur"));
-        assert!(d.breakpoints().is_empty(), "private return breakpoint leaked");
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
     });
 }
 

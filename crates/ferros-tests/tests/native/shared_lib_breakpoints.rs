@@ -54,7 +54,7 @@ fn stops_in_the_library(fixture: &Fixture, d: &mut Debuggee, location: &Breakpoi
         .set_breakpoint(location.clone())
         .unwrap_or_else(|error| panic!("break {location}: {error}"));
     let sites = d
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .expect("the logical breakpoint")

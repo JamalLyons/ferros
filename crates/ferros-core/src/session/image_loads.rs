@@ -125,8 +125,8 @@ impl Session
                 match self.breakpoints.get(id) {
                     Some(entry) if entry.info.enabled => return Ok(()),
                     Some(_) => {
-                        self.enable_breakpoint(id)?;
-                        let has_enabled_logical = self.logical_breakpoint_at(target_address).is_some();
+                        self.enable_address_breakpoint(id)?;
+                        let has_enabled_logical = self.breakpoint_at(target_address).is_some();
                         let has_any_logical = self.logical.iter().any(|bp| bp.site_at(target_address).is_some());
                         if let Some(hook) = &mut self.image_load_hook {
                             if has_enabled_logical {
@@ -232,6 +232,6 @@ impl Session
             }
         });
         // If a user breakpoint or panic trap shares this address, let the caller handle it.
-        !(self.logical_breakpoint_at(address).is_some() || self.panic_trap_enabled_at(address))
+        !(self.breakpoint_at(address).is_some() || self.panic_trap_enabled_at(address))
     }
 }

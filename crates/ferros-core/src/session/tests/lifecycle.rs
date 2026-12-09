@@ -50,13 +50,13 @@ fn detach_restores_every_trap()
 {
     let mock = process();
     let mut session = launched(&mock);
-    let first = session.add_breakpoint(software(BP)).expect("add");
-    session.add_breakpoint(software(BP2)).expect("add");
-    let disabled = session.add_breakpoint(software(CODE)).expect("add");
-    session.disable_breakpoint(disabled).expect("disable");
+    let first = session.add_address_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP2)).expect("add");
+    let disabled = session.add_address_breakpoint(software(CODE)).expect("add");
+    session.disable_address_breakpoint(disabled).expect("disable");
     assert_eq!(peek(&mock, BP2), TRAP.to_vec());
-    assert_eq!(session.breakpoints().len(), 3);
-    assert_eq!(session.breakpoints()[0].id, first);
+    assert_eq!(session.address_traps().len(), 3);
+    assert_eq!(session.address_traps()[0].id, first);
 
     session.detach().expect("detach");
     assert_eq!(peek(&mock, BP), original(BP));
@@ -65,7 +65,7 @@ fn detach_restores_every_trap()
     assert_eq!(session.state(), SessionState::NotStarted);
     assert_eq!(session.pid(), None);
     assert_eq!(session.selected_thread(), None);
-    assert!(session.breakpoints().is_empty());
+    assert!(session.address_traps().is_empty());
     assert_eq!(mock.state(), MockState::NoProcess);
     assert_eq!(
         mock.calls().last(),
@@ -82,7 +82,7 @@ fn detach_keeps_the_process_when_a_restore_fails()
 {
     let mock = process();
     let mut session = launched(&mock);
-    let id = session.add_breakpoint(software(BP)).expect("add");
+    let id = session.add_address_breakpoint(software(BP)).expect("add");
     mock.fail_next(
         MockCallKind::WriteMemory,
         BackendError::Os {
@@ -97,7 +97,7 @@ fn detach_keeps_the_process_when_a_restore_fails()
     assert_eq!(session.state(), SessionState::Stopped);
     assert_eq!(mock.state(), MockState::Stopped);
     assert!(!mock.calls().contains(&MockCall::Detach(crate::backend::DetachMode::Resume)));
-    assert!(session.breakpoint_info(id).expect("still there").enabled);
+    assert!(session.address_breakpoint_info(id).expect("still there").enabled);
     assert_eq!(peek(&mock, BP), TRAP.to_vec());
 }
 
@@ -121,22 +121,24 @@ fn assert_all_refused(session: &mut Session, expect: fn(&DebuggerError) -> bool,
         ("read_memory", session.read_memory(a, 4).err()),
         ("write_memory", session.write_memory(a, &[0]).err()),
         ("memory_regions", session.memory_regions().err()),
-        ("add_breakpoint", session.add_breakpoint(software(BP)).err()),
+        ("add_breakpoint", session.add_address_breakpoint(software(BP)).err()),
         (
             "add_breakpoint(hardware)",
-            session.add_breakpoint(BreakpointRequest::Hardware { address: a }).err(),
+            session
+                .add_address_breakpoint(BreakpointRequest::Hardware { address: a })
+                .err(),
         ),
         (
             "remove_breakpoint",
-            session.remove_breakpoint(BreakpointId::from_raw(1)).err(),
+            session.remove_address_breakpoint(BreakpointId::from_raw(1)).err(),
         ),
         (
             "enable_breakpoint",
-            session.enable_breakpoint(BreakpointId::from_raw(1)).err(),
+            session.enable_address_breakpoint(BreakpointId::from_raw(1)).err(),
         ),
         (
             "disable_breakpoint",
-            session.disable_breakpoint(BreakpointId::from_raw(1)).err(),
+            session.disable_address_breakpoint(BreakpointId::from_raw(1)).err(),
         ),
         ("stack_trace", session.stack_trace(8).err()),
         ("symbolicate", session.symbolicate(a).err()),
@@ -157,10 +159,10 @@ fn calls_before_launch_are_not_attached_and_reach_no_backend()
     assert!(matches!(session.wait(Some(Duration::ZERO)), Err(DebuggerError::NotAttached)));
     assert!(matches!(session.wait(None), Err(DebuggerError::NotAttached)));
     assert!(matches!(
-        session.breakpoint_info(BreakpointId::from_raw(1)),
+        session.address_breakpoint_info(BreakpointId::from_raw(1)),
         Err(DebuggerError::NotAttached)
     ));
-    assert!(session.breakpoints().is_empty());
+    assert!(session.address_traps().is_empty());
     assert!(mock.calls().is_empty(), "{:?}", mock.calls());
     assert_eq!(session.state(), SessionState::NotStarted);
 }
@@ -170,7 +172,7 @@ fn calls_while_running_are_not_stopped_and_reach_no_backend()
 {
     let mock = process();
     let mut session = launched(&mock);
-    let id = session.add_breakpoint(software(BP)).expect("add");
+    let id = session.add_address_breakpoint(software(BP)).expect("add");
     session.resume().expect("resume");
     assert_eq!(session.state(), SessionState::Running);
     let _ = mock.take_calls();
@@ -179,7 +181,7 @@ fn calls_while_running_are_not_stopped_and_reach_no_backend()
     assert!(matches!(session.launch(&spec()), Err(DebuggerError::AlreadyAttached)));
     assert!(matches!(session.attach(ProcessId(5)), Err(DebuggerError::AlreadyAttached)));
     // Reading the table is fine while running.
-    assert!(session.breakpoint_info(id).expect("info").enabled);
+    assert!(session.address_breakpoint_info(id).expect("info").enabled);
     assert!(mock.calls().is_empty(), "{:?}", mock.calls());
     assert_eq!(session.state(), SessionState::Running);
 

@@ -510,7 +510,7 @@ fn held_signal_survives_a_forwarding_resume_whose_task_resume_fails()
             ));
         }
         let hits = |d: &Session| {
-            d.logical_breakpoints()
+            d.breakpoints()
                 .iter()
                 .find(|bp| bp.id == handler)
                 .expect("handler breakpoint")
@@ -633,7 +633,7 @@ fn forwarding_resume_reports_an_unacknowledged_continue_once_from_wait()
         }
         assert_eq!((errors, hits), (1, 1));
         let count = d
-            .logical_breakpoints()
+            .breakpoints()
             .iter()
             .find(|bp| bp.id == handler)
             .expect("handler breakpoint")
@@ -712,7 +712,7 @@ fn restore_failure_is_reported_after_detach_and_session_can_be_reused()
         assert_eq!(d.state(), SessionState::NotStarted);
         assert_eq!(d.session().pid(), None);
         assert_eq!(d.ownership(), None);
-        assert!(d.breakpoints().is_empty());
+        assert!(d.address_traps().is_empty());
         // The guard retains the detached child's reaping claim independently of a
         // later process being launched in the same Session.
         d.launch(&LaunchSpec::new(fixture!("hello").path())).expect("reuse session");

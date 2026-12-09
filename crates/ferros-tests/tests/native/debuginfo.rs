@@ -16,8 +16,8 @@ use ferros_core::objfile::{
 };
 use ferros_core::symbols::{BinaryImage, ImageDescriptor};
 use ferros_core::{
-    Address, BreakpointLocation, BreakpointRequest, BuildId, BuildIdentity, DebuggerError, LaunchSpec, Registers, Session,
-    StopEvent, SymbolCache, ThreadId,
+    Address, BreakpointLocation, BuildId, BuildIdentity, DebuggerError, LaunchSpec, Registers, Session, StopEvent,
+    SymbolCache, ThreadId,
 };
 use ferros_macos::{DebugInfoOptions, MacOSBackend, MacOSRuntime, MachOFormat};
 use ferros_tests::stripped::StrippedFixture;
@@ -1017,7 +1017,7 @@ fn two_aslr_launches_symbolicate_and_report_dyld_libraries()
             let mut debuggee = t.launch(&fixture);
             let address = function_address(&mut debuggee, &fixture, "level_c");
             debuggee
-                .add_breakpoint(BreakpointRequest::Software { address })
+                .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
                 .expect("breakpoint before dyld initializes");
             debuggee.resume().expect("resume");
             assert!(matches!(
@@ -1237,7 +1237,7 @@ fn stop_in_unwind_only_callee(d: &mut Session, fixture: &Fixture) -> (Address, A
         })
         .map(|call| Address::new(call.value() + 4))
         .expect("the caller's `bl`");
-    d.add_breakpoint(BreakpointRequest::Software { address: stop })
+    d.set_breakpoint(ferros_core::BreakpointLocation::Address(stop))
         .expect("break on the callee's nop");
     d.resume().expect("resume");
     let thread = match d.wait(Some(Duration::from_secs(10))).expect("wait") {
@@ -1342,7 +1342,7 @@ fn cached_stack_trace_picks_up_a_late_companion_in_the_same_stop()
             .expect("mapping")
             .runtime_address(file)
             .expect("runtime address of main");
-        d.add_breakpoint(BreakpointRequest::Software { address: entry })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(entry))
             .expect("break on main");
         d.resume().expect("resume");
         let thread = match d.wait(Some(Duration::from_secs(10))).expect("wait") {
@@ -1395,9 +1395,10 @@ fn late_companion_repairs_the_same_session_lookup()
         // companion, since reopening the executable for its unwind tables would fail.
         fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o000)).expect("make executable unreadable");
         assert!(fs::read(fixture.path()).is_err(), "executable is still readable");
-        d.set_breakpoint(location)
+        let id = d
+            .set_breakpoint(location)
             .expect("retry the source lookup in the same session");
-        let site = &d.logical_breakpoints()[0].sites[0];
+        let site = &d.breakpoint(id).expect("breakpoint").sites[0];
         assert_eq!(site.position.line, Some(line));
         let address = site.address;
         assert!(d.symbolicate(address).expect("symbolicate repaired lookup").is_some());
@@ -1472,12 +1473,13 @@ fn failed_debug_retry_keeps_unwind_data_for_live_executable()
         fs::rename(replacement, &companion).expect("replace the malformed companion");
 
         let line = original.marker_line("frameless_done");
-        d.set_breakpoint(BreakpointLocation::Line {
-            file: "frameless_stack.rs".into(),
-            line,
-        })
-        .expect("reload DWARF independently of the executable");
-        let site = &d.logical_breakpoints()[0].sites[0];
+        let id = d
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "frameless_stack.rs".into(),
+                line,
+            })
+            .expect("reload DWARF independently of the executable");
+        let site = &d.breakpoint(id).expect("breakpoint").sites[0];
         assert_eq!(site.position.line, Some(line));
         let address = site.address;
         assert!(d.symbolicate(address).expect("symbolicate main").is_some());

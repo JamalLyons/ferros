@@ -219,19 +219,22 @@ impl Session
                         // Re-enable if a failed detach disabled traps without clearing the
                         // process, recomputing owner from current logical breakpoints so
                         // disarm never leaves a trap armed for a disabled user breakpoint.
-                        self.enable_breakpoint(id)?;
-                        let has_enabled_logical = self.logical_breakpoint_at(address).is_some();
+                        let was_private = matches!(self.panic_hooks.hooks[pos].owner, SiteOwner::Private);
+                        self.enable_address_breakpoint(id)?;
+                        let has_enabled_logical = self.breakpoint_at(address).is_some();
                         let has_any_logical = self.logical.iter().any(|bp| bp.site_at(address).is_some());
                         let owner = &mut self.panic_hooks.hooks[pos].owner;
                         if has_enabled_logical {
                             *owner = SiteOwner::User;
-                        } else if has_any_logical || !matches!(owner, SiteOwner::Private) {
+                        } else if has_any_logical || !was_private {
                             *owner = SiteOwner::Disabled;
+                        } else {
+                            *owner = SiteOwner::Private;
                         }
                     }
                     None => {
-                        // The address entry was removed (e.g. via `remove_breakpoint`);
-                        // re-take the site and record its new id and owner.
+                        // The address entry was removed; re-take the site and record its
+                        // new id and owner.
                         let (new_id, new_owner) = self.take_site(address)?;
                         let hook = &mut self.panic_hooks.hooks[pos];
                         hook.id = new_id;

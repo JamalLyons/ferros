@@ -81,7 +81,7 @@ fn library_listed_first_is_not_the_breakpoint_target()
         .set_breakpoint(BreakpointLocation::Function("main_only".into()))
         .expect("main_only resolves in the executable listed second");
     let sites = &session
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .expect("the logical breakpoint")
@@ -128,7 +128,7 @@ fn a_multi_site_breakpoint_enumerates_images_once()
         .set_breakpoint(BreakpointLocation::Function("multi".into()))
         .expect("multi-site breakpoint");
     let breakpoint = session
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .expect("the logical breakpoint");

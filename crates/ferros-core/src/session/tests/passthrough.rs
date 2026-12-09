@@ -37,13 +37,13 @@ fn backend_mut_bypasses_the_table()
 {
     let mock = process();
     let mut session = launched(&mock);
-    let id = session.add_breakpoint(software(BP)).expect("add");
+    let id = session.add_address_breakpoint(software(BP)).expect("add");
     session
         .backend_mut()
         .write_memory(Address::new(BP), &original(BP))
         .expect("raw write");
     // The table still believes the trap is inserted.
-    assert!(session.breakpoint_info(id).expect("info").enabled);
+    assert!(session.address_breakpoint_info(id).expect("info").enabled);
     assert_eq!(session.backend().architecture(), Architecture::Arm64);
 }
 
@@ -53,6 +53,6 @@ fn read_memory_hides_trap_bytes()
 {
     let mock = process();
     let mut session = launched(&mock);
-    session.add_breakpoint(software(BP)).expect("add");
+    session.add_address_breakpoint(software(BP)).expect("add");
     assert_eq!(session.read_memory(Address::new(BP), 4).expect("read"), original(BP));
 }

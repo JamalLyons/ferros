@@ -137,7 +137,7 @@ fn a_multi_site_line_breakpoint_enumerates_images_once()
         })
         .expect("multi-site line breakpoint");
     let sites = session
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .expect("the logical breakpoint")
@@ -192,7 +192,7 @@ fn pending_line_breakpoint_resolves_in_the_main_executable_listed_after_a_librar
         .expect("pending line breakpoint");
     let breakpoint = |session: &Session| {
         session
-            .logical_breakpoints()
+            .breakpoints()
             .iter()
             .find(|breakpoint| breakpoint.id == id)
             .expect("the logical breakpoint")
@@ -242,7 +242,7 @@ fn two_images_marked_main_executable_are_reported()
     session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
 
     let reason = session
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == pending)
         .and_then(|breakpoint| breakpoint.pending.clone())
@@ -384,7 +384,7 @@ fn a_line_only_a_library_has_resolves_there_and_names_it()
         })
         .expect("line in the library");
     let sites = session
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .expect("the logical breakpoint")
@@ -402,7 +402,7 @@ fn a_line_only_a_library_has_resolves_there_and_names_it()
         })
         .expect("line in the executable");
     let site = &session
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .expect("the logical breakpoint")
@@ -437,7 +437,7 @@ fn a_file_name_two_images_spell_differently_is_ambiguous()
         })
         .expect("the library's file by a longer suffix");
     let site = &session
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .expect("the logical breakpoint")

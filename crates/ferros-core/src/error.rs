@@ -146,22 +146,15 @@ pub enum DebuggerError
     /// ## Example
     ///
     /// ```rust,no_run
-    /// use ferros_core::Session;
-    /// use ferros_core::breakpoints::BreakpointRequest;
     /// use ferros_core::error::DebuggerError;
-    /// use ferros_core::types::Address;
-    /// # fn example(session: &mut Session) -> ferros_core::Result<()> {
+    /// # fn handle(result: ferros_core::Result<()>) -> ferros_core::Result<()> {
     ///
-    /// # let address = Address::from(0x1000);
-    /// let breakpoint_id = match session.add_breakpoint(BreakpointRequest::Hardware { address }) {
+    /// match result {
     ///     Err(DebuggerError::ResourceExhausted(msg)) => {
-    ///         println!("Hardware breakpoint limit reached: {}", msg);
-    ///         // Try software breakpoint instead
-    ///         session.add_breakpoint(BreakpointRequest::Software { address })?
+    ///         println!("Resource limit reached: {}", msg);
     ///     }
-    ///     Ok(id) => id,
-    ///     Err(e) => return Err(e),
-    /// };
+    ///     other => return other,
+    /// }
     /// # Ok(())
     /// # }
     /// ```

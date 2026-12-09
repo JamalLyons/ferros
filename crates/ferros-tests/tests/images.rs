@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use ferros_core::{Address, BreakpointRequest, StopEvent};
+use ferros_core::{Address, StopEvent};
 use ferros_macos::images::{
     invalidate_mapped_uuid_cache, mapped_uuid_header_reads, reread_mapped_uuids, reset_mapped_uuid_header_reads,
     without_mapped_uuid_reads,
@@ -27,7 +27,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 fn run_to(session: &mut harness::Debuggee, address: Address)
 {
     session
-        .add_breakpoint(BreakpointRequest::Software { address })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
         .unwrap_or_else(|err| panic!("add_breakpoint at {address}: {err}"));
     session.resume().expect("resume");
     match session.wait(Some(STOP_TIMEOUT)).expect("wait") {

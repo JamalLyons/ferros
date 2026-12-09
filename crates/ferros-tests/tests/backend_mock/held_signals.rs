@@ -135,13 +135,12 @@ fn source_step_register_failure_still_delivers_the_signal()
 #[test]
 fn failed_final_continue_retries_only_the_signal_for_the_suspended_thread()
 {
-    use ferros_core::BreakpointRequest;
     use ferros_core::backend::ThreadAction;
 
     let (mock, mut session, second) = defer_simultaneous_signal_stops();
     assert_eq!(session.wait(None).expect("wait"), Some(second));
     session
-        .add_breakpoint(BreakpointRequest::Software { address: BREAKPOINT })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
         .expect("breakpoint at the first thread's pc");
     session.resume_with_signal().expect("start the first thread's handler");
     let handler = ResumeRequest::all(ThreadAction::Suspend)
@@ -249,7 +248,7 @@ fn plain_resume_drops_the_suspended_peers_signal_before_step_over()
     let (mock, mut session, second) = defer_simultaneous_signal_stops();
     assert_eq!(session.wait(None).expect("wait"), Some(second));
     session
-        .add_breakpoint(ferros_core::BreakpointRequest::Software { address: BREAKPOINT })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
         .expect("breakpoint at the first thread's pc");
     let interrupted = StopEvent::Interrupted { thread: Some(THREAD) };
     mock.script(
@@ -300,7 +299,7 @@ fn forwarding_discards_the_signal_of_a_departed_thread()
     let (mock, mut session, second) = defer_simultaneous_signal_stops();
     assert_eq!(session.wait(None).expect("wait"), Some(second));
     session
-        .add_breakpoint(ferros_core::BreakpointRequest::Software { address: BREAKPOINT })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
         .expect("breakpoint at the first thread's pc");
     let stop = StopEvent::Interrupted { thread: Some(THREAD) };
     mock.script(

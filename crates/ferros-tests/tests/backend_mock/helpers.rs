@@ -172,7 +172,7 @@ pub(crate) fn step_out_interrupted_at_return_trap(mock: &MockBackend, session: &
     );
     // The step is over: its private trap is gone, but its exception is still queued.
     assert_eq!(mock.peek_memory(BREAKPOINT, 4), Ok(vec![0x1F; 4]));
-    assert!(session.breakpoints().iter().all(|bp| bp.address != BREAKPOINT));
+    assert!(session.address_traps().iter().all(|bp| bp.address != BREAKPOINT));
     assert!(mock.pending_len() > 0);
 }
 
@@ -202,9 +202,8 @@ pub(crate) const INTERRUPTED: Address = Address::new(0x1000);
 pub(crate) fn handler_stopped_in_its_handler(
     mock: &MockBackend,
     session: &mut Session,
-) -> (ferros_core::BreakpointId, ferros_core::Registers)
+) -> (ferros_core::LogicalBreakpointId, ferros_core::Registers)
 {
-    use ferros_core::BreakpointRequest;
     use ferros_core::backend::ThreadAction;
 
     let in_handler = INTERRUPTED + 32;
@@ -224,10 +223,10 @@ pub(crate) fn handler_stopped_in_its_handler(
     session.resume().expect("run to the signal");
     assert!(matches!(session.wait(None).expect("wait"), Some(StopEvent::Signal { .. })));
     let id = session
-        .add_breakpoint(BreakpointRequest::Software { address: INTERRUPTED })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(INTERRUPTED))
         .expect("breakpoint at the signal pc");
     let handler_bp = session
-        .add_breakpoint(BreakpointRequest::Software { address: in_handler })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(in_handler))
         .expect("breakpoint in the handler");
     let mut handler_registers = registers.clone();
     handler_registers.pc = in_handler;
@@ -249,7 +248,7 @@ pub(crate) fn handler_stopped_in_its_handler(
         session.wait(None).expect("wait"),
         Some(StopEvent::Breakpoint { pc, .. }) if pc == in_handler
     ));
-    session.remove_breakpoint(handler_bp).expect("remove the handler breakpoint");
+    session.delete_breakpoint(handler_bp).expect("remove the handler breakpoint");
     (id, registers)
 }
 

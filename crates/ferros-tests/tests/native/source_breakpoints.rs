@@ -73,7 +73,7 @@ fn continue_to_hit(session: &mut Session) -> BreakpointHit
 fn sites(session: &Session, id: LogicalBreakpointId) -> Vec<ferros_core::BreakpointSite>
 {
     session
-        .logical_breakpoints()
+        .breakpoints()
         .iter()
         .find(|breakpoint| breakpoint.id == id)
         .expect("the breakpoint")
@@ -126,7 +126,7 @@ fn file_line_breakpoint_hits_on_every_iteration()
             let hit = continue_to_hit(&mut d);
             assert_eq!(hit.id, id);
             assert_eq!(hit.site, site, "iteration {iteration}");
-            assert_eq!(d.logical_breakpoints()[0].hit_count, iteration);
+            assert_eq!(d.breakpoints()[0].hit_count, iteration);
         }
         d.resume().expect("resume after the last hit");
         let end = d.wait(Some(STOP_TIMEOUT)).expect("wait for exit");
@@ -177,15 +177,15 @@ fn generic_function_stops_at_both_instantiations()
         let mut hit_addresses = vec![continue_to_hit(&mut d).site.address, continue_to_hit(&mut d).site.address];
         hit_addresses.sort_unstable();
         assert_eq!(hit_addresses, sites.iter().map(|site| site.address).collect::<Vec<_>>());
-        assert_eq!(d.logical_breakpoints()[0].hit_count, 2);
-        assert_eq!(d.logical_breakpoints().len(), 1);
+        assert_eq!(d.breakpoints()[0].hit_count, 2);
+        assert_eq!(d.breakpoints().len(), 1);
 
         // Disable and delete act on both sites at once.
-        d.disable_logical_breakpoint(id).expect("disable");
-        assert!(d.breakpoints().iter().all(|info| !info.enabled));
+        d.disable_breakpoint(id).expect("disable");
+        assert!(d.address_traps().iter().all(|info| !info.enabled));
         d.delete_breakpoint(id).expect("delete");
+        assert_eq!(d.address_traps().len(), 0);
         assert_eq!(d.breakpoints().len(), 0);
-        assert_eq!(d.logical_breakpoints().len(), 0);
     });
 }
 
@@ -252,7 +252,7 @@ fn lookup_errors_are_typed_and_leave_the_session_usable()
             })
             .expect("unknown file stays pending");
         let pending_bp = d
-            .logical_breakpoints()
+            .breakpoints()
             .iter()
             .find(|bp| bp.id == pending_id)
             .expect("pending breakpoint");
@@ -289,8 +289,8 @@ fn lookup_errors_are_typed_and_leave_the_session_usable()
                 other => panic!("{shown}: unexpected {other:?}"),
             }
         }
-        assert_eq!(d.logical_breakpoints().len(), 0);
         assert_eq!(d.breakpoints().len(), 0);
+        assert_eq!(d.address_traps().len(), 0);
 
         // The session still works: a good breakpoint is set and hit.
         let id = set(&mut d, function("Counter::bump"));
@@ -387,7 +387,7 @@ fn breakpoint_set_before_launch_is_resolved_at_entry()
         let tag = t.tag();
         let mut session = ferros_macos::new_session().expect("backend");
         let id = set(&mut session, function("tick"));
-        assert!(session.logical_breakpoints()[0].pending.is_some());
+        assert!(session.breakpoints()[0].pending.is_some());
         assert_eq!(sites(&session, id).len(), 0);
         assert!(matches!(
             session.set_breakpoint(BreakpointLocation::Address(ferros_core::Address::new(0x1000))),
@@ -396,7 +396,7 @@ fn breakpoint_set_before_launch_is_resolved_at_entry()
 
         launch_tagged(&mut session, &fixture, &tag);
         assert_eq!(session.state(), SessionState::Stopped);
-        let breakpoint = session.logical_breakpoints()[0].clone();
+        let breakpoint = session.breakpoints()[0].clone();
         assert_eq!(breakpoint.pending, None, "{breakpoint:?}");
         assert_eq!(breakpoint.sites.len(), 1);
         let hit = continue_to_hit(&mut session);
@@ -408,7 +408,7 @@ fn breakpoint_set_before_launch_is_resolved_at_entry()
 
         // The breakpoint outlives the process and is resolved again in the next one.
         session.kill().expect("kill");
-        assert!(session.logical_breakpoints()[0].pending.is_some());
+        assert!(session.breakpoints()[0].pending.is_some());
         launch_tagged(&mut session, &fixture, &tag);
         assert_eq!(continue_to_hit(&mut session).id, id);
         session.kill().expect("kill");
@@ -551,14 +551,14 @@ fn shared_site_is_released_by_the_last_delete()
         let by_name = set(&mut d, function("level_c"));
         let by_path = set(&mut d, function(&qualified(&fixture, "level_c")));
         assert_eq!(sites(&d, by_name), sites(&d, by_path));
-        assert_eq!(d.breakpoints().len(), 1);
+        assert_eq!(d.address_traps().len(), 1);
         let [site] = sites(&d, by_name).try_into().expect("one site");
         let original = d.read_memory(site.address, 4).expect("session read before disabling");
         assert_eq!(raw_bytes(&mut d, site.address), TRAP, "armed trap");
-        d.disable_logical_breakpoint(by_name).expect("disable");
+        d.disable_breakpoint(by_name).expect("disable");
         // The other owner still wants the trap: it stays enabled and the raw bytes stay armed.
         let enabled = |d: &Session, id| {
-            d.logical_breakpoints()
+            d.breakpoints()
                 .iter()
                 .find(|breakpoint| breakpoint.id == id)
                 .expect("the breakpoint")
@@ -571,8 +571,8 @@ fn shared_site_is_released_by_the_last_delete()
             TRAP,
             "trap released while another owner is enabled"
         );
-        assert_eq!(d.breakpoints().len(), 1, "the shared trap entry stays");
-        d.disable_logical_breakpoint(by_path).expect("disable");
+        assert_eq!(d.address_traps().len(), 1, "the shared trap entry stays");
+        d.disable_breakpoint(by_path).expect("disable");
         assert_ne!(
             raw_bytes(&mut d, site.address),
             TRAP,
@@ -581,7 +581,7 @@ fn shared_site_is_released_by_the_last_delete()
         assert_eq!(raw_bytes(&mut d, site.address), original, "original instruction restored");
         d.delete_breakpoint(by_name).expect("delete");
         d.delete_breakpoint(by_path).expect("delete");
-        assert_eq!(d.breakpoints().len(), 0);
+        assert_eq!(d.address_traps().len(), 0);
 
         let again = set(&mut d, function("level_c"));
         assert_eq!(continue_to_hit(&mut d).id, again);
@@ -652,11 +652,11 @@ fn breakpoint_set_before_attach_is_resolved_at_attach()
         let target = t.spawn(&fixture, &[LONG_LOOP]);
         let mut session = new_session();
         let id = set(&mut session, function("tick"));
-        assert!(session.logical_breakpoints()[0].pending.is_some());
+        assert!(session.breakpoints()[0].pending.is_some());
 
         session.attach(target.pid()).expect("attach");
         assert_eq!(session.state(), SessionState::Stopped);
-        let breakpoint = session.logical_breakpoints()[0].clone();
+        let breakpoint = session.breakpoints()[0].clone();
         assert_eq!(breakpoint.pending, None, "{breakpoint:?}");
         assert_eq!(breakpoint.sites.len(), 1, "{breakpoint:?}");
 
@@ -686,7 +686,7 @@ fn source_breakpoint_survives_detach_and_reattach()
 
         session.detach().expect("detach");
         assert_eq!(session.state(), SessionState::NotStarted);
-        let breakpoint = session.logical_breakpoints()[0].clone();
+        let breakpoint = session.breakpoints()[0].clone();
         assert!(breakpoint.pending.is_some(), "{breakpoint:?}");
         assert!(breakpoint.sites.is_empty(), "{breakpoint:?}");
         assert!(breakpoint.enabled);
@@ -695,12 +695,12 @@ fn source_breakpoint_survives_detach_and_reattach()
         assert_eq!(target.try_wait().expect("try_wait"), None, "the process ended");
 
         session.attach(target.pid()).expect("attach again");
-        let breakpoint = session.logical_breakpoints()[0].clone();
+        let breakpoint = session.breakpoints()[0].clone();
         assert_eq!(breakpoint.pending, None, "{breakpoint:?}");
         assert_eq!(breakpoint.sites, vec![site.clone()], "same address in the same process");
         let hit = continue_to_hit(&mut session);
         assert_eq!(hit.id, id);
         assert_eq!(hit.site, site);
-        assert_eq!(session.logical_breakpoints()[0].hit_count, 2);
+        assert_eq!(session.breakpoints()[0].hit_count, 2);
     });
 }

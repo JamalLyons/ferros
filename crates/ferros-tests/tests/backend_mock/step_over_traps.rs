@@ -7,7 +7,7 @@ use ferros_core::backend::{LaunchSpec, LoadedImage, ResumeRequest, StopEvent};
 use ferros_core::objfile::mock::MockObjectFormat;
 use ferros_core::spi::Backend;
 use ferros_core::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
-use ferros_core::{BackendResult, BreakpointRequest, Session, SessionState, arch};
+use ferros_core::{BackendResult, Session, SessionState, arch};
 
 use crate::helpers::*;
 
@@ -47,7 +47,7 @@ fn step_over_process(two_sites: bool, trap: PeerTrap) -> (MockBackend, Session)
     }
     for address in sites {
         session
-            .add_breakpoint(BreakpointRequest::Software { address })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("breakpoint");
     }
     let _ = mock.take_calls();
@@ -172,7 +172,7 @@ fn wait_uses_the_remaining_timeout_after_a_stale_single_step()
     let mut session = Session::new(Box::new(DelayedStep(mock.clone())), MockObjectFormat::shared());
     session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
     session
-        .add_breakpoint(BreakpointRequest::Software { address: BREAKPOINT })
+        .set_breakpoint(ferros_core::BreakpointLocation::Address(BREAKPOINT))
         .expect("breakpoint");
 
     let interrupted = StopEvent::Interrupted { thread: None };
@@ -220,7 +220,7 @@ fn step_over_drops_a_stale_trap_stop_reported_with_its_internal_step()
         "the final continue was issued"
     );
     assert_eq!(mock.peek_memory(BREAKPOINT, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
-    assert_eq!(session.breakpoints()[0].hit_count, 0);
+    assert_eq!(session.address_traps()[0].hit_count, 0);
     assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::Exited { code: 0 }));
     assert_eq!(mock.script_len(), 0);
 }
@@ -286,7 +286,7 @@ fn step_over_drops_a_stale_trap_stop_that_refuses_its_next_step()
     for address in [BREAKPOINT, SECOND_SITE] {
         assert_eq!(mock.peek_memory(address, 4), Ok(arch::Arm64::TRAP_INSTRUCTION.to_vec()));
     }
-    assert!(session.breakpoints().iter().all(|info| info.hit_count == 0));
+    assert!(session.address_traps().iter().all(|info| info.hit_count == 0));
     assert_eq!(session.wait(None).expect("wait"), Some(StopEvent::Exited { code: 0 }));
     assert_eq!(mock.script_len(), 0);
 }

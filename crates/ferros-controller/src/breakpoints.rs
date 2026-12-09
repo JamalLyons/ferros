@@ -241,8 +241,8 @@ pub(super) fn apply(session: &mut Session, request: Request) -> Result<Response>
                 .map(Response::Breakpoint)
         }
         Request::DeleteBreakpoint(id) => session.delete_breakpoint(id).map(|()| Response::Done),
-        Request::EnableBreakpoint(id) => session.enable_logical_breakpoint(id).map(|()| Response::Done),
-        Request::DisableBreakpoint(id) => session.disable_logical_breakpoint(id).map(|()| Response::Done),
+        Request::EnableBreakpoint(id) => session.enable_breakpoint(id).map(|()| Response::Done),
+        Request::DisableBreakpoint(id) => session.disable_breakpoint(id).map(|()| Response::Done),
         Request::SetBreakOnPanic(enabled) => session.set_break_on_panic(enabled).map(|()| Response::Done),
         Request::EditBreakpoints { delete, add } => {
             let deleted = delete

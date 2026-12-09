@@ -7,7 +7,7 @@
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
-use ferros_core::{Address, BreakpointRequest, FaultKind, ResumeRequest, SessionState, StopEvent, ThreadAction, ThreadId};
+use ferros_core::{Address, FaultKind, ResumeRequest, SessionState, StopEvent, ThreadAction, ThreadId};
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::control::ControlDir;
 use ferros_tests::fixture;
@@ -100,7 +100,7 @@ fn simultaneous_breakpoints_on_two_threads_are_both_reported()
         let mut d = t.launch_with_backend(&fixture, &[&gate], backend);
         let address = marker_address(&mut d, &fixture, "worker_body");
         let id = d
-            .add_breakpoint(BreakpointRequest::Software { address })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at worker_body");
 
         d.resume().expect("start the workers");
@@ -150,7 +150,7 @@ fn simultaneous_breakpoints_on_two_threads_are_both_reported()
             "stops: {first:?}, {thread:?}"
         );
         assert_eq!(d.state(), SessionState::Stopped);
-        d.remove_breakpoint(id).expect("remove_breakpoint");
+        d.delete_breakpoint(id).expect("remove_breakpoint");
     });
 }
 
@@ -207,7 +207,7 @@ fn repeated_stops_do_not_grow_the_debuggers_ports()
         let mut d = t.launch_with_args(&fixture, &[LONG_LOOP]);
         let address = marker_address(&mut d, &fixture, "tick_body");
         let id = d
-            .add_breakpoint(BreakpointRequest::Software { address })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at tick_body");
         d.resume().expect("resume");
 
@@ -235,7 +235,7 @@ fn repeated_stops_do_not_grow_the_debuggers_ports()
         expect_breakpoint(&mut d, address, "the final breakpoint stop");
         let (names_before, refs_before) = baseline.expect("baseline measured");
         let (names_after, refs_after) = measure();
-        d.remove_breakpoint(id).expect("remove_breakpoint");
+        d.delete_breakpoint(id).expect("remove_breakpoint");
         eprintln!("port names over {MEASURED_STOPS} stops: {names_before} -> {names_after}");
         eprintln!("send-right references over {MEASURED_STOPS} stops: {refs_before} -> {refs_after}");
 
@@ -264,7 +264,7 @@ fn failed_exception_reply_is_reported_by_wait_and_later_stops_still_are()
         let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], backend);
         let address = marker_address(&mut d, &fixture, "tick_body");
         let id = d
-            .add_breakpoint(BreakpointRequest::Software { address })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at tick_body");
         faults.fail_next_exception_reply();
         d.resume().expect("resume");
@@ -286,7 +286,7 @@ fn failed_exception_reply_is_reported_by_wait_and_later_stops_still_are()
         d.enable_breakpoint(id).expect("enable_breakpoint");
         d.resume().expect("resume with the breakpoint enabled");
         expect_breakpoint(&mut d, address, "a breakpoint stop after the failed reply");
-        d.remove_breakpoint(id).expect("remove_breakpoint");
+        d.delete_breakpoint(id).expect("remove_breakpoint");
     });
 }
 
@@ -305,7 +305,7 @@ fn failed_exception_suspend_is_reported_by_wait_not_as_a_stop()
         let faults = backend.reply_fault_injector();
         let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], backend);
         let address = marker_address(&mut d, &fixture, "tick_body");
-        d.add_breakpoint(BreakpointRequest::Software { address })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at tick_body");
         faults.fail_next_exception_suspend();
         d.resume().expect("resume");
@@ -401,7 +401,7 @@ fn external_kill_ends_a_target_whose_exception_suspend_keeps_failing()
         let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP], backend);
         let pid = d.pid().0;
         let address = marker_address(&mut d, &fixture, "tick_body");
-        d.add_breakpoint(BreakpointRequest::Software { address })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at tick_body");
         faults.fail_exception_suspends(u32::MAX);
         d.resume().expect("resume");
@@ -661,7 +661,7 @@ fn external_kill_while_a_breakpoint_stop_is_held_is_reported()
         let mut d = t.launch_with_args(&fixture, &[LONG_LOOP]);
         let pid = d.pid().0;
         let address = marker_address(&mut d, &fixture, "tick_body");
-        d.add_breakpoint(BreakpointRequest::Software { address })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at tick_body");
         d.resume().expect("resume");
         expect_breakpoint(&mut d, address, "the breakpoint stop");
@@ -694,7 +694,8 @@ fn external_kill_after_a_signal_arrives_at_a_breakpoint_is_reported()
         let mut d = t.launch_with_args(&fixture, &[LONG_LOOP, "--progress"]);
         let pid = d.pid().0;
         let address = marker_address(&mut d, &fixture, "tick_body");
-        d.add_breakpoint(BreakpointRequest::Software { address }).expect("breakpoint");
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
+            .expect("breakpoint");
         d.resume().expect("resume");
         expect_breakpoint(&mut d, address, "breakpoint");
         assert!(
@@ -740,7 +741,8 @@ fn ordinary_signals_do_not_release_a_breakpoint_stop()
             let mut d = t.launch_with_args(&fixture, &["25", "--progress"]);
             let pid = d.pid().0;
             let address = marker_address(&mut d, &fixture, "tick_body");
-            d.add_breakpoint(BreakpointRequest::Software { address }).expect("breakpoint");
+            d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
+                .expect("breakpoint");
             d.resume().expect("resume");
             expect_breakpoint(&mut d, address, "the breakpoint stop");
             let status = std::process::Command::new("/bin/kill")
@@ -771,7 +773,8 @@ fn kept_exception_rights_do_not_grow_during_steps()
         let fixture = fixture!("step_races");
         let mut d = t.launch_with_args(&fixture, &[control.path().to_str().expect("control path")]);
         let address = marker_address(&mut d, &fixture, "step_site");
-        d.add_breakpoint(BreakpointRequest::Software { address }).expect("breakpoint");
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
+            .expect("breakpoint");
         control.release("run-0");
         d.resume().expect("run first worker");
         let held = expect_breakpoint(&mut d, address, "first worker");
@@ -832,7 +835,9 @@ fn resume_with_signal_from_breakpoint_then_passes_pending_signal()
         let fixture = fixture!("loop_counter");
         let mut d = t.launch_with_args(&fixture, &[LONG_LOOP]);
         let address = marker_address(&mut d, &fixture, "tick_body");
-        let id = d.add_breakpoint(BreakpointRequest::Software { address }).expect("breakpoint");
+        let id = d
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
+            .expect("breakpoint");
         d.resume().expect("resume");
         expect_breakpoint(&mut d, address, "breakpoint");
         assert!(
@@ -847,7 +852,7 @@ fn resume_with_signal_from_breakpoint_then_passes_pending_signal()
             Some(StopEvent::Signal { signal: 30, .. }) => {}
             other => panic!("expected SIGUSR1, got {other:?}"),
         }
-        d.remove_breakpoint(id).expect("remove breakpoint");
+        d.delete_breakpoint(id).expect("remove breakpoint");
         d.resume_with_signal().expect("pass SIGUSR1");
         assert_eq!(
             d.wait(Some(STOP_TIMEOUT)).expect("termination"),
@@ -905,7 +910,7 @@ fn give_up_at_a_breakpoint(t: &harness::TestContext) -> (Debuggee, ferros_macos:
     faults.set_suspend_retry_budget(SHORT_RETRY_BUDGET);
     let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP, "--progress"], backend);
     let address = marker_address(&mut d, &fixture, "tick_body");
-    d.add_breakpoint(BreakpointRequest::Software { address })
+    d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
         .expect("add_breakpoint at tick_body");
     faults.fail_exception_suspends(u32::MAX);
     let began = std::time::Instant::now();
@@ -1017,7 +1022,7 @@ fn failed_thread_freeze_leaves_the_exception_unanswered_until_a_retry_holds_it()
         let mut d = t.launch_with_backend(&fixture, &[LONG_LOOP, "--progress"], backend);
         let pid = d.pid();
         let address = marker_address(&mut d, &fixture, "tick_body");
-        d.add_breakpoint(BreakpointRequest::Software { address })
+        d.set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at tick_body");
         faults.fail_exception_suspends(u32::MAX);
         faults.fail_thread_freezes(u32::MAX);
@@ -1618,11 +1623,11 @@ fn access_fault_continue_is_not_rejected_as_a_signal()
         let mut d = t.launch(&fixture);
         let address = marker_address(&mut d, &fixture, "tick_body");
         let id = d
-            .add_breakpoint(BreakpointRequest::Software { address })
+            .set_breakpoint(ferros_core::BreakpointLocation::Address(address))
             .expect("add_breakpoint at tick_body");
         d.resume().expect("resume");
         let thread = expect_breakpoint(&mut d, address, "the tick_body stop");
-        d.remove_breakpoint(id).expect("remove_breakpoint");
+        d.delete_breakpoint(id).expect("remove_breakpoint");
         let mut registers = d.read_registers_for(thread).expect("read registers");
         registers.pc = Address::new(0);
         d.write_registers_for(thread, &registers).expect("move the pc to address 0");
@@ -1689,7 +1694,7 @@ fn null_store_fault_continue_is_not_rejected_as_a_signal()
             .set_breakpoint(soft_faults_location("null_store"))
             .expect("resolve the null_store line");
         let sites = d
-            .logical_breakpoints()
+            .breakpoints()
             .iter()
             .find(|breakpoint| breakpoint.id == store)
             .map(|breakpoint| breakpoint.sites.clone())

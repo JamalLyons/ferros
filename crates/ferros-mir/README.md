@@ -1,6 +1,6 @@
 # ferros-mir
 
-MIR integration, introspection, and analysis for Ferros.
+Reserved, empty crate for a future compiler-IR layer (MIR). Nothing is implemented yet.
 
 ## Status
 

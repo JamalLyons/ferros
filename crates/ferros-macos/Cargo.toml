@@ -1,6 +1,7 @@
 [package]
 name = "ferros-macos"
-version = "0.0.0"
+version.workspace = true
+publish = false
 rust-version.workspace = true
 edition = "2024"
 description = "macOS (Mach) debugger implementation for Ferros."

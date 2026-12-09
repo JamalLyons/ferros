@@ -3,8 +3,6 @@ title: Signing and permissions
 description: Why Ferros needs the debugger entitlement, how to sign it, and what to do when macOS denies access.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
 macOS does not let one process control another without permission. Ferros calls `task_for_pid` to get the target's task port, then reads and writes its memory and controls its threads through that port. macOS allows this only for root, or for a binary signed with the `com.apple.security.cs.debugger` entitlement.
 
 The entitlement file is [`crates/ferros-macos/ferros.entitlements`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-macos/ferros.entitlements). An ad-hoc signature with it is the verified path. Running Ferros with `sudo` is not needed.
@@ -39,7 +37,9 @@ The entitlement goes on the debugger, not the target. Ferros launches the progra
 
 ## Troubleshooting
 
-### task_for_pid was denied
+Run `just doctor` first. It checks the debugger signature and entitlement, the cargo runner's cached signed copies, the `system.privilege.taskport` authorization rule, Developer Mode, `_developer` group membership, and the local toolchains without sudo or changing anything.
+
+### `task_for_pid` was denied
 
 - **The binary is unsigned.** Sign it with the command above, or start it through `cargo run` so the runner signs it.
 - **Developer Mode is off.** Check it:
@@ -52,15 +52,14 @@ The entitlement goes on the debugger, not the target. Ferros launches the progra
 
 If the error detail says the session did not return within 5 seconds, macOS is waiting for a **Developer Tools Access** authorization dialog. Approve it once in a desktop session.
 
-<Aside type="caution" title="Machines with nobody at the screen">
-A CI runner or a remote machine cannot answer that dialog. The `integration-macos` job in [`.github/workflows/rust.yml`](https://github.com/JamalLyons/ferros/blob/trunk/.github/workflows/rust.yml) shows the setup step that removes it.
-</Aside>
+> **Machines with nobody at the screen:** A CI runner or a remote machine cannot answer that dialog. The `integration-macos` job in [`.github/workflows/rust.yml`](https://github.com/JamalLyons/ferros/blob/trunk/.github/workflows/rust.yml) shows the setup step that removes it.
 
 ### Test switches
 
-Two environment variables exist to verify failure paths in the test harness:
+Three environment variables exist for diagnostics and to verify failure paths in the test harness:
 
 - `FERROS_TEST_UNSIGNED=1` runs without the debugger entitlement, to exercise the permission-failure path.
+- `FERROS_RUNNER_SKIP=1` execs the Cargo artifact unchanged without checking signatures (`just test` sets this).
 - `FERROS_TEST_FORCE_FAIL=1` makes the harness fail on purpose with a running fixture, to check that it cleans up.
 
-The full contributor notes are in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md#-troubleshooting).
+The full contributor troubleshooting notes (including `just doctor` and `just log-capture`) are in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md#-troubleshooting).

@@ -1,13 +1,34 @@
+import { fileURLToPath } from 'node:url';
 import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 
 // One Astro project. `src/pages/index.astro` is the marketing page at `/`.
-// Starlight pages live in `src/content/docs/docs/`, so their URLs start at `/docs/`.
+// Starlight loads canonical docs directly from `../docs/guide/` (see `src/content.config.ts`),
+// with URLs starting at `/docs/`.
 // The docs track trunk. There is no version menu until the first tagged release; see README.md.
 export default defineConfig({
   site: 'https://ferros.jamallyons.com',
   trailingSlash: 'always',
+  vite: {
+    resolve: {
+      alias: [
+        // MDX files in `../docs/guide/` sit outside `website/`, so Node resolution does not
+        // walk into `website/node_modules/`. Point Starlight component imports there explicitly.
+        {
+          find: /^@astrojs\/starlight\/components$/,
+          replacement: fileURLToPath(
+            new URL('./node_modules/@astrojs/starlight/dist/components.ts', import.meta.url),
+          ),
+        },
+      ],
+    },
+    server: {
+      fs: {
+        allow: ['.', '../docs/guide'],
+      },
+    },
+  },
   integrations: [
     starlight({
       title: 'Ferros',
@@ -26,6 +47,8 @@ export default defineConfig({
         { icon: 'x.com', label: 'X', href: 'https://x.com/ferros_rs' },
       ],
       editLink: {
+        // Starlight resolves `new URL(baseUrl + entry.filePath)` where `entry.filePath` is
+        // `../docs/guide/...` relative to `website/`, yielding `/edit/trunk/docs/guide/...`.
         baseUrl: 'https://github.com/JamalLyons/ferros/edit/trunk/website/',
       },
       sidebar: [
@@ -45,6 +68,15 @@ export default defineConfig({
             { label: 'Stepping', slug: 'docs/stepping' },
             { label: 'Inspecting values', slug: 'docs/values' },
             { label: 'Processes and sessions', slug: 'docs/processes' },
+          ],
+        },
+        {
+          label: 'Editors',
+          items: [
+            { label: 'Overview', slug: 'docs/editors' },
+            { label: 'VS Code', slug: 'docs/editors/vscode' },
+            { label: 'Zed', slug: 'docs/editors/zed' },
+            { label: 'Neovim (nvim-dap)', slug: 'docs/editors/nvim-dap' },
           ],
         },
         {

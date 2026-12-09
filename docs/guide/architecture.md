@@ -1,0 +1,259 @@
+---
+title: Architecture
+description: The crate map, the Controller, Session, and Backend layers, the stop channel, data flows, and the platform boundary.
+---
+
+For agents: read [Platform Boundary](#platform-boundary) for the crate split and what must not enter `ferros-core`, [Core Components](#core-components) for `Controller`, `Session`, `Backend`, the CLI, RPC, and DAP, [Data Flow](#data-flow) for launch, attach, breakpoints, and quit, and [Future Architecture](#future-architecture) for ownership, lifetimes, and MIR (goals, not current behavior). Day-to-day rules are in [`AGENTS.md`](https://github.com/JamalLyons/ferros/blob/trunk/AGENTS.md).
+
+This document is the canonical architecture guide for Ferros. Open design choices are recorded in [`docs/adr/`](https://github.com/JamalLyons/ferros/blob/trunk/docs/adr/README.md), and the Phase 3 controller, JSON contract, and DAP design is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
+
+## Workspace structure
+
+Ferros is a Cargo workspace with one purpose per crate (generated from [`Cargo.toml`](https://github.com/JamalLyons/ferros/blob/trunk/Cargo.toml) and each crate's manifest via `just gen-docs`):
+
+<!-- BEGIN GENERATED: workspace-crates -->
+| Crate | Workspace | Description |
+| --- | --- | --- |
+| [`ferros`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros) | member | Ferros CLI: REPL, JSON-lines, JSON-RPC 2.0 (ferros rpc), and DAP (ferros dap). |
+| [`ferros-controller`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-controller) | member | Controller for Ferros: a worker thread that owns the debugging session and serves front ends. |
+| [`ferros-core`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core) | member | Portable debugging engine for Ferros. No OS-specific code. |
+| [`ferros-lints`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-lints) | member | Workspace platform-boundary and layering lints for Ferros. |
+| [`ferros-macos`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-macos) | member | macOS (Mach) debugger implementation for Ferros. |
+| [`ferros-mir`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir) | member | Reserved empty crate for future compiler-IR integration. |
+| [`ferros-protocol`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-protocol) | member | JSON contract v1 serde types and hand-written DAP types for Ferros (no I/O). |
+| [`ferros-tests`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests) | member | Integration test fixtures and test harness for Ferros. |
+| [`ferros-utils`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-utils) | member | Shared structured logging (tracing) utilities for Ferros. |
+| [`ferros-ui`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-ui) | excluded | Parked TUI (excluded from workspace; does not build against the current engine). |
+<!-- END GENERATED: workspace-crates -->
+
+There is no `ferros-linux` or `ferros-windows` crate. Ownership, lifetimes, and MIR are project goals, not current behavior: `ferros-mir` is empty and the engine does not track borrows or lifetimes.
+
+## Layers
+
+```text
+ferros (CLI: REPL, --json, ferros rpc, ferros dap)
+   │  Controller requests and events
+ferros-controller
+   │  Controller ─ owns ─▶ worker thread ─ owns ─▶ Session
+ferros-core
+   │  Session ─ calls ─▶ Backend, ObjectFormat, TargetRuntime (traits)
+ferros-macos
+   │  MacOSBackend, MachOFormat, MacOSRuntime
+XNU / Mach
+```
+
+The CLI names a platform crate in exactly one file, [`crates/ferros/src/platform.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/platform.rs). That module's `create_session()` calls `ferros_macos::new_session()`, which pairs `MacOSBackend`, `MachOFormat`, and `MacOSRuntime`. It is also the only `cfg(target_os)` switch outside the platform and test crates.
+
+## Core components
+
+### `ferros` (CLI)
+
+**Location:** [`crates/ferros/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros)
+
+The `ferros` binary parses arguments with `clap` in [`crates/ferros/src/main.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/main.rs), initializes file-only logging (`--log-level`, `--log-format`, `--log-file`; nothing is logged to the terminal), creates the platform session through `platform.rs`, and hands it to a `Controller` driven by one of three front ends:
+
+- **REPL ([`src/repl/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/repl)):** `ferros launch` and `ferros attach` in interactive (rustyline), piped, or `--batch`/`--command` mode. Commands are registered in `src/repl/commands/mod.rs`, one module per area. See [Command reference](/docs/cli/).
+- **JSON-lines and JSON-RPC 2.0 ([`src/rpc/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/rpc)):** `ferros launch --json` / `attach --json` (batch or interactive JSON-lines) and `ferros rpc launch` / `rpc attach` (JSON-RPC 2.0 on stdio). A stdin reader thread feeds requests to a loop that owns the controller and writes its events between requests, so `interrupt`, breakpoint edits, and `status` are served while the program runs. `wire.rs` parses and writes both framings over the REPL's command layer.
+- **Debug Adapter Protocol ([`src/dap/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/dap)):** `ferros dap [--port PORT]` serves DAP over stdio (or one TCP client on `127.0.0.1:PORT`). `transport.rs` frames messages, `mod.rs` dispatches requests and converts controller events into DAP events, and per-area modules handle lifecycle (`lifecycle.rs`), breakpoints (`breakpoints.rs`), execution control (`execution.rs`), and inspection (`inspect.rs` with stop-scoped handles in `handles.rs`). See [Editor integrations](/docs/editors/).
+
+### `ferros-controller`
+
+**Location:** [`crates/ferros-controller/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-controller) (file map: [`crates/ferros-controller/AGENTS.md`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-controller/AGENTS.md))
+
+Front ends do not hold a `Session`. They hold a `Controller`: a handle to a worker thread that owns the `Session` and is the only thread that ever calls it.
+
+```text
+front end                          worker thread
+Controller::resume  ── Request ──▶ Session::resume, publishes Continued
+                    ◀─ Response ─
+next_event          ◀───────────── Session::wait in slices;
+Interrupter         ── Request ──▶   requests are served between slices
+                                   publishes Stopped or Exited
+```
+
+- Front ends read and edit the stopped program through typed requests: launch, attach, resume, step, interrupt, breakpoint edits, threads, frames, registers, memory, images, values, and stop details.
+- While the program runs, the worker waits in short slices and serves requests between them, so an `Interrupter` on any thread can stop the program.
+- Adding, removing, enabling, or disabling a breakpoint while the program runs interrupts it, applies the change, and resumes; that internal stop is not published.
+- Concurrency uses plain `std::thread` and `std::sync::mpsc`, with no async runtime.
+- Dropping a `Controller` kills a launched process and detaches a stopped attached process (a running attach is interrupted and detached by `Session`'s drop).
+- `ferros-controller` depends on `ferros-core` only and is held to core's boundary rules (no OS API, no object-file format, no `unsafe`). The output-capture traits (`StdioCapture`, `StreamProbe`) live in `ferros-core::backend::capture`, so `ferros-macos` does not depend on `ferros-controller`.
+- Its clients are the REPL, JSON-lines / `ferros rpc`, and `ferros dap` in `ferros`, plus `ferros-protocol` and `ferros-tests`.
+
+### `ferros-core`
+
+**Location:** [`crates/ferros-core/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core) (file map: [`crates/ferros-core/AGENTS.md`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/AGENTS.md))
+
+The portable debugging engine splits policy from mechanism:
+
+| Piece | Role | Where |
+| --- | --- | --- |
+| `Backend` | **Mechanism.** Launch, attach, detach, resume, kill; read and write registers and memory; list threads, memory regions, and loaded images; report why the process stopped (`StopEvent`). | [`ferros-core/src/backend/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/backend) |
+| `Session` | **Policy.** Process state machine, thread and frame selection, software breakpoint table, stepping, stack traces, symbolication, and value inspection. Owns a `Box<dyn Backend>`. | [`ferros-core/src/session/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/session) |
+| `Arch` | **CPU knowledge** independent of the OS: trap bytes, which register is the pc, how to adjust the pc after a trap. | [`ferros-core/src/arch/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/arch) |
+| `ObjectFormat` | **Format-neutral image trait** (ADR 0001): segments, build identity, symbol tables, DWARF sections, per-function unwind hints. | [`ferros-core/src/objfile/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/objfile) |
+| `TargetRuntime` | **Runtime knowledge:** non-local exit hooks (unwinder resumes, `longjmp`), signal trampoline saved state, system mutex lock state. | [`ferros-core/src/runtime/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/runtime) |
+
+A backend never interprets what it is asked to do. Software breakpoints show the split: `Session` reads the original bytes with `Backend::read_memory`, writes the trap from `Arch::trap_instruction` with `Backend::write_memory`, and keeps the original bytes in its own `BreakpointStore`. The backend knows nothing about breakpoints; it reports a trap as `StopEvent::Breakpoint` with the raw pc, and `Session` maps that pc with `Arch::pc_after_trap` and counts the hit.
+
+The `Backend` interface is synchronous and deliberately small. Its implementations are:
+
+- **`MacOSBackend`** (`crates/ferros-macos`): Mach process control (`task_for_pid`, thread state, `mach_vm` memory calls, Mach exception ports, `posix_spawn`) and dyld image enumeration.
+- **`MockBackend`** (`ferros-core`, `test-util`): scripted, in-memory backend used by `Session` unit and integration tests on any OS, including Linux CI.
+- **`RecordingBackend`** (`ferros-core`, `record` / `test-util`): wraps any `Backend` and writes JSONL traces (enabled in `ferros` via `FERROS_RECORD_TRACE=<path>`, and saved automatically by failing harness tests).
+- **`ReplayBackend`** (`ferros-core`): replays a recorded JSONL trace deterministically on any OS without launching a target process.
+
+#### Stop channel
+
+A stop is synchronous. `Session::wait` returns a [`StopEvent`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-core/src/backend/types.rs):
+
+| Variant | Meaning |
+| --- | --- |
+| `Breakpoint` | A thread hit a trap. |
+| `SingleStep` | A hardware single-step completed. |
+| `Signal` | A signal is about to be delivered. The backend holds it; the engine decides whether the program sees it. |
+| `Fault` | A thread raised a synchronous fault, such as a bad memory access. |
+| `Interrupted` | The debugger asked the process to stop. |
+| `Exited` | The process exited with a status. |
+| `Killed` | The process was killed by a signal. |
+| `Other` | Anything else the backend reports. |
+
+On macOS, `MacOSBackend` produces these from a Mach exception-port loop that queues simultaneous stops across threads and restores original exception ports on detach.
+
+#### Breakpoints
+
+`Session` manages logical breakpoints (`session/breakpoints.rs`, `session/location.rs`, `breakpoints/mod.rs`) covering `file:line`, function paths, and raw addresses, plus hit-count/value conditions, logpoints, and Rust panic catchpoints. `BreakpointStore` is an address-keyed `HashMap` with `&mut self` methods owned by the single thread running `Session`. Hardware breakpoints and watchpoints are not `Session` operations (`BackendError::Unsupported`); unverified debug-register helpers stay inside `ferros-macos`.
+
+#### Symbols, images, and unwinding
+
+The `symbols` module ([`crates/ferros-core/src/symbols/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/symbols)) caches `BinaryImage` entries in `SymbolCache` and consumes DWARF with `gimli` and `rustc-demangle`. `BinaryImage` holds an opaque extension slot where `values` stores its lazy `TypeTable` and static index so `symbols` never depends on `values`.
+
+See [Object files and DWARF](/docs/object-files/) and [Unwinding](/docs/unwinding/) for full details.
+
+#### Value inspection
+
+The `values` module ([`crates/ferros-core/src/values/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core/src/values)) reads everything from DWARF bytes and target memory without ever executing code in the target:
+
+- **Scope walk (`values/scope.rs`):** finds parameters and locals visible at a logical frame's lookup address, respecting lexical blocks and inlined subroutines.
+- **Location evaluation (`values/location.rs`):** evaluates DWARF location expressions and lists against the frame's recovered `FrameRegisters` and target memory, tagging unreadable values with `Unavailable` reasons (for example `<unavailable: optimized out>` or reads over the 1 MiB raw limit).
+- **Type layer (`values/types/`):** one lazy `TypeTable` per image, indexing type names, vtable locations, and each unit's Rust release from its producer string into a finite `TypeId` arena.
+- **Formatting and pretty-printers (`values/format.rs`, `values/pretty/`):** bounded rendering (`FormatOptions`, default depth 8 and 16 elements) with Rust pretty-printers for enums (including niches like `Option`/`Result`), strings, slices, collections, maps, smart pointers, cells, locks, atomics, std newtypes, and trait objects resolved via vtables.
+- **Release window (`values/release.rs`):** layout probes for private std layouts cover Rust releases from about one year back (`OLDEST_SUPPORTED`) to the newest stable; older compilers fall back to raw fields with a note.
+- **Paths (`values/path/`):** parses and evaluates `print <path>` (fields, `.0`, enum variant fields, `[n]`, map keys, `*`, parentheses, statics) directly against target memory.
+- **Statics (`values/statics.rs`):** indexes fixed-address variables (excluding thread-locals) under qualified names, following the image's load slide.
+- **Value trees (`values/tree.rs`, `session/value_tree.rs`):** stop-scoped `ValueHandle`s and paged `ValueNode` expansion used by DAP `variables`.
+
+### `ferros-protocol`
+
+**Location:** [`crates/ferros-protocol/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-protocol)
+
+Holds two protocol definitions with no I/O:
+
+- **JSON contract v1:** OS-neutral serde types for request, response, event, and error envelopes (tagged `"version": 1`), `stop` objects built from `StopEvent`, `error` objects with stable `snake_case` codes mapped from `DebuggerError`, and breakpoint, frame, variable, and status payloads. Golden JSON tests pin every field name.
+- **Debug Adapter Protocol (`src/dap/`):** hand-written DAP request, response, event, and capability types (camelCase framing) used by `ferros dap`.
+
+Depends only on `ferros-core`, `ferros-controller`, `serde`, and `serde_json`, and is held to core's platform-boundary rules.
+
+### `ferros-lints`
+
+**Location:** [`crates/ferros-lints/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-lints)
+
+Zero-fixture workspace boundary and layering tests run by `just check-boundary`:
+
+- `platform_boundary.rs`: enforces the platform and object-file format boundary across `ferros-core`, `ferros-controller`, and `ferros-protocol`, plus file-map checks on source files over 1,000 lines.
+- `core_layers.rs`: keeps `ferros-core`'s lowest modules below DWARF (`types` names neither `objfile` nor `symbols`, and `objfile` does not name `symbols`).
+
+### `ferros-macos`
+
+**Location:** [`crates/ferros-macos/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-macos) (file map: [`crates/ferros-macos/AGENTS.md`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-macos/AGENTS.md))
+
+The macOS arm64 platform crate and the only workspace crate permitted to use `unsafe` (for Mach FFI). Implements `MacOSBackend` (`task/`, `exception/`, `launch.rs`, `images.rs`, `memory/`, `threads.rs`, `registers/`), `MachOFormat` (`macho/`), and `MacOSRuntime` (`runtime.rs`). Compiles as an empty crate off macOS.
+
+### `ferros-utils`, `ferros-mir`, and `ferros-ui`
+
+- **`ferros-utils`** ([`crates/ferros-utils/src/logging.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-utils/src/logging.rs)): structured `tracing` file-only logging (`start_file_logging` returning a bounded-flush `LoggingSession`, `log_directory()` returning `~/.ferros` or the OS temp dir).
+- **`ferros-mir`** ([`crates/ferros-mir/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir)): empty placeholder reserved for future MIR integration.
+- **`ferros-ui`** ([`crates/ferros-ui/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-ui)): parked `ratatui` TUI excluded from the workspace; porting it to `Controller` is future work.
+
+## Data flow
+
+### Launching and attaching
+
+1. The front end (`ferros launch`, `attach`, `rpc`, or `dap`) creates a `Session` via `platform::create_session()` and wraps it in a `Controller`.
+2. `launch` spawns the target suspended at entry (`posix_spawn` on macOS) and publishes `Launched`; `attach` acquires the task port, stops the process, and publishes `Attached`.
+3. Commands run against the stopped target through `Controller` requests until `quit`, `disconnect`, or EOF.
+4. On exit, a launched process is killed (`Session::kill`); an attached process is released with `Session::detach` (resumed by default, or left suspended with `DetachMode::LeaveSuspended`).
+
+### Breakpoint flow
+
+From `break <location>` in the REPL (or `--json` / `ferros rpc`; DAP `setBreakpoints` enters at step 2) to a stop:
+
+1. **Parse:** `parse_location` (`crates/ferros/src/repl/commands/breakpoints.rs`) turns text into a `BreakpointLocation` (function, `file:line`, or address).
+2. **Request:** `Controller::set_breakpoint` sends `Request::SetBreakpoint` to the worker thread.
+3. **Resolve:** `Session::set_breakpoint` records a logical breakpoint and resolves sites in the main executable and loaded libraries with debug info (`session/location.rs`).
+4. **Install:** `insert_sites` reads original bytes with `Backend::read_memory`, writes `Arch::trap_instruction` with `Backend::write_memory`, and records original bytes in `BreakpointStore`.
+5. **Wait:** on `continue`, the worker resumes the target and waits in `Session::wait` slices.
+6. **Trap:** the target executes the trap. On macOS, the kernel sends `EXC_BREAKPOINT` to the backend's exception thread, which builds `StopEvent::Breakpoint { thread, pc }` with every thread stopped. `Session::wait` records the hit, and `Session::read_memory` hides trap bytes.
+7. **Publish:** the worker selects the frame named by the stop position (`select_frame_at`) and sends `ControllerEvent::Stopped` to the front end.
+8. **Step over on resume:** `Session::resume` coordinates serial step-over (`session/stepping.rs`), restoring the original bytes, single-stepping one instruction while holding other threads suspended, re-arming the trap, and resuming.
+
+## Platform boundary
+
+All operating-system and object-file format knowledge sits behind `Backend`, `ObjectFormat`, and `TargetRuntime`.
+
+### Rules
+
+1. `ferros-core`, `ferros-controller`, and `ferros-protocol` have no OS dependency (`mach2`, `libproc`, `libc`, or a platform crate), no OS `cfg` (`target_os`, `target_family`, `unix`, `windows`, `std::os::unix`, `std::os::windows`), no `unsafe`, and no object-file parser dependency (`object`).
+2. `unsafe` is forbidden workspace-wide (`unsafe_code = "forbid"` in root `Cargo.toml`) and allowed only in `crates/ferros-macos` for raw Mach FFI.
+3. The CLI names a platform crate in exactly one file, `crates/ferros/src/platform.rs`.
+4. `ferros-core` names no Mach-O terms, system library names, or kernel signal-frame layouts, even in comments: those come from `ObjectFormat` and `TargetRuntime`.
+5. Engine behavior is tested twice: against `MockBackend` in `ferros-core` / `tests/backend_mock/` (any OS), and against real fixture processes in `crates/ferros-tests` (macOS arm64).
+
+[`scripts/check-boundary.sh`](https://github.com/JamalLyons/ferros/blob/trunk/scripts/check-boundary.sh) (`just check-boundary`) and `crates/ferros-lints/tests/` (`platform_boundary.rs`, `core_layers.rs`) enforce these rules on both Linux and macOS CI.
+
+### How to Add a Platform
+
+1. Create a new crate, for example `crates/ferros-linux`, that depends on `ferros-core` and implements:
+   - `Backend` for process control (following the state machine and error contracts on the trait),
+   - `ferros_core::objfile::ObjectFormat` for its object-file format (ELF for Linux, PE/COFF for Windows; `LoadedImage.build_id` holds up to 32 bytes for ELF build-ids, and `ObjectFormat::file_identity_reader` reports host file identity),
+   - `ferros_core::runtime::TargetRuntime` for its system libraries and signal frames.
+   Gate the crate with `#![cfg(target_os = "...")]` so it compiles as an empty crate elsewhere, as `ferros-macos` does.
+2. Add the crate as a target-specific dependency of `crates/ferros` and add one arm to `create_session()` in `crates/ferros/src/platform.rs`:
+
+```rust
+pub fn create_session() -> ferros_core::Result<Session> {
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::new_session()
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        Ok(
+            Session::new(
+                Box::new(ferros_linux::LinuxBackend::new()?),
+                ferros_linux::ElfFormat::shared(),
+            )
+            .with_runtime(ferros_linux::LinuxRuntime::shared()),
+        )
+    }
+}
+```
+
+3. Add integration tests for the platform in `crates/ferros-tests` that debug the fixture programs through `Session`.
+
+`Session`'s process-control policy, DWARF ingestion, unwinding, and value formatting are reused unchanged. If a new platform needs something `Backend` cannot express, extend the trait (and `MockBackend`) rather than reaching around it.
+
+## Error handling
+
+- **Library errors (`ferros-core`):** structured `DebuggerError` and `BackendError` enums using `thiserror` (`crates/ferros-core/src/error.rs`).
+- **Application errors (`ferros`):** `anyhow` context chains at the CLI boundary.
+
+## Testing
+
+Every engine change lands with an integration test in `crates/ferros-tests` that fails without the change. Known-broken behavior keeps its test as `#[ignore = "..."]` naming the fixing issue. Unit tests and mock-backend tests run on any OS; real-process tests run on macOS arm64 under `cargo-nextest` with signed runners and leaked-fixture reaping (`ferros-dev reap --watch`).
+
+## Future architecture
+
+- **MIR integration (`ferros-mir`):** correlating machine state with Rust MIR (drops, pattern matches, borrow/lifetime visualization, async state machines).
+- **Remote debugging:** TCP or Unix socket transport for `ferros-protocol` beyond local stdio.
+- **TUI rebuild (`ferros-ui`):** reconnecting the parked `ratatui` TUI to `Controller` events.

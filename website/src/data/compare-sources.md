@@ -4,7 +4,7 @@ Internal. Not published on the site. Every cell of `compareRows` in `landing.ts`
 
 Last reviewed: 2026-12-03. Versions checked: LLDB from Xcode (`lldb-2103.0.34.407`) and LLVM 23.1.7 docs, GDB 18.1 (2026-09-25), CodeLLDB v1.12.3 (2026-08-23), RustRover 2026.3, Rust 1.100.0.
 
-LLDB and GDB were tested by hand on an Apple Silicon Mac against the `docs/walkthrough.md` program. CodeLLDB and RustRover were checked from their documentation only, as agreed with the maintainer.
+LLDB and GDB were tested by hand on an Apple Silicon Mac against the `docs/guide/walkthrough.md` program. CodeLLDB and RustRover were checked from their documentation only, as agreed with the maintainer.
 
 ## Debugger engine
 
@@ -82,7 +82,7 @@ LLDB and GDB were tested by hand on an Apple Silicon Mac against the `docs/walkt
 
 ## Transcripts
 
-Program: the `docs/walkthrough.md` example, built with `cargo build` (debug, packed dSYM), arm64. Line 17 is `let count = add_one(numbers.len() as u64);`.
+Program: the `docs/guide/walkthrough.md` example, built with `cargo build` (debug, packed dSYM), arm64. Line 17 is `let count = add_one(numbers.len() as u64);`.
 
 ### GDB 18.1 (Homebrew), installed for the test and then removed
 

@@ -1,7 +1,7 @@
 # Agent and Contributor Guide
 
 ## What this is
-Ferros is a Rust debugger designed for macOS arm64. The long-form narrative is [`docs/architecture.md`](docs/architecture.md) (its header says which section to open). Architecture decisions that are still open are recorded under [`docs/adr/`](docs/adr/README.md). Ownership, lifetimes, and MIR there are goals, not current behavior; its crate map, `Session`/`Backend` split, image list, stop channel, and `BreakpointStore` description match the code.
+Ferros is a Rust debugger designed for macOS arm64. The long-form narrative is [`docs/guide/architecture.md`](docs/guide/architecture.md) (its header says which section to open). Architecture decisions that are still open are recorded under [`docs/adr/`](docs/adr/README.md). Ownership, lifetimes, and MIR there are goals, not current behavior; its crate map, `Session`/`Backend` split, image list, stop channel, and `BreakpointStore` description match the code.
 
 `docs/reviews/` is historical, not current guidance. Human setup (worktrees, T3 scripts, troubleshooting) is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
@@ -11,7 +11,7 @@ Cargo workspace members under `crates/`, one purpose each:
 - `ferros`: CLI: REPL (`src/repl/`), JSON-lines and `ferros rpc` (`src/rpc/`), `ferros dap` (`src/dap/`). Names a platform crate only in `crates/ferros/src/platform.rs`.
 - `ferros-core`: portable engine. No OS API, no object-file format, no OS `cfg`, no `unsafe`.
 - `ferros-controller`: the `Controller` front ends hold: a worker thread that owns the `Session`. Depends on `ferros-core` only; held to core's rules (no OS, no format, no `unsafe`).
-- `ferros-lints`: zero-fixture workspace boundary and layering lints (`platform_boundary`, `core_layers`) run by `just check-boundary`.
+- `ferros-lints`: zero-fixture workspace boundary, layering, and doc-invariant lints (`platform_boundary`, `core_layers`, `docs_invariants`) run by `just check-boundary`.
 - `ferros-macos`: macOS `Backend` and all Mach-O knowledge. The only crate allowed to use `unsafe`.
 - `ferros-tests`: fixture binaries, integration harness, tests that debug real processes.
 - `ferros-utils`: shared logging (`tracing`).

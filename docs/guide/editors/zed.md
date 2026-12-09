@@ -1,6 +1,9 @@
-# Zed (`ferros dap`)
+---
+title: Zed
+description: Configure Zed to debug Rust programs with ferros dap using the CodeLLDB adapter override.
+---
 
-> **Status:** Smoke-tested in Zed 1.31.0 on 2026-12-06: every checklist item passed ([results](https://github.com/JamalLyons/ferros/issues/362#issuecomment-7465750467)). Rerun it with [`tools/zed-e2e`](../../tools/zed-e2e/README.md).
+> **Status:** Smoke-tested in Zed 1.31.0 on 2026-12-06: every checklist item passed ([results](https://github.com/JamalLyons/ferros/issues/362#issuecomment-7465750467)). Rerun it with [`tools/zed-e2e`](https://github.com/JamalLyons/ferros/blob/trunk/tools/zed-e2e/README.md).
 
 In Zed's `.zed/debug.json`, `adapter` must be a string naming a registered adapter (an object does not deserialize, and Zed never spawns an arbitrary command from `.zed/debug.json`). Until a dedicated Ferros Zed extension exists, the workaround below borrows the registered `"CodeLLDB"` adapter and points its binary at `ferros`. Connecting to `ferros dap --port` with `tcp_connection` does not work with CodeLLDB: Zed's CodeLLDB adapter ignores `tcp_connection` and always spawns its binary on stdio.
 
@@ -12,7 +15,7 @@ Editors start the binary directly, so it needs the macOS debugger entitlement on
 just install
 ```
 
-## 2. Override the CodeLLDB Binary in `settings.json`
+## 2. Override the CodeLLDB binary in `settings.json`
 
 Point Zed's `dap.CodeLLDB` setting at the installed `ferros` in `~/.config/zed/settings.json` (this borrows `"CodeLLDB"` and overrides its binary for Zed until a Ferros extension exists). Use the absolute path from `echo ~/.cargo/bin/ferros`; Zed does not expand `~`:
 

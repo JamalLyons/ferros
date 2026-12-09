@@ -1,4 +1,6 @@
 mod dap;
+#[cfg(test)]
+mod docs_gen;
 mod platform;
 mod repl;
 mod rpc;

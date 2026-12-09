@@ -5,7 +5,7 @@ description: What Ferros is, what works today, and how it differs from LLDB, GDB
 
 import { Aside, LinkCard, CardGrid } from '@astrojs/starlight/components';
 
-Ferros is a debugger for Rust programs, written in Rust. It runs on macOS on Apple Silicon (arm64). It does not wrap LLDB or GDB: the macOS backend talks to Mach exception ports itself, reads Mach-O and dSYM bundles, consumes DWARF with [gimli](https://docs.rs/gimli/), unwinds the stack, and plants its own software breakpoints. The command-line front end is `ferros`.
+Ferros is a debugger for Rust programs, written in Rust. It runs on macOS on Apple Silicon (arm64). It does not wrap LLDB or GDB: the macOS backend talks to Mach exception ports itself, reads Mach-O and dSYM bundles, consumes DWARF with [gimli](https://docs.rs/gimli/), unwinds the stack, and plants its own software breakpoints. The command-line front end is `ferros`, which also serves JSON-lines (`--json`), JSON-RPC 2.0 (`ferros rpc`), and the Debug Adapter Protocol (`ferros dap`) for editors.
 
 These pages track the `trunk` branch. Ferros has no tagged release yet, so there is one set of docs.
 
@@ -19,10 +19,11 @@ Every item below is exercised by an automated test in [`crates/ferros-tests`](ht
 
 - **Process control.** Launch a program suspended at its entry, attach to a running process by pid, resume, interrupt, detach, and kill. Signals the program stops for are passed on or suppressed.
 - **Stops.** The Mach exception loop reports breakpoints, single steps, signals, faults, interrupts, and exits to the engine without polling.
-- **Breakpoints.** Software breakpoints by `file:line`, by Rust function path, or by address, with hit counts, enable and disable. One breakpoint can cover several locations (generic instantiations, inlined copies).
-- **Stepping.** `next`, `step`, `finish`, and `stepi`, with every other thread held suspended.
+- **Breakpoints.** Software breakpoints by `file:line`, by Rust function path, or by address, with hit counts, value conditions, logpoints, panic catching (`catch panic`), enable, and disable. One breakpoint can cover several locations (generic instantiations, inlined copies).
+- **Stepping.** `next`, `step`, `finish`, and `stepi`.
 - **Backtraces.** Symbolicated call stacks with demangled names, source lines, and inlined frames, from compact unwind and DWARF call frame information.
 - **Values.** Frame selection (`frame`, `up`, `down`), `locals`, `print <path>` into fields, elements, map values, and pointees, and `globals` for statics. Standard library types such as `Vec`, `HashMap`, `Rc`, and `Option` are pretty-printed.
+- **Machine and editor interfaces.** `--json` (batch or interactive JSON-lines), `ferros rpc` (JSON-RPC 2.0 on stdio), and `ferros dap` (Debug Adapter Protocol for [VS Code, Zed, and Neovim](/docs/editors/)).
 
 ## What it does not do yet
 
@@ -31,7 +32,7 @@ Every item below is exercised by an automated test in [`crates/ferros-tests`](ht
 - No x86-64 macOS, Linux, or Windows support.
 - No ownership, lifetime, or MIR awareness. Those are the project's goals, not current behavior. The `ferros-mir` crate is empty.
 - No async-aware debugging. That is Phase 4 on the [roadmap](/docs/roadmap/).
-- The terminal UI (`ferros-ui`) is parked and does not build against the current engine. The CLI is the only front end.
+- The terminal UI (`ferros-ui`) is parked and does not build against the current engine.
 
 ## How Ferros differs from other debuggers
 
@@ -56,6 +57,6 @@ Two design choices shape the code:
 <CardGrid>
   <LinkCard title="Install and build" href="/docs/installation/" description="Requirements, building from source, and a first session." />
   <LinkCard title="Walkthrough" href="/docs/walkthrough/" description="A complete session on a small program, step by step." />
-  <LinkCard title="Command reference" href="/docs/cli/" description="Every REPL command, alias, and CLI flag." />
-  <LinkCard title="Architecture" href="/docs/architecture/" description="How the CLI, engine, and macOS backend fit together." />
+  <LinkCard title="Command reference" href="/docs/cli/" description="Every REPL command, alias, CLI flag, RPC, and DAP." />
+  <LinkCard title="Architecture" href="/docs/architecture/" description="How the CLI, controller, engine, and macOS backend fit together." />
 </CardGrid>

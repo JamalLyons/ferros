@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Records of design choices. An **Accepted** record is an owner decision. A **Proposed** record is not a rule. [`AGENTS.md`](../../AGENTS.md) is the source of truth for how to change the repository, and [`docs/architecture.md`](../architecture.md) describes the engine as it is.
+Records of design choices. An **Accepted** record is an owner decision. A **Proposed** record is not a rule. [`AGENTS.md`](../../AGENTS.md) is the source of truth for how to change the repository, and [`docs/guide/architecture.md`](../guide/architecture.md) describes the engine as it is.
 
 | Record | Status | Tracking | Decision |
 |---|---|---|---|

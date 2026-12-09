@@ -150,7 +150,7 @@ pub ferros_core::backend::CaptureEndpoints::launch_guard: alloc::boxed::Box<dyn 
 pub ferros_core::backend::CaptureEndpoints::stderr: ferros_core::CapturedStream
 pub ferros_core::backend::CaptureEndpoints::stdout: ferros_core::CapturedStream
 pub struct ferros_core::backend::CapturedStream
-pub ferros_core::backend::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::StreamProbe>>
+pub ferros_core::backend::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::StreamProbe>>
 pub ferros_core::backend::CapturedStream::reader: alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>
 pub ferros_core::backend::CapturedStream::spec: ferros_core::StdioSpec
 pub struct ferros_core::backend::Environment
@@ -307,8 +307,32 @@ impl core::convert::From<ferros_core::BackendError> for ferros_core::error::Debu
 pub fn ferros_core::error::DebuggerError::from(ferros_core::BackendError) -> Self
 pub type ferros_core::error::Result<T> = core::result::Result<T, ferros_core::error::DebuggerError>
 pub mod ferros_core::objfile
-pub use ferros_core::objfile::RunTimeEndian
-pub use ferros_core::objfile::SectionId
+pub enum ferros_core::objfile::ByteOrder
+pub ferros_core::objfile::ByteOrder::Big
+pub ferros_core::objfile::ByteOrder::Little
+#[non_exhaustive] pub enum ferros_core::objfile::DwarfSection
+pub ferros_core::objfile::DwarfSection::DebugAbbrev
+pub ferros_core::objfile::DwarfSection::DebugAddr
+pub ferros_core::objfile::DwarfSection::DebugAranges
+pub ferros_core::objfile::DwarfSection::DebugCuIndex
+pub ferros_core::objfile::DwarfSection::DebugFrame
+pub ferros_core::objfile::DwarfSection::DebugInfo
+pub ferros_core::objfile::DwarfSection::DebugLine
+pub ferros_core::objfile::DwarfSection::DebugLineStr
+pub ferros_core::objfile::DwarfSection::DebugLoc
+pub ferros_core::objfile::DwarfSection::DebugLocLists
+pub ferros_core::objfile::DwarfSection::DebugMacro
+pub ferros_core::objfile::DwarfSection::DebugPubNames
+pub ferros_core::objfile::DwarfSection::DebugPubTypes
+pub ferros_core::objfile::DwarfSection::DebugRanges
+pub ferros_core::objfile::DwarfSection::DebugRngLists
+pub ferros_core::objfile::DwarfSection::DebugStr
+pub ferros_core::objfile::DwarfSection::DebugStrOffsets
+pub ferros_core::objfile::DwarfSection::DebugTuIndex
+pub ferros_core::objfile::DwarfSection::DebugTypes
+impl ferros_core::objfile::DwarfSection
+pub fn ferros_core::objfile::DwarfSection::from_name(&str) -> core::option::Option<Self>
+pub const fn ferros_core::objfile::DwarfSection::name(self) -> &'static str
 pub enum ferros_core::objfile::ImageProbe
 pub ferros_core::objfile::ImageProbe::Image(alloc::sync::Arc<dyn ferros_core::objfile::MappedSymbols>)
 pub ferros_core::objfile::ImageProbe::Nothing
@@ -329,7 +353,7 @@ pub fn ferros_core::objfile::DebugInfoRetry::new(ferros_core::objfile::LoadInput
 pub fn ferros_core::objfile::DebugInfoRetry::retry(&self) -> (ferros_core::error::Result<ferros_core::objfile::DebugSections>, Self)
 pub struct ferros_core::objfile::DebugSections
 pub ferros_core::objfile::DebugSections::debug_frame: core::option::Option<ferros_core::objfile::SectionData>
-pub ferros_core::objfile::DebugSections::dwarf: std::collections::hash::map::HashMap<gimli::common::SectionId, alloc::sync::Arc<[u8]>>
+pub ferros_core::objfile::DebugSections::dwarf: std::collections::hash::map::HashMap<ferros_core::objfile::DwarfSection, alloc::sync::Arc<[u8]>>
 impl core::fmt::Debug for ferros_core::objfile::DebugSections
 pub fn ferros_core::objfile::DebugSections::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::objfile::FileIdentity
@@ -344,7 +368,7 @@ pub ferros_core::objfile::ImageContents::build_id: ferros_core::BuildIdentity
 pub ferros_core::objfile::ImageContents::debug: ferros_core::error::Result<ferros_core::objfile::DebugSections>
 pub ferros_core::objfile::ImageContents::eh_frame: core::option::Option<ferros_core::objfile::SectionData>
 pub ferros_core::objfile::ImageContents::eh_frame_hdr: core::option::Option<ferros_core::objfile::SectionData>
-pub ferros_core::objfile::ImageContents::endian: gimli::endianity::RunTimeEndian
+pub ferros_core::objfile::ImageContents::endian: ferros_core::objfile::ByteOrder
 pub ferros_core::objfile::ImageContents::mapping: ferros_core::objfile::ImageMapping
 pub ferros_core::objfile::ImageContents::unwind_hints: core::option::Option<alloc::boxed::Box<dyn ferros_core::objfile::UnwindHints>>
 impl core::fmt::Debug for ferros_core::objfile::ImageContents
@@ -385,7 +409,7 @@ pub struct ferros_core::objfile::SectionData
 pub ferros_core::objfile::SectionData::address: u64
 pub ferros_core::objfile::SectionData::data: alloc::sync::Arc<[u8]>
 pub struct ferros_core::objfile::SymbolKey(pub u64)
-pub const ferros_core::objfile::DWARF_SECTIONS: &[gimli::common::SectionId]
+pub const ferros_core::objfile::DWARF_SECTIONS: &[ferros_core::objfile::DwarfSection]
 pub trait ferros_core::objfile::MappedSymbols: core::marker::Send + core::marker::Sync
 pub fn ferros_core::objfile::MappedSymbols::contains(&self, ferros_core::Address) -> bool
 pub fn ferros_core::objfile::MappedSymbols::function_name<'a>(&self, &'a str) -> &'a str
@@ -529,7 +553,6 @@ pub fn ferros_core::session::Session::remove_breakpoint(&mut self, ferros_core::
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::session::Session::backend(&self) -> &dyn ferros_core::backend::Backend
-pub fn ferros_core::session::Session::backend_mut(&mut self) -> &mut dyn ferros_core::backend::Backend
 pub fn ferros_core::session::Session::last_stop(&self) -> core::option::Option<&ferros_core::StopEvent>
 pub fn ferros_core::session::Session::memory_regions(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::MemoryRegion>>
 pub fn ferros_core::session::Session::new(alloc::boxed::Box<dyn ferros_core::backend::Backend>, alloc::sync::Arc<dyn ferros_core::objfile::ObjectFormat>) -> Self
@@ -636,6 +659,106 @@ pub ferros_core::session::SourcePosition::line: core::option::Option<u32>
 pub const ferros_core::session::DROP_STOP_TIMEOUT: core::time::Duration
 pub const ferros_core::session::SIGKILL: i32
 pub const ferros_core::session::STEP_OVER_TIMEOUT: core::time::Duration
+pub mod ferros_core::spi
+pub trait ferros_core::spi::Arch: core::marker::Send + core::marker::Sync + core::fmt::Debug
+pub fn ferros_core::spi::Arch::architecture(&self) -> ferros_core::Architecture
+pub fn ferros_core::spi::Arch::call_return_address(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::Address>
+pub fn ferros_core::spi::Arch::callee_saved_register_mask(&self) -> u32
+pub fn ferros_core::spi::Arch::fp(&self, &ferros_core::Registers) -> ferros_core::Address
+pub fn ferros_core::spi::Arch::is_trap_instruction(&self, &[u8]) -> bool
+pub fn ferros_core::spi::Arch::link_register(&self, &ferros_core::Registers) -> core::option::Option<ferros_core::Address>
+pub fn ferros_core::spi::Arch::pc(&self, &ferros_core::Registers) -> ferros_core::Address
+pub fn ferros_core::spi::Arch::pc_after_trap(&self, ferros_core::Address) -> ferros_core::Address
+pub fn ferros_core::spi::Arch::set_fp(&self, &mut ferros_core::Registers, ferros_core::Address)
+pub fn ferros_core::spi::Arch::set_link_register(&self, &mut ferros_core::Registers, ferros_core::Address) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Arch::set_pc(&self, &mut ferros_core::Registers, ferros_core::Address)
+pub fn ferros_core::spi::Arch::set_sp(&self, &mut ferros_core::Registers, ferros_core::Address)
+pub fn ferros_core::spi::Arch::sp(&self, &ferros_core::Registers) -> ferros_core::Address
+pub fn ferros_core::spi::Arch::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
+pub fn ferros_core::spi::Arch::trap_instruction(&self) -> &'static [u8]
+pub fn ferros_core::spi::Arch::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
+impl ferros_core::arch::Arch for ferros_core::arch::Arm64
+pub fn ferros_core::arch::Arm64::architecture(&self) -> ferros_core::Architecture
+pub fn ferros_core::arch::Arm64::call_return_address(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::Address>
+pub fn ferros_core::arch::Arm64::callee_saved_register_mask(&self) -> u32
+pub fn ferros_core::arch::Arm64::fp(&self, &ferros_core::Registers) -> ferros_core::Address
+pub fn ferros_core::arch::Arm64::is_trap_instruction(&self, &[u8]) -> bool
+pub fn ferros_core::arch::Arm64::link_register(&self, &ferros_core::Registers) -> core::option::Option<ferros_core::Address>
+pub fn ferros_core::arch::Arm64::pc(&self, &ferros_core::Registers) -> ferros_core::Address
+pub fn ferros_core::arch::Arm64::pc_after_trap(&self, ferros_core::Address) -> ferros_core::Address
+pub fn ferros_core::arch::Arm64::set_fp(&self, &mut ferros_core::Registers, ferros_core::Address)
+pub fn ferros_core::arch::Arm64::set_link_register(&self, &mut ferros_core::Registers, ferros_core::Address) -> ferros_core::BackendResult<()>
+pub fn ferros_core::arch::Arm64::set_pc(&self, &mut ferros_core::Registers, ferros_core::Address)
+pub fn ferros_core::arch::Arm64::set_sp(&self, &mut ferros_core::Registers, ferros_core::Address)
+pub fn ferros_core::arch::Arm64::sp(&self, &ferros_core::Registers) -> ferros_core::Address
+pub fn ferros_core::arch::Arm64::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
+pub fn ferros_core::arch::Arm64::trap_instruction(&self) -> &'static [u8]
+pub fn ferros_core::arch::Arm64::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
+pub trait ferros_core::spi::Backend: core::marker::Send
+pub fn ferros_core::spi::Backend::arch(&self) -> ferros_core::BackendResult<alloc::sync::Arc<dyn ferros_core::arch::Arch>>
+pub fn ferros_core::spi::Backend::architecture(&self) -> ferros_core::Architecture
+pub fn ferros_core::spi::Backend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Backend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Backend::hold_attached_on_drop(&mut self)
+pub fn ferros_core::spi::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
+pub fn ferros_core::spi::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
+pub fn ferros_core::spi::Backend::interrupt(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Backend::kill(&mut self) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Backend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
+pub fn ferros_core::spi::Backend::memory_regions(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::MemoryRegion>>
+pub fn ferros_core::spi::Backend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
+pub fn ferros_core::spi::Backend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
+pub fn ferros_core::spi::Backend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Backend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
+pub fn ferros_core::spi::Backend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
+pub fn ferros_core::spi::Backend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Backend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
+pub trait ferros_core::spi::MappedSymbols: core::marker::Send + core::marker::Sync
+pub fn ferros_core::spi::MappedSymbols::contains(&self, ferros_core::Address) -> bool
+pub fn ferros_core::spi::MappedSymbols::function_name<'a>(&self, &'a str) -> &'a str
+pub fn ferros_core::spi::MappedSymbols::load(&self, &mut dyn ferros_core::objfile::TargetMemory) -> core::result::Result<alloc::boxed::Box<dyn ferros_core::objfile::SymbolIndex>, alloc::string::String>
+pub trait ferros_core::spi::MemoryAccess
+pub fn ferros_core::spi::MemoryAccess::is_executable(&self, ferros_core::Address) -> bool
+pub fn ferros_core::spi::MemoryAccess::read_u32(&self, ferros_core::Address) -> ferros_core::error::Result<u32>
+pub fn ferros_core::spi::MemoryAccess::read_u64(&self, ferros_core::Address) -> ferros_core::error::Result<u64>
+pub trait ferros_core::spi::ObjectFormat: core::marker::Send + core::marker::Sync
+pub fn ferros_core::spi::ObjectFormat::file_identity_reader(&self) -> core::option::Option<ferros_core::objfile::FileIdentityReader>
+pub fn ferros_core::spi::ObjectFormat::load_inputs(&self, &std::path::Path) -> alloc::vec::Vec<std::path::PathBuf>
+pub fn ferros_core::spi::ObjectFormat::map_image(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::Address) -> ferros_core::objfile::MappedImage
+pub fn ferros_core::spi::ObjectFormat::mapped_symbols(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::Address) -> core::result::Result<alloc::sync::Arc<dyn ferros_core::objfile::MappedSymbols>, alloc::string::String>
+pub fn ferros_core::spi::ObjectFormat::open_image(&self, &std::path::Path, u64, core::option::Option<&ferros_core::objfile::ImageSlice>) -> ferros_core::error::Result<ferros_core::objfile::ImageContents>
+pub fn ferros_core::spi::ObjectFormat::open_image_with_debug_retry(&self, &std::path::Path, u64, core::option::Option<&ferros_core::objfile::ImageSlice>) -> ferros_core::error::Result<(ferros_core::objfile::ImageContents, core::option::Option<ferros_core::objfile::DebugInfoRetry>)>
+pub fn ferros_core::spi::ObjectFormat::probe_unlisted_image(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::Address) -> ferros_core::objfile::ImageProbe
+pub fn ferros_core::spi::ObjectFormat::unlisted_image_alignment(&self) -> core::option::Option<u64>
+pub trait ferros_core::spi::StdioCapture: core::marker::Send
+pub fn ferros_core::spi::StdioCapture::open(&mut self) -> core::io::error::Result<ferros_core::CaptureEndpoints>
+pub trait ferros_core::spi::StreamProbe: core::marker::Send + core::marker::Sync
+pub fn ferros_core::spi::StreamProbe::unread(&self) -> core::io::error::Result<usize>
+pub fn ferros_core::spi::StreamProbe::wait_readable(&self) -> core::io::error::Result<()>
+pub trait ferros_core::spi::SymbolIndex: core::marker::Send + core::marker::Sync
+pub fn ferros_core::spi::SymbolIndex::lookup(&self, ferros_core::Address) -> core::option::Option<ferros_core::objfile::SymbolKey>
+pub fn ferros_core::spi::SymbolIndex::lookup_entry(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::Address) -> core::option::Option<ferros_core::objfile::SymbolKey>
+pub fn ferros_core::spi::SymbolIndex::matching_symbols(&self, &mut dyn ferros_core::objfile::TargetMemory, &mut dyn core::ops::function::FnMut(&str) -> bool) -> core::result::Result<alloc::vec::Vec<ferros_core::Address>, alloc::string::String>
+pub fn ferros_core::spi::SymbolIndex::read_name(&self, &mut dyn ferros_core::objfile::TargetMemory, ferros_core::objfile::SymbolKey) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
+pub fn ferros_core::spi::SymbolIndex::symbols(&self) -> alloc::boxed::Box<(dyn core::iter::traits::iterator::Iterator<Item = (ferros_core::Address, ferros_core::objfile::SymbolKey)> + '_)>
+pub trait ferros_core::spi::TargetMemory
+pub fn ferros_core::spi::TargetMemory::read(&mut self, ferros_core::Address, usize) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
+pub trait ferros_core::spi::TargetRuntime: core::marker::Send + core::marker::Sync
+pub fn ferros_core::spi::TargetRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
+pub fn ferros_core::spi::TargetRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::spi::TargetRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
+pub fn ferros_core::spi::TargetRuntime::is_panic_entry(&self, &str) -> bool
+pub fn ferros_core::spi::TargetRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
+pub fn ferros_core::spi::TargetRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
+impl ferros_core::runtime::TargetRuntime for ferros_core::runtime::NoRuntime
+pub fn ferros_core::runtime::NoRuntime::exit_sources(&self) -> &[ferros_core::runtime::ExitSource]
+pub fn ferros_core::runtime::NoRuntime::has_panic_entries(&self) -> bool
+pub fn ferros_core::runtime::NoRuntime::is_image_load_event(&self, &ferros_core::Registers) -> bool
+pub fn ferros_core::runtime::NoRuntime::is_panic_entry(&self, &str) -> bool
+pub fn ferros_core::runtime::NoRuntime::signal_context(&self, &dyn ferros_core::runtime::MemoryAccess, &ferros_core::runtime::TrampolineFrame) -> core::option::Option<ferros_core::runtime::SignalContext>
+pub fn ferros_core::runtime::NoRuntime::system_mutex_state(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::runtime::LockState>
+pub trait ferros_core::spi::UnwindHints: core::marker::Send + core::marker::Sync
+pub fn ferros_core::spi::UnwindHints::lookup(&self, ferros_core::Address) -> core::option::Option<ferros_core::objfile::FunctionUnwind>
 pub mod ferros_core::symbols
 #[non_exhaustive] pub enum ferros_core::symbols::SourceLookupError
 pub ferros_core::symbols::SourceLookupError::AmbiguousFile
@@ -942,8 +1065,8 @@ pub fn ferros_core::CompareOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core
 pub enum ferros_core::values::Unavailable
 pub ferros_core::values::Unavailable::CfaUnknown
 pub ferros_core::values::Unavailable::FrameBaseUnknown
-pub ferros_core::values::Unavailable::InvalidDwarf(gimli::read::Error)
-pub ferros_core::values::Unavailable::InvalidMetadata(gimli::read::Error)
+pub ferros_core::values::Unavailable::InvalidDwarf(ferros_core::values::DwarfError)
+pub ferros_core::values::Unavailable::InvalidMetadata(ferros_core::values::DwarfError)
 pub ferros_core::values::Unavailable::Memory(alloc::string::String)
 pub ferros_core::values::Unavailable::OptimizedOut
 pub ferros_core::values::Unavailable::RegisterUnknown(u16)
@@ -960,6 +1083,14 @@ pub enum ferros_core::values::VariableKind
 pub ferros_core::values::VariableKind::Argument
 pub ferros_core::values::VariableKind::Local
 pub ferros_core::values::VariableKind::Static
+pub struct ferros_core::values::DwarfError(_)
+impl ferros_core::values::DwarfError
+pub const fn ferros_core::values::DwarfError::invalid_piece() -> Self
+impl core::error::Error for ferros_core::values::DwarfError
+impl core::fmt::Debug for ferros_core::values::DwarfError
+pub fn ferros_core::values::DwarfError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ferros_core::values::DwarfError
+pub fn ferros_core::values::DwarfError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::values::FormatOptions
 pub ferros_core::values::FormatOptions::max_depth: usize
 pub ferros_core::values::FormatOptions::max_elements: usize
@@ -1005,13 +1136,14 @@ pub ferros_core::values::ValueNode::name: alloc::string::String
 pub ferros_core::values::ValueNode::summary: alloc::string::String
 pub ferros_core::values::ValueNode::type_name: core::option::Option<alloc::string::String>
 pub struct ferros_core::values::Variable
-pub ferros_core::values::Variable::die_offset: gimli::common::DebugInfoOffset<usize>
 pub ferros_core::values::Variable::image_id: ferros_core::symbols::ImageId
 pub ferros_core::values::Variable::kind: ferros_core::VariableKind
 pub ferros_core::values::Variable::name: alloc::string::String
 pub ferros_core::values::Variable::type_name: core::option::Option<alloc::string::String>
-pub ferros_core::values::Variable::type_offset: core::option::Option<gimli::common::DebugInfoOffset<usize>>
 pub ferros_core::values::Variable::value: ferros_core::VariableValue
+impl ferros_core::Variable
+pub fn ferros_core::Variable::die_offset(&self) -> u64
+pub fn ferros_core::Variable::type_offset(&self) -> core::option::Option<u64>
 pub struct ferros_core::values::VariableValue
 pub ferros_core::values::VariableValue::bytes: core::result::Result<alloc::vec::Vec<u8>, ferros_core::Unavailable>
 pub ferros_core::values::VariableValue::location: core::option::Option<ferros_core::ValueLocation>
@@ -1220,8 +1352,8 @@ pub ferros_core::ThreadAction::Suspend
 pub enum ferros_core::Unavailable
 pub ferros_core::Unavailable::CfaUnknown
 pub ferros_core::Unavailable::FrameBaseUnknown
-pub ferros_core::Unavailable::InvalidDwarf(gimli::read::Error)
-pub ferros_core::Unavailable::InvalidMetadata(gimli::read::Error)
+pub ferros_core::Unavailable::InvalidDwarf(ferros_core::values::DwarfError)
+pub ferros_core::Unavailable::InvalidMetadata(ferros_core::values::DwarfError)
 pub ferros_core::Unavailable::Memory(alloc::string::String)
 pub ferros_core::Unavailable::OptimizedOut
 pub ferros_core::Unavailable::RegisterUnknown(u16)
@@ -1304,7 +1436,7 @@ pub ferros_core::CaptureEndpoints::launch_guard: alloc::boxed::Box<dyn core::mar
 pub ferros_core::CaptureEndpoints::stderr: ferros_core::CapturedStream
 pub ferros_core::CaptureEndpoints::stdout: ferros_core::CapturedStream
 pub struct ferros_core::CapturedStream
-pub ferros_core::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::StreamProbe>>
+pub ferros_core::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::StreamProbe>>
 pub ferros_core::CapturedStream::reader: alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>
 pub ferros_core::CapturedStream::spec: ferros_core::StdioSpec
 pub struct ferros_core::Environment
@@ -1459,7 +1591,6 @@ pub fn ferros_core::session::Session::remove_breakpoint(&mut self, ferros_core::
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::session::Session::backend(&self) -> &dyn ferros_core::backend::Backend
-pub fn ferros_core::session::Session::backend_mut(&mut self) -> &mut dyn ferros_core::backend::Backend
 pub fn ferros_core::session::Session::last_stop(&self) -> core::option::Option<&ferros_core::StopEvent>
 pub fn ferros_core::session::Session::memory_regions(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::MemoryRegion>>
 pub fn ferros_core::session::Session::new(alloc::boxed::Box<dyn ferros_core::backend::Backend>, alloc::sync::Arc<dyn ferros_core::objfile::ObjectFormat>) -> Self
@@ -1644,13 +1775,14 @@ pub ferros_core::ValueNode::name: alloc::string::String
 pub ferros_core::ValueNode::summary: alloc::string::String
 pub ferros_core::ValueNode::type_name: core::option::Option<alloc::string::String>
 pub struct ferros_core::Variable
-pub ferros_core::Variable::die_offset: gimli::common::DebugInfoOffset<usize>
 pub ferros_core::Variable::image_id: ferros_core::symbols::ImageId
 pub ferros_core::Variable::kind: ferros_core::VariableKind
 pub ferros_core::Variable::name: alloc::string::String
 pub ferros_core::Variable::type_name: core::option::Option<alloc::string::String>
-pub ferros_core::Variable::type_offset: core::option::Option<gimli::common::DebugInfoOffset<usize>>
 pub ferros_core::Variable::value: ferros_core::VariableValue
+impl ferros_core::Variable
+pub fn ferros_core::Variable::die_offset(&self) -> u64
+pub fn ferros_core::Variable::type_offset(&self) -> core::option::Option<u64>
 pub struct ferros_core::VariableValue
 pub ferros_core::VariableValue::bytes: core::result::Result<alloc::vec::Vec<u8>, ferros_core::Unavailable>
 pub ferros_core::VariableValue::location: core::option::Option<ferros_core::ValueLocation>
@@ -1663,63 +1795,5 @@ pub const fn ferros_core::VectorRegisterValue::from_u128(u128) -> Self
 pub const ferros_core::DROP_STOP_TIMEOUT: core::time::Duration
 pub const ferros_core::MAX_PAGE: usize
 pub const ferros_core::SIGKILL: i32
-pub trait ferros_core::Arch: core::marker::Send + core::marker::Sync + core::fmt::Debug
-pub fn ferros_core::Arch::architecture(&self) -> ferros_core::Architecture
-pub fn ferros_core::Arch::call_return_address(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::Address>
-pub fn ferros_core::Arch::callee_saved_register_mask(&self) -> u32
-pub fn ferros_core::Arch::fp(&self, &ferros_core::Registers) -> ferros_core::Address
-pub fn ferros_core::Arch::is_trap_instruction(&self, &[u8]) -> bool
-pub fn ferros_core::Arch::link_register(&self, &ferros_core::Registers) -> core::option::Option<ferros_core::Address>
-pub fn ferros_core::Arch::pc(&self, &ferros_core::Registers) -> ferros_core::Address
-pub fn ferros_core::Arch::pc_after_trap(&self, ferros_core::Address) -> ferros_core::Address
-pub fn ferros_core::Arch::set_fp(&self, &mut ferros_core::Registers, ferros_core::Address)
-pub fn ferros_core::Arch::set_link_register(&self, &mut ferros_core::Registers, ferros_core::Address) -> ferros_core::BackendResult<()>
-pub fn ferros_core::Arch::set_pc(&self, &mut ferros_core::Registers, ferros_core::Address)
-pub fn ferros_core::Arch::set_sp(&self, &mut ferros_core::Registers, ferros_core::Address)
-pub fn ferros_core::Arch::sp(&self, &ferros_core::Registers) -> ferros_core::Address
-pub fn ferros_core::Arch::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
-pub fn ferros_core::Arch::trap_instruction(&self) -> &'static [u8]
-pub fn ferros_core::Arch::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
-impl ferros_core::arch::Arch for ferros_core::arch::Arm64
-pub fn ferros_core::arch::Arm64::architecture(&self) -> ferros_core::Architecture
-pub fn ferros_core::arch::Arm64::call_return_address(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::Address>
-pub fn ferros_core::arch::Arm64::callee_saved_register_mask(&self) -> u32
-pub fn ferros_core::arch::Arm64::fp(&self, &ferros_core::Registers) -> ferros_core::Address
-pub fn ferros_core::arch::Arm64::is_trap_instruction(&self, &[u8]) -> bool
-pub fn ferros_core::arch::Arm64::link_register(&self, &ferros_core::Registers) -> core::option::Option<ferros_core::Address>
-pub fn ferros_core::arch::Arm64::pc(&self, &ferros_core::Registers) -> ferros_core::Address
-pub fn ferros_core::arch::Arm64::pc_after_trap(&self, ferros_core::Address) -> ferros_core::Address
-pub fn ferros_core::arch::Arm64::set_fp(&self, &mut ferros_core::Registers, ferros_core::Address)
-pub fn ferros_core::arch::Arm64::set_link_register(&self, &mut ferros_core::Registers, ferros_core::Address) -> ferros_core::BackendResult<()>
-pub fn ferros_core::arch::Arm64::set_pc(&self, &mut ferros_core::Registers, ferros_core::Address)
-pub fn ferros_core::arch::Arm64::set_sp(&self, &mut ferros_core::Registers, ferros_core::Address)
-pub fn ferros_core::arch::Arm64::sp(&self, &ferros_core::Registers) -> ferros_core::Address
-pub fn ferros_core::arch::Arm64::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
-pub fn ferros_core::arch::Arm64::trap_instruction(&self) -> &'static [u8]
-pub fn ferros_core::arch::Arm64::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
-pub trait ferros_core::Backend: core::marker::Send
-pub fn ferros_core::Backend::arch(&self) -> ferros_core::BackendResult<alloc::sync::Arc<dyn ferros_core::arch::Arch>>
-pub fn ferros_core::Backend::architecture(&self) -> ferros_core::Architecture
-pub fn ferros_core::Backend::attach(&mut self, ferros_core::ProcessId) -> ferros_core::BackendResult<()>
-pub fn ferros_core::Backend::detach(&mut self, ferros_core::DetachMode) -> ferros_core::BackendResult<()>
-pub fn ferros_core::Backend::hold_attached_on_drop(&mut self)
-pub fn ferros_core::Backend::image_load_notifier(&mut self) -> ferros_core::BackendResult<core::option::Option<ferros_core::ImageLoadNotifier>>
-pub fn ferros_core::Backend::images(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::LoadedImage>>
-pub fn ferros_core::Backend::interrupt(&mut self) -> ferros_core::BackendResult<()>
-pub fn ferros_core::Backend::kill(&mut self) -> ferros_core::BackendResult<()>
-pub fn ferros_core::Backend::launch(&mut self, &ferros_core::LaunchSpec) -> ferros_core::BackendResult<ferros_core::ProcessId>
-pub fn ferros_core::Backend::memory_regions(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::MemoryRegion>>
-pub fn ferros_core::Backend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
-pub fn ferros_core::Backend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
-pub fn ferros_core::Backend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
-pub fn ferros_core::Backend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
-pub fn ferros_core::Backend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
-pub fn ferros_core::Backend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
-pub fn ferros_core::Backend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
-pub trait ferros_core::StdioCapture: core::marker::Send
-pub fn ferros_core::StdioCapture::open(&mut self) -> core::io::error::Result<ferros_core::CaptureEndpoints>
-pub trait ferros_core::StreamProbe: core::marker::Send + core::marker::Sync
-pub fn ferros_core::StreamProbe::unread(&self) -> core::io::error::Result<usize>
-pub fn ferros_core::StreamProbe::wait_readable(&self) -> core::io::error::Result<()>
 pub type ferros_core::BackendResult<T> = core::result::Result<T, ferros_core::BackendError>
 pub type ferros_core::Result<T> = core::result::Result<T, ferros_core::error::DebuggerError>

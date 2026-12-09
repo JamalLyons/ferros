@@ -14,7 +14,8 @@ use ferros_core::backend::record::{
 use ferros_core::backend::{
     Backend, BackendResult, DetachMode, ImageLoadNotifier, LaunchSpec, LoadedImage, ResumeRequest, StdioSpec, StopEvent,
 };
-use ferros_core::{Address, Arch, Architecture, BreakpointLocation, MemoryRegion, ProcessId, Registers, Session, ThreadId};
+use ferros_core::spi::Arch;
+use ferros_core::{Address, Architecture, BreakpointLocation, MemoryRegion, ProcessId, Registers, Session, ThreadId};
 use ferros_macos::{MacOSBackend, MacOSRuntime, MachOFormat};
 use ferros_tests::{fixture, harness, transcript};
 

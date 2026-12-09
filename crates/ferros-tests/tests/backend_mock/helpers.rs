@@ -42,7 +42,7 @@ impl MultiSiteImage
 {
     pub(crate) fn new() -> (Self, MockBackend)
     {
-        use ferros_core::objfile::SectionId;
+        use ferros_core::objfile::DwarfSection;
         use ferros_core::objfile::mock::MockObjectFile;
 
         let (mut image, path) = ferros_tests::scratch::create_file("ferros-mock-multi", "");
@@ -61,9 +61,9 @@ impl MultiSiteImage
         info[..4].copy_from_slice(&length.to_le_bytes());
 
         let file = MockObjectFile::new(IMAGE_BASE.value(), 0x2000)
-            .with_dwarf(SectionId::DebugInfo, &info)
-            .with_dwarf(SectionId::DebugAbbrev, &abbrev)
-            .with_dwarf(SectionId::DebugLine, &[0]);
+            .with_dwarf(DwarfSection::DebugInfo, &info)
+            .with_dwarf(DwarfSection::DebugAbbrev, &abbrev)
+            .with_dwarf(DwarfSection::DebugLine, &[0]);
         std::io::Write::write_all(&mut image, &file.to_bytes()).expect("write synthetic image");
         drop(image);
         // The mapped image: its header, then code (`0x1F` bytes) up to the segment's end.

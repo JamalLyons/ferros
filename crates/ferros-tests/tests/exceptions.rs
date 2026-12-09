@@ -447,7 +447,7 @@ fn failed_exception_suspend_during_attach_fails_attach_promptly()
         let mut backend = MacOSBackend::new().expect("MacOSBackend::new");
         backend.reply_fault_injector().fail_next_exception_suspend();
         let began = std::time::Instant::now();
-        let result = ferros_core::Backend::attach(&mut backend, pid);
+        let result = ferros_core::spi::Backend::attach(&mut backend, pid);
         let took = began.elapsed();
         let err = result.expect_err("attach succeeded although its task_suspend failed");
         assert!(err.to_string().contains("task_suspend"), "attach error: {err}");
@@ -466,10 +466,10 @@ fn failed_exception_suspend_during_detach_fails_detach_promptly()
         let target = t.spawn(&fixture!("loop_counter"), &[LONG_LOOP]);
         let pid = target.pid();
         let mut backend = MacOSBackend::new().expect("MacOSBackend::new");
-        ferros_core::Backend::attach(&mut backend, pid).expect("attach");
+        ferros_core::spi::Backend::attach(&mut backend, pid).expect("attach");
         backend.reply_fault_injector().fail_next_exception_suspend();
         let began = std::time::Instant::now();
-        let result = ferros_core::Backend::detach(&mut backend, ferros_core::DetachMode::Resume);
+        let result = ferros_core::spi::Backend::detach(&mut backend, ferros_core::DetachMode::Resume);
         let took = began.elapsed();
         let err = result.expect_err("detach reported success although its task_suspend failed");
         assert!(err.to_string().contains("task_suspend"), "detach error: {err}");
@@ -509,8 +509,8 @@ fn held_client_sigstop_does_not_satisfy_a_detach_handshake()
         let pid = target.pid();
         let mut backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
-        ferros_core::Backend::attach(&mut backend, pid).expect("attach");
-        ferros_core::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
+        ferros_core::spi::Backend::attach(&mut backend, pid).expect("attach");
+        ferros_core::spi::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
         faults.fail_exception_suspends(u32::MAX);
         assert!(
             std::process::Command::new("/bin/kill")
@@ -520,7 +520,7 @@ fn held_client_sigstop_does_not_satisfy_a_detach_handshake()
                 .success()
         );
         expect_suspend_failure(
-            ferros_core::Backend::wait(&mut backend, Some(STOP_TIMEOUT)),
+            ferros_core::spi::Backend::wait(&mut backend, Some(STOP_TIMEOUT)),
             "the client SIGSTOP's suspend",
         );
         // The backend is still running: dropping it detaches from a running target.
@@ -550,8 +550,8 @@ fn detach_during_a_suspend_retry_still_receives_its_private_stop()
         let pid = target.pid();
         let mut backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
-        ferros_core::Backend::attach(&mut backend, pid).expect("attach");
-        ferros_core::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
+        ferros_core::spi::Backend::attach(&mut backend, pid).expect("attach");
+        ferros_core::spi::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
         faults.fail_exception_suspends(u32::MAX);
         assert!(
             std::process::Command::new("/bin/kill")
@@ -561,7 +561,7 @@ fn detach_during_a_suspend_retry_still_receives_its_private_stop()
                 .success()
         );
         expect_suspend_failure(
-            ferros_core::Backend::wait(&mut backend, Some(STOP_TIMEOUT)),
+            ferros_core::spi::Backend::wait(&mut backend, Some(STOP_TIMEOUT)),
             "the client SIGSTOP's suspend",
         );
         faults.hold_next_suspend_retry_for_detach();
@@ -571,7 +571,7 @@ fn detach_during_a_suspend_retry_still_receives_its_private_stop()
             std::thread::sleep(Duration::from_millis(1));
         }
         // The interrupt hands its suspend to the paused retry; then suspends succeed.
-        ferros_core::Backend::interrupt(&mut backend).expect("interrupt");
+        ferros_core::spi::Backend::interrupt(&mut backend).expect("interrupt");
         faults.fail_exception_suspends(0);
         // The backend is still running: dropping it detaches through the handshake.
         let began = std::time::Instant::now();
@@ -1077,8 +1077,8 @@ fn detach_after_a_suspend_give_up_completes_its_handshake()
         let mut backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
         faults.set_suspend_retry_budget(SHORT_RETRY_BUDGET);
-        ferros_core::Backend::attach(&mut backend, pid).expect("attach");
-        ferros_core::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
+        ferros_core::spi::Backend::attach(&mut backend, pid).expect("attach");
+        ferros_core::spi::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
         faults.fail_exception_suspends(u32::MAX);
         assert!(
             std::process::Command::new("/bin/kill")
@@ -1088,10 +1088,10 @@ fn detach_after_a_suspend_give_up_completes_its_handshake()
                 .success()
         );
         expect_suspend_failure(
-            ferros_core::Backend::wait(&mut backend, Some(STOP_TIMEOUT)),
+            ferros_core::spi::Backend::wait(&mut backend, Some(STOP_TIMEOUT)),
             "the client SIGSTOP's suspend",
         );
-        expect_give_up(ferros_core::Backend::wait(&mut backend, Some(STOP_TIMEOUT)));
+        expect_give_up(ferros_core::spi::Backend::wait(&mut backend, Some(STOP_TIMEOUT)));
         assert_thread_held(pid);
         let attempts = faults.exception_suspend_attempts();
         faults.fail_exception_suspends(0);
@@ -1137,8 +1137,8 @@ fn detach_armed_before_a_suspend_retry_takes_no_fresh_suspend()
         let pid = target.pid();
         let mut backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
-        ferros_core::Backend::attach(&mut backend, pid).expect("attach");
-        ferros_core::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
+        ferros_core::spi::Backend::attach(&mut backend, pid).expect("attach");
+        ferros_core::spi::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
         faults.fail_exception_suspends(u32::MAX);
         assert!(
             std::process::Command::new("/bin/kill")
@@ -1148,7 +1148,7 @@ fn detach_armed_before_a_suspend_retry_takes_no_fresh_suspend()
                 .success()
         );
         expect_suspend_failure(
-            ferros_core::Backend::wait(&mut backend, Some(STOP_TIMEOUT)),
+            ferros_core::spi::Backend::wait(&mut backend, Some(STOP_TIMEOUT)),
             "the client SIGSTOP's suspend",
         );
         let awaited = faults.send_next_detach_stop_after_suspend_retry();
@@ -1201,8 +1201,8 @@ fn unanswered_client_sigstop_does_not_satisfy_a_later_detach_handshake()
         let pid = target.pid();
         let mut backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
-        ferros_core::Backend::attach(&mut backend, pid).expect("attach");
-        ferros_core::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
+        ferros_core::spi::Backend::attach(&mut backend, pid).expect("attach");
+        ferros_core::spi::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
         // Suspends and suppressions fail until the detach arms its handshake, so the
         // client SIGSTOP is held with its reply outstanding until then.
         faults.fail_suspends_and_suppressions_until_detach();
@@ -1214,7 +1214,7 @@ fn unanswered_client_sigstop_does_not_satisfy_a_later_detach_handshake()
                 .expect("SIGSTOP")
                 .success()
         );
-        match ferros_core::Backend::wait(&mut backend, Some(STOP_TIMEOUT)) {
+        match ferros_core::spi::Backend::wait(&mut backend, Some(STOP_TIMEOUT)) {
             Err(err) => assert!(
                 err.to_string().contains("task_suspend") || err.to_string().contains("suppress"),
                 "first error: {err}"
@@ -1255,8 +1255,8 @@ fn detach_holding_client_signal(pid: ferros_core::ProcessId, signal: &str) -> fe
 {
     let mut backend = MacOSBackend::new().expect("MacOSBackend::new");
     let faults = backend.reply_fault_injector();
-    ferros_core::Backend::attach(&mut backend, pid).expect("attach");
-    ferros_core::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
+    ferros_core::spi::Backend::attach(&mut backend, pid).expect("attach");
+    ferros_core::spi::Backend::resume(&mut backend, &ResumeRequest::continue_all()).expect("resume");
     faults.fail_suspends_and_suppressions_until_detach();
     faults.fail_thread_freezes(u32::MAX);
     assert!(
@@ -1266,7 +1266,7 @@ fn detach_holding_client_signal(pid: ferros_core::ProcessId, signal: &str) -> fe
             .expect("kill")
             .success()
     );
-    match ferros_core::Backend::wait(&mut backend, Some(STOP_TIMEOUT)) {
+    match ferros_core::spi::Backend::wait(&mut backend, Some(STOP_TIMEOUT)) {
         Err(err) => assert!(
             err.to_string().contains("task_suspend") || err.to_string().contains("suppress"),
             "first error: {err}"
@@ -1399,9 +1399,9 @@ fn exception_queued_just_before_detach_teardown_is_answered()
         wait_for_threads(pid, HOT_THREADS);
         let mut backend = MacOSBackend::new().expect("MacOSBackend::new");
         let faults = backend.reply_fault_injector();
-        ferros_core::Backend::attach(&mut backend, pid).expect("attach");
+        ferros_core::spi::Backend::attach(&mut backend, pid).expect("attach");
         faults.queue_exception_before_next_teardown();
-        ferros_core::Backend::detach(&mut backend, ferros_core::DetachMode::Resume).expect("detach");
+        ferros_core::spi::Backend::detach(&mut backend, ferros_core::DetachMode::Resume).expect("detach");
         assert!(
             faults.exception_was_queued_before_teardown(),
             "the hook did not queue a real exception before teardown"
@@ -1432,15 +1432,15 @@ fn exception_queued_before_teardown_without_held_exception_is_answered()
         wait_for_threads(pid, HOT_THREADS);
 
         let mut owner = MacOSBackend::new().expect("owner backend");
-        ferros_core::Backend::attach(&mut owner, pid).expect("owner attach");
-        ferros_core::Backend::resume(&mut owner, &ResumeRequest::continue_all()).expect("owner resume");
+        ferros_core::spi::Backend::attach(&mut owner, pid).expect("owner attach");
+        ferros_core::spi::Backend::resume(&mut owner, &ResumeRequest::continue_all()).expect("owner resume");
 
         // A second attach installs its own exception port and then fails `PT_ATTACHEXC`
         // (EBUSY), tearing down `stop_exception_handler(true)` with no held exception.
         let mut intruder = MacOSBackend::new().expect("intruder backend");
         let faults = intruder.reply_fault_injector();
         faults.queue_exception_before_next_teardown();
-        let err = ferros_core::Backend::attach(&mut intruder, pid)
+        let err = ferros_core::spi::Backend::attach(&mut intruder, pid)
             .expect_err("second attach should fail while another debugger traces the target");
         assert!(
             faults.exception_was_queued_before_teardown(),
@@ -1450,20 +1450,20 @@ fn exception_queued_before_teardown_without_held_exception_is_answered()
 
         // If the queued single-step EXC_BREAKPOINT was destroyed with the port, XNU turns
         // it into SIGTRAP, which stops the traced target on `owner` (or kills it).
-        let stop = ferros_core::Backend::wait(&mut owner, Some(Duration::from_millis(300)))
+        let stop = ferros_core::spi::Backend::wait(&mut owner, Some(Duration::from_millis(300)))
             .expect("owner wait after failed second attach");
         assert_eq!(
             stop, None,
             "the queued exception was destroyed unhandled and delivered a signal to the target: {stop:?}"
         );
 
-        ferros_core::Backend::interrupt(&mut owner).expect("owner interrupt");
-        let interrupted = ferros_core::Backend::wait(&mut owner, Some(STOP_TIMEOUT)).expect("owner wait for interrupt");
+        ferros_core::spi::Backend::interrupt(&mut owner).expect("owner interrupt");
+        let interrupted = ferros_core::spi::Backend::wait(&mut owner, Some(STOP_TIMEOUT)).expect("owner wait for interrupt");
         assert!(
             matches!(interrupted, Some(StopEvent::Interrupted { .. })),
             "expected interrupt stop on owner, got {interrupted:?}"
         );
-        ferros_core::Backend::detach(&mut owner, ferros_core::DetachMode::Resume).expect("owner detach");
+        ferros_core::spi::Backend::detach(&mut owner, ferros_core::DetachMode::Resume).expect("owner detach");
         drop(owner);
 
         std::thread::sleep(Duration::from_millis(200));

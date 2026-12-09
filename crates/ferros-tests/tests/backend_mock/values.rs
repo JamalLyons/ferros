@@ -6,16 +6,17 @@ use ferros_core::backend::mock::{MockBackend, MockCall, MockStop, arm64_register
 use ferros_core::backend::{ImageRole, LaunchSpec, LoadedImage, StopEvent};
 use ferros_core::error::DebuggerError;
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat, MockObjectImage};
+use ferros_core::objfile::{ByteOrder, DwarfSection};
 use ferros_core::symbols::ImageDescriptor;
 use ferros_core::test_util::{PrettyPrinter, Type, TypeKind, TypeTable, ValueFormatter, ValueView};
 use ferros_core::types::{Address, BuildIdentity, FrameKind, SymbolName};
-use ferros_core::values::{FormatOptions, Path, Unavailable, ValueLocation};
+use ferros_core::values::{DwarfError, FormatOptions, Path, Unavailable, ValueLocation};
 use ferros_core::{Session, SymbolCache};
 use gimli::write::{
     Address as DwarfAddress, AttributeValue as Attr, Dwarf, DwarfUnit, EndianVec, Expression, LineProgram, LineString,
     Range, RangeList, Reference, Sections, Unit, UnitEntryId, Writer as _,
 };
-use gimli::{DwTag, Encoding, Format, LineEncoding, LittleEndian, RunTimeEndian, SectionId};
+use gimli::{DwTag, Encoding, Format, LineEncoding, LittleEndian};
 
 use crate::helpers::{RemoveOnDrop, THREAD};
 
@@ -23,7 +24,22 @@ pub(crate) const BASE: u64 = 0x1_0000_0000;
 pub(crate) const PC: u64 = BASE + 0x108;
 const IMAGE_SIZE: u64 = 0x1000;
 
-fn session(dwarf: &mut DwarfUnit, omit: Option<SectionId>) -> (Session, RemoveOnDrop)
+/// The written section the engine names `section`.
+fn written(sections: &Sections<EndianVec<LittleEndian>>, section: DwarfSection) -> Option<&[u8]>
+{
+    let mut found = None;
+    sections
+        .for_each(|id, data| {
+            if id.name() == section.name() && !data.slice().is_empty() {
+                found = Some(data.slice());
+            }
+            Ok::<_, ()>(())
+        })
+        .expect("visit sections");
+    found
+}
+
+fn session(dwarf: &mut DwarfUnit, omit: Option<DwarfSection>) -> (Session, RemoveOnDrop)
 {
     let (session, _, cleanup) = session_with(dwarf, omit, |backend| backend);
     (session, cleanup)
@@ -32,7 +48,7 @@ fn session(dwarf: &mut DwarfUnit, omit: Option<SectionId>) -> (Session, RemoveOn
 /// [`session`], with `extra` adding regions and images to the backend, which is returned too.
 pub(crate) fn session_with(
     dwarf: &mut DwarfUnit,
-    omit: Option<SectionId>,
+    omit: Option<DwarfSection>,
     extra: impl FnOnce(MockBackend) -> MockBackend,
 ) -> (Session, MockBackend, RemoveOnDrop)
 {
@@ -43,16 +59,16 @@ pub(crate) fn session_with(
 
 fn session_with_sections(
     sections: &Sections<EndianVec<LittleEndian>>,
-    omit: Option<SectionId>,
+    omit: Option<DwarfSection>,
     extra: impl FnOnce(MockBackend) -> MockBackend,
 ) -> (Session, MockBackend, RemoveOnDrop)
 {
     let mut image = MockObjectFile::new(BASE, IMAGE_SIZE);
     for &id in ferros_core::objfile::DWARF_SECTIONS {
         if Some(id) != omit
-            && let Some(data) = sections.get(id).filter(|data| !data.slice().is_empty())
+            && let Some(data) = written(sections, id)
         {
-            image = image.with_dwarf(id, data.slice());
+            image = image.with_dwarf(id, data);
         }
     }
     session_with_object(&image, extra)
@@ -240,9 +256,9 @@ fn partial_aranges_preserve_locals_in_the_rest_of_the_unit()
         aranges.write_u64(word).unwrap();
     }
 
-    let mut image = MockObjectFile::new(BASE, IMAGE_SIZE).with_dwarf(SectionId::DebugAranges, aranges.slice());
-    for id in [SectionId::DebugInfo, SectionId::DebugAbbrev] {
-        image = image.with_dwarf(id, sections.get(id).unwrap().slice());
+    let mut image = MockObjectFile::new(BASE, IMAGE_SIZE).with_dwarf(DwarfSection::DebugAranges, aranges.slice());
+    for id in [DwarfSection::DebugInfo, DwarfSection::DebugAbbrev] {
+        image = image.with_dwarf(id, written(&sections, id).unwrap());
     }
     let (mut session, _, _image) = session_with_object(&image, |backend| backend);
     let frame = session.selected_stack_frame().expect("stack frame");
@@ -255,8 +271,52 @@ fn partial_aranges_preserve_locals_in_the_rest_of_the_unit()
 fn mock_object_preserves_the_debug_info_section_kind()
 {
     // The kind is persisted immediately after the 32-byte mock file header.
-    let file = MockObjectFile::new(BASE, IMAGE_SIZE).with_dwarf(SectionId::DebugInfo, &[1]);
+    let file = MockObjectFile::new(BASE, IMAGE_SIZE).with_dwarf(DwarfSection::DebugInfo, &[1]);
     assert_eq!(file.to_bytes()[32..40], 2_u64.to_le_bytes());
+}
+
+#[test]
+fn engine_names_every_dwarf_section_it_reads()
+{
+    for &section in ferros_core::objfile::DWARF_SECTIONS {
+        assert_eq!(DwarfSection::from_name(section.name()), Some(section), "{section:?}");
+    }
+    assert_eq!(DwarfSection::from_name(".debug_info"), Some(DwarfSection::DebugInfo));
+    assert_eq!(DwarfSection::from_name(".eh_frame"), None);
+}
+
+#[test]
+fn variable_offsets_are_the_written_debug_info_offsets()
+{
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    local(&mut dwarf.unit, function, "first", byte, register_location());
+    let mut sections = Sections::new(EndianVec::new(LittleEndian));
+    dwarf.write(&mut sections).expect("write DWARF");
+    let (variable_die, type_die) = {
+        let read = gimli::Dwarf::load(|id| {
+            let bytes = sections.get(id).map_or(&[][..], EndianVec::slice);
+            Ok::<_, gimli::Error>(gimli::EndianSlice::new(bytes, LittleEndian))
+        })
+        .expect("read synthetic DWARF");
+        let header = read.units().next().expect("read unit").expect("one unit");
+        let unit = read.unit(header).expect("load unit");
+        let mut entries = unit.entries();
+        let (mut variable_die, mut type_die) = (None, None);
+        while let Some((_, entry)) = entries.next_dfs().expect("read DIE") {
+            let at = entry.offset().to_debug_info_offset(&unit.header).expect("in .debug_info").0 as u64;
+            match entry.tag() {
+                gimli::DW_TAG_variable => variable_die = Some(at),
+                gimli::DW_TAG_base_type => type_die = Some(at),
+                _ => {}
+            }
+        }
+        (variable_die.expect("variable DIE"), type_die.expect("type DIE"))
+    };
+    let (mut session, _, _image) = session_with_sections(&sections, None, |backend| backend);
+    let vars = session.selected_frame_variables().expect("locals");
+    let first = vars.iter().find(|var| var.name == "first").expect("first");
+    assert_eq!(first.die_offset(), variable_die);
+    assert_eq!(first.type_offset(), Some(type_die));
 }
 
 fn corrupt_variable_abbreviation(sections: &mut Sections<EndianVec<LittleEndian>>, unit_offset: usize) -> usize
@@ -402,7 +462,7 @@ fn oversized_piece_is_unavailable_through_session()
     assert_eq!(vars[0].name, "bad_piece");
     assert_eq!(
         vars[0].value.bytes,
-        Err(Unavailable::InvalidDwarf(gimli::Error::InvalidPiece))
+        Err(Unavailable::InvalidDwarf(DwarfError::invalid_piece()))
     );
     let (_, text) = session.format_variable(&vars[0], FormatOptions::default());
     assert_eq!(text, format!("<unavailable: {}>", vars[0].value.bytes.as_ref().unwrap_err()));
@@ -768,7 +828,7 @@ fn bad_variable_name_leaves_its_neighbors_readable()
     );
     local(&mut dwarf.unit, function, "last", byte, register_location());
 
-    let (mut session, _image) = session(&mut dwarf, Some(SectionId::DebugStr));
+    let (mut session, _image) = session(&mut dwarf, Some(DwarfSection::DebugStr));
     let vars = session.frame_variables(0).expect("read remaining variables");
     assert_eq!(
         vars.iter().map(|var| var.name.as_str()).collect::<Vec<_>>(),
@@ -1234,7 +1294,7 @@ fn formatting_cuts_cycles_and_lets_a_printer_recurse()
     assert_eq!(types.release(ty), Some(older));
     let mut read = |address, len| session.read_memory(address, len);
     let printers: &[&dyn PrettyPrinter] = &[&FirstByte];
-    let mut formatter = ValueFormatter::new(types, RunTimeEndian::Little, options, &mut read).with_printers(printers);
+    let mut formatter = ValueFormatter::new(types, ByteOrder::Little, options, &mut read).with_printers(printers);
     assert_eq!(formatter.format_at(ty, address), "first byte is 0");
     assert_eq!(
         formatter.format(ValueView {

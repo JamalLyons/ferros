@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat};
-use ferros_core::objfile::{DWARF_SECTIONS, SectionId};
+use ferros_core::objfile::{DWARF_SECTIONS, DwarfSection};
 use ferros_core::symbols::{BinaryImage, FunctionAddress, ImageDescriptor, SourceLookupError};
 use ferros_core::{Address, SymbolCache};
 use ferros_macos::{DebugInfoOptions, MachOFormat};
@@ -760,7 +760,7 @@ fn load_with_unreadable_unit(fixture: &Fixture, scratch: &Scratch) -> (Arc<Binar
     let bytes = fs::read(dwarf_member(fixture)).expect("read fixture DWARF");
     let companion = object::File::parse(&*bytes).expect("parse fixture DWARF");
     let mut info = companion
-        .section_by_name(SectionId::DebugInfo.name())
+        .section_by_name(DwarfSection::DebugInfo.name())
         .expect("fixture .debug_info")
         .data()
         .expect("read .debug_info")
@@ -774,8 +774,8 @@ fn load_with_unreadable_unit(fixture: &Fixture, scratch: &Scratch) -> (Arc<Binar
         0xff, 0xff, 0x7f, // root abbreviation code 0x1f_ffff (ULEB128)
     ]);
 
-    let mut object = MockObjectFile::new(text.address(), text.size()).with_dwarf(SectionId::DebugInfo, &info);
-    for &id in DWARF_SECTIONS.iter().filter(|&&id| id != SectionId::DebugInfo) {
+    let mut object = MockObjectFile::new(text.address(), text.size()).with_dwarf(DwarfSection::DebugInfo, &info);
+    for &id in DWARF_SECTIONS.iter().filter(|&&id| id != DwarfSection::DebugInfo) {
         if let Some(section) = companion.section_by_name(id.name()) {
             object = object.with_dwarf(id, section.data().expect("read fixture DWARF section"));
         }

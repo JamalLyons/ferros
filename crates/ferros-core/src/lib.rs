@@ -133,11 +133,26 @@ pub mod test_util
     };
 }
 
-pub use arch::Arch;
+/// The traits a platform crate implements, apart from the API an embedder calls.
+///
+/// A platform crate (`ferros-macos` today) supplies a [`Backend`](spi::Backend) for process
+/// control, an [`ObjectFormat`](spi::ObjectFormat) for its object files, a
+/// [`TargetRuntime`](spi::TargetRuntime) for its system code, and the CPU's
+/// [`Arch`](spi::Arch); a launch's output comes through a [`StdioCapture`](spi::StdioCapture).
+/// The data types these traits pass stay in their modules ([`backend`], [`objfile`],
+/// [`runtime`], [`arch`]). A front end never implements them: it holds a
+/// [`Session`] (through `ferros-controller`) that a platform crate built.
+pub mod spi
+{
+    pub use crate::arch::Arch;
+    pub use crate::backend::{Backend, StdioCapture, StreamProbe};
+    pub use crate::objfile::{MappedSymbols, ObjectFormat, SymbolIndex, TargetMemory, UnwindHints};
+    pub use crate::runtime::{MemoryAccess, TargetRuntime};
+}
+
 pub use backend::{
-    Backend, BackendError, BackendResult, CaptureEndpoints, CapturedStream, DetachMode, Environment, FaultKind,
-    ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioCapture, StdioSpec, StopEvent,
-    StreamProbe, ThreadAction,
+    BackendError, BackendResult, CaptureEndpoints, CapturedStream, DetachMode, Environment, FaultKind, ImageLoadNotifier,
+    ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec, StopEvent, ThreadAction,
 };
 pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointRequest, BreakpointState, WatchpointAccess};
 // Re-export commonly used types

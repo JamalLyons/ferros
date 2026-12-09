@@ -407,9 +407,9 @@ mod tests
 
         crate::objfile::mock::MockObjectFile::new(CFI_BASE, 0x1_0000)
             .with_eh_frame(EH_FRAME, &eh_frame)
-            .with_dwarf(gimli::SectionId::DebugInfo, &[0xaa; 8])
-            .with_dwarf(gimli::SectionId::DebugAbbrev, &[0xaa; 8])
-            .with_dwarf(gimli::SectionId::DebugLine, &[0xaa; 8])
+            .with_dwarf(crate::objfile::DwarfSection::DebugInfo, &[0xaa; 8])
+            .with_dwarf(crate::objfile::DwarfSection::DebugAbbrev, &[0xaa; 8])
+            .with_dwarf(crate::objfile::DwarfSection::DebugLine, &[0xaa; 8])
             .to_bytes()
     }
 

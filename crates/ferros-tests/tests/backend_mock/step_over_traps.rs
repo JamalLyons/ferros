@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 use ferros_core::backend::mock::{MockBackend, MockCall, MockStop, arm64_registers};
 use ferros_core::backend::{LaunchSpec, LoadedImage, ResumeRequest, StopEvent};
 use ferros_core::objfile::mock::MockObjectFormat;
+use ferros_core::spi::Backend;
 use ferros_core::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
-use ferros_core::{Backend, BackendResult, BreakpointRequest, Session, SessionState, arch};
+use ferros_core::{BackendResult, BreakpointRequest, Session, SessionState, arch};
 
 use crate::helpers::*;
 

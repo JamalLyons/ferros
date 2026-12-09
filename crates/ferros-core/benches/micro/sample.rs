@@ -20,7 +20,7 @@
 use std::path::PathBuf;
 
 use ferros_core::objfile::mock::MockObjectFile;
-use ferros_core::objfile::{DWARF_SECTIONS, SectionId, UnwindHint};
+use ferros_core::objfile::{DwarfSection, UnwindHint};
 use gimli::write::{
     Address as DwarfAddress, AttributeValue as Attr, Dwarf, DwarfUnit, EndianVec, LineProgram, LineString, Sections, Unit,
     UnitEntryId,
@@ -127,12 +127,17 @@ pub fn generate() -> Vec<u8>
                 saved: ferros_core::objfile::SavedRegisterSlots::default(),
             },
         );
-    for &id in DWARF_SECTIONS {
-        if let Some(data) = sections.get(id).filter(|data| !data.slice().is_empty()) {
-            file = file.with_dwarf(id, data.slice());
-        }
-    }
-    debug_assert!(sections.get(SectionId::DebugInfo).is_some());
+    sections
+        .for_each(|id, data| {
+            if let Some(section) = DwarfSection::from_name(id.name())
+                && !data.slice().is_empty()
+            {
+                file = std::mem::replace(&mut file, MockObjectFile::new(0, 0)).with_dwarf(section, data.slice());
+            }
+            Ok::<_, ()>(())
+        })
+        .expect("collect DWARF");
+    debug_assert!(sections.get(gimli::SectionId::DebugInfo).is_some());
     file.to_bytes()
 }
 

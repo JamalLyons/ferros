@@ -6,7 +6,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 
 ## `src/`
 - `error.rs`: `DebuggerError`, `BackendError` (public as `backend::BackendError`), and `SourceLookupError` (public as `symbols::SourceLookupError`); both kept here so `error` names no module above it.
-- `lib.rs`: module list, root re-exports, and `test_util` (`test-util` only): the type table, value formatter, printer trait, release window and stack unwinder that tests in other crates drive directly. `symbols/` and `values/` export only their `mod.rs` re-exports; their files are crate-internal.
+- `lib.rs`: module list, root re-exports, `spi` (the traits a platform crate implements: `Backend`, `ObjectFormat`, `TargetRuntime`, `Arch`, `StdioCapture`; not re-exported at the root), and `test_util` (`test-util` only): the type table, value formatter, printer trait, release window and stack unwinder that tests in other crates drive directly. `symbols/` and `values/` export only their `mod.rs` re-exports; their files are crate-internal.
 
 ## `src/session/`
 - `mod.rs`: `Session` and the process state machine.

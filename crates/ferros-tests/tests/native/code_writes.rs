@@ -14,7 +14,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use ferros_core::{Address, Backend, BackendError, ResumeRequest, StopEvent, ThreadAction, ThreadId};
+use ferros_core::spi::Backend;
+use ferros_core::{Address, BackendError, ResumeRequest, StopEvent, ThreadAction, ThreadId};
 use ferros_macos::exception::ReplyFaultInjector;
 use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::arm64::TRAP;

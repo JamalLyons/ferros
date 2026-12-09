@@ -9,30 +9,168 @@ use gimli::{RunTimeEndian, SectionId};
 use super::{ImageMapping, LoadInputs};
 use crate::types::{Address, Architecture, BuildIdentity};
 
+/// A DWARF section the engine reads, named by the engine rather than by its DWARF reader
+/// so that a format crate does not depend on the reader's version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum DwarfSection
+{
+    /// `.debug_abbrev`.
+    DebugAbbrev,
+    /// `.debug_addr`.
+    DebugAddr,
+    /// `.debug_info`.
+    DebugInfo,
+    /// `.debug_line`.
+    DebugLine,
+    /// `.debug_line_str`.
+    DebugLineStr,
+    /// `.debug_ranges`.
+    DebugRanges,
+    /// `.debug_rnglists`.
+    DebugRngLists,
+    /// `.debug_str`.
+    DebugStr,
+    /// `.debug_str_offsets`.
+    DebugStrOffsets,
+    /// `.debug_types`.
+    DebugTypes,
+    /// `.debug_loc`.
+    DebugLoc,
+    /// `.debug_loclists`.
+    DebugLocLists,
+    /// `.debug_pubnames`.
+    DebugPubNames,
+    /// `.debug_pubtypes`.
+    DebugPubTypes,
+    /// `.debug_frame`.
+    DebugFrame,
+    /// `.debug_macro`.
+    DebugMacro,
+    /// `.debug_cu_index`.
+    DebugCuIndex,
+    /// `.debug_tu_index`.
+    DebugTuIndex,
+    /// `.debug_aranges`.
+    DebugAranges,
+}
+
+impl DwarfSection
+{
+    /// The section's ELF-style name, such as `.debug_info`. A format that spells its
+    /// sections differently maps from this name.
+    #[must_use]
+    pub const fn name(self) -> &'static str
+    {
+        match self {
+            Self::DebugAbbrev => ".debug_abbrev",
+            Self::DebugAddr => ".debug_addr",
+            Self::DebugInfo => ".debug_info",
+            Self::DebugLine => ".debug_line",
+            Self::DebugLineStr => ".debug_line_str",
+            Self::DebugRanges => ".debug_ranges",
+            Self::DebugRngLists => ".debug_rnglists",
+            Self::DebugStr => ".debug_str",
+            Self::DebugStrOffsets => ".debug_str_offsets",
+            Self::DebugTypes => ".debug_types",
+            Self::DebugLoc => ".debug_loc",
+            Self::DebugLocLists => ".debug_loclists",
+            Self::DebugPubNames => ".debug_pubnames",
+            Self::DebugPubTypes => ".debug_pubtypes",
+            Self::DebugFrame => ".debug_frame",
+            Self::DebugMacro => ".debug_macro",
+            Self::DebugCuIndex => ".debug_cu_index",
+            Self::DebugTuIndex => ".debug_tu_index",
+            Self::DebugAranges => ".debug_aranges",
+        }
+    }
+
+    /// The section whose ELF-style [`name`](Self::name) is `name`, if the engine reads it.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self>
+    {
+        DWARF_SECTIONS.iter().copied().find(|section| section.name() == name)
+    }
+
+    /// The DWARF reader's id for this section.
+    pub(crate) const fn id(self) -> SectionId
+    {
+        match self {
+            Self::DebugAbbrev => SectionId::DebugAbbrev,
+            Self::DebugAddr => SectionId::DebugAddr,
+            Self::DebugInfo => SectionId::DebugInfo,
+            Self::DebugLine => SectionId::DebugLine,
+            Self::DebugLineStr => SectionId::DebugLineStr,
+            Self::DebugRanges => SectionId::DebugRanges,
+            Self::DebugRngLists => SectionId::DebugRngLists,
+            Self::DebugStr => SectionId::DebugStr,
+            Self::DebugStrOffsets => SectionId::DebugStrOffsets,
+            Self::DebugTypes => SectionId::DebugTypes,
+            Self::DebugLoc => SectionId::DebugLoc,
+            Self::DebugLocLists => SectionId::DebugLocLists,
+            Self::DebugPubNames => SectionId::DebugPubNames,
+            Self::DebugPubTypes => SectionId::DebugPubTypes,
+            Self::DebugFrame => SectionId::DebugFrame,
+            Self::DebugMacro => SectionId::DebugMacro,
+            Self::DebugCuIndex => SectionId::DebugCuIndex,
+            Self::DebugTuIndex => SectionId::DebugTuIndex,
+            Self::DebugAranges => SectionId::DebugAranges,
+        }
+    }
+
+    /// The section the DWARF reader asks for by `id`, if the engine reads it.
+    pub(crate) fn from_id(id: SectionId) -> Option<Self>
+    {
+        DWARF_SECTIONS.iter().copied().find(|section| section.id() == id)
+    }
+}
+
 /// The DWARF sections the engine reads, in the order a format may look them up. A format
 /// returns any of them it finds in [`DebugSections::dwarf`]; one it does not return reads
 /// as empty. Append new sections to preserve the section kinds in serialized mock images.
-pub const DWARF_SECTIONS: &[SectionId] = &[
-    SectionId::DebugAbbrev,
-    SectionId::DebugAddr,
-    SectionId::DebugInfo,
-    SectionId::DebugLine,
-    SectionId::DebugLineStr,
-    SectionId::DebugRanges,
-    SectionId::DebugRngLists,
-    SectionId::DebugStr,
-    SectionId::DebugStrOffsets,
-    SectionId::DebugTypes,
-    SectionId::DebugLoc,
-    SectionId::DebugLocLists,
-    SectionId::DebugPubNames,
-    SectionId::DebugPubTypes,
-    SectionId::DebugFrame,
-    SectionId::DebugMacro,
-    SectionId::DebugCuIndex,
-    SectionId::DebugTuIndex,
-    SectionId::DebugAranges,
+pub const DWARF_SECTIONS: &[DwarfSection] = &[
+    DwarfSection::DebugAbbrev,
+    DwarfSection::DebugAddr,
+    DwarfSection::DebugInfo,
+    DwarfSection::DebugLine,
+    DwarfSection::DebugLineStr,
+    DwarfSection::DebugRanges,
+    DwarfSection::DebugRngLists,
+    DwarfSection::DebugStr,
+    DwarfSection::DebugStrOffsets,
+    DwarfSection::DebugTypes,
+    DwarfSection::DebugLoc,
+    DwarfSection::DebugLocLists,
+    DwarfSection::DebugPubNames,
+    DwarfSection::DebugPubTypes,
+    DwarfSection::DebugFrame,
+    DwarfSection::DebugMacro,
+    DwarfSection::DebugCuIndex,
+    DwarfSection::DebugTuIndex,
+    DwarfSection::DebugAranges,
 ];
+
+/// The byte order of an image's DWARF and call frame information.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ByteOrder
+{
+    /// Least significant byte first.
+    Little,
+    /// Most significant byte first.
+    Big,
+}
+
+impl ByteOrder
+{
+    /// The DWARF reader's byte order.
+    pub(crate) const fn runtime(self) -> RunTimeEndian
+    {
+        match self {
+            Self::Little => RunTimeEndian::Little,
+            Self::Big => RunTimeEndian::Big,
+        }
+    }
+}
 
 /// Which build of an image is mapped, and which part of its file holds it.
 ///
@@ -120,7 +258,7 @@ pub struct ImageContents
     /// The image's architecture.
     pub architecture: Architecture,
     /// Byte order of the image's DWARF and CFI.
-    pub endian: RunTimeEndian,
+    pub endian: ByteOrder,
     /// The build identity the opened file records: [`BuildIdentity::Absent`] when it
     /// records none, [`BuildIdentity::Unknown`] when the format could not tell. When the
     /// file was opened while the mapped build was unknown and the loader reports the mapped
@@ -206,7 +344,7 @@ impl std::fmt::Debug for ImageContents
 pub struct DebugSections
 {
     /// DWARF sections by id (see [`DWARF_SECTIONS`]). A missing section reads as empty.
-    pub dwarf: HashMap<SectionId, Arc<[u8]>>,
+    pub dwarf: HashMap<DwarfSection, Arc<[u8]>>,
     /// `.debug_frame`, whose FDE ranges are file addresses.
     pub debug_frame: Option<SectionData>,
 }

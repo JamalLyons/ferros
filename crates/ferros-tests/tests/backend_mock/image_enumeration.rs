@@ -14,7 +14,7 @@ use crate::helpers::*;
 /// and the mapped bytes.
 fn named_functions_image(prefix: &str, base: Address, functions: &[(&str, Address)]) -> (std::path::PathBuf, Vec<u8>)
 {
-    use ferros_core::objfile::SectionId;
+    use ferros_core::objfile::DwarfSection;
     use ferros_core::objfile::mock::MockObjectFile;
 
     let (mut image, path) = ferros_tests::scratch::create_file(prefix, "");
@@ -33,9 +33,9 @@ fn named_functions_image(prefix: &str, base: Address, functions: &[(&str, Addres
     let length = u32::try_from(info.len() - 4).unwrap();
     info[..4].copy_from_slice(&length.to_le_bytes());
     let file = MockObjectFile::new(base.value(), 0x2000)
-        .with_dwarf(SectionId::DebugInfo, &info)
-        .with_dwarf(SectionId::DebugAbbrev, &abbrev)
-        .with_dwarf(SectionId::DebugLine, &[0]);
+        .with_dwarf(DwarfSection::DebugInfo, &info)
+        .with_dwarf(DwarfSection::DebugAbbrev, &abbrev)
+        .with_dwarf(DwarfSection::DebugLine, &[0]);
     std::io::Write::write_all(&mut image, &file.to_bytes()).expect("write synthetic image");
     drop(image);
     let mut bytes = MockObjectImage::new(0..1, 0, 0)

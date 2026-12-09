@@ -39,12 +39,10 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-use gimli::{RunTimeEndian, SectionId};
-
 use super::{
-    DWARF_SECTIONS, DebugSections, FunctionUnwind, ImageContents, ImageMapping, ImageProbe, ImageSegment, ImageSlice,
-    MappedImage, MappedSymbols, ObjectFormat, SavedRegisterSlots, SectionData, SymbolIndex, SymbolKey, TargetMemory,
-    UnwindHint, UnwindHints,
+    ByteOrder, DWARF_SECTIONS, DebugSections, DwarfSection, FunctionUnwind, ImageContents, ImageMapping, ImageProbe,
+    ImageSegment, ImageSlice, MappedImage, MappedSymbols, ObjectFormat, SavedRegisterSlots, SectionData, SymbolIndex,
+    SymbolKey, TargetMemory, UnwindHint, UnwindHints,
 };
 use crate::error::{DebuggerError, Result as EngineResult};
 use crate::types::{Address, Architecture, BuildId, BuildIdentity};
@@ -405,7 +403,7 @@ impl MockObjectFile
     /// # Panics
     /// When `id` is not one of [`DWARF_SECTIONS`].
     #[must_use]
-    pub fn with_dwarf(mut self, id: SectionId, data: &[u8]) -> Self
+    pub fn with_dwarf(mut self, id: DwarfSection, data: &[u8]) -> Self
     {
         let kind = DWARF_SECTIONS
             .iter()
@@ -563,7 +561,7 @@ impl MockObjectFile
                 }
             }
         }
-        let debug = if dwarf.contains_key(&SectionId::DebugInfo) {
+        let debug = if dwarf.contains_key(&DwarfSection::DebugInfo) {
             Ok(DebugSections { dwarf, debug_frame })
         } else {
             Err(DebuggerError::NoDebugInfo {
@@ -574,7 +572,7 @@ impl MockObjectFile
         hints.sort_unstable_by_key(|&(start, _)| start);
         Ok(ImageContents {
             architecture: Architecture::Arm64,
-            endian: RunTimeEndian::Little,
+            endian: ByteOrder::Little,
             build_id,
             mapping,
             eh_frame,

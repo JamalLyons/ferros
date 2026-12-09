@@ -671,11 +671,16 @@ fn dwarf_session() -> (Session, MockBackend, RemoveOnDrop)
     dwarf.write(&mut sections).expect("write DWARF");
 
     let mut file = MockObjectFile::new(IMAGE, IMAGE_SIZE);
-    for &id in ferros_core::objfile::DWARF_SECTIONS {
-        if let Some(data) = sections.get(id).filter(|data| !data.slice().is_empty()) {
-            file = file.with_dwarf(id, data.slice());
-        }
-    }
+    sections
+        .for_each(|id, data| {
+            if let Some(section) = ferros_core::objfile::DwarfSection::from_name(id.name())
+                && !data.slice().is_empty()
+            {
+                file = std::mem::replace(&mut file, MockObjectFile::new(0, 0)).with_dwarf(section, data.slice());
+            }
+            Ok::<_, ()>(())
+        })
+        .expect("collect DWARF");
     let path = std::env::temp_dir().join(format!("ferros-repl-payloads-{}.mock", std::process::id()));
     std::fs::write(&path, file.to_bytes()).expect("write mock image");
     let cleanup = RemoveOnDrop(path.clone());

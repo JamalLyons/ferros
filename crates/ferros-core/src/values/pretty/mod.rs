@@ -201,7 +201,7 @@ mod tests
         let mut backend = MockBackend::new().with_region(address, "r--", bytes);
         backend.attach(ProcessId(1)).expect("stop mock target");
         let mut read = |address, len| Ok(backend.read_memory(address, len)?);
-        let mut formatter = ValueFormatter::new(&types, endian, FormatOptions::default(), &mut read);
+        let mut formatter = ValueFormatter::reading(&types, endian, FormatOptions::default(), &mut read);
         test(byte, &mut formatter);
     }
 }

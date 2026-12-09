@@ -8,13 +8,13 @@
 //! question set; each platform crate implements it for its own format and the session is
 //! given one ([`Session::new`](crate::Session::new)).
 //!
-//! The format never sees a [`Backend`](crate::Backend): it reads the target through
+//! The format never sees a [`Backend`](crate::backend::Backend): it reads the target through
 //! [`TargetMemory`], which the session adapts over its backend. The session keeps the
 //! policy: which images to ask about, what to cache and for how long, when a failed read
 //! is retried, and which memory regions to search for an unlisted image. The format only
 //! recognizes and parses its own bytes.
 //!
-//! [`ObjectFormat`] is not part of [`Backend`](crate::Backend). Process control and
+//! [`ObjectFormat`] is not part of [`Backend`](crate::backend::Backend). Process control and
 //! container parsing stay separate (ADR 0001).
 #![cfg_attr(
     feature = "test-util",
@@ -45,11 +45,9 @@ pub mod mock;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub use gimli::{RunTimeEndian, SectionId};
-
 pub use self::contents::{
-    DWARF_SECTIONS, DebugInfoRetry, DebugSections, FunctionUnwind, ImageContents, ImageSlice, MappedImage,
-    SavedRegisterSlots, SectionData, UnwindHint, UnwindHints,
+    ByteOrder, DWARF_SECTIONS, DebugInfoRetry, DebugSections, DwarfSection, FunctionUnwind, ImageContents, ImageSlice,
+    MappedImage, SavedRegisterSlots, SectionData, UnwindHint, UnwindHints,
 };
 pub use self::load_inputs::{FileIdentity, FileIdentityReader, LoadInputs};
 pub use self::mapping::{ImageMapping, ImageSegment};

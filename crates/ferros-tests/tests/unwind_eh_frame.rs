@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use ferros_core::arch;
 use ferros_core::backend::mock::arm64_registers;
 use ferros_core::error::DebuggerError;
-use ferros_core::objfile::SectionId;
+use ferros_core::objfile::DwarfSection;
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat};
 use ferros_core::runtime::MemoryAccess;
 use ferros_core::symbols::{ImageDescriptor, SymbolCache};
@@ -166,9 +166,9 @@ fn image_file(layout: Layout) -> Vec<u8>
         file = file.with_eh_frame_hdr(FILE_BASE + EH_FRAME_HDR_OFFSET, hdr);
     }
     // Placeholder DWARF, never parsed by the unwinder.
-    file.with_dwarf(SectionId::DebugInfo, &[0xaa; 8])
-        .with_dwarf(SectionId::DebugAbbrev, &[0xaa; 8])
-        .with_dwarf(SectionId::DebugLine, &[0xaa; 8])
+    file.with_dwarf(DwarfSection::DebugInfo, &[0xaa; 8])
+        .with_dwarf(DwarfSection::DebugAbbrev, &[0xaa; 8])
+        .with_dwarf(DwarfSection::DebugLine, &[0xaa; 8])
         .to_bytes()
 }
 
@@ -397,7 +397,7 @@ fn malformed_eh_frame_hdr_falls_back_to_eh_frame_without_overflow()
         let bytes = MockObjectFile::new(FILE_BASE, TEXT_SIZE)
             .with_eh_frame(eh_base, &eh_frame)
             .with_eh_frame_hdr(hdr_base, hdr)
-            .with_dwarf(SectionId::DebugInfo, &[0xaa; 8])
+            .with_dwarf(DwarfSection::DebugInfo, &[0xaa; 8])
             .to_bytes();
         let (mut file, path) = scratch::create_file(&format!("ferros-{name}"), ".mock");
         std::io::Write::write_all(&mut file, &bytes).expect("write mock image");

@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::objfile::{
-    DWARF_SECTIONS, DebugInfoRetry, DebugSections, ImageContents, ImageMapping, ImageSegment, ImageSlice, LoadInputs,
-    RunTimeEndian, SectionData, SectionId,
+    ByteOrder, DWARF_SECTIONS, DebugInfoRetry, DebugSections, DwarfSection, ImageContents, ImageMapping, ImageSegment,
+    ImageSlice, LoadInputs, SectionData,
 };
 use ferros_core::types::{Architecture, BuildId, BuildIdentity};
 use object::macho::MachHeader64;
@@ -393,7 +393,7 @@ fn section_data(file: &object::File<'_>, names: &[&str]) -> Result<Option<Sectio
 }
 
 /// The Mach-O spellings of a DWARF section, the ELF-style name first.
-fn dwarf_names(id: SectionId) -> [String; 2]
+fn dwarf_names(id: DwarfSection) -> [String; 2]
 {
     let name = id.name();
     [name.to_owned(), format!("__{}", name.trim_start_matches('.'))]
@@ -438,9 +438,9 @@ pub(crate) fn parse_image<'data>(
         .map_err(|err| DebuggerError::InvalidArgument(format!("failed to parse {}: {err}", path.display())))?;
 
     let endian = if file.is_little_endian() {
-        RunTimeEndian::Little
+        ByteOrder::Little
     } else {
-        RunTimeEndian::Big
+        ByteOrder::Big
     };
     let architecture = match file.architecture() {
         object::Architecture::Aarch64 => Architecture::Arm64,

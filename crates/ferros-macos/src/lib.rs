@@ -1,7 +1,7 @@
 //! # ferros-macos
 //!
 //! macOS-specific debugger backend using Mach APIs. [`MacOSBackend`] implements the
-//! portable [`ferros_core::Backend`] trait: process control, register and memory access,
+//! portable [`ferros_core::spi::Backend`] trait: process control, register and memory access,
 //! and stop reporting (mechanism only). The portable engine, [`ferros_core::Session`],
 //! drives it and holds the policy (state machine, software breakpoint table, stack
 //! traces, symbolication):

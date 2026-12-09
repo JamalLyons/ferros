@@ -25,7 +25,7 @@
 //!
 //! [`TargetRuntime`] is that question set. Each platform crate implements it and the
 //! session is given one ([`Session::with_runtime`](crate::Session::with_runtime)). It is
-//! not part of [`Backend`](crate::Backend), which stays process control, nor of
+//! not part of [`Backend`](crate::backend::Backend), which stays process control, nor of
 //! [`ObjectFormat`](crate::objfile::ObjectFormat), which stays container parsing (ADR
 //! 0001). A session without one ([`NoRuntime`]) traps no exits and finds no signal
 //! frames; everything else works unchanged.

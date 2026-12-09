@@ -3,25 +3,26 @@ title: Roadmap
 description: Phases shipped and ahead, what automated tests verify today, and the subsystem checklist.
 ---
 
-Items on this roadmap are ticked only once an automated test exercises them.
+This page shows where Ferros is today and what comes next. An item is ticked only once an automated test exercises it, so the checklist is a conservative picture of what works.
 
 ## Phases
 
-Sequencing is recorded in [#41](https://github.com/JamalLyons/ferros/issues/41).
+Work is planned in phases. Each phase is a GitHub epic, and [#41](https://github.com/JamalLyons/ferros/issues/41) tracks them all.
 
-| Phase | Scope | Status |
+| Phase | What it delivered | Status |
 | --- | --- | --- |
-| 1 ([#26](https://github.com/JamalLyons/ferros/issues/26)) | Process control, exceptions, breakpoints, stepping, unwinding, symbols, CLI | Done, closed 2026-11-24 |
-| 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) | 46 sub-issues, all closed | Done, closed 2026-11-26 |
-| 2 ([#380](https://github.com/JamalLyons/ferros/issues/380)) | Inspecting values: `frame`, `locals`, `print <path>`, `globals`, the type layer, pretty-printers | Shipped |
-| 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)) | Session `Controller`, JSON contract v1 (`--json`, `ferros rpc`), Debug Adapter Protocol (`ferros dap`), conditional/panic breakpoints | Implemented; editor smoke-testing for VS Code & `nvim-dap` tracked in [#579](https://github.com/JamalLyons/ferros/issues/579) |
-| 4 | Async debugging | Planned; depends on Phase 2 |
+| 1 ([#26](https://github.com/JamalLyons/ferros/issues/26)) | The core debugger: launching and attaching, the Mach exception loop, software breakpoints, single-stepping, stack unwinding, symbols, and the command-line prompt | Done, 2026-11-24 |
+| 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) | Reliability: 46 fixes so that breakpoints, stepping, backtraces and symbols give correct results on real programs before building on them | Done, 2026-11-26 |
+| 2 ([#380](https://github.com/JamalLyons/ferros/issues/380)) | Inspecting values: `frame`, `up`, `down`, `locals`, `print <path>`, `globals`, the DWARF type layer, and pretty-printers for standard library types | Done |
+| 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)) | Front ends: the shared session `Controller`, JSON output (`--json`), JSON-RPC (`ferros rpc`), the Debug Adapter Protocol server (`ferros dap`), and conditional and panic breakpoints. Smoke-tested in Zed, VS Code and nvim-dap | Done |
+| 3.6 ([#758](https://github.com/JamalLyons/ferros/issues/758)) | A second real-use walkthrough on real projects, to find and fix rough edges before the TUI | In progress |
+| 4 | Async debugging | Planned |
 
-The owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is unblocked and runs independently of Phase 2. Phase 3's design is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
+The first owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is done. The design behind Phase 3 is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
 ## Verified by automated tests today
 
-Every area below is covered by `crates/ferros-tests` (plus unit/REPL tests in `crates/ferros` and `crates/ferros-lints`):
+Every area below is covered by tests in `crates/ferros-tests`, most of which debug real processes, plus unit and REPL tests in `crates/ferros` and `crates/ferros-lints`. Paths are relative to `crates/ferros-tests` unless they start with `crates/` or `scripts/`.
 
 | Area | Covered by |
 | --- | --- |
@@ -83,6 +84,6 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 
 - [ ] **MIR integration:** Ingest MIR from `ferros-mir` to correlate machine state with high-level Rust constructs (drops, pattern matches, async state machines). Today `ferros-mir` is empty and the engine does not track borrows.
 - [x] **Unified protocol:** `ferros-protocol` defines JSON contract v1 (`--json`, `ferros rpc`) and hand-written DAP types (`ferros dap`) over the shared `Controller` (see [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md)); TUI integration and remote TCP/socket transport remain future work.
-- [ ] **Documentation & tutorials:** A [walkthrough](/docs/walkthrough/) and [editor configurations](/docs/editors/) exist (Zed is smoke-tested; VS Code and `nvim-dap` are tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)). The owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is unblocked. There is no async-debugging guide.
+- [ ] **Documentation & tutorials:** A [walkthrough](/docs/walkthrough/) and [editor configurations](/docs/editors/) exist, and all three editor setups (Zed, VS Code, nvim-dap) are smoke-tested. There is no async-debugging guide.
 - [ ] **CI & QA:** Linux CI builds the workspace and tests `ferros-core`. macOS CI runs format, clippy, unit tests, and the arm64 integration suite (`.github/workflows/rust.yml`). Attach/launch is not run on Linux or Windows, and there are no nightly stress tests.
 - [ ] **Telemetry & crash reporting:** Opt-in crash dumps/hangs reporting.

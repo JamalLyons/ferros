@@ -9,22 +9,22 @@ This document is the canonical architecture guide for Ferros. Open design choice
 
 ## Workspace structure
 
-Ferros is a Cargo workspace with one purpose per crate (defined in [`Cargo.toml`](https://github.com/JamalLyons/ferros/blob/trunk/Cargo.toml)):
+Ferros is a Cargo workspace with one purpose per crate (generated from [`Cargo.toml`](https://github.com/JamalLyons/ferros/blob/trunk/Cargo.toml) and each crate's manifest via `just gen-docs`):
 
-```text
-ferros/
-└── crates/
-    ├── ferros/            # CLI: REPL (src/repl/), JSON-lines & rpc (src/rpc/), dap (src/dap/)
-    ├── ferros-controller/ # Controller: worker thread owning Session for front ends (no OS, no unsafe)
-    ├── ferros-core/       # Portable engine: no OS API, no object-file format, no OS cfg, no unsafe
-    ├── ferros-lints/      # Zero-fixture workspace boundary & layering lints (just check-boundary)
-    ├── ferros-macos/      # macOS Backend, Mach-O ObjectFormat, TargetRuntime; only crate with unsafe
-    ├── ferros-protocol/   # JSON contract v1 serde types and hand-written DAP types (src/dap/), no I/O
-    ├── ferros-utils/      # Shared structured logging (tracing)
-    ├── ferros-tests/      # Fixture binaries, integration harness, real-process tests
-    ├── ferros-mir/        # Reserved, empty (future compiler-IR crate)
-    └── ferros-ui/         # Parked TUI (excluded from workspace; does not build against current engine)
-```
+<!-- BEGIN GENERATED: workspace-crates -->
+| Crate | Workspace | Description |
+| --- | --- | --- |
+| [`ferros`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros) | member | Ferros CLI: REPL, JSON-lines, JSON-RPC 2.0 (ferros rpc), and DAP (ferros dap). |
+| [`ferros-controller`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-controller) | member | Controller for Ferros: a worker thread that owns the debugging session and serves front ends. |
+| [`ferros-core`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-core) | member | Portable debugging engine for Ferros. No OS-specific code. |
+| [`ferros-lints`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-lints) | member | Workspace platform-boundary and layering lints for Ferros. |
+| [`ferros-macos`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-macos) | member | macOS (Mach) debugger implementation for Ferros. |
+| [`ferros-mir`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir) | member | Reserved empty crate for future compiler-IR integration. |
+| [`ferros-protocol`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-protocol) | member | JSON contract v1 serde types and hand-written DAP types for Ferros (no I/O). |
+| [`ferros-tests`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests) | member | Integration test fixtures and test harness for Ferros. |
+| [`ferros-utils`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-utils) | member | Shared structured logging (tracing) utilities for Ferros. |
+| [`ferros-ui`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-ui) | excluded | Parked TUI (excluded from workspace; does not build against the current engine). |
+<!-- END GENERATED: workspace-crates -->
 
 There is no `ferros-linux` or `ferros-windows` crate. Ownership, lifetimes, and MIR are project goals, not current behavior: `ferros-mir` is empty and the engine does not track borrows or lifetimes.
 

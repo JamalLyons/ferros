@@ -697,6 +697,10 @@ website-preview:
     command -v pnpm >/dev/null 2>&1 || { echo "pnpm is not installed."; exit 1; }
     cd website && pnpm preview
 
+# Regenerate code-derived reference tables in docs/guide/ (crate map and CLI/REPL reference)
+gen-docs:
+    FERROS_RUNNER_SKIP=1 FERROS_BLESS_DOCS=1 cargo test -p ferros --bin ferros docs_gen::generated_docs_are_up_to_date -- --exact
+
 # Typecheck and build the site
 website-check:
     #!/usr/bin/env sh

@@ -15,7 +15,7 @@ From `website/`:
 | `pnpm preview` | Serve `dist/` locally |
 | `pnpm check` | Run `astro sync` and TypeScript typechecking (`tsc --noEmit`) |
 
-`just website-dev`, `just website-build`, `just website-preview`, and `just website-check` run the same commands from the repository root. pnpm has to be on `PATH`.
+`just website-dev`, `just website-build`, `just website-preview`, and `just website-check` run the same commands from the repository root (`pnpm` has to be on `PATH`). Run `just gen-docs` to regenerate the code-derived workspace crate map in `docs/guide/architecture.md` and CLI/REPL tables in `docs/guide/cli.md`.
 
 `pnpm preview` serves the built `dist/` the way GitHub Pages will. Check a change there before pushing: pull requests get a build check but no preview deployment.
 

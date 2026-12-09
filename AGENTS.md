@@ -11,7 +11,7 @@ Cargo workspace members under `crates/`, one purpose each:
 - `ferros`: CLI: REPL (`src/repl/`), JSON-lines and `ferros rpc` (`src/rpc/`), `ferros dap` (`src/dap/`). Names a platform crate only in `crates/ferros/src/platform.rs`.
 - `ferros-core`: portable engine. No OS API, no object-file format, no OS `cfg`, no `unsafe`.
 - `ferros-controller`: the `Controller` front ends hold: a worker thread that owns the `Session`. Depends on `ferros-core` only; held to core's rules (no OS, no format, no `unsafe`).
-- `ferros-lints`: zero-fixture workspace boundary and layering lints (`platform_boundary`, `core_layers`) run by `just check-boundary`.
+- `ferros-lints`: zero-fixture workspace boundary, layering, and doc-invariant lints (`platform_boundary`, `core_layers`, `docs_invariants`) run by `just check-boundary`.
 - `ferros-macos`: macOS `Backend` and all Mach-O knowledge. The only crate allowed to use `unsafe`.
 - `ferros-tests`: fixture binaries, integration harness, tests that debug real processes.
 - `ferros-utils`: shared logging (`tracing`).

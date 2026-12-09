@@ -167,17 +167,17 @@ mod tests
     use super::*;
     use crate::types::{Address, FrameId, FrameKind, FrameStatus, SourceLocation, SymbolLanguage, SymbolName, ThreadId};
 
-    const THREAD: ThreadId = ThreadId(1);
+    const THREAD: ThreadId = ThreadId::new(1);
 
     /// Frames named `(function, file, line, inlined)`, innermost first.
     fn frames(specs: &[(&str, &str, u32, bool)]) -> Vec<StackFrame>
     {
-        let physical = FrameId::new(THREAD, 0, 0, Address::new(0x1000), Address::new(0x2000));
+        let physical = FrameId::from_parts(THREAD, 0, 0, Address::new(0x1000), Address::new(0x2000));
         specs
             .iter()
             .enumerate()
             .map(|(index, &(function, file, line, inlined))| StackFrame {
-                id: FrameId::new(
+                id: FrameId::from_parts(
                     THREAD,
                     0,
                     u8::try_from(index).unwrap_or(u8::MAX),

@@ -248,7 +248,7 @@ impl Session
         if !self.last_signal_taken
             && let Some(StopEvent::Signal { thread, signal }) = self.last_stop
         {
-            tracing::debug!(thread = thread.0, signal, "carrying the reported signal");
+            tracing::debug!(thread = thread.raw(), signal, "carrying the reported signal");
             self.carried_signals.retain(|(carried, _)| *carried != thread);
             self.carried_signals.push((thread, signal));
             self.last_signal_taken = true;

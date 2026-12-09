@@ -20,7 +20,7 @@ fn dropping_a_stopped_session_restores_every_trap()
 fn attached(mock: &MockBackend) -> Session
 {
     let mut session = session(mock);
-    session.attach(ProcessId(77)).expect("attach");
+    session.attach(ProcessId::new(77)).expect("attach");
     let _ = mock.take_calls();
     session
 }
@@ -125,7 +125,7 @@ fn kill_while_stopped_exits_and_allows_relaunch()
     assert_killed(&session);
     assert_eq!(mock.state(), MockState::NoProcess);
 
-    assert_eq!(session.launch(&spec()).expect("relaunch"), ProcessId(42));
+    assert_eq!(session.launch(&spec()).expect("relaunch"), ProcessId::new(42));
     assert_eq!(session.state(), SessionState::Stopped);
     assert!(session.last_stop().is_none());
 }
@@ -153,7 +153,7 @@ fn kill_failure_leaves_state_and_breakpoints_unchanged()
     mock.fail_next(MockCallKind::Kill, BackendError::PermissionDenied("no".into()));
     assert!(matches!(session.kill(), Err(DebuggerError::PermissionDenied(_))));
     assert_eq!(session.state(), SessionState::Stopped);
-    assert_eq!(session.pid(), Some(ProcessId(42)));
+    assert_eq!(session.pid(), Some(ProcessId::new(42)));
     assert!(session.address_breakpoint_info(id).expect("info").enabled);
     assert_eq!(peek(&mock, BP), TRAP);
 }

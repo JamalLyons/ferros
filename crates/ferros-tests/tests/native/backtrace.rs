@@ -93,7 +93,7 @@ fn assert_sane(session: &mut Session, frames: &[StackFrame])
         assert!(
             regions
                 .iter()
-                .any(|region| region.permissions.contains('x') && region.start <= frame.pc && frame.pc < region.end),
+                .any(|region| region.is_executable() && region.start <= frame.pc && frame.pc < region.end),
             "frame {index} pc {} is not in an executable region: {frames:#?}",
             frame.pc
         );
@@ -721,7 +721,7 @@ fn backtrace_in_a_signal_handler_shows_the_interrupted_function()
     harness::run(|t| {
         let fixture = fixture!("signal_handler");
         let mut d = t.launch_with_args(&fixture, &["--interrupt"]);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         let spin_line = marker_address(&mut d, &fixture, "spin_line");
         run_to(&mut d, spin_line);
         let ids: Vec<_> = d.breakpoints().iter().map(|bp| bp.id).collect();
@@ -804,7 +804,7 @@ fn backtrace_in_a_signal_handler_on_an_alternate_stack_shows_the_interrupted_fun
     harness::run(|t| {
         let fixture = fixture!("signal_handler");
         let mut d = t.launch_with_args(&fixture, &["--alt-stack"]);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         let spin_line = marker_address(&mut d, &fixture, "spin_line");
         run_to(&mut d, spin_line);
         let ids: Vec<_> = d.breakpoints().iter().map(|bp| bp.id).collect();

@@ -12,7 +12,7 @@ fn launch_hello_stops_at_entry()
 {
     harness::run(|t| {
         let d = t.launch(&fixture!("hello"));
-        assert!(d.pid().0 > 1, "unexpected pid {}", d.pid().0);
+        assert!(d.pid().raw() > 1, "unexpected pid {}", d.pid().raw());
         assert_eq!(d.state(), SessionState::Stopped, "process should be stopped at entry");
         assert_eq!(d.session().pid(), Some(d.pid()));
         assert!(

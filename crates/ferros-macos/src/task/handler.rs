@@ -27,26 +27,26 @@ impl MacOSBackend
     {
         use tracing::{debug, info, trace};
 
-        info!("Attaching to process {}", pid.0);
-        debug!("Getting Mach task port for process {}", pid.0);
+        info!("Attaching to process {pid}");
+        debug!("Getting Mach task port for process {pid}");
 
         // SAFETY: `mach_task_self()` returns our task port and `&mut task` is a valid
         // out-pointer; `task_for_pid` and `libc::kill(..., 0)` validate `pid`.
         unsafe {
             let mut task: mach_port_t = 0;
-            trace!("Calling task_for_pid for PID {}", pid.0);
+            trace!("Calling task_for_pid for PID {pid}");
             #[cfg(any(test, feature = "test-util"))]
             let result = if std::mem::take(&mut self.fail_task_for_pid) {
                 libc::KERN_FAILURE
             } else {
-                ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task)
+                ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task)
             };
             #[cfg(not(any(test, feature = "test-util")))]
-            let result = ffi::task_for_pid(mach_task_self(), pid.0 as c_int, &mut task);
+            let result = ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task);
 
             if result != KERN_SUCCESS {
                 if result == libc::KERN_FAILURE {
-                    let process_exists = libc::kill(pid.0 as libc::pid_t, 0) == 0;
+                    let process_exists = libc::kill(pid.raw() as libc::pid_t, 0) == 0;
                     // Only ESRCH proves the pid is gone: EPERM means the process exists but
                     // belongs to another user. Read errno before anything else can change it.
                     let no_such_process =
@@ -54,16 +54,15 @@ impl MacOSBackend
 
                     if process_exists {
                         return Err(DebuggerError::PermissionDenied(format!(
-                            "task_for_pid() failed with KERN_FAILURE, but process {} exists.\n\nFrom the repository root, \
-                             sign the debugger with the `com.apple.security.cs.debugger` entitlement using `just \
+                            "task_for_pid() failed with KERN_FAILURE, but process {pid} exists.\n\nFrom the repository \
+                             root, sign the debugger with the `com.apple.security.cs.debugger` entitlement using `just \
                              sign-debugger <path-to-ferros>`, then retry with the signed binary.\n\nTo start a new process \
-                             under the debugger, use `ferros launch <program>`.",
-                            pid.0
+                             under the debugger, use `ferros launch <program>`."
                         )));
                     }
 
                     if no_such_process {
-                        return Err(BackendError::NotFound(format!("Process not found: PID {}", pid.0)).into());
+                        return Err(BackendError::NotFound(format!("Process not found: PID {pid}")).into());
                     }
                 }
 
@@ -78,7 +77,7 @@ impl MacOSBackend
                 threads::ThreadManager::deallocate_threads_array(thread_list, thread_count);
                 let _ = ffi::mach_port_deallocate(mach_task_self(), task);
                 return Err(if result == KERN_SUCCESS {
-                    BackendError::NotFound(format!("process {} has no threads", pid.0)).into()
+                    BackendError::NotFound(format!("process {pid} has no threads")).into()
                 } else {
                     mach_error(result, "task_threads").into()
                 });
@@ -190,7 +189,7 @@ impl MacOSBackend
             let shared_state = Arc::clone(&self.exception_state);
             let architecture = self.architecture;
             let task = self.task;
-            let pid = self.pid.0 as libc::pid_t;
+            let pid = self.pid.raw() as libc::pid_t;
             let faults = self.reply_faults.clone();
             info!("Spawning Mach exception handler thread");
             let handle = thread::Builder::new()

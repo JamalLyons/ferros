@@ -235,7 +235,7 @@ fn check_scope_variables(data: &[u8])
     let mem_bytes = cursor.take_slice(512);
 
     for file_pc in [FILE_BASE, FILE_BASE + 0x1000, FILE_BASE + pc_offset] {
-        let physical = FrameId::new(ThreadId::from(1), 0, 0, Address::new(file_pc), Address::new(STACK_BASE));
+        let physical = FrameId::from_parts(ThreadId::from(1), 0, 0, Address::new(file_pc), Address::new(STACK_BASE));
         for kind in [FrameKind::Physical, FrameKind::Inlined { physical, depth: 0 }] {
             let Ok(Some(frames)) = image.dwarf_frames(file_pc) else {
                 continue;

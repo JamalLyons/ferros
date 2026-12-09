@@ -59,7 +59,7 @@ fn signal_during_breakpoint_step_does_not_report_or_count_a_second_hit()
 {
     use ferros_core::backend::ThreadAction;
 
-    let thread = ThreadId(1);
+    let thread = ThreadId::new(1);
     let address = Address::new(0x1000);
     let next = address + 4;
     let mut registers = arm64_registers();
@@ -124,7 +124,7 @@ fn removing_the_breakpoint_drops_a_stopped_handlers_rendezvous()
 {
     use ferros_core::backend::ThreadAction;
 
-    let thread = ThreadId(1);
+    let thread = ThreadId::new(1);
     let original = Address::new(0x1000);
     let handler = Address::new(0x1020);
     let mut registers = arm64_registers();
@@ -221,7 +221,7 @@ fn resume_still_reports_a_queued_stop_at_an_armed_breakpoint()
 {
     // A second thread is stopped at a real breakpoint in the same group, queued behind
     // the stale return-trap stop. Only the stale one is dropped.
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let user = CALLEE + 16;
     let mut registers = arm64_registers();
     registers.pc = CALLEE + 32;
@@ -253,7 +253,7 @@ fn resume_reports_a_drained_breakpoint_stop_at_an_armed_breakpoint()
 {
     // Two threads stop at real breakpoints at once: `wait` reports the first, and the
     // second, drained by the next `resume`, still holds a trap, so it is reported too.
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let first = CALLEE + 16;
     let second = CALLEE + 32;
     let mut registers = arm64_registers();

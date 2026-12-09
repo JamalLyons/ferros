@@ -28,7 +28,7 @@ fn regions(d: &mut Debuggee) -> Vec<MemoryRegion>
 /// Whether `region` is readable.
 fn readable(region: &MemoryRegion) -> bool
 {
-    region.permissions.starts_with('r')
+    region.is_readable()
 }
 
 /// The end of a readable region that is followed by an unmapped hole.
@@ -369,7 +369,7 @@ fn controller_writes_memory_and_registers_and_reads_them_back()
         assert!(
             regions
                 .iter()
-                .any(|region| region.start <= at && at < region.end && region.permissions.starts_with("rw")),
+                .any(|region| region.start <= at && at < region.end && region.is_readable() && region.is_writable()),
             "no writable region holds {at}: {regions:?}"
         );
         controller

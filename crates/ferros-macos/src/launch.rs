@@ -474,11 +474,11 @@ pub(crate) fn reap_child(pid: libc::pid_t, timeout: std::time::Duration) -> ferr
 /// Returns an OS error if `pid` does not name an accessible process.
 pub fn process_group(pid: ferros_core::ProcessId) -> std::io::Result<ferros_core::ProcessId>
 {
-    let pid = libc::pid_t::try_from(pid.0).map_err(|_| Error::other("process ID out of range"))?;
+    let pid = libc::pid_t::try_from(pid.raw()).map_err(|_| Error::other("process ID out of range"))?;
     // SAFETY: getpgid takes a process ID and retains no pointers.
     let group = unsafe { libc::getpgid(pid) };
     u32::try_from(group)
-        .map(ferros_core::ProcessId)
+        .map(ferros_core::ProcessId::new)
         .map_err(|_| Error::last_os_error())
 }
 

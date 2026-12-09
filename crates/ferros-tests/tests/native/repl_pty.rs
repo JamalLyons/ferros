@@ -556,23 +556,24 @@ fn sigint_to_ferros_process_group_always_reports_interrupted()
         let scratch = Scratch::new();
         let mut ferros = PtyFerros::launch_with(&tag, &fixture!("loop_counter"), &scratch, &[], &["100000", "--progress"]);
         let pid = ferros.pid();
-        let group = ferros_macos::launch::process_group(ferros_core::ProcessId(pid)).expect("ferros group");
-        assert_eq!(group.0, pid, "pty child must lead its isolated group");
+        let group = ferros_macos::launch::process_group(ferros_core::ProcessId::new(pid)).expect("ferros group");
+        assert_eq!(group.raw(), pid, "pty child must lead its isolated group");
         let targets: Vec<_> = tagged(&tag).into_iter().filter(|candidate| *candidate != pid).collect();
         assert_eq!(targets.len(), 1, "one debuggee must carry the test tag: {targets:?}");
-        let target_group = ferros_macos::launch::process_group(ferros_core::ProcessId(targets[0])).expect("debuggee group");
-        assert_eq!(target_group.0, targets[0], "debuggee must lead its own group");
+        let target_group =
+            ferros_macos::launch::process_group(ferros_core::ProcessId::new(targets[0])).expect("debuggee group");
+        assert_eq!(target_group.raw(), targets[0], "debuggee must lead its own group");
         assert_ne!(target_group, group, "killpg must not directly signal the debuggee");
         assert_ne!(
             group,
-            ferros_macos::launch::process_group(ferros_core::ProcessId(std::process::id())).expect("test group")
+            ferros_macos::launch::process_group(ferros_core::ProcessId::new(std::process::id())).expect("test group")
         );
         for _ in 0..5 {
             ferros.type_line("continue");
             ferros.expect("tick: ");
             // A negative pid makes kill(1) signal the whole process group.
             let status = std::process::Command::new("/bin/kill")
-                .args(["-INT", "--", &format!("-{}", group.0)])
+                .args(["-INT", "--", &format!("-{}", group.raw())])
                 .status()
                 .expect("killpg");
             assert!(status.success(), "killpg failed: {status}");
@@ -709,12 +710,13 @@ fn terminal_mode_gives_the_program_typed_input()
         let pid = ferros.pid();
         let targets: Vec<_> = tagged(&tag).into_iter().filter(|candidate| *candidate != pid).collect();
         assert_eq!(targets.len(), 1, "one debuggee must carry the test tag: {targets:?}");
-        let target_group = ferros_macos::launch::process_group(ferros_core::ProcessId(targets[0])).expect("debuggee group");
+        let target_group =
+            ferros_macos::launch::process_group(ferros_core::ProcessId::new(targets[0])).expect("debuggee group");
         ferros.wait_for_foreground(pid);
 
         // Type only once ferros has handed the terminal to the program's group.
         ferros.type_line("continue");
-        ferros.wait_for_foreground(target_group.0);
+        ferros.wait_for_foreground(target_group.raw());
         ferros.type_line("typed at the terminal");
         ferros.expect("read: typed at the terminal");
         ferros.expect("process exited with status 0");

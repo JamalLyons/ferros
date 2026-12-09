@@ -38,7 +38,7 @@ impl From<FrameId> for HexFrameId
 {
     fn from(id: FrameId) -> Self
     {
-        Self(id.as_u128())
+        Self(id.raw())
     }
 }
 

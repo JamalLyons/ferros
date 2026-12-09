@@ -446,7 +446,7 @@ fn every_event_type()
             r#"{"reason":"breakpoint","terminal":false,"thread_id":5,"pc":"0x1000","breakpoint_id":1,"signal":null,"suppressed":null,"fault_kind":null,"exit_code":null,"detail":null,"location":null,"source_line":null}"#.into(),
         ),
         (
-            EventData::Continued(Continued::thread(ferros_core::ThreadId(5))),
+            EventData::Continued(Continued::thread(ferros_core::ThreadId::new(5))),
             "continued",
             r#"{"all_threads":false,"thread_id":5}"#.into(),
         ),

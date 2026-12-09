@@ -481,3 +481,29 @@ fn aligned_range_aligns_normal_and_boundary_ranges()
         (penultimate_page, page)
     );
 }
+
+#[test]
+fn protection_to_permissions_maps_vm_prot_bits()
+{
+    use ferros_core::types::MemoryPermissions;
+
+    use super::regions::protection_to_permissions;
+
+    assert_eq!(protection_to_permissions(0), MemoryPermissions::NONE);
+    assert_eq!(
+        protection_to_permissions(libc::VM_PROT_READ),
+        MemoryPermissions::new(true, false, false)
+    );
+    assert_eq!(
+        protection_to_permissions(libc::VM_PROT_READ | libc::VM_PROT_WRITE),
+        MemoryPermissions::new(true, true, false)
+    );
+    assert_eq!(
+        protection_to_permissions(libc::VM_PROT_READ | libc::VM_PROT_EXECUTE),
+        MemoryPermissions::new(true, false, true)
+    );
+    assert_eq!(
+        protection_to_permissions(libc::VM_PROT_READ | libc::VM_PROT_WRITE | libc::VM_PROT_EXECUTE),
+        MemoryPermissions::new(true, true, true)
+    );
+}

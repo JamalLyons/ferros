@@ -136,10 +136,10 @@
 //! registers.pc = code;
 //! let bp_addr = code + 8;
 //! let mock = MockBackend::new()
-//!     .with_thread(ThreadId(1), registers)
+//!     .with_thread(ThreadId::new(1), registers)
 //!     .with_region(code, "r-x", vec![0; 0x40]);
 //! mock.script(MockStop::new(StopEvent::Breakpoint {
-//!     thread: ThreadId(1),
+//!     thread: ThreadId::new(1),
 //!     pc: bp_addr,
 //! }));
 //! let session = Session::new(Box::new(mock), MockObjectFormat::shared());
@@ -157,7 +157,7 @@
 //! assert_eq!(
 //!     stop,
 //!     Some(StopEvent::Breakpoint {
-//!         thread: ThreadId(1),
+//!         thread: ThreadId::new(1),
 //!         pc: bp_addr,
 //!     })
 //! );
@@ -183,8 +183,8 @@
 //!   `LogicalBreakpoint`, `LogicalBreakpointId`, `LogpointMessage`, `ValueCondition`,
 //!   `CompareOp`, `LogMessage`.
 //! - Frames, registers and memory: `StackFrame`, `StackTrace`, `FrameId`, `FrameKind`,
-//!   `FrameRegisters`, `Registers`, `Architecture`, `Address`, `MemoryRegion`,
-//!   `MemoryRegionId`.
+//!   `FrameRegisters`, `Registers`, `Architecture`, `Address`, `MemoryPermissions`,
+//!   `MemoryRegion`, `MemoryRegionId`.
 //! - Symbols ([`Request::Symbolicate`]): `Symbolication`, `SymbolFrame`.
 //! - Images: `LoadedImage`, `ImageRole`, `BuildIdentity`.
 //! - Values: `Path`, `PathError`, `ValueHandle`, `ValueNode`, `ValueChildren`, `ChildKind`,
@@ -232,9 +232,9 @@ pub use ferros_core::{
     Address, Architecture, BackendError, BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, ChildKind,
     CompareOp, DebuggerError, DetachMode, Environment, FaultKind, FormatOptions, FrameId, FrameKind, FrameRegisters,
     HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage,
-    MAX_PAGE, MemoryRegion, MemoryRegionId, Path, PathError, ProcessGroup, ProcessId, ProcessOwnership, Registers, Result,
-    Session, SessionState, SourcePosition, StackFrame, StackTrace, StdioSpec, StopEvent, SymbolFrame, Symbolication,
-    ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode,
+    MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId, Path, PathError, ProcessGroup, ProcessId, ProcessOwnership,
+    Registers, Result, Session, SessionState, SourcePosition, StackFrame, StackTrace, StdioSpec, StopEvent, SymbolFrame,
+    Symbolication, ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

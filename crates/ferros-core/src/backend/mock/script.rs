@@ -197,25 +197,25 @@ impl Inner
             match effect {
                 Effect::SetPc(thread, pc) => {
                     threads
-                        .get_mut(&thread.0)
-                        .ok_or_else(|| script_error(format!("set_pc on unknown thread {}", thread.0)))?
+                        .get_mut(&thread.raw())
+                        .ok_or_else(|| script_error(format!("set_pc on unknown thread {thread}")))?
                         .pc = *pc;
                 }
                 Effect::SetRegisters(thread, registers) => {
                     *threads
-                        .get_mut(&thread.0)
-                        .ok_or_else(|| script_error(format!("set_registers on unknown thread {}", thread.0)))? =
+                        .get_mut(&thread.raw())
+                        .ok_or_else(|| script_error(format!("set_registers on unknown thread {thread}")))? =
                         registers.clone();
                 }
                 Effect::AddThread(thread, registers) => {
-                    if threads.insert(thread.0, registers.clone()).is_some() {
-                        return Err(script_error(format!("add_thread: thread {} already exists", thread.0)));
+                    if threads.insert(thread.raw(), registers.clone()).is_some() {
+                        return Err(script_error(format!("add_thread: thread {thread} already exists")));
                     }
                 }
                 Effect::RemoveThread(thread) => {
                     threads
-                        .remove(&thread.0)
-                        .ok_or_else(|| script_error(format!("remove_thread on unknown thread {}", thread.0)))?;
+                        .remove(&thread.raw())
+                        .ok_or_else(|| script_error(format!("remove_thread on unknown thread {thread}")))?;
                 }
                 Effect::WriteMemory(address, data) => {
                     write_bytes(&mut memory, *address, data)

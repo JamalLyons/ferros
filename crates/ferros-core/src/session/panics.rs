@@ -843,9 +843,9 @@ mod tests
 
     fn make_frame(index: usize, raw: &str, display: &str, location: Option<(&str, u32)>) -> StackFrame
     {
-        let thread = ThreadId(1);
+        let thread = ThreadId::new(1);
         StackFrame {
-            id: FrameId::new(
+            id: FrameId::from_parts(
                 thread,
                 u32::try_from(index).unwrap_or(u32::MAX),
                 0,

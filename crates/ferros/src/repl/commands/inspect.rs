@@ -39,8 +39,11 @@ impl ReplCommand for Registers
         no_args("registers", args)?;
         let registers = ctx.controller().registers()?;
         // The registers read are the selected thread's, so one is selected.
-        let thread = ctx.status()?.selected_thread.map_or(0, |thread| thread.raw());
-        Ok(ResponseData::Registers(RegisterSet::new(ferros_core::ThreadId(thread), &registers)))
+        let thread = ctx.status()?.selected_thread.map_or(0, ferros_core::ThreadId::raw);
+        Ok(ResponseData::Registers(RegisterSet::new(
+            ferros_core::ThreadId::new(thread),
+            &registers,
+        )))
     }
 }
 

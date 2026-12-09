@@ -12,7 +12,7 @@ use ferros_core::{BackendResult, Session, SessionState, arch};
 use crate::helpers::*;
 
 /// The third thread of `step_over_process`, which takes the peer stop at `PEER_SITE`.
-const PEER: ThreadId = ThreadId(3);
+const PEER: ThreadId = ThreadId::new(3);
 
 const PEER_SITE: Address = Address::new(0x1_0000_0020);
 
@@ -33,7 +33,7 @@ fn step_over_process(two_sites: bool, trap: PeerTrap) -> (MockBackend, Session)
     let second = if two_sites { SECOND_SITE } else { CALLEE + 0x30 };
     let mock = MockBackend::new()
         .with_thread(THREAD, at(BREAKPOINT))
-        .with_thread(ThreadId(2), at(second))
+        .with_thread(ThreadId::new(2), at(second))
         .with_thread(PEER, at(CALLEE + 0x38))
         .with_region(CALLEE, "r-x", code);
     let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
@@ -258,7 +258,7 @@ fn step_over_reports_a_real_trap_stop_reported_with_its_internal_step()
 #[test]
 fn step_over_drops_a_stale_trap_stop_that_refuses_its_next_step()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     let (mock, mut session) = step_over_process(true, PeerTrap::Stale);
     mock.script(
         MockStop::new(StopEvent::SingleStep { thread: THREAD })
@@ -297,7 +297,7 @@ fn step_over_drops_a_stale_trap_stop_that_refuses_its_next_step()
 #[test]
 fn step_over_reports_a_real_trap_stop_that_refuses_its_next_step()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     for trap in [PeerTrap::Armed, PeerTrap::Program] {
         let (mock, mut session) = step_over_process(true, trap);
         mock.script(
@@ -342,7 +342,7 @@ fn writes_after_last_resume(calls: &[MockCall], address: Address) -> bool
 #[test]
 fn refused_step_over_on_a_dying_target_reports_its_death()
 {
-    let other = ThreadId(2);
+    let other = ThreadId::new(2);
     for (two_sites, nth) in [(false, 1), (true, 2)] {
         let (mock, mut session) = step_over_process(two_sites, PeerTrap::Stale);
         if two_sites {

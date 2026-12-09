@@ -236,5 +236,5 @@ fn hex_nibble(byte: u8) -> Result<u8, String>
 /// Convert a [`ProcessId`] to its raw `u32` representation for trace serialization.
 pub(crate) const fn process_id_raw(pid: ProcessId) -> u32
 {
-    pid.0
+    pid.raw()
 }

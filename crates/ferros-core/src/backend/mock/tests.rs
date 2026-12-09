@@ -5,7 +5,7 @@ use crate::arch;
 use crate::backend::{Backend, DetachMode, LaunchSpec, ResumeRequest, ThreadAction};
 use crate::types::{Address, MemoryRegionId};
 
-const T1: ThreadId = ThreadId(1);
+const T1: ThreadId = ThreadId::new(1);
 const CODE: u64 = 0x1000;
 const BP: u64 = 0x1008;
 
@@ -19,7 +19,7 @@ fn regs_at(pc: u64) -> Registers
 fn process() -> MockBackend
 {
     MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(T1, regs_at(CODE))
         .with_region(Address::new(CODE), "r-x", (0u8..32).collect::<Vec<_>>())
         .with_region(Address::new(CODE + 32), "rw-", vec![0xAA; 16])
@@ -67,7 +67,7 @@ fn launch_breakpoint_step_exit_records_exact_calls()
     let mut engine = mock.clone();
     let backend: &mut dyn Backend = &mut engine;
 
-    assert_eq!(backend.launch(&spec()), Ok(ProcessId(42)));
+    assert_eq!(backend.launch(&spec()), Ok(ProcessId::new(42)));
     assert_eq!(backend.threads(), Ok(vec![T1]));
     let original = backend.read_memory(bp, trap.len()).expect("read original");
     assert_eq!(original, vec![8, 9, 10, 11]);
@@ -147,7 +147,7 @@ fn illegal_calls_return_invalid_state_and_keep_state()
     // Stopped.
     mock.launch(&spec()).expect("launch");
     assert!(is_invalid_state(&mock.launch(&spec())));
-    assert!(is_invalid_state(&mock.attach(ProcessId(7))));
+    assert!(is_invalid_state(&mock.attach(ProcessId::new(7))));
     assert!(is_invalid_state(&mock.wait(None)));
     assert_eq!(mock.state(), MockState::Stopped);
     assert_eq!(
@@ -155,7 +155,7 @@ fn illegal_calls_return_invalid_state_and_keep_state()
         [
             MockCall::Launch(spec()),
             MockCall::Launch(spec()),
-            MockCall::Attach(ProcessId(7)),
+            MockCall::Attach(ProcessId::new(7)),
             MockCall::Wait(None)
         ]
     );
@@ -163,7 +163,7 @@ fn illegal_calls_return_invalid_state_and_keep_state()
     // Running.
     mock.resume(&ResumeRequest::continue_all()).expect("resume");
     assert!(is_invalid_state(&mock.launch(&spec())));
-    assert!(is_invalid_state(&mock.attach(ProcessId(7))));
+    assert!(is_invalid_state(&mock.attach(ProcessId::new(7))));
     assert!(is_invalid_state(&mock.resume(&ResumeRequest::continue_all())));
     assert!(is_invalid_state(&mock.detach(DetachMode::Resume)));
     assert!(is_invalid_state(&mock.threads()));
@@ -182,11 +182,11 @@ fn illegal_calls_return_invalid_state_and_keep_state()
 fn attach_detach_and_kill_return_end_process()
 {
     let mut mock = process();
-    mock.attach(ProcessId(99)).expect("attach");
+    mock.attach(ProcessId::new(99)).expect("attach");
     assert_eq!(mock.state(), MockState::Stopped);
     mock.detach(DetachMode::Resume).expect("detach");
     assert_eq!(mock.state(), MockState::NoProcess);
-    assert_eq!(mock.launch(&spec()), Ok(ProcessId(99)));
+    assert_eq!(mock.launch(&spec()), Ok(ProcessId::new(99)));
     mock.kill().expect("kill while stopped");
     assert_eq!(mock.state(), MockState::NoProcess);
 }
@@ -230,14 +230,14 @@ fn memory_map_cross_region_unmapped_and_code_writes()
     let regions = mock.memory_regions().expect("regions");
     let summary: Vec<_> = regions
         .iter()
-        .map(|r| (r.id, r.start.value(), r.end.value(), r.permissions.as_str()))
+        .map(|r| (r.id, r.start.value(), r.end.value(), r.permissions.to_string()))
         .collect();
     assert_eq!(
         summary,
         [
-            (MemoryRegionId(0), CODE, CODE + 32, "r-x"),
-            (MemoryRegionId(1), CODE + 32, CODE + 48, "rw-"),
-            (MemoryRegionId(2), 0x8000, 0x8008, "r--"),
+            (MemoryRegionId::new(0), CODE, CODE + 32, "r-x".to_string()),
+            (MemoryRegionId::new(1), CODE + 32, CODE + 48, "rw-".to_string()),
+            (MemoryRegionId::new(2), 0x8000, 0x8008, "r--".to_string()),
         ]
     );
     assert_eq!(
@@ -275,7 +275,7 @@ fn registers_round_trip_and_unknown_thread()
         MockRegisters(registers.clone())
     );
 
-    let missing = ThreadId(9);
+    let missing = ThreadId::new(9);
     assert!(matches!(mock.read_registers(missing), Err(BackendError::NotFound(_))));
     assert!(matches!(
         mock.write_registers(missing, &registers),
@@ -311,7 +311,7 @@ fn wait_without_script_never_blocks()
 #[test]
 fn simultaneous_events_drain_in_order_and_block_resume()
 {
-    let t2 = ThreadId(2);
+    let t2 = ThreadId::new(2);
     let mut mock = process();
     mock.script_simultaneous([
         MockStop::new(StopEvent::Breakpoint {
@@ -485,7 +485,7 @@ fn expected_resume_mismatch_is_refused()
 fn script_errors_leave_the_stop_queued()
 {
     let mut mock = process();
-    mock.script(MockStop::new(StopEvent::SingleStep { thread: T1 }).set_pc(ThreadId(5), Address::new(0)));
+    mock.script(MockStop::new(StopEvent::SingleStep { thread: T1 }).set_pc(ThreadId::new(5), Address::new(0)));
     mock.launch(&spec()).expect("launch");
     mock.resume(&ResumeRequest::continue_all()).expect("resume");
     assert!(is_invalid_state(&mock.wait(None)));
@@ -564,7 +564,7 @@ fn boxed_mock_is_send_and_shares_state()
 #[test]
 fn signal_requests_are_validated_per_thread()
 {
-    let t2 = ThreadId(2);
+    let t2 = ThreadId::new(2);
     let mut mock = process().with_thread(t2, regs_at(CODE));
     mock.script_simultaneous([
         MockStop::new(StopEvent::Breakpoint {
@@ -597,7 +597,7 @@ fn signal_requests_are_validated_per_thread()
         Err(BackendError::Unsupported(_))
     ));
     assert!(matches!(
-        mock.resume(&ResumeRequest::continue_all().with_signal(ThreadId(9), 30)),
+        mock.resume(&ResumeRequest::continue_all().with_signal(ThreadId::new(9), 30)),
         Err(BackendError::NotFound(_))
     ));
     assert_eq!(mock.state(), MockState::Stopped);
@@ -636,7 +636,7 @@ fn detach_discards_pending_events()
 #[test]
 fn script_effects_apply_together_or_not_at_all()
 {
-    let t2 = ThreadId(2);
+    let t2 = ThreadId::new(2);
     let mut replacement = regs_at(0x2000);
     replacement.general[5] = 55;
     let mut mock = process().with_thread(t2, regs_at(CODE));
@@ -653,7 +653,7 @@ fn script_effects_apply_together_or_not_at_all()
     mock.script(
         MockStop::new(StopEvent::Interrupted { thread: None })
             .set_pc(T1, Address::new(0x3000))
-            .remove_thread(ThreadId(9)),
+            .remove_thread(ThreadId::new(9)),
     );
 
     mock.launch(&spec()).expect("launch");

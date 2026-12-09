@@ -302,7 +302,7 @@ fn refused_write_across_a_code_region_end_leaves_memory_unchanged()
             .into_iter()
             .find(|region| region.start <= tick && tick < region.end)
             .expect("the region of tick");
-        assert!(region.permissions.contains('x'), "{region:?}");
+        assert!(region.is_executable(), "{region:?}");
         let tail = Address::from(region.end.value() - 2);
         let before = backend(&mut d).read_memory(tail, 2).expect("read the region's last bytes");
         backend(&mut d)

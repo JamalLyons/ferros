@@ -46,7 +46,7 @@
 //! use ferros_core::backend::{Backend, LaunchSpec, ResumeRequest, StopEvent};
 //! use ferros_core::types::{Address, ThreadId};
 //!
-//! let thread = ThreadId(1);
+//! let thread = ThreadId::new(1);
 //! let mock = MockBackend::new()
 //!     .with_thread(thread, arm64_registers())
 //!     .with_region(Address::new(0x1000), "r-x", vec![0; 16]);
@@ -208,7 +208,7 @@ fn invalid_state(message: impl Into<String>) -> BackendError
 
 fn unknown_thread(thread: ThreadId) -> BackendError
 {
-    BackendError::NotFound(format!("thread {} does not exist", thread.0))
+    BackendError::NotFound(format!("thread {thread} does not exist"))
 }
 
 impl Inner
@@ -268,7 +268,7 @@ impl MockBackend
         Self {
             inner: Arc::new(Mutex::new(Inner {
                 state: MockState::NoProcess,
-                pid: ProcessId(1),
+                pid: ProcessId::new(1),
                 architecture: Architecture::Arm64,
                 arch: None,
                 threads: BTreeMap::new(),
@@ -336,7 +336,7 @@ impl MockBackend
     #[must_use]
     pub fn with_thread(self, thread: ThreadId, registers: Registers) -> Self
     {
-        self.lock().threads.insert(thread.0, registers);
+        self.lock().threads.insert(thread.raw(), registers);
         self
     }
 
@@ -621,13 +621,13 @@ impl MockBackend
     #[must_use]
     pub fn peek_registers(&self, thread: ThreadId) -> Option<Registers>
     {
-        self.lock().threads.get(&thread.0).cloned()
+        self.lock().threads.get(&thread.raw()).cloned()
     }
 
     /// Thread ids in ascending order, in any state, without recording a call.
     #[must_use]
     pub fn peek_threads(&self) -> Vec<ThreadId>
     {
-        self.lock().threads.keys().copied().map(ThreadId).collect()
+        self.lock().threads.keys().copied().map(ThreadId::new).collect()
     }
 }

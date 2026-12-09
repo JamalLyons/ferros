@@ -12,7 +12,7 @@ use super::commands::{find, parse_address, parse_number};
 use super::jobs::NoJobControl;
 use super::{Debugger, Input, PROMPT, Target, TerminalSignals, history_path};
 
-const THREAD: ThreadId = ThreadId(7);
+const THREAD: ThreadId = ThreadId::new(7);
 const CODE: u64 = 0x1_0000;
 const TEST_TERMINAL_SIGNALS: TerminalSignals = TerminalSignals {
     suppress_on_continue: &[2, 18],
@@ -24,7 +24,7 @@ fn mock() -> MockBackend
     let mut registers = arm64_registers();
     registers.pc = Address::new(CODE);
     MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(THREAD, registers)
         .with_region(Address::new(CODE), "r-x", (0u8..64).collect::<Vec<_>>())
         .with_image(LoadedImage {
@@ -287,7 +287,7 @@ fn end_of_input_detaches_an_attached_process()
     let mock = mock();
     let t = run_with(
         &mock,
-        Target::Attach(ProcessId(42)),
+        Target::Attach(ProcessId::new(42)),
         Input::Lines(["status".to_owned()].into()),
         TEST_TERMINAL_SIGNALS,
     );
@@ -309,7 +309,7 @@ fn detach_suspended_leaves_an_attached_process_stopped()
     let mock = mock();
     let t = run_with(
         &mock,
-        Target::Attach(ProcessId(42)),
+        Target::Attach(ProcessId::new(42)),
         Input::Lines(["detach --suspended".to_owned(), "status".to_owned()].into()),
         TEST_TERMINAL_SIGNALS,
     );
@@ -342,7 +342,7 @@ fn detach_without_arguments_resumes_an_attached_process()
     let mock = mock();
     let t = run_with(
         &mock,
-        Target::Attach(ProcessId(42)),
+        Target::Attach(ProcessId::new(42)),
         Input::Lines(["detach".to_owned()].into()),
         TEST_TERMINAL_SIGNALS,
     );
@@ -694,7 +694,7 @@ fn dwarf_session() -> (Session, MockBackend, RemoveOnDrop)
     let mut stack = vec![0u8; 64];
     stack[8..16].copy_from_slice(&(PC + 0xc).to_le_bytes());
     let mock = MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(THREAD, registers)
         .with_region(Address::new(IMAGE), "r-x", bytes)
         .with_region(Address::new(STACK), "rw-", stack)

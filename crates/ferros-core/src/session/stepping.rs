@@ -155,7 +155,7 @@ impl Session
     }
 
     #[tracing::instrument(level = "debug", name = "breakpoint_step_over", skip_all, fields(
-        thread = plan.current.thread.0,
+        thread = plan.current.thread.raw(),
         address = %plan.current.entry.info.address,
         remaining = plan.remaining.len(),
     ))]
@@ -463,12 +463,12 @@ impl Session
     /// backend error. Failed starts follow the trap-restoration rules of
     /// [`resume`](Self::resume) and stay stopped. A failed re-arm disables the address
     /// entry and every logical owner; their other sites may remain armed.
-    #[tracing::instrument(level = "debug", name = "step_instruction", skip(self), fields(thread = thread.0))]
+    #[tracing::instrument(level = "debug", name = "step_instruction", skip(self), fields(thread = thread.raw()))]
     pub fn step_instruction(&mut self, thread: ThreadId) -> Result<()>
     {
         self.require_stopped()?;
         if !self.threads.contains(&thread) {
-            return Err(DebuggerError::ThreadNotFound(thread.0));
+            return Err(DebuggerError::ThreadNotFound(thread.raw()));
         }
         self.carry_last_signal();
         self.interrupt_requested = false;
@@ -560,7 +560,7 @@ impl Session
             }
             match (&event, self.stale_step) {
                 (Some(StopEvent::SingleStep { thread }), Some(stale)) if *thread == stale => {
-                    tracing::debug!(thread = thread.0, "dropping an abandoned step's completion");
+                    tracing::debug!(thread = thread.raw(), "dropping an abandoned step's completion");
                     self.stale_step = None;
                     remaining = timeout.map(|limit| limit.saturating_sub(started.elapsed()));
                 }

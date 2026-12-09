@@ -675,7 +675,7 @@ impl Session
     {
         self.require_stopped()?;
         if !self.threads.contains(&thread) {
-            return Err(DebuggerError::ThreadNotFound(thread.0));
+            return Err(DebuggerError::ThreadNotFound(thread.raw()));
         }
         self.selected = Some(thread);
         self.reset_selected_frame();

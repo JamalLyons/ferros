@@ -23,7 +23,9 @@ fn mock() -> MockBackend
 {
     let mut registers = ferros_core::backend::mock::arm64_registers();
     registers.pc = ferros_core::types::Address::new(0x1_0000_0000);
-    MockBackend::new().with_pid(ProcessId(4242)).with_thread(THREAD, registers)
+    MockBackend::new()
+        .with_pid(ProcessId::new(4242))
+        .with_thread(THREAD, registers)
 }
 
 fn spawn(mock: &MockBackend, suppress_on_continue: Vec<i32>) -> Controller
@@ -80,7 +82,7 @@ fn launch_resume_publishes_continued_then_the_stop()
     mock.script(MockStop::new(StopEvent::Exited { code: 7 }));
     let controller = spawn(&mock, Vec::new());
 
-    assert_eq!(controller.start(launch()).expect("launch"), ProcessId(4242));
+    assert_eq!(controller.start(launch()).expect("launch"), ProcessId::new(4242));
     let status = controller.status().expect("status");
     assert!(status.at_entry);
     assert_eq!(status.state, SessionState::Stopped);
@@ -216,7 +218,7 @@ fn kill_publishes_the_exit_and_relaunch_starts_at_entry()
     assert!(matches!(next(&controller), ControllerEvent::Exited(event) if event == killed));
     assert_eq!(mock.state(), MockState::NoProcess);
 
-    assert_eq!(controller.relaunch().expect("relaunch"), ProcessId(4242));
+    assert_eq!(controller.relaunch().expect("relaunch"), ProcessId::new(4242));
     let status = controller.status().expect("status");
     assert!(status.at_entry);
     assert_eq!(status.state, SessionState::Stopped);
@@ -227,11 +229,11 @@ fn an_attached_process_cannot_be_relaunched_and_is_detached_on_release()
 {
     let mock = mock();
     let controller = spawn(&mock, Vec::new());
-    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    controller.start(Target::Attach(ProcessId::new(4242))).expect("attach");
     assert!(matches!(controller.relaunch(), Err(DebuggerError::InvalidArgument(_))));
     assert_eq!(
         controller.release().expect("release"),
-        Some(Released::Detached(ProcessId(4242)))
+        Some(Released::Detached(ProcessId::new(4242)))
     );
     assert_eq!(controller.release().expect("release"), None);
     let kinds: Vec<_> = mock.calls().iter().map(MockCall::kind).collect();
@@ -272,7 +274,7 @@ fn dropping_the_handle_detaches_a_stopped_attached_process()
 {
     let mock = mock();
     let controller = spawn(&mock, Vec::new());
-    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    controller.start(Target::Attach(ProcessId::new(4242))).expect("attach");
     drop(controller);
     assert_eq!(mock.state(), MockState::NoProcess);
     let kinds: Vec<_> = mock.calls().iter().map(MockCall::kind).collect();
@@ -285,7 +287,7 @@ fn dropping_the_handle_interrupts_and_detaches_a_running_attached_process()
 {
     let mock = mock();
     let controller = spawn(&mock, Vec::new());
-    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    controller.start(Target::Attach(ProcessId::new(4242))).expect("attach");
     controller.resume(ResumeMode::Continue).expect("resume");
     assert!(matches!(next(&controller), ControllerEvent::Continued { .. }));
     let interrupter = controller.interrupter();
@@ -408,7 +410,7 @@ fn each_typed_inspection_request_is_served()
     assert_eq!(controller.threads().expect("threads"), (vec![THREAD], Some(THREAD)));
     controller.select_thread(THREAD).expect("select thread");
     assert!(matches!(
-        controller.select_thread(ThreadId(99)),
+        controller.select_thread(ThreadId::new(99)),
         Err(DebuggerError::ThreadNotFound(99))
     ));
     assert_eq!(controller.registers().expect("registers").pc, Address::new(PC));
@@ -734,7 +736,7 @@ fn an_attached_process_is_not_captured()
     let mock = mock();
     let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(session, ControllerOptions::default(), Box::new(Refuse)).expect("spawn");
-    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    controller.start(Target::Attach(ProcessId::new(4242))).expect("attach");
 }
 
 /// A reader that blocks until its sender sends or drops, as a stream a running program
@@ -1628,7 +1630,7 @@ fn kill_and_detach_end_the_stop_generation()
     controller.kill().expect("kill");
     assert_ne!(controller.status().expect("status").stop_generation, before, "kill");
 
-    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    controller.start(Target::Attach(ProcessId::new(4242))).expect("attach");
     let before = controller.status().expect("status").stop_generation;
     controller.detach().expect("detach");
     assert_ne!(controller.status().expect("status").stop_generation, before, "detach");
@@ -1994,7 +1996,7 @@ fn typed_requester_runs_typed_methods_from_another_thread()
 
     let handle = std::thread::spawn(move || {
         let pid = requester.start(launch()).expect("start from thread");
-        assert_eq!(pid, ProcessId(4242));
+        assert_eq!(pid, ProcessId::new(4242));
         assert_eq!(requester.status().expect("status").state, SessionState::Stopped);
         let bp = requester
             .set_breakpoint(BreakpointLocation::Address(code + 8))

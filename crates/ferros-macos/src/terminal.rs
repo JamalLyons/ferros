@@ -209,7 +209,7 @@ impl Foreground
     /// The OS error of `tcsetattr` or `tcsetpgrp`.
     pub fn give(&mut self, group: ProcessId) -> io::Result<()>
     {
-        let group = libc::pid_t::try_from(group.0).map_err(|_| io::Error::other("process group out of range"))?;
+        let group = libc::pid_t::try_from(group.raw()).map_err(|_| io::Error::other("process group out of range"))?;
         if let Some(attributes) = &self.program_attributes {
             set_attributes(self.fd, attributes)?;
         }

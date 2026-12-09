@@ -691,7 +691,7 @@ fn source_breakpoint_survives_detach_and_reattach()
         assert!(breakpoint.sites.is_empty(), "{breakpoint:?}");
         assert!(breakpoint.enabled);
         // `tick` runs every 10 ms: a trap left in it would stop or kill the process.
-        assert_running(target.pid().0, "after detach");
+        assert_running(target.pid().raw(), "after detach");
         assert_eq!(target.try_wait().expect("try_wait"), None, "the process ended");
 
         session.attach(target.pid()).expect("attach again");

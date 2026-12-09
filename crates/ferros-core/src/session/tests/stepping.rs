@@ -168,7 +168,7 @@ fn step_checks_state_and_thread_and_defers_pending_events()
     assert!(matches!(session.step_instruction(T1), Err(DebuggerError::NotAttached)));
     session.launch(&spec()).unwrap();
     assert!(matches!(
-        session.step_instruction(ThreadId(99)),
+        session.step_instruction(ThreadId::new(99)),
         Err(DebuggerError::ThreadNotFound(99))
     ));
     let event = StopEvent::Signal { thread: T2, signal: 11 };
@@ -386,7 +386,7 @@ fn drop_attached_with_active_plan_restores_all_originals()
 {
     let mock = process();
     let mut session = session(&mock);
-    session.attach(ProcessId(42)).unwrap();
+    session.attach(ProcessId::new(42)).unwrap();
     session.add_address_breakpoint(software(BP)).unwrap();
     session.add_address_breakpoint(software(BP2)).unwrap();
     session.write_registers_for(T1, &regs_at(BP)).unwrap();
@@ -670,7 +670,7 @@ fn line_stepping_for_explicit_thread_checks_thread_and_steps_target()
     stack2[8..].copy_from_slice(&0x1014u64.to_le_bytes());
 
     let mock = MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(T1, r1)
         .with_thread(T2, r2)
         .with_region(Address::new(CODE), "r-x", (0u8..32).collect::<Vec<_>>())
@@ -684,15 +684,15 @@ fn line_stepping_for_explicit_thread_checks_thread_and_steps_target()
     session.launch(&spec()).expect("launch");
     assert_eq!(session.selected_thread(), Some(T1));
     assert!(matches!(
-        session.step_over_for(ThreadId(99)),
+        session.step_over_for(ThreadId::new(99)),
         Err(DebuggerError::ThreadNotFound(99))
     ));
     assert!(matches!(
-        session.step_into_for(ThreadId(99)),
+        session.step_into_for(ThreadId::new(99)),
         Err(DebuggerError::ThreadNotFound(99))
     ));
     assert!(matches!(
-        session.step_out_for(ThreadId(99)),
+        session.step_out_for(ThreadId::new(99)),
         Err(DebuggerError::ThreadNotFound(99))
     ));
 

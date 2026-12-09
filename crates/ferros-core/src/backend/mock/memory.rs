@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
 use crate::backend::{BackendError, BackendResult};
-use crate::types::Address;
+use crate::types::{Address, MemoryPermissions};
 
 #[derive(Debug, Clone)]
 pub(super) struct Region
 {
-    pub(super) permissions: String,
+    pub(super) permissions: MemoryPermissions,
     pub(super) bytes: Vec<u8>,
 }
 
@@ -63,17 +63,14 @@ pub(super) fn write_bytes(memory: &mut BTreeMap<u64, Region>, address: Address, 
 
 pub(super) fn insert_region(memory: &mut BTreeMap<u64, Region>, start: u64, end: u64, permissions: &str, bytes: Vec<u8>)
 {
+    let permissions = permissions
+        .parse::<MemoryPermissions>()
+        .unwrap_or_else(|error| panic!("mock region {start:#x}..{end:#x}: {error}"));
     let overlaps = memory
         .iter()
         .any(|(&s, region)| s < end && start < s + region.bytes.len() as u64);
     assert!(!overlaps, "mock region {start:#x}..{end:#x} overlaps an existing region");
-    memory.insert(
-        start,
-        Region {
-            permissions: permissions.to_owned(),
-            bytes,
-        },
-    );
+    memory.insert(start, Region { permissions, bytes });
 }
 
 pub(super) fn unmap_region(memory: &mut BTreeMap<u64, Region>, start: Address)

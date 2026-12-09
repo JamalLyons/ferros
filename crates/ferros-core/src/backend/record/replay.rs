@@ -494,7 +494,7 @@ impl Backend for ReplayBackend
             spec: TraceLaunchSpec::from(spec),
         };
         self.answer(call, |outcome| match outcome {
-            BackendOutcome::ProcessId(pid) => Ok(ProcessId(pid)),
+            BackendOutcome::ProcessId(pid) => Ok(ProcessId::new(pid)),
             other => Err(wrong_kind("process id", &other)),
         })
     }
@@ -548,7 +548,7 @@ impl Backend for ReplayBackend
     fn threads(&mut self) -> BackendResult<Vec<ThreadId>>
     {
         self.answer(BackendCall::Threads, |outcome| match outcome {
-            BackendOutcome::Threads(threads) => Ok(threads.into_iter().map(ThreadId).collect()),
+            BackendOutcome::Threads(threads) => Ok(threads.into_iter().map(ThreadId::new).collect()),
             other => Err(wrong_kind("thread list", &other)),
         })
     }
@@ -645,7 +645,7 @@ mod tests
     use crate::backend::mock::{MockBackend, MockStop, arm64_registers};
     use crate::backend::record::RecordingBackend;
 
-    const THREAD: ThreadId = ThreadId(1);
+    const THREAD: ThreadId = ThreadId::new(1);
     const CODE: Address = Address::new(0x1_0000_0000);
 
     #[derive(Clone, Default)]

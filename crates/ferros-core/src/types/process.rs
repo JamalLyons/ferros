@@ -30,14 +30,39 @@ use super::Address;
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ProcessId(pub u32);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProcessId(u32);
+
+impl ProcessId
+{
+    /// Create a process identifier from a raw `u32`.
+    #[must_use]
+    pub const fn new(raw: u32) -> Self
+    {
+        Self(raw)
+    }
+
+    /// Get the raw `u32` process identifier.
+    #[must_use]
+    pub const fn raw(self) -> u32
+    {
+        self.0
+    }
+}
+
+impl fmt::Display for ProcessId
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "{}", self.0)
+    }
+}
 
 impl From<u32> for ProcessId
 {
     fn from(pid: u32) -> Self
     {
-        ProcessId(pid)
+        Self::new(pid)
     }
 }
 
@@ -45,7 +70,7 @@ impl From<ProcessId> for u32
 {
     fn from(pid: ProcessId) -> Self
     {
-        pid.0
+        pid.raw()
     }
 }
 
@@ -76,11 +101,18 @@ impl From<ProcessId> for u32
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ThreadId(pub u64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ThreadId(u64);
 
 impl ThreadId
 {
+    /// Create a thread identifier from a raw `u64`.
+    #[must_use]
+    pub const fn new(raw: u64) -> Self
+    {
+        Self(raw)
+    }
+
     /// Get the raw `u64` representation of the thread identifier
     ///
     /// This returns the underlying platform-specific thread identifier as a `u64`.
@@ -95,12 +127,21 @@ impl ThreadId
     /// ```rust
     /// use ferros_core::types::ThreadId;
     ///
-    /// let thread = ThreadId::from(12345);
+    /// let thread = ThreadId::new(12345);
     /// assert_eq!(thread.raw(), 12345);
     /// ```
-    pub fn raw(&self) -> u64
+    #[must_use]
+    pub const fn raw(self) -> u64
     {
         self.0
+    }
+}
+
+impl fmt::Display for ThreadId
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "{}", self.0)
     }
 }
 
@@ -108,7 +149,15 @@ impl From<u64> for ThreadId
 {
     fn from(value: u64) -> Self
     {
-        Self(value)
+        Self::new(value)
+    }
+}
+
+impl From<ThreadId> for u64
+{
+    fn from(thread: ThreadId) -> Self
+    {
+        thread.raw()
     }
 }
 
@@ -136,7 +185,7 @@ impl From<u64> for ThreadId
 /// for region in regions {
 ///     println!(
 ///         "Region {}: {}-{}",
-///         region.id.value(),
+///         region.id.raw(),
 ///         region.start,
 ///         region.end
 ///     );
@@ -144,11 +193,18 @@ impl From<u64> for ThreadId
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MemoryRegionId(pub usize);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MemoryRegionId(usize);
 
 impl MemoryRegionId
 {
+    /// Create a memory region identifier from a raw `usize`.
+    #[must_use]
+    pub const fn new(raw: usize) -> Self
+    {
+        Self(raw)
+    }
+
     /// Get the raw `usize` value of this memory region identifier
     ///
     /// This returns the underlying ID value. Use this when you need to compare
@@ -159,12 +215,133 @@ impl MemoryRegionId
     /// ```rust
     /// use ferros_core::types::MemoryRegionId;
     ///
-    /// let id = MemoryRegionId(42);
-    /// assert_eq!(id.value(), 42);
+    /// let id = MemoryRegionId::new(42);
+    /// assert_eq!(id.raw(), 42);
     /// ```
-    pub fn value(self) -> usize
+    #[must_use]
+    pub const fn raw(self) -> usize
     {
         self.0
+    }
+}
+
+impl fmt::Display for MemoryRegionId
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<usize> for MemoryRegionId
+{
+    fn from(value: usize) -> Self
+    {
+        Self::new(value)
+    }
+}
+
+impl From<MemoryRegionId> for usize
+{
+    fn from(id: MemoryRegionId) -> Self
+    {
+        id.raw()
+    }
+}
+
+/// Access permissions for a [`MemoryRegion`].
+///
+/// Formats in `"rwx"` style using `'-'` for any missing permission (for example `"r-x"`).
+///
+/// ## Example
+///
+/// ```rust
+/// use ferros_core::types::MemoryPermissions;
+///
+/// let perms = MemoryPermissions::new(true, false, true);
+/// assert!(perms.read());
+/// assert!(!perms.write());
+/// assert!(perms.execute());
+/// assert_eq!(perms.to_string(), "r-x");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct MemoryPermissions
+{
+    read: bool,
+    write: bool,
+    execute: bool,
+}
+
+impl MemoryPermissions
+{
+    /// No permissions (`---`).
+    pub const NONE: Self = Self::new(false, false, false);
+
+    /// Create memory permissions from read, write, and execute flags.
+    #[must_use]
+    pub const fn new(read: bool, write: bool, execute: bool) -> Self
+    {
+        Self { read, write, execute }
+    }
+
+    /// Whether the region allows reads (`r`).
+    #[must_use]
+    pub const fn read(self) -> bool
+    {
+        self.read
+    }
+
+    /// Whether the region allows writes (`w`).
+    #[must_use]
+    pub const fn write(self) -> bool
+    {
+        self.write
+    }
+
+    /// Whether the region allows execution (`x`).
+    #[must_use]
+    pub const fn execute(self) -> bool
+    {
+        self.execute
+    }
+}
+
+impl fmt::Display for MemoryPermissions
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        let r = if self.read { 'r' } else { '-' };
+        let w = if self.write { 'w' } else { '-' };
+        let x = if self.execute { 'x' } else { '-' };
+        write!(f, "{r}{w}{x}")
+    }
+}
+
+impl std::str::FromStr for MemoryPermissions
+{
+    type Err = String;
+
+    /// Parses the canonical three-character form (`"r-x"`), or the unpadded form older
+    /// traces recorded (`"rx"`, `""`): each of `r`, `w`, `x` at most once, in that order.
+    fn from_str(s: &str) -> Result<Self, Self::Err>
+    {
+        if let [r, w, x] = s.as_bytes()
+            && matches!(r, b'r' | b'-')
+            && matches!(w, b'w' | b'-')
+            && matches!(x, b'x' | b'-')
+        {
+            return Ok(Self::new(*r == b'r', *w == b'w', *x == b'x'));
+        }
+        let mut rest = s;
+        let mut flag = |c: char| rest.strip_prefix(c).inspect(|tail| rest = tail).is_some();
+        let (read, write, execute) = (flag('r'), flag('w'), flag('x'));
+        if rest.is_empty() {
+            Ok(Self::new(read, write, execute))
+        } else {
+            Err(format!(
+                "invalid memory permissions {s:?}: expected \"r-x\" style or a subset of \"rwx\""
+            ))
+        }
     }
 }
 
@@ -178,23 +355,23 @@ impl MemoryRegionId
 /// ## Examples
 ///
 /// ```
-/// use ferros_core::types::{Address, MemoryRegion, MemoryRegionId};
+/// use ferros_core::types::{Address, MemoryPermissions, MemoryRegion, MemoryRegionId};
 ///
 /// // A readable and executable code segment
 /// let code_segment = MemoryRegion::new(
-///     MemoryRegionId(0),
+///     MemoryRegionId::new(0),
 ///     Address::from(0x1000),
 ///     Address::from(0x2000),
-///     "rx".to_string(),
+///     MemoryPermissions::new(true, false, true),
 ///     Some("/usr/bin/example".to_string()),
 /// );
 ///
 /// // A readable and writable heap region
 /// let heap = MemoryRegion::new(
-///     MemoryRegionId(1),
+///     MemoryRegionId::new(1),
 ///     Address::from(0x2000),
 ///     Address::from(0x3000),
-///     "rw".to_string(),
+///     MemoryPermissions::new(true, true, false),
 ///     Some("[heap]".to_string()),
 /// );
 /// ```
@@ -216,16 +393,8 @@ pub struct MemoryRegion
     /// The size of the region is `end - start`.
     pub end: Address,
 
-    /// Memory permissions as a string
-    ///
-    /// Contains characters indicating allowed operations:
-    /// - `r`: Read permission
-    /// - `w`: Write permission
-    /// - `x`: Execute permission
-    ///
-    /// Examples: `"rwx"` (read, write, execute), `"r-x"` (read, execute),
-    /// `"rw-"` (read, write), `"r--"` (read-only).
-    pub permissions: String,
+    /// Memory access permissions (`rwx` flags).
+    pub permissions: MemoryPermissions,
 
     /// Optional name/description of the region
     ///
@@ -243,14 +412,20 @@ impl MemoryRegion
     ///
     /// - `start`: Start address of the region (inclusive)
     /// - `end`: End address of the region (exclusive)
-    /// - `permissions`: Permission string (e.g., `"rwx"`, `"r-x"`, `"rw-"`)
+    /// - `permissions`: Access permissions (read/write/execute)
     /// - `name`: Optional name/description of the region
     ///
     /// ## Panics
     ///
     /// This function does not validate that `end > start`. If `end <= start`,
     /// `size()` will return 0.
-    pub fn new(id: MemoryRegionId, start: Address, end: Address, permissions: String, name: Option<String>) -> Self
+    pub fn new(
+        id: MemoryRegionId,
+        start: Address,
+        end: Address,
+        permissions: MemoryPermissions,
+        name: Option<String>,
+    ) -> Self
     {
         Self {
             id,
@@ -269,13 +444,13 @@ impl MemoryRegion
     /// ## Example
     ///
     /// ```
-    /// use ferros_core::types::{Address, MemoryRegion, MemoryRegionId};
+    /// use ferros_core::types::{Address, MemoryPermissions, MemoryRegion, MemoryRegionId};
     ///
     /// let region = MemoryRegion::new(
-    ///     MemoryRegionId(0),
+    ///     MemoryRegionId::new(0),
     ///     Address::from(0x1000),
     ///     Address::from(0x2000),
-    ///     "rwx".to_string(),
+    ///     MemoryPermissions::new(true, true, true),
     ///     None,
     /// );
     /// assert_eq!(region.size(), 0x1000); // 4096 bytes
@@ -287,71 +462,65 @@ impl MemoryRegion
 
     /// Check if the region is readable
     ///
-    /// Returns `true` if the permissions string contains `'r'`.
-    ///
     /// ## Example
     ///
     /// ```
-    /// use ferros_core::types::{Address, MemoryRegion, MemoryRegionId};
+    /// use ferros_core::types::{Address, MemoryPermissions, MemoryRegion, MemoryRegionId};
     ///
     /// let region = MemoryRegion::new(
-    ///     MemoryRegionId(0),
+    ///     MemoryRegionId::new(0),
     ///     Address::from(0x1000),
     ///     Address::from(0x2000),
-    ///     "r-x".to_string(),
+    ///     MemoryPermissions::new(true, false, true),
     ///     None,
     /// );
     /// assert!(region.is_readable());
     /// ```
     pub fn is_readable(&self) -> bool
     {
-        self.permissions.contains('r')
+        self.permissions.read()
     }
 
     /// Check if the region is writable
     ///
-    /// Returns `true` if the permissions string contains `'w'`.
-    ///
     /// ## Example
     ///
     /// ```
-    /// use ferros_core::types::{Address, MemoryRegion, MemoryRegionId};
+    /// use ferros_core::types::{Address, MemoryPermissions, MemoryRegion, MemoryRegionId};
     ///
     /// let region = MemoryRegion::new(
-    ///     MemoryRegionId(0),
+    ///     MemoryRegionId::new(0),
     ///     Address::from(0x1000),
     ///     Address::from(0x2000),
-    ///     "rw-".to_string(),
+    ///     MemoryPermissions::new(true, true, false),
     ///     None,
     /// );
     /// assert!(region.is_writable());
     /// ```
     pub fn is_writable(&self) -> bool
     {
-        self.permissions.contains('w')
+        self.permissions.write()
     }
 
     /// Check if the region is executable
     ///
-    /// Returns `true` if the permissions string contains `'x'`.
-    ///
     /// ## Example
     ///
     /// ```
-    /// use ferros_core::types::{Address, MemoryRegion, MemoryRegionId};
+    /// use ferros_core::types::{Address, MemoryPermissions, MemoryRegion, MemoryRegionId};
     ///
     /// let region = MemoryRegion::new(
-    ///     MemoryRegionId(0),
+    ///     MemoryRegionId::new(0),
     ///     Address::from(0x1000),
     ///     Address::from(0x2000),
-    ///     "r-x".to_string(),
+    ///     MemoryPermissions::new(true, false, true),
     ///     None,
     /// );
     /// assert!(region.is_executable());
     /// ```
     pub fn is_executable(&self) -> bool
     {
-        self.permissions.contains('x')
+        self.permissions.execute()
     }
 
     /// Check if an address lies within this memory region
@@ -362,13 +531,13 @@ impl MemoryRegion
     /// ## Example
     ///
     /// ```rust
-    /// use ferros_core::types::{Address, MemoryRegion, MemoryRegionId};
+    /// use ferros_core::types::{Address, MemoryPermissions, MemoryRegion, MemoryRegionId};
     ///
     /// let region = MemoryRegion::new(
-    ///     MemoryRegionId(0),
+    ///     MemoryRegionId::new(0),
     ///     Address::from(0x1000),
     ///     Address::from(0x2000),
-    ///     "rwx".to_string(),
+    ///     MemoryPermissions::new(true, true, true),
     ///     None,
     /// );
     ///

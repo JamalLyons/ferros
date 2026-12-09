@@ -8,7 +8,7 @@ use ferros_core::types::{Address, BuildIdentity, Registers, StackFrame, SymbolSo
 
 use super::{MH_MAGIC_64, MachOFormat};
 
-const T1: ThreadId = ThreadId(1);
+const T1: ThreadId = ThreadId::new(1);
 
 /// A 64-bit Mach-O image for the mapped layout: `__TEXT` (vmaddr 0x1_0000_0000, file
 /// offset 0, 0x4000 bytes) with `__text` code at 0x1000..0x1100, `__LINKEDIT` at file

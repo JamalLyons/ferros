@@ -26,7 +26,7 @@ fn attached_session_drop_releases_ownership_and_restores_ports()
                 session.resume().expect("resume attached");
             }
             drop(session);
-            assert!(!harness::process_is_gone(pid.0));
+            assert!(!harness::process_is_gone(pid.raw()));
             assert_eq!(diagnostics::exception_ports(pid).expect("restored ports"), before);
             let mut again = ferros_macos::new_session().expect("backend");
             again.attach(pid).expect("attach again: previous session released tracing");
@@ -68,9 +68,9 @@ fn controller_drop_releases_a_running_attached_target()
         let after_drop = interrupter.interrupt();
         assert!(matches!(&after_drop, Err(DebuggerError::ControllerStopped)), "{after_drop:?}");
 
-        assert!(!harness::process_is_gone(pid.0), "target exited on controller drop");
+        assert!(!harness::process_is_gone(pid.raw()), "target exited on controller drop");
         assert_eq!(target.try_wait().expect("check target status"), None);
-        let state = process_state(pid.0);
+        let state = process_state(pid.raw());
         assert!(!state.starts_with('T'), "target remained stopped: {state}");
         assert!(!state.contains('X'), "target is still traced: {state}");
         assert_eq!(
@@ -97,7 +97,7 @@ fn controller_drop_releases_a_running_attached_target()
             assert!(
                 Instant::now() < deadline,
                 "detached target did not run to completion (state {})",
-                process_state(pid.0)
+                process_state(pid.raw())
             );
             std::thread::sleep(Duration::from_millis(10));
         };
@@ -146,7 +146,7 @@ fn attached_session_drop_keeps_the_target_when_trap_restore_fails()
             .task
             .expect("task suspend count after drop");
         assert_eq!(after, before, "session drop released the task suspension");
-        let state = process_state(pid.0);
+        let state = process_state(pid.raw());
         assert!(state.contains('X'), "target is no longer traced: {state}");
         assert_eq!(diagnostics::exception_ports(pid).expect("ports after drop"), ports);
         assert_eq!(
@@ -154,7 +154,7 @@ fn attached_session_drop_keeps_the_target_when_trap_restore_fails()
             Arm64::TRAP_INSTRUCTION
         );
         drop(target); // Harness kills and reaps the retained fixture.
-        assert_reaped(pid.0);
+        assert_reaped(pid.raw());
     });
 }
 
@@ -164,7 +164,7 @@ fn external_kill_while_stopped_is_a_pending_terminal_event()
     harness::run(|t| {
         for interrupted in [false, true] {
             let mut d = t.launch(&fixture!("loop_counter"));
-            let pid = d.pid().0;
+            let pid = d.pid().raw();
             if interrupted {
                 d.resume().expect("resume");
                 d.interrupt().expect("interrupt");
@@ -203,13 +203,13 @@ fn backend_drop_is_an_ownership_safety_net()
             .launch(&LaunchSpec::new(fixture!("loop_counter").path()).arg(launch_tag.as_str()))
             .expect("launch");
         drop(backend);
-        assert_reaped(pid.0);
+        assert_reaped(pid.raw());
         let target = t.spawn(&fixture!("loop_counter"), &[]);
         let mut attached = MacOSBackend::new().expect("backend");
         attached.attach(target.pid()).expect("attach");
         attached.resume(&ResumeRequest::continue_all()).expect("resume");
         drop(attached);
-        assert!(!harness::process_is_gone(target.pid().0));
+        assert!(!harness::process_is_gone(target.pid().raw()));
         let mut again = MacOSBackend::new().expect("backend");
         again.attach(target.pid()).expect("reattach after backend drop");
         again.detach(ferros_core::DetachMode::Resume).expect("detach");
@@ -228,7 +228,7 @@ fn kill_attached_process_reaps_and_discards_events()
                 backend.resume(&ResumeRequest::continue_all()).expect("resume");
             }
             backend.kill().expect("kill attached");
-            assert_reaped(target.pid().0);
+            assert_reaped(target.pid().raw());
             assert!(matches!(
                 backend.wait(Some(Duration::ZERO)),
                 Err(BackendError::InvalidState(_))
@@ -244,7 +244,7 @@ fn external_kill_while_a_signal_stop_is_held_is_reported()
 {
     harness::run(|t| {
         let mut d = t.launch(&fixture!("loop_counter"));
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         d.resume().expect("resume");
         signal(pid, "-USR1");
         assert!(matches!(
@@ -272,19 +272,19 @@ fn external_kill_of_an_attached_signal_stop_is_reported()
         let mut session = ferros_macos::new_session().expect("backend");
         session.attach(pid).expect("attach");
         session.resume().expect("resume");
-        signal(pid.0, "-USR1");
+        signal(pid.raw(), "-USR1");
         assert!(matches!(
             session.wait(Some(TIMEOUT)).expect("signal stop"),
             Some(StopEvent::Signal { signal: SIGUSR1, .. })
         ));
-        signal(pid.0, "-9");
+        signal(pid.raw(), "-9");
         assert_eq!(
             session.wait(Some(TIMEOUT)).expect("terminal event"),
             Some(StopEvent::Killed { signal: 9 })
         );
         assert_eq!(session.state(), SessionState::Exited);
         drop(target); // The original parent owns final reaping after the tracer wait.
-        assert_reaped(pid.0);
+        assert_reaped(pid.raw());
     });
 }
 
@@ -293,7 +293,7 @@ fn external_kill_while_running_reports_only_the_terminal_event()
 {
     harness::run(|t| {
         let mut d = t.launch_with_args(&fixture!("loop_counter"), &["100000", "--progress"]);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         d.resume().expect("resume");
         assert!(d.wait_for_stdout("tick:", TIMEOUT), "fixture did not run");
         signal(pid, "-9");

@@ -1,6 +1,7 @@
 //! Stack frame types.
 
 use std::collections::hash_map::DefaultHasher;
+use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use gimli::AArch64;
@@ -148,13 +149,20 @@ impl StackTrace
 /// let thread = ThreadId::from(12345);
 /// let pc = Address::from(0x1000);
 /// let sp = Address::from(0x7fff00000000);
-/// let frame_id = FrameId::new(thread, 0, 0, pc, sp);
+/// let frame_id = FrameId::from_parts(thread, 0, 0, pc, sp);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FrameId(u128);
 
 impl FrameId
 {
+    /// Create a frame identifier from a raw `u128`.
+    #[must_use]
+    pub const fn new(raw: u128) -> Self
+    {
+        Self(raw)
+    }
+
     /// Build an identifier from thread, depth, inline depth, and key addresses.
     ///
     /// Creates a stable frame identifier by hashing the thread ID, stack depth,
@@ -175,7 +183,7 @@ impl FrameId
     /// use ferros_core::types::{Address, FrameId, ThreadId};
     ///
     /// let thread = ThreadId::from(12345);
-    /// let frame_id = FrameId::new(
+    /// let frame_id = FrameId::from_parts(
     ///     thread,
     ///     0,
     ///     0,
@@ -183,7 +191,7 @@ impl FrameId
     ///     Address::from(0x7fff00000000),
     /// );
     /// ```
-    pub fn new(thread: ThreadId, depth: u32, inline_depth: u8, pc: Address, sp: Address) -> Self
+    pub fn from_parts(thread: ThreadId, depth: u32, inline_depth: u8, pc: Address, sp: Address) -> Self
     {
         let mut hasher_a = DefaultHasher::new();
         thread.hash(&mut hasher_a);
@@ -209,19 +217,44 @@ impl FrameId
     /// ```rust
     /// use ferros_core::types::{Address, FrameId, ThreadId};
     ///
-    /// let frame_id = FrameId::new(
+    /// let frame_id = FrameId::from_parts(
     ///     ThreadId::from(12345),
     ///     0,
     ///     0,
     ///     Address::from(0x1000),
     ///     Address::from(0x7fff00000000),
     /// );
-    /// let raw_value = frame_id.as_u128();
+    /// let raw_value = frame_id.raw();
     /// // Can be serialized: serde_json::to_string(&raw_value)
     /// ```
-    pub fn as_u128(self) -> u128
+    #[must_use]
+    pub const fn raw(self) -> u128
     {
         self.0
+    }
+}
+
+impl fmt::Display for FrameId
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        write!(f, "{:#x}", self.0)
+    }
+}
+
+impl From<u128> for FrameId
+{
+    fn from(raw: u128) -> Self
+    {
+        Self::new(raw)
+    }
+}
+
+impl From<FrameId> for u128
+{
+    fn from(id: FrameId) -> Self
+    {
+        id.raw()
     }
 }
 
@@ -248,7 +281,7 @@ impl FrameId
 /// use ferros_core::types::{Address, FrameId, FrameKind, ThreadId};
 ///
 /// // A physical frame
-/// let physical_id = FrameId::new(
+/// let physical_id = FrameId::from_parts(
 ///     ThreadId::from(12345),
 ///     0,
 ///     0,
@@ -304,7 +337,7 @@ impl FrameKind
     /// assert!(!physical.is_inlined());
     ///
     /// let inlined = FrameKind::Inlined {
-    ///     physical: FrameId::new(
+    ///     physical: FrameId::from_parts(
     ///         ThreadId::from(12345),
     ///         0,
     ///         0,
@@ -374,7 +407,7 @@ pub enum FrameStatus
 /// use ferros_core::types::{Address, FrameId, FrameKind, FrameStatus, StackFrame, ThreadId};
 ///
 /// let frame = StackFrame {
-///     id: FrameId::new(
+///     id: FrameId::from_parts(
 ///         ThreadId::from(12345),
 ///         0,
 ///         0,
@@ -464,7 +497,7 @@ impl StackFrame
     /// use ferros_core::types::{Address, FrameId, FrameKind, StackFrame, ThreadId};
     ///
     /// let frame = StackFrame {
-    ///     id: FrameId::new(
+    ///     id: FrameId::from_parts(
     ///         ThreadId::from(12345),
     ///         0,
     ///         0,

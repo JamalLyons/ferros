@@ -159,7 +159,7 @@ fn disconnect_with_suspend_debuggee_leaves_an_attached_program_stopped()
         let (_, gate) = t.scratch_file("ferros-dap-suspend", ".gate");
         let gate_path = gate.to_str().expect("UTF-8 gate path").to_owned();
         let mut target = t.spawn(&fixture!("loop_counter"), &["0", "--exit-gate", &gate_path]);
-        let pid = target.pid().0;
+        let pid = target.pid().raw();
         let mut dap = DapClient::start();
 
         let initialize = dap.request("initialize", json!({"adapterID": "ferros"}));

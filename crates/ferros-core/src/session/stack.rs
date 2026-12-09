@@ -78,12 +78,7 @@ impl MemoryAccess for BackendMemory<'_>
     {
         let regions = self.executable.get_or_init(|| {
             let regions = self.backend.borrow_mut().memory_regions().ok()?;
-            Some(
-                regions
-                    .into_iter()
-                    .filter(|region| region.permissions.contains('x'))
-                    .collect(),
-            )
+            Some(regions.into_iter().filter(MemoryRegion::is_executable).collect())
         });
         regions
             .as_ref()
@@ -179,7 +174,7 @@ impl Session
     /// # Errors
     ///
     /// The same errors as [`stack_trace_for`](Self::stack_trace_for).
-    #[tracing::instrument(level = "debug", name = "stack_trace", skip(self), fields(thread = thread.0))]
+    #[tracing::instrument(level = "debug", name = "stack_trace", skip(self), fields(thread = thread.raw()))]
     pub fn stack_trace_with_registers_for(&mut self, thread: ThreadId, max_frames: usize) -> Result<StackTrace>
     {
         self.require_stopped()?;
@@ -389,10 +384,7 @@ impl UnlistedImages
     {
         let alignment = format.unlisted_image_alignment()?;
         let regions = self.regions.get_or_insert_with(|| match backend.memory_regions() {
-            Ok(regions) => regions
-                .into_iter()
-                .filter(|region| region.permissions.contains('x'))
-                .collect(),
+            Ok(regions) => regions.into_iter().filter(MemoryRegion::is_executable).collect(),
             Err(error) => {
                 tracing::debug!("no image header search for {address}: listing memory regions: {error}");
                 Vec::new()

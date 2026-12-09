@@ -207,12 +207,12 @@ impl Session
         self.start_line_step(thread, Mode::Out)
     }
 
-    #[tracing::instrument(level = "debug", name = "line_step", skip(self), fields(thread = thread.0))]
+    #[tracing::instrument(level = "debug", name = "line_step", skip(self), fields(thread = thread.raw()))]
     fn start_line_step(&mut self, thread: ThreadId, mode: Mode) -> Result<()>
     {
         self.require_stopped()?;
         if !self.threads.contains(&thread) {
-            return Err(DebuggerError::ThreadNotFound(thread.0));
+            return Err(DebuggerError::ThreadNotFound(thread.raw()));
         }
         self.carry_last_signal();
         self.interrupt_requested = false;

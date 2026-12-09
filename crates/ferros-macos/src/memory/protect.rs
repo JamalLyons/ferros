@@ -8,7 +8,7 @@ use mach2::kern_return::KERN_SUCCESS;
 use mach2::vm::mach_vm_protect;
 use mach2::vm_types::{mach_vm_address_t, mach_vm_size_t};
 
-use super::regions::ensure_range;
+use super::regions::{ensure_range, protection_to_permissions};
 use super::{SYSTEM_PAGE_SIZE, page_align_down, range_end, with_context};
 use crate::error::mach_failure;
 
@@ -173,14 +173,7 @@ impl Drop for MemoryProtectionGuard
 /// `protection` as `rwx` flags, with `-` for a missing one.
 pub(super) fn protection_label(protection: c_int) -> String
 {
-    [
-        (libc::VM_PROT_READ, 'r'),
-        (libc::VM_PROT_WRITE, 'w'),
-        (libc::VM_PROT_EXECUTE, 'x'),
-    ]
-    .iter()
-    .map(|&(flag, letter)| if protection & flag != 0 { letter } else { '-' })
-    .collect()
+    protection_to_permissions(protection).to_string()
 }
 
 pub(super) fn change_protection(

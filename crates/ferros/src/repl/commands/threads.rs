@@ -63,7 +63,7 @@ impl ReplCommand for Thread
             let index = selected.and_then(|thread| threads.iter().position(|t| *t == thread));
             return Ok(ResponseData::ThreadSelected(ThreadSelected {
                 index,
-                thread_id: selected.filter(|_| index.is_some()).map(|thread| thread.raw()),
+                thread_id: selected.filter(|_| index.is_some()).map(ferros_controller::ThreadId::raw),
             }));
         }
         let number = parse_number(args)?;

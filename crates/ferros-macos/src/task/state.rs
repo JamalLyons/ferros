@@ -36,9 +36,8 @@ impl MacOSBackend
             Ok(port)
         } else {
             Err(BackendError::NotFound(format!(
-                "thread {} is not part of process {}",
-                thread.raw(),
-                self.pid.0
+                "thread {thread} is not part of process {}",
+                self.pid
             )))
         }
     }

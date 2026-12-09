@@ -28,7 +28,7 @@ impl Observer
                 let state = std::process::Command::new("/bin/ps")
                     .args(["-M", "-o", "pid,ppid,stat,time,command"])
                     .arg("-p")
-                    .arg(pid.0.to_string())
+                    .arg(pid.raw().to_string())
                     .output()
                     .expect("target state");
                 eprintln!("release acknowledgement deadline elapsed: {:?}", began.elapsed());
@@ -166,7 +166,7 @@ fn detach_releases_the_target_even_if_a_racing_signal_cannot_be_replayed()
         observer.wait("continued");
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-USR1", &target.pid().0.to_string()])
+                .args(["-USR1", &target.pid().raw().to_string()])
                 .status()
                 .expect("fresh signal")
                 .success()
@@ -192,7 +192,7 @@ fn dropping_a_running_backend_with_a_pending_stop_releases_the_target_promptly()
             .expect("resume");
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-USR1", &target.pid().0.to_string()])
+                .args(["-USR1", &target.pid().raw().to_string()])
                 .status()
                 .unwrap()
                 .success()
@@ -212,7 +212,7 @@ fn dropping_a_running_backend_with_a_pending_stop_releases_the_target_promptly()
         // handle a fresh signal with the restored exception ports.
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-USR1", &target.pid().0.to_string()])
+                .args(["-USR1", &target.pid().raw().to_string()])
                 .status()
                 .unwrap()
                 .success()
@@ -235,7 +235,7 @@ fn dropping_a_running_session_with_a_pending_stop_releases_the_target_promptly()
         session.resume().expect("resume");
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-USR1", &target.pid().0.to_string()])
+                .args(["-USR1", &target.pid().raw().to_string()])
                 .status()
                 .unwrap()
                 .success()
@@ -253,7 +253,7 @@ fn dropping_a_running_session_with_a_pending_stop_releases_the_target_promptly()
         );
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-USR1", &target.pid().0.to_string()])
+                .args(["-USR1", &target.pid().raw().to_string()])
                 .status()
                 .unwrap()
                 .success()
@@ -464,7 +464,7 @@ fn out_of_range_replacement_signal_is_refused_and_keeps_the_held_signal()
         backend.resume(&ResumeRequest::continue_all()).expect("resume");
         assert!(
             std::process::Command::new("/bin/kill")
-                .args(["-USR1", &target.pid().0.to_string()])
+                .args(["-USR1", &target.pid().raw().to_string()])
                 .status()
                 .expect("send SIGUSR1")
                 .success()

@@ -12,7 +12,7 @@ fn register_and_memory_pass_through()
     session.write_registers_for(T2, &registers).expect("write t2");
     assert_eq!(session.read_registers_for(T2).expect("read t2").general[0], 7);
     assert!(matches!(
-        session.read_registers_for(ThreadId(9)),
+        session.read_registers_for(ThreadId::new(9)),
         Err(DebuggerError::Backend(BackendError::NotFound(_)))
     ));
 

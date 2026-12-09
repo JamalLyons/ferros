@@ -24,7 +24,7 @@ use crate::payloads::{
 use crate::stop::{FaultKind, SourcePosition, Stop, StopReason};
 use crate::variable::{Variable, VariableScope};
 
-const THREAD: ThreadId = ThreadId(259);
+const THREAD: ThreadId = ThreadId::new(259);
 
 fn position() -> CoreSourcePosition
 {
@@ -85,7 +85,7 @@ fn stop_from_every_stop_event()
         let stop = Stop::from(&event);
         assert_eq!(stop.reason, reason);
         assert_eq!(stop.terminal, event.is_terminal());
-        assert_eq!(stop.thread_id, event.thread().map(|thread| thread.raw()));
+        assert_eq!(stop.thread_id, event.thread().map(ThreadId::raw));
     }
 
     let breakpoint = Stop::from(StopEvent::Breakpoint {
@@ -140,7 +140,7 @@ fn stop_with_details_and_policy()
     };
     let details = StopDetails {
         breakpoint: Some(BreakpointHit {
-            id: LogicalBreakpointId::from_raw(1),
+            id: LogicalBreakpointId::new(1),
             thread: THREAD,
             site: ferros_core::BreakpointSite {
                 address: Address::new(0x1_0000_3e20),
@@ -354,7 +354,7 @@ fn error_from_backend_error()
 fn breakpoint_from_logical_breakpoint()
 {
     let logical = LogicalBreakpoint {
-        id: LogicalBreakpointId::from_raw(2),
+        id: LogicalBreakpointId::new(2),
         location: ferros_core::BreakpointLocation::Function("demo::compute".into()),
         enabled: true,
         hit_count: 1,
@@ -419,9 +419,9 @@ fn breakpoint_from_logical_breakpoint()
 #[test]
 fn frame_from_stack_frame()
 {
-    let physical_id = FrameId::new(THREAD, 0, 0, Address::new(0x1000), Address::new(0x2000));
+    let physical_id = FrameId::from_parts(THREAD, 0, 0, Address::new(0x1000), Address::new(0x2000));
     let frame = StackFrame {
-        id: FrameId::new(THREAD, 0, 1, Address::new(0x1000), Address::new(0x2000)),
+        id: FrameId::from_parts(THREAD, 0, 1, Address::new(0x1000), Address::new(0x2000)),
         thread: THREAD,
         index: 0,
         kind: CoreFrameKind::Inlined {
@@ -446,9 +446,9 @@ fn frame_from_stack_frame()
         status: CoreFrameStatus::InstructionAnalysis,
     };
     let wire = Frame::new(&frame, true);
-    assert_eq!(wire.id, HexFrameId(frame.id.as_u128()));
+    assert_eq!(wire.id, HexFrameId(frame.id.raw()));
     assert_eq!(wire.kind, FrameKind::Inlined);
-    assert_eq!(wire.physical_frame_id, Some(HexFrameId(physical_id.as_u128())));
+    assert_eq!(wire.physical_frame_id, Some(HexFrameId(physical_id.raw())));
     assert_eq!(wire.inline_depth, Some(1));
     assert_eq!(wire.function.as_deref(), Some("demo::compute"));
     assert_eq!(wire.symbol_source, Some(SymbolSource::DebugInfo));
@@ -457,7 +457,7 @@ fn frame_from_stack_frame()
     assert!(wire.selected);
     let json = serde_json::to_value(&wire).unwrap();
     assert_eq!(json["status"], "instruction_analysis");
-    assert_eq!(json["id"], format!("{:#x}", frame.id.as_u128()));
+    assert_eq!(json["id"], format!("{:#x}", frame.id.raw()));
 
     let bare = StackFrame {
         kind: CoreFrameKind::Physical,
@@ -594,7 +594,7 @@ fn payloads_from_core()
         r#"{"address":"0x10","length":3,"hex":"00ab07"}"#,
     );
 
-    let threads = ThreadsList::new(&[ThreadId(5), ThreadId(6)], Some(ThreadId(6)));
+    let threads = ThreadsList::new(&[ThreadId::new(5), ThreadId::new(6)], Some(ThreadId::new(6)));
     assert_eq!(threads.selected_thread, Some(6));
     assert!(!threads.threads[0].selected && threads.threads[1].selected);
     assert_eq!(threads.threads[1].index, 1);
@@ -611,7 +611,7 @@ fn payloads_from_core()
     assert_eq!(BuildIdInfo::from(BuildIdentity::Absent), BuildIdInfo::Absent);
 
     assert_eq!(
-        Quit::from(Some(Released::Detached(ferros_core::ProcessId(4)))),
+        Quit::from(Some(Released::Detached(ferros_core::ProcessId::new(4)))),
         Quit {
             action: QuitAction::Detached,
             pid: Some(4),
@@ -620,7 +620,7 @@ fn payloads_from_core()
     assert_eq!(Quit::from(None).action, QuitAction::None);
 
     let pending = LogicalBreakpoint {
-        id: LogicalBreakpointId::from_raw(1),
+        id: LogicalBreakpointId::new(1),
         location: ferros_core::BreakpointLocation::Function("f".into()),
         enabled: true,
         hit_count: 0,
@@ -630,11 +630,11 @@ fn payloads_from_core()
         sites: Vec::new(),
         pending: Some("no process".into()),
     };
-    let started = Started::new(ferros_core::ProcessId(10), &[pending]);
+    let started = Started::new(ferros_core::ProcessId::new(10), &[pending]);
     assert_eq!((started.pid, started.pending_breakpoints.len()), (10, 1));
 
     let mut status = controller::Status::new(SessionState::Stopped)
-        .pid(Some(ferros_core::ProcessId(10)))
+        .pid(Some(ferros_core::ProcessId::new(10)))
         .at_entry(true)
         .last_stop(Some(StopEvent::Interrupted { thread: Some(THREAD) }))
         .selected_thread(Some(THREAD))
@@ -692,7 +692,7 @@ fn events_from_controller_events()
         Some(EventData::OutputDropped(OutputDropped { bytes: 42 }))
     );
     let log = EventData::from_controller(&ControllerEvent::Log(ferros_core::LogpointMessage {
-        id: LogicalBreakpointId::from_raw(3),
+        id: LogicalBreakpointId::new(3),
         thread: THREAD,
         text: "i=7".into(),
         dropped_before: 0,
@@ -703,7 +703,7 @@ fn events_from_controller_events()
         r#"{"version":1,"kind":"event","event":"log","data":{"breakpoint_id":3,"thread_id":259,"text":"i=7","dropped_before":0}}"#,
     );
     let resolved = LogicalBreakpoint {
-        id: LogicalBreakpointId::from_raw(4),
+        id: LogicalBreakpointId::new(4),
         location: ferros_core::BreakpointLocation::Function("dlopen_lib::loaded_fn".into()),
         enabled: true,
         hit_count: 0,

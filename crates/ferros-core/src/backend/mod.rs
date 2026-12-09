@@ -510,7 +510,7 @@ mod tests
     {
         fn launch(&mut self, _spec: &LaunchSpec) -> BackendResult<ProcessId>
         {
-            let pid = ProcessId(1);
+            let pid = ProcessId::new(1);
             self.pid = Some(pid);
             Ok(pid)
         }
@@ -554,7 +554,7 @@ mod tests
         fn threads(&mut self) -> BackendResult<Vec<ThreadId>>
         {
             self.require_process()?;
-            Ok(vec![ThreadId(1)])
+            Ok(vec![ThreadId::new(1)])
         }
 
         fn read_registers(&mut self, _thread: ThreadId) -> BackendResult<Registers>
@@ -615,8 +615,8 @@ mod tests
             Ok::<_, BackendError>((pid, threads, backend.architecture()))
         });
         let (pid, threads, arch) = handle.join().expect("thread panicked").expect("backend failed");
-        assert_eq!(pid, ProcessId(1));
-        assert_eq!(threads, vec![ThreadId(1)]);
+        assert_eq!(pid, ProcessId::new(1));
+        assert_eq!(threads, vec![ThreadId::new(1)]);
         assert_eq!(arch, Architecture::Arm64);
     }
 
@@ -624,16 +624,16 @@ mod tests
     fn resume_request_action_for_uses_last_override_then_default()
     {
         let request = ResumeRequest::continue_all()
-            .with_thread(ThreadId(2), ThreadAction::Step)
-            .with_thread(ThreadId(2), ThreadAction::Suspend)
-            .with_signal(ThreadId(2), 2)
-            .with_signal(ThreadId(2), 11);
-        assert_eq!(request.action_for(ThreadId(1)), ThreadAction::Continue);
-        assert_eq!(request.action_for(ThreadId(2)), ThreadAction::Suspend);
-        assert_eq!(request.signal_for(ThreadId(2)), Some(11));
-        assert_eq!(request.signal_for(ThreadId(1)), None);
+            .with_thread(ThreadId::new(2), ThreadAction::Step)
+            .with_thread(ThreadId::new(2), ThreadAction::Suspend)
+            .with_signal(ThreadId::new(2), 2)
+            .with_signal(ThreadId::new(2), 11);
+        assert_eq!(request.action_for(ThreadId::new(1)), ThreadAction::Continue);
+        assert_eq!(request.action_for(ThreadId::new(2)), ThreadAction::Suspend);
+        assert_eq!(request.signal_for(ThreadId::new(2)), Some(11));
+        assert_eq!(request.signal_for(ThreadId::new(1)), None);
         assert_eq!(
-            ResumeRequest::all(ThreadAction::Suspend).action_for(ThreadId(9)),
+            ResumeRequest::all(ThreadAction::Suspend).action_for(ThreadId::new(9)),
             ThreadAction::Suspend
         );
     }
@@ -641,9 +641,9 @@ mod tests
     #[test]
     fn resume_request_step_suspends_other_threads()
     {
-        let request = ResumeRequest::step(ThreadId(7));
-        assert_eq!(request.action_for(ThreadId(7)), ThreadAction::Step);
-        assert_eq!(request.action_for(ThreadId(8)), ThreadAction::Suspend);
+        let request = ResumeRequest::step(ThreadId::new(7));
+        assert_eq!(request.action_for(ThreadId::new(7)), ThreadAction::Step);
+        assert_eq!(request.action_for(ThreadId::new(8)), ThreadAction::Suspend);
         assert_eq!(request.default_action, ThreadAction::Suspend);
         assert!(request.signals.is_empty());
     }
@@ -651,7 +651,7 @@ mod tests
     #[test]
     fn stop_event_thread_and_terminal()
     {
-        let t = ThreadId(3);
+        let t = ThreadId::new(3);
         let cases = [
             (
                 StopEvent::Breakpoint {

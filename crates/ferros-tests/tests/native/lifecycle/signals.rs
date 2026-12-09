@@ -15,7 +15,7 @@ fn unix_signal_can_be_suppressed_or_delivered()
 {
     harness::run(|t| {
         let mut d = t.launch(&fixture!("loop_counter"));
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         d.resume().expect("resume");
         for deliver in [false, true] {
             signal(pid, "-USR1");
@@ -49,7 +49,7 @@ fn early_replied_signal_preserves_handler_delivery_and_suppression()
             let mut d = t.launch(&fixture!("signal_handler"));
             d.resume().expect("resume");
             assert!(d.wait_for_stdout("ready", TIMEOUT));
-            signal(d.pid().0, "-CONT");
+            signal(d.pid().raw(), "-CONT");
             assert!(matches!(
                 d.wait(Some(TIMEOUT)).expect("SIGCONT stop"),
                 Some(StopEvent::Signal { signal: 19, .. })
@@ -64,7 +64,7 @@ fn early_replied_signal_preserves_handler_delivery_and_suppression()
                     !d.wait_for_stdout("continued", Duration::from_millis(150)),
                     "suppressed handler ran"
                 );
-                signal(d.pid().0, "-CONT");
+                signal(d.pid().raw(), "-CONT");
                 assert!(matches!(
                     d.wait(Some(TIMEOUT)).expect("fresh SIGCONT stop"),
                     Some(StopEvent::Signal { signal: 19, .. })
@@ -76,7 +76,7 @@ fn early_replied_signal_preserves_handler_delivery_and_suppression()
                 d.wait(Some(Duration::from_millis(150))).expect("no duplicate signal stop"),
                 None
             );
-            let pid = d.pid().0;
+            let pid = d.pid().raw();
             d.kill().expect("kill");
             assert_reaped(pid);
         }
@@ -88,7 +88,7 @@ fn early_replied_signal_can_be_replaced_with_sigkill()
 {
     harness::run(|t| {
         let mut d = t.launch(&fixture!("loop_counter"));
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         signal(pid, "-USR1");
         d.resume().expect("resume to SIGUSR1");
         let thread = match d.wait(Some(TIMEOUT)).expect("signal stop") {
@@ -175,7 +175,7 @@ fn held_signal_can_be_replaced_with_a_nonfatal_signal()
     harness::run(|t| {
         let observer = SignalObserver::new();
         let mut d = t.launch_with_args(&fixture!("signal_tracing"), &[observer.arg()]);
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         d.resume().expect("run handler setup");
         observer.wait_for("ready");
         // Neither handler has run yet, so each later acknowledgement is the replacement's.
@@ -211,7 +211,7 @@ fn replacement_signals_do_not_hide_later_signal_stops()
         const CASES: &[(i32, &str)] = &[(19, "-CONT"), (20, "-CHLD"), (16, "-URG"), (28, "-WINCH")];
         for &(replacement, name) in CASES {
             let mut d = t.launch(&fixture!("loop_counter"));
-            let pid = d.pid().0;
+            let pid = d.pid().raw();
             signal(pid, "-USR1");
             d.resume().expect("resume to original signal");
             let thread = match d.wait(Some(TIMEOUT)).expect("original signal stop") {
@@ -259,7 +259,7 @@ fn signal_sent_while_stopped_is_reported_after_resume()
                 Ok(debuggee) => debuggee,
                 Err(session) => session,
             };
-            let pid = session.pid().expect("pid").0;
+            let pid = session.pid().expect("pid").raw();
             if stop == "interrupt" {
                 session.resume().expect("resume before interrupt");
                 session.interrupt().expect("interrupt");
@@ -331,7 +331,7 @@ fn signal_deferred_while_stopped_survives_teardown_and_session_resume()
             let faults = backend.reply_fault_injector();
             let mut session = ferros_macos::session_with(backend);
             session.attach(pid).expect("attach");
-            signal(pid.0, "-USR1");
+            signal(pid.raw(), "-USR1");
             assert_eq!(
                 session
                     .backend_mut()
@@ -344,13 +344,13 @@ fn signal_deferred_while_stopped_survives_teardown_and_session_resume()
             match ending {
                 "kill" => {
                     session.kill().expect("kill with a deferred signal");
-                    assert_reaped(pid.0);
+                    assert_reaped(pid.raw());
                 }
                 "detach" => {
                     session.detach().expect("detach with a deferred signal");
                     std::thread::sleep(Duration::from_millis(200));
-                    assert!(!harness::process_is_gone(pid.0), "detach delivered the deferred signal");
-                    let stat = process_state(pid.0);
+                    assert!(!harness::process_is_gone(pid.raw()), "detach delivered the deferred signal");
+                    let stat = process_state(pid.raw());
                     assert!(!stat.starts_with('T'), "detach left the target stopped: {stat}");
                 }
                 _ => {
@@ -360,7 +360,7 @@ fn signal_deferred_while_stopped_survives_teardown_and_session_resume()
                         Some(StopEvent::Signal { signal: SIGUSR1, .. })
                     ));
                     session.kill().expect("kill");
-                    assert_reaped(pid.0);
+                    assert_reaped(pid.raw());
                 }
             }
         }
@@ -373,7 +373,7 @@ fn held_nonfatal_signal_can_be_replaced_with_a_fatal_signal()
 {
     harness::run(|t| {
         let mut d = t.launch(&fixture!("loop_counter"));
-        let pid = d.pid().0;
+        let pid = d.pid().raw();
         signal(pid, "-CONT");
         d.resume().expect("resume to SIGCONT");
         let thread = match d.wait(Some(TIMEOUT)).expect("signal stop") {

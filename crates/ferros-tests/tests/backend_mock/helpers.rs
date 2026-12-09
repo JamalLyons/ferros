@@ -8,7 +8,7 @@ use ferros_core::runtime::mock::MockRuntime;
 use ferros_core::types::{Address, ProcessId, ThreadId};
 use ferros_core::{Session, SessionState, arch};
 
-pub(crate) const THREAD: ThreadId = ThreadId(1);
+pub(crate) const THREAD: ThreadId = ThreadId::new(1);
 
 pub(crate) const BREAKPOINT: Address = Address::new(0x1_0000_0008);
 
@@ -17,7 +17,7 @@ pub(crate) fn scripted_process() -> MockBackend
     let mut registers = arm64_registers();
     registers.pc = Address::new(0x1_0000_0000);
     let mock = MockBackend::new()
-        .with_pid(ProcessId(4242))
+        .with_pid(ProcessId::new(4242))
         .with_thread(THREAD, registers)
         .with_region(Address::new(0x1_0000_0000), "r-x", vec![0x1F; 64]);
     mock.script(
@@ -189,7 +189,7 @@ pub(crate) fn resumes(mock: &MockBackend) -> Vec<ResumeRequest>
 }
 
 /// The thread whose signal handler stops in the `handler_stopped_*` tests.
-pub(crate) const HANDLER: ThreadId = ThreadId(2);
+pub(crate) const HANDLER: ThreadId = ThreadId::new(2);
 
 /// Where `HANDLER` is interrupted by its signal; a breakpoint is set there.
 pub(crate) const INTERRUPTED: Address = Address::new(0x1000);
@@ -329,7 +329,7 @@ pub(crate) fn known(bytes: &[u8]) -> ferros_core::BuildIdentity
     ferros_core::BuildIdentity::Known(ferros_core::BuildId::new(bytes).expect("build id"))
 }
 
-pub(crate) const SIGNAL_THREAD: ThreadId = ThreadId(2);
+pub(crate) const SIGNAL_THREAD: ThreadId = ThreadId::new(2);
 
 /// Files removed when a test ends, pass or fail.
 pub(crate) struct RemoveOnDrop(pub(crate) Vec<std::path::PathBuf>);

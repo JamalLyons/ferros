@@ -30,7 +30,7 @@ fn mock() -> MockBackend
     let mut registers = arm64_registers();
     registers.pc = Address::new(BASE);
     MockBackend::new()
-        .with_pid(ProcessId(4242))
+        .with_pid(ProcessId::new(4242))
         .with_thread(THREAD, registers)
         .with_region(Address::new(BASE), "r-x", vec![0; 0x80])
 }
@@ -528,7 +528,7 @@ fn an_interrupt_queued_behind_an_attached_release_does_not_claim_a_live_edit_sto
 {
     let mock = mock();
     let controller = spawn(&mock, Duration::from_millis(10));
-    controller.start(Target::Attach(ProcessId(4242))).expect("attach");
+    controller.start(Target::Attach(ProcessId::new(4242))).expect("attach");
     continue_running(&controller);
 
     let (release, blocker) = block_worker(&controller);
@@ -544,7 +544,7 @@ fn an_interrupt_queued_behind_an_attached_release_does_not_claim_a_live_edit_sto
         Ok(Response::Breakpoint(_))
     ));
     match released.recv_timeout(EVENT_TIMEOUT).expect("release answered") {
-        Ok(Response::Released(Some(Released::Detached(ProcessId(4242))))) => {}
+        Ok(Response::Released(Some(Released::Detached(pid)))) if pid == ProcessId::new(4242) => {}
         other => panic!("release after the edit: {other:?}"),
     }
     match interrupt.recv_timeout(EVENT_TIMEOUT).expect("interrupt answered") {
@@ -725,7 +725,7 @@ fn a_batched_edit_reports_each_part()
     controller.start(launch()).expect("launch");
     let edits = controller
         .edit_breakpoints(
-            vec![ferros_core::LogicalBreakpointId::from_raw(99)],
+            vec![ferros_core::LogicalBreakpointId::new(99)],
             vec![BreakpointLocation::Address(SITE)],
         )
         .expect("edit");
@@ -769,7 +769,7 @@ fn an_edit_during_a_named_thread_step_out_is_applied_when_the_step_stops()
 {
     use crate::helpers::{BREAKPOINT, returning_to_breakpoint};
 
-    let mock = returning_to_breakpoint().with_pid(ProcessId(4242));
+    let mock = returning_to_breakpoint().with_pid(ProcessId::new(4242));
     let controller = spawn(&mock, Duration::from_secs(30));
     controller.start(launch()).expect("launch");
     let frames = controller.backtrace(8).expect("backtrace").0;

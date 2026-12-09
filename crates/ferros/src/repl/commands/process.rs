@@ -258,7 +258,7 @@ impl ReplCommand for Detach
         };
         Ok(ResponseData::Quit(QuitData {
             action,
-            pid: Some(pid.0),
+            pid: Some(pid.raw()),
         }))
     }
 }

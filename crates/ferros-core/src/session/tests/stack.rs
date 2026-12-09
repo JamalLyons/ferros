@@ -170,7 +170,7 @@ fn two_frame_threads() -> MockBackend
     stack2[8..].copy_from_slice(&0x1014u64.to_le_bytes());
 
     MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(T1, r1)
         .with_thread(T2, r2)
         .with_region(Address::new(CODE), "r-x", vec![0; 32])
@@ -247,7 +247,7 @@ fn stack_cache_respects_frame_budget_and_truncates_from_complete_traces()
     stack[24..32].copy_from_slice(&0x1010u64.to_le_bytes());
 
     let mock = MockBackend::new()
-        .with_pid(ProcessId(42))
+        .with_pid(ProcessId::new(42))
         .with_thread(T1, r1)
         .with_region(Address::new(CODE), "r-x", vec![0; 32])
         .with_region(Address::new(0x2000), "rw-", stack);

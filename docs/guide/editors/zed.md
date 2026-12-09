@@ -62,4 +62,4 @@ Zed's CodeLLDB adapter still edits the request before sending it: it adds `name`
 - Supported inspection scopes: `Locals`, `Statics`, and `Registers`, with paged `variables` and `evaluate` (including hovers).
 - Conditional breakpoints (`<path> <op> <literal>`), hit counts (`<n>`, `== <n>`, `>= <n>`, `% <n>`), and logpoints (`text {path} text`, written to the Debug Console) are supported; set them from the breakpoint's row in the Breakpoints tab. `ferros dap` supports function breakpoints, but Zed 1.31 has no UI to add one.
 - Zed 1.31 can miss a `stopped` event that arrives a few milliseconds after `continue`, as when one line has two breakpoint sites ([#766](https://github.com/JamalLyons/ferros/issues/766)): the session keeps showing as running. Stop the session and start it again.
-- Enable the **Rust panic** exception breakpoint (the `rust-panic` filter) to stop when the program panics; the stop shows the panic message.
+- Enable the **Rust panic** exception breakpoint (the `rust-panic` filter) to stop when the program panics. The `stopped` event's text carries the panic message, but Zed 1.31 does not display it (it never requests `exceptionInfo`).

@@ -40,7 +40,7 @@
 | Z20 | pass | Hit condition `== 4` from the Breakpoints tab: one stop, `step = 3`. | |
 | Z21 | pass | `% 3`: steps 2, 5, 8. `>= 9`: steps 8, 9. Each on a fresh breakpoint. | |
 | Z22 | pass | `step == 7`: one stop, `step = 7`, `*running = 42`. | |
-| Z23 | pass | ferros answers `verified: false` with the parser message. Zed 1.31 still draws the breakpoint as active and shows no message (editor UI). | |
+| Z23 | pass (ferros); editor shows it wrong | ferros answers `verified: false` with the parser message. Zed 1.31 still draws the breakpoint as active and shows no message (editor UI). | |
 | Z24 | pass | 10 `console` lines, no stop; the last is `step=9 running=90`. | |
 | Z25 | pass | Unverified at launch, with "no source file matching … shared.rs has line information"; a `breakpoint changed verified:true` follows. Stops in `dx_shared_checksum` with `index`, `total`. The second stop on the same line hit Z-UP1 again. | #766, Z-UP1 |
 | Z26 | pass | Unverified at launch, then `breakpoint changed verified:true` after `dlopen`; stops in `dx_plugin_transform` with `value = 14`. | |
@@ -166,7 +166,7 @@ After every session: `pgrep -fl dx-demo; pgrep -fl convex-typegen; pgrep -fl "fe
 
 Filed as sub-issues of #758 with the `backlog` label: #784, #785.
 
-- **F1 #784 (bug): `attach` to a process started with a relative path cannot load symbols.** The `images` main-image path is argv[0] as written (`./target/debug/dx-demo`). ferros canonicalizes it against its own cwd (`ferros-core/src/symbols/cache.rs` `canonical`), so every breakpoint fails with "Cannot load symbols for ./target/debug/dx-demo: Invalid argument: unable to canonicalize …". It reproduces in the CLI (`cd /tmp && ferros attach <pid>`, then `break dx_demo::run_loop`; trace `results/w3-attach-relative.jsonl`) and in every editor, since an editor's adapter cwd is rarely the debuggee's. W2's R28 passed only because ferros ran from the same directory.
+- **F1 #784 (bug): `attach` to a process started with a relative path cannot load symbols.** The `images` main-image path is argv[0] as written (`./target/debug/dx-demo`). ferros canonicalizes it against its own cwd (`ferros-core/src/symbols/cache.rs` `canonical`), so every breakpoint fails with "Cannot load symbols for ./target/debug/dx-demo: Invalid argument: unable to canonicalize …". It reproduces in the CLI (`cd /tmp && ferros attach <pid>`, then `break dx_demo::run_loop`; trace `results/w3-attach-relative.jsonl`) and in any editor whose adapter cwd differs from the debuggee's (Z16 passed because Zed's adapter cwd was the demo directory). W2's R28 passed only because ferros ran from the same directory.
 - **F2 #785 (bug): a line breakpoint on a line with no code slides into another function.** `break …/raw_vec/mod.rs:70` (a doc comment above `struct RawVec`) resolves to `alloc::raw_vec::min_non_zero_cap` at line 169, six sites, 99 lines down in a different item. breakpoints.mdx says "uses the next line that has code and says which line it chose". DAP reports `line: 169, verified: true`, which Zed and VS Code show as a moved breakpoint. The doc's rule as written allows it, but a slide should probably stop at the enclosing function's end.
 - **Not a finding:** a breakpoint request sent after `configurationDone` to the default-mode demo is answered "the program is not running". That is correct: `dx-demo` exits about 0.11 s after `configurationDone` (raw-DAP probe `/tmp/nvt/rawdap_flow.py`: `exited` at 0.110 s, the response at 0.306 s). With `--loop`, the same late request verifies and stops.
 

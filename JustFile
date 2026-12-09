@@ -697,7 +697,7 @@ website-preview:
     command -v pnpm >/dev/null 2>&1 || { echo "pnpm is not installed."; exit 1; }
     cd website && pnpm preview
 
-# Check the generated walkthrough, then build the site
+# Typecheck and build the site
 website-check:
     #!/usr/bin/env sh
     set -eu

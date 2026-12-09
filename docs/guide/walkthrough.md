@@ -1,9 +1,12 @@
-# A complete debugging session
+---
+title: Walkthrough
+description: A complete debugging session on macOS arm64, from a small example through breakpoints, stepping, and values.
+---
 
 Run this from the Ferros repository root on macOS arm64, with the repository's
 Rust toolchain and Xcode command-line tools available. Cargo's configured runner
 ad-hoc signs Ferros with its debugger entitlement; no sudo is needed. Developer
-Tools access must already be enabled (see the repository's contributor guide).
+Tools access must already be enabled (see [Signing and permissions](/docs/signing/)).
 
 `cargo run` below works because that runner signs a private copy and executes
 the copy. The copy is not `target/debug/ferros`. Any rebuild, including

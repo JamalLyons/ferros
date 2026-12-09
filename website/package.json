@@ -8,10 +8,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "sync-docs": "node scripts/sync-docs.mjs",
-    "check": "node scripts/sync-docs.mjs --check",
-    "predev": "node scripts/sync-docs.mjs",
-    "prebuild": "node scripts/sync-docs.mjs",
+    "check": "ASTRO_TELEMETRY_DISABLED=1 astro sync && tsc --noEmit",
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
     "preview": "astro preview"

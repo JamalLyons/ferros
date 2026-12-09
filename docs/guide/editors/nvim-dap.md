@@ -1,4 +1,7 @@
-# Neovim / `nvim-dap` (`ferros dap`)
+---
+title: Neovim (nvim-dap)
+description: Configure Neovim and nvim-dap to debug Rust programs with ferros dap.
+---
 
 > **Status:** Not yet manually smoke-tested (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
 

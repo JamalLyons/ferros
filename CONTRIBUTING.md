@@ -87,7 +87,7 @@ ferros/
  │   ├─ ferros-ui/        # Terminal User Interface (parked while being rebuilt)
  │   └─ ferros-utils/     # Shared logging (tracing) and utility helpers
  ├─ fuzz/                 # cargo-fuzz targets and seed corpus (own workspace, nightly)
- ├─ docs/                 # architecture.md, docs/adr/ (decisions), docs/reviews/ (historical)
+ ├─ docs/                 # guide/ (canonical published docs), adr/ (decisions), design/, reviews/ (historical)
  ├─ scripts/              # CI test runner and platform boundary checker
  ├─ website/              # Landing page and docs site (Astro + Starlight)
  ├─ Cargo.toml            # Workspace manifest
@@ -115,7 +115,7 @@ Check [ROADMAP.md](./ROADMAP.md) for ideas on what to work on.
 
 ## Website and docs site
 
-The landing page (`/`) and the docs (`/docs`) live in [`website/`](./website/). They are not part of the Cargo workspace. Contributor documents stay in this repository: `docs/walkthrough.md` is copied into the site by `website/scripts/sync-docs.mjs`, and the architecture, roadmap, CLI, and signing pages summarize the files they link to. How to run the site, how it deploys to GitHub Pages, and how docs versions will work once releases are tagged is in [`website/README.md`](./website/README.md).
+The landing page (`/`) lives in [`website/`](./website/) and is not part of the Cargo workspace. Canonical user and architecture docs live in [`docs/guide/`](./docs/guide/) and are loaded directly by Astro Starlight (at `/docs/...`) with no sync script. Internal engineering docs (`docs/adr/`, `docs/design/`, `docs/reviews/`) stay outside `docs/guide/` and are not published. How to run the site, how it deploys to GitHub Pages, and how docs versions will work once releases are tagged is in [`website/README.md`](./website/README.md).
 
 ```bash
 just website-dev
@@ -345,11 +345,12 @@ After an integration run, `just log-capture` collects what macOS logged about it
 <a id="signing-a-binary"></a>
 ### Signing a binary by hand
 
+See [`docs/guide/signing.md`](./docs/guide/signing.md) for the full signing and permissions guide (`just install`, `just sign-debugger`, and raw `codesign` usage). Quick command:
+
 ```sh
 just sign-debugger target/debug/ferros
+# raw: codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - <binary>
 ```
-
-`just install` builds a release binary, signs the installed copy, and writes it to `~/.cargo/bin/ferros` (`just install /other/path`, or `FERROS_INSTALL_PATH`, overrides the path). A debug rebuild does not replace that file. Raw invocation: `codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign - <binary>`.
 
 Leaked fixtures: after an interrupted run, `pgrep -fl ferros-fixture-` lists orphans (also from other worktrees); `just kill-fixtures` kills only this worktree's. Do not use `pkill -f ferros-fixture-`.
 

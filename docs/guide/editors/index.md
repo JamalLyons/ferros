@@ -1,22 +1,29 @@
-# Editor Configurations (`ferros dap`)
+---
+title: Editor integrations
+description: Configure VS Code, Zed, and Neovim (nvim-dap) to debug Rust programs with ferros dap.
+---
 
-> **Status:** Zed is smoke-tested (see [Zed](zed.md)). VS Code and nvim-dap are not yet (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
+> **Status:** Zed is smoke-tested (see [Zed](/docs/editors/zed/)). VS Code and `nvim-dap` are not yet (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
 
 Ferros ships a built-in Debug Adapter Protocol (DAP) server via `ferros dap` over stdio (or `--port <PORT>` for TCP adapter debugging).
 
 ## Prerequisites
 
-1. **Install a signed `ferros`.** Editors start the binary directly, so the file they run needs `com.apple.security.cs.debugger`. `just install` builds a release binary, signs it with `crates/ferros-macos/ferros.entitlements`, and copies it to `~/.cargo/bin/ferros` (no sudo). A debug rebuild does not replace that file.
+1. **Install a signed `ferros`.** Editors start the binary directly, so the file they run needs `com.apple.security.cs.debugger`. `just install` builds a release binary, signs it with [`crates/ferros-macos/ferros.entitlements`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-macos/ferros.entitlements), and copies it to `~/.cargo/bin/ferros` (no sudo). A debug rebuild does not replace that file.
+
    ```sh
    just install
    # override the path: just install /other/path/ferros
    # or: FERROS_INSTALL_PATH=/other/path/ferros just install
    ```
+
    Point the editor at the absolute path of that binary (`echo ~/.cargo/bin/ferros`). Editor settings do not expand `~`.
-   `target/debug/ferros` is a different file. `cargo build` and `cargo run` replace it with a binary that has no debugger entitlement (`cargo run` still works, because it executes a signed private copy). To run the debug build directly, sign it again after every rebuild: `just sign-debugger target/debug/ferros`.
+
+   `target/debug/ferros` is a different file. `cargo build` and `cargo run` replace it with a binary that has no debugger entitlement (`cargo run` still works, because it executes a signed private copy). To run the debug build directly, sign it again after every rebuild: `just sign-debugger target/debug/ferros`. See [Signing and permissions](/docs/signing/).
+
 2. **Build your Rust target with debug info** (for example `split-debuginfo = "packed"` or `debug = 2` in `[profile.dev]`).
 
-## Supported Capabilities and Requests
+## Supported capabilities and requests
 
 - **Lifecycle & threads:** `initialize`, `launch` (`program`, `args`, `cwd`, `env`, `stopOnEntry`), `attach` (`pid`), `configurationDone`, `threads`, `disconnect`, `terminate` (`SIGKILL`).
 - **Breakpoints:**
@@ -31,8 +38,8 @@ Ferros ships a built-in Debug Adapter Protocol (DAP) server via `ferros dap` ove
   - `evaluate`: `values::path` lookup (locals, then statics) for `"hover"` (`supportsEvaluateForHovers: true`), `"watch"`, and `"repl"` contexts.
 - **Indexing:** `linesStartAt1` and `columnsStartAt1` must both be `true`.
 
-## Editor Guides
+## Editor guides
 
-- [VS Code](vscode.md) — minimal local `contributes.debuggers` extension and `.vscode/launch.json`
-- [Zed](zed.md) — `.zed/debug.json` with the `dap.CodeLLDB.binary` workaround
-- [Neovim (`nvim-dap`)](nvim-dap.md) — `dap.adapters.ferros` and `dap.configurations.rust`
+- [VS Code](/docs/editors/vscode/) — minimal local `contributes.debuggers` extension and `.vscode/launch.json`
+- [Zed](/docs/editors/zed/) — `.zed/debug.json` with the `dap.CodeLLDB.binary` workaround
+- [Neovim (`nvim-dap`)](/docs/editors/nvim-dap/) — `dap.adapters.ferros` and `dap.configurations.rust`

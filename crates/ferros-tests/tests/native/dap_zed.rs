@@ -1,7 +1,7 @@
 //! `ferros dap` driven with the request shapes Zed 1.31 sends (issue #462).
 //!
 //! The arguments below were recorded from Zed's debugger running `ferros dap` through the
-//! `dap.CodeLLDB.binary` override in `docs/editors/zed.md`, with the logging shim in
+//! `dap.CodeLLDB.binary` override in `docs/guide/editors/zed.md`, with the logging shim in
 //! `tools/zed-e2e/`. Zed adds keys ferros does not read (`request`, `name`,
 //! `sourceLanguages`, `singleThread`, `restart`) and sends `setBreakpoints` before
 //! `attach`; these tests pin that ferros accepts them. Paths, pids and thread ids are the

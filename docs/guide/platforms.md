@@ -33,4 +33,4 @@ A new platform is a new crate, for example `crates/ferros-linux`, that implement
 - `ObjectFormat` for its object-file format (ELF for Linux, PE/COFF for Windows),
 - `TargetRuntime` for its system libraries and signal frames.
 
-Breakpoints, stepping, unwinding, DWARF, and value formatting are reused unchanged. [Architecture](/docs/architecture/) and [Object files and DWARF](/docs/object-files/) describe those boundaries. The steps are in [`docs/architecture.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/architecture.md#how-to-add-a-platform).
+Breakpoints, stepping, unwinding, DWARF, and value formatting are reused unchanged. [Architecture](/docs/architecture/) and [Object files and DWARF](/docs/object-files/) describe those boundaries. See [How to Add a Platform](/docs/architecture/#how-to-add-a-platform) for the step-by-step checklist.

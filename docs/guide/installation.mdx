@@ -73,19 +73,22 @@ The [walkthrough](/docs/walkthrough/) builds a standalone program outside the re
 
 ## Logs
 
-Ferros never logs to the terminal. Logs go to a file, `~/.ferros/YYYY-MM-DD-ferros.log` when `HOME` is set. `ferros find-logs` prints the directory. `--log-level` (`error`, `warn`, `info`, `debug`, `trace`) and `--log-format` (`pretty`, `json`) configure the file, and override `RUST_LOG` and `FERROS_LOG_FORMAT`.
+Ferros never logs to the terminal. Logs go to a file, `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` when `HOME` is set (or `--log-file` / `FERROS_LOG_FILE`). `ferros find-logs` prints the directory. `--log-level` (`error`, `warn`, `info`, `debug`, `trace`, or `RUST_LOG`-style directives) and `--log-format` (`pretty`, `json`) configure the file, and override `RUST_LOG` and `FERROS_LOG_FORMAT`.
 
 ## Running the test suites
 
-Contributors run six checks before committing. `just check` runs all six and writes nothing:
+`just check` runs all pre-commit checks in order and changes no tracked file:
 
 ```sh
 just fmt-check         # nightly rustfmt
+just check-boundary    # platform and format boundary, and core layering
+just public-api        # ferros-core and ferros-controller public API snapshots
 just lint              # clippy, warnings denied
+just doc-check         # rustdoc with -D warnings
 just test              # unit tests (nextest) and doctests
+just test-scripts      # shell-script tests in scripts/tests
+just test-tools        # tools/ferros-dev Swift tests (macOS)
 just test-integration  # launches real fixture processes
-just check-boundary    # the ferros-core platform and format boundary
-just public-api        # ferros-core's public API against its snapshot (brew install cargo-public-api)
 ```
 
 `just test-integration` debugs real processes. The Cargo runner signs each test binary, so `sudo` is not needed and must not be used. After an interrupted run, `just kill-fixtures` stops this checkout's leftover fixture processes.

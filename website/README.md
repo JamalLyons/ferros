@@ -2,7 +2,7 @@
 
 The public site for Ferros: a custom landing page at `/` and Starlight docs at `/docs`. One Astro project, built to static HTML and deployed to [GitHub Pages](https://docs.github.com/en/pages) at `ferros.jamallyons.com`.
 
-This directory replaces the old Vite landing page. It stays outside the Cargo workspace. pnpm is the package manager (`pnpm-lock.yaml`); the repo already used it for the previous site.
+It stays outside the Cargo workspace. pnpm is the package manager (`pnpm-lock.yaml`).
 
 ## Scripts
 
@@ -10,11 +10,10 @@ From `website/`:
 
 | Script | What it does |
 | --- | --- |
-| `pnpm dev` | Sync the walkthrough, then Astro dev server |
-| `pnpm build` | Sync the walkthrough, then static build into `dist/` |
+| `pnpm dev` | Astro dev server |
+| `pnpm build` | Static build into `dist/` |
 | `pnpm preview` | Serve `dist/` locally |
-| `pnpm check` | Fail if the walkthrough page drifted from `docs/walkthrough.md` |
-| `pnpm sync-docs` | Regenerate the walkthrough page |
+| `pnpm check` | Run `astro sync` and TypeScript typechecking (`tsc --noEmit`) |
 
 `just website-dev`, `just website-build`, `just website-preview`, and `just website-check` run the same commands from the repository root. pnpm has to be on `PATH`.
 
@@ -22,20 +21,20 @@ From `website/`:
 
 ## Layout
 
-```
+```text
+docs/guide/                   # Canonical published docs (loaded directly by Starlight at /docs/...)
 website/
-  astro.config.mjs          # Starlight, sitemap
-  src/pages/index.astro     # Landing page. Not a Starlight page.
-  src/data/landing.ts       # Landing copy: comparison table, testimonials (mock, #508), FAQ
+  astro.config.mjs            # Starlight, sitemap, sidebar
+  src/content.config.ts       # Loads ../docs/guide via Astro's glob loader
+  src/pages/index.astro       # Landing page. Not a Starlight page.
+  src/data/landing.ts         # Landing copy: comparison table, testimonials (mock, #508), FAQ
   src/data/compare-sources.md # Internal: a source for every comparison cell (not published)
-  src/data/tests.ts         # Counts #[test]s in ../crates at build time for the test chart
-  src/content/docs/docs/    # Docs. URLs are /docs/...
-  scripts/sync-docs.mjs     # Copies docs/walkthrough.md into the site
+  src/data/tests.ts           # Counts #[test]s in ../crates at build time for the test chart
 ```
 
 The docs are whatever is deployed from `trunk`.
 
-Canonical docs stay in the repository. The walkthrough page is generated from `docs/walkthrough.md`. Architecture, the roadmap, the CLI, and signing are written for the site and link back to `docs/architecture.md`, `ROADMAP.md`, `crates/ferros/README.md`, and `CONTRIBUTING.md`. Edit those files when the facts change, then update the site page that summarizes them. For the walkthrough, edit the repository file and run `pnpm sync-docs`.
+`docs/guide/` is the single canonical source of truth for user and public architecture documentation. Starlight loads those files directly via `website/src/content.config.ts` with no copy or sync script. Internal engineering docs (`docs/adr/`, `docs/design/`, `docs/reviews/`) stay outside `docs/guide/` and are not published to the website.
 
 ## Versions
 
@@ -47,7 +46,7 @@ Releases will use semver (`0.1.0`, `0.2.0`, ...), not calendar versions. When th
 
 `.github/workflows/website.yml` builds the site and deploys it to GitHub Pages. It uses the Pages artifact flow (`actions/upload-pages-artifact` and `actions/deploy-pages`), not a `gh-pages` branch.
 
-- **Pull requests** that touch `website/`, `docs/walkthrough.md` or the workflow run `pnpm check` and `pnpm build`. Nothing is deployed.
+- **Pull requests** that touch `website/`, `docs/guide/`, `Cargo.toml`, or the workflow run `pnpm check` and `pnpm build`. Nothing is deployed.
 - **Pushes to `trunk`** with those paths build the site, upload `dist/` as the Pages artifact, and deploy it to the `github-pages` environment. Deploys run one at a time; a newer push waits for the running one.
 - **Run workflow** on the Actions tab (`workflow_dispatch`) redeploys `trunk` by hand.
 

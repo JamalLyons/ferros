@@ -10,12 +10,14 @@ on:
     branches: [trunk]
     paths:
       - 'website/**'
-      - 'docs/walkthrough.md'
+      - 'docs/guide/**'
+      - 'Cargo.toml'
       - '.github/workflows/website.yml'
   pull_request:
     paths:
       - 'website/**'
-      - 'docs/walkthrough.md'
+      - 'docs/guide/**'
+      - 'Cargo.toml'
       - '.github/workflows/website.yml'
   workflow_dispatch:
 
@@ -44,7 +46,7 @@ jobs:
       - name: Install
         working-directory: website
         run: pnpm install --frozen-lockfile
-      - name: Generated docs match the repository
+      - name: Check
         working-directory: website
         run: pnpm check
       - name: Build

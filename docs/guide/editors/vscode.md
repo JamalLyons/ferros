@@ -1,4 +1,7 @@
-# VS Code (`ferros dap`)
+---
+title: VS Code
+description: Configure VS Code to debug Rust programs with ferros dap using a minimal local extension.
+---
 
 > **Status:** Not yet manually smoke-tested (tracked in [#579](https://github.com/JamalLyons/ferros/issues/579)).
 
@@ -12,7 +15,7 @@ Editors start the binary directly, so it needs the macOS debugger entitlement on
 just install
 ```
 
-## 2. Install a Minimal Local Extension
+## 2. Install a minimal local extension
 
 Create a folder (for example `~/.vscode/extensions/ferros-dap/`, or symlink a local folder into `~/.vscode/extensions/`) containing a `package.json` with `engines.vscode` and `contributes.debuggers[]`. Set `program` to the absolute path `just install` wrote (`echo ~/.cargo/bin/ferros`); VS Code does not expand `~`:
 

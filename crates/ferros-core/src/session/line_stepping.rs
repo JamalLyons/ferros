@@ -1,4 +1,20 @@
 //! Source-line plans layered over instruction steps and private return breakpoints.
+//!
+//! # Thread suspension
+//!
+//! Both selected-thread (`step_over`, `step_into`, `step_out`) and explicit-thread
+//! (`step_over_for`, `step_into_for`, `step_out_for`) source steps share the same
+//! peer-thread policy:
+//! - Hardware instruction steps run only the stepped thread; all other threads stay
+//!   suspended.
+//! - While running to a private return breakpoint — stepping over a call in
+//!   `step_over`/`step_over_for`, stepping over a call without line info in
+//!   `step_into`/`step_into_for`, or running to the caller in `step_out`/`step_out_for`
+//!   — every other thread (including the selected thread when stepping another thread)
+//!   resumes unless it holds an undelivered signal, so a callee waiting on a peer can
+//!   return.
+//! - With [`Session::set_scheduler_locking`] enabled when the step starts, every peer
+//!   remains suspended for the entire step, including the return-breakpoint phase.
 
 use std::ops::Range;
 
@@ -179,7 +195,8 @@ impl Session
     /// returns to the physical caller, past the inlined function's own caller.
     ///
     /// Other threads run meanwhile, as while [`step_over`](Self::step_over) runs over a
-    /// call. [`wait`](Self::wait) reports `SingleStep` at the return pc, a user
+    /// call, unless [`set_scheduler_locking`](Self::set_scheduler_locking) is on.
+    /// [`wait`](Self::wait) reports `SingleStep` at the return pc, a user
     /// breakpoint, another intervening stop, or process exit.
     ///
     /// # Errors
@@ -196,7 +213,11 @@ impl Session
     /// Run `thread` to its caller.
     ///
     /// Follows the same policy as [`step_out`](Self::step_out), except that `thread`
-    /// rather than the selected thread is stepped out.
+    /// rather than the selected thread is stepped out. In particular, other threads
+    /// (including the selected thread) run while `thread` runs to its caller unless
+    /// [`set_scheduler_locking`](Self::set_scheduler_locking) is on. The selected thread
+    /// is unchanged while running and becomes the stopping thread once [`wait`](Self::wait)
+    /// delivers the stop.
     ///
     /// # Errors
     ///

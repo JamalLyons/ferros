@@ -47,6 +47,8 @@ Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary 
 | `--stdin <FILE>` | `launch`, `rpc launch` | Feed FILE to the program's stdin. Terminal reads otherwise stop the background program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless `--stdin FILE` is passed; plain batch stdin is inherited |
 | `--terminal` | `launch` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop |
 | `--capture-output` | `launch` | Capture the program's stdout and stderr instead of sharing ferros's: ferros reads both and prints them on its own stderr, in order with its output, so its stdout carries only ferros's lines. Not with --terminal: a program that owns the terminal writes to it directly |
+| `--cwd <DIR>` | `launch`, `rpc launch` | Run the program with DIR as its working directory |
+| `--env <KEY=VALUE>` | `launch`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
 <!-- END GENERATED: cli-subcommand-options -->
 
@@ -130,7 +132,7 @@ Every command registered in [`crates/ferros/src/repl/commands/mod.rs`](https://g
 | `quit` | `q`, `exit` | end the session: kill a launched program, detach from an attached one |
 | `next` | `n` | advance one source line, over calls |
 | `step` | `s` | advance one source line, into calls |
-| `finish` |  | run to the caller of the current frame |
+| `finish` | `fin` | run to the caller of the current frame |
 | `stepi` | `si` | execute one instruction of the selected thread |
 | `break` | `b` | add a breakpoint: break &lt;file:line \| function \| *address&gt; [hits &lt;op&gt; &lt;n&gt;] [if &lt;cond&gt;] [log &lt;msg&gt;] |
 | `condition` | `cond` | set or clear a breakpoint's conditions: condition &lt;id&gt; &lt;hit &lt;op&gt; &lt;n&gt; \| if &lt;cond&gt; \| log &lt;msg&gt; \| clear&gt; |
@@ -142,15 +144,15 @@ Every command registered in [`crates/ferros/src/repl/commands/mod.rs`](https://g
 | `registers` | `regs` | show the selected thread's registers |
 | `memory` | `x` | hexdump memory: memory &lt;address&gt; [len] |
 | `threads` |  | list the threads; '*' marks the selected one |
-| `thread` |  | select a thread: thread &lt;index&gt; (as listed by 'threads') |
+| `thread` |  | select a thread: thread &lt;index \| --id &lt;tid&gt;&gt; (as listed by 'threads') |
 | `backtrace` | `bt` | show the selected thread's stack: backtrace [n] |
-| `frame` |  | show or select a stack frame: frame [n] |
+| `frame` | `f` | show or select a stack frame: frame [n] |
 | `up` |  | select an older frame: up [n] |
 | `down` |  | select a newer frame: down [n] |
 | `images` |  | list the loaded executable and libraries with their load addresses |
 | `help` | `h`, `?` | list the commands, or show one: help &lt;command&gt; |
 | `locals` |  | show the selected frame's arguments and locals |
-| `print` |  | show a local or static, or a field, element or pointee inside one |
+| `print` | `p` | show a local or static, or a field, element or pointee inside one |
 | `expand_value` |  | expand a value's children by handle |
 | `globals` |  | list the main executable's statics and their values |
 <!-- END GENERATED: repl-commands -->

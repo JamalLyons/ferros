@@ -1,5 +1,6 @@
-//! Threads: `threads`, `thread <n>`.
+//! Threads: `threads`, `thread [index | --id <tid>]`.
 
+use ferros_controller::ThreadId;
 use ferros_protocol::ResponseData;
 use ferros_protocol::payloads::{ThreadSelected, ThreadsList};
 
@@ -24,7 +25,7 @@ impl ReplCommand for Threads
     fn help(&self) -> &'static str
     {
         "threads\n\nList the threads as '<marker> <index> thread <tid>', where the marker is '*' for the \
-         selected thread. 'thread <index>' selects one."
+         selected thread. 'thread <index>' or 'thread --id <tid>' selects one."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
@@ -35,7 +36,7 @@ impl ReplCommand for Threads
     }
 }
 
-/// `thread <n>`: select a thread by its index in `threads`.
+/// `thread [index | --id <tid>]`: select a thread by index or thread id.
 pub struct Thread;
 
 impl ReplCommand for Thread
@@ -47,13 +48,14 @@ impl ReplCommand for Thread
 
     fn summary(&self) -> &'static str
     {
-        "select a thread: thread <index> (as listed by 'threads')"
+        "select a thread: thread <index | --id <tid>> (as listed by 'threads')"
     }
 
     fn help(&self) -> &'static str
     {
-        "thread [index]\n\nSelect the thread at this index of the 'threads' list; 'registers' and 'stepi' use \
-         the selected thread. Without an index, print the selected thread."
+        "thread [index | --id <tid>]\n\nSelect the thread at this index of the 'threads' list, or with this \
+         thread id (as 'threads' and stops report it); 'registers' and 'stepi' use the selected thread. \
+         Without an argument, print the selected thread."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
@@ -63,7 +65,17 @@ impl ReplCommand for Thread
             let index = selected.and_then(|thread| threads.iter().position(|t| *t == thread));
             return Ok(ResponseData::ThreadSelected(ThreadSelected {
                 index,
-                thread_id: selected.filter(|_| index.is_some()).map(ferros_controller::ThreadId::raw),
+                thread_id: selected.filter(|_| index.is_some()).map(ThreadId::raw),
+            }));
+        }
+        if let Some(tid_text) = parse_thread_id_arg(args)? {
+            let tid = parse_number(tid_text)?;
+            let thread = ThreadId::new(tid);
+            ctx.controller().select_thread(thread)?;
+            let index = threads.iter().position(|t| *t == thread);
+            return Ok(ResponseData::ThreadSelected(ThreadSelected {
+                index,
+                thread_id: Some(thread.raw()),
             }));
         }
         let number = parse_number(args)?;
@@ -77,4 +89,28 @@ impl ReplCommand for Thread
             thread_id: Some(thread.raw()),
         }))
     }
+}
+
+/// Parse `--id <tid>` or `--id=<tid>`, returning `Ok(None)` when `args` is not `--id`.
+fn parse_thread_id_arg(args: &str) -> Result<Option<&str>, CommandError>
+{
+    let Some(rest) = args.strip_prefix("--id") else {
+        if args.starts_with('-') {
+            return Err(CommandError::invalid("usage: thread [index | --id <tid>]"));
+        }
+        return Ok(None);
+    };
+    let tid = if rest.is_empty() {
+        return Err(CommandError::invalid("usage: thread [index | --id <tid>]"));
+    } else if let Some(after_eq) = rest.strip_prefix('=') {
+        after_eq
+    } else if rest.starts_with(char::is_whitespace) {
+        rest.trim()
+    } else {
+        return Err(CommandError::invalid("usage: thread [index | --id <tid>]"));
+    };
+    if tid.is_empty() || tid.contains(char::is_whitespace) {
+        return Err(CommandError::invalid("usage: thread [index | --id <tid>]"));
+    }
+    Ok(Some(tid))
 }

@@ -88,6 +88,46 @@ fn json_lines_echo_ids_and_name_the_canonical_command()
     );
 }
 
+#[test]
+fn aliases_and_thread_id_work_over_rpc()
+{
+    let stack_addr = 0x3_0000_u64;
+    let mut regs = arm64_registers();
+    regs.pc = Address::new(0x1_0000);
+    regs.fp = Address::new(stack_addr);
+    regs.sp = Address::new(stack_addr);
+    let mut stack = vec![0u8; 64];
+    stack[8..16].copy_from_slice(&0x1_0004_u64.to_le_bytes());
+    let mock = mock()
+        .with_region(Address::new(0x1_0000), "r-x", vec![0; 32])
+        .with_region(Address::new(stack_addr), "rw-", stack)
+        .with_thread(ThreadId::new(19), regs);
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"f","params":{"args":"0"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"thread","params":{"args":"--id 19"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":3,"method":"p","params":{"args":"missing"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":4,"method":"fin"}"#,
+        "\n",
+    );
+    let (ok, lines) = serve(&mock, Framing::JsonRpc, input);
+    assert!(ok);
+    let reply = |id: u64| {
+        lines
+            .iter()
+            .find(|line| line["id"] == id)
+            .unwrap_or_else(|| panic!("no reply {id}: {lines:#?}"))
+    };
+    assert_eq!(reply(1)["result"]["type"], "frame_selected");
+    assert_eq!(reply(2)["result"]["type"], "thread_selected");
+    assert_eq!(reply(2)["result"]["data"]["thread_id"], 19);
+    assert_eq!(reply(3)["error"]["data"]["code"], "invalid_argument");
+    assert_eq!(reply(4)["result"]["type"], "status", "{lines:#?}");
+    assert_eq!(reply(4)["result"]["data"]["state"], "running", "{lines:#?}");
+}
+
 /// `continue` answers `running` at once; the stop follows as a notification, after the
 /// `continued` and after the answer. `quit`'s kill is its answer, not an `exited` event.
 #[test]

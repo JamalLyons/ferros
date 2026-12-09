@@ -58,6 +58,8 @@ enum Commands
         script: Script,
         #[command(flatten)]
         streams: Streams,
+        #[command(flatten)]
+        launch: LaunchOptions,
         /// Path to the executable to launch
         program: PathBuf,
         /// Arguments passed to the program (after `--`)
@@ -109,6 +111,8 @@ enum RpcTarget
         /// Feed FILE to the program's stdin (otherwise /dev/null)
         #[arg(long, value_name = "FILE")]
         stdin: Option<PathBuf>,
+        #[command(flatten)]
+        launch: LaunchOptions,
         /// Path to the executable to launch
         program: PathBuf,
         /// Arguments passed to the program (after `--`)
@@ -121,6 +125,30 @@ enum RpcTarget
         /// Process ID (PID) to attach to
         pid: u32,
     },
+}
+
+/// Working directory and environment overrides for a launched program.
+#[derive(Args, Debug)]
+struct LaunchOptions
+{
+    /// Run the program with DIR as its working directory
+    #[arg(long, value_name = "DIR")]
+    cwd: Option<PathBuf>,
+    /// Set or override an environment variable (KEY=VALUE, repeatable)
+    #[arg(long, value_name = "KEY=VALUE", value_parser = parse_env_var)]
+    env: Vec<(String, String)>,
+}
+
+/// Parse a `KEY=VALUE` argument for `--env`.
+fn parse_env_var(text: &str) -> Result<(String, String), String>
+{
+    let Some((key, value)) = text.split_once('=') else {
+        return Err(format!("expected KEY=VALUE, got '{text}'"));
+    };
+    if key.is_empty() {
+        return Err("environment variable name cannot be empty".to_owned());
+    }
+    Ok((key.to_owned(), value.to_owned()))
 }
 
 /// Where a launched program's standard streams go.
@@ -321,18 +349,26 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 /// captured (always with a wire format, `json`).
 fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathBuf>, bool, bool)
 {
-    let launch = |program: &Path, args: Vec<String>| {
-        Target::Launch(LaunchSpec::new(absolute(program)).args(args).process_group(ProcessGroup::New))
+    let launch = |program: &Path, args: Vec<String>, options: LaunchOptions| {
+        let mut spec = LaunchSpec::new(absolute(program)).args(args).process_group(ProcessGroup::New);
+        if let Some(cwd) = options.cwd {
+            spec = spec.cwd(absolute(&cwd));
+        }
+        for (key, value) in options.env {
+            spec = spec.env(key, value);
+        }
+        Target::Launch(spec)
     };
     match command {
         Commands::Launch {
             script,
             streams,
+            launch: options,
             program,
             args,
         } => (
             script,
-            launch(&program, args),
+            launch(&program, args, options),
             streams.stdin,
             streams.terminal,
             streams.capture_output || json,
@@ -345,7 +381,12 @@ fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathB
                 json: true,
             };
             match target {
-                RpcTarget::Launch { stdin, program, args } => (script, launch(&program, args), stdin, false, true),
+                RpcTarget::Launch {
+                    stdin,
+                    launch: options,
+                    program,
+                    args,
+                } => (script, launch(&program, args, options), stdin, false, true),
                 RpcTarget::Attach { pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
             }
         }
@@ -589,5 +630,59 @@ mod tests
         assert!(Cli::try_parse_from(vec!["ferros", "attach", "--json", "-c", "status", "123"]).is_ok());
         assert!(Cli::try_parse_from(["ferros", "find-logs", "--json"]).is_err());
         assert!(Cli::try_parse_from(["ferros", "dap", "--json"]).is_err());
+    }
+
+    #[test]
+    fn launch_and_rpc_launch_accept_cwd_and_repeatable_env()
+    {
+        let cli = Cli::try_parse_from(vec![
+            "ferros",
+            "launch",
+            "--cwd",
+            "/tmp/work",
+            "--env",
+            "A=1",
+            "--env",
+            "B=two=three",
+            "--env",
+            "EMPTY=",
+            "/bin/true",
+        ])
+        .expect("parse ferros launch");
+        let (_, target, _, _, _) = session_parts(cli.command, false);
+        let Target::Launch(spec) = target else {
+            panic!("expected launch target");
+        };
+        assert_eq!(spec.cwd, Some(PathBuf::from("/tmp/work")));
+        assert_eq!(
+            spec.env.vars,
+            vec![
+                ("A".to_owned(), "1".to_owned()),
+                ("B".to_owned(), "two=three".to_owned()),
+                ("EMPTY".to_owned(), String::new()),
+            ]
+        );
+
+        let rpc = Cli::try_parse_from(vec![
+            "ferros",
+            "rpc",
+            "launch",
+            "--cwd",
+            "/tmp/rpc",
+            "--env",
+            "X=42",
+            "/bin/true",
+        ])
+        .expect("parse ferros rpc launch");
+        let (_, rpc_target, _, _, _) = session_parts(rpc.command, true);
+        let Target::Launch(rpc_spec) = rpc_target else {
+            panic!("expected rpc launch target");
+        };
+        assert_eq!(rpc_spec.cwd, Some(PathBuf::from("/tmp/rpc")));
+        assert_eq!(rpc_spec.env.vars, vec![("X".to_owned(), "42".to_owned())]);
+
+        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--env", "NO_EQUALS", "/bin/true"]).is_err());
+        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--env", "=VALUE", "/bin/true"]).is_err());
+        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "--env", "NO_EQUALS", "/bin/true"]).is_err());
     }
 }

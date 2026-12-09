@@ -58,7 +58,7 @@ impl ReplCommand for Print
 {
     fn names(&self) -> &'static [&'static str]
     {
-        &["print"]
+        &["print", "p"]
     }
 
     fn summary(&self) -> &'static str
@@ -68,7 +68,7 @@ impl ReplCommand for Print
 
     fn help(&self) -> &'static str
     {
-        "print <path>\n\nShow the type and value of an argument or local variable in the selected frame, or of a \
+        "print <path> (alias: p)\n\nShow the type and value of an argument or local variable in the selected frame, or of a \
          value reached from it:\n  name        the variable\n  name.field  a field of a struct or of an enum's \
          active variant (name.0 for a tuple field)\n  name[n]     an element of an array, slice, Vec, VecDeque, \
          LinkedList (link order), BinaryHeap (storage order), or a byte of a String or str; \

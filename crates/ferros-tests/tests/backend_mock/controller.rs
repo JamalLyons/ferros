@@ -1819,3 +1819,75 @@ fn first_stdio_reader_spawn_failure_keeps_both_pipes_open_until_exit()
     assert!(stdout_tx.send(b"after exit".to_vec()).is_err());
     assert!(stderr_tx.send(b"after exit".to_vec()).is_err());
 }
+
+/// `ControllerOptions::event_wake` and `Controller::set_event_wake` wake an external
+/// channel when events are published, and clearing the hook releases the closure.
+#[test]
+fn event_wake_notifies_external_channel_and_can_be_replaced()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Signal {
+        thread: THREAD,
+        signal: 11,
+    }));
+    mock.hold_scripted_stops(usize::MAX);
+
+    let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+    let options = ControllerOptions {
+        event_wake: Some(std::sync::Arc::new(move || {
+            let _ = wake_tx.send(());
+        })),
+        ..ControllerOptions::default()
+    };
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn(session, options);
+    controller.start(launch()).expect("launch");
+
+    controller.resume(ResumeMode::Continue).expect("resume");
+    wake_rx.recv_timeout(EVENT_TIMEOUT).expect("wake for Continued");
+    let events = controller.drain_events();
+    assert!(
+        events.iter().any(|event| matches!(event, ControllerEvent::Continued { .. })),
+        "expected Continued, got {events:?}"
+    );
+    while wake_rx.try_recv().is_ok() {}
+
+    // Releasing the held stop must wake the channel without polling `next_event`.
+    mock.hold_scripted_stops(0);
+    wake_rx.recv_timeout(EVENT_TIMEOUT).expect("wake for Stopped");
+    let events = controller.drain_events();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, ControllerEvent::Stopped(StopEvent::Signal { signal: 11, .. }))),
+        "expected Stopped(11), got {events:?}"
+    );
+
+    // Replacing the wake callback routes subsequent wakes to the new channel and drops the old sender.
+    let (wake2_tx, wake2_rx) = std::sync::mpsc::channel();
+    controller.set_event_wake(Some(std::sync::Arc::new(move || {
+        let _ = wake2_tx.send(());
+    })));
+
+    controller.kill().expect("kill");
+    wake2_rx.recv_timeout(EVENT_TIMEOUT).expect("wake for Exited");
+    // By now the worker has served `kill`, so any in-flight `Arc` of the old wake is dropped.
+    assert!(matches!(
+        wake_rx.recv_timeout(EVENT_TIMEOUT),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+    ));
+    let events = controller.drain_events();
+    assert!(
+        events.iter().any(|event| matches!(event, ControllerEvent::Exited(_))),
+        "expected Exited, got {events:?}"
+    );
+
+    controller.set_event_wake(None);
+    while wake2_rx.try_recv().is_ok() {}
+    // Wait briefly via a synchronous request so any in-flight wake closure on the worker has returned.
+    let _ = controller.status().expect("status");
+    assert!(matches!(
+        wake2_rx.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+}

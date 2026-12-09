@@ -42,10 +42,10 @@
 pub mod wire;
 
 use std::io::{self, BufRead, Write};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, RecvError, Sender};
 use std::thread;
-use std::time::Duration;
 
 use ferros_controller::{ControllerEvent, ResumeMode};
 use ferros_core::StopEvent;
@@ -58,43 +58,47 @@ use crate::repl::commands::{self, CommandError};
 use crate::repl::jobs::NoJobControl;
 use crate::repl::{Ctx, Debugger, OutputFormat};
 
-/// How long the loop waits for a request line before it looks at the controller's events
-/// again.
-const POLL: Duration = Duration::from_millis(10);
-
-/// What the reader thread sends.
-enum Line
+/// What wakes the request loop.
+enum Signal
 {
-    /// One line, without its line terminator.
+    /// One line from stdin, without its line terminator.
     Text(String),
+    /// Stdin reached end of file; nothing follows.
+    End,
     /// Reading stdin failed; nothing follows.
     Failed(io::Error),
+    /// The controller published one or more events (or stopped).
+    Event,
+    /// Ctrl-C was received.
+    Interrupt,
 }
 
-/// Start the thread that reads `input` line by line. The channel closes at the end of
-/// input.
-fn spawn_reader(mut input: impl BufRead + Send + 'static) -> io::Result<Receiver<Line>>
+/// Start the thread that reads `input` line by line and sends each line (or [`Signal::End`]
+/// at EOF) on `sender`.
+fn spawn_reader(mut input: impl BufRead + Send + 'static, sender: Sender<Signal>) -> io::Result<()>
 {
-    let (sender, receiver) = mpsc::channel();
     thread::Builder::new().name("ferros-stdin".to_owned()).spawn(move || {
         loop {
             let mut line = String::new();
             match input.read_line(&mut line) {
-                Ok(0) => return,
+                Ok(0) => {
+                    let _ = sender.send(Signal::End);
+                    return;
+                }
                 Ok(_) => {
                     let line = line.trim_end_matches(['\n', '\r']).to_owned();
-                    if sender.send(Line::Text(line)).is_err() {
+                    if sender.send(Signal::Text(line)).is_err() {
                         return;
                     }
                 }
                 Err(error) => {
-                    let _ = sender.send(Line::Failed(error));
+                    let _ = sender.send(Signal::Failed(error));
                     return;
                 }
             }
         }
     })?;
-    Ok(receiver)
+    Ok(())
 }
 
 /// A request waiting for the program to stop (an `interrupt` sent while it ran).
@@ -394,35 +398,51 @@ pub fn run(
 ) -> bool
 {
     let mut state = Loop::new(debugger, framing, out);
-    let lines = match spawn_reader(input) {
-        Ok(lines) => lines,
-        Err(error) => {
-            state.write_error(
-                None,
-                None,
-                ErrorObject::new(ErrorCode::IoError, format!("cannot start the stdin reader: {error}")),
-            );
-            return false;
-        }
-    };
+    let (tx, signals) = mpsc::channel();
+    if let Err(error) = spawn_reader(input, tx.clone()) {
+        state.write_error(
+            None,
+            None,
+            ErrorObject::new(ErrorCode::IoError, format!("cannot start the stdin reader: {error}")),
+        );
+        return false;
+    }
+    let event_pending = Arc::new(AtomicBool::new(false));
+    {
+        let wake_tx = tx.clone();
+        let pending = Arc::clone(&event_pending);
+        state.debugger.controller.set_event_wake(Some(Arc::new(move || {
+            if !pending.swap(true, Ordering::AcqRel) {
+                let _ = wake_tx.send(Signal::Event);
+            }
+        })));
+    }
+    let _interrupt_wake = crate::repl::interrupt::WakeGuard::install(Arc::new(move || {
+        let _ = tx.send(Signal::Interrupt);
+    }));
     let mut ok = true;
     let mut quit = false;
     while !state.broken {
+        event_pending.store(false, Ordering::Release);
         state.pump_events(false);
+        if state.broken {
+            break;
+        }
         if interrupt.swap(false, Ordering::SeqCst)
             && state.debugger.controller.status().is_ok_and(|status| status.running)
             && let Err(error) = state.debugger.controller.interrupt()
         {
             warn!("interrupt failed: {error}");
         }
-        match lines.recv_timeout(POLL) {
-            Ok(Line::Text(line)) => {
+        match signals.recv() {
+            Ok(Signal::Text(line)) => {
                 if state.serve(&line) {
                     quit = true;
                     break;
                 }
             }
-            Ok(Line::Failed(error)) => {
+            Ok(Signal::Event | Signal::Interrupt) => {}
+            Ok(Signal::Failed(error)) => {
                 state.write_error(
                     None,
                     None,
@@ -431,10 +451,10 @@ pub fn run(
                 ok = false;
                 break;
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Signal::End) | Err(RecvError) => break,
         }
     }
+    state.debugger.controller.set_event_wake(None);
     if !quit {
         // The end of input, or a client that went away: release as `quit` does. Requests
         // still waiting for a stop get no reply; the release's stop is not an event.

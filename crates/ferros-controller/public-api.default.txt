@@ -260,6 +260,7 @@ pub fn ferros_controller::Controller::set_breakpoint_hit_condition(&self, ferros
 pub fn ferros_controller::Controller::set_breakpoint_log_message(&self, ferros_core::session::breakpoints::LogicalBreakpointId, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Controller::set_breakpoint_with_condition(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Controller::set_conditional_breakpoint(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>, core::option::Option<ferros_core::values::condition::ValueCondition>, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
+pub fn ferros_controller::Controller::set_event_wake(&self, core::option::Option<alloc::sync::Arc<(dyn core::ops::function::Fn() + core::marker::Send + core::marker::Sync)>>)
 pub fn ferros_controller::Controller::spawn(ferros_core::session::Session, ferros_controller::ControllerOptions) -> Self
 pub fn ferros_controller::Controller::spawn_capturing(ferros_core::session::Session, ferros_controller::ControllerOptions, alloc::boxed::Box<dyn ferros_core::backend::capture::StdioCapture>) -> Self
 pub fn ferros_controller::Controller::stack_trace_for(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackTrace>
@@ -277,12 +278,15 @@ pub fn ferros_controller::Controller::fmt(&self, &mut core::fmt::Formatter<'_>) 
 impl core::ops::drop::Drop for ferros_controller::Controller
 pub fn ferros_controller::Controller::drop(&mut self)
 pub struct ferros_controller::ControllerOptions
+pub ferros_controller::ControllerOptions::event_wake: core::option::Option<alloc::sync::Arc<(dyn core::ops::function::Fn() + core::marker::Send + core::marker::Sync)>>
 pub ferros_controller::ControllerOptions::max_queued_output_bytes: usize
 pub ferros_controller::ControllerOptions::output_drain_timeout: core::time::Duration
 pub ferros_controller::ControllerOptions::suppress_on_continue: alloc::vec::Vec<i32>
 pub ferros_controller::ControllerOptions::wait_slice: core::time::Duration
 impl core::default::Default for ferros_controller::ControllerOptions
 pub fn ferros_controller::ControllerOptions::default() -> Self
+impl core::fmt::Debug for ferros_controller::ControllerOptions
+pub fn ferros_controller::ControllerOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_controller::Interrupter
 impl ferros_controller::Interrupter
 pub fn ferros_controller::Interrupter::interrupt(&self) -> ferros_core::error::Result<()>

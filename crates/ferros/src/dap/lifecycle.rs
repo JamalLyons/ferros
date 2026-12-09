@@ -158,6 +158,7 @@ fn start(server: &mut Server, target: Target, stop_on_entry: bool) -> Reply
     let (session, capture) = (server.engine)().map_err(|error| format!("cannot start the debugger: {error}"))?;
     let options = ControllerOptions {
         suppress_on_continue: crate::platform::terminal_signals().suppress_on_continue.to_vec(),
+        event_wake: server.event_wake.clone(),
         ..ControllerOptions::default()
     };
     let launched = matches!(target, Target::Launch(_));

@@ -9,10 +9,11 @@
 //! ## Threads
 //!
 //! One reader thread reads frames from the client and passes them over a channel. The
-//! server thread owns the [`Controller`] and the writer: it forwards the controller's
-//! pending events, serves the next request, then forwards the events it caused, polling
-//! them every [`EVENT_POLL`] while no request arrives. A request therefore never runs
-//! ahead of a stop the controller already published. Every message is written from that one thread, so `seq` numbers are in
+//! server thread owns the [`Controller`] and the writer: it blocks on that channel for
+//! either a client frame or a wake from the controller's event hook, forwards the
+//! controller's pending events, serves the next request, then forwards the events it
+//! caused. A request therefore never runs ahead of a stop the controller already
+//! published. Every message is written from that one thread, so `seq` numbers are in
 //! order and a response is written before the events its request caused.
 //!
 //! ## Dispatch
@@ -47,9 +48,10 @@ pub mod transport;
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvError, Sender};
 use std::thread;
-use std::time::Duration;
 
 use ferros_controller::{Controller, ControllerEvent, StdioCapture};
 use ferros_core::{Session, StopEvent, ThreadId};
@@ -61,9 +63,6 @@ use ferros_protocol::dap::{
 use ferros_utils::{debug, info, warn};
 use serde::Serialize;
 use serde_json::Value;
-
-/// How often the server checks for controller events while no request arrives.
-const EVENT_POLL: Duration = Duration::from_millis(10);
 
 /// Makes the engine for one `launch` or `attach`: a fresh [`Session`] and, where the
 /// platform supports it, the capture of a launched program's stdout and stderr.
@@ -119,15 +118,17 @@ fn find_handler(command: &str) -> Option<Handler>
         .or_else(|| inspect::handler(command))
 }
 
-/// What the reader thread passes on.
+/// What wakes the DAP server loop.
 enum Input
 {
-    /// One frame's payload.
+    /// One frame's payload from the client.
     Frame(Vec<u8>),
     /// The client closed the stream.
     End,
     /// The stream failed or a header was malformed.
     Failed(io::Error),
+    /// The controller published one or more events (or stopped).
+    Event,
 }
 
 /// Work a test runs after an inspection request sampled the controller's status.
@@ -181,6 +182,10 @@ pub struct Server
     stepping: bool,
     /// The frame ids and variable references of the current stop.
     handles: handles::Handles,
+    /// Wake callback installed on each spawned [`Controller`] while [`Server::serve`] runs.
+    event_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Coalesces multiple controller event wakes into a single [`Input::Event`] in flight.
+    event_pending: Arc<AtomicBool>,
     /// Run once, right after the next inspection request sampled the controller's
     /// status: lets a test make the program stop between that sample and the read.
     #[cfg(test)]
@@ -207,6 +212,8 @@ impl Server
             breakpoints: breakpoints::Table::default(),
             stepping: false,
             handles: handles::Handles::default(),
+            event_wake: None,
+            event_pending: Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
             after_status: None,
         }
@@ -221,8 +228,20 @@ impl Server
     /// thread.
     pub fn serve(mut self, reader: impl BufRead + Send + 'static) -> io::Result<()>
     {
-        let inputs = spawn_reader(reader)?;
+        let (tx, inputs) = mpsc::channel();
+        self.event_pending.store(false, Ordering::Release);
+        {
+            let wake_tx = tx.clone();
+            let pending = Arc::clone(&self.event_pending);
+            self.event_wake = Some(Arc::new(move || {
+                if !pending.swap(true, Ordering::AcqRel) {
+                    let _ = wake_tx.send(Input::Event);
+                }
+            }));
+        }
+        spawn_reader(reader, tx)?;
         let result = self.serve_inputs(&inputs);
+        self.event_wake = None;
         if let Some(debuggee) = self.debuggee.take()
             && let Err(error) = debuggee.controller.release()
         {
@@ -243,19 +262,22 @@ impl Server
     fn serve_inputs(&mut self, inputs: &Receiver<Input>) -> io::Result<()>
     {
         while !self.finished {
-            match inputs.recv_timeout(EVENT_POLL) {
+            match inputs.recv() {
                 Ok(Input::Frame(payload)) => {
                     // A stop published while the frame waited is reported first, so the
                     // request sees (and its ids belong to) the stop the client is told of.
+                    self.event_pending.store(false, Ordering::Release);
                     self.forward_events()?;
                     self.handle_frame(&payload)?;
                 }
-                Ok(Input::End) | Err(RecvTimeoutError::Disconnected) => {
+                Ok(Input::Event) => {
+                    self.event_pending.store(false, Ordering::Release);
+                }
+                Ok(Input::End) | Err(RecvError) => {
                     info!("dap: the client closed the stream");
                     return Ok(());
                 }
                 Ok(Input::Failed(error)) => return Err(error),
-                Err(RecvTimeoutError::Timeout) => {}
             }
             if !self.finished {
                 self.forward_events()?;
@@ -509,10 +531,9 @@ impl Server
     }
 }
 
-/// Read frames from `reader` on a thread of their own.
-fn spawn_reader(mut reader: impl BufRead + Send + 'static) -> io::Result<Receiver<Input>>
+/// Read frames from `reader` on a thread of their own and send them on `send`.
+fn spawn_reader(mut reader: impl BufRead + Send + 'static, send: Sender<Input>) -> io::Result<()>
 {
-    let (send, receive) = mpsc::channel();
     thread::Builder::new().name("ferros-dap-reader".into()).spawn(move || {
         loop {
             let input = match transport::read_frame(&mut reader) {
@@ -526,7 +547,7 @@ fn spawn_reader(mut reader: impl BufRead + Send + 'static) -> io::Result<Receive
             }
         }
     })?;
-    Ok(receive)
+    Ok(())
 }
 
 /// `value` as JSON.

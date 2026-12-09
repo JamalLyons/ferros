@@ -165,13 +165,14 @@ mod tests
     fn native_constructors_return_unsupported_off_macos()
     {
         let os = std::env::consts::OS;
-        for err in [
-            native().unwrap_err(),
-            native_with(ControllerOptions::default()).unwrap_err(),
-            native_capturing(ControllerOptions::default()).unwrap_err(),
-            native_session().unwrap_err(),
-        ] {
-            match err {
+        let errors: Vec<Box<dyn Fn() -> DebuggerError>> = vec![
+            Box::new(|| native().unwrap_err()),
+            Box::new(|| native_with(ControllerOptions::default()).unwrap_err()),
+            Box::new(|| native_capturing(ControllerOptions::default()).unwrap_err()),
+            Box::new(|| native_session().unwrap_err()),
+        ];
+        for err in errors {
+            match err() {
                 DebuggerError::Backend(BackendError::Unsupported(msg)) => {
                     assert!(msg.contains(os), "expected OS `{os}` in message: {msg}");
                 }

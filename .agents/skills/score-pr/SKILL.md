@@ -1,6 +1,6 @@
 ---
 name: score-pr
-description: Score a ferros pull request against the fixed rubric in rubric.md (boundary, checks on head, integration test for engine changes, no bare ignore, no dropped tests, fail-then-pass evidence, issue link, scope, docs drift) and report pass, fail or not applicable per rule with evidence. Use before merging an agent's PR, when asked to score, grade or rubric-check a PR, or as the workforce lead's pre-merge gate. The author agent never scores its own PR. Do not use for a bug-hunting review (code-review) or to fix the PR (pr-follow-through).
+description: Score a ferros pull request against the fixed rubric in rubric.md (boundary, checks on head, integration test for engine changes, no bare ignore, no dropped tests, fail-then-pass evidence, issue link, scope, docs drift, doc claims true at head) and report pass, fail or not applicable per rule with evidence. Use before merging an agent's PR, when asked to score, grade or rubric-check a PR, or as the workforce lead's pre-merge gate. The author agent never scores its own PR. Do not use for a bug-hunting review (code-review) or to fix the PR (pr-follow-through).
 ---
 
 # Score a PR
@@ -31,6 +31,7 @@ The script returns `review` where it cannot decide. Decide each one from the PR 
 - **R6 no failing-before evidence**: pass if a test in the diff would fail without the change because its assertion targets the new behavior directly. Name the test and the assertion. A test that would also pass on the base (a stress loop, a smoke test) fails the rule.
 - **R8 outside owned paths**: pass each file that is a small fix tied to the change (a doc line, a test helper, a module registration); fail a file that adds unrelated behavior.
 - **R9 front-end change without docs**: run `just docs-drift`, read the README, `--help` text, `docs/` and website pages that describe the changed command or protocol, and fail on a claim the diff made false.
+- **R10 changed user-facing docs**: read each sentence the diff adds or rewrites in the listed files. For every claim about commands, aliases, output, protocol messages or engine behavior, find the code that implements it and cite the file and line. Fail on a claim the code contradicts; pass when every claim checks out. Wording, structure and links alone are not claims.
 
 When you still can't decide, leave the rule `review` and name the missing evidence.
 

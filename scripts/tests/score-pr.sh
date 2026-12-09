@@ -252,6 +252,25 @@ commit_head
 score "$good_body"
 expect frontend-docs R9 pass
 
+expect frontend-docs R10 review
+
+# --- Docs-only change still needs its claims checked (#788) -----------------------
+new_repo docs-only
+mkdir -p docs/guide
+printf 'Attach output arrives as `output` events.\n' >docs/guide/cli.md
+commit_head
+score "Closes #1."
+expect docs-only R9 na
+expect docs-only R10 review
+expect docs-only verdict review
+
+# --- Engine-only change has no doc claims ----------------------------------------
+new_repo no-docs
+printf 'pub fn engine() { let _ = 4; }\n' >crates/ferros-core/src/lib.rs
+commit_head
+score "$good_body"
+expect no-docs R10 na
+
 echo
 echo "$((cases - failures))/$cases passed"
 [ "$failures" = 0 ]

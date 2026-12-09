@@ -5,10 +5,10 @@ description: Which operating systems and architectures Ferros supports, and what
 
 | Platform | Status |
 | --- | --- |
-| macOS, Apple Silicon (arm64) | Supported. The only backend, `ferros-macos`. CI runs the integration suite here. |
-| macOS, Intel (x86-64) | Not supported. x86-64 register code is carried in `ferros-macos` but untested. |
-| Linux | Planned. No crate yet. |
-| Windows | Planned. No crate yet. |
+| macOS, Apple Silicon (arm64) | Supported. This is the only backend, `ferros-macos`, and where CI runs the integration tests. |
+| macOS, Intel (x86-64) | Not supported. Some x86-64 register code exists in `ferros-macos`, but nothing tests it. |
+| Linux | Planned. No work has started. |
+| Windows | Planned. No work has started. |
 
 ## What CI runs
 
@@ -17,13 +17,15 @@ description: Which operating systems and architectures Ferros supports, and what
 
 Attach and launch are not run on Linux or Windows.
 
-## Debuggee requirements
+## What the program you debug needs
 
-- Built for arm64 macOS, as a Mach-O executable or a universal binary with an arm64 slice.
-- Built with debug information for source lines, stepping, and values. Ferros finds DWARF embedded in the executable, in an adjacent `<executable>.dSYM` bundle with a matching UUID, in its own cache, or by running `dsymutil`. Packed debug information (`split-debuginfo = "packed"`) keeps the dSYM next to the executable.
-- System libraries in the shared cache are listed and named from their symbol tables. Their debug symbols are out of scope.
+- **Built for arm64 macOS.** A universal binary works if it includes an arm64 slice.
+- **Built with debug information**, for source lines, stepping and values. Cargo's default `dev` profile has it. Adding `split-debuginfo = "packed"` keeps it in a `.dSYM` bundle next to the executable, which is the most reliable setup. Ferros can also find debug information embedded in the executable, in its own cache, or by running `dsymutil`; [Object files and DWARF](/docs/object-files/#mach-o-on-macos) explains the search order.
+- **No special signing.** Only Ferros itself needs to be signed.
 
-Value pretty-printers for standard library types support code compiled by Rust releases from about one year before the newest stable. Older code still prints, as raw fields with a note.
+System libraries are listed and their functions are named in backtraces, but Ferros does not load their debug information.
+
+Pretty-printing of standard library types such as `Vec` and `HashMap` supports code built with Rust releases from roughly the last year. Values from code built with an older compiler still print, as raw fields with a note.
 
 ## Adding a platform
 
@@ -33,4 +35,4 @@ A new platform is a new crate, for example `crates/ferros-linux`, that implement
 - `ObjectFormat` for its object-file format (ELF for Linux, PE/COFF for Windows),
 - `TargetRuntime` for its system libraries and signal frames.
 
-Breakpoints, stepping, unwinding, DWARF, and value formatting are reused unchanged. [Architecture](/docs/architecture/) and [Object files and DWARF](/docs/object-files/) describe those boundaries. See [How to Add a Platform](/docs/architecture/#how-to-add-a-platform) for the step-by-step checklist.
+Breakpoints, stepping, unwinding, DWARF and value formatting are reused unchanged. [How to Add a Platform](/docs/architecture/#how-to-add-a-platform) has the step-by-step checklist.

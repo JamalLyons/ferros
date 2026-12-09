@@ -3,9 +3,11 @@ title: Architecture
 description: The crate map, the Controller, Session, and Backend layers, the stop channel, data flows, and the platform boundary.
 ---
 
-For agents: read [Platform Boundary](#platform-boundary) for the crate split and what must not enter `ferros-core`, [Core Components](#core-components) for `Controller`, `Session`, `Backend`, the CLI, RPC, and DAP, [Data Flow](#data-flow) for launch, attach, breakpoints, and quit, and [Future Architecture](#future-architecture) for ownership, lifetimes, and MIR (goals, not current behavior). Day-to-day rules are in [`AGENTS.md`](https://github.com/JamalLyons/ferros/blob/trunk/AGENTS.md).
+This page explains how Ferros is put together: which crate does what, how a command travels from the prompt down to the operating system, and the rules that keep the engine portable. It is aimed at contributors and anyone embedding Ferros. You do not need it to use the debugger.
 
-This document is the canonical architecture guide for Ferros. Open design choices are recorded in [`docs/adr/`](https://github.com/JamalLyons/ferros/blob/trunk/docs/adr/README.md), and the Phase 3 controller, JSON contract, and DAP design is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
+One idea runs through the design. The engine (`ferros-core`) decides *what* to do: where breakpoints go, how to step, how to read a value. A platform crate (today only `ferros-macos`) knows *how* to do it on one operating system. The engine never touches the OS directly, so a Linux or Windows backend can be added later without changing it.
+
+Design decisions are recorded in [`docs/adr/`](https://github.com/JamalLyons/ferros/blob/trunk/docs/adr/README.md), and the Phase 3 controller, JSON contract, and DAP design is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
 ## Workspace structure
 
@@ -43,7 +45,7 @@ ferros-macos
 XNU / Mach
 ```
 
-The CLI names a platform crate in exactly one file, [`crates/ferros/src/platform.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/platform.rs). That module's `create_session()` calls `ferros_macos::new_session()`, which pairs `MacOSBackend`, `MachOFormat`, and `MacOSRuntime`. It is also the only `cfg(target_os)` switch outside the platform and test crates.
+The CLI names a platform crate in exactly one file, [`crates/ferros/src/platform.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/platform.rs). That module's `create_session()` calls `ferros_macos::new_session()`, which pairs `MacOSBackend`, `MachOFormat`, and `MacOSRuntime`. Outside the platform and test crates, it and [`ferros-sdk`](#ferros-sdk) are the only places with a `cfg(target_os)` switch.
 
 ## Core components
 
@@ -78,7 +80,13 @@ Interrupter         ── Request ──▶   requests are served between slice
 - Concurrency uses plain `std::thread` and `std::sync::mpsc`, with no async runtime.
 - Dropping a `Controller` kills a launched process and detaches a stopped attached process (a running attach is interrupted and detached by `Session`'s drop).
 - `ferros-controller` depends on `ferros-core` only and is held to core's boundary rules (no OS API, no object-file format, no `unsafe`). The output-capture traits (`StdioCapture`, `StreamProbe`) live in `ferros-core::backend::capture`, so `ferros-macos` does not depend on `ferros-controller`.
-- Its clients are the REPL, JSON-lines / `ferros rpc`, and `ferros dap` in `ferros`, plus `ferros-protocol` and `ferros-tests`.
+- Its clients are the REPL, JSON-lines / `ferros rpc`, and `ferros dap` in `ferros`, plus `ferros-protocol`, `ferros-sdk` and `ferros-tests`.
+
+### `ferros-sdk`
+
+**Location:** [`crates/ferros-sdk/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-sdk)
+
+A thin facade for programs that embed Ferros ([ADR 0002](https://github.com/JamalLyons/ferros/blob/trunk/docs/adr/0002-host-controller-facade.md)). It re-exports `ferros_controller::*` and adds one-call constructors that pick the host platform crate with `cfg(target_os)`: `native()`, `native_with(options)`, `native_capturing(options)`, `native_session()` and `native_stdio_capture()`. It still forbids `unsafe` and depends on no OS API or file-format parser.
 
 ### `ferros-core`
 
@@ -158,10 +166,11 @@ Depends only on `ferros-core`, `ferros-controller`, `serde`, and `serde_json`, a
 
 **Location:** [`crates/ferros-lints/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-lints)
 
-Zero-fixture workspace boundary and layering tests run by `just check-boundary`:
+Workspace boundary, layering and documentation tests run by `just check-boundary`. They launch nothing, so they run on any OS:
 
 - `platform_boundary.rs`: enforces the platform and object-file format boundary across `ferros-core`, `ferros-controller`, and `ferros-protocol`, plus file-map checks on source files over 1,000 lines.
 - `core_layers.rs`: keeps `ferros-core`'s lowest modules below DWARF (`types` names neither `objfile` nor `symbols`, and `objfile` does not name `symbols`).
+- `docs_invariants.rs`: every workspace crate appears on this page and in `AGENTS.md`, every CLI subcommand appears in the [command reference](/docs/cli/), the docs-site sidebar matches the files in `docs/guide/`, and relative links in the docs resolve.
 
 ### `ferros-macos`
 
@@ -205,7 +214,7 @@ All operating-system and object-file format knowledge sits behind `Backend`, `Ob
 
 1. `ferros-core`, `ferros-controller`, and `ferros-protocol` have no OS dependency (`mach2`, `libproc`, `libc`, or a platform crate), no OS `cfg` (`target_os`, `target_family`, `unix`, `windows`, `std::os::unix`, `std::os::windows`), no `unsafe`, and no object-file parser dependency (`object`).
 2. `unsafe` is forbidden workspace-wide (`unsafe_code = "forbid"` in root `Cargo.toml`) and allowed only in `crates/ferros-macos` for raw Mach FFI.
-3. The CLI names a platform crate in exactly one file, `crates/ferros/src/platform.rs`.
+3. The CLI names a platform crate in exactly one file, `crates/ferros/src/platform.rs`. The only other `cfg(target_os)` switch outside the platform and test crates is `ferros-sdk`, which selects the host platform for embedders.
 4. `ferros-core` names no Mach-O terms, system library names, or kernel signal-frame layouts, even in comments: those come from `ObjectFormat` and `TargetRuntime`.
 5. Engine behavior is tested twice: against `MockBackend` in `ferros-core` / `tests/backend_mock/` (any OS), and against real fixture processes in `crates/ferros-tests` (macOS arm64).
 

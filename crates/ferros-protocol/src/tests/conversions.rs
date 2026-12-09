@@ -285,6 +285,17 @@ fn error_from_debugger_error()
             ErrorCode::NoThreadSelected,
             ErrorDetail::default(),
         ),
+        (DebuggerError::StaleHandle, ErrorCode::StaleHandle, ErrorDetail::default()),
+        (
+            DebuggerError::FrameNotFound { index: 3, count: 2 },
+            ErrorCode::InvalidArgument,
+            ErrorDetail::default(),
+        ),
+        (
+            DebuggerError::ControllerStopped,
+            ErrorCode::InternalError,
+            ErrorDetail::default(),
+        ),
         (
             DebuggerError::SourceLookup(ferros_core::symbols::SourceLookupError::InvalidLine { line: 0 }),
             ErrorCode::SourceLookup,

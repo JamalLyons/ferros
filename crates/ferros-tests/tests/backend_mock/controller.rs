@@ -44,14 +44,11 @@ fn launch() -> Target
     Target::Launch(LaunchSpec::new("/bin/prog"))
 }
 
-/// A handle call made after the worker ended reports the broken pipe, not another error.
+/// A handle call made after the worker ended reports [`DebuggerError::ControllerStopped`].
 #[track_caller]
 fn assert_worker_stopped<T: std::fmt::Debug>(result: &Result<T, DebuggerError>)
 {
-    assert!(
-        matches!(result, Err(DebuggerError::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe),
-        "{result:?}"
-    );
+    assert!(matches!(result, Err(DebuggerError::ControllerStopped)), "{result:?}");
 }
 
 fn next(controller: &Controller) -> ControllerEvent
@@ -426,7 +423,10 @@ fn each_typed_inspection_request_is_served()
     assert_eq!(selected, 0);
     assert_eq!(frames[0].pc, Address::new(PC));
     assert_eq!(controller.select_frame(0).expect("select frame").pc, Address::new(PC));
-    assert!(matches!(controller.select_frame(99), Err(DebuggerError::InvalidArgument(_))));
+    assert!(matches!(
+        controller.select_frame(99),
+        Err(DebuggerError::FrameNotFound { index: 99, count: 1 })
+    ));
     assert_eq!(controller.selected_frame().expect("selected frame").index, 0);
     let status = controller.status().expect("status");
     assert_eq!((status.selected_thread, status.selected_frame), (Some(THREAD), 0));

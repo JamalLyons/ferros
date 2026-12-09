@@ -151,20 +151,20 @@ impl Session
     ///
     /// # Errors
     ///
-    /// A state error unless stopped; [`DebuggerError::InvalidArgument`] for a handle from
-    /// an earlier stop, or when the children cannot be listed, such as a map whose table or
-    /// a list whose links cannot be read.
+    /// A state error unless stopped; [`DebuggerError::StaleHandle`] for a handle from
+    /// an earlier stop or invalidated by a memory or register write;
+    /// [`DebuggerError::InvalidArgument`] when the children cannot be listed, such as a
+    /// map whose table or a list whose links cannot be read.
     pub fn expand_value(&mut self, handle: ValueHandle, start: u64, count: usize) -> Result<Vec<ValueNode>>
     {
         self.require_stopped()?;
-        let stale = || DebuggerError::InvalidArgument("value handle is not from the current stop".to_owned());
         if self.value_handles.stop_generation != self.stop_generation || handle.generation != self.value_handles.generation {
-            return Err(stale());
+            return Err(DebuggerError::StaleHandle);
         }
         let entry = usize::try_from(handle.index)
             .ok()
             .and_then(|index| self.value_handles.entries.get(index))
-            .ok_or_else(stale)?;
+            .ok_or(DebuggerError::StaleHandle)?;
         let (image, place, options) = (Arc::clone(&entry.image), entry.place.clone(), entry.options);
         let described = self
             .with_formatter(&image, options, &OnceCell::new(), |formatter| {

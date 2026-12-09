@@ -60,7 +60,7 @@ impl Session
     ///
     /// [`DebuggerError::NotAttached`] with no process, [`DebuggerError::NotStopped`]
     /// while running, [`DebuggerError::NoThreadSelected`] if the process has no
-    /// thread, [`DebuggerError::InvalidArgument`] if `index` is past the last frame,
+    /// thread, [`DebuggerError::FrameNotFound`] if `index` is past the last frame,
     /// or an error from unwinding the stack.
     pub fn select_frame(&mut self, index: usize) -> Result<StackFrame>
     {
@@ -111,7 +111,7 @@ impl Session
     /// # Errors
     ///
     /// As for [`select_frame`](Self::select_frame), including
-    /// [`DebuggerError::InvalidArgument`] when the stored index is past the frames the
+    /// [`DebuggerError::FrameNotFound`] when the stored index is past the frames the
     /// stack now has.
     pub fn selected_stack_frame(&mut self) -> Result<StackFrame>
     {
@@ -128,10 +128,10 @@ impl Session
         self.selected_or_error()?;
         let frames = self.stack_trace(index.saturating_add(1))?;
         if index >= frames.len() {
-            return Err(DebuggerError::InvalidArgument(format!(
-                "no frame {index} (the stack has {} frames)",
-                frames.len()
-            )));
+            return Err(DebuggerError::FrameNotFound {
+                index,
+                count: frames.len(),
+            });
         }
         Ok(frames)
     }

@@ -59,8 +59,9 @@ impl Session
     pub fn frame_variables_for(&mut self, thread: ThreadId, index: usize) -> Result<Vec<Variable>>
     {
         let trace = self.stack_trace_with_registers_for(thread, index.saturating_add(1))?;
-        let frame = trace.frames().get(index).ok_or_else(|| {
-            DebuggerError::InvalidArgument(format!("no frame {index} (the stack has {} frames)", trace.frames().len()))
+        let frame = trace.frames().get(index).ok_or_else(|| DebuggerError::FrameNotFound {
+            index,
+            count: trace.frames().len(),
         })?;
         let pc = trace.lookup_address(index).expect("a stack frame has a lookup address");
         let regs = trace.frame_registers(index).expect("a stack frame has register state");

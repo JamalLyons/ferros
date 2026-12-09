@@ -65,10 +65,7 @@ fn controller_drop_releases_a_running_attached_target()
         let interrupter = controller.interrupter();
         drop(controller);
         let after_drop = interrupter.interrupt();
-        assert!(
-            matches!(&after_drop, Err(DebuggerError::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe),
-            "{after_drop:?}"
-        );
+        assert!(matches!(&after_drop, Err(DebuggerError::ControllerStopped)), "{after_drop:?}");
 
         assert!(!harness::process_is_gone(pid.0), "target exited on controller drop");
         assert_eq!(target.try_wait().expect("check target status"), None);

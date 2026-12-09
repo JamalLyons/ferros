@@ -1,6 +1,6 @@
-# Test Target Programs
+# Example programs to debug
 
-This directory contains standalone example programs designed to be debugged with Ferros.
+Two small programs to practice on. Both keep running until you stop them, which makes them convenient for attaching as well as launching.
 
 ## Available Programs
 
@@ -25,15 +25,15 @@ target/debug/examples/simple_test
 
 ## Running with Ferros
 
-> **Note**: Launching or attaching with the `ferros` CLI opens a line-oriented session (type `help` for the commands); see `crates/ferros/README.md`.
+Either way you get a `(ferros)` prompt; type `help` to see the commands.
 
-### Option 1: Launch directly under Ferros
+### Launch it under Ferros
 
 ```bash
 cargo run -p ferros -- launch target/debug/examples/test_target
 ```
 
-### Option 2: Run standalone, then attach by PID
+### Or start it yourself and attach
 
 ```bash
 # Terminal 1: Run the test program

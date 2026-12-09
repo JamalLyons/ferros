@@ -1,16 +1,12 @@
 # ferros-ui
 
-Terminal User Interface (TUI) for the Ferros debugger.
+A terminal user interface (TUI) for the Ferros debugger. It is parked: it does not compile against the current engine, and the root `Cargo.toml` excludes it from the workspace.
 
-## Status
-
-`ferros-ui` is currently **parked and excluded from the Cargo workspace** (`exclude = ["crates/ferros-ui"]` in the root `Cargo.toml`).
-
-The initial implementation was written using `ratatui` against the retired `Debugger` trait, which is no longer in `ferros-core`. The crate is excluded from the workspace and does not build against `Session`. `ferros launch` and `ferros attach` open the line-oriented REPL in `crates/ferros`, not this TUI.
+The first version was written with `ratatui` against an older engine interface, the `Debugger` trait, which has since been replaced by `Session`. Until the TUI is rebuilt, `ferros launch` and `ferros attach` open the line-oriented prompt in `crates/ferros` instead.
 
 ## Planned Rebuild
 
-The interactive UI is being redesigned to interface with `Session`:
+The rebuild will drive the engine through `Controller`, like the other front ends. Planned:
 
 - **Views**:
   - Overview / status panel

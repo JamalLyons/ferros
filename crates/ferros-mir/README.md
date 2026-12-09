@@ -1,10 +1,6 @@
 # ferros-mir
 
-Reserved, empty crate for a future compiler-IR layer (MIR). Nothing is implemented yet.
-
-## Status
-
-`ferros-mir` is currently an empty workspace member reserved for future compiler IR integration. No code has been implemented in this crate yet.
+An empty crate, reserved for a future layer that reads the Rust compiler's mid-level IR (MIR). Nothing is implemented yet.
 
 ## Planned Scope
 

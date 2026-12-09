@@ -1,8 +1,8 @@
 # ferros-sdk
 
-Host-native facade crate for embedding Ferros ([ADR 0002](../../docs/adr/0002-host-controller-facade.md)).
+Embed the Ferros debugger in your own Rust program. `ferros-sdk` picks the right platform backend for the machine it is built on, so one call gives you a working `Controller` without naming `ferros-macos` yourself ([ADR 0002](../../docs/adr/0002-host-controller-facade.md)).
 
-`ferros-sdk` re-exports `ferros_controller::*` and provides one-call constructors for the host platform:
+It re-exports everything from `ferros_controller` and adds these constructors:
 
 - `native()` — spawn a host-native `Controller` with default options and inherited stdio.
 - `native_with(options)` — spawn a host-native `Controller` with custom `ControllerOptions`.
@@ -10,17 +10,17 @@ Host-native facade crate for embedding Ferros ([ADR 0002](../../docs/adr/0002-ho
 - `native_session()` — construct a host-native `Session`.
 - `native_stdio_capture()` — construct a host-native `StdioCapture`.
 
-Depend on the crate by path from another package:
+The crate is not on crates.io yet. Depend on it by path:
 
 ```toml
 ferros-sdk = { path = "path/to/ferros/crates/ferros-sdk" }
 ```
 
-On macOS, sign the calling binary with the debugger entitlement or `start` returns `DebuggerError::PermissionDenied`. From the ferros repository root, `just sign-debugger path/to/your-binary`. `cargo build` replaces the signature, so sign again after every rebuild.
+On macOS, your program needs the same debugger entitlement as `ferros` itself, or `start` returns `DebuggerError::PermissionDenied`. From the Ferros repository root, run `just sign-debugger path/to/your-binary`. Every `cargo build` replaces the signature, so sign again after each rebuild. [Signing and permissions](../../docs/guide/signing.md) explains why.
 
 ## Example
 
-See [`examples/inspect_locals.rs`](examples/inspect_locals.rs):
+This launches a program, stops in `callee`, steps one line and prints the locals. The full version is [`examples/inspect_locals.rs`](examples/inspect_locals.rs).
 
 ```rust,no_run
 use ferros_sdk::{BreakpointLocation, LaunchSpec, Target};

@@ -51,18 +51,17 @@ fn controller_drop_releases_a_running_attached_target()
         let controller = Controller::spawn(t.session(), ControllerOptions::default()).expect("spawn");
         assert_eq!(controller.start(Target::Attach(pid)).expect("attach"), pid);
         controller.resume(ResumeMode::Continue).expect("resume");
-        assert!(matches!(
-            controller.next_event(Some(TIMEOUT)),
-            Ok(Some(ControllerEvent::Continued { .. }))
-        ));
-        // Let the worker wait-slice loop observe the running target before dropping.
+        let continued = controller.next_event(Some(TIMEOUT));
         assert!(
-            controller
-                .next_event(Some(Duration::from_millis(120)))
-                .expect("controller alive")
-                .is_none(),
-            "attached target stopped on its own"
+            matches!(continued, Ok(Some(ControllerEvent::Continued { .. }))),
+            "{continued:?}"
         );
+        // Let the worker wait-slice loop observe the running target before dropping.
+        // The one failure seen (#750) was here; name the event so a recurrence says why.
+        let early = controller
+            .next_event(Some(Duration::from_millis(120)))
+            .expect("controller alive");
+        assert!(early.is_none(), "attached target stopped on its own: {early:?}");
 
         let interrupter = controller.interrupter();
         drop(controller);

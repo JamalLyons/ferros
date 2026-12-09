@@ -63,7 +63,6 @@
 //!   (`set_breakpoint`, `delete_breakpoint`, `enable_breakpoint`, `disable_breakpoint`,
 //!   `breakpoints`, `breakpoint`, `breakpoint_at`, `breakpoint_hit`, `insert_sites`,
 //!   `release_sites`).
-//! - `---- BreakpointBuilder install ----`: `BreakpointBuilder::install`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -72,10 +71,8 @@ use std::time::SystemTime;
 use super::Session;
 use super::location::{BreakpointLocation, BreakpointSite};
 use crate::arch::Arch;
-use crate::backend::BackendError;
-use crate::breakpoints::builder::BreakpointBuilder;
 use crate::breakpoints::{
-    BreakpointEntry, BreakpointId, BreakpointInfo, BreakpointKind, BreakpointPayload, BreakpointRequest, BreakpointState,
+    BreakpointEntry, BreakpointId, BreakpointInfo, BreakpointKind, BreakpointPayload, BreakpointState,
 };
 use crate::error::{DebuggerError, Result};
 use crate::symbols::SourceLookupError;
@@ -226,32 +223,24 @@ impl Session
         Ok(self.backend.arch()?)
     }
 
-    /// Add a breakpoint and insert its trap.
+    /// Add a software breakpoint at `address` and insert its trap. Unit tests use it
+    /// to drive the address table directly; callers set logical breakpoints.
     ///
-    /// Only [`BreakpointRequest::Software`] is supported. If a software breakpoint
-    /// already exists at the address, its id and enabled state are preserved. An armed
-    /// temporary trap at the address becomes a user breakpoint and survives cleanup.
+    /// If a software breakpoint already exists at the address, its id and enabled state
+    /// are preserved. An armed temporary trap at the address becomes a user breakpoint
+    /// and survives cleanup.
     ///
     /// # Errors
     ///
     /// [`DebuggerError::NotAttached`] with no process, [`DebuggerError::NotStopped`]
-    /// while running, [`DebuggerError::Backend`] with
-    /// [`BackendError::Unsupported`] for hardware breakpoints, watchpoints, or an
+    /// while running, [`DebuggerError::Backend`] with `BackendError::Unsupported` for an
     /// architecture without trap support, [`DebuggerError::InvalidArgument`] if the trap
     /// would overlap another breakpoint's trap, or the backend's error from reading or
     /// writing memory (the table is then unchanged).
-    pub(crate) fn add_address_breakpoint(&mut self, request: BreakpointRequest) -> Result<BreakpointId>
+    #[cfg(test)]
+    pub(crate) fn add_address_breakpoint(&mut self, address: Address) -> Result<BreakpointId>
     {
         self.require_stopped()?;
-        let address = match request {
-            BreakpointRequest::Software { address } => address,
-            BreakpointRequest::Hardware { .. } => {
-                return Err(BackendError::Unsupported("hardware breakpoints are not supported by Session".into()).into());
-            }
-            BreakpointRequest::Watchpoint { .. } => {
-                return Err(BackendError::Unsupported("watchpoints are not supported by Session".into()).into());
-            }
-        };
         let id = self.add_software_breakpoint(address)?;
         self.claim_site(id);
         Ok(id)
@@ -437,9 +426,8 @@ impl Session
     /// Write a software breakpoint's saved original bytes back to memory.
     pub(super) fn restore_original(&mut self, entry: &BreakpointEntry) -> Result<()>
     {
-        if let BreakpointPayload::Software { original_bytes } = &entry.payload {
-            self.write_backend_memory(entry.info.address, original_bytes)?;
-        }
+        let BreakpointPayload::Software { original_bytes } = &entry.payload;
+        self.write_backend_memory(entry.info.address, original_bytes)?;
         // With its trap gone, a stopped handler cannot return to it as a rendezvous; a
         // trap enabled there later counts its hits.
         if self
@@ -1006,59 +994,5 @@ impl Session
             }
         }
         Ok(())
-    }
-}
-
-// ---- BreakpointBuilder install ----
-/// [`BreakpointBuilder::install`] is defined here rather than in `breakpoints`, so
-/// `breakpoints` names no module above it (#549); its public path is unchanged.
-impl BreakpointBuilder
-{
-    /// Install the breakpoint using the configured options.
-    ///
-    /// This method creates the breakpoint request and installs it in the session's
-    /// internal address-trap table.
-    ///
-    /// A hit count, condition, thread filter, or command is not honored by the
-    /// breakpoint hit handler yet. If any is set, this returns an error before
-    /// anything is written to the target, instead of planting a breakpoint that
-    /// stops on every hit.
-    ///
-    /// ## Parameters
-    ///
-    /// - `session`: The session that owns the breakpoint table.
-    ///
-    /// ## Returns
-    ///
-    /// The `BreakpointId` of the newly installed breakpoint.
-    ///
-    /// ## Errors
-    ///
-    /// Returns an error if:
-    /// - A hit count, condition, thread filter, or command is set
-    ///   ([`DebuggerError::InvalidArgument`] naming the option)
-    /// - The session has no stopped process
-    /// - The request is a hardware breakpoint or watchpoint, which `Session` does not
-    ///   support yet
-    /// - Reading or writing the target's memory fails
-    ///
-    /// ## Example
-    ///
-    /// ```rust,no_run
-    /// use ferros_core::Session;
-    /// use ferros_core::breakpoints::builder::BreakpointBuilder;
-    /// use ferros_core::types::Address;
-    /// # fn example(session: &mut Session) -> ferros_core::Result<()> {
-    ///
-    /// # session.attach(ferros_core::types::ProcessId::from(12345))?;
-    /// let bp_id = BreakpointBuilder::software(Address::from(0x1000)).install(session)?;
-    /// println!("Installed breakpoint with ID: {}", bp_id.raw());
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn install(self, session: &mut Session) -> Result<BreakpointId>
-    {
-        let request = self.supported_request()?;
-        session.add_address_breakpoint(request)
     }
 }

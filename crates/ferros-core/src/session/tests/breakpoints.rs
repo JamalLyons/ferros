@@ -132,26 +132,6 @@ fn duplicate_software_breakpoint_returns_same_id()
 }
 
 #[test]
-fn hardware_breakpoints_and_watchpoints_are_unsupported()
-{
-    let mock = process();
-    let mut session = launched(&mock);
-    let address = Address::new(BP);
-    assert!(is_unsupported(
-        &session.add_address_breakpoint(BreakpointRequest::Hardware { address })
-    ));
-    assert!(is_unsupported(&session.add_address_breakpoint(
-        BreakpointRequest::Watchpoint {
-            address,
-            length: 8,
-            access: WatchpointAccess::Write,
-        }
-    )));
-    assert!(mock.calls().is_empty());
-    assert!(session.address_traps().is_empty());
-}
-
-#[test]
 fn unsupported_architecture_refuses_software_breakpoints()
 {
     let mock = process().with_architecture(Architecture::X86_64);
@@ -189,54 +169,4 @@ fn overlapping_breakpoint_is_refused_before_any_backend_call()
         mock.peek_memory(Address::new(BP), 8).expect("peek"),
         [original(BP), original(BP + 4)].concat()
     );
-}
-
-fn assert_install_refused(mock: &MockBackend, session: &mut Session, builder: BreakpointBuilder, option: &str)
-{
-    let result = builder.install(session);
-    assert!(
-        matches!(&result, Err(DebuggerError::InvalidArgument(message)) if message.contains(option)),
-        "{option}: {result:?}"
-    );
-    assert!(session.address_traps().is_empty(), "{option}: table not empty");
-    assert!(
-        mock.calls().iter().all(|call| !matches!(call, MockCall::WriteMemory { .. })),
-        "{option}: trap written: {:?}",
-        mock.calls()
-    );
-    assert_eq!(peek(mock, BP), original(BP), "{option}: memory changed");
-}
-
-#[test]
-fn install_rejects_a_hit_count_instead_of_dropping_it()
-{
-    let at = || BreakpointBuilder::software(Address::new(BP));
-
-    let mock = process();
-    let mut session = launched(&mock);
-    assert_install_refused(&mock, &mut session, at().with_hit_count(5), "hit count");
-
-    let mock = process();
-    let mut session = launched(&mock);
-    assert_install_refused(&mock, &mut session, at().with_condition(|_| true), "condition");
-
-    let mock = process();
-    let mut session = launched(&mock);
-    assert_install_refused(&mock, &mut session, at().for_thread(T1), "thread filter");
-
-    let mock = process();
-    let mut session = launched(&mock);
-    assert_install_refused(&mock, &mut session, at().with_command("continue"), "commands");
-}
-
-#[test]
-fn install_without_options_plants_the_trap()
-{
-    let mock = process();
-    let mut session = launched(&mock);
-    let id = BreakpointBuilder::software(Address::new(BP))
-        .install(&mut session)
-        .expect("install");
-    assert_eq!(peek(&mock, BP), TRAP.to_vec());
-    assert_eq!(session.address_breakpoint_info(id).expect("info").address, Address::new(BP));
 }

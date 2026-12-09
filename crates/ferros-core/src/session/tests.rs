@@ -6,8 +6,7 @@ use super::*;
 use crate::arch::Arm64;
 use crate::backend::mock::{MockBackend, MockCall, MockCallKind, MockState, MockStop, arm64_registers};
 use crate::backend::{BackendError, LaunchSpec, LoadedImage, ResumeRequest, ThreadAction};
-use crate::breakpoints::builder::BreakpointBuilder;
-use crate::breakpoints::{BreakpointId, BreakpointRequest, BreakpointState, WatchpointAccess};
+use crate::breakpoints::{BreakpointId, BreakpointState};
 use crate::objfile::mock::MockObjectFormat;
 
 const T1: ThreadId = ThreadId(1);
@@ -52,11 +51,9 @@ fn launched(mock: &MockBackend) -> Session
     session
 }
 
-fn software(address: u64) -> BreakpointRequest
+fn software(address: u64) -> Address
 {
-    BreakpointRequest::Software {
-        address: Address::new(address),
-    }
+    Address::new(address)
 }
 
 fn original(address: u64) -> Vec<u8>

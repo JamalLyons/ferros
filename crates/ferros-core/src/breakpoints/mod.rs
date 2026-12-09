@@ -1,15 +1,14 @@
-//! Breakpoint and watchpoint bookkeeping.
+//! Software breakpoint bookkeeping.
 //!
 //! [`Session`](crate::session::Session) owns this store. It records ids, original
 //! bytes, and hit counts for software traps the session writes with
 //! [`Backend::write_memory`](crate::backend::Backend::write_memory). A backend keeps
-//! no breakpoint table. Hardware breakpoints and watchpoints can be described by
-//! the types here; `Session` does not install them.
+//! no breakpoint table. Hardware breakpoints and watchpoints are not modelled here
+//! until `Session` can install them.
 //!
 //! The store is not thread-safe. Its methods take `&mut self`, and the session
 //! uses it on the one thread that owns the backend.
 
-pub mod builder;
 use std::collections::HashMap;
 use std::time::SystemTime;
 
@@ -36,56 +35,16 @@ impl BreakpointId
     }
 }
 
-/// Different kinds of breakpoints / watchpoints that can be tracked.
+/// Kind of a tracked breakpoint.
+///
+/// Only software traps exist today; the enum is non-exhaustive so hardware
+/// breakpoints and watchpoints can be added when `Session` installs them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum BreakpointKind
 {
     /// Software breakpoint implemented via trap instructions (BRK/INT3).
     Software,
-    /// Hardware breakpoint configured via CPU debug registers.
-    Hardware,
-    /// Data watchpoint (triggers on memory access).
-    Watchpoint,
-}
-
-/// Access type for data watchpoints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WatchpointAccess
-{
-    /// Trigger on read access to the watched memory region.
-    Read,
-    /// Trigger on write access to the watched memory region.
-    Write,
-    /// Trigger on either read or write access to the watched memory region.
-    ReadWrite,
-}
-
-/// High-level request to create a breakpoint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BreakpointRequest
-{
-    /// Software breakpoint at an address.
-    Software
-    {
-        /// The memory address where the breakpoint should be placed.
-        address: Address,
-    },
-    /// Hardware execution breakpoint.
-    Hardware
-    {
-        /// The memory address where the breakpoint should be placed.
-        address: Address,
-    },
-    /// Watchpoint on a memory range.
-    Watchpoint
-    {
-        /// The starting memory address of the watched region.
-        address: Address,
-        /// The length in bytes of the memory region to watch.
-        length: usize,
-        /// The type of memory access that should trigger the watchpoint.
-        access: WatchpointAccess,
-    },
 }
 
 /// Lifecycle states for a breakpoint entry.
@@ -108,7 +67,7 @@ pub struct BreakpointInfo
     pub id: BreakpointId,
     /// The memory address where the breakpoint is placed.
     pub address: Address,
-    /// The type of breakpoint (software, hardware, or watchpoint).
+    /// The kind of breakpoint.
     pub kind: BreakpointKind,
     /// Current lifecycle state of the breakpoint.
     pub state: BreakpointState,
@@ -120,10 +79,6 @@ pub struct BreakpointInfo
     pub requested_at: SystemTime,
     /// Timestamp when the breakpoint was successfully installed, if resolved.
     pub resolved_at: Option<SystemTime>,
-    /// Access type for watchpoints (None for execution breakpoints).
-    pub watch_access: Option<WatchpointAccess>,
-    /// Length in bytes for watchpoints (None for execution breakpoints).
-    pub watch_length: Option<usize>,
 }
 
 impl BreakpointInfo
@@ -142,8 +97,6 @@ impl BreakpointInfo
             hit_count: 0,
             requested_at: SystemTime::now(),
             resolved_at: None,
-            watch_access: None,
-            watch_length: None,
         }
     }
 }
@@ -157,28 +110,6 @@ pub(crate) enum BreakpointPayload
     {
         /// Original instruction bytes that were replaced by the trap instruction.
         original_bytes: Vec<u8>,
-    },
-    /// Payload for hardware breakpoints.
-    #[expect(dead_code, reason = "Session installs no hardware breakpoint yet")]
-    Hardware
-    {
-        /// The memory address configured in the debug register.
-        address: Address,
-        /// The debug register slot number used for this breakpoint.
-        slot: u32,
-    },
-    /// Payload for watchpoints.
-    #[expect(dead_code, reason = "Session installs no watchpoint yet")]
-    Watchpoint
-    {
-        /// The starting memory address of the watched region.
-        address: Address,
-        /// Length in bytes of the watched memory region.
-        length: usize,
-        /// Type of access that triggers this watchpoint.
-        access: WatchpointAccess,
-        /// The debug register slot number used for this watchpoint (if applicable).
-        slot: u32,
     },
 }
 
@@ -286,9 +217,7 @@ impl BreakpointStore
     /// counter is incremented only if the breakpoint is currently enabled.
     pub fn record_hit(&mut self, address: Address) -> Option<BreakpointInfo>
     {
-        let id = self
-            .id_for_kind(address, BreakpointKind::Software)
-            .or_else(|| self.id_for_kind(address, BreakpointKind::Hardware))?;
+        let id = self.id_for_kind(address, BreakpointKind::Software)?;
         let entry = self.by_id.get_mut(&id)?;
         if !entry.info.enabled {
             return None;

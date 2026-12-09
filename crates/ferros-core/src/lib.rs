@@ -154,7 +154,7 @@ pub use backend::{
     BackendError, BackendResult, CaptureEndpoints, CapturedStream, DetachMode, Environment, FaultKind, ImageLoadNotifier,
     ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec, StopEvent, ThreadAction,
 };
-pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointRequest, BreakpointState, WatchpointAccess};
+pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointState};
 // Re-export commonly used types
 pub use error::{DebuggerError, Result};
 pub use session::{

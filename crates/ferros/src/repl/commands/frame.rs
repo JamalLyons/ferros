@@ -20,7 +20,7 @@ impl ReplCommand for Frame
 {
     fn names(&self) -> &'static [&'static str]
     {
-        &["frame"]
+        &["frame", "f"]
     }
 
     fn summary(&self) -> &'static str
@@ -30,7 +30,7 @@ impl ReplCommand for Frame
 
     fn help(&self) -> &'static str
     {
-        "frame [n]\n\nWith no argument, print the selected frame. With n, select that frame (0 is the innermost; inline \
+        "frame [n] (alias: f)\n\nWith no argument, print the selected frame. With n, select that frame (0 is the innermost; inline \
          frames count, as in 'backtrace') and print it. The line matches one 'backtrace' line, including the '*' that marks \
          the selected frame. A stop selects the frame of the function its banner names: frame 0, or the frame behind \
          the callees inlined in front of it at the pc. Continue, a step, and 'thread' return the selection to frame 0."

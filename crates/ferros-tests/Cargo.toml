@@ -65,6 +65,11 @@ path = "fixtures/hello.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-launch_env"
+path = "fixtures/launch_env.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-exit_code"
 path = "fixtures/exit_code.rs"
 test = false

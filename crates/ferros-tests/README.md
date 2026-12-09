@@ -117,6 +117,7 @@ table lists every `fixtures/*.rs`; update this list with it (`shared_lib` lives 
 directory, so the table does not list it).
 
 - `ferros-fixture-hello`: Prints a greeting line and exits normally with status 0.
+- `ferros-fixture-launch_env`: Prints its working directory (`cwd=<dir>`) and requested environment variables (`env:<key>=<value>`).
 - `ferros-fixture-exit_code`: Exits immediately with non-zero exit status 7.
 - `ferros-fixture-loop_counter`: Iterates a counter in a loop with small sleeps, printing the final count.
 - `ferros-fixture-inlined_calls`: Built by `build.rs` at `opt-level = 1` (#586), so every pc of

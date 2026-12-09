@@ -104,6 +104,9 @@ fn aliases_find_their_commands()
 {
     assert_eq!(find("c").map(|command| command.names()[0]), Some("continue"));
     assert_eq!(find("q").map(|command| command.names()[0]), Some("quit"));
+    assert_eq!(find("p").map(|command| command.names()[0]), Some("print"));
+    assert_eq!(find("fin").map(|command| command.names()[0]), Some("finish"));
+    assert_eq!(find("f").map(|command| command.names()[0]), Some("frame"));
     assert!(find("nope").is_none());
 }
 
@@ -249,6 +252,33 @@ fn registers_show_the_selected_thread()
     assert!(t.ok, "{}", t.err);
     let t = batch(&self::mock(), &["thread 1"]);
     assert_eq!(t.err, "error: no thread with index 1 (the process has 1)\n");
+}
+
+#[test]
+fn thread_selects_by_id_and_rejects_bad_ids()
+{
+    let other = ThreadId::new(19);
+    let mut other_regs = arm64_registers();
+    other_regs.pc = Address::new(CODE + 4);
+    let mock = mock().with_thread(other, other_regs);
+    let commands = vec!["thread --id 19", "thread", "thread --id=7", "thread"];
+    let t = batch(&mock, &commands);
+    assert!(t.ok, "{}", t.err);
+    assert!(t.out.contains("selected thread 1 (thread 19)\n"), "{}", t.out);
+    assert!(t.out.contains("thread 1 (thread 19)\n"), "{}", t.out);
+    assert!(t.out.contains("selected thread 0 (thread 7)\n"), "{}", t.out);
+    assert!(t.out.contains("thread 0 (thread 7)\n"), "{}", t.out);
+
+    let t = batch(&mock, &["thread --id 999"]);
+    assert!(!t.ok);
+    assert_eq!(t.err, "error: No thread with id 999\n");
+
+    let bad_commands = vec!["thread --id", "thread --id=", "thread --id 7 8", "thread --bogus"];
+    for bad in bad_commands {
+        let t = batch(&mock, &[bad]);
+        assert!(!t.ok, "{bad}");
+        assert_eq!(t.err, "error: usage: thread [index | --id <tid>]\n", "{bad}");
+    }
 }
 
 #[test]

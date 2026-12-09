@@ -11,7 +11,7 @@ use std::time::Duration;
 use ferros_core::Address;
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::symbols::{function_address, marker_address};
-use ferros_tests::transcript::{self, Interactive, normalize};
+use ferros_tests::transcript::{self, Interactive, JsonSession, normalize};
 use ferros_tests::{Fixture, fixture, golden, scratch};
 
 /// Iterations passed to `loop_counter` so it outlives the test (10 ms each).
@@ -548,5 +548,225 @@ fn signed_ferros_prints_no_entitlement_warning()
             run.stderr
         );
         assert!(run.stdout.contains("launched process "), "{}", run.stdout);
+    });
+}
+
+/// REPL aliases `p` (`print`), `fin` (`finish`) and `f` (`frame`) work in the plain REPL,
+/// `--json`, and `ferros rpc` (#668).
+#[test]
+fn aliases_p_fin_f_work_in_repl_json_and_rpc()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("nested_calls");
+        let location = format!("nested_calls.rs:{}", fixture.marker_line("in_b"));
+        let break_cmd = format!("break {location}");
+
+        // Plain REPL batch mode.
+        let commands = vec![break_cmd.as_str(), "continue", "p val", "f 1", "f", "p val", "fin"];
+        let run = transcript::launch_batch(&tag, &fixture, &[], &commands);
+        assert!(run.status.success(), "repl failed: {run:?}");
+        assert!(run.stdout.contains("val: u64 = 41\n"), "{}", run.stdout);
+        assert!(run.stdout.contains("val: u64 = 40\n"), "{}", run.stdout);
+        assert!(run.stdout.contains("#1 "), "{}", run.stdout);
+        assert!(run.stdout.contains("ferros_fixture_nested_calls::level_a"), "{}", run.stdout);
+        let fin_section = run
+            .stdout
+            .split("(ferros) fin\n")
+            .nth(1)
+            .unwrap_or_else(|| panic!("missing fin section:\n{}", run.stdout));
+        assert!(fin_section.contains("stopped: step at "), "{fin_section}");
+        assert!(
+            fin_section.contains(&format!("/fixtures/nested_calls.rs:{}", fixture.marker_line("call_b"))),
+            "{fin_section}"
+        );
+
+        // `--json` batch mode.
+        let json_commands = vec![break_cmd.as_str(), "continue", "f 1", "p val", "fin"];
+        let json_run = transcript::launch_batch_with(&tag, &fixture, &["--json"], &[], &json_commands, None);
+        assert!(json_run.status.success(), "json failed: {json_run:?}");
+        let lines: Vec<serde_json::Value> = json_run
+            .stdout
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap_or_else(|err| panic!("{err}: {line}")))
+            .collect();
+        assert!(
+            lines
+                .iter()
+                .any(|v| v["kind"] == "response" && v["command"] == "frame" && v["data"]["frame"]["index"] == 1),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|v| { v["kind"] == "response" && v["command"] == "print" && v["data"]["variable"]["value"] == "40" }),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|v| v["kind"] == "response" && v["command"] == "finish" && v["type"] == "stop"),
+            "{lines:#?}"
+        );
+
+        // `ferros rpc launch` mode.
+        let mut rpc = JsonSession::launch(tag, &fixture, &["rpc", "launch"], &[]);
+        let launched: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("launched event");
+        assert_eq!(launched["method"], "event/launched", "{launched}");
+        rpc.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"break","params":{{"args":{location:?}}}}}"#
+        ));
+        let brk: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("break reply");
+        assert!(brk["result"]["data"]["id"].is_u64(), "{brk}");
+        rpc.send(r#"{"jsonrpc":"2.0","id":2,"method":"continue"}"#);
+        let cont: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("continued event");
+        assert_eq!(cont["method"], "event/continued", "{cont}");
+        let cont_reply: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("continue reply");
+        assert_eq!(cont_reply["id"], 2, "{cont_reply}");
+        let stopped: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("stopped event");
+        assert_eq!(stopped["method"], "event/stopped", "{stopped}");
+
+        rpc.send(r#"{"jsonrpc":"2.0","id":3,"method":"f","params":{"args":"1"}}"#);
+        let frame_reply: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("f reply");
+        assert_eq!(frame_reply["result"]["type"], "frame_selected", "{frame_reply}");
+        assert_eq!(frame_reply["result"]["data"]["frame"]["index"], 1, "{frame_reply}");
+
+        rpc.send(r#"{"jsonrpc":"2.0","id":4,"method":"p","params":{"args":"val"}}"#);
+        let print_reply: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("p reply");
+        assert_eq!(print_reply["result"]["type"], "print", "{print_reply}");
+        assert_eq!(print_reply["result"]["data"]["variable"]["value"], "40", "{print_reply}");
+
+        rpc.send(r#"{"jsonrpc":"2.0","id":5,"method":"fin"}"#);
+        let fin_cont: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("fin continued");
+        assert_eq!(fin_cont["method"], "event/continued", "{fin_cont}");
+        let fin_reply: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("fin reply");
+        assert_eq!(fin_reply["id"], 5, "{fin_reply}");
+        assert_eq!(fin_reply["result"]["data"]["state"], "running", "{fin_reply}");
+        let fin_stopped: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("fin stopped");
+        assert_eq!(fin_stopped["method"], "event/stopped", "{fin_stopped}");
+
+        rpc.send(r#"{"jsonrpc":"2.0","id":6,"method":"quit"}"#);
+        let (status, _) = rpc.finish();
+        assert!(status.success(), "{status}");
+    });
+}
+
+/// `thread --id <tid>` selects a thread by the thread id reported by `threads` and stops,
+/// while `thread <index>` keeps working (#668).
+#[test]
+fn thread_id_selects_by_thread_id_and_keeps_index_form()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("threads");
+        let mut ferros = Interactive::launch(&tag, &fixture, &[]);
+
+        let brk = ferros.send(&format!("break threads.rs:{}", fixture.marker_line("worker_body")));
+        assert!(brk.starts_with("breakpoint 1 at "), "{brk:?}");
+        let stop = ferros.send("continue");
+        assert!(stop.starts_with("stopped: breakpoint 1 at "), "{stop:?}");
+
+        let list = ferros.send("threads");
+        let entries: Vec<(usize, u64, bool)> = list
+            .lines()
+            .filter_map(|line| {
+                let selected = line.starts_with('*');
+                let rest = line.strip_prefix('*').or_else(|| line.strip_prefix(' '))?.trim();
+                let (index, after_index) = rest.split_once(" thread ")?;
+                Some((index.parse().ok()?, after_index.trim().parse().ok()?, selected))
+            })
+            .collect();
+        assert!(entries.len() >= 2, "expected at least 2 threads in:\n{list}");
+
+        let (other_idx, other_tid, _) = entries
+            .iter()
+            .copied()
+            .find(|&(_, _, selected)| !selected)
+            .expect("non-selected thread");
+        let (first_idx, first_tid, _) = entries[0];
+
+        let reply = ferros.send(&format!("thread --id {other_tid}"));
+        assert_eq!(reply, format!("selected thread {other_idx} (thread {other_tid})\n"));
+        let shown = ferros.send("thread");
+        assert_eq!(shown, format!("thread {other_idx} (thread {other_tid})\n"));
+
+        let by_index = ferros.send(&format!("thread {first_idx}"));
+        assert_eq!(by_index, format!("selected thread {first_idx} (thread {first_tid})\n"));
+
+        let _ = ferros.send("thread --id 999999999");
+        assert!(
+            ferros.stderr().contains("error: No thread with id 999999999\n"),
+            "stderr: {:?}",
+            ferros.stderr()
+        );
+
+        let (status, _) = ferros.finish();
+        // `thread --id 999999999` returned an error so batch/interactive exit status is 1.
+        assert_eq!(status.code(), Some(1), "{status}");
+    });
+}
+
+/// `ferros launch` and `ferros rpc launch` honor `--cwd <dir>` and repeatable `--env KEY=VALUE`
+/// (#668).
+#[test]
+fn launch_cwd_and_env_work_in_cli_and_rpc()
+{
+    run(|t| {
+        let dir = TempDir::new("launch-cwd");
+        let canonical_dir = std::fs::canonicalize(&dir.0).expect("canonicalize temp dir");
+        let dir_str = dir.0.display().to_string();
+        let fixture = fixture!("launch_env");
+        let tag = t.tag();
+
+        let cli_options = vec![
+            "--cwd",
+            &dir_str,
+            "--env",
+            "FERROS_TEST_A=alpha",
+            "--env",
+            "FERROS_TEST_B=x=y",
+        ];
+        let cli_run = transcript::launch_batch_with(
+            &tag,
+            &fixture,
+            &cli_options,
+            &["FERROS_TEST_A", "FERROS_TEST_B"],
+            &["continue"],
+            None,
+        );
+        assert!(cli_run.status.success(), "cli failed: {cli_run:?}");
+        assert!(
+            cli_run.stdout.contains(&format!("cwd={}\n", canonical_dir.display())),
+            "{}",
+            cli_run.stdout
+        );
+        assert!(cli_run.stdout.contains("env:FERROS_TEST_A=alpha\n"), "{}", cli_run.stdout);
+        assert!(cli_run.stdout.contains("env:FERROS_TEST_B=x=y\n"), "{}", cli_run.stdout);
+
+        let rpc_leading = vec!["rpc", "launch", "--cwd", &dir_str, "--env", "FERROS_RPC_VAR=from_rpc"];
+        let mut rpc = JsonSession::launch(tag, &fixture, &rpc_leading, &["FERROS_RPC_VAR"]);
+        let launched: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("launched");
+        assert_eq!(launched["method"], "event/launched", "{launched}");
+        rpc.send(r#"{"jsonrpc":"2.0","id":1,"method":"continue"}"#);
+
+        let mut output_text = String::new();
+        loop {
+            let msg: serde_json::Value = serde_json::from_str(&rpc.next_line()).expect("rpc message");
+            if msg["method"] == "event/output" && msg["params"]["stream"] == "stdout" {
+                if let Some(text) = msg["params"]["text"].as_str() {
+                    output_text.push_str(text);
+                }
+            } else if msg["method"] == "event/exited" {
+                break;
+            }
+        }
+        assert!(
+            output_text.contains(&format!("cwd={}\n", canonical_dir.display())),
+            "{output_text:?}"
+        );
+        assert!(output_text.contains("env:FERROS_RPC_VAR=from_rpc\n"), "{output_text:?}");
+
+        let (status, _) = rpc.finish();
+        assert!(status.success(), "{status}");
     });
 }

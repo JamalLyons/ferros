@@ -31,6 +31,7 @@ fn all_fixtures() -> Vec<Fixture>
         fixture!("hot_loop"),
         fixture!("join_worker"),
         fixture!("inlined_calls"),
+        fixture!("launch_env"),
         fixture!("long_jump"),
         fixture!("loop_counter"),
         fixture!("nested_calls"),

@@ -73,5 +73,5 @@ source_command!(Next, StepOver, &["next", "n"], "advance one source line, over c
     "next (alias: n)\n\nAdvance one source line, stepping over calls. Other threads run while the selected thread runs over a call, and stay suspended otherwise. A user breakpoint or other stop of any thread ends the step.");
 source_command!(Step, StepInto, &["step", "s"], "advance one source line, into calls",
     "step (alias: s)\n\nEnter calls with line information, stopping after the prologue. Skip calls without line information. Other threads run only while a call is skipped.");
-source_command!(Finish, StepOut, &["finish"], "run to the caller of the current frame",
-    "finish\n\nRun to the caller of the selected thread's current frame. Other threads run meanwhile. A user breakpoint or other stop of any thread ends the step.");
+source_command!(Finish, StepOut, &["finish", "fin"], "run to the caller of the current frame",
+    "finish (alias: fin)\n\nRun to the caller of the selected thread's current frame. Other threads run meanwhile. A user breakpoint or other stop of any thread ends the step.");

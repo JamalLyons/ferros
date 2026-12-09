@@ -19,16 +19,17 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ferros_core::Symbolication;
 use ferros_core::backend::{DetachMode, LaunchSpec, LoadedImage, StopEvent};
 use ferros_core::error::DebuggerError;
 #[cfg(any(doc, test, feature = "test-util"))]
 use ferros_core::session::Session;
 use ferros_core::session::{
     BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, ProcessOwnership,
-    SessionState,
+    SessionState, SourcePosition,
 };
-use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
-use ferros_core::values::{LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
+use ferros_core::types::{Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
+use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
 #[cfg(doc)]
 use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD, Requester};
@@ -90,6 +91,11 @@ pub struct ControllerOptions
     /// What the worker does with a breakpoint edit sent while a step it started still
     /// runs. Default [`StepEditPolicy::Hold`].
     pub step_edits: StepEditPolicy,
+    /// Depth and width limits for every request that renders values ([`Request::Locals`],
+    /// [`Request::Globals`], [`Request::Evaluate`], and the value-tree requests that make
+    /// nodes). [`Request::WithFormat`] overrides it for one request. Default
+    /// [`FormatOptions::default`].
+    pub format: FormatOptions,
 }
 
 /// What a [`Controller`] does with a breakpoint edit (set, delete, enable, disable, a
@@ -124,6 +130,7 @@ impl fmt::Debug for ControllerOptions
             .field("max_queued_output_bytes", &self.max_queued_output_bytes)
             .field("event_wake", &self.event_wake.as_ref().map(|_| ".."))
             .field("step_edits", &self.step_edits)
+            .field("format", &self.format)
             .finish()
     }
 }
@@ -139,6 +146,7 @@ impl Default for ControllerOptions
             max_queued_output_bytes: DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
             event_wake: None,
             step_edits: StepEditPolicy::Hold,
+            format: FormatOptions::default(),
         }
     }
 }
@@ -205,6 +213,14 @@ impl ControllerOptions
     pub fn step_edits(mut self, policy: StepEditPolicy) -> Self
     {
         self.step_edits = policy;
+        self
+    }
+
+    /// Set [`format`](Self::format).
+    #[must_use]
+    pub fn format(mut self, format: FormatOptions) -> Self
+    {
+        self.format = format;
         self
     }
 }
@@ -591,6 +607,42 @@ pub enum Request
         /// Bytes to read.
         len: usize,
     },
+    /// Write bytes at an address ([`Session::write_memory`]). Answered with
+    /// [`Response::Done`].
+    WriteMemory
+    {
+        /// First byte.
+        address: Address,
+        /// Bytes to write.
+        data: Vec<u8>,
+    },
+    /// Write the selected thread's registers ([`Session::write_registers`]). Answered
+    /// with [`Response::Done`].
+    WriteRegisters(Registers),
+    /// Write `thread`'s registers ([`Session::write_registers_for`]). Answered with
+    /// [`Response::Done`].
+    WriteThreadRegisters
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The registers to write.
+        registers: Registers,
+    },
+    /// The target's mapped memory regions ([`Session::memory_regions`]). Answered with
+    /// [`Response::MemoryRegions`].
+    MemoryRegions,
+    /// Keep every other thread suspended for the whole of a source step, or not
+    /// ([`Session::set_scheduler_locking`]). Answered with [`Response::Done`].
+    SetSchedulerLocking(bool),
+    /// Whether source steps keep every other thread suspended
+    /// ([`Session::scheduler_locking`]). Answered with [`Response::SchedulerLocking`].
+    SchedulerLocking,
+    /// The symbols at an address ([`Session::symbolicate`]). Answered with
+    /// [`Response::Symbolication`].
+    Symbolicate(Address),
+    /// The function and source line of an address ([`Session::source_position`]).
+    /// Answered with [`Response::SourcePosition`].
+    SourcePosition(Address),
     /// The loaded images ([`Session::images`]). Answered with [`Response::Images`].
     Images,
     /// The selected frame's arguments and locals, rendered. Answered with
@@ -673,6 +725,19 @@ pub enum Request
     /// Serve an inspection read ([`ReadRequest`]) and stamp its answer with the stop it
     /// was served in. Answered with [`Response::Stamped`].
     Stamped(ReadRequest),
+    /// Serve `request` rendering values with `format` instead of
+    /// [`ControllerOptions::format`]. Answered as `request` is. Only a request that
+    /// renders values may be wrapped: [`Request::Locals`], [`Request::Globals`],
+    /// [`Request::Evaluate`], [`Request::FrameNodes`], [`Request::StaticNodes`],
+    /// [`Request::EvaluateNode`], or a [`Request::Stamped`] of one of the last three;
+    /// any other is refused with [`DebuggerError::InvalidArgument`].
+    WithFormat
+    {
+        /// The limits for this request.
+        format: FormatOptions,
+        /// The request to serve.
+        request: Box<Request>,
+    },
     /// Run a task with the session ([`SessionTask`] lists what a task must not do).
     /// Answered with [`Response::Done`] after it ran. Only with the `test-util` feature.
     #[cfg(any(test, feature = "test-util"))]
@@ -822,6 +887,14 @@ pub enum Response
     Registers(Registers),
     /// Bytes read from memory.
     Memory(Vec<u8>),
+    /// The target's mapped memory regions.
+    MemoryRegions(Vec<MemoryRegion>),
+    /// Whether source steps keep every other thread suspended.
+    SchedulerLocking(bool),
+    /// The symbols at an address, or `None` when no loaded image has any there.
+    Symbolication(Option<Symbolication>),
+    /// The function and source line of an address.
+    SourcePosition(SourcePosition),
     /// The loaded images.
     Images(Vec<LoadedImage>),
     /// Rendered variables.

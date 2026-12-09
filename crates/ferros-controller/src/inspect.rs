@@ -47,7 +47,9 @@ pub enum ValueOrigin
 }
 
 /// A variable rendered as text on the controller thread
-/// ([`Session::format_variable`] with the default [`FormatOptions`]).
+/// ([`Session::format_variable`] with the request's [`FormatOptions`]:
+/// [`ControllerOptions::format`](super::ControllerOptions::format) unless
+/// [`Request::WithFormat`](super::Request::WithFormat) overrides it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedValue
 {
@@ -211,10 +213,10 @@ pub(super) fn update_breakpoint(
 }
 
 /// The selected frame's arguments and locals, rendered.
-pub(super) fn locals(session: &mut Session) -> Result<Vec<RenderedValue>>
+pub(super) fn locals(session: &mut Session, format: FormatOptions) -> Result<Vec<RenderedValue>>
 {
     let variables = session.selected_frame_variables()?;
-    let rendered = session.format_variables(&variables, FormatOptions::default());
+    let rendered = session.format_variables(&variables, format);
     Ok(variables
         .into_iter()
         .zip(rendered)
@@ -226,13 +228,13 @@ pub(super) fn locals(session: &mut Session) -> Result<Vec<RenderedValue>>
 }
 
 /// The main executable's statics whose name contains `filter`, rendered.
-pub(super) fn globals(session: &mut Session, filter: Option<&str>) -> Result<Vec<RenderedValue>>
+pub(super) fn globals(session: &mut Session, filter: Option<&str>, format: FormatOptions) -> Result<Vec<RenderedValue>>
 {
     let statics = session.statics(filter)?;
     Ok(statics
         .into_iter()
         .map(|found| {
-            let formatted = session.format_variable(&found.variable, FormatOptions::default());
+            let formatted = session.format_variable(&found.variable, format);
             let origin = ValueOrigin::Static {
                 address: found.address,
                 file_address: found.file_address,
@@ -245,7 +247,7 @@ pub(super) fn globals(session: &mut Session, filter: Option<&str>) -> Result<Vec
 
 /// Evaluate `path` from a local of the selected frame or, when none has its root's name,
 /// a static.
-pub(super) fn evaluate(session: &mut Session, path: &Path) -> Result<Evaluation>
+pub(super) fn evaluate(session: &mut Session, path: &Path, format: FormatOptions) -> Result<Evaluation>
 {
     let root = path.root();
     let variables = session.selected_frame_variables()?;
@@ -270,37 +272,53 @@ pub(super) fn evaluate(session: &mut Session, path: &Path) -> Result<Evaluation>
     } else {
         path.to_string()
     };
-    Ok(match session.format_path(&variable, path, FormatOptions::default()) {
+    Ok(match session.format_path(&variable, path, format) {
         Ok(formatted) => Evaluation::Value(RenderedValue::new(name, formatted, origin)),
         Err(error) => Evaluation::Invalid(error),
     })
 }
 
 /// Value-tree nodes for the arguments and locals of frame `index` of `thread`.
-pub(super) fn frame_nodes(session: &mut Session, thread: ThreadId, index: usize) -> Result<Vec<ValueNode>>
+pub(super) fn frame_nodes(
+    session: &mut Session,
+    thread: ThreadId,
+    index: usize,
+    format: FormatOptions,
+) -> Result<Vec<ValueNode>>
 {
     let variables = session.frame_variables_for(thread, index)?;
     variables
         .iter()
-        .map(|variable| session.variable_node(variable, FormatOptions::default()))
+        .map(|variable| session.variable_node(variable, format))
         .collect()
 }
 
 /// The total number of statics of the main executable and value-tree nodes for statics
 /// `start..start + count`, named by qualified name. Only that slice is read and built.
-pub(super) fn static_nodes(session: &mut Session, start: usize, count: usize) -> Result<(usize, Vec<ValueNode>)>
+pub(super) fn static_nodes(
+    session: &mut Session,
+    start: usize,
+    count: usize,
+    format: FormatOptions,
+) -> Result<(usize, Vec<ValueNode>)>
 {
     let (total, statics) = session.statics_page(start, count)?;
     let nodes = statics
         .iter()
-        .map(|found| session.variable_node(&found.variable, FormatOptions::default()))
+        .map(|found| session.variable_node(&found.variable, format))
         .collect::<Result<_>>()?;
     Ok((total, nodes))
 }
 
 /// Evaluate `path` to a node from a local of frame `index` of `thread` or, when none has
 /// its root's name, a static: the lookup [`evaluate`] does for the selected frame.
-pub(super) fn evaluate_node(session: &mut Session, thread: ThreadId, index: usize, path: &Path) -> Result<NodeEvaluation>
+pub(super) fn evaluate_node(
+    session: &mut Session,
+    thread: ThreadId,
+    index: usize,
+    path: &Path,
+    format: FormatOptions,
+) -> Result<NodeEvaluation>
 {
     let root = path.root();
     let variables = session.frame_variables_for(thread, index)?;
@@ -312,7 +330,7 @@ pub(super) fn evaluate_node(session: &mut Session, thread: ThreadId, index: usiz
         };
         found.variable
     };
-    Ok(match session.path_node(&variable, path, FormatOptions::default()) {
+    Ok(match session.path_node(&variable, path, format) {
         Ok(node) => NodeEvaluation::Value(node),
         Err(error) => NodeEvaluation::Invalid(error),
     })

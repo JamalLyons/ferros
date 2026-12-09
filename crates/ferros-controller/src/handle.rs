@@ -17,11 +17,14 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::{Duration, Instant};
 
+use ferros_core::Symbolication;
 use ferros_core::backend::{DetachMode, LoadedImage, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
-use ferros_core::session::{BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session};
-use ferros_core::types::{Address, FrameRegisters, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
-use ferros_core::values::{LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
+use ferros_core::session::{
+    BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session, SourcePosition,
+};
+use ferros_core::types::{Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
+use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
 use crate::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NodeEvaluation, ReadRequest, Released,
@@ -864,6 +867,100 @@ impl Requester
         }
     }
 
+    /// Write `data` at `address` ([`Request::WriteMemory`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn write_memory(&self, address: Address, data: Vec<u8>) -> Result<()>
+    {
+        self.done(Request::WriteMemory { address, data })
+    }
+
+    /// Write `registers` to the selected thread ([`Request::WriteRegisters`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn write_registers(&self, registers: Registers) -> Result<()>
+    {
+        self.done(Request::WriteRegisters(registers))
+    }
+
+    /// Write `registers` to `thread` ([`Request::WriteThreadRegisters`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn write_thread_registers(&self, thread: ThreadId, registers: Registers) -> Result<()>
+    {
+        self.done(Request::WriteThreadRegisters { thread, registers })
+    }
+
+    /// The target's mapped memory regions ([`Request::MemoryRegions`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn memory_regions(&self) -> Result<Vec<MemoryRegion>>
+    {
+        match self.request(Request::MemoryRegions)? {
+            Response::MemoryRegions(regions) => Ok(regions),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Keep every other thread suspended for the whole of a source step, or not
+    /// ([`Request::SetSchedulerLocking`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn set_scheduler_locking(&self, on: bool) -> Result<()>
+    {
+        self.done(Request::SetSchedulerLocking(on))
+    }
+
+    /// Whether source steps keep every other thread suspended
+    /// ([`Request::SchedulerLocking`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn scheduler_locking(&self) -> Result<bool>
+    {
+        match self.request(Request::SchedulerLocking)? {
+            Response::SchedulerLocking(on) => Ok(on),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The symbols at `address` ([`Request::Symbolicate`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn symbolicate(&self, address: Address) -> Result<Option<Symbolication>>
+    {
+        match self.request(Request::Symbolicate(address))? {
+            Response::Symbolication(symbolication) => Ok(symbolication),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// The function and source line of `address` ([`Request::SourcePosition`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn source_position(&self, address: Address) -> Result<SourcePosition>
+    {
+        match self.request(Request::SourcePosition(address))? {
+            Response::SourcePosition(position) => Ok(position),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// The loaded images ([`Request::Images`]).
     ///
     /// # Errors
@@ -906,6 +1003,23 @@ impl Requester
     pub fn evaluate(&self, path: Path) -> Result<Evaluation>
     {
         match self.request(Request::Evaluate(path))? {
+            Response::Evaluation(evaluation) => Ok(evaluation),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Evaluate `path` in the selected frame, rendering with `format` instead of
+    /// [`ControllerOptions::format`] ([`Request::WithFormat`] of [`Request::Evaluate`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error reading the frame's variables or the statics.
+    pub fn evaluate_with(&self, path: Path, format: FormatOptions) -> Result<Evaluation>
+    {
+        match self.request(Request::WithFormat {
+            format,
+            request: Box::new(Request::Evaluate(path)),
+        })? {
             Response::Evaluation(evaluation) => Ok(evaluation),
             other => Err(unexpected(&other)),
         }

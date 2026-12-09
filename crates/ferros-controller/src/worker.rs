@@ -18,6 +18,7 @@ use std::time::Instant;
 use ferros_core::backend::{CapturedStream, DetachMode, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{ProcessOwnership, Session, SessionState};
+use ferros_core::values::FormatOptions;
 
 use super::events::EventSender;
 use super::stdio::{OutputStream, Readers};
@@ -331,6 +332,13 @@ impl Worker
 
     fn serve(&mut self, request: Request) -> Result<Response>
     {
+        let format = self.options.format;
+        self.serve_with(request, format)
+    }
+
+    /// Serve one request, rendering any values with `format`.
+    fn serve_with(&mut self, request: Request, format: FormatOptions) -> Result<Response>
+    {
         match request {
             Request::Start(target) => self.start(target),
             Request::Relaunch => match self.target.clone() {
@@ -393,37 +401,81 @@ impl Worker
             Request::SelectedFrame => self.session.selected_stack_frame().map(Response::Frame),
             Request::Registers => self.session.read_registers().map(Response::Registers),
             Request::ReadMemory { address, len } => self.session.read_memory(address, len).map(Response::Memory),
+            request @ (Request::WriteMemory { .. }
+            | Request::WriteRegisters(_)
+            | Request::WriteThreadRegisters { .. }
+            | Request::MemoryRegions
+            | Request::SetSchedulerLocking(_)
+            | Request::SchedulerLocking
+            | Request::Symbolicate(_)
+            | Request::SourcePosition(_)) => self.serve_target(request),
             Request::Images => self.session.images().map(Response::Images),
-            Request::Locals => inspect::locals(&mut self.session).map(Response::Values),
-            Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref()).map(Response::Values),
-            Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path).map(Response::Evaluation),
+            Request::Locals => inspect::locals(&mut self.session, format).map(Response::Values),
+            Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref(), format).map(Response::Values),
+            Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path, format).map(Response::Evaluation),
             Request::StopDetails(event) => Ok(Response::StopDetails(inspect::stop_details(&mut self.session, &event))),
-            Request::StackTrace { thread, limit } => self.serve_read(ReadRequest::StackTrace { thread, limit }),
-            Request::ThreadRegisters(thread) => self.serve_read(ReadRequest::ThreadRegisters(thread)),
-            Request::FrameRegisters { thread, index } => self.serve_read(ReadRequest::FrameRegisters { thread, index }),
-            Request::FrameNodes { thread, index } => self.serve_read(ReadRequest::FrameNodes { thread, index }),
-            Request::StaticNodes { start, count } => self.serve_read(ReadRequest::StaticNodes { start, count }),
+            Request::StackTrace { thread, limit } => self.serve_read(format, ReadRequest::StackTrace { thread, limit }),
+            Request::ThreadRegisters(thread) => self.serve_read(format, ReadRequest::ThreadRegisters(thread)),
+            Request::FrameRegisters { thread, index } => {
+                self.serve_read(format, ReadRequest::FrameRegisters { thread, index })
+            }
+            Request::FrameNodes { thread, index } => self.serve_read(format, ReadRequest::FrameNodes { thread, index }),
+            Request::StaticNodes { start, count } => self.serve_read(format, ReadRequest::StaticNodes { start, count }),
             Request::ExpandValue { handle, start, count } => {
-                self.serve_read(ReadRequest::ExpandValue { handle, start, count })
+                self.serve_read(format, ReadRequest::ExpandValue { handle, start, count })
             }
             Request::EvaluateNode { thread, index, path } => {
-                self.serve_read(ReadRequest::EvaluateNode { thread, index, path })
+                self.serve_read(format, ReadRequest::EvaluateNode { thread, index, path })
             }
             Request::Stamped(read) => {
                 // A read never waits, so the generation after it is the one it saw.
-                let response = self.serve_read(read)?;
+                let response = self.serve_read(format, read)?;
                 Ok(Response::Stamped(super::Stamped {
                     value: Box::new(response),
                     stop_generation: self.session.stop_generation(),
                 }))
             }
+            Request::WithFormat { format, request } => self.serve_formatted(*request, format),
             #[cfg(any(test, feature = "test-util"))]
             Request::WithSession(task) => self.run_task(task),
         }
     }
 
+    /// Serve `request`, which must render values ([`Request::WithFormat`]), with `format`.
+    fn serve_formatted(&mut self, request: Request, format: FormatOptions) -> Result<Response>
+    {
+        if !renders_values(&request) {
+            return Err(DebuggerError::InvalidArgument(format!(
+                "a format applies only to a request that renders values, not {request:?}"
+            )));
+        }
+        self.serve_with(request, format)
+    }
+
+    /// Serve a write to the target's memory or registers, a memory-region, symbol or
+    /// source-position lookup, or a scheduler-locking request.
+    fn serve_target(&mut self, request: Request) -> Result<Response>
+    {
+        match request {
+            Request::WriteMemory { address, data } => self.session.write_memory(address, &data).map(|()| Response::Done),
+            Request::WriteRegisters(registers) => self.session.write_registers(&registers).map(|()| Response::Done),
+            Request::WriteThreadRegisters { thread, registers } => {
+                self.session.write_registers_for(thread, &registers).map(|()| Response::Done)
+            }
+            Request::MemoryRegions => self.session.memory_regions().map(Response::MemoryRegions),
+            Request::SetSchedulerLocking(on) => {
+                self.session.set_scheduler_locking(on);
+                Ok(Response::Done)
+            }
+            Request::SchedulerLocking => Ok(Response::SchedulerLocking(self.session.scheduler_locking())),
+            Request::Symbolicate(address) => self.session.symbolicate(address).map(Response::Symbolication),
+            Request::SourcePosition(address) => self.session.source_position(address).map(Response::SourcePosition),
+            other => unreachable!("not a target request: {other:?}"),
+        }
+    }
+
     /// Serve an inspection read ([`ReadRequest`]).
-    fn serve_read(&mut self, read: ReadRequest) -> Result<Response>
+    fn serve_read(&mut self, format: FormatOptions, read: ReadRequest) -> Result<Response>
     {
         match read {
             ReadRequest::StackTrace { thread, limit } => self
@@ -435,15 +487,15 @@ impl Worker
                 self.session.frame_registers_for(thread, index).map(Response::FrameRegisters)
             }
             ReadRequest::FrameNodes { thread, index } => {
-                inspect::frame_nodes(&mut self.session, thread, index).map(Response::ValueNodes)
+                inspect::frame_nodes(&mut self.session, thread, index, format).map(Response::ValueNodes)
             }
-            ReadRequest::StaticNodes { start, count } => inspect::static_nodes(&mut self.session, start, count)
+            ReadRequest::StaticNodes { start, count } => inspect::static_nodes(&mut self.session, start, count, format)
                 .map(|(total, nodes)| Response::StaticNodes { total, nodes }),
             ReadRequest::ExpandValue { handle, start, count } => {
                 self.session.expand_value(handle, start, count).map(Response::ValueNodes)
             }
             ReadRequest::EvaluateNode { thread, index, path } => {
-                inspect::evaluate_node(&mut self.session, thread, index, &path).map(Response::NodeEvaluation)
+                inspect::evaluate_node(&mut self.session, thread, index, &path, format).map(Response::NodeEvaluation)
             }
         }
     }
@@ -743,6 +795,23 @@ fn is_step(mode: ResumeMode) -> bool
             | ResumeMode::StepOverThread(_)
             | ResumeMode::StepIntoThread(_)
             | ResumeMode::StepOutThread(_)
+    )
+}
+
+/// Whether `request` renders values, so [`Request::WithFormat`] may wrap it.
+fn renders_values(request: &Request) -> bool
+{
+    matches!(
+        request,
+        Request::Locals
+            | Request::Globals(_)
+            | Request::Evaluate(_)
+            | Request::FrameNodes { .. }
+            | Request::StaticNodes { .. }
+            | Request::EvaluateNode { .. }
+            | Request::Stamped(
+                ReadRequest::FrameNodes { .. } | ReadRequest::StaticNodes { .. } | ReadRequest::EvaluateNode { .. },
+            )
     )
 }
 

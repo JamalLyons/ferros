@@ -234,7 +234,7 @@ impl ReplCommand for Detach
          something sends it SIGCONT (for example 'kill -CONT <pid>'); a program launched by the CLI \
          shares ferros's session and would be ended by a hangup once ferros exits, so --suspended is \
          refused for it. A launched program whose output ferros captured (--json, rpc, \
-         --capture-output) loses that pipe when ferros exits: its next write fails."
+         --capture-output) keeps writing after ferros exits: its output is read and discarded."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult

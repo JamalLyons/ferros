@@ -662,6 +662,7 @@ impl StdioCapture for MemoryCapture
                 probe: None,
             },
             launch_guard: Box::new(()),
+            handoff: None,
         })
     }
 }
@@ -784,6 +785,7 @@ impl StdioCapture for DetachedThenFresh
                 probe: None,
             },
             launch_guard: Box::new(()),
+            handoff: None,
         })
     }
 }
@@ -1034,6 +1036,7 @@ impl StdioCapture for PipeCapture
             stdout: stdout.stream("/capture/stdout"),
             stderr: stderr.stream("/capture/stderr"),
             launch_guard: Box::new(()),
+            handoff: None,
         })
     }
 }

@@ -499,6 +499,10 @@ pub fn process_group(pid: ferros_core::ProcessId) -> std::io::Result<ferros_core
 /// closes every other inherited descriptor; dropping `launch_guard` then leaves the child
 /// as the sole writer.
 ///
+/// When the debugger detaches the program, its [`OutputHandoff`](ferros_core::backend::OutputHandoff)
+/// hands each pipe to a `/bin/cat` that outlives the debugger (`PipeHandoff`), so the
+/// program's writes do not fail with `SIGPIPE` once the debugger exits.
+///
 /// Unlike macOS named FIFOs—where `poll` and `kqueue` `EVFILT_READ` can miss wakeups
 /// while a writer is blocked in a large write—anonymous pipes wake `poll` reliably, so no
 /// polling timer is needed (0 Hz idle wakeup rate).
@@ -545,18 +549,135 @@ impl PipeProbe
 {
     fn of(reader: &std::io::PipeReader, wakeups: std::sync::Arc<std::sync::atomic::AtomicU64>) -> std::io::Result<Self>
     {
-        use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+        Ok(Self {
+            fd: duplicate_above_stdio(reader)?,
+            wakeups,
+        })
+    }
+}
 
-        // Keep the probe's duplicate above 2 so a closed standard descriptor in the
-        // debugger stays closed and is not inherited by a launched child.
-        // SAFETY: F_DUPFD_CLOEXEC duplicates an open descriptor we own; the result is new.
-        let fd = unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
-        if fd < 0 {
-            return Err(Error::last_os_error());
+/// A close-on-exec duplicate of `fd`, above descriptor 2, so a closed standard
+/// descriptor in the debugger stays closed and is not inherited by a launched child.
+fn duplicate_above_stdio(fd: &impl std::os::fd::AsRawFd) -> std::io::Result<std::os::fd::OwnedFd>
+{
+    use std::os::fd::{FromRawFd as _, OwnedFd};
+
+    // SAFETY: F_DUPFD_CLOEXEC duplicates an open descriptor the caller holds; the result is new.
+    let duplicate = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
+    if duplicate < 0 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: `duplicate` is a freshly duplicated descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(duplicate) })
+}
+
+/// Program that reads a detached launch's captured stream once the debugger is gone.
+const DRAINER: &str = "/bin/cat";
+
+/// The [`OutputHandoff`](ferros_core::backend::OutputHandoff) of a [`PipeCapture`]
+/// launch: duplicates of both pipes' read ends.
+///
+/// [`hand_off`](ferros_core::backend::OutputHandoff::hand_off) spawns one `/bin/cat` per
+/// pipe with that read end as its stdin and `/dev/null` as stdout and stderr, in a
+/// process group of its own. Each reads and discards until every writer has closed (the
+/// detached program and its descendants), then exits, so the program's writes never
+/// meet a pipe without a reader, whether or not the debugger still runs (issue #749). A
+/// thread reaps each drainer while the debugger runs; after it exits, launchd does.
+struct PipeHandoff
+{
+    readers: [std::os::fd::OwnedFd; 2],
+}
+
+impl ferros_core::backend::OutputHandoff for PipeHandoff
+{
+    fn hand_off(self: Box<Self>) -> std::io::Result<()>
+    {
+        for reader in &self.readers {
+            let pid = spawn_drainer(reader)?;
+            let reaper = std::thread::Builder::new()
+                .name("ferros-drainer-reap".to_owned())
+                .spawn(move || {
+                    let mut status = 0;
+                    // SAFETY: `pid` is this process's own child, waited for only here.
+                    while unsafe { libc::waitpid(pid, &raw mut status, 0) } < 0
+                        && Error::last_os_error().kind() == ErrorKind::Interrupted
+                    {}
+                });
+            if let Err(error) = reaper {
+                // The drainer still runs; it stays a zombie until the debugger exits.
+                tracing::warn!("cannot start the thread that reaps output drainer {pid}: {error}");
+            }
         }
-        // SAFETY: `fd` is a freshly duplicated descriptor that nothing else owns.
-        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-        Ok(Self { fd, wakeups })
+        // Dropping `self` closes the debugger's duplicates; the drainers hold their own.
+        Ok(())
+    }
+}
+
+/// Start [`DRAINER`] reading `reader` (see [`PipeHandoff`]); returns its pid.
+fn spawn_drainer(reader: &std::os::fd::OwnedFd) -> std::io::Result<libc::pid_t>
+{
+    use std::os::fd::AsRawFd as _;
+
+    let path = CString::new(DRAINER).map_err(Error::other)?;
+    let null = CString::new("/dev/null").map_err(Error::other)?;
+    let argv = [path.as_ptr(), ptr::null()];
+    let envp = [ptr::null()];
+    let failure = |what: &str, result: c_int| {
+        let error = Error::from_raw_os_error(result);
+        Error::new(error.kind(), format!("output drainer: {what}: {error}"))
+    };
+    let check = |what: &str, result: c_int| if result == 0 { Ok(()) } else { Err(failure(what, result)) };
+    // SAFETY: `attr` and `actions` are initialized before use and forgotten on init
+    // failure, so `Drop` only destroys initialized handles; `path`, `null`, `argv` and
+    // `envp` outlive the `posix_spawn` call, and `argv` and `envp` are NULL-terminated.
+    unsafe {
+        let mut attr = SpawnAttr(std::mem::zeroed());
+        let result = ffi::posix_spawnattr_init(&mut attr.0);
+        if result != 0 {
+            std::mem::forget(attr);
+            return Err(failure("initialize spawn attributes", result));
+        }
+        // Only fds 0-2, a group of its own (not stopped or hung up with the debugger's),
+        // default signal actions and an empty mask.
+        let mut every = std::mem::zeroed::<libc::sigset_t>();
+        let mut none = std::mem::zeroed::<libc::sigset_t>();
+        libc::sigfillset(&mut every);
+        libc::sigemptyset(&mut none);
+        check(
+            "reset signal actions",
+            libc::posix_spawnattr_setsigdefault(&mut attr.0, &every),
+        )?;
+        check("clear the signal mask", libc::posix_spawnattr_setsigmask(&mut attr.0, &none))?;
+        check("set process group", ffi::posix_spawnattr_setpgroup(&mut attr.0, 0))?;
+        let flags = ffi::spawn_flags::POSIX_SPAWN_CLOEXEC_DEFAULT
+            | ffi::spawn_flags::POSIX_SPAWN_SETPGROUP
+            | ffi::spawn_flags::POSIX_SPAWN_SETSIGDEF
+            | ffi::spawn_flags::POSIX_SPAWN_SETSIGMASK;
+        check("set spawn flags", ffi::posix_spawnattr_setflags(&mut attr.0, flags))?;
+
+        let mut actions = FileActions(std::mem::zeroed());
+        let result = libc::posix_spawn_file_actions_init(&mut actions.0);
+        if result != 0 {
+            std::mem::forget(actions);
+            return Err(failure("initialize file actions", result));
+        }
+        // `reader` is above 2, so `adddup2` always clears close-on-exec on stdin.
+        check(
+            "connect stdin",
+            libc::posix_spawn_file_actions_adddup2(&mut actions.0, reader.as_raw_fd(), libc::STDIN_FILENO),
+        )?;
+        for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            check(
+                "connect /dev/null",
+                libc::posix_spawn_file_actions_addopen(&mut actions.0, fd, null.as_ptr(), libc::O_WRONLY, 0),
+            )?;
+        }
+        let mut pid: libc::pid_t = 0;
+        check(
+            "spawn /bin/cat",
+            ffi::posix_spawn(&mut pid, path.as_ptr(), &actions.0, &attr.0, argv.as_ptr(), envp.as_ptr()),
+        )?;
+        Ok(pid)
     }
 }
 
@@ -658,6 +779,9 @@ impl ferros_core::backend::StdioCapture for PipeCapture
         let stderr_writer = above_stdio(stderr_writer)?;
         let stdout_probe = PipeProbe::of(&stdout_reader, self.wakeups.0.clone())?;
         let stderr_probe = PipeProbe::of(&stderr_reader, self.wakeups.0.clone())?;
+        let handoff = PipeHandoff {
+            readers: [duplicate_above_stdio(&stdout_reader)?, duplicate_above_stdio(&stderr_reader)?],
+        };
         let stdout_spec = StdioSpec::Descriptor(stdout_writer.as_raw_fd());
         let stderr_spec = StdioSpec::Descriptor(stderr_writer.as_raw_fd());
         Ok(CaptureEndpoints {
@@ -672,6 +796,7 @@ impl ferros_core::backend::StdioCapture for PipeCapture
                 probe: Some(Box::new(stderr_probe)),
             },
             launch_guard: Box::new([stdout_writer, stderr_writer]),
+            handoff: Some(Box::new(handoff)),
         })
     }
 }

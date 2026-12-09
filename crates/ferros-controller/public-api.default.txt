@@ -31,6 +31,7 @@ pub use ferros_controller::MAX_PAGE
 pub use ferros_controller::MemoryPermissions
 pub use ferros_controller::MemoryRegion
 pub use ferros_controller::MemoryRegionId
+pub use ferros_controller::OutputHandoff
 pub use ferros_controller::Path
 pub use ferros_controller::PathError
 pub use ferros_controller::ProcessGroup

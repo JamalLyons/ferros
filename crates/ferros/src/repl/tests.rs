@@ -938,6 +938,7 @@ fn wait_for_stop_prints_output_dropped_notice()
                     probe: None,
                 },
                 launch_guard: Box::new(()),
+                handoff: None,
             })
         }
     }

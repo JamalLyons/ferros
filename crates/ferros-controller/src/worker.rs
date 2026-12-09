@@ -15,7 +15,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Instant;
 
-use ferros_core::backend::{CapturedStream, DetachMode, StdioCapture, StopEvent};
+use ferros_core::backend::{CapturedStream, DetachMode, OutputHandoff, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{ProcessOwnership, Session, SessionState};
 use ferros_core::values::FormatOptions;
@@ -74,6 +74,9 @@ pub(super) struct Worker
     /// Captured streams whose reader threads failed to spawn; kept alive so the
     /// program's pipe read ends stay open instead of failing writes with `EPIPE`.
     held_streams: Vec<CapturedStream>,
+    /// Keeps the last captured launch's streams read after the debugger exits, should
+    /// that launch be detached; dropped once the program ended or another one started.
+    handoff: Option<Box<dyn OutputHandoff>>,
     /// Test-only seam: force spawning the reader thread for this stream to fail.
     #[cfg(any(test, feature = "test-util"))]
     fail_reader_spawn: Option<OutputStream>,
@@ -116,6 +119,7 @@ impl Worker
             readers: None,
             lingering: None,
             held_streams: Vec::new(),
+            handoff: None,
             #[cfg(any(test, feature = "test-util"))]
             fail_reader_spawn,
         }
@@ -532,6 +536,7 @@ impl Worker
     fn drain_output(&mut self)
     {
         self.held_streams.clear();
+        self.handoff = None;
         if let Some(readers) = self.readers.take() {
             self.lingering = readers.drain(self.options.output_drain_timeout);
         }
@@ -548,9 +553,15 @@ impl Worker
 
     /// Stop publishing the captured output of a detached program without waiting for it:
     /// it keeps its streams open. The readers go on reading (and discarding) until end
-    /// of file, so the program's writes do not fail.
+    /// of file, and the platform's [`OutputHandoff`] keeps the streams read once this
+    /// process exits, so the program's writes do not fail.
     fn abandon_output(&mut self)
     {
+        if let Some(handoff) = self.handoff.take()
+            && let Err(error) = handoff.hand_off()
+        {
+            tracing::warn!("cannot keep the detached program's output read: {error}; its writes fail once ferros exits");
+        }
         self.readers = None;
         self.lingering = None;
     }
@@ -573,6 +584,7 @@ impl Worker
         // carry after that is not this launch's: those readers are abandoned.
         self.drain_output();
         self.lingering = None;
+        self.handoff = endpoints.handoff;
         let streams = [
             (OutputStream::Stdout, endpoints.stdout),
             (OutputStream::Stderr, endpoints.stderr),
@@ -606,6 +618,7 @@ impl Worker
                 self.readers = None;
                 self.lingering = None;
                 self.held_streams.clear();
+                self.handoff = None;
                 *pid
             }
         };

@@ -146,6 +146,7 @@ pub ferros_core::backend::ThreadAction::Continue
 pub ferros_core::backend::ThreadAction::Step
 pub ferros_core::backend::ThreadAction::Suspend
 pub struct ferros_core::backend::CaptureEndpoints
+pub ferros_core::backend::CaptureEndpoints::handoff: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::OutputHandoff>>
 pub ferros_core::backend::CaptureEndpoints::launch_guard: alloc::boxed::Box<dyn core::marker::Send>
 pub ferros_core::backend::CaptureEndpoints::stderr: ferros_core::CapturedStream
 pub ferros_core::backend::CaptureEndpoints::stdout: ferros_core::CapturedStream
@@ -215,6 +216,8 @@ pub fn ferros_core::backend::Backend::threads(&mut self) -> ferros_core::Backend
 pub fn ferros_core::backend::Backend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::Backend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
 pub fn ferros_core::backend::Backend::write_registers(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::BackendResult<()>
+pub trait ferros_core::backend::OutputHandoff: core::marker::Send
+pub fn ferros_core::backend::OutputHandoff::hand_off(alloc::boxed::Box<Self>) -> core::io::error::Result<()>
 pub trait ferros_core::backend::StdioCapture: core::marker::Send
 pub fn ferros_core::backend::StdioCapture::open(&mut self) -> core::io::error::Result<ferros_core::CaptureEndpoints>
 pub trait ferros_core::backend::StreamProbe: core::marker::Send + core::marker::Sync
@@ -1460,6 +1463,7 @@ pub fn ferros_core::BuildId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::
 impl core::fmt::Display for ferros_core::BuildId
 pub fn ferros_core::BuildId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_core::CaptureEndpoints
+pub ferros_core::CaptureEndpoints::handoff: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::OutputHandoff>>
 pub ferros_core::CaptureEndpoints::launch_guard: alloc::boxed::Box<dyn core::marker::Send>
 pub ferros_core::CaptureEndpoints::stderr: ferros_core::CapturedStream
 pub ferros_core::CaptureEndpoints::stdout: ferros_core::CapturedStream

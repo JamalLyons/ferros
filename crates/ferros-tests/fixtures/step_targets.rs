@@ -8,11 +8,12 @@
 //! - A closure defined in `<Gate<'>'>>::run` and called through `&dyn Fn` (marker
 //!   `call_closure`, first line in the callee `in_closure`).
 //!
-//! It also holds a call line with two breakpoint locations (issue #580): in `with_owner`,
+//! It also holds a call line with two line-table statements (issue #580): in `with_owner`,
 //! the call of `add` (marker `call_add`, first line in the callee `in_add`, next line
 //! `after_add`) passes two struct-field loads while a `String` that needs dropping is live.
-//! A debug build gives that line one row run before the call and another after the
-//! unwind-cleanup block, so a `file:line` breakpoint there resolves to two addresses.
+//! A debug build gives that line one `is_stmt` row run before the call and another after
+//! the unwind-cleanup block, in the same function; a `file:line` breakpoint there resolves
+//! to the first only (issue #766).
 
 trait Bump
 {

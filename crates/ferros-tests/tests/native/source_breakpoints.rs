@@ -349,6 +349,34 @@ fn line_breakpoints_resolve_through_inlined_call_sites()
     });
 }
 
+/// Issue #766: a line with two `is_stmt` rows in one function (`step_targets`' call line
+/// `call_add`, one before the call and one after it returns) gets one site, at the first,
+/// and stops once before the program runs to exit.
+#[test]
+fn line_with_two_statement_rows_in_one_function_stops_once()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        let line = fixture.marker_line("call_add");
+        let id = set(&mut d, at_marker(&fixture, "call_add"));
+        let resolved = sites(&d, id);
+        assert_eq!(resolved.len(), 1, "expected one site, got {resolved:?}");
+        assert_eq!(resolved[0].position.line, Some(line), "{resolved:?}");
+
+        let hit = continue_to_hit(&mut d);
+        assert_eq!(hit.id, id);
+        assert_eq!(hit.site.position.line, Some(line), "{hit:?}");
+
+        d.resume().expect("resume to exit");
+        let end = d.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
+        assert!(
+            matches!(end, StopEvent::Exited { code: 0 }),
+            "a second stop on the line: {end:?}"
+        );
+    });
+}
+
 /// The file a breakpoint resolved to is exactly the file its stop reports, and equals the
 /// spelling of the line index (`line_addresses`). AC8.
 #[test]

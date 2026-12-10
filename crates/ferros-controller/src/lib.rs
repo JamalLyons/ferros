@@ -54,7 +54,11 @@
 //!
 //! ## Events
 //!
-//! Every successful resume publishes [`ControllerEvent::Continued`]. The worker then
+//! [`Controller::start`](Requester::start) and [`Controller::relaunch`](Requester::relaunch) publish nothing: when they return,
+//! the process is stopped at entry ([`Status::at_entry`]) and the event queue holds no
+//! [`ControllerEvent::Stopped`] for that stop. A front end sets its breakpoints and
+//! resumes; it does not wait for an event first, which would never come. Every
+//! successful resume publishes [`ControllerEvent::Continued`]. The worker then
 //! publishes one of [`ControllerEvent::Stopped`], [`ControllerEvent::Exited`] or
 //! [`ControllerEvent::WaitFailed`] for that run, unless a [`Request::Kill`] ends it first.
 //! A [`Request::Kill`] always publishes its own [`ControllerEvent::Exited`]. Events stay queued until the handle reads them; a front end

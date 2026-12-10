@@ -86,7 +86,9 @@ pub struct ControllerOptions
     /// queue's lock, so it may safely signal another thread or call
     /// [`Controller::drain_events`], but should stay fast and non-blocking because it
     /// runs on the worker or stdio reader thread. Can also be replaced or cleared after
-    /// spawn with [`Controller::set_event_wake`].
+    /// spawn with [`Controller::set_event_wake`]. It is not called for the stop at entry
+    /// after [`Controller::start`](Requester::start), which publishes no event: the process is already
+    /// stopped when `start` returns, so a loop resumes it first instead of waiting.
     pub event_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     /// What the worker does with a breakpoint edit sent while a step it started still
     /// runs. Default [`StepEditPolicy::Hold`].
@@ -465,10 +467,12 @@ impl fmt::Debug for SessionTask
 #[non_exhaustive]
 pub enum Request
 {
-    /// Launch or attach. Answered with [`Response::Started`].
+    /// Launch or attach. Answered with [`Response::Started`] once the process is stopped
+    /// at entry ([`Status::at_entry`]); that stop publishes no [`ControllerEvent`].
     Start(Target),
     /// Launch the [`Target::Launch`] program again after it ended. Answered with
-    /// [`Response::Started`].
+    /// [`Response::Started`] once the new process is stopped at entry; like
+    /// [`Request::Start`], that stop publishes no [`ControllerEvent`].
     Relaunch,
     /// Let the stopped program run. Answered with [`Response::Resumed`] once it runs;
     /// its stop is published as an event.

@@ -191,6 +191,42 @@ fn a_step_resumes_the_thread_and_publishes_its_stop()
     ));
 }
 
+/// `start` and `relaunch` leave the process stopped at entry and publish nothing, not
+/// even a wake (issue #768): the first events are the first resume's.
+#[test]
+fn start_and_relaunch_publish_no_event_for_the_stop_at_entry()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&wakes);
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn(
+        session,
+        ControllerOptions::new()
+            .wait_slice(Duration::from_millis(5))
+            .event_wake(move || {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }),
+    )
+    .expect("spawn");
+
+    controller.start(launch()).expect("launch");
+    let status = controller.status().expect("status");
+    assert!(status.at_entry);
+    assert_eq!(status.state, SessionState::Stopped);
+    assert!(controller.drain_events().is_empty());
+    assert_eq!(wakes.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    controller.resume(ResumeMode::Continue).expect("resume");
+    assert!(matches!(next(&controller), ControllerEvent::Continued { thread: None }));
+    assert!(matches!(next(&controller), ControllerEvent::Exited(_)));
+
+    controller.relaunch().expect("relaunch");
+    assert!(controller.status().expect("status").at_entry);
+    assert!(controller.drain_events().is_empty());
+}
+
 #[test]
 fn a_failed_resume_publishes_nothing()
 {

@@ -7,7 +7,7 @@ expression: screen
 │ dx_demo::main                                                                                │┃▾ point  Point { x: 3, y: 4 }                                 ┃
 │ at 0x0000000000001000                                                                        │┃    x    3                                                    ┃
 │                                                                                              │┃    y    4                                                    ┃
-│ no source for this frame (cannot read src/main.rs)                                           │┃▾ items  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15┃
+│ no source for this frame (cannot read src/main.rs)                                           │┃▾ items  [u8; 1000]  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12┃
 │ :frame / u to a frame with source                                                            │┃    [0]  0                                                    ┃
 │                                                                                              │┃    [1]  1                                                    ┃
 │                                                                                              │┃    [2]  2                                                    ┃

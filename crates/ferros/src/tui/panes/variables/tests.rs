@@ -178,6 +178,31 @@ fn an_unavailable_value_shows_its_reason_dim()
 }
 
 #[test]
+fn a_row_with_children_shows_its_short_type_and_the_detail_line_the_full_one()
+{
+    const FULL: &str = "alloc::vec::Vec<u8, alloc::alloc::Global>";
+    let mut nodes = value_nodes();
+    let items = nodes.iter_mut().find(|node| node.name == "items").expect("items");
+    items.type_name = Some(FULL.to_owned());
+    let mut state = AppState::new("launched process 4242");
+    state.update(stop_with(1, nodes));
+    state.update(key(KeyCode::Char('2')));
+    state.update(key(KeyCode::Char('G')));
+    let buffer = render(&state, 80, 24);
+    let at = find(&buffer, "Vec<u8>  [0, 1").expect("the short type is on the row");
+    assert_style(&buffer, at, 7, state.theme.style(Role::Dim));
+    let screen = text(&render(&state, 200, 50));
+    assert!(screen.contains(FULL), "the detail line has the full name:\n{screen}");
+    // A struct's text names its type, so the row does not repeat it.
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("▸ point") && line.contains("  Point { x: 3, y: 4 }")),
+        "{screen}"
+    );
+}
+
+#[test]
 fn snapshot_variables_expanded()
 {
     let mut state = focused();

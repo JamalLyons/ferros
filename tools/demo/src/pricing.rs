@@ -7,20 +7,26 @@ use rayon::prelude::*;
 pub type Money = i64;
 
 #[derive(Debug, Clone)]
-pub enum Customer {
+pub enum Customer
+{
     Retail,
-    Wholesale { tier: u8 },
+    Wholesale
+    {
+        tier: u8,
+    },
 }
 
 #[derive(Debug, Clone)]
-pub struct Item {
+pub struct Item
+{
     pub sku: String,
     pub qty: i32,
     pub unit: Money,
 }
 
 #[derive(Debug, Clone)]
-pub struct Order {
+pub struct Order
+{
     pub id: u32,
     pub customer: Customer,
     pub items: Vec<Item>,
@@ -29,13 +35,15 @@ pub struct Order {
 
 /// Price every order in parallel with rayon.
 #[inline(never)]
-pub fn price_all(orders: &[Order], prices: &HashMap<String, Money>) -> Money {
+pub fn price_all(orders: &[Order], prices: &HashMap<String, Money>) -> Money
+{
     orders.par_iter().map(|order| price_order(order, prices)).sum()
 }
 
 /// Price a single order, validating item quantities and applying any tier discount.
 #[inline(never)]
-pub fn price_order(order: &Order, prices: &HashMap<String, Money>) -> Money {
+pub fn price_order(order: &Order, prices: &HashMap<String, Money>) -> Money
+{
     let mut subtotal: Money = 0;
     for item in &order.items {
         assert!(
@@ -51,13 +59,15 @@ pub fn price_order(order: &Order, prices: &HashMap<String, Money>) -> Money {
     let note = order.notes.as_deref().unwrap_or("-");
     let label = format!("order #{} ({} items, {note})", order.id, order.items.len());
     let total = apply_discount(subtotal, &order.customer);
-    black_box(&label); // order total
+    black_box(&label);
+    black_box(total); // order total
     total
 }
 
 /// Apply a wholesale tier discount (5% per tier, capped at 20%).
 #[inline(always)]
-pub fn apply_discount(subtotal: Money, customer: &Customer) -> Money {
+pub fn apply_discount(subtotal: Money, customer: &Customer) -> Money
+{
     let pct = match customer {
         Customer::Retail => 0,
         Customer::Wholesale { tier } => {

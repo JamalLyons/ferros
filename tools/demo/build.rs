@@ -1,9 +1,8 @@
 //! Builds a fallback `libshipyard_tax.dylib` from `tax/src/lib.rs` into `OUT_DIR`.
 //!
-//! `cargo build` builds both workspace members (putting `libshipyard_tax.dylib` next to
-//! `shipyard`), while `cargo run` builds only the binary package; the fallback ensures
-//! `cargo run --manifest-path tools/demo/Cargo.toml -- tools/demo/orders.csv` finds the
-//! plugin even on a clean target directory.
+//! `cargo build` also puts `libshipyard_tax.dylib` next to `shipyard`, but a copy of the
+//! binary run from elsewhere (such as the signed runner copy) has no sibling plugin; the
+//! fallback lets it find one anyway. `find_tax_plugin` loads the newer of the two.
 
 use std::env;
 use std::path::PathBuf;

@@ -39,8 +39,7 @@ Function breakpoints in the recording tape use function names (`price_order`, `a
 
 ## Plugin resolution
 
-`shipyard` looks for `libshipyard_tax.dylib` in order:
+`shipyard` loads `$SHIPYARD_TAX_PLUGIN` when it is set. Otherwise it loads the newer of:
 
-1. `$SHIPYARD_TAX_PLUGIN` (if set)
-2. Next to the `shipyard` executable (`target/debug/libshipyard_tax.dylib`, built by `cargo build`)
-3. The `OUT_DIR` fallback built by `build.rs` (so `cargo run` works even on a clean `target/` directory)
+- the copy next to the `shipyard` executable (`target/debug/libshipyard_tax.dylib`, built by `cargo build`)
+- the copy `build.rs` compiles into `OUT_DIR`, which a binary copied or run from elsewhere still finds

@@ -10,6 +10,7 @@ use ferros_controller::{
 };
 
 use super::super::msg::StopSnapshot;
+use super::super::ring::OutputRing;
 
 /// Where the program is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,6 +55,8 @@ pub struct Model
     pub breakpoints: Vec<LogicalBreakpoint>,
     /// Every thread.
     pub threads: Vec<ThreadId>,
+    /// Captured program output, logpoint lines and dropped markers.
+    pub output: OutputRing,
 }
 
 impl Model

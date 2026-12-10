@@ -30,6 +30,8 @@ mod keymap;
 mod layout;
 mod msg;
 mod pane;
+mod panes;
+mod ring;
 mod state;
 mod terminal;
 #[cfg(test)]

@@ -39,6 +39,14 @@
 //!   [`native_capturing`], and [`native_session`] return
 //!   [`DebuggerError::Backend`]`(`[`BackendError::Unsupported`]`(_))`, and
 //!   [`native_stdio_capture`] returns [`io::ErrorKind::Unsupported`].
+//!
+//! ## Recording a trace
+//!
+//! The constructors here do not read `FERROS_RECORD_TRACE`; only the `ferros` CLI does.
+//! To record a JSONL backend trace for a bug report, wrap the platform backend in
+//! `ferros_core::backend::record::RecordingBackend` (`ferros-core`'s `record` feature),
+//! build the [`Session`] yourself, and pass it to [`Controller::spawn`]. The crate README
+//! shows how.
 
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]

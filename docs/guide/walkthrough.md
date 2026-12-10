@@ -1,6 +1,6 @@
 ---
 title: Walkthrough
-description: A complete debugging session on macOS arm64, from a small example through breakpoints, stepping, values, logpoints, and stopping on a panic.
+description: A complete debugging session on macOS arm64, from a small example through breakpoints, conditions, stepping, values, logpoints, and stopping on a panic.
 ---
 
 This page walks through a complete debugging session. You build a small Rust program, stop it at a breakpoint, step through it, and read its variables.
@@ -497,6 +497,90 @@ links, rather than `dlopen`s, behaves alike: at the entry stop the loader has no
 it yet, so a breakpoint in it is pending until it is. Like the main program, the library
 needs its debug information in a `.dSYM` next to it, which `split-debuginfo = "packed"`
 gives.
+
+## Break only on some hits
+
+A breakpoint does not have to stop every time it is reached. `hits <op> <n>` stops only on
+certain hit counts, and `if <condition>` stops only when a value matches. Here `add_one` is
+called twice, so `hits == 2` skips the first call and stops on the second:
+
+```sh
+cat > "$FERROS_DEMO/hits.ferros" <<'COMMANDS'
+break ferros_walkthrough::add_one hits == 2
+continue
+locals
+breakpoints
+continue
+quit
+COMMANDS
+cargo run -p ferros -- launch --batch "$FERROS_DEMO/hits.ferros" \
+  "$FERROS_DEMO/target/debug/ferros_walkthrough"
+```
+
+```text
+(ferros) break ferros_walkthrough::add_one hits == 2
+breakpoint 1 at 0x104e02d68: ferros_walkthrough::add_one at .../src/main.rs:3 (if hits == 2)
+(ferros) continue
+result: 41
+stopped: breakpoint 1 at 0x104e02d68 (thread 3843)
+  ferros_walkthrough::add_one at .../src/main.rs:3
+  3      let result = std::hint::black_box(value + 1);
+(ferros) locals
+value: u64 = 3
+(ferros) breakpoints
+1 ferros_walkthrough::add_one enabled hits=2 if hits == 2
+  0x104e02d68: ferros_walkthrough::add_one at .../src/main.rs:3
+(ferros) continue
+hello 4 two 20 36 -1
+process exited with status 0
+(ferros) quit
+```
+
+The first call, from line 9, is counted but does not stop. By the second stop, `breakpoints`
+shows `hits=2`. The second call, from line 17, has `value` equal to 3, so `locals` shows
+that. Every hit is counted, whether or not it stops.
+
+A value condition compares a path like the ones `print` accepts with a literal. Here it
+skips the call from line 9, where `value` is 40, and stops in the call from line 17:
+
+```sh
+cat > "$FERROS_DEMO/value.ferros" <<'COMMANDS'
+break ferros_walkthrough::add_one if value == 3
+continue
+locals
+continue
+quit
+COMMANDS
+cargo run -p ferros -- launch --batch "$FERROS_DEMO/value.ferros" \
+  "$FERROS_DEMO/target/debug/ferros_walkthrough"
+```
+
+```text
+(ferros) break ferros_walkthrough::add_one if value == 3
+breakpoint 1 at 0x104bbad68: ferros_walkthrough::add_one at .../src/main.rs:3 (if value == 3)
+(ferros) continue
+result: 41
+stopped: breakpoint 1 at 0x104bbad68 (thread 6915)
+  ferros_walkthrough::add_one at .../src/main.rs:3
+  3      let result = std::hint::black_box(value + 1);
+(ferros) locals
+value: u64 = 3
+(ferros) continue
+hello 4 two 20 36 -1
+process exited with status 0
+(ferros) quit
+```
+
+The operators are `==`, `!=`, `<`, `<=`, `>` and `>=`. The hit condition is checked first, then
+the value condition. `hits` also accepts `>= <n>` (stop on that hit and every later one) and
+`% <n>` (stop on every nth hit). Function calls and arithmetic are not supported in
+conditions.
+
+Add a condition after the breakpoint exists with `condition <id>`. `condition <id> hits % 2`
+sets the hit condition, `condition <id> if value == 3` sets the value condition, and
+`condition <id> clear if` or `condition <id> clear hit` removes one of them. Changing a
+condition keeps the current hit count. [Breakpoints](/docs/breakpoints/) lists every form,
+and the logpoint form, which prints a message instead of stopping.
 
 ## Next steps
 

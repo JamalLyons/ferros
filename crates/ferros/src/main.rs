@@ -4,6 +4,7 @@ mod docs_gen;
 mod platform;
 mod repl;
 mod rpc;
+mod tui;
 
 use std::collections::VecDeque;
 use std::io::{self, IsTerminal as _, Write as _};
@@ -162,8 +163,8 @@ struct Streams
     stdin: Option<PathBuf>,
     /// Give the program the terminal while it runs, so it can read typed input and
     /// change terminal settings. Ctrl-C and Ctrl-Z then stop the program with
-    /// SIGINT and SIGTSTP. Ferros takes the terminal back at each stop
-    #[arg(long)]
+    /// SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui
+    #[arg(long, conflicts_with = "tui")]
     terminal: bool,
     /// Capture the program's stdout and stderr instead of sharing ferros's: ferros
     /// reads both and prints them on its own stderr, in order with its output, so
@@ -188,6 +189,11 @@ struct Script
     /// On launch it also turns on output capture
     #[arg(long)]
     json: bool,
+    /// Open the terminal UI instead of the line REPL. Needs a terminal on stdin and
+    /// stdout. On launch it also turns on output capture, and the program's stdin is
+    /// /dev/null unless --stdin FILE is passed
+    #[arg(long, conflicts_with_all = ["batch", "commands", "json"])]
+    tui: bool,
 }
 
 impl Script
@@ -277,6 +283,10 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         }
         command => session_parts(command, json),
     };
+    if script.tui && !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
+        eprintln!("error: {}", tui::NEEDS_TERMINAL);
+        return ExitCode::FAILURE;
+    }
 
     // Logs go to a file so the session output stays deterministic (no timestamps, no colour).
     match start_file_logging(level.as_ref(), format, cli.log_file.as_deref()) {
@@ -297,7 +307,11 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     };
 
     // Decided before the launch: the program's stdin depends on where commands come from.
-    let mode = Mode::of(lines, io::stdin().is_terminal());
+    let mode = if script.tui {
+        Mode::Tui
+    } else {
+        Mode::of(lines, io::stdin().is_terminal())
+    };
     if json && give_terminal {
         report_error(wire, ErrorCode::InvalidArgument, "--json cannot be used with --terminal");
         return ExitCode::FAILURE;
@@ -366,19 +380,23 @@ fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathB
             launch: options,
             program,
             args,
-        } => (
-            script,
-            launch(&program, args, options),
-            streams.stdin,
-            streams.terminal,
-            streams.capture_output || json,
-        ),
+        } => {
+            let capture = streams.capture_output || json || script.tui;
+            (
+                script,
+                launch(&program, args, options),
+                streams.stdin,
+                streams.terminal,
+                capture,
+            )
+        }
         Commands::Attach { script, pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
         Commands::Rpc { target } => {
             let script = Script {
                 batch: None,
                 commands: Vec::new(),
                 json: true,
+                tui: false,
             };
             match target {
                 RpcTarget::Launch {
@@ -471,6 +489,8 @@ enum Mode
     Terminal,
     /// Lines read from stdin, which is not a terminal (a pipe or a file).
     Pipe,
+    /// The terminal UI (`--tui`): it reads the terminal itself.
+    Tui,
 }
 
 impl Mode
@@ -486,15 +506,15 @@ impl Mode
     }
 }
 
-/// The launched program's stdin: `file` when given; otherwise `/dev/null` in pipe mode
-/// and `--json` mode, where ferros reserves stdin for its own protocol or must not let
-/// the program read it, and ferros's own stdin in the others.
+/// The launched program's stdin: `file` when given; otherwise `/dev/null` in pipe mode,
+/// `--json` mode and `--tui` mode, where ferros reserves stdin for its own protocol or
+/// its own keys or must not let the program read it, and ferros's own stdin in the others.
 fn debuggee_stdin(file: Option<PathBuf>, mode: &Mode, json: bool) -> StdioSpec
 {
     match (file, mode) {
         (Some(path), _) => StdioSpec::Path(path),
         (None, _) if json => StdioSpec::Null,
-        (None, Mode::Pipe) => StdioSpec::Null,
+        (None, Mode::Pipe | Mode::Tui) => StdioSpec::Null,
         (None, Mode::Batch(_) | Mode::Terminal) => StdioSpec::Inherit,
     }
 }
@@ -519,10 +539,13 @@ fn run_session(
 
     // The request loop reads stdin on its own thread; there is no line editor or prompt.
     let requests = wire.is_some() && !matches!(mode, Mode::Batch(_));
+    let tui = mode == Mode::Tui;
     let stdin = io::stdin();
     let input = match mode {
         Mode::Batch(lines) => Input::Lines(lines.into()),
         Mode::Terminal | Mode::Pipe if requests => Input::Lines(VecDeque::new()),
+        // The TUI's input thread reads the terminal; no line editor is created.
+        Mode::Tui => Input::Lines(VecDeque::new()),
         Mode::Terminal => match repl::editor() {
             Ok(editor) => editor,
             Err(error) => {
@@ -556,6 +579,10 @@ fn run_session(
         }
     };
     info!("{message}");
+    if tui {
+        drop((input, out, err));
+        return tui::run(debugger, &message);
+    }
     let Some(framing) = wire else {
         let _ = writeln!(out, "{message}");
         if matches!(&input, Input::Editor(..)) {
@@ -657,6 +684,43 @@ mod tests
         assert!(Cli::try_parse_from(vec!["ferros", "attach", "--json", "-c", "status", "123"]).is_ok());
         assert!(Cli::try_parse_from(["ferros", "find-logs", "--json"]).is_err());
         assert!(Cli::try_parse_from(["ferros", "dap", "--json"]).is_err());
+    }
+
+    #[test]
+    fn tui_is_accepted_on_launch_and_attach_and_conflicts_with_scripted_modes()
+    {
+        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "/bin/true"]).is_ok());
+        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "--stdin", "in.txt", "/bin/true"]).is_ok());
+        assert!(Cli::try_parse_from(vec!["ferros", "attach", "--tui", "123"]).is_ok());
+        let conflicting: Vec<Vec<&str>> = vec![
+            vec!["--json"],
+            vec!["--batch", "cmds.txt"],
+            vec!["--command", "status"],
+            vec!["-c", "status"],
+            vec!["--terminal"],
+        ];
+        for flags in conflicting {
+            let mut args = vec!["ferros", "launch", "--tui"];
+            args.extend(flags);
+            args.push("/bin/true");
+            let error = Cli::try_parse_from(&args).expect_err("--tui conflicts");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict, "{args:?}: {error}");
+        }
+        assert!(Cli::try_parse_from(vec!["ferros", "attach", "--tui", "--json", "123"]).is_err());
+        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "--tui", "/bin/true"]).is_err());
+    }
+
+    #[test]
+    fn tui_captures_output_and_closes_the_program_stdin()
+    {
+        let cli = Cli::try_parse_from(vec!["ferros", "launch", "--tui", "/bin/true"]).expect("parse");
+        let (script, _, stdin, terminal, capture) = session_parts(cli.command, false);
+        assert!(script.tui);
+        assert!(capture, "--tui implies --capture-output");
+        assert!(!terminal);
+        assert_eq!(debuggee_stdin(stdin, &Mode::Tui, false), StdioSpec::Null);
+        let file = PathBuf::from("/tmp/input.txt");
+        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Tui, false), StdioSpec::Path(file));
     }
 
     #[test]

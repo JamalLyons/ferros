@@ -72,7 +72,12 @@ fn q_quits_kills_the_launch_and_leaves_the_terminal_in_cooked_mode_with_echo()
 
         let modes = tui.terminal_modes();
         for flag in COOKED {
-            assert!(modes.has(flag), "`{flag}` is off after quitting:\n{}", modes.text());
+            assert!(
+                modes.has(flag),
+                "`{flag}` is off after quitting:\n{}\n{}",
+                modes.text(),
+                tui.dump()
+            );
         }
         let raw = tui.raw_output();
         for (what, sequence) in RESTORE {

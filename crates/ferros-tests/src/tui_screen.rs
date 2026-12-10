@@ -54,6 +54,9 @@ pub const COLS: u16 = 120;
 /// How long a wait gives `ferros` by default: a launch, a key's effect, an exit.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 
+/// How long the output must be quiet before [`TuiScreen::wait_for`] trusts a matched row.
+const SETTLE: Duration = Duration::from_millis(100);
+
 /// What the wrapper prints, followed by `ferros`'s exit status, before `stty -a`.
 const EXIT_MARKER: &str = "ferros-tui-exit=";
 
@@ -231,7 +234,8 @@ impl TuiScreen
     }
 
     /// Wait until a row of the screen matches `pattern` and return that row's index (from
-    /// 0) and text. Each row is matched on its own.
+    /// 0) and text. Each row is matched on its own. Once a row matches, it waits for the output to
+    /// stop for [`SETTLE`] so the row is not read from a half-drawn frame.
     ///
     /// # Panics
     ///
@@ -248,8 +252,29 @@ impl TuiScreen
                 .into_iter()
                 .enumerate()
                 .find(|(_, line)| regex.is_match(line));
-            if let Some((row, line)) = found {
-                return (u16::try_from(row).expect("row in range"), line);
+            if let Some((row, _)) = found {
+                // A frame can span several reads; wait for the output to go quiet so the
+                // returned row is the whole frame, not the first chunk of it.
+                let mut seen = state.raw.len();
+                loop {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if state.ended || remaining.is_zero() {
+                        break;
+                    }
+                    state = ready
+                        .wait_timeout(state, remaining.min(SETTLE))
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
+                    if state.raw.len() == seen {
+                        break;
+                    }
+                    seen = state.raw.len();
+                }
+                let line = rows(&state.parser).swap_remove(row);
+                if regex.is_match(&line) {
+                    return (u16::try_from(row).expect("row in range"), line);
+                }
+                continue;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if state.ended || remaining.is_zero() {

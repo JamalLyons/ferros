@@ -1,0 +1,13 @@
+---
+source: crates/ferros/src/tui/layout/tests.rs
+expression: "text(&render(&sized(59, 15), 59, 15))"
+---
+
+
+
+
+
+
+             terminal too small (60×16 needed)
+                     this one is 59×15
+                          q quits

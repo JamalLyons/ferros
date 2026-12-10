@@ -1,10 +1,9 @@
 ---
-source: crates/ferros/src/tui/state/tests.rs
+source: crates/ferros/src/tui/layout/tests.rs
 expression: screen
 ---
- ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
- [1 Source] 2 Variables 3 Stack 4 Threads 5 Breakpoints 6 Output 7 Console
-┏ [1 Source] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ ferros    ■ STARTING
+┏ [2 Variables] zoomed · z restores ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃nothing to show yet                                                                                                   ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃
@@ -34,11 +33,6 @@ expression: screen
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃
-┃                                                                                                                      ┃
-┃                                                                                                                      ┃
-┃                                                                                                                      ┃
-┃                                                                                                                      ┃
-┃                                                                                                                      ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-
- Tab/S-Tab next / previous pane  1-7 jump to pane  Esc back out  Ctrl-L redraw  q quit
+ launched process 4242
+ Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit

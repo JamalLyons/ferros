@@ -3,9 +3,9 @@ source: crates/ferros/src/tui/state/tests.rs
 expression: screen
 ---
  ferros  dx-demo - pid 4242   # STOPPED  breakpoint 1   thre
- 1 Source [2 Variables] 3 Stack 4 Threads 5 Breakpoints 6 Ou
-+ [2 Variables] ===========================================+
++ 1 Src [2 Var] 3 Stk 4 Thr* 5 Bp* 6 Out 7 Con ============+
 |nothing to show yet                                       |
+|                                                          |
 |                                                          |
 |                                                          |
 |                                                          |
@@ -17,4 +17,4 @@ expression: screen
 |                                                          |
 +==========================================================+
  error: the controller stopped
- Tab/S-Tab next / previous pane  1-7 jump to pane  Esc back
+ Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pa

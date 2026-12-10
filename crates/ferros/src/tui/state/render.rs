@@ -1,20 +1,21 @@
 //! Drawing an [`AppState`]: status bar, body, message line and hints line.
 //!
 //! The status bar, message line and hints line are plain components here; the status bar
-//! and hints tasks replace their contents. Until the layout task adds size classes, the body
-//! is one tab strip naming the seven panes and the focused pane under it (the narrow class).
+//! and hints tasks replace their contents. The body is split by [`super::super::layout`] for
+//! the frame's size; under the minimum the whole screen is the too-small notice.
 
 use std::fmt::Write as _;
 
 use ferros_controller::{StopEvent, ThreadId};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
 
 use super::super::keymap;
-use super::super::pane::{self, Help, PaneId, View};
+use super::super::layout::{SizeClass, too_small_lines};
+use super::super::pane::{self, Help, View};
 use super::super::theme::Role;
 use super::{AppState, RunState};
 
@@ -29,6 +30,22 @@ impl AppState
     /// Draw the whole screen into `buf` over `area`.
     pub fn render(&self, area: Rect, buf: &mut Buffer)
     {
+        let class = self.layout.class_at(area.as_size());
+        if class == SizeClass::TooSmall {
+            let mut lines = too_small_lines(area.as_size(), self.glyphs).to_vec();
+            // A message (Ctrl-C's quit hint) still shows, under the notice.
+            if let Some(message) = &self.message {
+                lines.push(Line::styled(message.text.clone(), self.theme.style(message.role)));
+            }
+            let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+            let [_, middle, _] =
+                Layout::vertical([Constraint::Fill(1), Constraint::Length(height), Constraint::Fill(1)]).areas(area);
+            Paragraph::new(lines)
+                .alignment(Alignment::Center)
+                .style(self.theme.style(Role::Warning))
+                .render(middle, buf);
+            return;
+        }
         let [status, body, message, hints] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Fill(1),
@@ -37,38 +54,24 @@ impl AppState
         ])
         .areas(area);
         Paragraph::new(self.status_line()).render(status, buf);
-        self.render_body(body, buf);
+        self.render_body(class, body, buf);
         Paragraph::new(self.message_line()).render(message, buf);
         Paragraph::new(self.hints_line()).render(hints, buf);
     }
 
-    /// The tab strip and the focused pane.
-    fn render_body(&self, area: Rect, buf: &mut Buffer)
+    /// Every slot of `class` in `area`: each draws the pane it shows in its frame.
+    fn render_body(&self, class: SizeClass, area: Rect, buf: &mut Buffer)
     {
-        let [tabs, pane_area] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
-        let mut spans = Vec::new();
-        for id in PaneId::ALL {
-            spans.push(Span::raw(" "));
-            if id == self.focus {
-                spans.push(Span::styled(
-                    format!("[{} {}]", id.number(), id.title()),
-                    self.theme.style(Role::Focus),
-                ));
-            } else {
-                spans.push(Span::styled(
-                    format!("{} {}", id.number(), id.title()),
-                    self.theme.style(Role::Dim),
-                ));
-            }
+        for slot in self.layout.slots(class, area, self.focus) {
+            let view = View {
+                model: &self.model,
+                theme: self.theme,
+                glyphs: self.glyphs,
+                focused: slot.shown == self.focus,
+            };
+            let block = slot.frame(self.focus, &self.layout, self.theme, self.glyphs);
+            pane::draw(self.panes.get(slot.shown), &view, block, slot.area, buf);
         }
-        Paragraph::new(Line::from(spans)).render(tabs, buf);
-        let view = View {
-            model: &self.model,
-            theme: self.theme,
-            glyphs: self.glyphs,
-            focused: true,
-        };
-        pane::draw(self.panes.get(self.focus), &view, pane_area, buf);
     }
 
     /// ` ferros  <program> · pid <pid>  <glyph> <STATE>  <reason>  thread <t>  #<n> <fn>`.

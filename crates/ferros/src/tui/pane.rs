@@ -82,6 +82,21 @@ impl PaneId
         }
     }
 
+    /// The pane's short title, for a tab strip too narrow for [`title`](Self::title).
+    #[must_use]
+    pub const fn short_title(self) -> &'static str
+    {
+        match self {
+            Self::Source => "Src",
+            Self::Variables => "Var",
+            Self::Stack => "Stk",
+            Self::Threads => "Thr",
+            Self::Breakpoints => "Bp",
+            Self::Output => "Out",
+            Self::Console => "Con",
+        }
+    }
+
     /// The next pane in key order, wrapping after Console (`Tab`).
     #[must_use]
     pub fn next(self) -> Self
@@ -128,8 +143,10 @@ pub struct View<'a>
     /// Role to style.
     pub theme: Theme,
     /// The glyph set.
+    #[expect(dead_code, reason = "the panes read it")]
     pub glyphs: &'static Glyphs,
     /// Whether this pane has focus.
+    #[expect(dead_code, reason = "the panes read it")]
     pub focused: bool,
 }
 
@@ -176,16 +193,25 @@ pub fn frame<'a>(id: PaneId, detail: Option<&'a str>, focused: bool, theme: Them
     } else {
         format!("{} {}", id.number(), id.title())
     };
+    let role = if focused { Role::Focus } else { Role::Dim };
+    let mut title = vec![Span::styled(label, theme.style(role))];
+    if let Some(detail) = detail {
+        title.push(Span::raw(" "));
+        title.push(Span::raw(detail));
+    }
+    frame_titled(title, focused, theme, glyphs)
+}
+
+/// A pane border titled with `title` (a pane's label or a tab strip), heavy when `focused`.
+#[must_use]
+pub fn frame_titled<'a>(mut title: Vec<Span<'a>>, focused: bool, theme: Theme, glyphs: &'static Glyphs) -> Block<'a>
+{
     let (border, role) = if focused {
         (glyphs.focused_border, Role::Focus)
     } else {
         (glyphs.border, Role::Dim)
     };
-    let mut title = vec![Span::raw(" "), Span::styled(label, theme.style(role))];
-    if let Some(detail) = detail {
-        title.push(Span::raw(" "));
-        title.push(Span::raw(detail));
-    }
+    title.insert(0, Span::raw(" "));
     title.push(Span::raw(" "));
     Block::bordered()
         .border_set(border)
@@ -193,10 +219,9 @@ pub fn frame<'a>(id: PaneId, detail: Option<&'a str>, focused: bool, theme: Them
         .title(Line::from(title))
 }
 
-/// Draw `pane` in its frame over `area`.
-pub fn draw(pane: &dyn Pane, view: &View<'_>, area: Rect, buf: &mut Buffer)
+/// Draw `pane` in `block` (its frame, from [`frame`] or a tab group's) over `area`.
+pub fn draw(pane: &dyn Pane, view: &View<'_>, block: Block<'_>, area: Rect, buf: &mut Buffer)
 {
-    let block = frame(pane.id(), None, view.focused, view.theme, view.glyphs);
     let inner = block.inner(area);
     block.render(area, buf);
     pane.render(view, inner, buf);

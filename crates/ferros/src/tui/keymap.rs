@@ -21,6 +21,8 @@ pub enum Action
     Focus(PaneId),
     /// Back out of whatever is open (`Esc`).
     Back,
+    /// Zoom the focused pane to the whole body, or restore the layout (`z`).
+    Zoom,
     /// Quit (`q`).
     Quit,
     /// Redraw the whole screen (`Ctrl-L`).
@@ -50,6 +52,10 @@ pub const HELP: &[Help] = &[
         action: "jump to pane",
     },
     Help {
+        keys: "z",
+        action: "zoom pane",
+    },
+    Help {
         keys: "Esc",
         action: "back out",
     },
@@ -77,6 +83,7 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('c') if ctrl => Some(Action::Interrupt),
         _ if ctrl || alt => None,
         KeyCode::Char('q') => Some(Action::Quit),
+        KeyCode::Char('z') => Some(Action::Zoom),
         KeyCode::Char(digit @ '1'..='7') => {
             let number = u8::try_from(digit).ok()? - b'0';
             PaneId::from_number(number).map(Action::Focus)
@@ -120,6 +127,7 @@ mod tests
         );
         assert_eq!(global(key(KeyCode::Esc, none)), Some(Action::Back));
         assert_eq!(global(key(KeyCode::Char('q'), none)), Some(Action::Quit));
+        assert_eq!(global(key(KeyCode::Char('z'), none)), Some(Action::Zoom));
         assert_eq!(global(key(KeyCode::Char('l'), KeyModifiers::CONTROL)), Some(Action::Redraw));
         assert_eq!(
             global(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),

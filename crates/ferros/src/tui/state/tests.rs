@@ -276,13 +276,13 @@ fn every_size_uses_only_named_colors_and_monochrome_uses_none()
 #[test]
 fn snapshot_starting()
 {
-    snapshot_sizes!("starting", &AppState::new("launched process 4242"));
+    snapshot_sizes!("starting", &mut AppState::new("launched process 4242"));
 }
 
 #[test]
 fn snapshot_stopped_at_a_breakpoint()
 {
-    snapshot_sizes!("stopped", &stopped());
+    snapshot_sizes!("stopped", &mut stopped());
 }
 
 #[test]
@@ -291,7 +291,7 @@ fn snapshot_stopped_ascii_with_an_error()
     let mut state = stopped().styled(Theme::monochrome(), &ASCII);
     state.update(key(KeyCode::Char('2')));
     state.update(Msg::Engine(Update::Failed("the controller stopped".to_owned())));
-    snapshot_sizes!("stopped_ascii_error", &state);
+    snapshot_sizes!("stopped_ascii_error", &mut state);
 }
 
 #[test]

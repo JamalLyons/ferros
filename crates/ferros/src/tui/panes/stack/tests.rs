@@ -7,7 +7,9 @@ use super::{EMPTY, RUNNING, STARTING};
 use crate::tui::glyphs::Glyphs;
 use crate::tui::msg::{Cmd, Msg, Update};
 use crate::tui::state::{AppState, RunState};
-use crate::tui::test_util::{MAIN_THREAD, assert_no_color, breakpoint_stop, frame, key, render, text};
+use crate::tui::test_util::{
+    MAIN_THREAD, assert_monochrome_carries, assert_no_color, breakpoint_stop, frame, key, render, text,
+};
 use crate::tui::theme::Theme;
 
 fn user(index: usize, function: &str, line: u32) -> StackFrame
@@ -326,7 +328,8 @@ fn the_folded_stack_is_readable_without_color()
 #[test]
 fn folded_runtime_frames_at_compact_width()
 {
-    let state = stop_with(main_tail());
+    let mut state = stop_with(main_tail());
     let shown = text(&render(&state, 80, 24));
     insta::assert_snapshot!("folded-80x24", shown);
+    assert_monochrome_carries(&mut state);
 }

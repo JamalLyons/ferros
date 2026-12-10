@@ -175,6 +175,9 @@ struct Streams
 }
 
 /// Commands to run instead of reading them interactively.
+// The derived `Args` code builds arrays of `&str` that trip this lint (a known false positive;
+// `tui/mod.rs` and `ferros-protocol` allow it for the same reason).
+#[allow(clippy::large_stack_arrays)]
 #[derive(Args, Debug)]
 struct Script
 {
@@ -195,6 +198,14 @@ struct Script
     /// /dev/null unless --stdin FILE is passed. --command lines run first
     #[arg(long, conflicts_with_all = ["batch", "json"])]
     tui: bool,
+    /// With --tui: when to use color. `auto` uses color unless `NO_COLOR` is set and
+    /// non-empty; bold, reverse and glyphs carry the meaning without it
+    #[arg(long, value_name = "WHEN", value_enum, default_value_t, requires = "tui")]
+    color: tui::ColorChoice,
+    /// With --tui: draw ASCII glyphs and `+-|` borders instead of Unicode symbols and box
+    /// drawing (also `FERROS_ASCII=1`)
+    #[arg(long, requires = "tui")]
+    ascii: bool,
 }
 
 impl Script
@@ -309,7 +320,13 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 
     // Decided before the launch: the program's stdin depends on where commands come from.
     let mode = if script.tui {
-        Mode::Tui(lines.unwrap_or_default())
+        Mode::Tui(
+            lines.unwrap_or_default(),
+            tui::Look {
+                color: script.color,
+                ascii: script.ascii,
+            },
+        )
     } else {
         Mode::of(lines, io::stdin().is_terminal())
     };
@@ -398,6 +415,8 @@ fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathB
                 commands: Vec::new(),
                 json: true,
                 tui: false,
+                color: tui::ColorChoice::Auto,
+                ascii: false,
             };
             match target {
                 RpcTarget::Launch {
@@ -491,8 +510,8 @@ enum Mode
     /// Lines read from stdin, which is not a terminal (a pipe or a file).
     Pipe,
     /// The terminal UI (`--tui`): it reads the terminal itself, after running the
-    /// `--command` lines it holds.
-    Tui(Vec<String>),
+    /// `--command` lines it holds, drawn with `--color` and `--ascii`.
+    Tui(Vec<String>, tui::Look),
 }
 
 impl Mode
@@ -516,7 +535,7 @@ fn debuggee_stdin(file: Option<PathBuf>, mode: &Mode, json: bool) -> StdioSpec
     match (file, mode) {
         (Some(path), _) => StdioSpec::Path(path),
         (None, _) if json => StdioSpec::Null,
-        (None, Mode::Pipe | Mode::Tui(_)) => StdioSpec::Null,
+        (None, Mode::Pipe | Mode::Tui(..)) => StdioSpec::Null,
         (None, Mode::Batch(_) | Mode::Terminal) => StdioSpec::Inherit,
     }
 }
@@ -547,8 +566,8 @@ fn run_session(
         Mode::Batch(lines) => Input::Lines(lines.into()),
         Mode::Terminal | Mode::Pipe if requests => Input::Lines(VecDeque::new()),
         // The TUI's input thread reads the terminal; no line editor is created.
-        Mode::Tui(lines) => {
-            tui = Some(lines);
+        Mode::Tui(lines, look) => {
+            tui = Some((lines, look));
             Input::Lines(VecDeque::new())
         }
         Mode::Terminal => match repl::editor() {
@@ -584,9 +603,9 @@ fn run_session(
         }
     };
     info!("{message}");
-    if let Some(startup) = tui {
+    if let Some((startup, look)) = tui {
         drop((input, out, err));
-        return tui::run(debugger, &message, startup);
+        return tui::run(debugger, &message, startup, look);
     }
     let Some(framing) = wire else {
         let _ = writeln!(out, "{message}");
@@ -712,6 +731,36 @@ mod tests
     }
 
     #[test]
+    fn color_and_ascii_go_with_tui_on_launch_and_attach()
+    {
+        let cli = Cli::try_parse_from(vec!["ferros", "launch", "--tui", "--color", "never", "--ascii", "/bin/true"])
+            .expect("parse");
+        let (script, ..) = session_parts(cli.command, false);
+        assert_eq!(script.color, tui::ColorChoice::Never);
+        assert!(script.ascii);
+        let cli = Cli::try_parse_from(vec!["ferros", "attach", "--tui", "--color", "always", "123"]).expect("parse");
+        let (script, ..) = session_parts(cli.command, false);
+        assert_eq!(script.color, tui::ColorChoice::Always);
+        assert!(!script.ascii);
+        let cli = Cli::try_parse_from(vec!["ferros", "launch", "--tui", "/bin/true"]).expect("parse");
+        let (script, ..) = session_parts(cli.command, false);
+        assert_eq!(script.color, tui::ColorChoice::Auto, "auto by default");
+
+        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "--color", "sometimes", "/bin/true"]).is_err());
+        for flags in [vec!["--ascii"], vec!["--color", "never"]] {
+            let mut args = vec!["ferros", "launch"];
+            args.extend(flags);
+            args.push("/bin/true");
+            let error = Cli::try_parse_from(&args).expect_err("needs --tui");
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "{args:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
     fn tui_captures_output_and_closes_the_program_stdin()
     {
         let cli = Cli::try_parse_from(vec!["ferros", "launch", "--tui", "/bin/true"]).expect("parse");
@@ -719,10 +768,13 @@ mod tests
         assert!(script.tui);
         assert!(capture, "--tui implies --capture-output");
         assert!(!terminal);
-        assert_eq!(debuggee_stdin(stdin, &Mode::Tui(Vec::new()), false), StdioSpec::Null);
+        assert_eq!(
+            debuggee_stdin(stdin, &Mode::Tui(Vec::new(), tui::Look::default()), false),
+            StdioSpec::Null
+        );
         let file = PathBuf::from("/tmp/input.txt");
         assert_eq!(
-            debuggee_stdin(Some(file.clone()), &Mode::Tui(Vec::new()), false),
+            debuggee_stdin(Some(file.clone()), &Mode::Tui(Vec::new(), tui::Look::default()), false),
             StdioSpec::Path(file)
         );
     }

@@ -214,7 +214,7 @@ fn snapshot_variables_expanded()
         .map(|i| leaf(&format!("[{i}]"), "u8", &(i % 256).to_string()))
         .collect();
     state.update(children(1, "items", 0, page));
-    snapshot_sizes!("variables_expanded", &state);
+    snapshot_sizes!("variables_expanded", &mut state);
 }
 
 /// T3: the driver reads the first page of 200 children and the pane draws it within the

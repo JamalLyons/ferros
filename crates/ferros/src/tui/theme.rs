@@ -7,10 +7,25 @@
 //! high-contrast themes all work. Color is redundant for the structural roles: each of those
 //! also has a glyph or a word, and [`Theme::monochrome`] keeps only the modifiers. The syntax
 //! roles ([`Role::Comment`], [`Role::String`], [`Role::Keyword`], [`Role::Number`],
-//! [`Role::Lifetime`]) are color only, so monochrome leaves that source text plain. Choosing
-//! monochrome (`NO_COLOR`, `--color`) is the front end's job.
+//! [`Role::Lifetime`]) are color only, so monochrome leaves that source text plain.
+//! [`Theme::choose`] picks the theme from `--color` ([`ColorChoice`]) and `NO_COLOR`.
+
+use std::ffi::OsStr;
 
 use ratatui::style::{Color, Modifier, Style};
+
+/// When the TUI uses color (`--color never|auto|always`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum ColorChoice
+{
+    /// Color unless `NO_COLOR` is set and non-empty.
+    #[default]
+    Auto,
+    /// Color even when `NO_COLOR` is set.
+    Always,
+    /// No color: bold, dim, reverse, underline and the glyphs carry the meaning.
+    Never,
+}
 
 /// What a piece of text means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -93,7 +108,6 @@ impl Theme
         Self { color: true }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "NO_COLOR and --color choose it (#834)"))]
     /// Modifiers only (`NO_COLOR`, `--color never`): bold, dim, reverse and underline stay.
     #[must_use]
     pub const fn monochrome() -> Self
@@ -102,11 +116,30 @@ impl Theme
     }
 
     /// Whether this theme uses color.
-    #[cfg_attr(not(test), expect(dead_code, reason = "NO_COLOR and --color choose it (#834)"))]
     #[must_use]
     pub const fn has_color(self) -> bool
     {
         self.color
+    }
+
+    /// The theme for `choice` when the `NO_COLOR` variable is `no_color`
+    /// ([no-color.org](https://no-color.org/): set and non-empty turns color off).
+    #[must_use]
+    pub fn choose(choice: ColorChoice, no_color: Option<&OsStr>) -> Self
+    {
+        let color = match choice {
+            ColorChoice::Always => true,
+            ColorChoice::Never => false,
+            ColorChoice::Auto => no_color.is_none_or(OsStr::is_empty),
+        };
+        if color { Self::color() } else { Self::monochrome() }
+    }
+
+    /// [`Theme::choose`] with this process's `NO_COLOR`.
+    #[must_use]
+    pub fn from_env(choice: ColorChoice) -> Self
+    {
+        Self::choose(choice, std::env::var_os("NO_COLOR").as_deref())
     }
 
     /// The style of `role`.
@@ -208,6 +241,22 @@ mod tests
         }
         assert!(!Theme::monochrome().has_color());
         assert!(Theme::default().has_color());
+    }
+
+    #[test]
+    fn no_color_set_and_non_empty_turns_color_off_unless_color_is_always()
+    {
+        let set = Some(OsStr::new("1"));
+        let empty = Some(OsStr::new(""));
+        assert!(Theme::choose(ColorChoice::Auto, None).has_color());
+        assert!(
+            Theme::choose(ColorChoice::Auto, empty).has_color(),
+            "an empty NO_COLOR is unset"
+        );
+        assert!(!Theme::choose(ColorChoice::Auto, set).has_color());
+        assert!(Theme::choose(ColorChoice::Always, set).has_color());
+        assert!(!Theme::choose(ColorChoice::Never, None).has_color());
+        assert_eq!(ColorChoice::default(), ColorChoice::Auto);
     }
 
     #[test]

@@ -3,6 +3,8 @@
 //! never at a whole screen, pids, thread ids, addresses or times.
 #![cfg(target_os = "macos")]
 
+mod output;
+
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::tui_screen::{ROWS, Stdout, TIMEOUT, TuiScreen};
 use ferros_tests::{fixture, transcript};

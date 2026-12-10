@@ -31,6 +31,7 @@ use super::keymap::{self, Action, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::msg::{Cmd, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
+use super::panes::output::OutputPane;
 use super::theme::{Role, Theme};
 
 /// The hint `Ctrl-C` shows while the program is stopped: it never ends ferros.
@@ -114,7 +115,7 @@ impl AppState
     {
         Self {
             model: Model::default(),
-            panes: Panes::placeholders(),
+            panes: Panes::placeholders().with(Box::new(OutputPane::new())),
             focus: PaneId::Source,
             layout: LayoutState::new(),
             theme: Theme::color(),
@@ -297,12 +298,20 @@ impl AppState
                 self.flow.quit = true;
                 false
             }
-            // Owned by panes not built yet (Output, Console, Variables paging).
-            Update::Output(_)
-            | Update::OutputDropped { .. }
-            | Update::Log(_)
-            | Update::Children { .. }
-            | Update::Console(_) => false,
+            Update::Output(chunks) => {
+                self.model.output.push_output(&chunks);
+                true
+            }
+            Update::OutputDropped { bytes } => {
+                self.model.output.push_dropped(bytes);
+                true
+            }
+            Update::Log(message) => {
+                self.model.output.push_log(&message);
+                true
+            }
+            // Owned by panes not built yet (Console, Variables paging).
+            Update::Children { .. } | Update::Console(_) => false,
         }
     }
 }

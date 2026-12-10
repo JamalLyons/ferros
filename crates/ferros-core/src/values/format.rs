@@ -11,6 +11,7 @@ use super::pretty::{PRINTERS, PrettyPrinter};
 use super::release::{RustRelease, older_release_note};
 use super::types::{BaseEncoding, Member, PointerKind, PointerType, Type, TypeId, TypeKind, TypeTable};
 use crate::error::Result as DebuggerResult;
+#[cfg(any(test, feature = "test-util"))]
 use crate::objfile::ByteOrder;
 use crate::symbols::BinaryImage;
 use crate::types::Address;

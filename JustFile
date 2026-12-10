@@ -186,6 +186,8 @@ deny:
 lint:
     @echo "Running clippy..."
     @cargo clippy --all --all-targets -- -D warnings
+    @# Library targets with default features: --all-targets turns on test-only features.
+    @cargo clippy --workspace -- -D warnings
 
 # Run clippy with auto-fix
 lint-fix:

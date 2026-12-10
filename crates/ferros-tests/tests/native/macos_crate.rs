@@ -31,8 +31,10 @@ fn attach_to_exited_pid_returns_not_found()
     assert_eq!(session.state(), SessionState::NotStarted);
 }
 
+/// The refusal names the executable hosting ferros (here the test binary, as for an
+/// embedder linking `ferros-sdk`) and no CLI command: the CLI adds `ferros launch` itself.
 #[test]
-fn attach_permission_denial_explains_signing_and_launch()
+fn attach_permission_denial_tells_the_host_to_sign_itself()
 {
     harness::run(|t| {
         let target = t.spawn(&fixture!("loop_counter"), &["100000"]);
@@ -44,7 +46,11 @@ fn attach_permission_denial_explains_signing_and_launch()
         };
         assert!(detail.contains("com.apple.security.cs.debugger"), "{detail}");
         assert!(detail.contains("just sign-debugger"), "{detail}");
-        assert!(detail.contains("ferros launch <program>"), "{detail}");
+        let exe = std::env::current_exe().expect("current exe");
+        assert!(detail.contains("executable that hosts ferros"), "{detail}");
+        assert!(detail.contains(&exe.display().to_string()), "{detail}");
+        assert!(!detail.contains("ferros launch"), "{detail}");
+        assert!(!detail.contains("path-to-ferros"), "{detail}");
         assert!(!detail.contains("sudo ferros"), "{detail}");
     });
 }

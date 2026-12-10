@@ -124,6 +124,35 @@ fn debugger_entitlement_warning(exe: Option<&Path>) -> String
     format!("warning: {which} lacks {DEBUGGER_ENTITLEMENT}, so task_for_pid will fail; run `just install` or {sign}")
 }
 
+/// What to do when `task_for_pid` is refused: sign the executable hosting ferros.
+///
+/// Front-end neutral: it names this process's executable (the `ferros` CLI, or an
+/// embedder linking `ferros-sdk`), not `ferros` itself, and suggests no CLI command, so
+/// each front end adds its own next step.
+#[must_use]
+pub(crate) fn sign_host_hint() -> String
+{
+    host_hint(std::env::current_exe().ok().as_deref())
+}
+
+/// [`sign_host_hint`] for an executable at `exe`; `None` uses the placeholder `<binary>`.
+fn host_hint(exe: Option<&Path>) -> String
+{
+    let (which, sign) = match exe {
+        Some(path) => (format!("({})", path.display()), shell_quote(path)),
+        None => (String::new(), "<binary>".to_owned()),
+    };
+    let which = if which.is_empty() {
+        String::new()
+    } else {
+        format!(" {which}")
+    };
+    format!(
+        "Sign the executable that hosts ferros{which} with the `{DEBUGGER_ENTITLEMENT}` entitlement (from the ferros \
+         repository root: `just sign-debugger {sign}`), then rerun the signed binary."
+    )
+}
+
 /// One shell word for `path`: unchanged when it is a plain path, otherwise single-quoted.
 fn shell_quote(path: &Path) -> String
 {
@@ -144,7 +173,26 @@ mod tests
 {
     use std::path::Path;
 
-    use super::debugger_entitlement_warning;
+    use super::{debugger_entitlement_warning, host_hint};
+
+    #[test]
+    fn host_hint_names_the_host_executable_not_the_cli()
+    {
+        let hint = host_hint(Some(Path::new("/tmp/my embedder")));
+        assert!(hint.contains("executable that hosts ferros (/tmp/my embedder)"), "{hint}");
+        assert!(hint.contains("`just sign-debugger '/tmp/my embedder'`"), "{hint}");
+        assert!(hint.contains("com.apple.security.cs.debugger"), "{hint}");
+        assert!(!hint.contains("ferros launch"), "{hint}");
+        assert!(!hint.contains("path-to-ferros"), "{hint}");
+    }
+
+    #[test]
+    fn host_hint_without_a_path_names_the_placeholder()
+    {
+        let hint = host_hint(None);
+        assert!(hint.contains("executable that hosts ferros with"), "{hint}");
+        assert!(hint.contains("`just sign-debugger <binary>`"), "{hint}");
+    }
 
     #[test]
     fn warning_names_install_and_sign_debugger()

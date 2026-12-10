@@ -69,6 +69,7 @@ fn a_struct_expands_to_fields_a_vec_map_and_paged_large_vec()
             d.format_variable(inventory, options).text,
             "summary is the print text"
         );
+        assert_eq!(root.unavailable, None, "a readable value has no unavailable reason");
         assert!(
             root.summary
                 .starts_with(&format!(r#"{FIXTURE}::Inventory {{ label: "stock", items: [1, 2, 3]"#))
@@ -162,6 +163,15 @@ fn pointers_and_paths_expand_and_handles_end_at_resume()
         let target = expand_all(&mut d, &node);
         assert_eq!(target[0].name, "*");
         assert_eq!(summaries(&expand_all(&mut d, &target[0])), vec![("x", "3"), ("y", "4")]);
+        assert_eq!(target[0].unavailable, None);
+
+        // A raw pointer into unmapped memory expands to a pointee that cannot be read: the
+        // child node says why, and its summary is the marker with that reason (issue #805).
+        let unmapped = d.variable_node(variable(&variables, "unmapped"), options).expect("unmapped");
+        assert_eq!(unmapped.unavailable, None, "the pointer itself is readable");
+        let target = expand_all(&mut d, &unmapped);
+        let reason = target[0].unavailable.as_deref().expect("the pointee is unreadable");
+        assert_eq!(target[0].summary, format!("<unavailable: {reason}>"));
 
         let inventory = variable(&variables, "inventory");
         let path = Path::parse("inventory.counts[7]").expect("path");
@@ -344,5 +354,36 @@ fn a_static_node_expands_and_an_unknown_static_is_none()
         assert!(d.static_node("NO_SUCH_STATIC", options).expect("look up").is_none());
         // A thread-local is not a static `static_node` finds.
         assert!(d.static_node("PER_THREAD", options).expect("look up").is_none());
+    });
+}
+
+/// A node for a local the optimized `inlined_calls` cannot read at its stop (`start` has
+/// an entry-value location in `caller`'s epilogue) carries the reason in `unavailable`,
+/// and its summary stays the `print` text; a readable local has none (issue #805).
+#[test]
+fn an_unreadable_local_node_carries_its_unavailable_reason()
+{
+    harness::run(|t| {
+        let fixture = fixture!("inlined_calls");
+        let mut d = t.launch(&fixture);
+        d.set_breakpoint(BreakpointLocation::Line {
+            file: "inlined_calls.rs".to_owned(),
+            line: fixture.marker_line("after_call") + 1,
+        })
+        .expect("break in caller's epilogue");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+        let variables = d.selected_frame_variables().expect("caller locals");
+        let options = FormatOptions::default();
+
+        let start = variable(&variables, "start");
+        let formatted = d.format_variable(start, options);
+        let reason = formatted.unavailable.clone().expect("start is unavailable here");
+        let node = d.variable_node(start, options).expect("start node");
+        assert_eq!(node.unavailable.as_deref(), Some(reason.as_str()), "{node:?}");
+        assert_eq!(node.summary, formatted.text, "summary is unchanged");
+        assert_eq!(node.summary, format!("<unavailable: {reason}>"));
+        assert!(node.children.is_none());
     });
 }

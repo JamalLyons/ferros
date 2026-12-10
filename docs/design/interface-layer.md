@@ -453,7 +453,7 @@ Grounded in `values::Variable`, the crate-internal `ValueFormatter` (`crates/fer
 | `type_name` | `string \| null` | DWARF/Rust type name, or `null` when unknown. |
 | `value` | `string` | Summary rendered by `ValueFormatter` / pretty-printers (or `<unavailable: reason>`). For a stdlib type from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`), the older-release note is appended to `value`. |
 | `available` | `bool` | `false` when the value could not be read (`Unavailable`). |
-| `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`. |
+| `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`; for a child node, from `ValueNode::unavailable` (#805). |
 | `address` | `string \| null` | Target runtime address (`0x...`) when the location is `ValueLocation::Memory`; `null` otherwise. |
 | `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. `values::Variable` records it as `VariableKind` (#454); value-tree work ([#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455)) must keep it. |
 | `children_handle` | `u64 \| null` | Stop-scoped lazy expansion handle from [#450](https://github.com/JamalLyons/ferros/issues/450); `null` for leaves, invalidated on resume or memory/register writes. |

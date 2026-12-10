@@ -49,6 +49,7 @@ mod source_breakpoints;
 mod stdio_capture;
 mod stepping;
 mod symbols;
+mod tui;
 mod types;
 mod universal_images;
 mod values;

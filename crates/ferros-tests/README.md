@@ -517,6 +517,12 @@ fn resume_runs_hello()
   `transcript::normalize` replaces addresses, pids and thread ids with placeholders. Reserve the
   identifying argument with `t.tag()`: the helpers pass it to the fixture after `--`, and the
   harness kills every process carrying it on the deadline and when the `Tag` is dropped.
+- `tests/native/tui/` drives `ferros launch --tui` on a 120x34 pseudo-terminal (issue #813) with
+  `ferros_tests::tui_screen::TuiScreen`: `launch(&tag, &fixture)`, `send_keys(bytes)`,
+  `wait_for(regex, timeout)` (the first matching row), `row(n)`, `find(text)`, and `dump()`, the whole
+  screen grid that every failure message carries. `wait_exit()` returns the status and
+  `terminal_modes()` the `stty -a` of the pty as `ferros` left it (a `/bin/sh` wrapper runs it on the
+  same terminal). Assert on a row or a match, never a whole screen, pid, thread id, address or time.
 - `tests/native/dap.rs` (issue #458), `tests/native/dap_breakpoints.rs` (issue #459) `tests/native/dap_inspect.rs` (issue #460) and `tests/native/dap_zed.rs` (Zed 1.31's recorded request shapes, issue #462) drive `ferros dap` with `ferros_tests::dap_client::DapClient`,
   which starts the same signed binary and decodes its `Content-Length` frames itself.
   `request(command, arguments)` sends a request and returns its response, `wait_event(name)` returns

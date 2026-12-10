@@ -859,6 +859,25 @@ fn next_over_recursion_continues_after_a_peer_exits()
     });
 }
 
+/// `next` over a line that calls a function joining a peer, then another function, runs
+/// over both calls. The peer was running during the first run-over and has exited by
+/// the second, which must not read the dead thread (issue #771).
+#[test]
+fn next_over_a_second_call_after_a_peer_exits()
+{
+    harness::run(|t| {
+        let fixture = fixture!("join_worker");
+        let mut d = t.launch_with_args(&fixture, &["--exiting-peer"]);
+        start(&mut d, &fixture, "call_release");
+        assert!(d.threads().expect("threads").len() >= 2, "the peer exists before the step");
+        let thread = thread_before_step(&d);
+        d.step_over().expect("next over both calls");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("after_release"));
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
+    });
+}
+
 /// Log lines written by a thread-local `tracing` subscriber at trace level.
 #[derive(Clone, Default)]
 struct TraceLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);

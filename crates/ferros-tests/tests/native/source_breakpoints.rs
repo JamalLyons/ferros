@@ -740,3 +740,43 @@ fn source_breakpoint_survives_detach_and_reattach()
         assert_eq!(session.breakpoints()[0].hit_count, 2);
     });
 }
+
+/// A process started as `./program` from its own directory is attached from a different
+/// working directory: dyld lists the main executable under that relative path, and its
+/// symbols still load, so a function breakpoint resolves and stops there. Issue #784.
+#[test]
+fn attach_resolves_breakpoint_when_target_started_with_relative_path()
+{
+    harness::run(|t| {
+        let fixture = fixture!("loop_counter");
+        let path = fixture.path();
+        let directory = path.parent().expect("fixture directory");
+        let name = path.file_name().expect("fixture file name");
+        assert_ne!(
+            std::env::current_dir().expect("cwd"),
+            directory,
+            "the test must attach from another directory"
+        );
+        let tag = t.tag();
+        let mut child = std::process::Command::new(std::path::Path::new(".").join(name))
+            .current_dir(directory)
+            .args([LONG_LOOP, tag.as_str()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn fixture by relative path");
+        let mut session = new_session();
+        let id = set(&mut session, function("tick"));
+
+        session.attach(ferros_core::ProcessId::from(child.id())).expect("attach");
+        let breakpoint = session.breakpoints()[0].clone();
+        assert_eq!(breakpoint.pending, None, "{breakpoint:?}");
+        assert_eq!(breakpoint.sites.len(), 1, "{breakpoint:?}");
+        assert_eq!(continue_to_hit(&mut session).id, id);
+
+        drop(session);
+        let _ = child.kill();
+        let _ = child.wait();
+    });
+}

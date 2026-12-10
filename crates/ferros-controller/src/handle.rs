@@ -248,6 +248,8 @@ impl Controller
     ///
     /// Does not invoke `wake` synchronously for events already in the queue; callers
     /// should call [`drain_events`](Self::drain_events) after installing a callback.
+    /// [`start`](Requester::start) and [`relaunch`](Requester::relaunch) publish nothing, so
+    /// `wake` is not called for the stop at entry.
     pub fn set_event_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>)
     {
         self.events.set_wake(wake);
@@ -456,6 +458,13 @@ impl Requester
 
     /// Launch or attach to `target` ([`Request::Start`]). Returns the pid.
     ///
+    /// On return the process is stopped at entry and has never run
+    /// ([`Status::at_entry`]): breakpoints set now resolve against it, and the first
+    /// [`resume`](Self::resume) runs it. No event is published for this initial stop:
+    /// there is no [`ControllerEvent::Stopped`] to wait for, so an event loop must not
+    /// wait for one before its first resume. The first events are that resume's
+    /// [`ControllerEvent::Continued`] and then its stop or exit.
+    ///
     /// # Errors
     ///
     /// The session's launch or attach error.
@@ -468,6 +477,9 @@ impl Requester
     }
 
     /// Launch the program again ([`Request::Relaunch`]). Returns the new pid.
+    ///
+    /// Like [`start`](Self::start), the new process is stopped at entry on return and no
+    /// event is published for that stop.
     ///
     /// # Errors
     ///

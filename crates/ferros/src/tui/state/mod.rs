@@ -32,6 +32,7 @@ use super::keymap::{self, Action, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::msg::{Cmd, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
+use super::panes::breakpoints::BreakpointsPane;
 use super::panes::output::OutputPane;
 use super::panes::source::SourcePane;
 use super::panes::stack::StackPane;
@@ -120,6 +121,7 @@ impl AppState
         Self {
             model: Model::default(),
             panes: Panes::placeholders()
+                .with(Box::new(BreakpointsPane::new()))
                 .with(Box::new(OutputPane::new()))
                 .with(Box::new(SourcePane::new()))
                 .with(Box::new(StackPane::new()))
@@ -228,6 +230,13 @@ impl AppState
                     self.flow.redraw = true;
                     cmds
                 }
+                KeyOutcome::Show { file, line } => {
+                    self.flow.redraw = true;
+                    if self.panes.get_mut(PaneId::Source).show(&file, line, &self.model) {
+                        self.focus = PaneId::Source;
+                    }
+                    Vec::new()
+                }
             },
         }
     }
@@ -251,10 +260,21 @@ impl AppState
                 self.flow.quit = true;
                 return vec![Cmd::Quit];
             }
+            Action::CatchPanic => return self.catch_panic(),
             Action::Caller => return self.shift_frame(1),
             Action::Callee => return self.shift_frame(-1),
         }
         Vec::new()
+    }
+
+    /// `P`: turn catch panic the other way. Before the first stop and after the program
+    /// ended there is nothing to change.
+    fn catch_panic(&self) -> Vec<Cmd>
+    {
+        if matches!(self.model.run, RunState::Starting | RunState::Exited) {
+            return Vec::new();
+        }
+        vec![Cmd::SetBreakOnPanic(!self.model.break_on_panic)]
     }
 
     /// `u` (caller, `+1`) or `d` (callee, `-1`): select that frame of the stopped thread.
@@ -286,7 +306,7 @@ impl AppState
             Update::Frame { index, .. } if *index != self.model.selected_frame => &[Source, Variables, Stack],
             Update::Frame { .. } | Update::Children { .. } => &[Variables],
             Update::Stack { .. } => &[Stack],
-            Update::Breakpoints(_) | Update::BreakpointChanged(_) => &[Breakpoints],
+            Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints],
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
             Update::Console(_) => &[Console],
             _ => &[],
@@ -323,7 +343,14 @@ impl AppState
                 true
             }
             Update::BreakpointChanged(breakpoint) => {
-                self.model.breakpoint_changed(*breakpoint);
+                if let Some(text) = self.model.breakpoint_changed(*breakpoint) {
+                    self.message = Some(Message::info(text));
+                }
+                true
+            }
+            Update::BreakOnPanic(enabled) => {
+                self.model.break_on_panic = enabled;
+                self.message = Some(Message::info(format!("catch panic: {}", if enabled { "on" } else { "off" })));
                 true
             }
             Update::Frame {

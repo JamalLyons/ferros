@@ -18,7 +18,8 @@ use std::path::PathBuf;
 
 use crossterm::event::Event;
 use ferros_controller::{
-    LogicalBreakpoint, LogpointMessage, Output, ResumeMode, StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode,
+    LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, Output, ResumeMode, StackFrame, Status, StopDetails, StopEvent,
+    ThreadId, ValueNode,
 };
 use ferros_protocol::payloads::Quit;
 
@@ -68,6 +69,18 @@ pub enum Cmd
         /// The 1-based line.
         line: u32,
     },
+    /// Enable or disable a breakpoint (the Breakpoints pane's `Space`).
+    SetBreakpointEnabled
+    {
+        /// The breakpoint.
+        id: LogicalBreakpointId,
+        /// Whether it traps.
+        enabled: bool,
+    },
+    /// Delete a breakpoint (the Breakpoints pane's `x`).
+    DeleteBreakpoint(LogicalBreakpointId),
+    /// Turn stopping on a panic on or off (`P`).
+    SetBreakOnPanic(bool),
     /// Run one REPL command line and report its text output.
     RunCommand(String),
     /// Release the process (kill a launch, detach an attach) and end the driver.
@@ -101,8 +114,11 @@ pub enum Update
     Log(LogpointMessage),
     /// A breakpoint changed without a request (a pending one resolved).
     BreakpointChanged(Box<LogicalBreakpoint>),
-    /// The answer to [`Cmd::ToggleBreakpoint`]: every breakpoint, in id order.
+    /// The answer to a breakpoint edit ([`Cmd::ToggleBreakpoint`],
+    /// [`Cmd::SetBreakpointEnabled`], [`Cmd::DeleteBreakpoint`]): every breakpoint, in id order.
     Breakpoints(Vec<LogicalBreakpoint>),
+    /// The answer to [`Cmd::SetBreakOnPanic`]: whether a panic stops the program now.
+    BreakOnPanic(bool),
     /// The answer to [`Cmd::MoreFrames`]: the selected thread's frames, innermost first.
     Stack
     {
@@ -176,6 +192,8 @@ pub struct StopSnapshot
     pub nodes: Vec<ValueNode>,
     /// Every breakpoint, in id order.
     pub breakpoints: Vec<LogicalBreakpoint>,
+    /// Whether a panic stops the program (`catch panic`).
+    pub break_on_panic: bool,
     /// Every thread, in the backend's order.
     pub threads: Vec<ThreadId>,
     /// The selected thread.

@@ -23,6 +23,9 @@
 //!   workspace root), `std/…` for the standard library. While the program runs the file stays,
 //!   dimmed, titled `program running`; a file modified after the program was built is titled
 //!   `source is newer than the binary`. The bottom border shows `line/lines`.
+//! - `Enter` on a breakpoint in the Breakpoints pane shows its file with the cursor on its
+//!   line ([`Pane::show`]); `▶` stays on the frame's line when that is the same file. The
+//!   next stop, a frame selection or `.` goes back to the frame's file.
 //! - A frame without a line, or a file that cannot be read, shows the function, the address
 //!   and how to reach a frame with source.
 
@@ -86,6 +89,9 @@ pub struct SourcePane
     placed: RefCell<Option<(u64, usize, Place)>>,
     /// Center the view on the cursor at the next draw.
     center: Cell<bool>,
+    /// A place shown instead of the frame's ([`Pane::show`]), for the stop and frame it was
+    /// shown at.
+    shown: RefCell<Option<(u64, usize, Place)>>,
 }
 
 impl SourcePane
@@ -97,8 +103,32 @@ impl SourcePane
         Self::default()
     }
 
+    /// The place the pane shows: a place [`Pane::show`] asked for at this stop and frame,
+    /// otherwise the frame's.
+    fn place(&self, model: &Model) -> Option<Place>
+    {
+        if let Some((stop_generation, frame, place)) = self.shown.borrow().as_ref()
+            && *stop_generation == model.stop_generation
+            && *frame == model.selected_frame
+        {
+            return Some(place.clone());
+        }
+        Self::frame_place(model)
+    }
+
+    /// The frame's line when `place` is in the frame's file: where `▶` goes.
+    fn current_line(model: &Model, place: &Place) -> Option<u32>
+    {
+        let frame = Self::frame_place(model)?;
+        if same_file(&frame.file, &place.file) {
+            frame.line
+        } else {
+            None
+        }
+    }
+
     /// The frame's place, if it names a file.
-    fn place(model: &Model) -> Option<Place>
+    fn frame_place(model: &Model) -> Option<Place>
     {
         let frame = model.frame()?;
         let location = frame.location.as_ref()?;
@@ -112,7 +142,7 @@ impl SourcePane
     /// center the view on it. Called before every key and every draw.
     fn sync(&self, model: &Model)
     {
-        let Some(place) = Self::place(model) else {
+        let Some(place) = self.place(model) else {
             return;
         };
         let key = (model.stop_generation, model.selected_frame, place);
@@ -188,7 +218,8 @@ impl SourcePane
 
         // While the program runs (or after it ended) the last stop's file stays, dimmed, without `▶`.
         let running = model.run != RunState::Stopped;
-        let current = place.line.filter(|_| !running);
+        let frame_line = Self::current_line(model, place);
+        let current = frame_line.filter(|_| !running);
         let number_width = digits(lines);
         let marks = gutter_marks(&model.breakpoints, &place.file, glyphs);
         let dim = view.style(Role::Dim);
@@ -212,7 +243,7 @@ impl SourcePane
             };
             let is_current = current == Some(line);
             // `›` only where the cursor left the frame's line.
-            let is_cursor = line == cursor && place.line != Some(cursor);
+            let is_cursor = line == cursor && frame_line != Some(cursor);
             let (mark, mark_role) = marks
                 .iter()
                 .find(|(at, ..)| *at == line)
@@ -281,14 +312,14 @@ impl Pane for SourcePane
 
     fn detail(&self, view: &View<'_>) -> Option<String>
     {
-        let place = Self::place(view.model)?;
+        let place = self.place(view.model)?;
         let file = self.cache.get(&Self::resolve(view.model, &place.file));
         Some(Self::title_detail(view.model, &place, file.as_deref()))
     }
 
     fn footer(&self, view: &View<'_>) -> Option<String>
     {
-        let place = Self::place(view.model)?;
+        let place = self.place(view.model)?;
         let file = self.cache.get(&Self::resolve(view.model, &place.file))?;
         self.sync(view.model);
         let cursor = self.cursor.get();
@@ -308,7 +339,7 @@ impl Pane for SourcePane
             return;
         }
         let frame = model.frame();
-        let Some(place) = Self::place(model) else {
+        let Some(place) = self.place(model) else {
             let reason = if frame.is_some() {
                 "no source for this frame"
             } else {
@@ -340,7 +371,7 @@ impl Pane for SourcePane
             return KeyOutcome::Ignored;
         }
         self.sync(model);
-        let Some(place) = Self::place(model).filter(|place| place.line.is_some()) else {
+        let Some(place) = self.place(model).filter(|place| place.line.is_some()) else {
             return KeyOutcome::Ignored;
         };
         let lines = self
@@ -357,6 +388,12 @@ impl Pane for SourcePane
             KeyCode::Home | KeyCode::Char('g') => 1,
             KeyCode::End | KeyCode::Char('G') => lines,
             KeyCode::Char('.') => {
+                // Back to the frame's file, if a breakpoint's was shown.
+                if self.shown.borrow_mut().take().is_some() {
+                    *self.placed.borrow_mut() = None;
+                    self.sync(model);
+                    return KeyOutcome::Handled(Vec::new());
+                }
                 if let Some(line) = place.line {
                     self.center.set(true);
                     line
@@ -373,6 +410,21 @@ impl Pane for SourcePane
     fn help(&self) -> &'static [Help]
     {
         HELP
+    }
+
+    fn show(&mut self, file: &str, line: u32, model: &Model) -> bool
+    {
+        let place = Place {
+            file: file.to_owned(),
+            line: Some(line),
+        };
+        let (stop_generation, frame) = (model.stop_generation, model.selected_frame);
+        *self.shown.borrow_mut() = Some((stop_generation, frame, place.clone()));
+        // Placed already: the next draw keeps this cursor instead of the frame's line.
+        *self.placed.borrow_mut() = Some((stop_generation, frame, place));
+        self.cursor.set(line);
+        self.center.set(true);
+        true
     }
 }
 
@@ -439,17 +491,7 @@ fn gutter_marks(breakpoints: &[LogicalBreakpoint], file: &str, glyphs: &'static 
 {
     let mut marks: Vec<(u32, &'static str, Role, u8)> = Vec::new();
     for breakpoint in breakpoints {
-        let (glyph, role) = if !breakpoint.enabled {
-            (glyphs.disabled, Role::Disabled)
-        } else if breakpoint.pending.is_some() || breakpoint.sites.is_empty() {
-            (glyphs.pending, Role::Pending)
-        } else if breakpoint.log_message.is_some() {
-            (glyphs.logpoint, Role::Logpoint)
-        } else if breakpoint.condition.is_some() || breakpoint.hit_condition.is_some() {
-            (glyphs.conditional, Role::Breakpoint)
-        } else {
-            (glyphs.breakpoint, Role::Breakpoint)
-        };
+        let (glyph, role) = super::breakpoints::mark(breakpoint, glyphs);
         let mut lines: Vec<u32> = breakpoint
             .sites
             .iter()

@@ -46,6 +46,8 @@ pub enum Cmd
     Interrupt,
     /// Select a frame of the selected thread by index (0 is innermost).
     SelectFrame(usize),
+    /// Read the selected thread's stack past the frames a stop snapshot loaded.
+    MoreFrames,
     /// Select a thread.
     SelectThread(ThreadId),
     /// Read a page of the children of the value at `path` in the selected frame.
@@ -101,6 +103,16 @@ pub enum Update
     BreakpointChanged(Box<LogicalBreakpoint>),
     /// The answer to [`Cmd::ToggleBreakpoint`]: every breakpoint, in id order.
     Breakpoints(Vec<LogicalBreakpoint>),
+    /// The answer to [`Cmd::MoreFrames`]: the selected thread's frames, innermost first.
+    Stack
+    {
+        /// The stop the read belongs to.
+        stop_generation: u64,
+        /// The thread's frames, innermost first.
+        frames: Vec<StackFrame>,
+        /// The read filled its limit, so another page may exist.
+        truncated: bool,
+    },
     /// The answer to [`Cmd::SelectFrame`]: the frame's top-level values.
     Frame
     {

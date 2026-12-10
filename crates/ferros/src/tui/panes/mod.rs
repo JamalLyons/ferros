@@ -2,4 +2,5 @@
 
 pub mod output;
 pub mod source;
+pub mod stack;
 pub mod variables;

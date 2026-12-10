@@ -1,0 +1,554 @@
+//! Pane 3, Stack: the selected thread's frames.
+//!
+//! Design: `docs/design/tui.md`, sections 2 and 3. A row is the frame's index, its function
+//! (cut with `…` when it does not fit), `file:line` (the file's name), and `[inlined]` when
+//! the frame is inlined.
+//!
+//! Runtime frames fold into one `┄ N runtime frames` row. A runtime frame is a
+//! [`FrameOrigin::Std`] frame after the last frame of the
+//! program's own code: the frames after the user's `main`, and a worker's std thread-start
+//! path. `Enter` or `l` unfolds that row; `h` folds it again. Frames from a dependency, and
+//! frames with no origin (`start`, `_pthread_start`), stay visible. A stop folds them again
+//! and selects the frame the engine selected.
+//!
+//! `j`/`k` move. `Enter` on a frame sends [`Cmd::SelectFrame`]. `u`/`d` do that from any pane
+//! (they are global). A `… more` row, when the stop was read at the stack limit, sends
+//! [`Cmd::MoreFrames`].
+//!
+//! While the program runs, or before the first stop, the pane shows one line instead of
+//! frames from an earlier stop. After the program exits the last stop's frames stay, dimmed.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::ops::Range;
+use std::path::Path;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ferros_controller::{FrameOrigin, StackFrame};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::text::Line;
+use ratatui::widgets::{Paragraph, Widget as _, Wrap};
+
+use super::super::driver::STACK_LIMIT;
+use super::super::msg::{Cmd, Update};
+use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
+use super::super::state::{Model, RunState};
+use super::super::theme::Role;
+
+/// The line shown while the program runs.
+pub const RUNNING: &str = "(program running: frames are shown at the next stop)";
+
+/// The line shown before the first stop.
+pub const STARTING: &str = "(frames are shown at the first stop)";
+
+/// The line shown when the thread has no frames.
+pub const EMPTY: &str = "(no frames)";
+
+/// The rows a page-up or page-down moves before the pane is first drawn.
+const DEFAULT_HEIGHT: usize = 20;
+
+const HELP: &[Help] = &[
+    Help {
+        keys: "j/k",
+        action: "move",
+    },
+    Help {
+        keys: "Enter",
+        action: "select",
+    },
+    Help {
+        keys: "h/l",
+        action: "fold / unfold",
+    },
+];
+
+/// One row of the pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row
+{
+    /// Frame `index` of the thread.
+    Frame
+    {
+        /// Index in [`Model::frames`](crate::tui::state::Model::frames), innermost first.
+        index: usize,
+    },
+    /// `count` runtime frames starting at `first`, hidden.
+    Fold
+    {
+        /// Index of the first hidden frame.
+        first: usize,
+        /// How many frames the row hides.
+        count: usize,
+    },
+    /// The stack was cut at the driver's limit.
+    More,
+}
+
+impl Row
+{
+    /// Whether this row is frame `index`, or hides it.
+    fn shows(self, index: usize) -> bool
+    {
+        match self {
+            Self::Frame { index: at } => at == index,
+            Self::Fold { first, count } => (first..first + count).contains(&index),
+            Self::More => false,
+        }
+    }
+}
+
+/// The Stack pane.
+#[derive(Debug)]
+pub struct StackPane
+{
+    /// The selected row.
+    cursor: Cell<usize>,
+    /// The first row on screen, kept so the cursor is visible.
+    top: Cell<usize>,
+    /// How many rows the last draw had room for.
+    height: Cell<usize>,
+    /// First index of each runtime run the user unfolded. A stop clears it.
+    unfolded: RefCell<BTreeSet<usize>>,
+    /// The stop and frame the cursor was last placed on. A new one re-places the cursor.
+    followed: Cell<Option<(u64, usize)>>,
+    /// The last read filled its limit, so another page may exist.
+    truncated: Cell<bool>,
+    /// The stop the pane is showing. A read of another stop is dropped.
+    generation: Cell<u64>,
+}
+
+impl Default for StackPane
+{
+    fn default() -> Self
+    {
+        Self {
+            cursor: Cell::new(0),
+            top: Cell::new(0),
+            height: Cell::new(DEFAULT_HEIGHT),
+            unfolded: RefCell::new(BTreeSet::new()),
+            followed: Cell::new(None),
+            truncated: Cell::new(false),
+            generation: Cell::new(0),
+        }
+    }
+}
+
+impl StackPane
+{
+    /// A pane that has shown nothing yet.
+    #[must_use]
+    pub fn new() -> Self
+    {
+        Self::default()
+    }
+
+    /// Put the cursor on the engine's frame when the stop or the selection changed, unfolding
+    /// the run that hides it so the selection is on screen.
+    fn sync(&self, model: &Model)
+    {
+        let key = (model.stop_generation, model.selected_frame);
+        if self.followed.get() == Some(key) {
+            return;
+        }
+        self.followed.set(Some(key));
+        if let Some(first) = run_containing(&model.frames, model.selected_frame) {
+            self.unfolded.borrow_mut().insert(first);
+        }
+        let rows = self.rows(model);
+        let at = rows.iter().position(|row| row.shows(model.selected_frame)).unwrap_or(0);
+        self.cursor.set(at);
+    }
+
+    /// The rows in order: frames, one row per folded run, then `more` when the read was cut.
+    fn rows(&self, model: &Model) -> Vec<Row>
+    {
+        let frames = &model.frames;
+        let runs = runtime_runs(frames);
+        let unfolded = self.unfolded.borrow();
+        let mut rows = Vec::new();
+        let mut index = 0;
+        while index < frames.len() {
+            if let Some(run) = runs.iter().find(|run| run.start == index) {
+                if unfolded.contains(&run.start) {
+                    for at in run.clone() {
+                        rows.push(Row::Frame { index: at });
+                    }
+                } else {
+                    rows.push(Row::Fold {
+                        first: run.start,
+                        count: run.len(),
+                    });
+                }
+                index = run.end;
+            } else {
+                rows.push(Row::Frame { index });
+                index += 1;
+            }
+        }
+        if self.truncated.get() {
+            rows.push(Row::More);
+        }
+        rows
+    }
+
+    /// Keep the cursor on a row.
+    fn clamp(&self, model: &Model)
+    {
+        let last = self.rows(model).len().saturating_sub(1);
+        if self.cursor.get() > last {
+            self.cursor.set(last);
+        }
+    }
+
+    /// The first row on screen for `height` rows, moved as little as possible so the cursor
+    /// is on screen.
+    fn top_for(&self, height: usize) -> usize
+    {
+        let height = height.max(1);
+        let mut top = self.top.get();
+        let cursor = self.cursor.get();
+        if cursor < top {
+            top = cursor;
+        } else if cursor >= top + height {
+            top = cursor + 1 - height;
+        }
+        self.top.set(top);
+        top
+    }
+
+    /// `Enter` on the cursor's row.
+    fn activate(&self, model: &Model) -> Vec<Cmd>
+    {
+        let rows = self.rows(model);
+        let stopped = model.run == RunState::Stopped;
+        match rows.get(self.cursor.get()).copied() {
+            Some(Row::Fold { first, .. }) => {
+                self.unfolded.borrow_mut().insert(first);
+                Vec::new()
+            }
+            Some(Row::More) if stopped => vec![Cmd::MoreFrames],
+            Some(Row::Frame { index }) if stopped => vec![Cmd::SelectFrame(index)],
+            _ => Vec::new(),
+        }
+    }
+
+    /// `l`: unfold the folded row under the cursor.
+    fn unfold(&self, model: &Model)
+    {
+        let rows = self.rows(model);
+        if let Some(Row::Fold { first, .. }) = rows.get(self.cursor.get()).copied() {
+            self.unfolded.borrow_mut().insert(first);
+        }
+    }
+
+    /// `h`: fold the runtime run under the cursor and leave the cursor on that row.
+    fn fold(&self, model: &Model)
+    {
+        let rows = self.rows(model);
+        let Some(Row::Frame { index }) = rows.get(self.cursor.get()).copied() else {
+            return;
+        };
+        let Some(first) = run_containing(&model.frames, index) else {
+            return;
+        };
+        self.unfolded.borrow_mut().remove(&first);
+        let rows = self.rows(model);
+        if let Some(at) = rows
+            .iter()
+            .position(|row| matches!(row, Row::Fold { first: start, .. } if *start == first))
+        {
+            self.cursor.set(at);
+        }
+    }
+
+    /// Move the cursor by `next`, clamped to the rows.
+    fn move_to(&self, model: &Model, next: usize)
+    {
+        let last = self.rows(model).len().saturating_sub(1);
+        self.cursor.set(next.min(last));
+    }
+}
+
+impl Pane for StackPane
+{
+    fn id(&self) -> PaneId
+    {
+        PaneId::Stack
+    }
+
+    fn render(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
+    {
+        let model = view.model;
+        self.sync(model);
+        if let Some(text) = placeholder(model) {
+            Paragraph::new(Line::styled(text, view.style(Role::Dim)))
+                .wrap(Wrap { trim: true })
+                .render(area, buf);
+            return;
+        }
+        let height = usize::from(area.height).max(1);
+        self.height.set(height);
+        self.clamp(model);
+        let width = usize::from(area.width);
+        let top = self.top_for(height);
+        let cursor = self.cursor.get();
+        let rows = self.rows(model);
+        let index_width = index_width(&model.frames);
+        let mut lines: Vec<Line<'static>> = rows
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(height)
+            .map(|(at, row)| row_line(view, model, *row, width, index_width, at == cursor))
+            .collect();
+        lines.resize(height, Line::default());
+        Paragraph::new(lines).render(area, buf);
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, model: &Model) -> KeyOutcome
+    {
+        if !matches!(model.run, RunState::Stopped | RunState::Exited)
+            || key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return KeyOutcome::Ignored;
+        }
+        self.sync(model);
+        self.clamp(model);
+        let last = self.rows(model).len().saturating_sub(1);
+        let page = self.height.get().max(1);
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => self.move_to(model, self.cursor.get().saturating_sub(1)),
+            KeyCode::Down | KeyCode::Char('j') => self.move_to(model, self.cursor.get() + 1),
+            KeyCode::PageUp => self.move_to(model, self.cursor.get().saturating_sub(page)),
+            KeyCode::PageDown => self.move_to(model, (self.cursor.get() + page).min(last)),
+            KeyCode::Home | KeyCode::Char('g') => self.move_to(model, 0),
+            KeyCode::End | KeyCode::Char('G') => self.move_to(model, last),
+            KeyCode::Right | KeyCode::Char('l') => self.unfold(model),
+            KeyCode::Left | KeyCode::Char('h') => self.fold(model),
+            KeyCode::Enter => return KeyOutcome::Handled(self.activate(model)),
+            _ => return KeyOutcome::Ignored,
+        }
+        KeyOutcome::Handled(Vec::new())
+    }
+
+    fn help(&self) -> &'static [Help]
+    {
+        HELP
+    }
+
+    fn engine(&mut self, update: &Update) -> bool
+    {
+        match update {
+            Update::Stopped(snapshot) => {
+                self.generation.set(snapshot.stop_generation);
+                self.truncated.set(snapshot.frames.len() >= STACK_LIMIT);
+                self.unfolded.borrow_mut().clear();
+                self.followed.set(None);
+                true
+            }
+            Update::Stack {
+                stop_generation,
+                truncated,
+                ..
+            } => {
+                if *stop_generation != self.generation.get() {
+                    return false;
+                }
+                self.truncated.set(*truncated);
+                true
+            }
+            Update::Frame { stop_generation, .. } => {
+                if *stop_generation != self.generation.get() {
+                    return false;
+                }
+                // The engine's frame changed: the next draw puts the cursor on it.
+                self.followed.set(None);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The line shown instead of frames, when there is nothing current to list.
+fn placeholder(model: &Model) -> Option<&'static str>
+{
+    match model.run {
+        RunState::Starting => Some(STARTING),
+        RunState::Running => Some(RUNNING),
+        RunState::Stopped | RunState::Exited if model.frames.is_empty() => Some(EMPTY),
+        RunState::Stopped | RunState::Exited => None,
+    }
+}
+
+/// One drawn row.
+fn row_line(view: &View<'_>, model: &Model, row: Row, width: usize, index_width: usize, cursor: bool) -> Line<'static>
+{
+    let selected = model.selected_frame;
+    let shows_selected = row.shows(selected);
+    let pointer = if shows_selected {
+        view.glyphs.current
+    } else if cursor {
+        view.glyphs.cursor
+    } else {
+        " "
+    };
+    let text = match row {
+        Row::Frame { index } => frame_text(view, &model.frames[index], width, index_width, pointer),
+        Row::Fold { count, .. } => fold_text(view, count, width, index_width, pointer),
+        Row::More => format!("{pointer} {} more", view.glyphs.ellipsis),
+    };
+    let role = if cursor {
+        Role::Selection
+    } else if model.run == RunState::Exited || matches!(row, Row::Fold { .. } | Row::More) {
+        Role::Dim
+    } else if let Row::Frame { index } = row
+        && model.frames[index].origin() != FrameOrigin::User
+    {
+        Role::Dim
+    } else {
+        Role::Normal
+    };
+    let mut line = Line::styled(text, view.style(role));
+    if shows_selected && !cursor {
+        // The engine's frame, while the cursor is on another row: the mark stays current.
+        line = line.patch_style(view.style(Role::CurrentLine));
+    }
+    line
+}
+
+/// `▶ 0  main [inlined]  main.rs:10`, the file name on the right when it fits.
+fn frame_text(view: &View<'_>, frame: &StackFrame, width: usize, index_width: usize, pointer: &str) -> String
+{
+    let index = frame.index.to_string();
+    let index = pad(&index, index_width);
+    let prefix = format!("{pointer} {index}  ");
+    let inlined = if frame.is_inlined() { " [inlined]" } else { "" };
+    let location = location_text(frame);
+    let suffix = if location.is_empty() {
+        inlined.to_owned()
+    } else {
+        format!("{inlined}  {location}")
+    };
+    let name_width = width.saturating_sub(prefix.chars().count() + suffix.chars().count());
+    let name = cut(function_name(frame), name_width, view.glyphs.ellipsis);
+    let left = format!("{prefix}{name}{inlined}");
+    if location.is_empty() {
+        return cut(&left, width, view.glyphs.ellipsis);
+    }
+    let gap = width.saturating_sub(left.chars().count() + location.chars().count());
+    let gap = gap.max(2);
+    cut(&format!("{left}{}{location}", " ".repeat(gap)), width, view.glyphs.ellipsis)
+}
+
+/// `  ┄  6 runtime frames (Enter)`.
+fn fold_text(view: &View<'_>, count: usize, width: usize, index_width: usize, pointer: &str) -> String
+{
+    let mark = pad(view.glyphs.folded, index_width);
+    let body = format!("{pointer} {mark}  {count} runtime frames");
+    let hinted = format!("{body} (Enter)");
+    if hinted.chars().count() <= width {
+        hinted
+    } else {
+        cut(&body, width, view.glyphs.ellipsis)
+    }
+}
+
+/// Contiguous [`FrameOrigin::Std`] runs after the last frame of the program's own code.
+///
+/// That is the tail after the user's `main`, and the std thread-start path after a worker's
+/// last frame of its own code. A thread with no frame of the program's code folds nothing:
+/// a stop inside the standard library still lists every frame.
+fn runtime_runs(frames: &[StackFrame]) -> Vec<Range<usize>>
+{
+    let Some(last_user) = frames.iter().rposition(|frame| frame.origin() == FrameOrigin::User) else {
+        return Vec::new();
+    };
+    let mut runs = Vec::new();
+    let mut index = last_user + 1;
+    while index < frames.len() {
+        if frames[index].origin() == FrameOrigin::Std {
+            let start = index;
+            index += 1;
+            while index < frames.len() && frames[index].origin() == FrameOrigin::Std {
+                index += 1;
+            }
+            runs.push(start..index);
+        } else {
+            index += 1;
+        }
+    }
+    runs
+}
+
+/// The first index of the runtime run that contains `index`, when `index` is in one.
+fn run_containing(frames: &[StackFrame], index: usize) -> Option<usize>
+{
+    runtime_runs(frames)
+        .into_iter()
+        .find(|run| run.contains(&index))
+        .map(|run| run.start)
+}
+
+/// Columns the widest frame index needs.
+fn index_width(frames: &[StackFrame]) -> usize
+{
+    frames
+        .last()
+        .map_or(1, |frame| frame.index.to_string().chars().count())
+        .max(1)
+}
+
+/// The function the row names. A frame without a symbol is `??`.
+fn function_name(frame: &StackFrame) -> &str
+{
+    frame.symbol.as_ref().map_or("??", |symbol| symbol.display_name())
+}
+
+/// `file:line` using the file's name, or the name alone when the frame has no line.
+fn location_text(frame: &StackFrame) -> String
+{
+    let Some(location) = &frame.location else {
+        return String::new();
+    };
+    let name = Path::new(&location.file)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(location.file.as_str());
+    match location.line {
+        Some(line) => format!("{name}:{line}"),
+        None => name.to_owned(),
+    }
+}
+
+/// `text` cut to `width` characters, the cut end replaced with `ellipsis`.
+fn cut(text: &str, width: usize, ellipsis: &str) -> String
+{
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let ellipsis_width = ellipsis.chars().count();
+    if width <= ellipsis_width {
+        return ellipsis.chars().take(width).collect();
+    }
+    let mut out: String = text.chars().take(width - ellipsis_width).collect();
+    out.push_str(ellipsis);
+    out
+}
+
+/// `text` padded with spaces to `width` characters.
+fn pad(text: &str, width: usize) -> String
+{
+    let count = text.chars().count();
+    if count >= width {
+        text.to_owned()
+    } else {
+        let mut out = text.to_owned();
+        out.extend(std::iter::repeat_n(' ', width - count));
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests;

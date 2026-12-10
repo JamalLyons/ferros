@@ -1,0 +1,529 @@
+//! Pane 1 (Source): the selected frame's file with line numbers, a breakpoint gutter, `▶` on
+//! the current line and `›` on the cursor line.
+//!
+//! Design: `docs/design/tui.md`, section 2 ("Panes", "Details that make it feel solid") and
+//! risk R8. A row is drawn as
+//!
+//! ```text
+//! ●▶ 206      let maybe_len = maybe.as_ref().map_or(0, Vec::len);
+//! ```
+//!
+//! a breakpoint mark (`●◐◆◌○`), the current-line mark `▶` (or the cursor mark `›` when the
+//! cursor is on another line), the right-aligned line number, two spaces, then the text with
+//! tabs expanded to [`TAB_WIDTH`] and a line too long for the pane cut with `…`.
+//!
+//! - A **stop** (a new `stop_generation`) or a **frame selection** moves the cursor to the
+//!   frame's line and centers it. Cursor keys (`jk`, arrows, `PgUp`/`PgDn`, `g`/`G`) move only
+//!   the cursor; `▶` stays on the frame's line. `.` puts the cursor back on it and centers it.
+//! - The title names the file relative to the program's working directory (or its Cargo
+//!   workspace root), `std/…` for the standard library. While the program runs the file stays,
+//!   dimmed, titled `program running`; a file modified after the program was built is titled
+//!   `source is newer than the binary`. The bottom border shows `line/lines`.
+//! - A frame without a line, or a file that cannot be read, shows the function, the address
+//!   and how to reach a frame with source.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ferros_controller::{LogicalBreakpoint, StackFrame, Target};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget as _};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use super::super::glyphs::Glyphs;
+use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
+use super::super::source_cache::{SourceCache, SourceFile};
+use super::super::state::{Model, RunState};
+use super::super::theme::Role;
+
+/// Columns a tab advances to the next multiple of.
+pub const TAB_WIDTH: usize = 4;
+
+/// The Source pane's own keys, for the help overlay and the hints line.
+const HELP: &[Help] = &[
+    Help {
+        keys: "j/k",
+        action: "move",
+    },
+    Help {
+        keys: ".",
+        action: "back to stop",
+    },
+];
+
+/// Where the pane shows: the selected frame's file and line, as resolved for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place
+{
+    /// The file as the debug info names it.
+    file: String,
+    /// The 1-based line, when the frame has one.
+    line: Option<u32>,
+}
+
+/// Pane 1: the selected frame's source.
+#[derive(Debug, Default)]
+pub struct SourcePane
+{
+    cache: SourceCache,
+    /// The cursor's 1-based line; `0` until the first stop places it.
+    cursor: Cell<u32>,
+    /// The first line shown.
+    top: Cell<u32>,
+    /// Rows the last draw had, for page moves and centering.
+    height: Cell<u16>,
+    /// The stop and frame the cursor was last placed for: a new one recenters.
+    placed: RefCell<Option<(u64, usize, Place)>>,
+    /// Center the view on the cursor at the next draw.
+    center: Cell<bool>,
+}
+
+impl SourcePane
+{
+    /// A pane that has shown nothing yet.
+    #[must_use]
+    pub fn new() -> Self
+    {
+        Self::default()
+    }
+
+    /// The frame's place, if it names a file.
+    fn place(model: &Model) -> Option<Place>
+    {
+        let frame = model.frame()?;
+        let location = frame.location.as_ref()?;
+        Some(Place {
+            file: location.file.clone(),
+            line: location.line,
+        })
+    }
+
+    /// Follow the model: on a new stop or frame, put the cursor on the frame's line and
+    /// center the view on it. Called before every key and every draw.
+    fn sync(&self, model: &Model)
+    {
+        let Some(place) = Self::place(model) else {
+            return;
+        };
+        let key = (model.stop_generation, model.selected_frame, place);
+        let mut placed = self.placed.borrow_mut();
+        if placed.as_ref() == Some(&key) {
+            return;
+        }
+        if let Some(line) = key.2.line {
+            self.cursor.set(line);
+            self.center.set(true);
+        }
+        *placed = Some(key);
+    }
+
+    /// The path to read the file from: as named when absolute, else under the program's
+    /// working directory, else as named (relative to ferros's own).
+    fn resolve(model: &Model, file: &str) -> PathBuf
+    {
+        let path = Path::new(file);
+        if path.is_absolute() {
+            return path.to_owned();
+        }
+        match roots(model).first() {
+            Some(root) => root.join(path),
+            None => path.to_owned(),
+        }
+    }
+
+    /// The title detail: the short path, then `program running` or the stale-source warning.
+    fn title_detail(model: &Model, place: &Place, file: Option<&SourceFile>) -> String
+    {
+        let mut detail = display_path(&place.file, &roots(model));
+        if model.run == RunState::Running {
+            detail.push_str(" · program running");
+        } else if file.is_some_and(|file| newer_than(file.modified, binary_modified(model))) {
+            detail.push_str(" · source is newer than the binary");
+        }
+        detail
+    }
+
+    /// The first line to show so `cursor` is in a view of `height` rows over `lines` lines:
+    /// centered when `center`, otherwise the last top, scrolled just enough.
+    fn top_for(&self, cursor: u32, lines: u32, height: u32, center: bool) -> u32
+    {
+        let height = height.max(1);
+        let last_top = lines.saturating_sub(height).saturating_add(1).max(1);
+        let top = if center {
+            cursor.saturating_sub(height / 2).max(1)
+        } else {
+            let top = self.top.get().max(1);
+            if cursor < top {
+                cursor
+            } else if cursor >= top + height {
+                cursor + 1 - height
+            } else {
+                top
+            }
+        };
+        top.min(last_top).max(1)
+    }
+
+    fn render_file(&self, view: &View<'_>, area: Rect, buf: &mut Buffer, place: &Place, file: &SourceFile)
+    {
+        let model = view.model;
+        let glyphs = view.glyphs;
+        let lines = file.len().max(1);
+        let cursor = self.cursor.get().clamp(1, lines);
+        let center = self.center.get();
+        let top = self.top_for(cursor, lines, u32::from(area.height), center);
+        self.top.set(top);
+        self.center.set(false);
+        self.height.set(area.height);
+
+        // While the program runs (or after it ended) the last stop's file stays, dimmed, without `▶`.
+        let running = model.run != RunState::Stopped;
+        let current = place.line.filter(|_| !running);
+        let number_width = digits(lines);
+        let marks = gutter_marks(&model.breakpoints, &place.file, glyphs);
+        let dim = view.style(Role::Dim);
+        for row in 0..area.height {
+            let line = top + u32::from(row);
+            let Some(text) = file.line(line) else {
+                break;
+            };
+            let is_current = current == Some(line);
+            // `›` only where the cursor left the frame's line.
+            let is_cursor = line == cursor && place.line != Some(cursor);
+            let (mark, mark_role) = marks
+                .iter()
+                .find(|(at, ..)| *at == line)
+                .map_or((" ", Role::Normal), |(_, glyph, role)| (*glyph, *role));
+            let pointer = if is_current {
+                glyphs.current
+            } else if is_cursor {
+                glyphs.cursor
+            } else {
+                " "
+            };
+            let gutter = format!("{pointer} {line:>number_width$}  ");
+            let text_width = usize::from(area.width).saturating_sub(1 + gutter.chars().count());
+            let body = fit(text, text_width, glyphs.ellipsis);
+            let (gutter_style, body_style) = if running {
+                (dim, dim)
+            } else if is_current {
+                let style = view.style(Role::CurrentLine);
+                (style, style)
+            } else {
+                (view.style(Role::Normal), view.style(Role::Normal))
+            };
+            let mark_style = if running { dim } else { view.style(mark_role) };
+            let mut row_line = Line::from(vec![
+                Span::styled(mark, mark_style),
+                Span::styled(gutter, gutter_style),
+                Span::styled(body, body_style),
+            ]);
+            if is_cursor && !is_current {
+                row_line = row_line.patch_style(Style::new().add_modifier(Modifier::UNDERLINED));
+            }
+            let y = area.y + row;
+            row_line.render(Rect::new(area.x, y, area.width, 1), buf);
+        }
+    }
+
+    /// The no-source view: the frame's function and address, why there is no source, and how
+    /// to reach a frame with source.
+    fn render_missing(view: &View<'_>, area: Rect, buf: &mut Buffer, frame: Option<&StackFrame>, reason: &str)
+    {
+        let dim = view.style(Role::Dim);
+        let mut lines = Vec::new();
+        if let Some(frame) = frame {
+            let name = frame.symbol.as_ref().map_or("??", |symbol| symbol.display_name());
+            lines.push(Line::raw(format!(" {name}")));
+            lines.push(Line::styled(format!(" at {}", frame.pc), dim));
+            lines.push(Line::default());
+        }
+        lines.push(Line::styled(format!(" {reason}"), dim));
+        if frame.is_some() {
+            lines.push(Line::styled(" :frame / u to a frame with source", dim));
+        }
+        Paragraph::new(lines).render(area, buf);
+    }
+}
+
+impl Pane for SourcePane
+{
+    fn id(&self) -> PaneId
+    {
+        PaneId::Source
+    }
+
+    fn detail(&self, view: &View<'_>) -> Option<String>
+    {
+        let place = Self::place(view.model)?;
+        let file = self.cache.get(&Self::resolve(view.model, &place.file));
+        Some(Self::title_detail(view.model, &place, file.as_deref()))
+    }
+
+    fn footer(&self, view: &View<'_>) -> Option<String>
+    {
+        let place = Self::place(view.model)?;
+        let file = self.cache.get(&Self::resolve(view.model, &place.file))?;
+        self.sync(view.model);
+        let cursor = self.cursor.get();
+        let shown = if file.len() == 0 { 0 } else { cursor.clamp(1, file.len()) };
+        Some(format!("{shown}/{}", file.len()))
+    }
+
+    fn render(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
+    {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let model = view.model;
+        self.sync(model);
+        if model.run == RunState::Starting {
+            Paragraph::new(Line::styled(" waiting for the program to stop", view.style(Role::Dim))).render(area, buf);
+            return;
+        }
+        let frame = model.frame();
+        let Some(place) = Self::place(model) else {
+            let reason = if frame.is_some() {
+                "no source for this frame"
+            } else {
+                "no frame to show"
+            };
+            Self::render_missing(view, area, buf, frame, reason);
+            return;
+        };
+        if place.line.is_none() {
+            // A file without a line (DWARF line 0): no line to show or move the cursor from.
+            Self::render_missing(view, area, buf, frame, "no line information for this frame");
+            return;
+        }
+        let path = Self::resolve(model, &place.file);
+        if let Some(file) = self.cache.get(&path) {
+            self.render_file(view, area, buf, &place, &file);
+        } else {
+            let reason = format!(
+                "no source for this frame (cannot read {})",
+                display_path(&place.file, &roots(model))
+            );
+            Self::render_missing(view, area, buf, frame, &reason);
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, model: &Model) -> KeyOutcome
+    {
+        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            return KeyOutcome::Ignored;
+        }
+        self.sync(model);
+        let Some(place) = Self::place(model).filter(|place| place.line.is_some()) else {
+            return KeyOutcome::Ignored;
+        };
+        let lines = self
+            .cache
+            .get(&Self::resolve(model, &place.file))
+            .map_or(self.cursor.get().max(1), |file| file.len().max(1));
+        let page = u32::from(self.height.get().saturating_sub(1).max(1));
+        let cursor = self.cursor.get().clamp(1, lines);
+        let moved = match key.code {
+            KeyCode::Up | KeyCode::Char('k') => cursor.saturating_sub(1).max(1),
+            KeyCode::Down | KeyCode::Char('j') => cursor.saturating_add(1).min(lines),
+            KeyCode::PageUp => cursor.saturating_sub(page).max(1),
+            KeyCode::PageDown => cursor.saturating_add(page).min(lines),
+            KeyCode::Home | KeyCode::Char('g') => 1,
+            KeyCode::End | KeyCode::Char('G') => lines,
+            KeyCode::Char('.') => {
+                if let Some(line) = place.line {
+                    self.center.set(true);
+                    line
+                } else {
+                    cursor
+                }
+            }
+            _ => return KeyOutcome::Ignored,
+        };
+        self.cursor.set(moved);
+        KeyOutcome::Handled(Vec::new())
+    }
+
+    fn help(&self) -> &'static [Help]
+    {
+        HELP
+    }
+}
+
+/// The directories a short path is relative to: the launched program's working directory,
+/// then the Cargo workspace above the program (`<root>/target/<profile>/<program>`).
+fn roots(model: &Model) -> Vec<PathBuf>
+{
+    let Some(Target::Launch(spec)) = model.status.as_ref().and_then(|status| status.target.as_ref()) else {
+        return Vec::new();
+    };
+    let mut roots = Vec::new();
+    if let Some(cwd) = &spec.cwd {
+        roots.push(cwd.clone());
+    }
+    let workspace = spec
+        .program
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "target"))
+        .and_then(Path::parent);
+    if let Some(workspace) = workspace
+        && !roots.iter().any(|root| root == workspace)
+    {
+        roots.push(workspace.to_owned());
+    }
+    roots
+}
+
+/// `file` for a title: `std/…` for the standard library, relative to the first of `roots`
+/// it is under, otherwise as named.
+fn display_path(file: &str, roots: &[PathBuf]) -> String
+{
+    for marker in ["/library/std/", "/library/core/", "/library/alloc/"] {
+        if let Some(at) = file.find(marker) {
+            let krate = &marker["/library/".len()..];
+            let rest = &file[at + marker.len()..];
+            let rest = rest.strip_prefix("src/").unwrap_or(rest);
+            return format!("{krate}{rest}");
+        }
+    }
+    let path = Path::new(file);
+    roots
+        .iter()
+        .find_map(|root| path.strip_prefix(root).ok())
+        .map_or_else(|| file.to_owned(), |relative| relative.display().to_string())
+}
+
+/// When the launched program's file was last modified.
+fn binary_modified(model: &Model) -> Option<SystemTime>
+{
+    let Some(Target::Launch(spec)) = model.status.as_ref()?.target.as_ref() else {
+        return None;
+    };
+    std::fs::metadata(&spec.program).ok()?.modified().ok()
+}
+
+/// Whether a source file modified at `source` was edited after the binary was built at `binary`.
+fn newer_than(source: Option<SystemTime>, binary: Option<SystemTime>) -> bool
+{
+    matches!((source, binary), (Some(source), Some(binary)) if source > binary)
+}
+
+/// The gutter mark of each line of `file` that has a breakpoint: `(line, glyph, role)`.
+fn gutter_marks(breakpoints: &[LogicalBreakpoint], file: &str, glyphs: &'static Glyphs) -> Vec<(u32, &'static str, Role)>
+{
+    let mut marks: Vec<(u32, &'static str, Role, u8)> = Vec::new();
+    for breakpoint in breakpoints {
+        let (glyph, role) = if !breakpoint.enabled {
+            (glyphs.disabled, Role::Disabled)
+        } else if breakpoint.pending.is_some() || breakpoint.sites.is_empty() {
+            (glyphs.pending, Role::Pending)
+        } else if breakpoint.log_message.is_some() {
+            (glyphs.logpoint, Role::Logpoint)
+        } else if breakpoint.condition.is_some() || breakpoint.hit_condition.is_some() {
+            (glyphs.conditional, Role::Breakpoint)
+        } else {
+            (glyphs.breakpoint, Role::Breakpoint)
+        };
+        let mut lines: Vec<u32> = breakpoint
+            .sites
+            .iter()
+            .filter(|site| site.position.file.as_deref().is_some_and(|at| same_file(at, file)))
+            .filter_map(|site| site.position.line)
+            .collect();
+        if lines.is_empty()
+            && let ferros_controller::BreakpointLocation::Line { file: asked, line } = &breakpoint.location
+            && same_file(asked, file)
+        {
+            lines.push(*line);
+        }
+        let rank = mark_rank(breakpoint);
+        for line in lines {
+            match marks.iter_mut().find(|(at, ..)| *at == line) {
+                // Several breakpoints on one line: show the one most likely to stop there.
+                Some(mark) if rank > mark.3 => *mark = (line, glyph, role, rank),
+                Some(_) => {}
+                None => marks.push((line, glyph, role, rank)),
+            }
+        }
+    }
+    marks.into_iter().map(|(line, glyph, role, _)| (line, glyph, role)).collect()
+}
+
+/// How strongly a breakpoint's mark claims its line: a plain resolved breakpoint stops for
+/// sure, then a conditional one, a logpoint, a pending one, and a disabled one last.
+fn mark_rank(breakpoint: &LogicalBreakpoint) -> u8
+{
+    if !breakpoint.enabled {
+        0
+    } else if breakpoint.pending.is_some() || breakpoint.sites.is_empty() {
+        1
+    } else if breakpoint.log_message.is_some() {
+        2
+    } else if breakpoint.condition.is_some() || breakpoint.hit_condition.is_some() {
+        3
+    } else {
+        4
+    }
+}
+
+/// Whether two names of a source file are the same file: equal, or one ends with the other
+/// on a component boundary (`main.rs` and `/work/src/main.rs`).
+fn same_file(a: &str, b: &str) -> bool
+{
+    let (a, b) = (Path::new(a), Path::new(b));
+    a == b || a.ends_with(b) || b.ends_with(a)
+}
+
+/// How many decimal digits `n` has.
+fn digits(n: u32) -> usize
+{
+    n.checked_ilog10().map_or(1, |log| log as usize + 1)
+}
+
+/// `text` with tabs expanded to [`TAB_WIDTH`], cut to `width` cells with `ellipsis` as the
+/// last cell when it is longer. Control characters are shown as `?`, never sent to the
+/// terminal.
+fn fit(text: &str, width: usize, ellipsis: &str) -> String
+{
+    if width == 0 {
+        return String::new();
+    }
+    let room = width.saturating_sub(UnicodeWidthStr::width(ellipsis));
+    let mut out = String::new();
+    // The length of `out` while it is within `room` columns: where a long line is cut.
+    let mut kept = 0;
+    let mut column = 0;
+    for ch in text.chars() {
+        let cells = if ch == '\t' {
+            TAB_WIDTH - column % TAB_WIDTH
+        } else if ch.is_control() {
+            1
+        } else {
+            UnicodeWidthChar::width(ch).unwrap_or(0)
+        };
+        if column + cells > width {
+            // Longer than the pane: stop reading, cut back to `room` columns, add the ellipsis.
+            out.truncate(kept);
+            out.push_str(ellipsis);
+            return out;
+        }
+        if ch == '\t' {
+            out.extend(std::iter::repeat_n(' ', cells));
+        } else {
+            out.push(if ch.is_control() { '?' } else { ch });
+        }
+        column += cells;
+        if column <= room {
+            kept = out.len();
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

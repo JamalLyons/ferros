@@ -69,7 +69,8 @@ impl AppState
                 glyphs: self.glyphs,
                 focused: slot.shown == self.focus,
             };
-            let block = slot.frame(self.focus, &self.layout, self.theme, self.glyphs);
+            let detail = self.panes.get(slot.shown).detail(&view);
+            let block = slot.frame(self.focus, &self.layout, self.theme, self.glyphs, detail.as_deref());
             pane::draw(self.panes.get(slot.shown), &view, block, slot.area, buf);
         }
     }
@@ -131,12 +132,12 @@ impl AppState
         }
     }
 
-    /// The focused pane's keys, then the global ones.
+    /// The global keys, then the focused pane's: quitting stays on screen when the line is cut.
     fn hints_line(&self) -> Line<'static>
     {
         let pane_help = self.panes.get(self.focus).help();
         let mut spans = Vec::new();
-        for Help { keys, action } in pane_help.iter().chain(keymap::HELP) {
+        for Help { keys, action } in keymap::HELP.iter().chain(pane_help) {
             spans.push(Span::raw(" "));
             spans.push(Span::styled(*keys, self.theme.style(Role::Focus)));
             spans.push(Span::styled(format!(" {action} "), self.theme.style(Role::Dim)));

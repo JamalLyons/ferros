@@ -4,6 +4,7 @@
 #![cfg(target_os = "macos")]
 
 mod output;
+mod source;
 mod variables;
 
 use ferros_tests::harness::{self, TestContext};

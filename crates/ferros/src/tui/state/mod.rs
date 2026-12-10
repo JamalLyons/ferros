@@ -32,6 +32,7 @@ use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::msg::{Cmd, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::output::OutputPane;
+use super::panes::source::SourcePane;
 use super::panes::variables::Variables;
 use super::theme::{Role, Theme};
 
@@ -118,6 +119,7 @@ impl AppState
             model: Model::default(),
             panes: Panes::placeholders()
                 .with(Box::new(OutputPane::new()))
+                .with(Box::new(SourcePane::new()))
                 .with(Box::new(Variables::default())),
             focus: PaneId::Source,
             layout: LayoutState::new(),

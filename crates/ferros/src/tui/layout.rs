@@ -318,14 +318,21 @@ impl Slot
 {
     /// The slot's frame: heavy when `focus` is the shown pane, titled with the pane or, for a
     /// group, a tab strip (the shown tab in brackets, a `•` after a tab that changed). Tab
-    /// labels shorten to fit the width.
+    /// labels shorten to fit the width. `detail` follows a lone pane's title.
     #[must_use]
-    pub fn frame(&self, focus: PaneId, layout: &LayoutState, theme: Theme, glyphs: &'static Glyphs) -> Block<'static>
+    pub fn frame<'a>(
+        &self,
+        focus: PaneId,
+        layout: &LayoutState,
+        theme: Theme,
+        glyphs: &'static Glyphs,
+        detail: Option<&'a str>,
+    ) -> Block<'a>
     {
         let focused = self.shown == focus;
         if self.panes.len() <= 1 {
             if !self.panes.is_empty() {
-                return pane::frame(self.shown, None, focused, theme, glyphs);
+                return pane::frame(self.shown, detail, focused, theme, glyphs);
             }
             let id = self.shown;
             let label = if focused {
@@ -334,10 +341,11 @@ impl Slot
                 format!("{} {}", id.number(), id.title())
             };
             let role = if focused { Role::Focus } else { Role::Dim };
-            let title = vec![
-                Span::styled(label, theme.style(role)),
-                Span::raw(format!(" zoomed {} z restores", glyphs.separator)),
-            ];
+            let mut title = vec![Span::styled(label, theme.style(role))];
+            if let Some(detail) = detail {
+                title.push(Span::raw(format!(" {detail} {}", glyphs.separator)));
+            }
+            title.push(Span::raw(format!(" zoomed {} z restores", glyphs.separator)));
             return pane::frame_titled(title, focused, theme, glyphs);
         }
         // Corners plus the spaces around the title.

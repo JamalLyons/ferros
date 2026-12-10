@@ -33,6 +33,7 @@ mod msg;
 mod pane;
 mod panes;
 mod ring;
+mod source_cache;
 mod state;
 mod terminal;
 #[cfg(test)]

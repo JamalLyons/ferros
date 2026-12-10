@@ -3,12 +3,12 @@ source: crates/ferros/src/tui/state/tests.rs
 expression: screen
 ---
  ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::m
-┏ [1 Source] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃nothing to show yet                                                           ┃
+┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ dx_demo::main                                                                ┃
+┃ at 0x0000000000001000                                                        ┃
 ┃                                                                              ┃
-┃                                                                              ┃
-┃                                                                              ┃
-┃                                                                              ┃
+┃ no source for this frame (cannot read src/main.rs)                           ┃
+┃ :frame / u to a frame with source                                            ┃
 ┃                                                                              ┃
 ┃                                                                              ┃
 ┃                                                                              ┃

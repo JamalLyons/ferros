@@ -54,16 +54,21 @@ impl MacOSBackend
 
                     if process_exists {
                         return Err(DebuggerError::PermissionDenied(format!(
-                            "task_for_pid() failed with KERN_FAILURE, but process {pid} exists.\n\nFrom the repository \
-                             root, sign the debugger with the `com.apple.security.cs.debugger` entitlement using `just \
-                             sign-debugger <path-to-ferros>`, then retry with the signed binary.\n\nTo start a new process \
-                             under the debugger, use `ferros launch <program>`."
+                            "task_for_pid() failed with KERN_FAILURE, but process {pid} exists. {}",
+                            crate::entitlement::sign_host_hint()
                         )));
                     }
 
                     if no_such_process {
                         return Err(BackendError::NotFound(format!("Process not found: PID {pid}")).into());
                     }
+                }
+
+                if result == libc::KERN_PROTECTION_FAILURE {
+                    return Err(DebuggerError::PermissionDenied(format!(
+                        "task_for_pid() failed with KERN_PROTECTION_FAILURE for process {pid}. {}",
+                        crate::entitlement::sign_host_hint()
+                    )));
                 }
 
                 return Err(mach_error(result, "task_for_pid").into());

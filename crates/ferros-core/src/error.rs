@@ -44,8 +44,11 @@ pub enum DebuggerError
     /// Insufficient permissions to debug the target process
     ///
     /// On macOS, this typically means:
-    /// - `task_for_pid()` returned `KERN_PROTECTION_FAILURE`
-    /// - Grant the debugger entitlement (`just sign-debugger`). Do not use `sudo` for tests
+    /// - `task_for_pid()` returned `KERN_PROTECTION_FAILURE`, or `KERN_FAILURE` for a
+    ///   process that exists (macOS returns either for a refused task port)
+    /// - Grant the debugger entitlement to the executable that hosts ferros: the `ferros`
+    ///   CLI, or an embedder's own binary linking `ferros-sdk` (`just sign-debugger
+    ///   <binary>`). Do not use `sudo` for tests
     ///
     /// There is no Linux or Windows backend. See the
     /// [macOS debugging entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com_apple_security_cs_debugger).

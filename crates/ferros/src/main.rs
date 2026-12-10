@@ -437,6 +437,20 @@ fn print_log_directory() -> ExitCode
     }
 }
 
+/// The CLI's own next step after a failed start, printed under the error.
+///
+/// A refused attach can often be replaced by launching the program under ferros; the
+/// backend's message stays front-end neutral, so the CLI adds this itself.
+fn start_error_hint(error: &ferros_core::DebuggerError, launched: bool) -> Option<&'static str>
+{
+    match error {
+        ferros_core::DebuggerError::PermissionDenied(_) if !launched => {
+            Some("hint: to start a new process under the debugger instead, use `ferros launch <program>`")
+        }
+        _ => None,
+    }
+}
+
 /// `program` as an absolute path (the backend spawns it by path).
 fn absolute(program: &Path) -> PathBuf
 {
@@ -530,10 +544,12 @@ fn run_session(
     let (mut debugger, message) = match started {
         Ok(started) => started,
         Err(error) => {
-            match wire {
-                Some(framing) => write_wire_error(framing, &mut out, ErrorObject::from(&error)),
-                None => {
-                    let _ = writeln!(err, "error: {error}");
+            if let Some(framing) = wire {
+                write_wire_error(framing, &mut out, ErrorObject::from(&error));
+            } else {
+                let _ = writeln!(err, "error: {error}");
+                if let Some(hint) = start_error_hint(&error, launched) {
+                    let _ = writeln!(err, "{hint}");
                 }
             }
             return false;
@@ -579,6 +595,17 @@ fn run_session(
 mod tests
 {
     use super::*;
+
+    #[test]
+    fn only_a_refused_attach_suggests_ferros_launch()
+    {
+        let denied = ferros_core::DebuggerError::PermissionDenied("no".into());
+        let hint = start_error_hint(&denied, false).expect("attach hint");
+        assert!(hint.contains("ferros launch <program>"), "{hint}");
+        assert_eq!(start_error_hint(&denied, true), None);
+        let other = ferros_core::DebuggerError::InvalidArgument("x".into());
+        assert_eq!(start_error_hint(&other, false), None);
+    }
 
     #[test]
     fn mode_follows_the_script_then_the_terminal()

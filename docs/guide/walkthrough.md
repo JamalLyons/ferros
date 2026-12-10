@@ -1,6 +1,6 @@
 ---
 title: Walkthrough
-description: A complete debugging session on macOS arm64, from a small example through breakpoints, stepping, and values.
+description: A complete debugging session on macOS arm64, from a small example through breakpoints, stepping, values, and stopping on a panic.
 ---
 
 This page walks through a complete debugging session. You build a small Rust program, stop it at a breakpoint, step through it, and read its variables.
@@ -264,6 +264,74 @@ as `0x10` or `1_000`, `char` and `bool` map keys, and looking through `Rc`, `Arc
 `Pin`, cells and `Cow`. `print` cannot call functions or evaluate arithmetic. When Ferros
 cannot read a value, it prints the reason instead, such as `<unavailable: optimized out>`
 for a variable the compiler did not keep at the current point in the code.
+
+## Stop on a panic
+
+`catch panic` makes the program stop as soon as a Rust panic begins, before it unwinds,
+so you can read the stack and values at the point of failure. Add a second binary to the
+example project that panics, and build it:
+
+```sh
+mkdir -p "$FERROS_DEMO/src/bin"
+cat > "$FERROS_DEMO/src/bin/panics.rs" <<'RUST'
+fn checked_div(total: u32, parts: u32) -> u32 {
+    if parts == 0 {
+        panic!("cannot split {total} into zero parts");
+    }
+    total / parts
+}
+
+fn main() {
+    let parts = std::hint::black_box(0);
+    println!("{}", checked_div(12, parts));
+}
+RUST
+cargo build --manifest-path "$FERROS_DEMO/Cargo.toml"
+cat > "$FERROS_DEMO/panic.ferros" <<'COMMANDS'
+catch panic
+continue
+locals
+up
+locals
+continue
+quit
+COMMANDS
+cargo run -p ferros -- launch --batch "$FERROS_DEMO/panic.ferros" \
+  "$FERROS_DEMO/target/debug/panics"
+```
+
+No breakpoint is set. `continue` runs until the panic starts, and the program's own panic
+message is printed just before the stop:
+
+```text
+(ferros) catch panic
+catch panic: on
+(ferros) continue
+
+thread 'main' (13491542) panicked at src/bin/panics.rs:3:9:
+cannot split 12 into zero parts
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+stopped: panic at .../src/bin/panics.rs:3 (thread 4099)
+  3          panic!("cannot split {total} into zero parts");
+(ferros) locals
+total: u32 = 12
+parts: u32 = 0
+(ferros) up
+#6 0x00000001042b0afc * in panics::main at .../src/bin/panics.rs:10
+(ferros) locals
+parts: u32 = 0
+(ferros) continue
+process exited with status 101
+```
+
+The stop line names the `panic!` call, and Ferros selects that frame, so `locals` shows
+the arguments that led to the panic. `bt` would show the standard library's panic
+machinery in frames 0 to 4 above it. The last `continue` lets the panic run its course,
+and the program exits with status 101.
+
+`catch panic` also stops on panics that `catch_unwind` would recover from. `catch panic
+off` turns it off, `catch` on its own shows the current setting, and the setting stays on
+when you relaunch the program.
 
 ## Next steps
 

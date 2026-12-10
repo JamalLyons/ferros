@@ -41,3 +41,5 @@ ferros-core = { path = "../ferros-core", features = ["test-util"] }
 gimli = { version = "=0.32.3", default-features = false, features = ["write"] }
 # Cargo builds the CLI integration tests' binary with this feature enabled.
 ferros-utils = { path = "../ferros-utils", features = ["test-log-write-delay"] }
+# TUI render snapshots (`crates/ferros/src/tui/**/snapshots/`); `just test` sets INSTA_UPDATE=no.
+insta = "1.49"

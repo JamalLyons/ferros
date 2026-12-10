@@ -1,0 +1,149 @@
+//! [`Model`]: the engine data every pane reads, kept from the driver's
+//! [`Update`](super::super::msg::Update)s.
+//!
+//! The model holds what the program looks like (state, last stop, selected thread and
+//! frame, the frame's values, breakpoints, threads). Display state (focus, scroll
+//! positions, what is expanded) lives in [`AppState`](super::AppState) and the panes.
+
+use ferros_controller::{
+    LogicalBreakpoint, ProcessOwnership, StackFrame, Status, StopDetails, StopEvent, Target, ThreadId, ValueNode,
+};
+
+use super::super::msg::StopSnapshot;
+
+/// Where the program is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RunState
+{
+    /// No stop has been reported yet.
+    #[default]
+    Starting,
+    /// A resume succeeded; the stop has not arrived.
+    Running,
+    /// Stopped; the panes show this stop.
+    Stopped,
+    /// The program ended.
+    Exited,
+}
+
+/// The engine data the panes show.
+#[derive(Debug, Default)]
+pub struct Model
+{
+    /// Where the program is.
+    pub run: RunState,
+    /// The stop every per-stop field belongs to. Reads stamped with another generation are
+    /// dropped.
+    pub stop_generation: u64,
+    /// The session's status at the last stop.
+    pub status: Option<Status>,
+    /// The last stop, or the exit.
+    pub event: Option<StopEvent>,
+    /// The hit breakpoint, pc and source position of the last stop.
+    pub details: StopDetails,
+    /// The selected thread's frames, innermost first.
+    pub frames: Vec<StackFrame>,
+    /// The selected thread.
+    pub selected_thread: Option<ThreadId>,
+    /// The selected frame's index in `frames`.
+    pub selected_frame: usize,
+    /// The selected frame's arguments and locals, top level.
+    pub nodes: Vec<ValueNode>,
+    /// Every breakpoint, in id order.
+    pub breakpoints: Vec<LogicalBreakpoint>,
+    /// Every thread.
+    pub threads: Vec<ThreadId>,
+}
+
+impl Model
+{
+    /// A resume succeeded: the program runs.
+    pub fn running(&mut self)
+    {
+        self.run = RunState::Running;
+    }
+
+    /// The program ended with `event`. The last stop's data stays for the panes to dim.
+    pub fn exited(&mut self, event: StopEvent)
+    {
+        self.run = RunState::Exited;
+        self.event = Some(event);
+    }
+
+    /// The selected frame's values, read for `stop_generation`. Returns `false` (and changes
+    /// nothing) for a read of an earlier stop.
+    pub fn frame_read(&mut self, stop_generation: u64, index: usize, nodes: Vec<ValueNode>) -> bool
+    {
+        if stop_generation != self.stop_generation {
+            return false;
+        }
+        self.selected_frame = index;
+        self.nodes = nodes;
+        true
+    }
+
+    /// Take the stop: the selection moves to the stopped thread and the frame the engine
+    /// selected.
+    pub fn stopped(&mut self, snapshot: StopSnapshot)
+    {
+        let StopSnapshot {
+            stop_generation,
+            status,
+            event,
+            details,
+            frames,
+            selected_frame,
+            nodes,
+            breakpoints,
+            threads,
+            selected_thread,
+        } = snapshot;
+        self.run = RunState::Stopped;
+        self.stop_generation = stop_generation;
+        self.selected_thread = selected_thread.or_else(|| event.thread());
+        self.selected_frame = selected_frame;
+        self.status = Some(status);
+        self.event = Some(event);
+        self.details = details;
+        self.frames = frames;
+        self.nodes = nodes;
+        self.breakpoints = breakpoints;
+        self.threads = threads;
+    }
+
+    /// Replace the breakpoint with `breakpoint`'s id, or add it in id order.
+    pub fn breakpoint_changed(&mut self, breakpoint: LogicalBreakpoint)
+    {
+        match self.breakpoints.binary_search_by_key(&breakpoint.id, |known| known.id) {
+            Ok(index) => self.breakpoints[index] = breakpoint,
+            Err(index) => self.breakpoints.insert(index, breakpoint),
+        }
+    }
+
+    /// The program's file name, when the status names it.
+    #[must_use]
+    pub fn program(&self) -> Option<String>
+    {
+        match &self.status.as_ref()?.target {
+            Some(Target::Launch(spec)) => spec.program.file_name().map(|name| name.to_string_lossy().into_owned()),
+            Some(Target::Attach(pid)) => Some(format!("process {pid}")),
+            None => None,
+        }
+    }
+
+    /// Whether the process was attached rather than launched.
+    #[must_use]
+    pub fn attached(&self) -> bool
+    {
+        self.status
+            .as_ref()
+            .is_some_and(|status| status.ownership == Some(ProcessOwnership::Attached))
+    }
+
+    /// The selected frame, if the stack has it.
+    #[must_use]
+    pub fn frame(&self) -> Option<&StackFrame>
+    {
+        self.frames.get(self.selected_frame)
+    }
+}

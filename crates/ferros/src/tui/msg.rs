@@ -129,8 +129,6 @@ pub enum Update
 }
 
 /// What the panes show after a stop, read with stamped reads of one stop.
-// The derived `Debug` of this many fields trips the lint (a known false positive).
-#[allow(clippy::large_stack_arrays)]
 #[derive(Debug)]
 pub struct StopSnapshot
 {

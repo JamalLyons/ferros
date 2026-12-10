@@ -134,7 +134,7 @@ Formatting and lints are enforced by the checks below. Beyond those, a few rules
 | `just fmt-check` | Formatting matches `rustfmt.toml` (nightly rustfmt). |
 | `just check-boundary` | The engine has no OS or file-format code, its internal layers stay in order, and the docs' structural invariants hold. |
 | `just public-api` | The public APIs of `ferros-core`, `ferros-controller`, `ferros-macos`, `ferros-protocol` and `ferros-sdk` match their snapshots in `crates/<crate>/public-api.txt` and `public-api.default.txt`. After a deliberate API change, run `just public-api bless` and commit the new snapshots. |
-| `just lint` | Clippy, with warnings denied. |
+| `just lint` | Clippy, with warnings denied: all targets, then library targets with default features (catches imports used only by tests). |
 | `just doc-check` | Rustdoc with `-D warnings`. |
 | `just test` | Unit tests and doctests. |
 | `just test-scripts` | Shell-script tests in `scripts/tests` (needs `git` and `jq`). |

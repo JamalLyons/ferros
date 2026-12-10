@@ -22,6 +22,8 @@ use ferros_controller::{
 };
 use ferros_protocol::payloads::Quit;
 
+use super::signals::Signal;
+
 /// One message for the UI thread.
 #[derive(Debug)]
 pub enum Msg
@@ -31,6 +33,8 @@ pub enum Msg
     Input(Event),
     /// Reading the terminal failed; the input thread has ended.
     InputFailed(String),
+    /// A process signal from the signal watcher (`SIGTERM`, `SIGHUP`, `SIGTSTP`, `SIGCONT`).
+    Signal(Signal),
     /// A report from the driver thread.
     Engine(Update),
 }

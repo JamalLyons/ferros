@@ -13,8 +13,13 @@
 //! straight through the driver's interrupter. After the terminal is restored the driver
 //! releases the process.
 //!
+//! A fourth thread watches process signals (`signals.rs`): `SIGTERM` and `SIGHUP` quit as `q`
+//! does, and `SIGTSTP` suspends as `Ctrl-Z` does, so the terminal is restored on every way
+//! out (`docs/design/tui.md`, "Terminal restore").
+//!
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
-//! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`),
+//! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`), `signals.rs` (process signals and the forced
+//! test panic),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
 //! `keymap.rs` (global keys), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
@@ -33,6 +38,7 @@ mod msg;
 mod pane;
 mod panes;
 mod ring;
+pub mod signals;
 mod source_cache;
 mod state;
 mod syntax;
@@ -47,13 +53,12 @@ use std::io::{self, Write as _};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event, KeyCode, KeyModifiers};
-
 use self::driver::Driver;
 use self::input::InputThread;
 use self::msg::{Cmd, Msg};
 use self::state::AppState;
 use self::terminal::Tui;
+use crate::platform;
 use crate::repl::Debugger;
 use crate::repl::output::released;
 
@@ -104,25 +109,58 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>) -> bool
 /// Own the terminal and run the UI loop; the terminal is restored on return.
 fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, driver: &Driver, started: &str) -> io::Result<()>
 {
+    let signal_tx = tx.clone();
+    let _signals = platform::watch_tui_signals(move |signal| {
+        let _ = signal_tx.send(Msg::Signal(signal));
+    })?;
     let mut tui = Tui::enter()?;
-    let mut input = InputThread::spawn(tx)?;
+    let mut input = Input {
+        thread: InputThread::spawn(tx.clone())?,
+        tx,
+    };
     let mut app = AppState::new(started);
     app.resized(tui.terminal().size()?);
-    let result = event_loop(&mut tui, rx, driver, app);
+    let result = event_loop(&mut tui, rx, driver, &mut input, app);
     // Join the reader before leaving raw mode, so no read races the restore.
-    input.stop();
+    input.thread.stop();
     tui.restore().and(result)
 }
 
+/// The input thread and the sender it was given, to start it again after a suspend.
+struct Input
+{
+    thread: InputThread,
+    tx: mpsc::Sender<Msg>,
+}
+
+impl Input
+{
+    /// Stop reading the terminal while `call` runs, then read it again.
+    fn paused<T>(&mut self, call: impl FnOnce() -> io::Result<T>) -> io::Result<T>
+    {
+        self.thread.stop();
+        let result = call();
+        self.thread = InputThread::spawn(self.tx.clone())?;
+        result
+    }
+}
+
 /// Apply messages and redraw when dirty, at most once per [`FRAME`], until the app quits.
-fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, mut app: AppState) -> io::Result<()>
+fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut Input, mut app: AppState) -> io::Result<()>
 {
     let mut clock = FrameClock::default();
+    let test_panic = signals::test_panic_from_env();
     loop {
         let msg = match clock.wait(Instant::now()) {
             Some(wait) if wait.is_zero() => {
                 tui.terminal().draw(|frame| app.draw(frame))?;
                 clock.drawn(Instant::now());
+                // A debug build's real-process test of the panic hooks, once a stop is shown.
+                assert!(
+                    !(test_panic && app.model.run != state::RunState::Starting),
+                    "{}",
+                    signals::TEST_PANIC_MESSAGE
+                );
                 // A pane that learned its size may need reads for its rows.
                 for cmd in app.wants() {
                     driver.send(cmd);
@@ -139,11 +177,6 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, mut app: AppSt
                 Err(_) => return Ok(()),
             },
         };
-        if is_ctrl_c(&msg) {
-            // Straight to the controller, so a driver busy with a slow request does not
-            // delay it. A stopped program ignores it.
-            let _ = driver.interrupter().interrupt();
-        }
         for cmd in app.update(msg) {
             // `Driver::quit` sends the quit after the terminal is restored.
             if cmd != Cmd::Quit {
@@ -151,11 +184,23 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, mut app: AppSt
             }
         }
         let flow = app.take_flow();
+        if flow.interrupt {
+            // Straight to the controller, so a driver busy with a slow request does not
+            // delay it. A stopped program ignores it.
+            let _ = driver.interrupter().interrupt();
+        }
         if let Some(error) = app.failed.take() {
             return Err(io::Error::other(error));
         }
         if flow.quit {
             return Ok(());
+        }
+        if flow.suspend {
+            if let Err(error) = input.paused(|| tui.suspend(platform::suspend_self)) {
+                app.message = Some(state::Message::error(format!("cannot suspend: {error}")));
+            }
+            clock.dirty();
+            continue;
         }
         if flow.clear {
             tui.clear()?;
@@ -164,12 +209,6 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, mut app: AppSt
             clock.dirty();
         }
     }
-}
-
-/// Whether `msg` is a `Ctrl-C` key press (raw mode turns it into a key).
-fn is_ctrl_c(msg: &Msg) -> bool
-{
-    matches!(msg, Msg::Input(Event::Key(key)) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
 }
 
 /// When the next redraw is due: never while nothing changed, and not sooner than [`FRAME`]

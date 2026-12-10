@@ -33,6 +33,8 @@ pub enum Action
     Redraw,
     /// `Ctrl-C`: never ends ferros.
     Interrupt,
+    /// `Ctrl-Z`: give the terminal back and stop ferros until `fg`.
+    Suspend,
 }
 
 /// Where a key goes.
@@ -89,6 +91,7 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Esc => Some(Action::Back),
         KeyCode::Char('l') if ctrl => Some(Action::Redraw),
         KeyCode::Char('c') if ctrl => Some(Action::Interrupt),
+        KeyCode::Char('z') if ctrl => Some(Action::Suspend),
         _ if ctrl || alt => None,
         KeyCode::Char('q') => Some(Action::Quit),
         KeyCode::Char('z') => Some(Action::Zoom),
@@ -104,12 +107,12 @@ pub fn global(key: KeyEvent) -> Option<Action>
 
 /// Where `key` goes when the focused pane is (`captures_text`) or is not taking text.
 ///
-/// A pane taking text gets every key except `Ctrl-C` and `Ctrl-L`, which never type.
+/// A pane taking text gets every key except `Ctrl-C`, `Ctrl-L` and `Ctrl-Z`, which never type.
 #[must_use]
 pub fn route(key: KeyEvent, captures_text: bool) -> Route
 {
     match global(key) {
-        Some(action @ (Action::Interrupt | Action::Redraw)) => Route::Global(action),
+        Some(action @ (Action::Interrupt | Action::Redraw | Action::Suspend)) => Route::Global(action),
         Some(_) if captures_text => Route::Pane,
         Some(action) => Route::Global(action),
         None => Route::Pane,
@@ -145,6 +148,7 @@ mod tests
             global(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
             Some(Action::Interrupt)
         );
+        assert_eq!(global(key(KeyCode::Char('z'), KeyModifiers::CONTROL)), Some(Action::Suspend));
         for id in PaneId::ALL {
             let digit = char::from(b'0' + id.number());
             assert_eq!(global(key(KeyCode::Char(digit), none)), Some(Action::Focus(id)));
@@ -166,7 +170,7 @@ mod tests
     }
 
     #[test]
-    fn a_pane_taking_text_gets_every_key_but_ctrl_c_and_ctrl_l()
+    fn a_pane_taking_text_gets_every_key_but_ctrl_c_ctrl_l_and_ctrl_z()
     {
         let none = KeyModifiers::NONE;
         for code in [KeyCode::Char('q'), KeyCode::Char('3'), KeyCode::Tab, KeyCode::Esc] {
@@ -175,6 +179,8 @@ mod tests
         }
         let ctrl_c = key(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert_eq!(route(ctrl_c, true), Route::Global(Action::Interrupt));
+        let ctrl_z = key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+        assert_eq!(route(ctrl_z, true), Route::Global(Action::Suspend));
         assert_eq!(route(key(KeyCode::Char('j'), none), false), Route::Pane);
     }
 }

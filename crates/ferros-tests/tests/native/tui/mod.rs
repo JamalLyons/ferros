@@ -4,6 +4,7 @@
 #![cfg(target_os = "macos")]
 
 mod output;
+mod restore;
 mod source;
 mod stack;
 mod variables;

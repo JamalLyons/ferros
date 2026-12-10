@@ -29,6 +29,9 @@ crossterm = "0.29.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 ferros-macos = { path = "../ferros-macos" }
+# `platform::watch_tui_signals`: SIGTERM, SIGHUP and SIGTSTP become TUI messages. Already in
+# the build through crossterm.
+signal-hook = "0.3.18"
 
 [lints]
 workspace = true

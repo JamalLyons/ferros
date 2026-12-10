@@ -1,4 +1,5 @@
-//! Selection of the backend, object format, terminal signals and job control for the host operating system.
+//! Selection of the backend, object format, terminal signals, job control and the TUI's
+//! signal watcher for the host operating system.
 //!
 //! `ferros-core` holds no OS-specific code, so the CLI's OS-specific choices (entitlement
 //! checks, trace recording, terminal signals, and job control) live here. Host session
@@ -12,6 +13,7 @@ use ferros_core::Session;
 
 use crate::repl::TerminalSignals;
 use crate::repl::jobs::JobControl;
+use crate::tui::signals::Signal;
 
 /// Print one stderr line when this process lacks the debugger entitlement and is not
 /// root. Launch, attach, `ferros rpc`, and `ferros dap` call this before `task_for_pid`.
@@ -135,6 +137,101 @@ pub fn job_control(give_terminal: bool, stdin_is_terminal: bool) -> io::Result<B
             )));
         }
         Ok(Box::new(crate::repl::jobs::NoJobControl))
+    }
+}
+
+/// The TUI's signal watcher: while alive, `SIGTERM`, `SIGHUP`, `SIGTSTP` and `SIGCONT` no
+/// longer have their default action; each reaches `on_signal` on a watcher thread instead.
+/// Dropping it ends and joins the thread.
+pub struct SignalWatch
+{
+    #[cfg(target_os = "macos")]
+    handle: signal_hook::iterator::Handle,
+    #[cfg(target_os = "macos")]
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Start the TUI's [`SignalWatch`]: each `SIGTERM`, `SIGHUP`, `SIGTSTP` and `SIGCONT` is
+/// passed to `on_signal` on a watcher thread. On an OS without support nothing is caught.
+///
+/// # Errors
+///
+/// A handler could not be installed or the thread could not be spawned.
+pub fn watch_tui_signals(on_signal: impl Fn(Signal) + Send + 'static) -> io::Result<SignalWatch>
+{
+    #[cfg(target_os = "macos")]
+    {
+        use signal_hook::consts::{SIGCONT, SIGHUP, SIGTERM, SIGTSTP};
+
+        let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGTSTP, SIGCONT])?;
+        let handle = signals.handle();
+        let thread = std::thread::Builder::new()
+            .name("ferros-tui-signals".to_owned())
+            .spawn(move || {
+                // Ends when the handle is closed.
+                for raw in signals.forever() {
+                    let signal = match raw {
+                        SIGTERM => Signal::Terminate,
+                        SIGHUP => Signal::Hangup,
+                        SIGTSTP => Signal::Suspend,
+                        _ => Signal::Continue,
+                    };
+                    on_signal(signal);
+                }
+            });
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(error) => {
+                handle.close();
+                return Err(error);
+            }
+        };
+        Ok(SignalWatch {
+            handle,
+            thread: Some(thread),
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        drop(on_signal);
+        Ok(SignalWatch {})
+    }
+}
+
+impl Drop for SignalWatch
+{
+    fn drop(&mut self)
+    {
+        #[cfg(target_os = "macos")]
+        {
+            self.handle.close();
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+}
+
+/// Stop ferros's process group as terminal `Ctrl-Z` would (the TUI's `Ctrl-Z`, after the
+/// terminal is restored); returns once it is continued (`fg`).
+///
+/// # Errors
+///
+/// The OS refused the signal, or the OS has no job control support in ferros yet.
+pub fn suspend_self() -> io::Result<()>
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::terminal::suspend_process_group()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(io::Error::other(format!(
+            "suspending is not supported on {}",
+            std::env::consts::OS
+        )))
     }
 }
 

@@ -463,3 +463,84 @@ fn dap_post_launch_line_breakpoint_verifies_and_stops_on_dlopen()
         assert_eq!(dap.request("disconnect", Value::Null)["success"], true);
     });
 }
+
+/// Issue #774: a function breakpoint set AFTER launch (at the entry stop) on a function in
+/// a `dlopen`'d library stays pending with a reason that says it may resolve on load, arms
+/// the image-load hook, resolves when `dlopen` loads the library, and stops there.
+#[test]
+fn post_launch_function_breakpoint_stays_pending_and_resolves_on_dlopen()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let fixture = fixture!("dlopen_lib");
+        let in_loaded = marker("lib.rs", "in_loaded");
+        let mut session = ferros_macos::new_session().expect("session");
+
+        session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
+
+        let id = session
+            .set_breakpoint(BreakpointLocation::Function("dlopen_lib::loaded_fn".into()))
+            .expect("unknown function after launch stays pending");
+        let bp = &session.breakpoints()[0];
+        assert_eq!(bp.id, id);
+        let reason = bp.pending.as_deref().expect("pending until the library loads");
+        assert!(reason.contains("when a library loads"), "{bp:?}");
+        assert!(bp.sites.is_empty(), "{bp:?}");
+
+        session.resume().expect("resume");
+        let (stop, changes) = wait_for_stop(&mut session);
+        assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+        assert_eq!(changes.len(), 1, "expected one breakpoint change: {changes:#?}");
+        assert_eq!(changes[0].id, id);
+        assert!(changes[0].pending.is_none(), "{changes:#?}");
+
+        let hit = session.breakpoint_hit().expect("logical breakpoint hit");
+        assert_eq!(hit.id, id);
+        assert_eq!(hit.site.position.function.as_deref(), Some("dlopen_lib::loaded_fn"));
+        assert_eq!(hit.site.position.line, Some(in_loaded));
+        let (owner, _) = session
+            .file_address(hit.site.address)
+            .expect("file_address")
+            .expect("site in an image");
+        assert!(owner.ends_with(LIBRARY_FILE), "site in {}", owner.display());
+
+        session.delete_breakpoint(id).expect("delete");
+        session.resume().expect("resume to exit");
+        let exit = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
+        assert!(matches!(exit, StopEvent::Exited { code: 0 }), "got {exit:?}");
+    });
+}
+
+/// Issue #774: a function breakpoint set at the entry stop on a linked shared library that
+/// dyld has not mapped yet stays pending and resolves when the library loads.
+#[test]
+fn post_launch_function_breakpoint_stays_pending_and_resolves_for_linked_shared_library()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let fixture = fixture!("shared_lib");
+        let mut session = ferros_macos::new_session().expect("session");
+
+        session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
+
+        let id = session
+            .set_breakpoint(BreakpointLocation::Function("shared_lib::exported_fn".into()))
+            .expect("unknown function after launch stays pending");
+        assert!(session.breakpoints()[0].pending.is_some(), "{:?}", session.breakpoints());
+
+        session.resume().expect("resume");
+        let (stop, changes) = wait_for_stop(&mut session);
+        assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+        assert_eq!(changes.len(), 1, "expected one breakpoint change: {changes:#?}");
+        assert_eq!(changes[0].id, id);
+
+        let hit = session.breakpoint_hit().expect("logical breakpoint hit");
+        assert_eq!(hit.id, id);
+        assert_eq!(hit.site.position.function.as_deref(), Some("shared_lib::exported_fn"));
+
+        session.delete_breakpoint(id).expect("delete");
+        session.resume().expect("resume to exit");
+        let exit = session.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
+        assert!(matches!(exit, StopEvent::Exited { code: 0 }), "got {exit:?}");
+    });
+}

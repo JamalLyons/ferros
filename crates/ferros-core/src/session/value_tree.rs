@@ -71,6 +71,7 @@ impl Session
                 name: variable.name.clone(),
                 type_name: formatted.type_name,
                 summary: formatted.text,
+                unavailable: formatted.unavailable,
                 children: None,
             })
         };
@@ -140,6 +141,7 @@ impl Session
                 name,
                 type_name: None,
                 summary: format_raw(Err(&Unavailable::SizeUnknown)),
+                unavailable: Some(Unavailable::SizeUnknown.to_string()),
                 children: None,
             });
         Ok(self.node(&image, options, described))
@@ -250,6 +252,7 @@ impl Session
             name: described.name,
             type_name: described.type_name,
             summary: described.summary,
+            unavailable: described.unavailable,
             children,
         }
     }

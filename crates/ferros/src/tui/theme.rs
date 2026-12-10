@@ -11,7 +11,6 @@
 use ratatui::style::{Color, Modifier, Style};
 
 /// What a piece of text means.
-#[cfg_attr(not(test), expect(dead_code, reason = "the panes use every role"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role
 {

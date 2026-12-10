@@ -181,7 +181,8 @@ struct Script
     /// Run the commands in FILE (one per line; `#` starts a comment), then end the session
     #[arg(long, value_name = "FILE")]
     batch: Option<PathBuf>,
-    /// Run CMD (repeatable; runs after --batch), then end the session
+    /// Run CMD (repeatable; runs after --batch), then end the session. With --tui, run
+    /// each CMD before the first stop is shown and keep the session open
     #[arg(long = "command", short = 'c', value_name = "CMD")]
     commands: Vec<String>,
     /// Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or
@@ -191,8 +192,8 @@ struct Script
     json: bool,
     /// Open the terminal UI instead of the line REPL. Needs a terminal on stdin and
     /// stdout. On launch it also turns on output capture, and the program's stdin is
-    /// /dev/null unless --stdin FILE is passed
-    #[arg(long, conflicts_with_all = ["batch", "commands", "json"])]
+    /// /dev/null unless --stdin FILE is passed. --command lines run first
+    #[arg(long, conflicts_with_all = ["batch", "json"])]
     tui: bool,
 }
 
@@ -308,7 +309,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 
     // Decided before the launch: the program's stdin depends on where commands come from.
     let mode = if script.tui {
-        Mode::Tui
+        Mode::Tui(lines.unwrap_or_default())
     } else {
         Mode::of(lines, io::stdin().is_terminal())
     };
@@ -489,8 +490,9 @@ enum Mode
     Terminal,
     /// Lines read from stdin, which is not a terminal (a pipe or a file).
     Pipe,
-    /// The terminal UI (`--tui`): it reads the terminal itself.
-    Tui,
+    /// The terminal UI (`--tui`): it reads the terminal itself, after running the
+    /// `--command` lines it holds.
+    Tui(Vec<String>),
 }
 
 impl Mode
@@ -514,7 +516,7 @@ fn debuggee_stdin(file: Option<PathBuf>, mode: &Mode, json: bool) -> StdioSpec
     match (file, mode) {
         (Some(path), _) => StdioSpec::Path(path),
         (None, _) if json => StdioSpec::Null,
-        (None, Mode::Pipe | Mode::Tui) => StdioSpec::Null,
+        (None, Mode::Pipe | Mode::Tui(_)) => StdioSpec::Null,
         (None, Mode::Batch(_) | Mode::Terminal) => StdioSpec::Inherit,
     }
 }
@@ -539,13 +541,16 @@ fn run_session(
 
     // The request loop reads stdin on its own thread; there is no line editor or prompt.
     let requests = wire.is_some() && !matches!(mode, Mode::Batch(_));
-    let tui = mode == Mode::Tui;
     let stdin = io::stdin();
+    let mut tui = None;
     let input = match mode {
         Mode::Batch(lines) => Input::Lines(lines.into()),
         Mode::Terminal | Mode::Pipe if requests => Input::Lines(VecDeque::new()),
         // The TUI's input thread reads the terminal; no line editor is created.
-        Mode::Tui => Input::Lines(VecDeque::new()),
+        Mode::Tui(lines) => {
+            tui = Some(lines);
+            Input::Lines(VecDeque::new())
+        }
         Mode::Terminal => match repl::editor() {
             Ok(editor) => editor,
             Err(error) => {
@@ -579,9 +584,9 @@ fn run_session(
         }
     };
     info!("{message}");
-    if tui {
+    if let Some(startup) = tui {
         drop((input, out, err));
-        return tui::run(debugger, &message);
+        return tui::run(debugger, &message, startup);
     }
     let Some(framing) = wire else {
         let _ = writeln!(out, "{message}");
@@ -692,13 +697,9 @@ mod tests
         assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "/bin/true"]).is_ok());
         assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "--stdin", "in.txt", "/bin/true"]).is_ok());
         assert!(Cli::try_parse_from(vec!["ferros", "attach", "--tui", "123"]).is_ok());
-        let conflicting: Vec<Vec<&str>> = vec![
-            vec!["--json"],
-            vec!["--batch", "cmds.txt"],
-            vec!["--command", "status"],
-            vec!["-c", "status"],
-            vec!["--terminal"],
-        ];
+        // `--command` lines are a startup script for the TUI.
+        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "-c", "break main", "/bin/true"]).is_ok());
+        let conflicting: Vec<Vec<&str>> = vec![vec!["--json"], vec!["--batch", "cmds.txt"], vec!["--terminal"]];
         for flags in conflicting {
             let mut args = vec!["ferros", "launch", "--tui"];
             args.extend(flags);
@@ -718,9 +719,12 @@ mod tests
         assert!(script.tui);
         assert!(capture, "--tui implies --capture-output");
         assert!(!terminal);
-        assert_eq!(debuggee_stdin(stdin, &Mode::Tui, false), StdioSpec::Null);
+        assert_eq!(debuggee_stdin(stdin, &Mode::Tui(Vec::new()), false), StdioSpec::Null);
         let file = PathBuf::from("/tmp/input.txt");
-        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Tui, false), StdioSpec::Path(file));
+        assert_eq!(
+            debuggee_stdin(Some(file.clone()), &Mode::Tui(Vec::new()), false),
+            StdioSpec::Path(file)
+        );
     }
 
     #[test]

@@ -122,3 +122,19 @@ fn tui_with_stdout_not_a_terminal_fails_before_launching()
         );
     });
 }
+
+#[test]
+fn command_lines_run_before_the_first_stop_is_shown()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("loop_counter");
+        let line = fixture.marker_line("tick_body");
+        let tui = TuiScreen::launch_running(&tag, &fixture, &[&format!("break loop_counter.rs:{line}"), "continue"]);
+
+        // The startup `continue` stopped at the breakpoint: not the entry stop.
+        let (row, _) = tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
+        assert_eq!(row, 0, "the stop is in the status bar\n{}", tui.dump());
+        assert!(tui.find("at entry").is_none(), "the entry stop is shown\n{}", tui.dump());
+    });
+}

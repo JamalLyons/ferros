@@ -126,6 +126,23 @@ impl TuiScreen
     #[must_use]
     pub fn launch_with(tag: &Tag, fixture: &Fixture, stdout: Stdout) -> Self
     {
+        Self::start(tag, fixture, stdout, &[])
+    }
+
+    /// [`TuiScreen::launch`] with `-c <command>` for each of `commands`, which the TUI runs
+    /// before it shows the first stop (`&["break values_basic.rs:12", "continue"]`).
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn launch_running(tag: &Tag, fixture: &Fixture, commands: &[&str]) -> Self
+    {
+        Self::start(tag, fixture, Stdout::Terminal, commands)
+    }
+
+    fn start(tag: &Tag, fixture: &Fixture, stdout: Stdout, commands: &[&str]) -> Self
+    {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: ROWS,
@@ -141,6 +158,9 @@ impl TuiScreen
         command.args(["-c", WRAPPER, "ferros-tui"]);
         command.arg(transcript::ferros_bin());
         command.args(["launch", "--tui"]);
+        for line in commands {
+            command.args(["-c", line]);
+        }
         command.arg(fixture.path());
         command.args(["--", tag.as_str()]);
         command.env("TERM", "xterm-256color");

@@ -21,6 +21,12 @@
 //! Every per-stop read ([`Update::Stopped`], [`Update::Frame`], [`Update::Children`]) carries
 //! the `stop_generation` it was read in, so the UI drops one that belongs to an earlier stop.
 //!
+//! Startup commands (`ferros launch --tui -c <line>`) run on the driver thread, as the
+//! REPL runs them, before the first snapshot ([`Driver::spawn_with`]). Their text output
+//! and the program output they wait through are not shown; the first line that fails
+//! becomes an [`Update::Message`] and the rest are skipped. The first snapshot then
+//! carries the stop they left the program in.
+//!
 //! The controller is built with [`StepEditPolicy::Reject`](ferros_controller::StepEditPolicy::Reject)
 //! ([`Debugger::start`]): a breakpoint edit while a step runs fails at once and becomes an
 //! [`Update::Message`], so the driver never waits for a step that may not stop.
@@ -39,7 +45,8 @@ use ferros_controller::{
 use ferros_protocol::payloads::Quit;
 
 use super::msg::{Cmd, Msg, StopSnapshot, Update};
-use crate::repl::Debugger;
+use crate::repl::jobs::NoJobControl;
+use crate::repl::{self, Ctx, Debugger, OutputFormat, Ran};
 
 /// The most frames a stop snapshot reads for the selected thread.
 pub const STACK_LIMIT: usize = 64;
@@ -72,7 +79,21 @@ impl Driver
     /// # Errors
     ///
     /// The thread could not be spawned; `debugger` is dropped, which releases the process.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the TUI starts with `spawn_with`"))]
     pub fn spawn(debugger: Debugger, ui: Sender<Msg>) -> io::Result<Self>
+    {
+        Self::spawn_with(debugger, ui, Vec::new())
+    }
+
+    /// [`spawn`](Self::spawn), first running the REPL command lines in `startup` on the
+    /// driver thread (`ferros launch --tui -c 'break f' -c continue`). The first update is
+    /// then the snapshot of the stop they leave the program in, after an
+    /// [`Update::Message`] naming the first line that failed, if one did.
+    ///
+    /// # Errors
+    ///
+    /// As for [`spawn`](Self::spawn).
+    pub fn spawn_with(debugger: Debugger, ui: Sender<Msg>, startup: Vec<String>) -> io::Result<Self>
     {
         let (inbox, wakes) = mpsc::channel();
         let interrupter = debugger.controller.interrupter();
@@ -96,7 +117,7 @@ impl Driver
         };
         let handle = thread::Builder::new()
             .name("ferros-tui-driver".to_owned())
-            .spawn(move || state.run(&wakes))?;
+            .spawn(move || state.run(&startup, &wakes))?;
         Ok(Self {
             inbox,
             interrupter,
@@ -164,9 +185,10 @@ impl Serve
 {
     /// Serve commands and forward events until [`Cmd::Quit`] (or every sender is gone),
     /// then release the process.
-    fn run(mut self, wakes: &Receiver<Wake>) -> ferros_core::Result<Quit>
+    fn run(mut self, startup: &[String], wakes: &Receiver<Wake>) -> ferros_core::Result<Quit>
     {
-        self.stopped(None);
+        let event = self.startup(startup);
+        self.stopped(event);
         loop {
             self.pending.store(false, Ordering::Release);
             self.pump();
@@ -182,6 +204,44 @@ impl Serve
                 }
             }
         }
+    }
+
+    /// Run the startup command lines in order, stopping at the first that fails (it
+    /// becomes an [`Update::Message`]). Returns the stop they left the program in, or
+    /// `None` when no line ran (the launch or attach stop publishes no event).
+    fn startup(&mut self, lines: &[String]) -> Option<StopEvent>
+    {
+        if lines.is_empty() {
+            return None;
+        }
+        let interrupt = AtomicBool::new(false);
+        let mut jobs = NoJobControl;
+        let (mut out, mut err) = (io::sink(), io::sink());
+        for line in lines {
+            let mut ctx = Ctx {
+                debugger: &mut self.debugger,
+                out: &mut out,
+                err: &mut err,
+                interrupt: &interrupt,
+                jobs: &mut jobs,
+                suspend: None,
+                quit: false,
+                format: OutputFormat::Text,
+            };
+            let failed = match repl::run_line(&mut ctx, line) {
+                Some(Ran { result: Err(error), .. }) => Some(error.to_string()),
+                _ if ctx.quit => Some("quitting is not a startup command".to_owned()),
+                _ => None,
+            };
+            if let Some(error) = failed {
+                self.send(Update::Message(format!("startup command `{line}` failed: {error}")));
+                break;
+            }
+        }
+        // The stops the lines waited for were consumed; anything else they left queued
+        // (output, a `continued`) is not shown.
+        let _ = self.debugger.controller.drain_events();
+        self.debugger.controller.status().ok().and_then(|status| status.last_stop)
     }
 
     fn send(&self, update: Update)

@@ -448,3 +448,32 @@ fn an_expansion_of_an_unknown_variable_is_a_message()
     assert!(message.contains("cannot expand nope"), "{message}");
     drop(driver);
 }
+
+/// Startup lines (`--tui -c`) run before the first snapshot; the first that fails becomes
+/// a message ahead of it and the lines after it are skipped.
+#[test]
+fn a_failing_startup_command_becomes_a_message_before_the_first_stop()
+{
+    let (session, _mock, _image) = dwarf_session();
+    let (debugger, _) = Debugger::start(
+        session,
+        Target::Launch(LaunchSpec::new("/bin/prog")),
+        TEST_TERMINAL_SIGNALS,
+        None,
+    )
+    .expect("start");
+    let (tx, rx) = mpsc::channel();
+    let startup = ["status", "bogus-command", "break nowhere.rs:1"].map(str::to_owned).to_vec();
+    let driver = Driver::spawn_with(debugger, tx, startup).expect("spawn the driver");
+
+    let Update::Message(message) = next(&rx) else {
+        panic!("the failing line is reported first")
+    };
+    assert!(message.contains("startup command `bogus-command` failed"), "{message}");
+    assert!(message.contains("unknown command"), "{message}");
+    let Update::Stopped(snapshot) = next(&rx) else {
+        panic!("then the stop the program is in")
+    };
+    assert!(snapshot.breakpoints.is_empty(), "the line after the failure was skipped");
+    driver.quit().expect("release");
+}

@@ -60,11 +60,12 @@ pub const NEEDS_TERMINAL: &str = "--tui needs a terminal: stdin and stdout must 
 /// Run the TUI over a started `debugger` until the user quits, then restore the terminal,
 /// release the process (kill a launch, detach an attach) and print what that did.
 ///
-/// `started` is the start line (`launched process <pid>`). Returns `true` when nothing failed.
-pub fn run(debugger: Debugger, started: &str) -> bool
+/// `started` is the start line (`launched process <pid>`). `startup` holds the `-c` command
+/// lines the driver runs before the first stop is shown. Returns `true` when nothing failed.
+pub fn run(debugger: Debugger, started: &str, startup: Vec<String>) -> bool
 {
     let (tx, rx) = mpsc::channel();
-    let driver = match Driver::spawn(debugger, tx.clone()) {
+    let driver = match Driver::spawn_with(debugger, tx.clone(), startup) {
         Ok(driver) => driver,
         Err(error) => {
             eprintln!("error: cannot start the TUI driver: {error}");

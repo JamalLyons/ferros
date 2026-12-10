@@ -4,7 +4,8 @@
 //! stop snapshot ([`Model::nodes`]); everything under them is the [`Tree`]: open nodes are
 //! kept by path across stops and re-read with each stop's data, children arrive a page of
 //! [`PAGE`](crate::tui::tree::PAGE) at a time for the rows on screen, and only those rows are
-//! built. The last line shows the selected row's full type name.
+//! built. A row with children shows its type shortened ([`typename::short`]) unless the value's text
+//! already names it; the last line shows the selected row's full type name.
 //!
 //! Keys: `↑`/`k` and `↓`/`j` move, `PgUp`/`PgDn` move a screen, `g`/`G` (or `Home`/`End`) go
 //! to the first or last row, `→`/`l` opens a node (on an open one, moves to its first child),
@@ -26,6 +27,7 @@ use crate::tui::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use crate::tui::state::{Model, RunState};
 use crate::tui::theme::Role;
 use crate::tui::tree::{Entry, Row, Tree};
+use crate::tui::typename;
 
 /// The line shown while the program runs.
 pub const RUNNING: &str = "(program running: values are shown at the next stop)";
@@ -182,6 +184,12 @@ impl Variables
                 spans.push(Span::raw(format!("{glyph} ")));
                 spans.push(Span::raw(fit(&node.name, name_width)));
                 spans.push(Span::raw("  "));
+                if node.children.is_some_and(|children| children.count > 0)
+                    && let Some(ty) = node.type_name.as_deref().map(typename::short)
+                    && !names_its_type(&node.summary, &ty)
+                {
+                    spans.push(Span::styled(format!("{ty}  "), view.style(Role::Dim)));
+                }
                 let role = if node.unavailable.is_some() { Role::Dim } else { Role::Normal };
                 spans.push(Span::styled(node.summary.clone(), view.style(role)));
             }
@@ -200,6 +208,15 @@ impl Variables
             line
         }
     }
+}
+
+/// Whether `summary` starts with the type's name (a struct or enum prints its own), so the
+/// row need not show it again.
+fn names_its_type(summary: &str, short_type: &str) -> bool
+{
+    let bare = short_type.split('<').next().unwrap_or(short_type);
+    let last = bare.rsplit("::").next().unwrap_or(bare);
+    !last.is_empty() && (summary.starts_with(bare) || summary.starts_with(last))
 }
 
 /// `text` cut to `width` characters with an ellipsis, or padded to it.

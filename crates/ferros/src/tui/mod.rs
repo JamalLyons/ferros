@@ -16,7 +16,7 @@
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
 //! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
-//! output ring), `tree.rs` (the Variables value tree),
+//! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
 //! `keymap.rs` (global keys), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `glyphs.rs` (Unicode and ASCII
 //! glyphs), `test_util.rs` (snapshot and style helpers).
 
@@ -40,6 +40,7 @@ mod terminal;
 mod test_util;
 mod theme;
 mod tree;
+mod typename;
 
 use std::io::{self, Write as _};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};

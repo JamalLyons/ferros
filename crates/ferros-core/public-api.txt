@@ -1514,6 +1514,9 @@ pub fn ferros_core::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> c
 pub enum ferros_core::session::ProcessOwnership
 pub ferros_core::session::ProcessOwnership::Attached
 pub ferros_core::session::ProcessOwnership::Launched
+pub enum ferros_core::session::ResolvedLocation
+pub ferros_core::session::ResolvedLocation::Pending(alloc::string::String)
+pub ferros_core::session::ResolvedLocation::Sites(alloc::vec::Vec<ferros_core::BreakpointSite>)
 pub enum ferros_core::session::SessionState
 pub ferros_core::session::SessionState::Exited
 pub ferros_core::session::SessionState::NotStarted
@@ -1631,6 +1634,9 @@ pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::Th
 pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::preview_location(&mut self, &ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::ResolvedLocation>
+pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::select_frame(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackFrame>
 pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::SourcePosition) -> ferros_core::error::Result<usize>
 pub fn ferros_core::session::Session::selected_frame(&self) -> usize
@@ -1639,8 +1645,6 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::ValueCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
-impl ferros_core::session::Session
-pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::Static>>
 pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Static>>
@@ -2646,6 +2650,9 @@ pub ferros_core::RegisterId::Pc
 pub ferros_core::RegisterId::Sp
 pub ferros_core::RegisterId::Status
 pub ferros_core::RegisterId::X86_64(ferros_core::types::X86_64Register)
+pub enum ferros_core::ResolvedLocation
+pub ferros_core::ResolvedLocation::Pending(alloc::string::String)
+pub ferros_core::ResolvedLocation::Sites(alloc::vec::Vec<ferros_core::BreakpointSite>)
 pub enum ferros_core::SessionState
 pub ferros_core::SessionState::Exited
 pub ferros_core::SessionState::NotStarted
@@ -3099,6 +3106,9 @@ pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::Th
 pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::preview_location(&mut self, &ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::ResolvedLocation>
+pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::select_frame(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackFrame>
 pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::SourcePosition) -> ferros_core::error::Result<usize>
 pub fn ferros_core::session::Session::selected_frame(&self) -> usize
@@ -3107,8 +3117,6 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::ValueCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
-impl ferros_core::session::Session
-pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::Static>>
 pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Static>>

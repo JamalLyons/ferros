@@ -9,11 +9,12 @@
 
 use std::time::Duration;
 
+use ferros_controller::{Controller, ControllerOptions, Target};
 use ferros_core::backend::StdioSpec;
 use ferros_core::symbols::SourceLookupError;
 use ferros_core::{
-    Address, BreakpointHit, BreakpointLocation, DebuggerError, LaunchSpec, LogicalBreakpointId, Session, SessionState,
-    StopEvent,
+    Address, BreakpointHit, BreakpointLocation, DebuggerError, LaunchSpec, LogicalBreakpointId, ResolvedLocation, Session,
+    SessionState, StopEvent,
 };
 use ferros_tests::arm64::TRAP;
 use ferros_tests::harness::{self, TestContext};
@@ -804,5 +805,79 @@ fn attach_resolves_breakpoint_when_target_started_with_relative_path()
         drop(session);
         let _ = child.kill();
         let _ = child.wait();
+    });
+}
+
+/// Issue #804: `Controller::resolve_location` answers where a breakpoint would land without
+/// setting one. A line without code slides to the next line with code, the same site
+/// `set_breakpoint` then sets; any number of resolve calls leaves the breakpoint list
+/// unchanged.
+#[test]
+fn resolve_location_previews_the_site_without_setting_a_breakpoint()
+{
+    harness::run(|t| {
+        let fixture = fixture!("symbols");
+        let tag = t.tag();
+        let controller = Controller::spawn(new_session(), ControllerOptions::default()).expect("spawn");
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+            .expect("launch");
+        let comment = fixture.marker_line("before_gap") + 1;
+        let after_gap = fixture.marker_line("after_gap");
+        let location = BreakpointLocation::Line {
+            file: source_name(&fixture),
+            line: comment,
+        };
+
+        for _ in 0..3 {
+            let resolved = controller.resolve_location(location.clone()).expect("resolve");
+            let ResolvedLocation::Sites(sites) = resolved else {
+                panic!("expected sites, got {resolved:?}");
+            };
+            let [site] = sites.as_slice() else {
+                panic!("expected one site, got {sites:?}");
+            };
+            assert_eq!(site.position.line, Some(after_gap), "{site:?}");
+            assert_eq!(controller.breakpoints().expect("breakpoints"), Vec::new());
+        }
+
+        let preview = controller.resolve_location(location.clone()).expect("resolve");
+        let set = controller.set_breakpoint(location).expect("set");
+        assert_eq!(preview, ResolvedLocation::Sites(set.sites.clone()));
+        let before = controller.breakpoints().expect("breakpoints");
+        controller
+            .resolve_location(function("Counter::bump"))
+            .expect("resolve function");
+        assert_eq!(controller.breakpoints().expect("breakpoints"), before);
+    });
+}
+
+/// Issue #804: a file only a library loaded later has resolves to the pending reason a
+/// breakpoint there would get, and creates no pending breakpoint.
+#[test]
+fn resolve_location_in_an_unloaded_library_is_pending_and_sets_nothing()
+{
+    harness::run(|t| {
+        let fixture = fixture!("dlopen_lib");
+        let in_loaded = fixture.marker_line_in("dlopen_lib/lib.rs", "in_loaded");
+        let tag = t.tag();
+        let controller = Controller::spawn(new_session(), ControllerOptions::default()).expect("spawn");
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+            .expect("launch");
+        let location = BreakpointLocation::Line {
+            file: "dlopen_lib/lib.rs".into(),
+            line: in_loaded,
+        };
+
+        let resolved = controller.resolve_location(location.clone()).expect("resolve");
+        let ResolvedLocation::Pending(reason) = &resolved else {
+            panic!("expected pending, got {resolved:?}");
+        };
+        assert!(reason.contains("when a library loads"), "{reason}");
+        assert_eq!(controller.breakpoints().expect("breakpoints"), Vec::new());
+
+        let set = controller.set_breakpoint(location).expect("set");
+        assert_eq!(set.pending.as_deref(), Some(reason.as_str()));
     });
 }

@@ -100,7 +100,7 @@ use std::time::{Duration, Instant};
 
 pub use self::breakpoints::{BreakpointHit, HitCondition, LogicalBreakpoint, LogicalBreakpointId};
 pub use self::conditions::LogpointMessage;
-pub use self::location::{BreakpointLocation, BreakpointSite, SourcePosition};
+pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
 use crate::backend::{Backend, StopEvent};
 use crate::breakpoints::BreakpointStore;
 use crate::error::{DebuggerError, Result};

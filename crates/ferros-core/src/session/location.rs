@@ -113,6 +113,21 @@ pub struct BreakpointSite
     pub image: Option<PathBuf>,
 }
 
+/// Where a [`BreakpointLocation`] would land, as [`Session::preview_location`] answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedLocation
+{
+    /// The sites a breakpoint there would get now, sorted by address: the same sites
+    /// [`Session::set_breakpoint`] would set. A `file:line` without code reports the line
+    /// it slides to in each site's [`position`](BreakpointSite::position).
+    Sites(Vec<BreakpointSite>),
+    /// A breakpoint there would be kept pending, for this reason: there is no process, or
+    /// no loaded image has the file or function yet (a library loaded later may have it).
+    /// The same reason [`LogicalBreakpoint::pending`](super::LogicalBreakpoint::pending)
+    /// would carry.
+    Pending(String),
+}
+
 /// An image a file or function location is searched in: its symbols, and the path of the
 /// library it is (`None` for the main executable).
 struct SearchedImage
@@ -123,6 +138,36 @@ struct SearchedImage
 
 impl Session
 {
+    /// Where a breakpoint at `location` would land, without setting one: the sites
+    /// [`set_breakpoint`](Self::set_breakpoint) would set, or the reason it would keep the
+    /// breakpoint pending. No breakpoint, trap or image-load hook is added or changed; only
+    /// the symbol cache may load images.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::NotStopped`] while running; [`DebuggerError::NotAttached`] for an
+    /// address with no process; otherwise any lookup error for which
+    /// [`set_breakpoint`](Self::set_breakpoint) would fail (an ambiguous file or function, a
+    /// line with no code at or after it, the main image's symbol-loading error).
+    pub fn preview_location(&mut self, location: &BreakpointLocation) -> Result<ResolvedLocation>
+    {
+        match self.state {
+            super::SessionState::Running => Err(DebuggerError::NotStopped),
+            super::SessionState::Stopped => match self.resolve_location(location) {
+                Ok(sites) => Ok(ResolvedLocation::Sites(sites)),
+                Err(error) => super::breakpoints::pending_until_load(&error)
+                    .map(ResolvedLocation::Pending)
+                    .ok_or(error),
+            },
+            super::SessionState::NotStarted | super::SessionState::Exited => {
+                if matches!(location, BreakpointLocation::Address(_)) {
+                    return Err(DebuggerError::NotAttached);
+                }
+                Ok(ResolvedLocation::Pending(super::breakpoints::NO_PROCESS.to_owned()))
+            }
+        }
+    }
+
     /// Resolve `location` to its sites, sorted by address. The process must be stopped.
     ///
     /// # Errors

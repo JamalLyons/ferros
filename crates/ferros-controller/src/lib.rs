@@ -184,7 +184,7 @@
 //! - Status and stops: `SessionState`, `ProcessOwnership`, `StopEvent`, `FaultKind`,
 //!   `ThreadId`, `SourcePosition`.
 //! - Breakpoints: `BreakpointLocation`, `BreakpointSite`, `BreakpointHit`, `HitCondition`,
-//!   `LogicalBreakpoint`, `LogicalBreakpointId`, `LogpointMessage`, `ValueCondition`,
+//!   `LogicalBreakpoint`, `LogicalBreakpointId`, `LogpointMessage`, `ResolvedLocation`, `ValueCondition`,
 //!   `CompareOp`, `LogMessage`.
 //! - Frames, registers and memory: `StackFrame`, `StackTrace`, `FrameId`, `FrameKind`,
 //!   `FrameRegisters`, `Registers`, `Architecture`, `Address`, `MemoryPermissions`,
@@ -237,8 +237,8 @@ pub use ferros_core::{
     CompareOp, DebuggerError, DetachMode, Environment, FaultKind, FormatOptions, FrameId, FrameKind, FrameRegisters,
     HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage,
     MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId, Path, PathError, ProcessGroup, ProcessId, ProcessOwnership,
-    Registers, Result, Session, SessionState, SourcePosition, StackFrame, StackTrace, StdioSpec, StopEvent, SymbolFrame,
-    Symbolication, ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode,
+    Registers, ResolvedLocation, Result, Session, SessionState, SourcePosition, StackFrame, StackTrace, StdioSpec,
+    StopEvent, SymbolFrame, Symbolication, ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

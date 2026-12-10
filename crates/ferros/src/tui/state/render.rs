@@ -32,11 +32,15 @@ impl AppState
     {
         let class = self.layout.class_at(area.as_size());
         if class == SizeClass::TooSmall {
-            let lines = too_small_lines(area.as_size(), self.glyphs);
+            let mut lines = too_small_lines(area.as_size(), self.glyphs).to_vec();
+            // A message (Ctrl-C's quit hint) still shows, under the notice.
+            if let Some(message) = &self.message {
+                lines.push(Line::styled(message.text.clone(), self.theme.style(message.role)));
+            }
             let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
             let [_, middle, _] =
                 Layout::vertical([Constraint::Fill(1), Constraint::Length(height), Constraint::Fill(1)]).areas(area);
-            Paragraph::new(lines.to_vec())
+            Paragraph::new(lines)
                 .alignment(Alignment::Center)
                 .style(self.theme.style(Role::Warning))
                 .render(middle, buf);

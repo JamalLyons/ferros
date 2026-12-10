@@ -324,14 +324,28 @@ impl Slot
     {
         let focused = self.shown == focus;
         if self.panes.len() <= 1 {
-            let detail = (self.panes.is_empty()).then_some("zoomed · z restores");
-            return pane::frame(self.shown, detail, focused, theme, glyphs);
+            if !self.panes.is_empty() {
+                return pane::frame(self.shown, None, focused, theme, glyphs);
+            }
+            let id = self.shown;
+            let label = if focused {
+                format!("[{} {}]", id.number(), id.title())
+            } else {
+                format!("{} {}", id.number(), id.title())
+            };
+            let role = if focused { Role::Focus } else { Role::Dim };
+            let title = vec![
+                Span::styled(label, theme.style(role)),
+                Span::raw(format!(" zoomed {} z restores", glyphs.separator)),
+            ];
+            return pane::frame_titled(title, focused, theme, glyphs);
         }
         // Corners plus the spaces around the title.
         let room = usize::from(self.area.width.saturating_sub(4));
         let fits = |spans: &[Span<'_>]| spans.iter().map(Span::width).sum::<usize>() <= room;
         let mut spans = tabs(self, focus, layout, theme, glyphs, Labels::Full);
-        if !fits(&spans) {
+        // The narrow strip names every pane; it shortens them all at once, as the mockup does.
+        if !fits(&spans) && self.panes.len() < PaneId::ALL.len() {
             spans = tabs(self, focus, layout, theme, glyphs, Labels::ShownFull);
         }
         if !fits(&spans) {

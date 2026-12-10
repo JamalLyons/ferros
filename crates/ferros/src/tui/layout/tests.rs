@@ -113,7 +113,7 @@ fn a_resize_from_wide_to_narrow_and_back_keeps_focus_selection_and_each_groups_t
     assert!(state.take_flow().redraw);
     assert_eq!(state.layout.class(), SizeClass::Narrow);
     assert_eq!(state.focus, PaneId::Output);
-    assert!(find(&render(&state, 70, 20), "[6 Output]").is_some());
+    assert!(find(&render(&state, 70, 20), "[6 Out]").is_some());
 
     state.update(resize(200, 50));
     assert_eq!(state.layout.class(), SizeClass::Wide);
@@ -216,6 +216,11 @@ fn the_too_small_screen_takes_only_q_ctrl_c_and_ctrl_l()
 
     state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert_eq!(state.message.as_ref().map(|m| m.text.as_str()), Some(QUIT_HINT));
+    let screen = text(&render(&state, 59, 16));
+    assert!(
+        screen.contains(QUIT_HINT),
+        "Ctrl-C's hint is drawn under the notice\n{screen}"
+    );
     state.update(key_with(KeyCode::Char('l'), KeyModifiers::CONTROL));
     assert!(state.take_flow().clear);
     assert_eq!(state.update(key(KeyCode::Char('q'))), vec![Cmd::Quit]);
@@ -223,11 +228,47 @@ fn the_too_small_screen_takes_only_q_ctrl_c_and_ctrl_l()
 }
 
 #[test]
-fn a_narrow_group_shortens_its_tabs_to_fit()
+fn a_narrow_strip_shortens_every_tab_as_the_mockup_does()
 {
     let state = sized(60, 16);
     let screen = text(&render(&state, 60, 16));
-    assert!(screen.contains("[1 Source] 2 Var 3 Stk 4 Thr 5 Bp 6 Out 7 Con"), "{screen}");
+    assert!(screen.contains("[1 Src] 2 Var 3 Stk 4 Thr 5 Bp 6 Out 7 Con"), "{screen}");
+}
+
+#[test]
+fn a_read_of_another_frame_marks_hidden_source_and_stack()
+{
+    let mut state = sized(60, 16);
+    state.update(Msg::Engine(breakpoint_stop(1, MAIN_THREAD)));
+    state.update(key(KeyCode::Char('3')));
+    state.update(key(KeyCode::Char('2')));
+    assert!(!state.layout.is_marked(PaneId::Stack));
+
+    state.update(Msg::Engine(Update::Frame {
+        stop_generation: 1,
+        index: 0,
+        nodes: Vec::new(),
+    }));
+    assert!(!state.layout.is_marked(PaneId::Stack), "the same frame moves nothing");
+
+    state.update(Msg::Engine(Update::Frame {
+        stop_generation: 1,
+        index: 1,
+        nodes: Vec::new(),
+    }));
+    assert!(state.layout.is_marked(PaneId::Source));
+    assert!(state.layout.is_marked(PaneId::Stack));
+}
+
+#[test]
+fn the_ascii_zoom_title_is_ascii()
+{
+    let mut state = sized(80, 24);
+    state.glyphs = &crate::tui::glyphs::ASCII;
+    state.update(key(KeyCode::Char('z')));
+    let screen = text(&render(&state, 80, 24));
+    assert!(screen.contains("zoomed - z restores"), "{screen}");
+    assert!(screen.is_ascii(), "{screen}");
 }
 
 // ---- T2: snapshots ----

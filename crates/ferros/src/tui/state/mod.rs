@@ -241,6 +241,8 @@ impl AppState
         use PaneId::{Breakpoints, Console, Output, Source, Stack, Threads, Variables};
         let panes: &[PaneId] = match &update {
             Update::Stopped(_) => &[Source, Variables, Stack, Threads, Breakpoints],
+            // A read of another frame also moves the Source and Stack selection.
+            Update::Frame { index, .. } if *index != self.model.selected_frame => &[Source, Variables, Stack],
             Update::Frame { .. } | Update::Children { .. } => &[Variables],
             Update::Breakpoints(_) | Update::BreakpointChanged(_) => &[Breakpoints],
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],

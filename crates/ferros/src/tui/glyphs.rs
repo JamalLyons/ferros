@@ -45,6 +45,8 @@ pub struct Glyphs
     pub running: &'static str,
     /// The status bar's state glyph after the program ended.
     pub exited: &'static str,
+    /// Between a width and a height (`60×16`).
+    pub times: &'static str,
     /// The border of an unfocused pane.
     pub border: border::Set<'static>,
     /// The border of the focused pane: heavy, so focus never depends on color.
@@ -70,6 +72,7 @@ pub const UNICODE: Glyphs = Glyphs {
     stopped: "■",
     running: "▶",
     exited: "□",
+    times: "×",
     border: border::PLAIN,
     focused_border: border::THICK,
 };
@@ -94,6 +97,7 @@ pub const ASCII: Glyphs = Glyphs {
     stopped: "#",
     running: ">",
     exited: "-",
+    times: "x",
     border: ASCII_BORDER,
     focused_border: border::Set {
         horizontal_top: "=",
@@ -149,6 +153,7 @@ mod tests
             glyphs.stopped,
             glyphs.running,
             glyphs.exited,
+            glyphs.times,
         ];
         let borders = [glyphs.border, glyphs.focused_border].into_iter().flat_map(|set| {
             [

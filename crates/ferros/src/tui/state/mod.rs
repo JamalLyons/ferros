@@ -12,6 +12,9 @@
 //!   every pane. It never moves focus.
 //! - A read stamped with an earlier `stop_generation` is dropped.
 //! - Keys go to the focused pane unless they are global ([`super::keymap`]).
+//! - A resize, zoom or `:layout` changes only where panes are drawn ([`LayoutState`]): focus,
+//!   selection and every pane's own state stay. Below the minimum size only `q`, `Ctrl-C` and
+//!   `Ctrl-L` act.
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
 //! status bar, body, message and hints lines).
@@ -20,10 +23,12 @@ mod model;
 mod render;
 
 use crossterm::event::{Event, KeyEvent};
+use ratatui::layout::Size;
 
 pub use self::model::{Model, RunState};
 use super::glyphs::Glyphs;
 use super::keymap::{self, Action, Route};
+use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::msg::{Cmd, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::theme::{Role, Theme};
@@ -86,6 +91,8 @@ pub struct AppState
     pub panes: Panes,
     /// The focused pane.
     pub focus: PaneId,
+    /// Where the panes go: size class, tab groups, zoom, changed-while-hidden marks.
+    pub layout: LayoutState,
     /// Role to style.
     pub theme: Theme,
     /// The glyph set.
@@ -109,6 +116,7 @@ impl AppState
             model: Model::default(),
             panes: Panes::placeholders(),
             focus: PaneId::Source,
+            layout: LayoutState::new(),
             theme: Theme::color(),
             glyphs: Glyphs::select(false),
             message: None,
@@ -131,10 +139,35 @@ impl AppState
     /// Apply one message; return the commands for the driver thread.
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd>
     {
+        let cmds = self.apply(msg);
+        // A pane on screen now is seen: its tab loses the changed mark.
+        self.layout.focused(self.focus);
+        self.layout.settle(self.focus);
+        cmds
+    }
+
+    /// The terminal is `size`: lay the panes out again. Focus and selection stay.
+    pub fn resized(&mut self, size: Size)
+    {
+        self.layout.size = size;
+        self.flow.redraw = true;
+    }
+
+    /// `:layout`: fix the size class, or follow the terminal size again (`auto`).
+    #[cfg_attr(not(test), expect(dead_code, reason = "`:layout` is wired by the TUI-commands task (#826)"))]
+    pub fn set_layout(&mut self, choice: LayoutChoice)
+    {
+        self.layout.choice = choice;
+        self.layout.settle(self.focus);
+        self.flow.redraw = true;
+    }
+
+    fn apply(&mut self, msg: Msg) -> Vec<Cmd>
+    {
         match msg {
             Msg::Input(Event::Key(key)) => self.key(key),
-            Msg::Input(Event::Resize(..)) => {
-                self.flow.redraw = true;
+            Msg::Input(Event::Resize(width, height)) => {
+                self.resized(Size::new(width, height));
                 Vec::new()
             }
             Msg::Input(_) => Vec::new(),
@@ -159,6 +192,13 @@ impl AppState
     /// Route a key to a global action or the focused pane.
     fn key(&mut self, key: KeyEvent) -> Vec<Cmd>
     {
+        if self.layout.class() == SizeClass::TooSmall {
+            // Nothing is drawn but the too-small screen: only quitting and redrawing act.
+            return match keymap::global(key) {
+                Some(action @ (Action::Quit | Action::Interrupt | Action::Redraw)) => self.action(action),
+                _ => Vec::new(),
+            };
+        }
         let captures_text = self.panes.get(self.focus).captures_text();
         match keymap::route(key, captures_text) {
             Route::Global(action) => self.action(action),
@@ -179,6 +219,9 @@ impl AppState
             Action::FocusNext => self.focus = self.focus.next(),
             Action::FocusPrevious => self.focus = self.focus.previous(),
             Action::Focus(id) => self.focus = id,
+            Action::Zoom => self.layout.zoomed = !self.layout.zoomed,
+            // Leave zoom first, then clear the message.
+            Action::Back if self.layout.zoomed => self.layout.zoomed = false,
             Action::Back => self.message = None,
             Action::Redraw => self.flow.clear = true,
             // Interrupting a running program is the run-control task's; at a stop, or
@@ -195,7 +238,26 @@ impl AppState
     /// Apply a driver report.
     fn engine(&mut self, update: Update)
     {
-        let changed = match update {
+        use PaneId::{Breakpoints, Console, Output, Source, Stack, Threads, Variables};
+        let panes: &[PaneId] = match &update {
+            Update::Stopped(_) => &[Source, Variables, Stack, Threads, Breakpoints],
+            Update::Frame { .. } | Update::Children { .. } => &[Variables],
+            Update::Breakpoints(_) | Update::BreakpointChanged(_) => &[Breakpoints],
+            Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
+            Update::Console(_) => &[Console],
+            _ => &[],
+        };
+        let changed = self.engine_model(update);
+        if changed {
+            self.layout.changed(panes, self.focus);
+        }
+        self.flow.redraw |= changed;
+    }
+
+    /// Apply a driver report to the model; returns whether anything visible changed.
+    fn engine_model(&mut self, update: Update) -> bool
+    {
+        match update {
             Update::Stopped(snapshot) => {
                 self.model.stopped(*snapshot);
                 true
@@ -239,8 +301,7 @@ impl AppState
             | Update::Log(_)
             | Update::Children { .. }
             | Update::Console(_) => false,
-        };
-        self.flow.redraw |= changed;
+        }
     }
 }
 

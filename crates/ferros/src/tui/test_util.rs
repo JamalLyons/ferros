@@ -1,5 +1,5 @@
 //! Test helpers for the TUI: fixed fake engine data, `TestBackend` rendering at the design's
-//! four sizes with `insta` snapshots, and cell-style assertions.
+//! five sizes with `insta` snapshots, and cell-style assertions.
 //!
 //! Snapshots carry text only, never color ([ratatui #1402]), so a style that carries meaning
 //! (the focus border, the error role) is checked with [`assert_style`] or [`cells_with`].
@@ -27,8 +27,9 @@ use super::msg::{Msg, StopSnapshot, Update};
 use super::state::AppState;
 use super::theme::is_named;
 
-/// The sizes every layout is snapshotted at (`docs/design/tui.md`, "Test levels").
-pub const SIZES: [(u16, u16); 4] = [(60, 16), (80, 24), (120, 40), (200, 50)];
+/// The sizes every layout is snapshotted at (`docs/design/tui.md`, "Test levels"): the
+/// smallest of the narrow, compact, medium (the demo's 120×34) and wide classes, and 200×50.
+pub const SIZES: [(u16, u16); 5] = [(60, 16), (80, 24), (120, 34), (160, 40), (200, 50)];
 
 /// The main thread of the fake program.
 pub const MAIN_THREAD: ThreadId = ThreadId::new(0x1001);

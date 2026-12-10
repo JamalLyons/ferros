@@ -1,0 +1,28 @@
+---
+source: crates/ferros/src/tui/layout/tests.rs
+expression: screen
+---
+ ferros    ■ STARTING
+┏ [1 Source] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃nothing to show yet                                                           ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ 2 Variables ─────────────────────────┐┌ [3 Stack] 4 Thr 5 Bp 6 Out 7 Con ────┐
+│nothing to show yet                   ││nothing to show yet                   │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+ launched process 4242
+ Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ct

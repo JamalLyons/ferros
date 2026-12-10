@@ -16,7 +16,7 @@
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
 //! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry),
-//! `keymap.rs` (global keys), `theme.rs` (roles to styles), `glyphs.rs` (Unicode and ASCII
+//! `keymap.rs` (global keys), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `glyphs.rs` (Unicode and ASCII
 //! glyphs), `test_util.rs` (snapshot and style helpers).
 
 // Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
@@ -27,6 +27,7 @@ mod driver;
 mod glyphs;
 mod input;
 mod keymap;
+mod layout;
 mod msg;
 mod pane;
 mod state;
@@ -97,7 +98,9 @@ fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, driver: &Driver, started: &str)
 {
     let mut tui = Tui::enter()?;
     let mut input = InputThread::spawn(tx)?;
-    let result = event_loop(&mut tui, rx, driver, AppState::new(started));
+    let mut app = AppState::new(started);
+    app.resized(tui.terminal().size()?);
+    let result = event_loop(&mut tui, rx, driver, app);
     // Join the reader before leaving raw mode, so no read races the restore.
     input.stop();
     tui.restore().and(result)

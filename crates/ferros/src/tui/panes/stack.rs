@@ -7,7 +7,7 @@
 //! Runtime frames fold into one `┄ N runtime frames` row. A runtime frame is a
 //! [`FrameOrigin::Std`] frame after the last frame of the
 //! program's own code: the frames after the user's `main`, and a worker's std thread-start
-//! path. `Enter` or `l` unfolds that row; `h` folds it again. Frames from a dependency, and
+//! path, when at least two frames run together. `Enter` or `l` unfolds that row; `h` folds it again. Frames from a dependency, and
 //! frames with no origin (`start`, `_pthread_start`), stay visible. A stop folds them again
 //! and selects the frame the engine selected.
 //!
@@ -44,6 +44,9 @@ pub const STARTING: &str = "(frames are shown at the first stop)";
 
 /// The line shown when the thread has no frames.
 pub const EMPTY: &str = "(no frames)";
+
+/// The fewest runtime frames that fold into one row.
+const MIN_FOLD: usize = 2;
 
 /// The rows a page-up or page-down moves before the pane is first drawn.
 const DEFAULT_HEIGHT: usize = 20;
@@ -459,7 +462,8 @@ fn fold_text(view: &View<'_>, count: usize, width: usize, index_width: usize, po
 ///
 /// That is the tail after the user's `main`, and the std thread-start path after a worker's
 /// last frame of its own code. A thread with no frame of the program's code folds nothing:
-/// a stop inside the standard library still lists every frame.
+/// a stop inside the standard library still lists every frame. A run shorter than
+/// [`MIN_FOLD`] stays visible.
 fn runtime_runs(frames: &[StackFrame]) -> Vec<Range<usize>>
 {
     let Some(last_user) = frames.iter().rposition(|frame| frame.origin() == FrameOrigin::User) else {
@@ -474,7 +478,10 @@ fn runtime_runs(frames: &[StackFrame]) -> Vec<Range<usize>>
             while index < frames.len() && frames[index].origin() == FrameOrigin::Std {
                 index += 1;
             }
-            runs.push(start..index);
+            // One frame is as short as the row that would hide it: show it.
+            if index - start >= MIN_FOLD {
+                runs.push(start..index);
+            }
         } else {
             index += 1;
         }

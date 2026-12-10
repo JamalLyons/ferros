@@ -18,7 +18,7 @@ expression: screen
 │                                                                                              │┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 │                                                                                              │┌ 3 Stack ─────────────────────────────────────────────────────┐
 │                                                                                              ││▶ 0  dx_demo::main                                 main.rs:206│
-│                                                                                              ││  ┄  1 runtime frames (Enter)                                 │
+│                                                                                              ││  1  core::ops::function::FnOnce::call_once    function.rs:250│
 │                                                                                              ││                                                              │
 │                                                                                              ││                                                              │
 │                                                                                              ││                                                              │

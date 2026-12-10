@@ -110,25 +110,41 @@ fn a_call_into_std_before_main_stays_and_a_dependency_stays()
         user(0, "dx_demo::explode", 166),
         std_frame(1, "alloc::vec::Vec::<u8>::push"),
         user(2, "dx_demo::main", 236),
-        std_frame(3, "std::rt::lang_start_internal"),
-        unknown(4, "start"),
+        std_frame(3, "std::rt::lang_start"),
+        std_frame(4, "std::rt::lang_start_internal"),
+        unknown(5, "start"),
     ];
     let shown = screen(&stop_with(frames.clone()));
     assert!(shown.contains("Vec::<u8>::push"), "std called by user code stays: {shown}");
-    assert!(shows_runtime_count(&shown, 1), "{shown}");
+    assert!(shows_runtime_count(&shown, 2), "{shown}");
     assert!(!shown.contains("lang_start_internal"), "{shown}");
     assert!(shown.contains("start"), "{shown}");
 
     frames = vec![
         user(0, "dx_demo::main", 206),
         dependency(1),
-        std_frame(2, "std::rt::lang_start_internal"),
-        unknown(3, "start"),
+        std_frame(2, "std::rt::lang_start"),
+        std_frame(3, "std::rt::lang_start_internal"),
+        unknown(4, "start"),
     ];
     let shown = screen(&stop_with(frames));
     assert!(shown.contains("Deserialize::deserialize"), "a dependency stays: {shown}");
-    assert!(shows_runtime_count(&shown, 1), "{shown}");
+    assert!(shows_runtime_count(&shown, 2), "{shown}");
     assert!(!shown.contains("lang_start_internal"), "{shown}");
+}
+
+/// One runtime frame is as short as the row that would hide it, so it is listed.
+#[test]
+fn a_single_runtime_frame_is_not_folded()
+{
+    let frames = vec![
+        user(0, "dx_demo::main", 206),
+        std_frame(1, "std::rt::lang_start_internal"),
+        unknown(2, "start"),
+    ];
+    let shown = screen(&stop_with(frames));
+    assert!(shown.contains("lang_start_internal"), "{shown}");
+    assert!(!shown.contains("runtime frames"), "{shown}");
 }
 
 #[test]

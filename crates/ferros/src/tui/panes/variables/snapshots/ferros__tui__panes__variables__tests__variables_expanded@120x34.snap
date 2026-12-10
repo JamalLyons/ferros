@@ -16,7 +16,7 @@ expression: screen
 │                                                                      │┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 │                                                                      │┌ [3 Stack] 4 Threads• ────────────────────────┐
 │                                                                      ││▶ 0  dx_demo::main                 main.rs:206│
-│                                                                      ││  ┄  1 runtime frames (Enter)                 │
+│                                                                      ││  1  core::ops::function::Fn…  function.rs:250│
 │                                                                      ││                                              │
 │                                                                      ││                                              │
 │                                                                      ││                                              │

@@ -10,7 +10,11 @@
 //!
 //! a breakpoint mark (`●◐◆◌○`), the current-line mark `▶` (or the cursor mark `›` when the
 //! cursor is on another line), the right-aligned line number, two spaces, then the text with
-//! tabs expanded to [`TAB_WIDTH`] and a line too long for the pane cut with `…`.
+//! tabs expanded to [`TAB_WIDTH`] and a line too long for the pane cut with `…`. On a Rust
+//! file, the lines other than the current one are colored by `tui::syntax` (comments, strings,
+//! keywords, numbers, lifetimes). The current line stays [`Role::CurrentLine`] and a running
+//! program stays dim, so the stop and the running state stay obvious without color. Coloring
+//! never changes a glyph.
 //!
 //! - A **stop** (a new `stop_generation`) or a **frame selection** moves the cursor to the
 //!   frame's line and centers it. Cursor keys (`jk`, arrows, `PgUp`/`PgDn`, `g`/`G`) move only
@@ -39,6 +43,7 @@ use super::super::glyphs::Glyphs;
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use super::super::source_cache::{SourceCache, SourceFile};
 use super::super::state::{Model, RunState};
+use super::super::syntax::{self, Token};
 use super::super::theme::Role;
 
 /// Columns a tab advances to the next multiple of.
@@ -187,6 +192,19 @@ impl SourcePane
         let number_width = digits(lines);
         let marks = gutter_marks(&model.breakpoints, &place.file, glyphs);
         let dim = view.style(Role::Dim);
+        // Color only the visible lines. The lines above the window are scanned for a block
+        // comment or raw string that has not closed yet.
+        let color_rust = !running && is_rust(&place.file);
+        let highlighted = if color_rust {
+            let start = usize::try_from(top - 1).unwrap_or(0);
+            let end = (start + usize::from(area.height)).min(file.lines.len());
+            syntax::tokenize_window(
+                file.lines[..start].iter().map(String::as_str),
+                file.lines[start..end].iter().map(String::as_str),
+            )
+        } else {
+            Vec::new()
+        };
         for row in 0..area.height {
             let line = top + u32::from(row);
             let Some(text) = file.line(line) else {
@@ -208,7 +226,6 @@ impl SourcePane
             };
             let gutter = format!("{pointer} {line:>number_width$}  ");
             let text_width = usize::from(area.width).saturating_sub(1 + gutter.chars().count());
-            let body = fit(text, text_width, glyphs.ellipsis);
             let (gutter_style, body_style) = if running {
                 (dim, dim)
             } else if is_current {
@@ -217,12 +234,16 @@ impl SourcePane
             } else {
                 (view.style(Role::Normal), view.style(Role::Normal))
             };
+            let body = if color_rust && !is_current {
+                let tokens = highlighted.get(usize::from(row)).map_or(&[][..], Vec::as_slice);
+                paint(text, tokens, text_width, glyphs.ellipsis, |role| view.style(role))
+            } else {
+                vec![Span::styled(fit(text, text_width, glyphs.ellipsis), body_style)]
+            };
             let mark_style = if running { dim } else { view.style(mark_role) };
-            let mut row_line = Line::from(vec![
-                Span::styled(mark, mark_style),
-                Span::styled(gutter, gutter_style),
-                Span::styled(body, body_style),
-            ]);
+            let mut spans = vec![Span::styled(mark, mark_style), Span::styled(gutter, gutter_style)];
+            spans.extend(body);
+            let mut row_line = Line::from(spans);
             if is_cursor && !is_current {
                 row_line = row_line.patch_style(Style::new().add_modifier(Modifier::UNDERLINED));
             }
@@ -485,6 +506,24 @@ fn digits(n: u32) -> usize
     n.checked_ilog10().map_or(1, |log| log as usize + 1)
 }
 
+/// Whether `file` is Rust source. The tokenizer knows Rust only; other files stay plain.
+fn is_rust(file: &str) -> bool
+{
+    Path::new(file).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
+}
+
+/// How many columns `ch` takes when the cursor is already at `column`.
+fn cell_width(ch: char, column: usize) -> usize
+{
+    if ch == '\t' {
+        TAB_WIDTH - column % TAB_WIDTH
+    } else if ch.is_control() {
+        1
+    } else {
+        UnicodeWidthChar::width(ch).unwrap_or(0)
+    }
+}
+
 /// `text` with tabs expanded to [`TAB_WIDTH`], cut to `width` cells with `ellipsis` as the
 /// last cell when it is longer. Control characters are shown as `?`, never sent to the
 /// terminal.
@@ -499,13 +538,7 @@ fn fit(text: &str, width: usize, ellipsis: &str) -> String
     let mut kept = 0;
     let mut column = 0;
     for ch in text.chars() {
-        let cells = if ch == '\t' {
-            TAB_WIDTH - column % TAB_WIDTH
-        } else if ch.is_control() {
-            1
-        } else {
-            UnicodeWidthChar::width(ch).unwrap_or(0)
-        };
+        let cells = cell_width(ch, column);
         if column + cells > width {
             // Longer than the pane: stop reading, cut back to `room` columns, add the ellipsis.
             out.truncate(kept);
@@ -523,6 +556,82 @@ fn fit(text: &str, width: usize, ellipsis: &str) -> String
         }
     }
     out
+}
+
+/// [`fit`] with `tokens` applied. The spans joined back together match [`fit`] for the same
+/// cut, so coloring does not add, drop or replace a character.
+fn paint(text: &str, tokens: &[Token], width: usize, ellipsis: &str, style_of: impl Fn(Role) -> Style)
+-> Vec<Span<'static>>
+{
+    if width == 0 {
+        return Vec::new();
+    }
+    let normal = style_of(Role::Normal);
+    let ellipsis_width = UnicodeWidthStr::width(ellipsis);
+    let room = width.saturating_sub(ellipsis_width);
+    let mut pieces: Vec<(String, Style)> = Vec::new();
+    let mut column = 0usize;
+    let mut byte_index = 0usize;
+    let mut kept_pieces = 0usize;
+    let mut kept_len = 0usize;
+    for ch in text.chars() {
+        let cells = cell_width(ch, column);
+        if column + cells > width {
+            pieces.truncate(kept_pieces);
+            if let Some(last) = pieces.last_mut() {
+                last.0.truncate(kept_len);
+            }
+            let style = pieces.last().map_or(normal, |piece| piece.1);
+            if ellipsis_width > 0 {
+                push_piece(&mut pieces, style, ellipsis);
+            }
+            return spans(pieces);
+        }
+        let style = tokens
+            .iter()
+            .find(|token| byte_index >= token.start && byte_index < token.end)
+            .map_or(normal, |token| style_of(token.role));
+        push_shown(&mut pieces, style, ch, cells);
+        column += cells;
+        byte_index += ch.len_utf8();
+        if column <= room {
+            kept_pieces = pieces.len();
+            kept_len = pieces.last().map_or(0, |piece| piece.0.len());
+        }
+    }
+    spans(pieces)
+}
+
+fn push_piece(pieces: &mut Vec<(String, Style)>, style: Style, text: &str)
+{
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = pieces.last_mut()
+        && last.1 == style
+    {
+        last.0.push_str(text);
+    } else {
+        pieces.push((text.to_owned(), style));
+    }
+}
+
+fn push_shown(pieces: &mut Vec<(String, Style)>, style: Style, ch: char, cells: usize)
+{
+    if ch == '\t' {
+        push_piece(pieces, style, &" ".repeat(cells));
+    } else if ch.is_control() {
+        push_piece(pieces, style, "?");
+    } else {
+        let mut text = String::new();
+        text.push(ch);
+        push_piece(pieces, style, &text);
+    }
+}
+
+fn spans(pieces: Vec<(String, Style)>) -> Vec<Span<'static>>
+{
+    pieces.into_iter().map(|(text, style)| Span::styled(text, style)).collect()
 }
 
 #[cfg(test)]

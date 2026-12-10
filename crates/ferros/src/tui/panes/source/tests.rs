@@ -9,17 +9,19 @@ use std::time::{Duration, SystemTime};
 use crossterm::event::KeyCode;
 use ferros_controller::{LaunchSpec, Target};
 use ratatui::buffer::Buffer;
+use ratatui::style::Style;
 
 use super::*;
 use crate::tui::glyphs::{ASCII, UNICODE};
 use crate::tui::msg::{Msg, Update};
 use crate::tui::pane;
 use crate::tui::state::AppState;
+use crate::tui::syntax::{self, Carry};
 use crate::tui::test_util::{
     MAIN_THREAD, assert_named_colors, assert_no_color, assert_style, breakpoint, breakpoint_stop, cells_with, find, key,
     text,
 };
-use crate::tui::theme::Theme;
+use crate::tui::theme::{Role, Theme};
 
 /// The dx-demo `main.rs` the mockups show.
 const DX_DEMO: &str = include_str!("dx_demo_main.rs.txt");
@@ -290,6 +292,12 @@ fn stopped_at_a_breakpoint_renders_as_the_mockup_draws_it()
     let mark = find(&buf, "●").expect("breakpoint mark");
     assert_style(&buf, mark, 1, Theme::color().style(Role::Breakpoint));
     assert_named_colors(&buf);
+
+    // A context line is colored; the stop line stays one role so `▶` is not the only cue.
+    let keyword = find(&buf, "let mut stock").expect("context line");
+    assert_style(&buf, keyword, 3, Theme::color().style(Role::Keyword));
+    let stop = find(&buf, "let maybe_len").expect("stop line");
+    assert_style(&buf, stop, 3, Theme::color().style(Role::CurrentLine));
 }
 
 #[test]
@@ -461,6 +469,15 @@ fn tabs_expand_and_long_lines_are_cut_with_an_ellipsis()
     assert_eq!(fit("日本語の文字", 7, "…"), "日本語…");
     assert_eq!(fit("日本語", 6, "…"), "日本語");
     assert_eq!(fit("日\tx", 10, "…"), "日  x", "a tab stops at the next column of four");
+    let text = "let value = 1;\t/* note */";
+    let (tokens, _) = syntax::tokenize_line(text, Carry::Code);
+    for width in [0, 1, 4, 8, 20, 80] {
+        for ellipsis in ["…", "..."] {
+            let painted = paint(text, &tokens, width, ellipsis, |_| Style::new());
+            let joined: String = painted.iter().map(|span| span.content.clone()).collect();
+            assert_eq!(joined, fit(text, width, ellipsis), "width {width} ellipsis {ellipsis}");
+        }
+    }
     assert_eq!(digits(9), 1);
     assert_eq!(digits(10), 2);
     assert_eq!(digits(245), 3);

@@ -134,12 +134,28 @@ impl Session
             return Ok(self.resume_backend(&request)?);
         }
         let mut sites = VecDeque::new();
+        let mut refreshed = false;
         for thread in self.threads.clone() {
             if request.action_for(thread) == ThreadAction::Suspend {
                 continue;
             }
-            if let Some(site) = self.breakpoint_at_pc(thread)? {
-                sites.push_back(site);
+            match self.breakpoint_at_pc(thread) {
+                Ok(Some(site)) => sites.push_back(site),
+                Ok(None) => {}
+                // Threads may have run since `self.threads` was listed, so one in it may
+                // have exited (#771). Only a fresh listing can say so: a thread missing
+                // from it is skipped, and any other failure stands.
+                Err(error) => {
+                    if !refreshed {
+                        let threads = self.backend.threads()?;
+                        self.update_threads(threads);
+                        refreshed = true;
+                    }
+                    if self.threads.contains(&thread) {
+                        return Err(error);
+                    }
+                    tracing::debug!(thread = thread.raw(), "skipping a thread that exited: {error}");
+                }
             }
         }
         if let Some(current) = sites.pop_front() {

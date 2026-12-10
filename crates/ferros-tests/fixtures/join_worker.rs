@@ -19,6 +19,12 @@
 //! inner return hits the outer frame's private return trap and the run-over continues;
 //! the peer is already dead.
 //!
+//! With `--exiting-peer`, a peer thread exists before the line with markers
+//! `call_release` (`after_release` follows). That line first calls `release_peer`,
+//! which lets the peer finish and joins it (that thread is gone), then calls `settle`.
+//! `next` runs over both calls, so the second run-over starts after the peer exited
+//! (issue #771).
+//!
 //! Functions:
 //! - `main`
 //! - `run_on_worker`
@@ -26,6 +32,7 @@
 //! - `worker_sum`
 //! - `hop`, `leaf`, `gate`
 //! - `recur`
+//! - `release_peer`, `settle`
 //!
 //! Markers:
 //! - `call_scope` (the call of `run_on_worker` in `main`)
@@ -40,6 +47,8 @@
 //! - `in_gate`
 //! - `call_recur` (the recursive call in `recur`)
 //! - `after_recur`
+//! - `call_release` (the line that calls `release_peer`, then `settle`)
+//! - `after_release`
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
@@ -180,10 +189,39 @@ fn dying_peer()
     println!("dying_peer: {}", std::hint::black_box(result));
 }
 
+#[inline(never)]
+fn release_peer(peer: thread::JoinHandle<()>) -> u64
+{
+    PEER_PHASE.store(1, Ordering::Release);
+    peer.join().expect("peer panicked");
+    std::hint::black_box(1)
+}
+
+#[inline(never)]
+fn settle(value: u64) -> u64
+{
+    std::hint::black_box(value.wrapping_add(1))
+}
+
+fn exiting_peer()
+{
+    let peer = thread::spawn(|| {
+        while PEER_PHASE.load(Ordering::Acquire) < 1 {
+            thread::yield_now();
+        }
+    });
+    let settled = settle(release_peer(peer)); // BREAK: call_release
+    println!("exiting_peer: {}", std::hint::black_box(settled)); // BREAK: after_release
+}
+
 fn main()
 {
     if std::env::args().any(|arg| arg == "--shared-return") {
         shared_return();
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--exiting-peer") {
+        exiting_peer();
         return;
     }
     if std::env::args().any(|arg| arg == "--dying-peer") {

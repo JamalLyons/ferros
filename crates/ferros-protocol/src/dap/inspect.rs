@@ -30,7 +30,7 @@ pub enum StackFramePresentationHint
 {
     /// An ordinary frame.
     Normal,
-    /// A frame the client may de-emphasize (no symbol).
+    /// A frame the client may de-emphasize (no symbol, or standard-library code).
     Subtle,
 }
 

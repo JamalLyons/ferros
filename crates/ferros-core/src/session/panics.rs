@@ -26,7 +26,7 @@ use crate::error::{DebuggerError, Result};
 use crate::runtime::TargetRuntime;
 use crate::symbols::BinaryImage;
 use crate::symbols::functions::{find_top, group_end};
-use crate::symbols::lines::normalize_path;
+use crate::types::origin::{is_std_source_path, is_std_symbol, normalize_path};
 use crate::types::{Address, Architecture, BuildIdentity, StackFrame, ThreadId, same_build};
 use crate::values::pretty::decode_string;
 
@@ -745,26 +745,6 @@ fn is_runtime_or_std_frame(frame: &StackFrame, runtime: &dyn TargetRuntime) -> b
         }
     }
     false
-}
-
-fn is_std_symbol(name: &str) -> bool
-{
-    const PREFIXES: &[&str] = &["std::", "core::", "alloc::", "__rustc::", "panic_unwind::", "panic_abort::"];
-    let inner = name.strip_prefix('<').unwrap_or(name);
-    PREFIXES.iter().any(|prefix| inner.starts_with(prefix))
-}
-
-fn is_std_source_path(path: &str) -> bool
-{
-    path.starts_with("/rustc/")
-        || path.starts_with("library/std/")
-        || path.starts_with("library/core/")
-        || path.starts_with("library/alloc/")
-        || path.starts_with("library/panic_unwind/")
-        || path.starts_with("library/panic_abort/")
-        || path.contains("/library/std/src/")
-        || path.contains("/library/core/src/")
-        || path.contains("/library/alloc/src/")
 }
 
 #[cfg(test)]

@@ -52,9 +52,9 @@ use std::sync::Arc;
 use super::Session;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::functions::normalized_path;
-use crate::symbols::lines::{is_dependency_source, normalize_path};
 use crate::symbols::{BinaryImage, LineAddresses, SourceLookupError, SymbolFrame};
 use crate::types::Address;
+use crate::types::origin::{is_dependency_source, normalize_path};
 
 /// Where a user asked for a breakpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]

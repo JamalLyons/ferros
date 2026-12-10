@@ -8,6 +8,7 @@
 
 mod address;
 pub(crate) mod build_id;
+pub(crate) mod origin;
 mod process;
 mod registers;
 mod stack;
@@ -17,6 +18,7 @@ mod symbols;
 pub use address::Address;
 pub(crate) use build_id::same_build;
 pub use build_id::{BuildId, BuildIdentity};
+pub use origin::FrameOrigin;
 pub use process::{Architecture, MemoryPermissions, MemoryRegion, MemoryRegionId, ProcessId, ThreadId};
 pub use registers::{Arm64Register, FloatingPointState, RegisterId, Registers, VectorRegisterValue, X86_64Register};
 pub use stack::{FrameId, FrameKind, FrameRegisters, FrameStatus, StackFrame, StackTrace};

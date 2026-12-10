@@ -5,7 +5,9 @@
 //! its list is empty. Only at that bootstrap stop we locate the executable header in
 //! the kernel's mappings, so callers can still plant breakpoints before running dyld.
 //! Its path comes from the executable's vnode or, once that file is unlinked, from the
-//! exec path the kernel recorded for the process; neither is inferred.
+//! exec path the kernel recorded for the process; neither is inferred. Once dyld lists
+//! it, a relative path there (a program started as `./program`) is replaced by the vnode
+//! path, since the debugger's working directory need not be the target's (#784).
 //!
 //! dyld leaves itself out of the array it publishes. It is listed after the array's
 //! images from `dyldImageLoadAddress` in the same structure (and `dyldPath`, when the
@@ -75,7 +77,7 @@
 //! - `---- Mapped-UUID cache ----`: `UuidLookup`, `MappedUuidRead`, `MappedUuidCache`, then `mapped_uuid`,
 //!   `resolve_mapped_uuid`, `build_identity`, `assign_cached_uuids`, `fill_uuids`.
 //! - `---- The list ----`: `dyld_image`, `bootstrap_images`, `loaded_images`, `loaded_images_with`,
-//!   `finish_image_list`, `image_load_notifier`, `main_entry_address`, `main_entry_offset`.
+//!   `absolutize_main_path`, `finish_image_list`, `image_load_notifier`, `main_entry_address`, `main_entry_offset`.
 //! - `---- Measurement hooks ----`: thread-local hooks for integration tests (`UuidLookupGuard`,
 //!   `without_mapped_uuid_reads`, `reread_mapped_uuids`, `invalidate_mapped_uuid_cache`,
 //!   `mapped_uuid_header_reads`).
@@ -784,6 +786,9 @@ pub(crate) fn loaded_images_with(
         // rather than report a process with no program.
         first.role = ImageRole::MainExecutable;
     }
+    if let Some(main) = images.first_mut() {
+        absolutize_main_path(main, pid);
+    }
     images.extend(dyld_image(task, &infos, &images));
     // UUID reads run before the stability check, as #170 required: a list that changes
     // while they run is rejected. A rejected list drops the cache updates from this call.
@@ -795,6 +800,21 @@ pub(crate) fn loaded_images_with(
         return Err(invalid("image list changed while reading"));
     }
     finish_image_list(images)
+}
+
+/// dyld records the main executable under the exec path as typed, which is relative to
+/// the target's working directory when it was started as `./program` (#784). The
+/// debugger's own directory may differ, so replace a relative path with the executable's
+/// vnode path. Once that file is unlinked there is none, and the path stays as dyld has it.
+fn absolutize_main_path(main: &mut LoadedImage, pid: ProcessId)
+{
+    if main.path.is_absolute() {
+        return;
+    }
+    match vnode_path(pid) {
+        Some(path) => main.path = path,
+        None => tracing::debug!("main executable {} is relative and has no vnode path", main.path.display()),
+    }
 }
 
 fn finish_image_list(images: Vec<LoadedImage>) -> Result<Vec<LoadedImage>>

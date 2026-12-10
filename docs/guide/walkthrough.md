@@ -1,6 +1,6 @@
 ---
 title: Walkthrough
-description: A complete debugging session on macOS arm64, from a small example through breakpoints, stepping, values, and stopping on a panic.
+description: A complete debugging session on macOS arm64, from a small example through breakpoints, stepping, values, logpoints, and stopping on a panic.
 ---
 
 This page walks through a complete debugging session. You build a small Rust program, stop it at a breakpoint, step through it, and read its variables.
@@ -264,6 +264,62 @@ as `0x10` or `1_000`, `char` and `bool` map keys, and looking through `Rc`, `Arc
 `Pin`, cells and `Cow`. `print` cannot call functions or evaluate arithmetic. When Ferros
 cannot read a value, it prints the reason instead, such as `<unavailable: optimized out>`
 for a variable the compiler did not keep at the current point in the code.
+
+## Print values without stopping
+
+A logpoint is a breakpoint that prints a message each time it is hit, then lets the
+program keep running. Add `log "<message>"` to `break`. Each `{path}` in the message is
+replaced by the value `print <path>` would show:
+
+```sh
+cat > "$FERROS_DEMO/logs.ferros" <<'COMMANDS'
+break ferros_walkthrough::add_one log "add_one({value})"
+continue
+breakpoints
+quit
+COMMANDS
+cargo run -p ferros -- launch --batch "$FERROS_DEMO/logs.ferros" \
+  "$FERROS_DEMO/target/debug/ferros_walkthrough"
+```
+
+`continue` runs to the end without stopping. Each hit prints a `log <id>:` line,
+mixed in with the program's own output in the order they happen:
+
+```text
+(ferros) break ferros_walkthrough::add_one log "add_one({value})"
+breakpoint 1 at 0x1006e6d68: ferros_walkthrough::add_one at .../src/main.rs:3 (log "add_one({value})")
+(ferros) continue
+log 1: add_one(40)
+result: 41
+log 1: add_one(3)
+hello 4 two 20 36 -1
+process exited with status 0
+(ferros) breakpoints
+1 ferros_walkthrough::add_one enabled hits=2 log "add_one({value})"
+  pending: the program is not running
+```
+
+`breakpoints` shows the logpoint was hit twice. Write `{{` and `}}` for literal braces.
+`condition 1 clear log` turns it back into a breakpoint that stops, and logpoints combine
+with `if` and `hits` conditions; [Breakpoints](/docs/breakpoints/) covers both.
+
+With `--json`, each message is a `log` event instead of a text line, between the
+program's `output` events:
+
+```sh
+cargo run -p ferros -- launch --json \
+  -c 'break ferros_walkthrough::add_one log "add_one({value})"' -c continue -c quit \
+  "$FERROS_DEMO/target/debug/ferros_walkthrough"
+```
+
+```json
+{"version":1,"kind":"event","event":"log","data":{"breakpoint_id":1,"thread_id":6659,"text":"add_one(40)","dropped_before":0}}
+{"version":1,"kind":"event","event":"output","data":{"stream":"stdout","text":"result: 41\n"}}
+{"version":1,"kind":"event","event":"log","data":{"breakpoint_id":1,"thread_id":6659,"text":"add_one(3)","dropped_before":0}}
+```
+
+`text` is the message after substitution. [Command reference](/docs/cli/) describes the
+other events.
 
 ## Stop on a panic
 

@@ -38,3 +38,24 @@ fn main() -> ferros_sdk::Result<()>
     Ok(())
 }
 ```
+
+## Recording a trace
+
+A JSONL trace of every backend call and stop helps with a bug report, and `ReplayBackend` can replay it on any OS. `FERROS_RECORD_TRACE` is read only by the `ferros` CLI; `ferros_sdk::native*` ignore it. To record from your own program, add `ferros-core` with the `record` feature and `ferros-macos`, wrap the backend in `RecordingBackend`, and pass the session to `Controller::spawn`:
+
+```toml
+ferros-core = { path = "path/to/ferros/crates/ferros-core", features = ["record"] }
+ferros-macos = { path = "path/to/ferros/crates/ferros-macos" }
+```
+
+```rust,ignore
+use ferros_core::backend::record::RecordingBackend;
+use ferros_sdk::{Controller, ControllerOptions, Session};
+
+let backend = RecordingBackend::to_file(ferros_macos::MacOSBackend::new()?, "/tmp/ferros-trace.jsonl")?;
+let session = Session::new(Box::new(backend), ferros_macos::MachOFormat::shared())
+    .with_runtime(ferros_macos::MacOSRuntime::shared());
+let controller = Controller::spawn(session, ControllerOptions::default())?;
+```
+
+Each line is flushed as it is written, so the trace survives a crash. This names `ferros-macos`, so gate it on `cfg(target_os = "macos")`. The CLI does the same in `create_session` in [`crates/ferros/src/platform.rs`](../ferros/src/platform.rs).

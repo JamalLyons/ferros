@@ -384,6 +384,49 @@ pub(crate) mod backend
 /// `ferros_core::symbols::SourceLookupError`, through the re-export in `symbols`.
 pub(crate) mod source_lookup
 {
+    /// How many candidates an ambiguous-file message lists before `... and N more`.
+    const LISTED_CANDIDATES: usize = 5;
+
+    /// The message of `SourceLookupError::AmbiguousFile` (issue #772): the first
+    /// [`LISTED_CANDIDATES`] paths, one per line, then a longer suffix to type instead.
+    fn ambiguous_file_message(query: &str, candidates: &[String]) -> String
+    {
+        use std::fmt::Write as _;
+
+        let mut message = format!("`{query}` matches more than one source file:");
+        for path in candidates.iter().take(LISTED_CANDIDATES) {
+            let _ = write!(message, "\n  {path}");
+        }
+        if let Some(more) = candidates.len().checked_sub(LISTED_CANDIDATES).filter(|&more| more > 0) {
+            let _ = write!(message, "\n  ... and {more} more");
+        }
+        let longer = candidates.first().and_then(|path| longer_suffix(query, path));
+        match longer {
+            Some(longer) => {
+                let _ = write!(message, "\nuse a longer path, such as `{longer}`");
+            }
+            None => message.push_str("\nuse a longer path or the full path"),
+        }
+        message
+    }
+
+    /// `path`'s components from one before those `query` matches to the end: the next
+    /// longer suffix that names `path`. `None` when `query` has no components or covers
+    /// all of `path`.
+    fn longer_suffix(query: &str, path: &str) -> Option<String>
+    {
+        let parts = |text: &str| -> Vec<String> {
+            text.split(['/', '\\'])
+                .filter(|part| !part.is_empty() && *part != ".")
+                .map(str::to_owned)
+                .collect()
+        };
+        let wanted = parts(query).len();
+        let have = parts(path);
+        let start = have.len().checked_sub(wanted + 1).filter(|_| wanted > 0)?;
+        Some(have[start..].join("/"))
+    }
+
     /// Failure to translate a source location or a function name to addresses, or to read
     /// the debug info.
     ///
@@ -412,12 +455,16 @@ pub(crate) mod source_lookup
         },
 
         /// The requested path matches more than one distinct source file.
-        #[error("`{query}` matches more than one source file: {}", candidates.join(", "))]
+        ///
+        /// The message lists the first few candidates, one per line, and suggests a longer
+        /// suffix taken from the first one.
+        #[error("{}", ambiguous_file_message(query, candidates))]
         AmbiguousFile
         {
             /// The requested path, as given.
             query: String,
-            /// Every matching full path, sorted.
+            /// Every matching full path, sorted. When the program's own files and
+            /// dependency sources both match, only the program's own are kept.
             candidates: Vec<String>,
         },
 
@@ -468,5 +515,44 @@ pub(crate) mod source_lookup
         /// that cannot be parsed are skipped instead (see `BinaryImage::skipped_debug_info`).
         #[error("failed to read debug info: {0}")]
         DebugInfo(String),
+    }
+
+    #[cfg(test)]
+    mod tests
+    {
+        use super::SourceLookupError;
+
+        /// Issue #772: a long candidate list is cut to a few lines with a longer suffix.
+        #[test]
+        fn an_ambiguous_file_lists_a_few_candidates_one_per_line_and_a_longer_suffix()
+        {
+            let candidates: Vec<String> = (0..8).map(|n| format!("/deps/crate{n}/src/lib.rs")).collect();
+            let error = SourceLookupError::AmbiguousFile {
+                query: "src/lib.rs".into(),
+                candidates,
+            };
+            assert_eq!(
+                error.to_string(),
+                "`src/lib.rs` matches more than one source file:\n  /deps/crate0/src/lib.rs\n  /deps/crate1/src/lib.rs\n  \
+                 /deps/crate2/src/lib.rs\n  /deps/crate3/src/lib.rs\n  /deps/crate4/src/lib.rs\n  ... and 3 more\nuse a \
+                 longer path, such as `crate0/src/lib.rs`"
+            );
+
+            let two = SourceLookupError::AmbiguousFile {
+                query: "twin.rs".into(),
+                candidates: vec!["/w/left/twin.rs".into(), "/w/right/twin.rs".into()],
+            };
+            assert_eq!(
+                two.to_string(),
+                "`twin.rs` matches more than one source file:\n  /w/left/twin.rs\n  /w/right/twin.rs\nuse a longer path, \
+                 such as `left/twin.rs`"
+            );
+
+            let whole = SourceLookupError::AmbiguousFile {
+                query: "a/b.rs".into(),
+                candidates: vec!["a/b.rs".into(), "/x/a/b.rs".into()],
+            };
+            assert!(whole.to_string().ends_with("\nuse a longer path or the full path"), "{whole}");
+        }
     }
 }

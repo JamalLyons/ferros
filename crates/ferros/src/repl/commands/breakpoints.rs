@@ -304,8 +304,9 @@ impl ReplCommand for Break
     {
         "break <file:line | function | *address> [hits <== | >= | %> <n>] [if <condition>] [log <message>] (alias: \
          b)\n\nAdd a breakpoint at:\n  <file>:<line>  a source line; <file> is a full path or its last components \
-         (main.rs, src/main.rs). A line with no code uses the next line that has code, and says so. A trailing \
-         :<column> is accepted and ignored.\n  <function>     a Rust function path (parse, my_crate::parse, \
+         (main.rs, src/main.rs); your project's files win over dependency and standard library files that \
+         also match. A line with no code uses the next line that has code, and says so. A trailing :<column> is \
+         accepted and ignored.\n  <function>     a Rust function path (parse, my_crate::parse, \
          Counter::bump); the breakpoint is after the function's prologue.\n  *<address>     a runtime address, as \
          0x-prefixed hex or decimal.\n\nClauses, in any order (or set them later with 'condition'):\n  hits <op> <n>  \
          stop only when the hit count satisfies == <n>, >= <n> or % <n>.\n  if <condition>  stop only when \

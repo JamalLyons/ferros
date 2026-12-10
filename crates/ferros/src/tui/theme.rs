@@ -4,9 +4,11 @@
 //! for a color. A role maps to one of the 16 named ANSI colors (which the user's terminal
 //! theme defines) plus bold, dim, reverse or underline. There are no RGB or indexed colors and
 //! no background fills other than reverse video for the selection, so light, dark and
-//! high-contrast themes all work. Color is always redundant: each role also has a glyph or a
-//! word, and [`Theme::monochrome`] keeps only the modifiers. Choosing it (`NO_COLOR`,
-//! `--color`) is the front end's job.
+//! high-contrast themes all work. Color is redundant for the structural roles: each of those
+//! also has a glyph or a word, and [`Theme::monochrome`] keeps only the modifiers. The syntax
+//! roles ([`Role::Comment`], [`Role::String`], [`Role::Keyword`], [`Role::Number`],
+//! [`Role::Lifetime`]) are color only, so monochrome leaves that source text plain. Choosing
+//! monochrome (`NO_COLOR`, `--color`) is the front end's job.
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -38,13 +40,23 @@ pub enum Role
     Dim,
     /// The selected row of a list: reverse video.
     Selection,
+    /// A comment (`//`, `/* */`). Color only.
+    Comment,
+    /// A string or character literal. Color only.
+    String,
+    /// A keyword. Color only.
+    Keyword,
+    /// A numeric literal. Color only.
+    Number,
+    /// A lifetime (`'a`). Color only.
+    Lifetime,
 }
 
 impl Role
 {
     /// Every role, in declaration order.
     #[cfg(test)]
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 17] = [
         Self::Normal,
         Self::CurrentLine,
         Self::Breakpoint,
@@ -57,6 +69,11 @@ impl Role
         Self::Focus,
         Self::Dim,
         Self::Selection,
+        Self::Comment,
+        Self::String,
+        Self::Keyword,
+        Self::Number,
+        Self::Lifetime,
     ];
 }
 
@@ -119,6 +136,11 @@ impl Theme
             Role::Logpoint => (Some(Color::Magenta), Modifier::empty()),
             Role::Focus => (Some(Color::Cyan), Modifier::BOLD),
             Role::Selection => (None, Modifier::REVERSED),
+            Role::Comment => (Some(Color::DarkGray), Modifier::empty()),
+            Role::String => (Some(Color::Green), Modifier::empty()),
+            Role::Keyword => (Some(Color::Blue), Modifier::empty()),
+            Role::Number => (Some(Color::Cyan), Modifier::empty()),
+            Role::Lifetime => (Some(Color::LightMagenta), Modifier::empty()),
         }
     }
 }

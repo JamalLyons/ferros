@@ -2,8 +2,8 @@
 //!
 //! An in-house line tokenizer, with no syntax-highlighting crate. It marks comments, string
 //! and character literals, keywords, numbers and lifetimes with theme roles. It does not
-//! change the characters on the line. Block comments and raw strings carry their state across
-//! lines, so a visible window stays correct when one of them started above it. Only that
+//! change the characters on the line. Block comments and strings (raw or not) carry their
+//! state across lines, so a visible window stays correct when one of them started above it. Only that
 //! window is turned into tokens; the lines above it are scanned for the carry alone.
 
 use super::theme::Role;
@@ -19,6 +19,8 @@ pub enum Carry
     {
         depth: u32
     },
+    /// Inside a string (`"…"`, `b"…"`, `c"…"`) that runs onto the next line.
+    Str,
     /// Inside a raw string closed by `"` and then `hashes` `#` characters.
     Raw
     {
@@ -116,6 +118,10 @@ fn scan(line: &str, carry: Carry, sink: &mut impl Sink) -> Carry
             Resume::Done(carry) => carry,
             Resume::At(at) => scan_code(line, at, sink),
         },
+        Carry::Str => match scan_cooked(line, 0, 0, sink) {
+            Resume::Done(carry) => carry,
+            Resume::At(at) => scan_code(line, at, sink),
+        },
         Carry::Code => scan_code(line, 0, sink),
     }
 }
@@ -147,6 +153,10 @@ fn scan_code(line: &str, mut index: usize, sink: &mut impl Sink) -> Carry
                     Resume::Done(carry) => return carry,
                     Resume::At(at) => index = at,
                 },
+                Opened::Cooked { content } => match scan_cooked(line, content, index, sink) {
+                    Resume::Done(carry) => return carry,
+                    Resume::At(at) => index = at,
+                },
             }
             continue;
         }
@@ -166,8 +176,7 @@ fn scan_code(line: &str, mut index: usize, sink: &mut impl Sink) -> Carry
 /// A literal starting at the byte `opened_literal` was asked about.
 enum Opened
 {
-    /// It ends at `end` on this line. A cooked string that never closes ends at the line's end
-    /// and does not carry: Rust strings do not span lines.
+    /// A character literal or lifetime ending at `end` on this line.
     Closed
     {
         end: usize, role: Role
@@ -177,6 +186,12 @@ enum Opened
     Raw
     {
         hashes: u8, content: usize
+    },
+    /// A string with escapes. `content` is the first byte after the opening quote; an unescaped
+    /// `"` closes it, which may be on a later line.
+    Cooked
+    {
+        content: usize
     },
 }
 
@@ -201,10 +216,7 @@ fn opened_literal(line: &str, index: usize) -> Option<Opened>
         return opened_raw(bytes, cursor);
     }
     if bytes.get(cursor) == Some(&b'"') {
-        return Some(Opened::Closed {
-            end: cooked_string_end(line, cursor),
-            role: Role::String,
-        });
+        return Some(Opened::Cooked { content: cursor + 1 });
     }
     if bytes.get(cursor) == Some(&b'\'') {
         if let Some(end) = char_literal_end(line, cursor) {
@@ -271,10 +283,23 @@ fn find_raw_end(line: &str, from: usize, hashes: u8) -> Option<usize>
     None
 }
 
-fn cooked_string_end(line: &str, open: usize) -> usize
+fn scan_cooked(line: &str, from: usize, token_start: usize, sink: &mut impl Sink) -> Resume
+{
+    if let Some(end) = cooked_string_end(line, from) {
+        sink.token(token_start, end, Role::String);
+        Resume::At(end)
+    } else {
+        sink.token(token_start, line.len(), Role::String);
+        Resume::Done(Carry::Str)
+    }
+}
+
+/// The byte after the closing `"` of a string whose content starts at `from`, when it closes
+/// on this line. A `\` at the end of the line escapes the newline, so the string goes on.
+fn cooked_string_end(line: &str, from: usize) -> Option<usize>
 {
     let bytes = line.as_bytes();
-    let mut index = open + 1;
+    let mut index = from;
     while index < bytes.len() {
         if bytes[index] == b'\\' {
             index += 1;
@@ -284,11 +309,11 @@ fn cooked_string_end(line: &str, open: usize) -> usize
             continue;
         }
         if bytes[index] == b'"' {
-            return index + 1;
+            return Some(index + 1);
         }
         index = bump(line, index);
     }
-    line.len()
+    None
 }
 
 /// The byte after a character literal that starts at `open` (`'`), when it is one.
@@ -650,17 +675,22 @@ mod tests
     }
 
     #[test]
-    fn a_cooked_string_does_not_carry_onto_the_next_line()
+    fn a_string_carries_across_lines_until_its_unescaped_quote()
     {
-        let (tokens, carry) = tokenize_line("let s = \"oops", Carry::Code);
-        assert_eq!(carry, Carry::Code);
+        let before = ["fn main() {", "    let s = \"one \\"];
+        let window = ["    two /* not a comment", "    three\";", "    let n = 1;"];
+        let colored = tokenize_window(before, window);
         assert_eq!(
-            texts("let s = \"oops", &tokens),
-            vec![("let", Role::Keyword), ("\"oops", Role::String)]
+            texts(window[0], &colored[0]),
+            vec![("    two /* not a comment", Role::String)]
         );
-        let (next, carry) = tokenize_line("let x = 1;", carry);
-        assert_eq!(carry, Carry::Code);
-        assert_eq!(texts("let x = 1;", &next), vec![("let", Role::Keyword), ("1", Role::Number)]);
+        assert_eq!(texts(window[1], &colored[1]), vec![("    three\"", Role::String)]);
+        assert_eq!(
+            texts(window[2], &colored[2]),
+            vec![("let", Role::Keyword), ("1", Role::Number)]
+        );
+        let (_, carry) = tokenize_line("let s = b\"x\\\\\";", Carry::Code);
+        assert_eq!(carry, Carry::Code, "an escaped backslash does not escape the closing quote");
     }
 
     #[test]

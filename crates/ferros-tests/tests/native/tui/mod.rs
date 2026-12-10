@@ -5,6 +5,7 @@
 
 mod output;
 mod source;
+mod variables;
 
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::tui_screen::{ROWS, Stdout, TIMEOUT, TuiScreen};

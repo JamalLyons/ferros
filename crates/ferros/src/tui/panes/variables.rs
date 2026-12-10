@@ -1,0 +1,325 @@
+//! Pane 2, Variables: the selected frame's arguments and locals as a lazy tree.
+//!
+//! Design: `docs/design/tui.md`, sections 2 and 3. The top level is the frame's nodes from the
+//! stop snapshot ([`Model::nodes`]); everything under them is the [`Tree`]: open nodes are
+//! kept by path across stops and re-read with each stop's data, children arrive a page of
+//! [`PAGE`](crate::tui::tree::PAGE) at a time for the rows on screen, and only those rows are
+//! built. The last line shows the selected row's full type name.
+//!
+//! Keys: `↑`/`k` and `↓`/`j` move, `PgUp`/`PgDn` move a screen, `g`/`G` (or `Home`/`End`) go
+//! to the first or last row, `→`/`l` opens a node (on an open one, moves to its first child),
+//! `←`/`h` closes one (on a closed one or a leaf, moves to its parent), `Enter` toggles.
+//!
+//! While the program runs, or before the first stop, the pane shows one line instead of
+//! values from an earlier stop. An unavailable value shows its reason in the dim role.
+
+use std::cell::Cell;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget as _, Wrap};
+
+use crate::tui::msg::{Cmd, Update};
+use crate::tui::pane::{Help, KeyOutcome, Pane, PaneId, View};
+use crate::tui::state::{Model, RunState};
+use crate::tui::theme::Role;
+use crate::tui::tree::{Entry, Row, Tree};
+
+/// The line shown while the program runs.
+pub const RUNNING: &str = "(program running: values are shown at the next stop)";
+
+/// The line shown before the first stop.
+pub const STARTING: &str = "(values are shown at the first stop)";
+
+/// The line shown when the frame has no arguments or locals.
+pub const EMPTY: &str = "(no arguments or locals in this frame)";
+
+/// The widest name column; longer names are cut.
+const NAME_WIDTH: usize = 24;
+
+/// The rows a page-up or page-down moves before the pane is first drawn.
+const DEFAULT_HEIGHT: usize = 20;
+
+const HELP: &[Help] = &[
+    Help {
+        keys: "j/k",
+        action: "move",
+    },
+    Help {
+        keys: "l/h",
+        action: "expand / collapse",
+    },
+    Help {
+        keys: "Enter",
+        action: "toggle",
+    },
+];
+
+/// The Variables pane.
+#[derive(Debug)]
+pub struct Variables
+{
+    tree: Tree,
+    /// The selected row.
+    selected: usize,
+    /// The first row on screen, kept so the selection is visible.
+    top: Cell<usize>,
+    /// How many tree rows the last draw had room for.
+    height: Cell<usize>,
+}
+
+impl Default for Variables
+{
+    fn default() -> Self
+    {
+        Self {
+            tree: Tree::default(),
+            selected: 0,
+            top: Cell::new(0),
+            height: Cell::new(DEFAULT_HEIGHT),
+        }
+    }
+}
+
+impl Variables
+{
+    /// The first row on screen for `height` rows, moved as little as possible so the
+    /// selection is on screen.
+    fn top_for(&self, height: usize) -> usize
+    {
+        let height = height.max(1);
+        let mut top = self.top.get();
+        if self.selected < top {
+            top = self.selected;
+        } else if self.selected >= top + height {
+            top = self.selected + 1 - height;
+        }
+        self.top.set(top);
+        top
+    }
+
+    /// The pages the rows on screen wait for.
+    fn requests(&mut self, model: &Model) -> Vec<Cmd>
+    {
+        if model.run != RunState::Stopped {
+            return Vec::new();
+        }
+        let height = self.height.get();
+        let top = self.top_for(height);
+        self.tree.requests(&model.nodes, top, height)
+    }
+
+    /// Keep the selection on a row.
+    fn clamp(&mut self, model: &Model)
+    {
+        let total = self.tree.total_rows(&model.nodes);
+        self.selected = self.selected.min(total.saturating_sub(1));
+    }
+
+    /// The selected row.
+    fn selected_row<'a>(&'a self, model: &'a Model) -> Option<Row<'a>>
+    {
+        self.tree.rows(&model.nodes, self.selected, 1).into_iter().next()
+    }
+
+    /// `→`: open the selected node, or move to its first child when it is open.
+    fn expand(&mut self, model: &Model)
+    {
+        let Some(row) = self.selected_row(model) else { return };
+        let Entry::Value { node, expanded } = row.entry else { return };
+        if node.children.is_none_or(|children| children.count == 0) {
+            return;
+        }
+        if expanded {
+            self.selected += 1;
+        } else {
+            let path = row.path.to_owned();
+            self.tree.expand(&path);
+        }
+    }
+
+    /// `←`: close the selected node, or move to its parent when it is closed or a leaf.
+    fn collapse(&mut self, model: &Model)
+    {
+        let Some(row) = self.selected_row(model) else { return };
+        if let Entry::Value { expanded: true, .. } = row.entry {
+            let path = row.path.to_owned();
+            self.tree.collapse(&path);
+            return;
+        }
+        if let Some(&parent) = self.tree.ancestors(&model.nodes, self.selected).last() {
+            self.selected = parent;
+        }
+    }
+
+    /// `Enter`: open or close the selected node.
+    fn toggle(&mut self, model: &Model)
+    {
+        let Some(row) = self.selected_row(model) else { return };
+        let Entry::Value { node, expanded } = row.entry else { return };
+        let path = row.path.to_owned();
+        if expanded {
+            self.tree.collapse(&path);
+        } else if node.children.is_some_and(|children| children.count > 0) {
+            self.tree.expand(&path);
+        }
+    }
+
+    /// Draw one tree row.
+    fn line(view: &View<'_>, row: &Row<'_>, name_width: usize, selected: bool) -> Line<'static>
+    {
+        let indent = "  ".repeat(row.depth);
+        let mut spans = vec![Span::raw(indent)];
+        match row.entry {
+            Entry::Value { node, expanded } => {
+                let glyph = match node.children {
+                    Some(children) if children.count > 0 && expanded => view.glyphs.expanded,
+                    Some(children) if children.count > 0 => view.glyphs.collapsed,
+                    _ => " ",
+                };
+                spans.push(Span::raw(format!("{glyph} ")));
+                spans.push(Span::raw(fit(&node.name, name_width)));
+                spans.push(Span::raw("  "));
+                let role = if node.unavailable.is_some() { Role::Dim } else { Role::Normal };
+                spans.push(Span::styled(node.summary.clone(), view.style(role)));
+            }
+            Entry::Loading { index, .. } => {
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled(
+                    format!("[{index}] {} loading", view.glyphs.ellipsis),
+                    view.style(Role::Dim),
+                ));
+            }
+        }
+        let line = Line::from(spans);
+        if selected {
+            line.style(view.style(Role::Selection))
+        } else {
+            line
+        }
+    }
+}
+
+/// `text` cut to `width` characters with an ellipsis, or padded to it.
+fn fit(text: &str, width: usize) -> String
+{
+    let count = text.chars().count();
+    if count > width {
+        let mut cut: String = text.chars().take(width.saturating_sub(1)).collect();
+        cut.push('…');
+        cut
+    } else {
+        format!("{text:width$}")
+    }
+}
+
+impl Pane for Variables
+{
+    fn id(&self) -> PaneId
+    {
+        PaneId::Variables
+    }
+
+    fn render(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
+    {
+        let model = view.model;
+        let placeholder = match model.run {
+            RunState::Starting => Some(STARTING),
+            RunState::Running => Some(RUNNING),
+            RunState::Stopped | RunState::Exited if model.nodes.is_empty() => Some(EMPTY),
+            RunState::Stopped | RunState::Exited => None,
+        };
+        if let Some(text) = placeholder {
+            Paragraph::new(Line::styled(text, view.style(Role::Dim)))
+                .wrap(Wrap { trim: true })
+                .render(area, buf);
+            return;
+        }
+        // The last line is the selected row's full type name.
+        let height = usize::from(area.height.saturating_sub(1)).max(1);
+        self.height.set(height);
+        let top = self.top_for(height);
+        let rows = self.tree.rows(&model.nodes, top, height);
+        let name_width = rows
+            .iter()
+            .filter_map(|row| row.node().map(|node| node.name.chars().count() + 2 * row.depth))
+            .max()
+            .unwrap_or(0)
+            .min(NAME_WIDTH);
+        let mut lines: Vec<Line<'static>> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let width = name_width.saturating_sub(2 * row.depth).max(1);
+                Self::line(view, row, width, top + i == self.selected)
+            })
+            .collect();
+        lines.resize(height, Line::default());
+        let detail = rows
+            .get(self.selected.saturating_sub(top))
+            .and_then(Row::node)
+            .and_then(|node| node.type_name.clone())
+            .unwrap_or_default();
+        lines.push(Line::styled(detail, view.style(Role::Dim)));
+        Paragraph::new(lines).render(area, buf);
+    }
+
+    fn handle_key(&mut self, key: KeyEvent, model: &Model) -> KeyOutcome
+    {
+        if model.run != RunState::Stopped || key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            return KeyOutcome::Ignored;
+        }
+        let total = self.tree.total_rows(&model.nodes);
+        let last = total.saturating_sub(1);
+        let page = self.height.get().max(1);
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => self.selected = (self.selected + 1).min(last),
+            KeyCode::PageUp => self.selected = self.selected.saturating_sub(page),
+            KeyCode::PageDown => self.selected = (self.selected + page).min(last),
+            KeyCode::Home | KeyCode::Char('g') => self.selected = 0,
+            KeyCode::End | KeyCode::Char('G') => self.selected = last,
+            KeyCode::Right | KeyCode::Char('l') => self.expand(model),
+            KeyCode::Left | KeyCode::Char('h') => self.collapse(model),
+            KeyCode::Enter => self.toggle(model),
+            _ => return KeyOutcome::Ignored,
+        }
+        self.clamp(model);
+        KeyOutcome::Handled(self.requests(model))
+    }
+
+    fn engine(&mut self, update: &Update) -> bool
+    {
+        match update {
+            Update::Stopped(snapshot) => {
+                self.tree.stopped(snapshot.stop_generation);
+                true
+            }
+            Update::Frame { stop_generation, .. } => self.tree.frame(*stop_generation),
+            Update::ChildrenFailed { path, start, .. } => self.tree.failed(path, *start),
+            Update::Children {
+                stop_generation,
+                path,
+                start,
+                nodes,
+            } => self.tree.page(*stop_generation, path, *start, nodes.clone()),
+            _ => false,
+        }
+    }
+
+    fn wants(&mut self, model: &Model) -> Vec<Cmd>
+    {
+        self.clamp(model);
+        self.requests(model)
+    }
+
+    fn help(&self) -> &'static [Help]
+    {
+        HELP
+    }
+}
+
+#[cfg(test)]
+mod tests;

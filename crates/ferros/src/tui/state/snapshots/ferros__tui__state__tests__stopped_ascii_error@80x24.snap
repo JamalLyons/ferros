@@ -16,13 +16,13 @@ expression: screen
 |                                                                              |
 +------------------------------------------------------------------------------+
 + [2 Variables] =======================++ [3 Stack] 4 Thr* 5 Bp* 6 Out 7 Con --+
-|nothing to show yet                   ||nothing to show yet                   |
+|  maybe_len  2                        ||nothing to show yet                   |
+|  weight     40                       ||                                      |
 |                                      ||                                      |
 |                                      ||                                      |
 |                                      ||                                      |
 |                                      ||                                      |
-|                                      ||                                      |
-|                                      ||                                      |
+|usize                                 ||                                      |
 +======================================++--------------------------------------+
  error: the controller stopped
  Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ct

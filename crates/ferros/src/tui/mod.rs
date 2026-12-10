@@ -15,7 +15,8 @@
 //!
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
 //! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`),
-//! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry),
+//! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
+//! output ring), `tree.rs` (the Variables value tree),
 //! `keymap.rs` (global keys), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `glyphs.rs` (Unicode and ASCII
 //! glyphs), `test_util.rs` (snapshot and style helpers).
 
@@ -38,6 +39,7 @@ mod terminal;
 #[cfg(test)]
 mod test_util;
 mod theme;
+mod tree;
 
 use std::io::{self, Write as _};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -119,6 +121,10 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, mut app: AppSt
             Some(wait) if wait.is_zero() => {
                 tui.terminal().draw(|frame| app.draw(frame))?;
                 clock.drawn(Instant::now());
+                // A pane that learned its size may need reads for its rows.
+                for cmd in app.wants() {
+                    driver.send(cmd);
+                }
                 continue;
             }
             Some(wait) => match rx.recv_timeout(wait) {

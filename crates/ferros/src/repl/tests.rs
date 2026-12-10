@@ -765,6 +765,15 @@ const STACK: u64 = 0x8000;
 /// Removes a file when dropped.
 pub(crate) struct RemoveOnDrop(std::path::PathBuf);
 
+impl RemoveOnDrop
+{
+    /// Remove `path` when the value is dropped.
+    pub(crate) fn new(path: std::path::PathBuf) -> Self
+    {
+        Self(path)
+    }
+}
+
 impl Drop for RemoveOnDrop
 {
     fn drop(&mut self)

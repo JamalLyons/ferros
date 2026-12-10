@@ -4,15 +4,15 @@ expression: screen
 ---
  ferros  dx-demo - pid 4242   # STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
 + 1 Source src/main.rs ------------------------------------------------++ [2 Variables] ===============================+
-| dx_demo::main                                                        ||nothing to show yet                           |
-| at 0x0000000000001000                                                ||                                              |
+| dx_demo::main                                                        ||  maybe_len  2                                |
+| at 0x0000000000001000                                                ||  weight     40                               |
 |                                                                      ||                                              |
 | no source for this frame (cannot read src/main.rs)                   ||                                              |
 | :frame / u to a frame with source                                    ||                                              |
 |                                                                      ||                                              |
 |                                                                      ||                                              |
 |                                                                      ||                                              |
-|                                                                      ||                                              |
+|                                                                      ||usize                                         |
 |                                                                      |+==============================================+
 |                                                                      |+ [3 Stack] 4 Threads* ------------------------+
 |                                                                      ||nothing to show yet                           |
@@ -35,4 +35,4 @@ expression: screen
 |                                                                                                                      |
 +----------------------------------------------------------------------------------------------------------------------+
  error: the controller stopped
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit
+ Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit  j/k move  l/h expan

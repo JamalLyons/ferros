@@ -1,0 +1,241 @@
+//! T1, T2 and T3 tests of the Variables pane.
+
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use crossterm::event::KeyCode;
+use ferros_controller::{LaunchSpec, ValueNode};
+
+use super::*;
+use crate::tui::driver::Driver;
+use crate::tui::msg::Msg;
+use crate::tui::state::AppState;
+use crate::tui::test_util::{
+    MAIN_THREAD, VALUES_THREAD, assert_style, breakpoint_stop, find, key, leaf, render, snapshot_sizes, text, value_nodes,
+    values_session,
+};
+use crate::tui::tree::PAGE;
+
+/// A breakpoint stop of generation `generation` whose frame holds `nodes`.
+fn stop_with(generation: u64, nodes: Vec<ValueNode>) -> Msg
+{
+    let Update::Stopped(mut snapshot) = breakpoint_stop(generation, MAIN_THREAD) else {
+        unreachable!()
+    };
+    snapshot.nodes = nodes;
+    Msg::Engine(Update::Stopped(snapshot))
+}
+
+fn children(generation: u64, path: &str, start: usize, nodes: Vec<ValueNode>) -> Msg
+{
+    Msg::Engine(Update::Children {
+        stop_generation: generation,
+        path: path.to_owned(),
+        start,
+        nodes,
+    })
+}
+
+fn expand(path: &str, start: usize) -> Cmd
+{
+    Cmd::Expand {
+        path: path.to_owned(),
+        start,
+        count: PAGE,
+    }
+}
+
+fn point_fields(x: &str, y: &str) -> Vec<ValueNode>
+{
+    vec![leaf("x", "u8", x), leaf("y", "u8", y)]
+}
+
+/// Stopped in generation 1 over `point` and `items`, Variables focused.
+fn focused() -> AppState
+{
+    let mut state = AppState::new("launched process 4242");
+    assert_eq!(state.update(stop_with(1, value_nodes())), []);
+    state.update(key(KeyCode::Char('2')));
+    state.take_flow();
+    state
+}
+
+/// Whether a row of `screen` shows `name` then `value`, apart only by spaces.
+fn has_row(screen: &str, name: &str, value: &str) -> bool
+{
+    screen.lines().any(|line| {
+        line.split(['┃', '│'])
+            .any(|cell| cell.split_whitespace().collect::<Vec<_>>() == [name, value])
+    })
+}
+
+/// The text of the Variables pane at 80×24 (the compact class's bottom-left slot).
+fn screen(state: &AppState) -> String
+{
+    text(&render(state, 80, 24))
+}
+
+#[test]
+fn right_opens_a_struct_and_its_page_shows_its_fields()
+{
+    let mut state = focused();
+    assert_eq!(state.update(key(KeyCode::Right)), [expand("point", 0)]);
+    assert!(screen(&state).contains("[0] … loading"), "{}", screen(&state));
+    assert_eq!(state.update(children(1, "point", 0, point_fields("3", "4"))), []);
+    let shown = screen(&state);
+    assert!(shown.contains("▾ point"), "{shown}");
+    assert!(has_row(&shown, "x", "3"), "{shown}");
+    assert!(has_row(&shown, "y", "4"), "{shown}");
+}
+
+/// Stepping through a loop with a struct open keeps it open: the next stop asks for the
+/// same path again and shows the new values.
+#[test]
+fn a_step_keeps_an_open_struct_open_and_reads_it_again()
+{
+    let mut state = focused();
+    state.update(key(KeyCode::Char('l')));
+    state.update(children(1, "point", 0, point_fields("3", "4")));
+
+    for (generation, x) in [(2, "5"), (3, "6")] {
+        let cmds = state.update(stop_with(generation, value_nodes()));
+        assert_eq!(cmds, [expand("point", 0)], "stop {generation} re-reads the open path");
+        state.update(children(generation, "point", 0, point_fields(x, "4")));
+        let shown = screen(&state);
+        assert!(shown.contains("▾ point"), "{shown}");
+        assert!(has_row(&shown, "x", x), "{shown}");
+    }
+}
+
+#[test]
+fn a_page_of_an_earlier_stop_is_dropped()
+{
+    let mut state = focused();
+    state.update(key(KeyCode::Right));
+    state.update(stop_with(2, value_nodes()));
+    state.take_flow();
+    state.update(children(1, "point", 0, point_fields("3", "4")));
+    assert!(!state.take_flow().redraw, "nothing changed");
+    assert!(!has_row(&screen(&state), "x", "3"), "{}", screen(&state));
+}
+
+#[test]
+fn left_closes_a_node_or_moves_to_its_parent_and_enter_toggles()
+{
+    let mut state = focused();
+    state.update(key(KeyCode::Right));
+    state.update(children(1, "point", 0, point_fields("3", "4")));
+    state.update(key(KeyCode::Right));
+    assert!(
+        find(&render(&state, 80, 24), "u8").is_some(),
+        "the detail line shows x's type"
+    );
+    state.update(key(KeyCode::Left));
+    let shown = screen(&state);
+    assert!(shown.contains("▾ point"), "left on a leaf moves to its parent\n{shown}");
+    state.update(key(KeyCode::Char('h')));
+    assert!(screen(&state).contains("▸ point"), "{}", screen(&state));
+    assert_eq!(state.update(key(KeyCode::Enter)), [], "the page is still loaded");
+    assert!(screen(&state).contains("▾ point"), "{}", screen(&state));
+    state.update(key(KeyCode::Enter));
+    assert!(screen(&state).contains("▸ point"), "{}", screen(&state));
+}
+
+#[test]
+fn moving_past_the_last_row_stops_there_and_g_goes_back()
+{
+    let mut state = focused();
+    for _ in 0..5 {
+        state.update(key(KeyCode::Char('j')));
+    }
+    // The detail line names the selected row's full type.
+    assert!(screen(&state).contains("[u8; 1000]"), "{}", screen(&state));
+    state.update(key(KeyCode::Char('g')));
+    assert!(screen(&state).contains("┃Point "), "{}", screen(&state));
+}
+
+#[test]
+fn while_running_one_line_replaces_the_values_and_keys_are_ignored()
+{
+    let mut state = focused();
+    state.update(Msg::Engine(Update::Running { thread: None }));
+    let shown = screen(&state);
+    assert!(shown.contains("(program running: values are"), "{shown}");
+    assert!(!shown.contains("▸ point"), "{shown}");
+    assert_eq!(state.update(key(KeyCode::Right)), []);
+}
+
+#[test]
+fn an_unavailable_value_shows_its_reason_dim()
+{
+    let mut state = AppState::new("");
+    let mut gone = leaf("gone", "u64", "<unavailable: optimized out>");
+    gone.unavailable = Some("optimized out".to_owned());
+    state.update(stop_with(1, vec![gone]));
+    let buffer = render(&state, 80, 24);
+    let at = find(&buffer, "<unavailable: optimized out>").expect("the reason is shown");
+    assert_style(&buffer, at, 5, state.theme.style(Role::Dim));
+}
+
+#[test]
+fn snapshot_variables_expanded()
+{
+    let mut state = focused();
+    state.update(key(KeyCode::Right));
+    state.update(children(1, "point", 0, point_fields("3", "4")));
+    state.update(key(KeyCode::Char('G')));
+    state.update(key(KeyCode::Enter));
+    let page: Vec<ValueNode> = (0..PAGE)
+        .map(|i| leaf(&format!("[{i}]"), "u8", &(i % 256).to_string()))
+        .collect();
+    state.update(children(1, "items", 0, page));
+    snapshot_sizes!("variables_expanded", &state);
+}
+
+/// T3: the driver reads the first page of 200 children and the pane draws it within the
+/// design's budget of 50 ms, measured from the request to the drawn frame.
+#[test]
+fn the_first_page_of_two_hundred_children_is_drawn_within_fifty_milliseconds()
+{
+    let (session, _mock, _image) = values_session();
+    let (debugger, _) = crate::repl::Debugger::start(
+        session,
+        crate::repl::Target::Launch(LaunchSpec::new("/bin/prog")),
+        crate::repl::tests::TEST_TERMINAL_SIGNALS,
+        None,
+    )
+    .expect("start");
+    let (tx, rx) = mpsc::channel();
+    let driver = Driver::spawn(debugger, tx).expect("spawn the driver");
+    let next = || match rx.recv_timeout(Duration::from_secs(10)).expect("an update") {
+        Msg::Engine(update) => update,
+        other => panic!("{other:?}"),
+    };
+    let mut state = AppState::new("");
+    let first = next();
+    let Update::Stopped(ref snapshot) = first else {
+        panic!("the start stop: {first:?}")
+    };
+    assert_eq!(snapshot.selected_thread, Some(VALUES_THREAD));
+    state.update(Msg::Engine(first));
+    state.update(key(KeyCode::Char('2')));
+    state.update(key(KeyCode::Char('j')));
+
+    let started = Instant::now();
+    let cmds = state.update(key(KeyCode::Right));
+    assert_eq!(cmds, [expand("items", 0)]);
+    for cmd in cmds {
+        driver.send(cmd);
+    }
+    let page = next();
+    let Update::Children { ref nodes, .. } = page else {
+        panic!("a page: {page:?}")
+    };
+    assert_eq!(nodes.len(), PAGE);
+    state.update(Msg::Engine(page));
+    let shown = text(&render(&state, 120, 34));
+    let elapsed = started.elapsed();
+    assert!(shown.contains("[0]") && shown.contains("[1]"), "{shown}");
+    assert!(elapsed < Duration::from_millis(50), "the first page took {elapsed:?} to draw");
+    driver.quit().expect("release");
+}

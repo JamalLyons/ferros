@@ -3,7 +3,7 @@
 //! Design: `docs/design/tui.md`, section 2 ("Panes"). A pane renders its content into a
 //! [`Rect`], handles the keys it owns, and reports its help lines. It never talks to the
 //! controller: a key it handles returns [`Cmd`]s for the driver thread, and the answers come
-//! back as [`Update`](super::msg::Update)s that [`AppState`](super::state::AppState) applies
+//! back as [`Update`]s that [`AppState`](super::state::AppState) applies
 //! to the [`Model`] every pane reads.
 //!
 //! The focused pane has a heavy border **and** its number in brackets in the title
@@ -16,7 +16,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Widget as _};
 
 use super::glyphs::Glyphs;
-use super::msg::Cmd;
+use super::msg::{Cmd, Update};
 use super::state::Model;
 use super::theme::{Role, Theme};
 
@@ -171,6 +171,20 @@ pub trait Pane
     /// The pane's own keys, for the help overlay and the hints line.
     fn help(&self) -> &'static [Help];
 
+    /// Take a driver report before the [`Model`] does (a page of children, a stop that
+    /// drops cached reads). Returns whether the pane's display changed.
+    fn engine(&mut self, _update: &Update) -> bool
+    {
+        false
+    }
+
+    /// The reads the pane needs for what it shows now (pages for the rows on screen),
+    /// asked after every message and every draw. A read is asked for once.
+    fn wants(&mut self, _model: &Model) -> Vec<Cmd>
+    {
+        Vec::new()
+    }
+
     /// Optional status label drawn on the bottom-right border (for example `follow`).
     fn footer(&self, _view: &View<'_>) -> Option<String>
     {
@@ -304,6 +318,12 @@ impl Panes
     pub fn get_mut(&mut self, id: PaneId) -> &mut dyn Pane
     {
         self.panes[id as usize].as_mut()
+    }
+
+    /// Every pane, mutably, in key order.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut dyn Pane>
+    {
+        self.panes.iter_mut().map(|pane| &mut **pane as &mut dyn Pane)
     }
 }
 

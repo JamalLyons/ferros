@@ -4,7 +4,8 @@ expression: screen
 ---
  ferros  dx-demo - pid 4242   # STOPPED  breakpoint 1   thre
 + 1 Src [2 Var] 3 Stk 4 Thr* 5 Bp* 6 Out 7 Con ============+
-|nothing to show yet                                       |
+|  maybe_len  2                                            |
+|  weight     40                                           |
 |                                                          |
 |                                                          |
 |                                                          |
@@ -13,8 +14,7 @@ expression: screen
 |                                                          |
 |                                                          |
 |                                                          |
-|                                                          |
-|                                                          |
+|usize                                                     |
 +==========================================================+
  error: the controller stopped
  Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pa

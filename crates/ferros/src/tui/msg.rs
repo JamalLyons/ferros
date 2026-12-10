@@ -111,6 +111,16 @@ pub enum Update
         /// The frame's arguments and locals, top level.
         nodes: Vec<ValueNode>,
     },
+    /// The answer to a [`Cmd::Expand`] that failed: the page can be asked for again.
+    ChildrenFailed
+    {
+        /// The expanded value's path.
+        path: String,
+        /// The first child's index asked for.
+        start: usize,
+        /// What went wrong, for the message line.
+        message: String,
+    },
     /// The answer to [`Cmd::Expand`]: one page of children.
     Children
     {

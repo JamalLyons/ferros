@@ -96,7 +96,7 @@ Ferros is early and under active development. Everything listed as working below
 - Reading values: `locals`, `print` with paths like `point.x`, `numbers[1]` or `ages["ada"]`, and `globals` for statics.
 - An interactive prompt, batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
 
-**Not yet:** watchpoints, hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows. The terminal UI in `crates/ferros-ui` is being rebuilt and does not compile right now.
+**Not yet:** watchpoints, hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows. A terminal UI is planned in `crates/ferros/src/tui/`.
 
 **Milestones:**
 
@@ -117,7 +117,7 @@ Ferros is a Cargo workspace. The engine, `ferros-core`, holds breakpoints, stepp
 
 ```
 crates/
-├── ferros/             command-line interface: the prompt, --json, rpc, dap
+├── ferros/             command-line interface: the prompt, --json, rpc, dap; terminal UI planned in src/tui/
 ├── ferros-controller/  runs a debugging session on a worker thread for front ends
 ├── ferros-core/        portable debugging engine (no OS code, no unsafe)
 ├── ferros-macos/       macOS backend: Mach APIs and the Mach-O file format
@@ -126,8 +126,7 @@ crates/
 ├── ferros-tests/       integration tests and the small programs they debug
 ├── ferros-lints/       checks that keep the engine free of OS code
 ├── ferros-utils/       shared logging
-├── ferros-mir/         empty, reserved for future compiler integration
-└── ferros-ui/          terminal UI, parked while it is rebuilt
+└── ferros-mir/         empty, reserved for future compiler integration
 ```
 
 The [architecture guide](./docs/guide/architecture.md) explains how the pieces fit together.

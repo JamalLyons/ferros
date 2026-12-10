@@ -8,7 +8,7 @@ Ferros is a Rust debugger designed for macOS arm64. The long-form narrative is [
 ## Module map
 Cargo workspace members under `crates/`, one purpose each:
 
-- `ferros`: CLI: REPL (`src/repl/`), JSON-lines and `ferros rpc` (`src/rpc/`), `ferros dap` (`src/dap/`). Names a platform crate only in `crates/ferros/src/platform.rs`.
+- `ferros`: CLI: REPL (`src/repl/`), JSON-lines and `ferros rpc` (`src/rpc/`), `ferros dap` (`src/dap/`). A terminal UI is planned in `src/tui/`. Names a platform crate only in `crates/ferros/src/platform.rs`.
 - `ferros-core`: portable engine. No OS API, no object-file format, no OS `cfg`, no `unsafe`.
 - `ferros-controller`: the `Controller` front ends hold: a worker thread that owns the `Session`. Depends on `ferros-core` only; held to core's rules (no OS, no format, no `unsafe`).
 - `ferros-lints`: zero-fixture workspace boundary, layering, and doc-invariant lints (`platform_boundary`, `core_layers`, `docs_invariants`) run by `just check-boundary`.
@@ -18,7 +18,6 @@ Cargo workspace members under `crates/`, one purpose each:
 - `ferros-protocol`: JSON contract v1 (envelopes, `stop`, `error`, payloads) and hand-written DAP types (`src/dap/`). Depends only on `ferros-core`, `ferros-controller`, `serde`, `serde_json`.
 - `ferros-sdk`: thin host-native embedder facade (ADR 0002). Re-exports `ferros_controller::*` and provides one-call host `Controller`/`Session`/`StdioCapture` constructors; selects the host platform crate via `cfg(target_os)` with `unsafe_code = "forbid"`.
 - `ferros-mir`: empty member, reserved for a future compiler-IR crate.
-- `ferros-ui`: parked TUI. Excluded from the workspace (root `Cargo.toml` `exclude`); does not build against the current engine.
 
 There is no `ferros-linux` or `ferros-windows` crate.
 

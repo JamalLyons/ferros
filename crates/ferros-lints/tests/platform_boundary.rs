@@ -2170,7 +2170,7 @@ fn files_missing_a_map(files: &[(PathBuf, String)], exempt: &[(&str, &str)]) -> 
 /// `src/`, without unit-test modules ([`is_test_module`]). Integration tests (`tests/`),
 /// fixtures, examples, benches and build scripts are outside `src/` and are not covered:
 /// they are test inputs or one-off programs, not engine code a reader navigates.
-/// `ferros-ui` is not a workspace member, so it is skipped too.
+/// Crates outside the workspace are not walked.
 fn implementation_files(root: &Path, metadata: &Value) -> Vec<(PathBuf, String)>
 {
     let mut out = Vec::new();

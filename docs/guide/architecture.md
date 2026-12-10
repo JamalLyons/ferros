@@ -26,7 +26,6 @@ Ferros is a Cargo workspace with one purpose per crate (generated from [`Cargo.t
 | [`ferros-sdk`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-sdk) | member | Host-native facade for embedding Ferros: one call to spawn a Controller for the current OS. |
 | [`ferros-tests`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-tests) | member | Integration test fixtures and test harness for Ferros. |
 | [`ferros-utils`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-utils) | member | Shared structured logging (tracing) utilities for Ferros. |
-| [`ferros-ui`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-ui) | excluded | Parked TUI (excluded from workspace; does not build against the current engine). |
 <!-- END GENERATED: workspace-crates -->
 
 There is no `ferros-linux` or `ferros-windows` crate. Ownership, lifetimes, and MIR are project goals, not current behavior: `ferros-mir` is empty and the engine does not track borrows or lifetimes.
@@ -53,11 +52,12 @@ The CLI names a platform crate in exactly one file, [`crates/ferros/src/platform
 
 **Location:** [`crates/ferros/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros)
 
-The `ferros` binary parses arguments with `clap` in [`crates/ferros/src/main.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/main.rs), initializes file-only logging (`--log-level`, `--log-format`, `--log-file`; nothing is logged to the terminal), creates the platform session through `platform.rs`, and hands it to a `Controller` driven by one of three front ends:
+The `ferros` binary parses arguments with `clap` in [`crates/ferros/src/main.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros/src/main.rs), initializes file-only logging (`--log-level`, `--log-format`, `--log-file`; nothing is logged to the terminal), creates the platform session through `platform.rs`, and hands it to a `Controller` driven by one of its front ends:
 
 - **REPL ([`src/repl/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/repl)):** `ferros launch` and `ferros attach` in interactive (rustyline), piped, or `--batch`/`--command` mode. Commands are registered in `src/repl/commands/mod.rs`, one module per area. See [Command reference](/docs/cli/).
 - **JSON-lines and JSON-RPC 2.0 ([`src/rpc/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/rpc)):** `ferros launch --json` / `attach --json` (batch or interactive JSON-lines) and `ferros rpc launch` / `rpc attach` (JSON-RPC 2.0 on stdio). A stdin reader thread feeds requests to a loop that owns the controller and writes its events between requests, so `interrupt`, breakpoint edits, and `status` are served while the program runs. `wire.rs` parses and writes both framings over the REPL's command layer.
 - **Debug Adapter Protocol ([`src/dap/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros/src/dap)):** `ferros dap [--port PORT]` serves DAP over stdio (or one TCP client on `127.0.0.1:PORT`). `transport.rs` frames messages, `mod.rs` dispatches requests and converts controller events into DAP events, and per-area modules handle lifecycle (`lifecycle.rs`), breakpoints (`breakpoints.rs`), execution control (`execution.rs`), and inspection (`inspect.rs` with stop-scoped handles in `handles.rs`). See [Editor integrations](/docs/editors/).
+- **Terminal UI (planned, `src/tui/`):** a fourth front end in this binary. It is not implemented yet.
 
 ### `ferros-controller`
 
@@ -178,11 +178,10 @@ Workspace boundary, layering and documentation tests run by `just check-boundary
 
 The macOS arm64 platform crate and the only workspace crate permitted to use `unsafe` (for Mach FFI). Implements `MacOSBackend` (`task/`, `exception/`, `launch.rs`, `images.rs`, `memory/`, `threads.rs`, `registers/`), `MachOFormat` (`macho/`), and `MacOSRuntime` (`runtime.rs`). Compiles as an empty crate off macOS.
 
-### `ferros-utils`, `ferros-mir`, and `ferros-ui`
+### `ferros-utils` and `ferros-mir`
 
 - **`ferros-utils`** ([`crates/ferros-utils/src/logging.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-utils/src/logging.rs)): structured `tracing` file-only logging (`start_file_logging` returning a bounded-flush `LoggingSession`, `log_directory()` returning `~/.ferros` or the OS temp dir).
 - **`ferros-mir`** ([`crates/ferros-mir/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-mir)): empty placeholder reserved for future MIR integration.
-- **`ferros-ui`** ([`crates/ferros-ui/`](https://github.com/JamalLyons/ferros/tree/trunk/crates/ferros-ui)): parked `ratatui` TUI excluded from the workspace; porting it to `Controller` is future work.
 
 ## Data flow
 
@@ -266,4 +265,4 @@ Every engine change lands with an integration test in `crates/ferros-tests` that
 
 - **MIR integration (`ferros-mir`):** correlating machine state with Rust MIR (drops, pattern matches, borrow/lifetime visualization, async state machines).
 - **Remote debugging:** TCP or Unix socket transport for `ferros-protocol` beyond local stdio.
-- **TUI rebuild (`ferros-ui`):** reconnecting the parked `ratatui` TUI to `Controller` events.
+- **Terminal UI:** planned in `crates/ferros/src/tui/`, a front end in the `ferros` binary.

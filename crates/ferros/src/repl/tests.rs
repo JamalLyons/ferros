@@ -12,9 +12,9 @@ use super::commands::{find, parse_address, parse_number};
 use super::jobs::NoJobControl;
 use super::{Debugger, Input, PROMPT, Target, TerminalSignals, history_path};
 
-const THREAD: ThreadId = ThreadId::new(7);
+pub(crate) const THREAD: ThreadId = ThreadId::new(7);
 const CODE: u64 = 0x1_0000;
-const TEST_TERMINAL_SIGNALS: TerminalSignals = TerminalSignals {
+pub(crate) const TEST_TERMINAL_SIGNALS: TerminalSignals = TerminalSignals {
     suppress_on_continue: &[2, 18],
     background_io: &[21, 22],
 };
@@ -669,7 +669,7 @@ fn history_path_prefers_ferros_history_then_home()
 /// A session whose main executable has DWARF: a function `function` over `PC`, a `u8`
 /// local `x` in `x0` (7), and a static `app::LIMIT` (42). Returns the backend and the
 /// image file, removed on drop.
-fn dwarf_session() -> (Session, MockBackend, RemoveOnDrop)
+pub(crate) fn dwarf_session() -> (Session, MockBackend, RemoveOnDrop)
 {
     use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, DwarfUnit, EndianVec, Expression, Sections};
     use gimli::{Encoding, Format, LittleEndian};
@@ -763,7 +763,7 @@ const LIMIT: u64 = IMAGE + 0x300;
 const STACK: u64 = 0x8000;
 
 /// Removes a file when dropped.
-struct RemoveOnDrop(std::path::PathBuf);
+pub(crate) struct RemoveOnDrop(std::path::PathBuf);
 
 impl Drop for RemoveOnDrop
 {

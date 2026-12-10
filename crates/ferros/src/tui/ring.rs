@@ -63,8 +63,10 @@ pub struct OutputRing
     max_bytes: usize,
     /// Sequence number of `lines[0]` (monotonically increases as older lines are evicted).
     first_seq: u64,
-    /// Whether the last line in `lines` is an unterminated partial line from this stream.
-    open_stream: Option<OutputStream>,
+    /// Sequence numbers of the unterminated partial line of stdout and of stderr. Each
+    /// stream keeps appending to its own line even after other lines were pushed after it.
+    open_stdout: Option<u64>,
+    open_stderr: Option<u64>,
     /// Per-stream streaming ANSI strippers so escapes split across chunks are stripped cleanly.
     stdout_ansi: AnsiStripper,
     stderr_ansi: AnsiStripper,
@@ -97,7 +99,8 @@ impl OutputRing
             max_lines: max_lines.max(1),
             max_bytes: max_bytes.max(1),
             first_seq: 0,
-            open_stream: None,
+            open_stdout: None,
+            open_stderr: None,
             stdout_ansi: AnsiStripper::default(),
             stderr_ansi: AnsiStripper::default(),
         }
@@ -137,7 +140,7 @@ impl OutputRing
     #[must_use]
     pub fn next_seq(&self) -> u64
     {
-        self.first_seq + self.lines.len() as u64
+        self.next_seq_inner()
     }
 
     /// The line at index `index` (0 is the oldest stored line).
@@ -173,22 +176,43 @@ impl OutputRing
         let mut parts = cleaned.split('\n').peekable();
         while let Some(part) = parts.next() {
             let ended_with_newline = parts.peek().is_some();
-            if self.open_stream == Some(stream) {
-                self.append_to_last(part);
-                if ended_with_newline {
-                    self.open_stream = None;
-                }
+            let open = self.open(stream).filter(|&seq| seq >= self.first_seq);
+            if let Some(seq) = open {
+                self.append_to(seq, part);
             } else if !part.is_empty() || ended_with_newline {
                 self.push_line(kind, part);
-                self.open_stream = if ended_with_newline { None } else { Some(stream) };
+            } else {
+                continue;
             }
+            let next = (!ended_with_newline).then(|| open.unwrap_or(self.next_seq_inner() - 1));
+            *self.open_mut(stream) = next;
         }
     }
 
-    /// Record a `Log` event (a logpoint hit). Closes any open partial stdout/stderr line.
+    const fn open(&self, stream: OutputStream) -> Option<u64>
+    {
+        match stream {
+            OutputStream::Stdout => self.open_stdout,
+            OutputStream::Stderr => self.open_stderr,
+        }
+    }
+
+    const fn open_mut(&mut self, stream: OutputStream) -> &mut Option<u64>
+    {
+        match stream {
+            OutputStream::Stdout => &mut self.open_stdout,
+            OutputStream::Stderr => &mut self.open_stderr,
+        }
+    }
+
+    fn next_seq_inner(&self) -> u64
+    {
+        self.first_seq + self.lines.len() as u64
+    }
+
+    /// Record a `Log` event (a logpoint hit). An open partial stdout/stderr line stays open.
     pub fn push_log(&mut self, message: &LogpointMessage)
     {
-        self.open_stream = None;
         if message.dropped_before > 0 {
             let noun = if message.dropped_before == 1 {
                 "log message"
@@ -209,20 +233,19 @@ impl OutputRing
         }
     }
 
-    /// Record an `OutputDropped` marker. Closes any open partial stdout/stderr line.
+    /// Record an `OutputDropped` marker. An open partial stdout/stderr line stays open.
     pub fn push_dropped(&mut self, bytes: u64)
     {
-        self.open_stream = None;
         self.push_line(OutputKind::Dropped, &format!("{} dropped", format_bytes(bytes)));
     }
 
-    /// Append `part` to the last line, capping that line's length at `max_bytes`.
-    fn append_to_last(&mut self, part: &str)
+    /// Append `part` to the line numbered `seq`, capping that line's length at `max_bytes`.
+    fn append_to(&mut self, seq: u64, part: &str)
     {
         if part.is_empty() {
             return;
         }
-        let Some(last) = self.lines.back_mut() else {
+        let Some(last) = usize::try_from(seq - self.first_seq).ok().and_then(|i| self.lines.get_mut(i)) else {
             return;
         };
         let room = self.max_bytes.saturating_sub(last.text.len());
@@ -487,41 +510,39 @@ mod tests
     }
 
     #[test]
-    fn interleaved_streams_and_markers_do_not_merge_partial_lines()
+    fn a_partial_line_is_joined_across_other_streams_and_markers()
     {
         let mut ring = OutputRing::new();
         ring.push_chunk(OutputStream::Stdout, "part1");
         ring.push_chunk(OutputStream::Stderr, "err\n");
-        ring.push_chunk(OutputStream::Stdout, "part2\n");
         ring.push_dropped(12_698);
+        ring.push_chunk(OutputStream::Stdout, "part2\n");
         ring.push_chunk(OutputStream::Stdout, "after\n");
 
-        let lines: Vec<_> = (0..ring.len()).map(|i| ring.get(i).expect("line")).collect();
+        let lines: Vec<_> = (0..ring.len())
+            .map(|i| ring.get(i).expect("line"))
+            .map(|line| (line.kind, line.text.as_str()))
+            .collect();
         assert_eq!(
             lines,
             vec![
-                &OutputLine {
-                    kind: OutputKind::Stdout,
-                    text: "part1".to_owned()
-                },
-                &OutputLine {
-                    kind: OutputKind::Stderr,
-                    text: "err".to_owned()
-                },
-                &OutputLine {
-                    kind: OutputKind::Stdout,
-                    text: "part2".to_owned()
-                },
-                &OutputLine {
-                    kind: OutputKind::Dropped,
-                    text: "12.4 KB dropped".to_owned()
-                },
-                &OutputLine {
-                    kind: OutputKind::Stdout,
-                    text: "after".to_owned()
-                },
+                (OutputKind::Stdout, "part1part2"),
+                (OutputKind::Stderr, "err"),
+                (OutputKind::Dropped, "12.4 KB dropped"),
+                (OutputKind::Stdout, "after"),
             ]
         );
+    }
+
+    #[test]
+    fn an_evicted_partial_line_starts_a_new_one()
+    {
+        let mut ring = OutputRing::with_limits(2, 1024);
+        ring.push_chunk(OutputStream::Stdout, "old");
+        ring.push_chunk(OutputStream::Stderr, "a\nb\n");
+        ring.push_chunk(OutputStream::Stdout, "new\n");
+        let lines: Vec<_> = (0..ring.len()).map(|i| ring.get(i).expect("line").text.as_str()).collect();
+        assert_eq!(lines, vec!["b", "new"]);
     }
 
     #[test]

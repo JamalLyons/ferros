@@ -76,6 +76,16 @@ impl OutputPane
         self.follow
     }
 
+    /// Move the view up from `top` to `to`. Follow stops only when the view moves: on a pane
+    /// whose lines all fit, scrolling up keeps following new output.
+    fn scroll_up_to(&mut self, top: u64, to: u64)
+    {
+        if to < top {
+            self.top_seq = to;
+            self.follow = false;
+        }
+    }
+
     /// The top visible line's sequence number for `ring` at viewport height `height`.
     fn current_top(&self, ring: &OutputRing, height: usize) -> u64
     {
@@ -148,8 +158,7 @@ impl Pane for OutputPane
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => {
                 let top = self.current_top(ring, height);
-                self.top_seq = top.saturating_sub(1).max(ring.first_seq());
-                self.follow = false;
+                self.scroll_up_to(top, top.saturating_sub(1).max(ring.first_seq()));
                 KeyOutcome::Handled(Vec::new())
             }
             KeyCode::Down | KeyCode::Char('j') => {
@@ -165,8 +174,7 @@ impl Pane for OutputPane
             }
             KeyCode::PageUp => {
                 let top = self.current_top(ring, height);
-                self.top_seq = top.saturating_sub(page).max(ring.first_seq());
-                self.follow = false;
+                self.scroll_up_to(top, top.saturating_sub(page).max(ring.first_seq()));
                 KeyOutcome::Handled(Vec::new())
             }
             KeyCode::PageDown => {
@@ -181,8 +189,8 @@ impl Pane for OutputPane
                 KeyOutcome::Handled(Vec::new())
             }
             KeyCode::Home | KeyCode::Char('g') => {
-                self.top_seq = ring.first_seq();
-                self.follow = false;
+                let top = self.current_top(ring, height);
+                self.scroll_up_to(top, ring.first_seq());
                 KeyOutcome::Handled(Vec::new())
             }
             KeyCode::End | KeyCode::Char('G') => {
@@ -388,6 +396,23 @@ mod tests
         assert!(!pane.is_following());
         pane.handle_key(KeyEvent::from(KeyCode::Down), &model);
         assert!(pane.is_following());
+    }
+
+    #[test]
+    fn scrolling_up_a_pane_whose_lines_all_fit_keeps_following()
+    {
+        let mut model = Model::default();
+        let mut pane = OutputPane::new();
+        render_pane(&pane, &model, Theme::color(), &UNICODE, 30, 6);
+        for code in [KeyCode::Char('k'), KeyCode::PageUp, KeyCode::Char('g')] {
+            pane.handle_key(KeyEvent::from(code), &model);
+            assert!(pane.is_following(), "{code:?} on an empty pane");
+        }
+        for i in 0..10 {
+            model.output.push_chunk(OutputStream::Stdout, &format!("line {i}\n"));
+        }
+        let screen = text(&render_pane(&pane, &model, Theme::color(), &UNICODE, 30, 6));
+        assert!(screen.contains("line 9"), "later output is followed:\n{screen}");
     }
 
     #[test]

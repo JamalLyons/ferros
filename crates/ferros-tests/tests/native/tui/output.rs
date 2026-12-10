@@ -9,7 +9,7 @@ use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
 use super::run;
 
 #[test]
-fn output_pane_focus_shows_empty_state_and_follow_toggles_on_scroll()
+fn output_pane_focus_shows_empty_state_and_an_empty_pane_keeps_following()
 {
     run(|t| {
         let tag = t.tag();
@@ -22,18 +22,11 @@ fn output_pane_focus_shows_empty_state_and_follow_toggles_on_scroll()
         tui.wait_for(r"\(no output yet\)", TIMEOUT);
         let (border_row, _) = tui.wait_for(r"follow ━*┛", TIMEOUT);
 
-        // Scrolling up pauses follow mode (border loses the `follow` label).
-        tui.send_keys(b"k");
-        tui.wait_for(r"━━━━━━━━━━━━━━┛", TIMEOUT);
-        assert!(
-            !tui.row(border_row).contains("follow"),
-            "follow indicator should disappear from row {border_row} after scrolling up\n{}",
-            tui.dump()
-        );
-
-        // `G` jumps to the tail and re-enables follow mode.
+        // With nothing to scroll, `k` and `g` leave follow mode on; `G` keeps it on.
+        tui.send_keys(b"kg");
         tui.send_keys(b"G");
-        tui.wait_for(r"follow ━*┛", TIMEOUT);
+        let (row, _) = tui.wait_for(r"follow ━*┛", TIMEOUT);
+        assert_eq!(row, border_row, "the follow label stays on the Output border\n{}", tui.dump());
 
         tui.send_keys(b"q");
         assert!(tui.wait_exit().success(), "{}", tui.dump());

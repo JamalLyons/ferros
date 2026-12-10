@@ -235,7 +235,7 @@ impl TuiScreen
 
     /// Wait until a row of the screen matches `pattern` and return that row's index (from
     /// 0) and text. Each row is matched on its own. Once a row matches, it waits for the output to
-    /// stop for [`SETTLE`] so the row is not read from a half-drawn frame.
+    /// stop for 100 ms so the row is not read from a half-drawn frame.
     ///
     /// # Panics
     ///

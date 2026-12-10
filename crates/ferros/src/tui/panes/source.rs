@@ -33,6 +33,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::super::glyphs::Glyphs;
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
@@ -270,7 +271,8 @@ impl Pane for SourcePane
         let file = self.cache.get(&Self::resolve(view.model, &place.file))?;
         self.sync(view.model);
         let cursor = self.cursor.get();
-        Some(format!("{}/{}", cursor.clamp(1, file.len().max(1)), file.len()))
+        let shown = if file.len() == 0 { 0 } else { cursor.clamp(1, file.len()) };
+        Some(format!("{shown}/{}", file.len()))
     }
 
     fn render(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
@@ -294,6 +296,11 @@ impl Pane for SourcePane
             Self::render_missing(view, area, buf, frame, reason);
             return;
         };
+        if place.line.is_none() {
+            // A file without a line (DWARF line 0): no line to show or move the cursor from.
+            Self::render_missing(view, area, buf, frame, "no line information for this frame");
+            return;
+        }
         let path = Self::resolve(model, &place.file);
         if let Some(file) = self.cache.get(&path) {
             self.render_file(view, area, buf, &place, &file);
@@ -312,7 +319,7 @@ impl Pane for SourcePane
             return KeyOutcome::Ignored;
         }
         self.sync(model);
-        let Some(place) = Self::place(model) else {
+        let Some(place) = Self::place(model).filter(|place| place.line.is_some()) else {
             return KeyOutcome::Ignored;
         };
         let lines = self
@@ -409,7 +416,7 @@ fn newer_than(source: Option<SystemTime>, binary: Option<SystemTime>) -> bool
 /// The gutter mark of each line of `file` that has a breakpoint: `(line, glyph, role)`.
 fn gutter_marks(breakpoints: &[LogicalBreakpoint], file: &str, glyphs: &'static Glyphs) -> Vec<(u32, &'static str, Role)>
 {
-    let mut marks: Vec<(u32, &'static str, Role)> = Vec::new();
+    let mut marks: Vec<(u32, &'static str, Role, u8)> = Vec::new();
     for breakpoint in breakpoints {
         let (glyph, role) = if !breakpoint.enabled {
             (glyphs.disabled, Role::Disabled)
@@ -434,13 +441,34 @@ fn gutter_marks(breakpoints: &[LogicalBreakpoint], file: &str, glyphs: &'static 
         {
             lines.push(*line);
         }
+        let rank = mark_rank(breakpoint);
         for line in lines {
-            if !marks.iter().any(|(at, ..)| *at == line) {
-                marks.push((line, glyph, role));
+            match marks.iter_mut().find(|(at, ..)| *at == line) {
+                // Several breakpoints on one line: show the one most likely to stop there.
+                Some(mark) if rank > mark.3 => *mark = (line, glyph, role, rank),
+                Some(_) => {}
+                None => marks.push((line, glyph, role, rank)),
             }
         }
     }
-    marks
+    marks.into_iter().map(|(line, glyph, role, _)| (line, glyph, role)).collect()
+}
+
+/// How strongly a breakpoint's mark claims its line: a plain resolved breakpoint stops for
+/// sure, then a conditional one, a logpoint, a pending one, and a disabled one last.
+fn mark_rank(breakpoint: &LogicalBreakpoint) -> u8
+{
+    if !breakpoint.enabled {
+        0
+    } else if breakpoint.pending.is_some() || breakpoint.sites.is_empty() {
+        1
+    } else if breakpoint.log_message.is_some() {
+        2
+    } else if breakpoint.condition.is_some() || breakpoint.hit_condition.is_some() {
+        3
+    } else {
+        4
+    }
 }
 
 /// Whether two names of a source file are the same file: equal, or one ends with the other
@@ -462,27 +490,39 @@ fn digits(n: u32) -> usize
 /// terminal.
 fn fit(text: &str, width: usize, ellipsis: &str) -> String
 {
-    let mut expanded = String::with_capacity(text.len());
-    let mut column = 0;
-    for ch in text.chars() {
-        if ch == '\t' {
-            let spaces = TAB_WIDTH - column % TAB_WIDTH;
-            expanded.extend(std::iter::repeat_n(' ', spaces));
-            column += spaces;
-        } else {
-            expanded.push(if ch.is_control() { '?' } else { ch });
-            column += 1;
-        }
-    }
-    if expanded.chars().count() <= width {
-        return expanded;
-    }
     if width == 0 {
         return String::new();
     }
-    let mut cut: String = expanded.chars().take(width - 1).collect();
-    cut.push_str(ellipsis);
-    cut
+    let room = width.saturating_sub(UnicodeWidthStr::width(ellipsis));
+    let mut out = String::new();
+    // The length of `out` while it is within `room` columns: where a long line is cut.
+    let mut kept = 0;
+    let mut column = 0;
+    for ch in text.chars() {
+        let cells = if ch == '\t' {
+            TAB_WIDTH - column % TAB_WIDTH
+        } else if ch.is_control() {
+            1
+        } else {
+            UnicodeWidthChar::width(ch).unwrap_or(0)
+        };
+        if column + cells > width {
+            // Longer than the pane: stop reading, cut back to `room` columns, add the ellipsis.
+            out.truncate(kept);
+            out.push_str(ellipsis);
+            return out;
+        }
+        if ch == '\t' {
+            out.extend(std::iter::repeat_n(' ', cells));
+        } else {
+            out.push(if ch.is_control() { '?' } else { ch });
+        }
+        column += cells;
+        if column <= room {
+            kept = out.len();
+        }
+    }
+    out
 }
 
 #[cfg(test)]

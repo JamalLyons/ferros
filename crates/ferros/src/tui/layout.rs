@@ -341,10 +341,11 @@ impl Slot
                 format!("{} {}", id.number(), id.title())
             };
             let role = if focused { Role::Focus } else { Role::Dim };
-            let title = vec![
-                Span::styled(label, theme.style(role)),
-                Span::raw(format!(" zoomed {} z restores", glyphs.separator)),
-            ];
+            let mut title = vec![Span::styled(label, theme.style(role))];
+            if let Some(detail) = detail {
+                title.push(Span::raw(format!(" {detail} {}", glyphs.separator)));
+            }
+            title.push(Span::raw(format!(" zoomed {} z restores", glyphs.separator)));
             return pane::frame_titled(title, focused, theme, glyphs);
         }
         // Corners plus the spaces around the title.

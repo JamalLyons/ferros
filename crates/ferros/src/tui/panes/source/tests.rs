@@ -328,6 +328,19 @@ fn a_frame_without_readable_source_shows_its_function_address_and_a_hint()
     let screen = text(&region(&app));
     assert!(screen.contains("no source for this frame"), "{screen}");
     assert!(screen.contains("dx_demo::main"), "{screen}");
+
+    // A file without a line (DWARF line 0): the function and address, no cursor in a file.
+    let Update::Stopped(mut snapshot) = workspace.stop(3) else {
+        unreachable!()
+    };
+    if let Some(location) = snapshot.frames[0].location.as_mut() {
+        location.line = None;
+    }
+    app.update(Msg::Engine(Update::Stopped(snapshot)));
+    let buf = region(&app);
+    let screen = text(&buf);
+    assert!(screen.contains("no line information for this frame"), "{screen}");
+    assert!(cells_with(&buf, "›").is_empty(), "no stray cursor:\n{screen}");
 }
 
 #[test]
@@ -398,6 +411,23 @@ fn every_breakpoint_kind_has_its_own_gutter_mark()
 }
 
 #[test]
+fn of_several_breakpoints_on_one_line_the_one_that_stops_wins()
+{
+    let file = "src/main.rs";
+    let mut disabled = breakpoint(1, file, 10, "main");
+    disabled.enabled = false;
+    let live = breakpoint(2, file, 10, "main");
+    let mut pending = breakpoint(3, file, 11, "main");
+    pending.sites.clear();
+    pending.pending = Some("no code".to_owned());
+    let mut conditional = breakpoint(4, file, 11, "main");
+    conditional.hit_condition = Some(ferros_controller::HitCondition::Equal(3));
+    let marks = gutter_marks(&[disabled, live, pending, conditional], "/work/dx-demo/src/main.rs", &UNICODE);
+    let glyphs: Vec<_> = marks.iter().map(|(line, glyph, _)| (*line, *glyph)).collect();
+    assert_eq!(glyphs, [(10, "●"), (11, "◐")]);
+}
+
+#[test]
 fn paths_are_shown_relative_to_the_workspace_or_as_std()
 {
     let roots = [PathBuf::from("/work/app"), PathBuf::from("/work")];
@@ -427,6 +457,10 @@ fn tabs_expand_and_long_lines_are_cut_with_an_ellipsis()
         "a?[2Jb",
         "control characters never reach the terminal"
     );
+    // Wide characters count two columns; the ellipsis still fits inside the width.
+    assert_eq!(fit("日本語の文字", 7, "…"), "日本語…");
+    assert_eq!(fit("日本語", 6, "…"), "日本語");
+    assert_eq!(fit("日\tx", 10, "…"), "日  x", "a tab stops at the next column of four");
     assert_eq!(digits(9), 1);
     assert_eq!(digits(10), 2);
     assert_eq!(digits(245), 3);

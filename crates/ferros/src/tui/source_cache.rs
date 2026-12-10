@@ -14,6 +14,11 @@ use std::time::SystemTime;
 /// The most files kept. A debugging session shows a handful; past this the cache starts over.
 const CAPACITY: usize = 64;
 
+/// The largest source file read, in bytes. Reads run on the UI thread; a larger file (a
+/// generated one, or a line table that points at something that is not source) shows the
+/// no-source hint instead of stalling the screen.
+pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
+
 /// One source file's lines, as read.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SourceFile
@@ -61,7 +66,8 @@ pub struct SourceCache
 impl SourceCache
 {
     /// The file at `path`: the cached copy while its modification time and length are those
-    /// it was read at, otherwise read again. `None` when it cannot be read.
+    /// it was read at, otherwise read again. `None` when it cannot be read, is larger than
+    /// [`MAX_BYTES`], or holds a NUL byte (a binary file, not source).
     pub fn get(&self, path: &Path) -> Option<Rc<SourceFile>>
     {
         let metadata = fs::metadata(path).ok()?;
@@ -70,6 +76,9 @@ impl SourceCache
         }
         let modified = metadata.modified().ok();
         let len = metadata.len();
+        if len > MAX_BYTES {
+            return None;
+        }
         let mut files = self.files.borrow_mut();
         if let Some(cached) = files.get(path)
             && cached.modified == modified
@@ -78,6 +87,9 @@ impl SourceCache
             return Some(Rc::clone(&cached.file));
         }
         let bytes = fs::read(path).ok()?;
+        if bytes.contains(&0) {
+            return None;
+        }
         let lines = String::from_utf8_lossy(&bytes).lines().map(str::to_owned).collect();
         let file = Rc::new(SourceFile { lines, modified });
         if files.len() >= CAPACITY {
@@ -103,6 +115,20 @@ mod tests
 
     use super::*;
     use crate::tui::panes::source::tests::TempDir;
+
+    #[test]
+    fn a_file_too_large_or_with_a_nul_byte_is_not_source()
+    {
+        let dir = TempDir::new();
+        let big = dir.path().join("big.rs");
+        let file = File::create(&big).expect("create");
+        file.set_len(MAX_BYTES + 1).expect("grow");
+        let binary = dir.path().join("binary.rs");
+        fs::write(&binary, b"fn main() {}\n\0\x01").expect("write");
+        let cache = SourceCache::default();
+        assert!(cache.get(&big).is_none(), "over the size cap");
+        assert!(cache.get(&binary).is_none(), "a NUL byte");
+    }
 
     #[test]
     fn a_file_is_read_once_and_again_after_it_changes_on_disk()

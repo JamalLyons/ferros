@@ -1,0 +1,138 @@
+//! Terminal setup and restore for the TUI.
+//!
+//! [`Tui::enter`] turns on raw mode, the alternate screen, bracketed paste and mouse
+//! capture. Every way out puts them back: [`Tui::restore`] on a normal quit, `Drop` on an
+//! early return, and two chained panic hooks on a panic. `ratatui::try_init` installs the
+//! first hook (raw mode off, alternate screen left); the hook installed after it turns off
+//! mouse capture and bracketed paste and then calls ratatui's, which restores the screen
+//! before the default hook prints the panic message on the normal screen.
+//!
+//! SIGTERM, SIGHUP and Ctrl-Z are handled by a later task (`docs/design/tui.md`, "Terminal
+//! restore").
+
+use std::io::{self, Write as _};
+use std::panic::{self, PanicHookInfo};
+
+use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture};
+use crossterm::execute;
+use crossterm::terminal::{Clear, ClearType};
+use ratatui::DefaultTerminal;
+
+/// The terminal while the TUI owns it.
+pub struct Tui
+{
+    terminal: DefaultTerminal,
+    active: bool,
+}
+
+impl Tui
+{
+    /// Take over the terminal: raw mode, alternate screen, bracketed paste and mouse capture,
+    /// with panic hooks that undo all of them.
+    ///
+    /// # Errors
+    ///
+    /// A terminal setting could not be changed; whatever was already changed is restored.
+    pub fn enter() -> io::Result<Self>
+    {
+        // Installs the panic hook that leaves the alternate screen and raw mode.
+        let terminal = ratatui::try_init().inspect_err(|_| ratatui::restore())?;
+        // Installed after ratatui's, so it runs first.
+        chain_panic_hook(|| {
+            let _ = disable_extras();
+        });
+        let tui = Self { terminal, active: true };
+        // On an error, `tui`'s drop restores everything.
+        // A plain clear: `Terminal::clear` asks the terminal for the cursor position, which
+        // a terminal that never answers (a test pty) turns into an error.
+        execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture, Clear(ClearType::All))?;
+        Ok(tui)
+    }
+
+    /// The terminal to draw on.
+    pub fn terminal(&mut self) -> &mut DefaultTerminal
+    {
+        &mut self.terminal
+    }
+
+    /// Give the terminal back: mouse capture and bracketed paste off, normal screen, raw mode
+    /// off, cursor shown. Does nothing the second time.
+    ///
+    /// # Errors
+    ///
+    /// The first setting that could not be restored; the others are still attempted.
+    pub fn restore(&mut self) -> io::Result<()>
+    {
+        if !std::mem::replace(&mut self.active, false) {
+            return Ok(());
+        }
+        let extras = disable_extras();
+        let screen = ratatui::try_restore();
+        let cursor = self.terminal.show_cursor();
+        let _ = io::stdout().flush();
+        extras.and(screen).and(cursor)
+    }
+}
+
+impl Drop for Tui
+{
+    fn drop(&mut self)
+    {
+        let _ = self.restore();
+    }
+}
+
+/// Turn off what `ratatui::try_restore` does not: mouse capture and bracketed paste.
+fn disable_extras() -> io::Result<()>
+{
+    execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste)
+}
+
+/// Install a panic hook that calls `restore` and then the hook installed before it.
+fn chain_panic_hook(restore: impl Fn() + Send + Sync + 'static)
+{
+    let previous = panic::take_hook();
+    panic::set_hook(Box::new(move |info: &PanicHookInfo<'_>| {
+        restore();
+        previous(info);
+    }));
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use super::*;
+
+    /// A later hook runs before the earlier one, so the terminal is restored before the
+    /// panic message is printed. Nextest runs each test in its own process, so replacing
+    /// the global hook here touches no other test.
+    #[test]
+    fn a_chained_panic_hook_runs_before_the_hooks_installed_earlier()
+    {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let record = |name: &'static str| {
+            let calls = Arc::clone(&calls);
+            move || calls.lock().unwrap_or_else(PoisonError::into_inner).push(name)
+        };
+
+        let default = record("default hook prints the message");
+        panic::set_hook(Box::new(move |_| default()));
+        chain_panic_hook(record("ratatui restores the screen"));
+        chain_panic_hook(record("mouse capture and paste off"));
+
+        let result = panic::catch_unwind(|| panic!("in the UI loop"));
+        let _ = panic::take_hook();
+
+        assert!(result.is_err());
+        assert_eq!(
+            *calls.lock().unwrap_or_else(PoisonError::into_inner),
+            [
+                "mouse capture and paste off",
+                "ratatui restores the screen",
+                "default hook prints the message"
+            ]
+        );
+    }
+}

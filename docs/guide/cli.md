@@ -46,8 +46,9 @@ Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary 
 | `--batch <FILE>` | `launch`, `attach` | Run the commands in FILE (one per line; `#` starts a comment), then end the session |
 | `--command <CMD>`, `-c <CMD>` | `launch`, `attach` | Run CMD (repeatable; runs after --batch), then end the session |
 | `--json` | `launch`, `attach` | Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or --command, read one JSON request per line on stdin, served while the program runs. On launch it also turns on output capture |
+| `--tui` | `launch`, `attach` | Open the terminal UI instead of the line REPL. Needs a terminal on stdin and stdout. On launch it also turns on output capture, and the program's stdin is /dev/null unless --stdin FILE is passed |
 | `--stdin <FILE>` | `launch`, `rpc launch` | Feed FILE to the program's stdin. Terminal reads otherwise stop the background program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless `--stdin FILE` is passed; plain batch stdin is inherited |
-| `--terminal` | `launch` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop |
+| `--terminal` | `launch` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui |
 | `--capture-output` | `launch` | Capture the program's stdout and stderr instead of sharing ferros's: ferros reads both and prints them on its own stderr, in order with its output, so its stdout carries only ferros's lines. Not with --terminal: a program that owns the terminal writes to it directly |
 | `--cwd <DIR>` | `launch`, `rpc launch` | Run the program with DIR as its working directory |
 | `--env <KEY=VALUE>` | `launch`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |

@@ -1,0 +1,157 @@
+//! The messages between the TUI's threads (design doc `docs/design/tui.md`, section 4).
+//!
+//! - [`Msg`] is everything the UI thread receives, on one `std::sync::mpsc` channel: terminal
+//!   events from the input thread and [`Update`]s from the driver thread.
+//! - [`Cmd`] is what the UI thread asks the driver thread to do. The UI thread never calls the
+//!   controller itself.
+//! - [`Update`] is what the driver reports back; per-stop reads carry the `stop_generation` they
+//!   belong to, so the UI drops one that arrives after the next resume.
+//! - [`StopSnapshot`] is the one update sent after each stop.
+//!
+//! Types only: no behavior lives here.
+
+// The driver (#810) and the state model (#811) construct and match the variants the
+// skeleton does not use yet.
+#![expect(dead_code, reason = "message types the driver and state tasks build on")]
+
+use std::path::PathBuf;
+
+use crossterm::event::Event;
+use ferros_controller::{
+    LogicalBreakpoint, LogpointMessage, Output, ResumeMode, StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode,
+};
+use ferros_protocol::payloads::Quit;
+
+/// One message for the UI thread.
+#[derive(Debug)]
+pub enum Msg
+{
+    /// A terminal event from the input thread (key presses and repeats, mouse, paste, resize,
+    /// focus). Key releases are never sent.
+    Input(Event),
+    /// Reading the terminal failed; the input thread has ended.
+    InputFailed(String),
+    /// A report from the driver thread.
+    Engine(Update),
+}
+
+/// A request from the UI thread to the driver thread, served one at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cmd
+{
+    /// Resume the program: continue or one of the steps.
+    Resume(ResumeMode),
+    /// Select a frame of the selected thread by index (0 is innermost).
+    SelectFrame(usize),
+    /// Select a thread.
+    SelectThread(ThreadId),
+    /// Read a page of the children of the value at `path` in the selected frame.
+    Expand
+    {
+        /// The value's path, as the REPL's `print` takes it.
+        path: String,
+        /// The first child to read.
+        start: usize,
+        /// How many children to read at most.
+        count: usize,
+    },
+    /// Add a breakpoint at a source line, or remove the one there.
+    ToggleBreakpoint
+    {
+        /// The source file.
+        file: PathBuf,
+        /// The 1-based line.
+        line: u32,
+    },
+    /// Run one REPL command line and report its text output.
+    RunCommand(String),
+    /// Release the process (kill a launch, detach an attach) and end the driver.
+    Quit,
+}
+
+/// A report from the driver thread to the UI thread.
+#[derive(Debug)]
+pub enum Update
+{
+    /// A resume succeeded: the program runs. `thread` is the thread a step resumed; `None`
+    /// when every thread resumed.
+    Running
+    {
+        /// The stepped thread, if any.
+        thread: Option<ThreadId>,
+    },
+    /// The program stopped; everything the panes show at a stop.
+    Stopped(Box<StopSnapshot>),
+    /// The program ended.
+    Exited(StopEvent),
+    /// Captured program output, coalesced from consecutive output events.
+    Output(Vec<Output>),
+    /// The controller dropped this many bytes of output at this position.
+    OutputDropped
+    {
+        /// Bytes dropped.
+        bytes: u64,
+    },
+    /// A logpoint printed its message; the program did not stop.
+    Log(LogpointMessage),
+    /// A breakpoint changed without a request (a pending one resolved).
+    BreakpointChanged(Box<LogicalBreakpoint>),
+    /// The answer to [`Cmd::SelectFrame`]: the frame's top-level values.
+    Frame
+    {
+        /// The stop the read belongs to.
+        stop_generation: u64,
+        /// The selected frame's index.
+        index: usize,
+        /// The frame's arguments and locals, top level.
+        nodes: Vec<ValueNode>,
+    },
+    /// The answer to [`Cmd::Expand`]: one page of children.
+    Children
+    {
+        /// The stop the read belongs to.
+        stop_generation: u64,
+        /// The expanded value's path.
+        path: String,
+        /// The first child's index.
+        start: usize,
+        /// The children read.
+        nodes: Vec<ValueNode>,
+    },
+    /// The text output of a [`Cmd::RunCommand`] line.
+    Console(String),
+    /// A one-line message for the status line (a refused edit, a hint).
+    Message(String),
+    /// The engine failed (waiting failed or the controller stopped); the terminal stays usable.
+    Failed(String),
+    /// The process was released; the driver has ended.
+    Released(Quit),
+}
+
+/// What the panes show after a stop, read with stamped reads of one stop.
+// The derived `Debug` of this many fields trips the lint (a known false positive).
+#[allow(clippy::large_stack_arrays)]
+#[derive(Debug)]
+pub struct StopSnapshot
+{
+    /// The stop every read belongs to.
+    pub stop_generation: u64,
+    /// The session's status at the stop.
+    pub status: Status,
+    /// The stop itself.
+    pub event: StopEvent,
+    /// The hit breakpoint, pc and source position of the stop.
+    pub details: StopDetails,
+    /// The selected thread's frames, innermost first.
+    pub frames: Vec<StackFrame>,
+    /// The selected frame's index in `frames`.
+    pub selected_frame: usize,
+    /// The selected frame's arguments and locals, top level.
+    pub nodes: Vec<ValueNode>,
+    /// Every breakpoint, in id order.
+    pub breakpoints: Vec<LogicalBreakpoint>,
+    /// Every thread, in the backend's order.
+    pub threads: Vec<ThreadId>,
+    /// The selected thread.
+    pub selected_thread: Option<ThreadId>,
+}

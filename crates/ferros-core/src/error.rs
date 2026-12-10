@@ -433,6 +433,19 @@ pub(crate) mod source_lookup
             last_line: u32,
         },
 
+        /// The requested line has no code, and no function whose code starts on or before
+        /// it has code on a later line: the line lies between functions (a doc comment, an
+        /// attribute, or an item with no code), so the lookup does not slide into the next
+        /// function (issue #785).
+        #[error("{file} has no code at line {line} or later in a function containing it")]
+        NoCodeInEnclosingFunction
+        {
+            /// The full path of the matched file.
+            file: String,
+            /// The requested line.
+            line: u32,
+        },
+
         /// A function name is empty or malformed (an empty `::` segment or unbalanced
         /// brackets), as rejected by `BinaryImage::function_addresses`.
         #[error("invalid function name `{query}`")]

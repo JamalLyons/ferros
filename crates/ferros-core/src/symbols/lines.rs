@@ -98,7 +98,8 @@ pub struct LineAddresses
 {
     /// Full path of the matched source file, normalized (see the module documentation).
     pub file: String,
-    /// The line the addresses belong to: the requested line, or the next line with code.
+    /// The line the addresses belong to: the requested line, or the next line with code in
+    /// a function containing it.
     pub line: u32,
     /// One runtime address per function fragment and inlined instance with `is_stmt` rows
     /// for `line` (its lowest), sorted and de-duplicated: one per inlined copy or generic
@@ -164,6 +165,11 @@ pub(crate) struct LineIndex
     pub(crate) sequences: Vec<LineSequence>,
     /// Per file (same index as `files`): line -> canonical statement file addresses.
     lines: Vec<BTreeMap<u32, Vec<u64>>>,
+    /// Per `(file, canonical address)`: the first line of that file in the code instance
+    /// holding the address (see [`visit_instances`]), so a lookup that slides past a line
+    /// with no code keeps only instances that begin at or before the requested line. An
+    /// address with no entry has an unknown first line.
+    first_lines: HashMap<(u32, u64), u32>,
     /// Sorted, distinct starts and ends of every non-empty range of every concrete function
     /// (its fragments: both parts of a function split into hot and cold parts). One
     /// line-table sequence can hold several functions back to back, so runs and line ranges
@@ -215,10 +221,21 @@ impl LineIndex
         index.lines = vec![BTreeMap::new(); index.files.len()];
         // Outer ranges before the ranges nested in them, for the sweep in `index_statements`.
         inlined_scopes.sort_unstable_by_key(|(range, scope)| (range.start, std::cmp::Reverse(range.end), *scope));
+        let mut instances = HashMap::new();
         for sequence in &index.sequences {
-            index_statements(&mut index.lines, sequence, &index.boundaries, &inlined_scopes);
+            instance_lines(&mut instances, sequence, &index.boundaries, &inlined_scopes);
         }
-        index.index_inlined_calls(inlined_calls);
+        for sequence in &index.sequences {
+            index_statements(
+                &mut index.lines,
+                &mut index.first_lines,
+                &instances,
+                sequence,
+                &index.boundaries,
+                &inlined_scopes,
+            );
+        }
+        index.index_inlined_calls(inlined_calls, &instances);
         index
     }
 
@@ -231,7 +248,7 @@ impl LineIndex
         unit: &Unit<OwnedReader>,
         offset: Option<u64>,
         paths: &mut HashMap<String, u32>,
-        inlined_calls: &mut Vec<(u32, u32, Range<u64>)>,
+        inlined_calls: &mut Vec<InlinedCall>,
         inlined_scopes: &mut Vec<(Range<u64>, u64)>,
     )
     {
@@ -254,36 +271,42 @@ impl LineIndex
     /// Record inlined call-site start addresses for `(file, line)` pairs that have no
     /// line-table statement in the same function fragment. Adjacent or overlapping call
     /// sites on the same line within one fragment (such as chained inlined calls on one
-    /// statement) merge into a single run; non-adjacent copies stay distinct.
-    fn index_inlined_calls(&mut self, mut calls: Vec<(u32, u32, Range<u64>)>)
+    /// statement) merge into a single run; non-adjacent copies stay distinct. A recorded
+    /// call site takes the first line of the caller's instance in the call's file
+    /// (`instances`, see [`instance_lines`]), when the caller has rows of that file.
+    fn index_inlined_calls(&mut self, mut calls: Vec<InlinedCall>, instances: &HashMap<InstanceKey, u32>)
     {
-        calls.sort_unstable_by_key(|(file, line, range)| (*file, *line, range.start, range.end));
-        let mut merged: Vec<(u32, u32, Range<u64>)> = Vec::new();
-        for (file, line, range) in calls {
-            let bounds = self.function_bounds(range.start);
+        calls.sort_unstable_by_key(|call| (call.file, call.line, call.range.start, call.range.end));
+        let mut merged: Vec<InlinedCall> = Vec::new();
+        for call in calls {
+            let bounds = self.function_bounds(call.range.start);
             match merged.last_mut() {
-                Some((prev_file, prev_line, prev_range))
-                    if *prev_file == file
-                        && *prev_line == line
-                        && prev_range.end >= range.start
-                        && self.function_bounds(prev_range.start) == bounds =>
+                Some(prev)
+                    if prev.file == call.file
+                        && prev.line == call.line
+                        && prev.range.end >= call.range.start
+                        && self.function_bounds(prev.range.start) == bounds =>
                 {
-                    prev_range.end = prev_range.end.max(range.end);
+                    prev.range.end = prev.range.end.max(call.range.end);
                 }
-                _ => merged.push((file, line, range)),
+                _ => merged.push(call),
             }
         }
-        let mut to_insert: Vec<(u32, u32, u64)> = Vec::new();
-        for (file, line, range) in merged {
-            let bounds = self.function_bounds(range.start);
-            let has_line_table_stmt = self.lines[file as usize]
-                .get(&line)
+        let mut to_insert: Vec<(u32, u32, u64, Option<u64>)> = Vec::new();
+        for call in merged {
+            let bounds = self.function_bounds(call.range.start);
+            let has_line_table_stmt = self.lines[call.file as usize]
+                .get(&call.line)
                 .is_some_and(|addresses| addresses.iter().any(|&addr| bounds.contains(&addr)));
             if !has_line_table_stmt {
-                to_insert.push((file, line, range.start));
+                to_insert.push((call.file, call.line, call.range.start, call.parent));
             }
         }
-        for (file, line, address) in to_insert {
+        for (file, line, address, parent) in to_insert {
+            let key = (file, fragment_of(&self.boundaries, address), parent);
+            if let Some(&first) = instances.get(&key) {
+                self.first_lines.insert((file, address), first);
+            }
             let addresses = self.lines[file as usize].entry(line).or_default();
             if let Err(at) = addresses.binary_search(&address) {
                 addresses.insert(at, address);
@@ -318,6 +341,14 @@ impl LineIndex
         let start = next.checked_sub(1).map_or(0, |at| self.boundaries[at]);
         let end = self.boundaries.get(next).copied().unwrap_or(u64::MAX);
         start..end
+    }
+
+    /// Whether the code instance holding canonical address `address` of `file` begins at
+    /// or before `line`: its first row of that file is on `line` or an earlier line. An
+    /// address whose instance has an unknown first line counts as beginning there.
+    fn begins_by(&self, file: u32, address: u64, line: u32) -> bool
+    {
+        self.first_lines.get(&(file, address)).is_none_or(|&first| first <= line)
     }
 
     /// Resolve a user-supplied path to one file index.
@@ -430,31 +461,66 @@ fn resolve_unit_file(
     Ok(file)
 }
 
-/// Collect `(file, call_line, range)` for every `DW_TAG_inlined_subroutine` DIE in `unit`
-/// with a call site, and `(range, scope)` for every range of every such DIE (`scope` names
-/// the DIE: its `.debug_info` offset, or its unit offset for a `.debug_types` unit).
+/// One inlined call site, as read by [`read_inlined_calls`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InlinedCall
+{
+    /// Index into [`LineIndex::files`] of `DW_AT_call_file`.
+    file: u32,
+    /// `DW_AT_call_line`.
+    line: u32,
+    /// The range holding the call's entry, from the entry on.
+    range: Range<u64>,
+    /// Scope of the closest enclosing `DW_TAG_inlined_subroutine` (the caller's inlined
+    /// copy), `None` when the caller is the concrete function itself.
+    parent: Option<u64>,
+}
+
+/// One code instance of one file (see [`index_statements`]): the file, the function
+/// fragment's index among the fragment boundaries, and the innermost inlined scope.
+type InstanceKey = (u32, u64, Option<u64>);
+
+/// The index of the fragment holding `address` among sorted `boundaries`.
+fn fragment_of(boundaries: &[u64], address: u64) -> u64
+{
+    boundaries.partition_point(|&boundary| boundary <= address) as u64
+}
+
+/// Collect an [`InlinedCall`] for every `DW_TAG_inlined_subroutine` DIE in `unit` with a
+/// call site, and `(range, scope)` for every range of every such DIE (`scope` names the
+/// DIE: its `.debug_info` offset, or its unit offset for a `.debug_types` unit).
 fn read_inlined_calls(
     dwarf: &OwnedDwarf,
     unit: &Unit<OwnedReader>,
     header: &LineProgramHeader<OwnedReader>,
     unit_files: &mut HashMap<u64, u32>,
     paths: &mut HashMap<String, u32>,
-    out: &mut Vec<(u32, u32, Range<u64>)>,
+    out: &mut Vec<InlinedCall>,
     scopes: &mut Vec<(Range<u64>, u64)>,
 ) -> gimli::Result<()>
 {
     let unit_ref = gimli::UnitRef::new(dwarf, unit);
     let mut entries = unit.entries_raw(None)?;
+    // (depth, scope) of the inlined subroutines enclosing the next entry, outermost first.
+    let mut enclosing: Vec<(isize, u64)> = Vec::new();
     while !entries.is_empty() {
         let offset = entries.next_offset();
+        let depth = entries.next_depth();
         let Some(abbrev) = entries.read_abbreviation()? else {
             continue;
         };
+        while enclosing.last().is_some_and(|&(at, _)| at >= depth) {
+            enclosing.pop();
+        }
         if abbrev.tag() == gimli::DW_TAG_inlined_subroutine {
             let die = unit.entry(offset)?;
             let scope = offset
                 .to_debug_info_offset(&unit.header)
                 .map_or(offset.0 as u64, |offset| offset.0 as u64);
+            let parent = enclosing.last().map(|&(_, scope)| scope);
+            if abbrev.has_children() {
+                enclosing.push((depth, scope));
+            }
             scopes.extend(
                 super::frames::checked_die_ranges(unit_ref, &die)?
                     .into_iter()
@@ -488,7 +554,12 @@ fn read_inlined_calls(
                         None => ranges[0].clone(),
                     };
                     let file = resolve_unit_file(dwarf, unit, header, file_index, unit_files, paths)?;
-                    out.push((file, call_line, primary));
+                    out.push(InlinedCall {
+                        file,
+                        line: call_line,
+                        range: primary,
+                        parent,
+                    });
                 }
             }
         }
@@ -549,23 +620,18 @@ pub(super) fn read_sequences(
     (Some(rows.header().clone()), result)
 }
 
-/// Record the canonical statement address of each line in each code instance of `sequence`.
-///
-/// An instance is one function fragment (between two `boundaries`, sorted) narrowed to the
-/// innermost inlined subroutine around the row (`inlined_scopes`: `(range, scope)` sorted by
-/// start, then by end descending). A line's canonical address in an instance is its first
-/// `is_stmt` row there; later `is_stmt` rows of the line in the same instance (a second
-/// column of one statement, issue #766) add none, as in lldb. Functions or fragments laid
-/// out back to back in one sequence (two instantiations of a one-line generic, two cold
-/// parts) and separate inlined copies each get their own address.
-fn index_statements(
-    lines: &mut [BTreeMap<u32, Vec<u64>>],
+/// Call `visit` with each row of `sequence` (the `end_sequence` row excepted) and the
+/// code instance it belongs to: its function fragment (between two `boundaries`, sorted)
+/// narrowed to the innermost inlined subroutine around the row (`inlined_scopes`:
+/// `(range, scope)` sorted by start, then by end descending). The rows of an inlined copy
+/// are their own instance; the caller's rows after it are back in the caller's.
+fn visit_instances(
     sequence: &LineSequence,
     boundaries: &[u64],
     inlined_scopes: &[(Range<u64>, u64)],
+    mut visit: impl FnMut(&LineRow, u64, Option<u64>),
 )
 {
-    let mut seen = HashSet::<(u32, u32, u64, Option<u64>)>::new();
     // Inlined ranges containing the current row, outermost first.
     let mut active: Vec<&(Range<u64>, u64)> = Vec::new();
     // An inlined range lies inside one function, and a function inside one sequence, so no
@@ -579,19 +645,63 @@ fn index_statements(
             next_scope += 1;
         }
         active.retain(|(range, _)| range.end > row.address);
-        if row.line == 0 || !row.is_stmt {
-            continue;
+        visit(
+            row,
+            fragment_of(boundaries, row.address),
+            active.last().map(|(_, scope)| *scope),
+        );
+    }
+}
+
+/// Lower `instances` to the first line of each file in each code instance of `sequence`
+/// (see [`visit_instances`]), over every row with a line.
+fn instance_lines(
+    instances: &mut HashMap<InstanceKey, u32>,
+    sequence: &LineSequence,
+    boundaries: &[u64],
+    inlined_scopes: &[(Range<u64>, u64)],
+)
+{
+    visit_instances(sequence, boundaries, inlined_scopes, |row, fragment, scope| {
+        if row.line == 0 {
+            return;
         }
-        let fragment = boundaries.partition_point(|&boundary| boundary <= row.address);
-        let innermost = active.last().map(|(_, scope)| *scope);
-        if !seen.insert((row.file, row.line, fragment as u64, innermost)) {
-            continue;
+        let first = instances.entry((row.file, fragment, scope)).or_insert(row.line);
+        *first = (*first).min(row.line);
+    });
+}
+
+/// Record the canonical statement address of each line in each code instance of `sequence`
+/// (see [`visit_instances`]), and in `first_lines` that instance's first line from
+/// `instances`.
+///
+/// A line's canonical address in an instance is its first `is_stmt` row there; later
+/// `is_stmt` rows of the line in the same instance (a second column of one statement,
+/// issue #766) add none, as in lldb. Functions or fragments laid out back to back in one
+/// sequence (two instantiations of a one-line generic, two cold parts) and separate inlined
+/// copies each get their own address.
+fn index_statements(
+    lines: &mut [BTreeMap<u32, Vec<u64>>],
+    first_lines: &mut HashMap<(u32, u64), u32>,
+    instances: &HashMap<InstanceKey, u32>,
+    sequence: &LineSequence,
+    boundaries: &[u64],
+    inlined_scopes: &[(Range<u64>, u64)],
+)
+{
+    let mut seen = HashSet::<(u32, u32, u64, Option<u64>)>::new();
+    visit_instances(sequence, boundaries, inlined_scopes, |row, fragment, scope| {
+        if row.line == 0 || !row.is_stmt || !seen.insert((row.file, row.line, fragment, scope)) {
+            return;
+        }
+        if let Some(&first) = instances.get(&(row.file, fragment, scope)) {
+            first_lines.insert((row.file, row.address), first);
         }
         let addresses = lines[row.file as usize].entry(row.line).or_default();
         if let Err(at) = addresses.binary_search(&row.address) {
             addresses.insert(at, row.address);
         }
-    }
+    });
 }
 
 // ---- Path rendering and normalization ----
@@ -711,7 +821,12 @@ impl BinaryImage
     /// [`SourceLookupError::AmbiguousFile`].
     ///
     /// When `line` has no code, the nearest following line of the same file that has code
-    /// is used; [`LineAddresses::line`] reports the line actually used. Each function
+    /// in a function containing `line` is used; [`LineAddresses::line`] reports the line
+    /// actually used. A function contains `line` when its code for the file starts on
+    /// `line` or earlier (an inlined copy counts on its own), so the slide never leaves
+    /// the function (issue #785): a line between functions, such as a doc comment or an
+    /// attribute above a `fn`, has no code. A function whose start is unknown is taken to
+    /// contain `line`. Each function
     /// fragment and inlined instance with statement rows for that line (an inlined copy, a
     /// generic instantiation) contributes its first statement address; a line re-entered
     /// later in the same instance adds none.
@@ -721,7 +836,8 @@ impl BinaryImage
     /// [`SourceLookupError::InvalidLine`] for line 0, [`SourceLookupError::UnknownFile`]
     /// or [`SourceLookupError::AmbiguousFile`] when `file` matches no or several paths,
     /// [`SourceLookupError::NoCodeAtOrAfterLine`] when `line` is past the file's last line
-    /// with code, and [`SourceLookupError::DebugInfo`] when the DWARF sections cannot be
+    /// with code, [`SourceLookupError::NoCodeInEnclosingFunction`] when `line` has no code
+    /// and no function containing it has code after it, and [`SourceLookupError::DebugInfo`] when the DWARF sections cannot be
     /// loaded. Units that cannot be parsed are skipped rather than failing the lookup (see
     /// [`BinaryImage::skipped_debug_info`]).
     pub fn line_addresses(&self, file: &str, line: u32) -> Result<LineAddresses, SourceLookupError>
@@ -733,11 +849,14 @@ impl BinaryImage
         let id = index.resolve_file(file)?;
         let path = &index.files[id as usize];
         let lines = &index.lines[id as usize];
+        let last_line = lines.keys().next_back().copied().unwrap_or(0);
         // The first line at or after `line` with an address mapped in this image (a line
-        // whose rows all lie outside the image's segments has no code here).
+        // whose rows all lie outside the image's segments has no code here), keeping on a
+        // later line only the addresses of functions that contain `line`.
         let found = lines.range(line..).find_map(|(&used, addresses)| {
             let mut addresses: Vec<Address> = addresses
                 .iter()
+                .filter(|&&address| used == line || index.begins_by(id, address, line))
                 .filter_map(|&address| self.runtime_address(address))
                 .collect();
             addresses.sort_unstable();
@@ -745,10 +864,16 @@ impl BinaryImage
             (!addresses.is_empty()).then_some((used, addresses))
         });
         let Some((used, addresses)) = found else {
+            if line <= last_line {
+                return Err(SourceLookupError::NoCodeInEnclosingFunction {
+                    file: path.clone(),
+                    line,
+                });
+            }
             return Err(SourceLookupError::NoCodeAtOrAfterLine {
                 file: path.clone(),
                 line,
-                last_line: lines.keys().next_back().copied().unwrap_or(0),
+                last_line,
             });
         };
         Ok(LineAddresses {
@@ -1288,6 +1413,7 @@ mod tests
             files: paths.iter().map(|path| (*path).to_owned()).collect(),
             sequences: Vec::new(),
             lines: paths.iter().map(|_| BTreeMap::from([(1, vec![0x1000])])).collect(),
+            first_lines: HashMap::new(),
             boundaries: Vec::new(),
             skipped: Vec::new(),
         }
@@ -1352,7 +1478,7 @@ mod tests
             ],
         };
         let mut lines = vec![BTreeMap::new()];
-        index_statements(&mut lines, &sequence, &[], &[]);
+        index_statements(&mut lines, &mut HashMap::new(), &HashMap::new(), &sequence, &[], &[]);
         assert_eq!(lines[0].get(&5), Some(&vec![0x4]));
         assert_eq!(lines[0].get(&6), Some(&vec![0x10]));
         assert_eq!(lines[0].get(&0), None);
@@ -1360,17 +1486,17 @@ mod tests
         // A fragment boundary (two copies of a one-line function laid out back to back in
         // one sequence) starts a new instance.
         let mut lines = vec![BTreeMap::new()];
-        index_statements(&mut lines, &sequence, &[0x0, 0x8], &[]);
+        index_statements(&mut lines, &mut HashMap::new(), &HashMap::new(), &sequence, &[0x0, 0x8], &[]);
         assert_eq!(lines[0].get(&5), Some(&vec![0x4, 0x8]));
 
         // So does an inlined copy, and the rows after it are back in the outer instance.
         let scopes = [(0x8..0x10, 1), (0x30..0x34, 2)];
         let mut lines = vec![BTreeMap::new()];
-        index_statements(&mut lines, &sequence, &[], &scopes);
+        index_statements(&mut lines, &mut HashMap::new(), &HashMap::new(), &sequence, &[], &scopes);
         assert_eq!(lines[0].get(&5), Some(&vec![0x4, 0x8, 0x30]));
         let scopes = [(0x8..0x10, 1), (0x30..0x34, 1)];
         let mut lines = vec![BTreeMap::new()];
-        index_statements(&mut lines, &sequence, &[], &scopes);
+        index_statements(&mut lines, &mut HashMap::new(), &HashMap::new(), &sequence, &[], &scopes);
         assert_eq!(lines[0].get(&5), Some(&vec![0x4, 0x8]), "two ranges of one inlined copy");
     }
 
@@ -1576,5 +1702,12 @@ mod tests
 
         let helper_id = index.resolve_file("helper.rs").expect("helper.rs");
         assert_eq!(index.lines[helper_id as usize].get(&5), Some(&vec![0x100c, 0x1014]));
+
+        // Issue #785: each instance records its first line of the file; an inlined call
+        // site takes its caller's (`caller` starts at `main.rs:10`).
+        assert_eq!(index.first_lines.get(&(main_id, 0x1000)), Some(&10));
+        assert_eq!(index.first_lines.get(&(main_id, 0x1004)), Some(&10));
+        assert!(index.begins_by(main_id, 0x1004, 11));
+        assert!(!index.begins_by(main_id, 0x1004, 9));
     }
 }

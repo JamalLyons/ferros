@@ -23,7 +23,7 @@ break *<address>
 (ferros) break main.rs:9
 ```
 
-`<file>` is a full path or its last components, such as `main.rs` or `src/main.rs`. If the line has no code, Ferros uses the next line that has code and says which line it chose. A trailing `:<column>` is accepted and ignored.
+`<file>` is a full path or its last components, such as `main.rs` or `src/main.rs`. If the line has no code, Ferros uses the next line that has code in the same function and says which line it chose. It never slides into a later function: a line outside every function body, such as a doc comment or attribute above a `fn`, is an error. A trailing `:<column>` is accepted and ignored.
 
 ### Function
 

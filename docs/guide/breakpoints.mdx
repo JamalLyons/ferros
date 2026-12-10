@@ -143,7 +143,9 @@ Source breakpoints (`file:line` and function) survive a relaunch. After the prog
 
 A source breakpoint that cannot be resolved stays in the list as pending, with the reason.
 
-While the program is stopped, a `file:line` naming a file no loaded image has, or a function name no loaded image has, is not an error: the breakpoint is added as pending (`... in the loaded images; it may resolve when a library loads`) and resolves when a library that has it loads, whether a linked library dyld has not mapped yet at the entry stop or one the program `dlopen`s later.
+## Breakpoints in libraries that load later
+
+While the program is stopped, a `file:line` naming a file no loaded image has, or a function name no loaded image has, is not an error: the breakpoint is added as pending (`... in the loaded images; it may resolve when a library loads`) and resolves when a library that has it loads, whether a linked library dyld has not mapped yet at the entry stop or one the program `dlopen`s later. Resolving one does not stop the program; it stops when a thread reaches the breakpoint. `breakpoints` then names the library after the location (`... in libferros_plugin.dylib`). The [walkthrough](/docs/walkthrough/#break-in-a-library-that-loads-later) has an example.
 
 ## Memory reads hide traps
 

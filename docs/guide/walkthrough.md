@@ -265,6 +265,115 @@ as `0x10` or `1_000`, `char` and `bool` map keys, and looking through `Rc`, `Arc
 cannot read a value, it prints the reason instead, such as `<unavailable: optimized out>`
 for a variable the compiler did not keep at the current point in the code.
 
+## Break in a library that loads later
+
+Breakpoints also work in Rust shared libraries, both those the program links and those
+it loads at runtime with `dlopen`. This second example is a program that `dlopen`s a
+small plugin library and calls one function in it:
+
+```sh
+FERROS_PLUGIN=$(mktemp -d -t ferros-plugin)
+mkdir -p "$FERROS_PLUGIN/app/src" "$FERROS_PLUGIN/plugin/src"
+cat > "$FERROS_PLUGIN/Cargo.toml" <<'TOML'
+[workspace]
+members = ["app", "plugin"]
+resolver = "3"
+
+[profile.dev]
+debug = 2
+split-debuginfo = "packed"
+TOML
+cat > "$FERROS_PLUGIN/plugin/Cargo.toml" <<'TOML'
+[package]
+name = "ferros_plugin"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/plugin.rs"
+TOML
+cat > "$FERROS_PLUGIN/plugin/src/plugin.rs" <<'RUST'
+#[unsafe(no_mangle)]
+pub extern "C" fn plugin_double(value: u64) -> u64 {
+    let doubled = std::hint::black_box(value * 2);
+    doubled
+}
+RUST
+cat > "$FERROS_PLUGIN/app/Cargo.toml" <<'TOML'
+[package]
+name = "ferros_app"
+version = "0.1.0"
+edition = "2024"
+TOML
+cat > "$FERROS_PLUGIN/app/src/main.rs" <<'RUST'
+use std::ffi::{CString, c_char, c_int, c_void};
+
+unsafe extern "C" {
+    fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+fn main() {
+    let exe = std::env::current_exe().unwrap();
+    let path = exe.with_file_name("libferros_plugin.dylib");
+    let path = CString::new(path.to_str().unwrap()).unwrap();
+    let name = CString::new("plugin_double").unwrap();
+    let double: extern "C" fn(u64) -> u64 = unsafe {
+        let handle = dlopen(path.as_ptr(), 2);
+        assert!(!handle.is_null(), "dlopen failed");
+        std::mem::transmute(dlsym(handle, name.as_ptr()))
+    };
+    println!("plugin: {}", double(21));
+}
+RUST
+cargo build --manifest-path "$FERROS_PLUGIN/Cargo.toml"
+cat > "$FERROS_PLUGIN/session.ferros" <<'COMMANDS'
+break plugin.rs:3
+breakpoints
+continue
+breakpoints
+locals
+continue
+quit
+COMMANDS
+cargo run -p ferros -- launch --batch "$FERROS_PLUGIN/session.ferros" \
+  "$FERROS_PLUGIN/target/debug/ferros_app"
+```
+
+When the program stops at entry, the plugin is not loaded yet, so no loaded image has a
+`plugin.rs`. Instead of failing, the breakpoint is added as pending, with the reason:
+
+```text
+(ferros) break plugin.rs:3
+breakpoint 1 at plugin.rs:3 (pending: no source file matching `plugin.rs` has line information in the loaded images; it may resolve when a library loads)
+(ferros) breakpoints
+1 plugin.rs:3 enabled hits=0
+  pending: no source file matching `plugin.rs` has line information in the loaded images; it may resolve when a library loads
+```
+
+When `dlopen` maps the library, Ferros resolves the breakpoint against it without
+stopping, and `continue` runs on to the breakpoint. `breakpoints` now shows the resolved
+location and the library it is in:
+
+```text
+(ferros) continue
+stopped: breakpoint 1 at 0x1043d48ec (thread 6659)
+  plugin_double at .../plugin/src/plugin.rs:3
+  3      let doubled = std::hint::black_box(value * 2);
+(ferros) breakpoints
+1 plugin.rs:3 enabled hits=1
+  0x1043d48ec: plugin_double at .../plugin/src/plugin.rs:3 in libferros_plugin.dylib
+(ferros) locals
+value: u64 = 21
+```
+
+`break plugin_double`, the function form, works the same way. A library the program
+links, rather than `dlopen`s, behaves alike: at the entry stop the loader has not mapped
+it yet, so a breakpoint in it is pending until it is. Like the main program, the library
+needs its debug information in a `.dSYM` next to it, which `split-debuginfo = "packed"`
+gives.
+
 ## Next steps
 
 - [Breakpoints](/docs/breakpoints/): conditions, logpoints and stopping on a panic.

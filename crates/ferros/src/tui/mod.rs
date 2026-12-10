@@ -17,8 +17,8 @@
 //! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree),
-//! `keymap.rs` (global keys), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `glyphs.rs` (Unicode and ASCII
-//! glyphs), `test_util.rs` (snapshot and style helpers).
+//! `keymap.rs` (global keys), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
+//! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `test_util.rs` (snapshot and style helpers).
 
 // Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
 // this lint (a known false positive; `ferros-protocol` allows it crate-wide for the same reason).
@@ -35,6 +35,7 @@ mod panes;
 mod ring;
 mod source_cache;
 mod state;
+mod syntax;
 mod terminal;
 #[cfg(test)]
 mod test_util;

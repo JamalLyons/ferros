@@ -1,0 +1,19 @@
+[workspace]
+members = [".", "tax"]
+default-members = [".", "tax"]
+resolver = "2"
+
+[package]
+name = "shipyard"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[dependencies]
+libloading = "0.8"
+rayon = "1"
+
+[profile.dev]
+debug = 2
+split-debuginfo = "packed"

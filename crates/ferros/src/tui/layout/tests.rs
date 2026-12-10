@@ -8,7 +8,8 @@ use crate::tui::glyphs::UNICODE;
 use crate::tui::msg::{Cmd, Msg, Update};
 use crate::tui::state::{AppState, QUIT_HINT};
 use crate::tui::test_util::{
-    MAIN_THREAD, WORKER_THREAD, breakpoint_stop, cells_with, find, key, key_with, render, snapshot_sizes, text,
+    MAIN_THREAD, WORKER_THREAD, assert_monochrome_carries, breakpoint_stop, cells_with, find, key, key_with, render,
+    snapshot_sizes, text,
 };
 
 fn resize(width: u16, height: u16) -> Msg
@@ -277,9 +278,10 @@ fn the_ascii_zoom_title_is_ascii()
 fn snapshot_layout_empty()
 {
     for (width, height) in crate::tui::test_util::SIZES {
-        let state = sized(width, height);
+        let mut state = sized(width, height);
         let screen = text(&render(&state, width, height));
         insta::assert_snapshot!(format!("empty@{width}x{height}"), screen);
+        assert_monochrome_carries(&mut state);
     }
 }
 
@@ -289,6 +291,8 @@ fn snapshot_layout_zoomed_and_too_small()
     let mut state = AppState::new("launched process 4242");
     state.update(key(KeyCode::Char('2')));
     state.update(key(KeyCode::Char('z')));
-    snapshot_sizes!("zoomed", &state);
-    insta::assert_snapshot!("too_small@59x15", text(&render(&sized(59, 15), 59, 15)));
+    snapshot_sizes!("zoomed", &mut state);
+    let mut small = sized(59, 15);
+    insta::assert_snapshot!("too_small@59x15", text(&render(&small, 59, 15)));
+    assert_monochrome_carries(&mut small);
 }

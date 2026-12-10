@@ -1,6 +1,5 @@
 # cargo-deny policy. Run locally with `just deny`; CI runs the `deny` job in
-# .github/workflows/rust.yml. `crates/ferros-ui` is excluded from the workspace, so
-# its dependencies are not checked.
+# .github/workflows/rust.yml.
 
 [graph]
 # Check every feature, and (no `targets` list) every target, so a platform crate or feature cannot hide a finding.

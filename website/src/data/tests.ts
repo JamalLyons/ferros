@@ -1,6 +1,6 @@
 // Counts the repository's tests at build time, so the landing page chart never drifts.
 // A test is a `#[test]` attribute. Integration tests live in crates/ferros-tests/tests;
-// unit tests are the ones under each crate's src/. The parked ferros-ui crate is skipped.
+// unit tests are the ones under each crate's src/. ferros-tests is counted with the integration suite.
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -42,7 +42,7 @@ for (const file of rustFiles(integrationRoot)) {
 
 let unit = 0;
 for (const name of readdirSync(crates)) {
-  if (name === 'ferros-ui' || name === 'ferros-tests') continue;
+  if (name === 'ferros-tests') continue;
   const src = join(crates, name, 'src');
   try {
     if (statSync(src).isDirectory()) for (const f of rustFiles(src)) unit += count(f);

@@ -62,7 +62,7 @@ You do not need `sudo` for any of this, and you should not use it. Cargo is conf
 
 ```
 crates/
-├── ferros/             command-line interface: the prompt (src/repl/), --json and rpc (src/rpc/), dap (src/dap/)
+├── ferros/             command-line interface: the prompt (src/repl/), --json and rpc (src/rpc/), dap (src/dap/); terminal UI planned in src/tui/
 ├── ferros-controller/  the Controller front ends hold: a worker thread that owns the debugging Session
 ├── ferros-core/        portable engine: breakpoints, stepping, symbols, unwinding, values (no OS code, no unsafe)
 ├── ferros-lints/       boundary, layering and documentation lints run by `just check-boundary`
@@ -71,8 +71,7 @@ crates/
 ├── ferros-sdk/         one-call host setup for embedding Ferros in another tool
 ├── ferros-tests/       integration tests, test harness and the small fixture programs they debug
 ├── ferros-utils/       shared logging (tracing)
-├── ferros-mir/         empty, reserved for future compiler integration
-└── ferros-ui/          terminal UI, parked and excluded from the workspace while it is rebuilt
+└── ferros-mir/         empty, reserved for future compiler integration
 docs/
 ├── guide/              the published documentation (ferros.jamallyons.com/docs)
 ├── adr/                architecture decision records

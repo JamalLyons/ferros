@@ -64,7 +64,7 @@ Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary 
 | `RUST_LOG` | Log level/filter, when `--log-level` is not given. |
 | `FERROS_LOG_FORMAT` | Log format (`pretty` or `json`), when `--log-format` is not given. |
 | `FERROS_LOG_FILE` | Log file path, when `--log-file` is not given. |
-| `FERROS_RECORD_TRACE` | When set to a file path, records every low-level debugger operation to that file (JSON lines) so a session can be replayed later. Useful for bug reports. |
+| `FERROS_RECORD_TRACE` | When set to a file path, records every low-level debugger operation to that file (JSON lines) so a session can be replayed later. Useful for bug reports. Read only by `ferros`; a `ferros-sdk` embedder records with `RecordingBackend` instead ([`crates/ferros-sdk/README.md`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-sdk/README.md#recording-a-trace)). |
 
 ## Machine interfaces (`--json`, `ferros rpc`, `ferros dap`)
 

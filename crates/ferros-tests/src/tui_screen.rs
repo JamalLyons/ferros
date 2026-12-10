@@ -1,0 +1,392 @@
+//! Drive `ferros launch --tui <fixture>` on a pseudo-terminal and read its screen (macOS only).
+//!
+//! The T4 level of `docs/design/tui.md` ("Testing"): the signed binary from
+//! [`transcript::ferros_bin`] runs on the slave side of a 120×34 pty (as its controlling
+//! terminal), keys are written to the master side, and everything the master reads is fed to
+//! a [`vt100`] parser, so a test asks what the screen grid shows now: [`TuiScreen::row`],
+//! [`TuiScreen::find`], [`TuiScreen::wait_for`]. Every failure message carries the whole
+//! grid ([`TuiScreen::dump`]). Tests assert on regions (a row, a match), never on whole
+//! screens, and never on pids, thread ids, addresses or times.
+//!
+//! `ferros` runs under a small `/bin/sh` script on the same pty. When `ferros` exits the
+//! script prints its status and then runs `stty -a` on the terminal `ferros` left behind,
+//! which [`TuiScreen::terminal_modes`] returns. Opening the pty's slave again after the
+//! last process closes it would reset its modes, so the check has to run on the terminal
+//! the shell still holds.
+//!
+//! Call [`transcript::ferros_bin`] before entering [`harness::run`](crate::harness::run):
+//! a cold build can outlast the harness deadline.
+//!
+//! ```ignore
+//! use std::time::Duration;
+//! use ferros_tests::tui_screen::TuiScreen;
+//! use ferros_tests::{fixture, harness, transcript};
+//!
+//! let _ = transcript::ferros_bin();
+//! harness::run(|t| {
+//!     let tag = t.tag();
+//!     let mut tui = TuiScreen::launch(&tag, &fixture!("loop_counter"));
+//!     tui.wait_for(r"STOPPED", Duration::from_secs(15));
+//!     tui.send_keys(b"q");
+//!     assert!(tui.wait_exit().success(), "{}", tui.dump());
+//! });
+//! ```
+
+use std::fmt::Write as _;
+use std::io::{Read, Write};
+use std::num::NonZeroU16;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
+use regex::Regex;
+
+use crate::harness::Tag;
+use crate::{Fixture, scratch, transcript};
+
+/// Screen rows, as `docs/design/tui.md` fixes them for pty tests.
+pub const ROWS: u16 = 34;
+
+/// Screen columns.
+pub const COLS: u16 = 120;
+
+/// How long a wait gives `ferros` by default: a launch, a key's effect, an exit.
+pub const TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What the wrapper prints, followed by `ferros`'s exit status, before `stty -a`.
+const EXIT_MARKER: &str = "ferros-tui-exit=";
+
+/// Runs `"$@"` (`ferros` and its arguments), then reports its status and the terminal's
+/// modes on the same terminal, and exits with its status. `$FERROS_TUI_STDOUT` names where
+/// `ferros`'s stdout goes: empty for the terminal.
+const WRAPPER: &str = r#"if [ -n "$FERROS_TUI_STDOUT" ]; then "$@" >"$FERROS_TUI_STDOUT"; else "$@"; fi
+status=$?
+printf '\n%s%s\n' "ferros-tui-exit=" "$status"
+/bin/stty -a
+exit "$status""#;
+
+/// Where `ferros`'s stdout goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stdout
+{
+    /// The pty, like stdin and stderr.
+    Terminal,
+    /// `/dev/null`, so stdout is not a terminal (stdin and stderr stay on the pty).
+    Null,
+}
+
+/// What the reader thread has seen.
+struct Output
+{
+    parser: vt100::Parser,
+    /// Every byte read, for what comes after `ferros` exits.
+    raw: Vec<u8>,
+    /// The master read its end: every process holding the slave is gone.
+    ended: bool,
+}
+
+/// `ferros launch --tui <fixture>` on a 120×34 pseudo-terminal.
+///
+/// A background thread feeds the master's output to the screen parser; it is never joined,
+/// so a read that does not end cannot hang the test: every wait is bounded. Dropping the
+/// value kills the wrapper if it still runs; the [`Tag`] passed to [`TuiScreen::launch`]
+/// kills `ferros` and the fixture when it is dropped.
+pub struct TuiScreen
+{
+    child: Box<dyn Child + Send + Sync>,
+    writer: Box<dyn Write + Send>,
+    output: Arc<(Mutex<Output>, Condvar)>,
+    /// Kept open: the slave stays usable while the test reads it.
+    _master: Box<dyn MasterPty + Send>,
+    status: Option<ExitStatus>,
+}
+
+impl TuiScreen
+{
+    /// Start `ferros launch --tui <fixture> -- <tag>` on a new pty.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the pty cannot be opened or the wrapper cannot be started.
+    #[must_use]
+    pub fn launch(tag: &Tag, fixture: &Fixture) -> Self
+    {
+        Self::launch_with(tag, fixture, Stdout::Terminal)
+    }
+
+    /// [`TuiScreen::launch`] with `ferros`'s stdout sent to `stdout`.
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn launch_with(tag: &Tag, fixture: &Fixture, stdout: Stdout) -> Self
+    {
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: ROWS,
+                cols: COLS,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("open a pty");
+        let log_path = scratch::unique_path("ferros-tui-log", ".log");
+        tag.remove_on_cleanup(log_path.clone());
+
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", WRAPPER, "ferros-tui"]);
+        command.arg(transcript::ferros_bin());
+        command.args(["launch", "--tui"]);
+        command.arg(fixture.path());
+        command.args(["--", tag.as_str()]);
+        command.env("TERM", "xterm-256color");
+        command.env("FERROS_LOG_FILE", &log_path);
+        command.env(
+            "FERROS_TUI_STDOUT",
+            match stdout {
+                Stdout::Terminal => "",
+                Stdout::Null => "/dev/null",
+            },
+        );
+        let child = pair.slave.spawn_command(command).expect("spawn ferros on the pty");
+        // Only the child holds the slave now, so the master sees the end once it exits.
+        drop(pair.slave);
+
+        let output = Arc::new((
+            Mutex::new(Output {
+                parser: vt100::Parser::new(nonzero(ROWS), nonzero(COLS), 0),
+                raw: Vec::new(),
+                ended: false,
+            }),
+            Condvar::new(),
+        ));
+        let mut reader = pair.master.try_clone_reader().expect("pty reader");
+        let sink = Arc::clone(&output);
+        thread::spawn(move || {
+            let mut chunk = vec![0u8; 8192];
+            loop {
+                let read = reader.read(&mut chunk).unwrap_or(0);
+                let (lock, ready) = &*sink;
+                let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                if read == 0 {
+                    state.ended = true;
+                    ready.notify_all();
+                    return;
+                }
+                state.parser.process(&chunk[..read]);
+                state.raw.extend_from_slice(&chunk[..read]);
+                ready.notify_all();
+            }
+        });
+        let writer = pair.master.take_writer().expect("pty writer");
+        Self {
+            child,
+            writer,
+            output,
+            _master: pair.master,
+            status: None,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Output>
+    {
+        self.output.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Type `bytes` as keys (`b"q"`, `b"\t"`, `b"\x1b[A"` for Up).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the pty cannot be written.
+    pub fn send_keys(&mut self, bytes: &[u8])
+    {
+        if let Err(err) = self.writer.write_all(bytes).and_then(|()| self.writer.flush()) {
+            panic!("write {bytes:?} to the pty: {err}\n{}", self.dump());
+        }
+    }
+
+    /// Row `n` (0 is the top) as it is on the screen now, trailing blanks removed.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `n` is not below [`ROWS`].
+    #[must_use]
+    pub fn row(&self, n: u16) -> String
+    {
+        assert!(n < ROWS, "row {n} is off the {ROWS}-row screen\n{}", self.dump());
+        rows(&self.lock().parser).swap_remove(usize::from(n))
+    }
+
+    /// Where `text` first appears on the screen now, as (row, column), both from 0.
+    #[must_use]
+    pub fn find(&self, text: &str) -> Option<(u16, u16)>
+    {
+        let rows = rows(&self.lock().parser);
+        rows.iter().enumerate().find_map(|(row, line)| {
+            let byte = line.find(text)?;
+            let col = line[..byte].chars().count();
+            Some((u16::try_from(row).ok()?, u16::try_from(col).ok()?))
+        })
+    }
+
+    /// Wait until a row of the screen matches `pattern` and return that row's index (from
+    /// 0) and text. Each row is matched on its own.
+    ///
+    /// # Panics
+    ///
+    /// Panics with the whole screen when `pattern` is not a regex, or no row matches it
+    /// within `timeout` or before every process on the pty is gone.
+    pub fn wait_for(&self, pattern: &str, timeout: Duration) -> (u16, String)
+    {
+        let regex = Regex::new(pattern).unwrap_or_else(|err| panic!("bad pattern {pattern:?}: {err}"));
+        let deadline = Instant::now() + timeout;
+        let (lock, ready) = &*self.output;
+        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let found = rows(&state.parser)
+                .into_iter()
+                .enumerate()
+                .find(|(_, line)| regex.is_match(line));
+            if let Some((row, line)) = found {
+                return (u16::try_from(row).expect("row in range"), line);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if state.ended || remaining.is_zero() {
+                let why = if state.ended { "before the pty closed" } else { "in time" };
+                let screen = dump_parser(&state.parser);
+                drop(state);
+                let message = format!("no row matched /{pattern}/ {why} (waited up to {timeout:?})");
+                panic!("{message}\n{screen}");
+            }
+            state = ready.wait_timeout(state, remaining).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// The whole screen grid, numbered and framed, for a failure message.
+    #[must_use]
+    pub fn dump(&self) -> String
+    {
+        dump_parser(&self.lock().parser)
+    }
+
+    /// Wait for the wrapper (and so `ferros`) to exit and the pty to close, and return
+    /// `ferros`'s status.
+    ///
+    /// # Panics
+    ///
+    /// Panics with the whole screen when that takes longer than [`TIMEOUT`].
+    pub fn wait_exit(&mut self) -> ExitStatus
+    {
+        if let Some(status) = &self.status {
+            return status.clone();
+        }
+        let deadline = Instant::now() + TIMEOUT;
+        let status = loop {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "ferros did not exit within {TIMEOUT:?}\n{}",
+                self.dump()
+            );
+            thread::sleep(Duration::from_millis(20));
+        };
+        let (lock, ready) = &*self.output;
+        let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        while !state.ended {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                let screen = dump_parser(&state.parser);
+                drop(state);
+                panic!("ferros exited with {status:?} but the pty did not close within {TIMEOUT:?}\n{screen}");
+            }
+            state = ready.wait_timeout(state, remaining).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        drop(state);
+        self.status = Some(status.clone());
+        status
+    }
+
+    /// Everything `ferros` and the wrapper wrote, escape sequences included.
+    #[must_use]
+    pub fn raw_output(&self) -> String
+    {
+        String::from_utf8_lossy(&self.lock().raw).into_owned()
+    }
+
+    /// `stty -a` of the pty as `ferros` left it, read after [`TuiScreen::wait_exit`].
+    ///
+    /// # Panics
+    ///
+    /// Panics when the wrapper printed no report (it was killed, or `ferros` has not
+    /// exited).
+    #[must_use]
+    pub fn terminal_modes(&self) -> TerminalModes
+    {
+        let raw = self.raw_output();
+        let Some(at) = raw.rfind(EXIT_MARKER) else {
+            panic!("no terminal report after ferros exited; output:\n{raw}\n{}", self.dump());
+        };
+        TerminalModes(raw[at + EXIT_MARKER.len()..].to_owned())
+    }
+}
+
+impl Drop for TuiScreen
+{
+    fn drop(&mut self)
+    {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// The `stty -a` report of a terminal.
+#[derive(Debug, Clone)]
+pub struct TerminalModes(String);
+
+impl TerminalModes
+{
+    /// Whether `stty -a` lists `flag` as set (`icanon`, `echo`, `isig`); a cleared flag is
+    /// listed as `-flag`.
+    #[must_use]
+    pub fn has(&self, flag: &str) -> bool
+    {
+        self.0.split(|c: char| c.is_whitespace() || c == ';').any(|word| word == flag)
+    }
+
+    /// The report as printed.
+    #[must_use]
+    pub fn text(&self) -> &str
+    {
+        &self.0
+    }
+}
+
+/// `n` as a parser dimension.
+fn nonzero(n: u16) -> NonZeroU16
+{
+    NonZeroU16::new(n).expect("a screen dimension is not zero")
+}
+
+/// The screen's rows, trailing blanks removed.
+fn rows(parser: &vt100::Parser) -> Vec<String>
+{
+    parser.screen().rows(0, COLS).map(|row| row.trim_end().to_owned()).collect()
+}
+
+/// The screen grid, one numbered row a line, between frame lines.
+fn dump_parser(parser: &vt100::Parser) -> String
+{
+    let rule = "-".repeat(usize::from(COLS));
+    let mut out = format!("screen ({ROWS}x{COLS}):\n    +{rule}+\n");
+    for (n, row) in rows(parser).iter().enumerate() {
+        let pad = usize::from(COLS).saturating_sub(row.chars().count());
+        let _ = writeln!(out, "{n:>3} |{row}{}|", " ".repeat(pad));
+    }
+    let _ = write!(out, "    +{rule}+");
+    out
+}

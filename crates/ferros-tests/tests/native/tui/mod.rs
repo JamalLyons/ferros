@@ -5,6 +5,7 @@
 
 mod output;
 mod source;
+mod stack;
 mod variables;
 
 use ferros_tests::harness::{self, TestContext};

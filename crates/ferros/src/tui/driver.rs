@@ -17,8 +17,11 @@
 //! - a stop becomes one [`Update::Stopped`] with a [`StopSnapshot`] read with stamped reads
 //!   right after it (status, stop details, the selected thread's stack up to
 //!   [`STACK_LIMIT`] frames, the selected frame's top-level nodes, breakpoints, threads).
+//!   [`Cmd::MoreFrames`] reads another [`STACK_LIMIT`] frames and answers with
+//!   [`Update::Stack`].
 //!
-//! Every per-stop read ([`Update::Stopped`], [`Update::Frame`], [`Update::Children`]) carries
+//! Every per-stop read ([`Update::Stopped`], [`Update::Stack`], [`Update::Frame`],
+//! [`Update::Children`]) carries
 //! the `stop_generation` it was read in, so the UI drops one that belongs to an earlier stop.
 //!
 //! Startup commands (`ferros launch --tui -c <line>`) run on the driver thread, as the
@@ -114,6 +117,7 @@ impl Driver
             pending,
             thread: None,
             frame: 0,
+            stack_limit: STACK_LIMIT,
         };
         let handle = thread::Builder::new()
             .name("ferros-tui-driver".to_owned())
@@ -179,6 +183,9 @@ struct Serve
     thread: Option<ThreadId>,
     /// The selected frame's index, as the last snapshot or [`Cmd::SelectFrame`] left it.
     frame: usize,
+    /// How many frames the next stack read asks for. A stop resets it to [`STACK_LIMIT`];
+    /// [`Cmd::MoreFrames`] adds another [`STACK_LIMIT`].
+    stack_limit: usize,
 }
 
 impl Serve
@@ -293,6 +300,8 @@ impl Serve
     /// answering fails the snapshot.
     fn snapshot(&mut self, event: Option<StopEvent>) -> Result<StopSnapshot, DebuggerError>
     {
+        // A new stop starts paging from the first page again.
+        self.stack_limit = STACK_LIMIT;
         let controller = &self.debugger.controller;
         let status = controller.status()?;
         let details = match &event {
@@ -305,7 +314,7 @@ impl Serve
         let mut frames = Vec::new();
         let mut nodes = Vec::new();
         if let Some(thread) = thread {
-            if let Ok(trace) = controller.stack_trace_stamped(thread, STACK_LIMIT) {
+            if let Ok(trace) = controller.stack_trace_stamped(thread, self.stack_limit) {
                 stop_generation = trace.stop_generation;
                 frames = trace.value.frames().to_vec();
             }
@@ -354,6 +363,7 @@ impl Serve
                     .map(|error| Update::Message(format!("cannot interrupt: {error}")))
             }
             Cmd::SelectFrame(index) => Some(self.select_frame(index)),
+            Cmd::MoreFrames => Some(self.more_frames()),
             Cmd::SelectThread(thread) => match self.debugger.controller.select_thread(thread) {
                 // A new thread has its own stack and locals: send them as one snapshot of
                 // the same stop.
@@ -368,6 +378,29 @@ impl Serve
             // The Console pane's task (#824) runs REPL lines here; until then the driver says so.
             Cmd::RunCommand(line) => Some(Update::Console(format!("not available yet: {line}"))),
             Cmd::Quit => None,
+        }
+    }
+
+    /// Read another page of the selected thread's stack. A failed read leaves the limit
+    /// where it was, so the next `more` asks for the same page again.
+    fn more_frames(&mut self) -> Update
+    {
+        let Some(thread) = self.thread else {
+            return Update::Message("no thread is selected".to_owned());
+        };
+        let limit = self.stack_limit.saturating_add(STACK_LIMIT);
+        match self.debugger.controller.stack_trace_stamped(thread, limit) {
+            Ok(trace) => {
+                let frames = trace.value.frames().to_vec();
+                let truncated = frames.len() >= limit;
+                self.stack_limit = limit;
+                Update::Stack {
+                    stop_generation: trace.stop_generation,
+                    frames,
+                    truncated,
+                }
+            }
+            Err(error) => Update::Message(format!("cannot read the stack: {error}")),
         }
     }
 

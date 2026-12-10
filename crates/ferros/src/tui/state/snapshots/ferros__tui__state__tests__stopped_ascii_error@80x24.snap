@@ -16,8 +16,8 @@ expression: screen
 |                                                                              |
 +------------------------------------------------------------------------------+
 + [2 Variables] =======================++ [3 Stack] 4 Thr* 5 Bp* 6 Out 7 Con --+
-|  maybe_len  2                        ||nothing to show yet                   |
-|  weight     40                       ||                                      |
+|  maybe_len  2                        ||> 0  dx_demo::main         main.rs:206|
+|  weight     40                       ||  1  core::ops::func~  function.rs:250|
 |                                      ||                                      |
 |                                      ||                                      |
 |                                      ||                                      |

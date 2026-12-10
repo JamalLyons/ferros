@@ -11,7 +11,8 @@
 //! - A **stop** selects the stopped thread and the frame the engine selected, and refreshes
 //!   every pane. It never moves focus.
 //! - A read stamped with an earlier `stop_generation` is dropped.
-//! - Keys go to the focused pane unless they are global ([`super::keymap`]).
+//! - Keys go to the focused pane unless they are global ([`super::keymap`]). `u` and `d`
+//!   select the caller and callee frame from any pane.
 //! - A resize, zoom or `:layout` changes only where panes are drawn ([`LayoutState`]): focus,
 //!   selection and every pane's own state stay. Below the minimum size only `q`, `Ctrl-C` and
 //!   `Ctrl-L` act.
@@ -33,6 +34,7 @@ use super::msg::{Cmd, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::output::OutputPane;
 use super::panes::source::SourcePane;
+use super::panes::stack::StackPane;
 use super::panes::variables::Variables;
 use super::theme::{Role, Theme};
 
@@ -120,6 +122,7 @@ impl AppState
             panes: Panes::placeholders()
                 .with(Box::new(OutputPane::new()))
                 .with(Box::new(SourcePane::new()))
+                .with(Box::new(StackPane::new()))
                 .with(Box::new(Variables::default())),
             focus: PaneId::Source,
             layout: LayoutState::new(),
@@ -248,8 +251,29 @@ impl AppState
                 self.flow.quit = true;
                 return vec![Cmd::Quit];
             }
+            Action::Caller => return self.shift_frame(1),
+            Action::Callee => return self.shift_frame(-1),
         }
         Vec::new()
+    }
+
+    /// `u` (caller, `+1`) or `d` (callee, `-1`): select that frame of the stopped thread.
+    ///
+    /// The index changes when the driver's [`Update::Frame`]
+    /// arrives, so Source and Variables move with the stack. A step's stop selects the
+    /// engine's frame again ([`Model::stopped`]).
+    fn shift_frame(&self, delta: isize) -> Vec<Cmd>
+    {
+        if self.model.run != RunState::Stopped {
+            return Vec::new();
+        }
+        let Some(next) = self.model.selected_frame.checked_add_signed(delta) else {
+            return Vec::new();
+        };
+        if next >= self.model.frames.len() {
+            return Vec::new();
+        }
+        vec![Cmd::SelectFrame(next)]
     }
 
     /// Apply a driver report.
@@ -261,6 +285,7 @@ impl AppState
             // A read of another frame also moves the Source and Stack selection.
             Update::Frame { index, .. } if *index != self.model.selected_frame => &[Source, Variables, Stack],
             Update::Frame { .. } | Update::Children { .. } => &[Variables],
+            Update::Stack { .. } => &[Stack],
             Update::Breakpoints(_) | Update::BreakpointChanged(_) => &[Breakpoints],
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
             Update::Console(_) => &[Console],
@@ -306,6 +331,9 @@ impl AppState
                 index,
                 nodes,
             } => self.model.frame_read(stop_generation, index, nodes),
+            Update::Stack {
+                stop_generation, frames, ..
+            } => self.model.frames_read(stop_generation, frames),
             Update::Message(text) | Update::ChildrenFailed { message: text, .. } => {
                 self.message = Some(Message::info(text));
                 true

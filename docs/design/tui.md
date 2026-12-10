@@ -399,7 +399,7 @@ With option A, the TUI is platform-neutral by construction: it only sees `Contro
 
 ### How the binary starts it
 
-**Recommendation: a `--tui` flag on `ferros launch` and `ferros attach`.** Not a default: the line REPL stays the default for one release so scripts, pipes and existing muscle memory are unaffected, and the TUI becomes the default for an interactive terminal later (decision 2). `--tui` conflicts with `--batch`, `--command`, `--json` and `--terminal`, and implies `--capture-output`. When stdout or stdin is not a terminal, `--tui` fails with a clear error instead of drawing garbage. A `FERROS_TUI=1` environment variable is not added; the config file (later tier) can make the TUI the default.
+**Recommendation: a `--tui` flag on `ferros launch` and `ferros attach`.** Not a default: the line REPL stays the default for one release so scripts, pipes and existing muscle memory are unaffected, and the TUI becomes the default for an interactive terminal later (decision 2). `--tui` conflicts with `--batch`, `--json` and `--terminal`, and implies `--capture-output`. `--command` lines are a startup script: the driver runs them before the first stop is shown (`-c 'break main.rs:206' -c continue`), the first that fails is shown on the message line, and the session stays open. When stdout or stdin is not a terminal, `--tui` fails with a clear error instead of drawing garbage. A `FERROS_TUI=1` environment variable is not added; the config file (later tier) can make the TUI the default.
 
 A `ferros tui` subcommand with no program (open a binary from inside) is a later tier; it needs a launch dialog that lldb's `gui` never finished.
 

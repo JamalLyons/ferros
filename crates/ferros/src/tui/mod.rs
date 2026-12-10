@@ -15,7 +15,8 @@
 //!
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
 //! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`),
-//! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry),
+//! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
+//! output ring), `tree.rs` (the Variables value tree),
 //! `keymap.rs` (global keys), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `glyphs.rs` (Unicode and ASCII
 //! glyphs), `test_util.rs` (snapshot and style helpers).
 
@@ -37,6 +38,7 @@ mod terminal;
 #[cfg(test)]
 mod test_util;
 mod theme;
+mod tree;
 
 use std::io::{self, Write as _};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -62,11 +64,12 @@ pub const NEEDS_TERMINAL: &str = "--tui needs a terminal: stdin and stdout must 
 /// Run the TUI over a started `debugger` until the user quits, then restore the terminal,
 /// release the process (kill a launch, detach an attach) and print what that did.
 ///
-/// `started` is the start line (`launched process <pid>`). Returns `true` when nothing failed.
-pub fn run(debugger: Debugger, started: &str) -> bool
+/// `started` is the start line (`launched process <pid>`). `startup` holds the `-c` command
+/// lines the driver runs before the first stop is shown. Returns `true` when nothing failed.
+pub fn run(debugger: Debugger, started: &str, startup: Vec<String>) -> bool
 {
     let (tx, rx) = mpsc::channel();
-    let driver = match Driver::spawn(debugger, tx.clone()) {
+    let driver = match Driver::spawn_with(debugger, tx.clone(), startup) {
         Ok(driver) => driver,
         Err(error) => {
             eprintln!("error: cannot start the TUI driver: {error}");
@@ -117,6 +120,10 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, mut app: AppSt
             Some(wait) if wait.is_zero() => {
                 tui.terminal().draw(|frame| app.draw(frame))?;
                 clock.drawn(Instant::now());
+                // A pane that learned its size may need reads for its rows.
+                for cmd in app.wants() {
+                    driver.send(cmd);
+                }
                 continue;
             }
             Some(wait) => match rx.recv_timeout(wait) {

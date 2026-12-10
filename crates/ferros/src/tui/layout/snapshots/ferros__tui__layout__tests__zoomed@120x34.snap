@@ -4,7 +4,7 @@ expression: screen
 ---
  ferros    ■ STARTING
 ┏ [2 Variables] zoomed · z restores ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃nothing to show yet                                                                                                   ┃
+┃(values are shown at the first stop)                                                                                  ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃
@@ -35,4 +35,4 @@ expression: screen
 ┃                                                                                                                      ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  launched process 4242
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit
+ j/k move  l/h expand / collapse  Enter toggle  Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back

@@ -85,6 +85,7 @@ fn label(update: &Update) -> &'static str
         Update::Breakpoints(_) => "breakpoints",
         Update::Frame { .. } => "frame",
         Update::Children { .. } => "children",
+        Update::ChildrenFailed { .. } => "children-failed",
         Update::Console(_) => "console",
         Update::Message(_) => "message",
         Update::Failed(_) => "failed",
@@ -432,7 +433,7 @@ fn a_slow_request_does_not_block_the_ui_channel()
 }
 
 #[test]
-fn an_expansion_of_an_unknown_variable_is_a_message()
+fn an_expansion_of_an_unknown_variable_is_a_failed_page_with_a_message()
 {
     let (session, _mock, _image): (Session, MockBackend, RemoveOnDrop) = dwarf_session();
     let (driver, _tx, rx) = drive(session, None);
@@ -442,9 +443,96 @@ fn an_expansion_of_an_unknown_variable_is_a_message()
         start: 0,
         count: 10,
     }));
-    let Update::Message(message) = next(&rx) else {
-        panic!("a message")
+    let Update::ChildrenFailed { path, start, message } = next(&rx) else {
+        panic!("a failed page, so the pane can ask again")
     };
+    assert_eq!((path.as_str(), start), ("nope", 0));
     assert!(message.contains("cannot expand nope"), "{message}");
     drop(driver);
+}
+
+/// Startup lines (`--tui -c`) run before the first snapshot; the first that fails becomes
+/// a message ahead of it and the lines after it are skipped.
+#[test]
+fn a_failing_startup_command_becomes_a_message_before_the_first_stop()
+{
+    let (session, _mock, _image) = dwarf_session();
+    let (debugger, _) = Debugger::start(
+        session,
+        Target::Launch(LaunchSpec::new("/bin/prog")),
+        TEST_TERMINAL_SIGNALS,
+        None,
+    )
+    .expect("start");
+    let (tx, rx) = mpsc::channel();
+    let startup = ["status", "bogus-command", "break nowhere.rs:1"].map(str::to_owned).to_vec();
+    let driver = Driver::spawn_with(debugger, tx, startup).expect("spawn the driver");
+
+    let Update::Message(message) = next(&rx) else {
+        panic!("the failing line is reported first")
+    };
+    assert!(message.contains("startup command `bogus-command` failed"), "{message}");
+    assert!(message.contains("unknown command"), "{message}");
+    let Update::Stopped(snapshot) = next(&rx) else {
+        panic!("then the stop the program is in")
+    };
+    assert!(snapshot.breakpoints.is_empty(), "the line after the failure was skipped");
+    driver.quit().expect("release");
+}
+
+/// Start `session` under a driver that first runs `startup`.
+fn drive_startup(session: Session, startup: &[&str]) -> (Driver, Receiver<Msg>)
+{
+    let (debugger, _) = Debugger::start(
+        session,
+        Target::Launch(LaunchSpec::new("/bin/prog")),
+        TEST_TERMINAL_SIGNALS,
+        None,
+    )
+    .expect("start");
+    let (tx, rx) = mpsc::channel();
+    let startup = startup.iter().map(|line| (*line).to_owned()).collect();
+    let driver = Driver::spawn_with(debugger, tx, startup).expect("spawn the driver");
+    (driver, rx)
+}
+
+/// A startup `continue` that runs the program to its end shows the exit, not a stop.
+#[test]
+fn a_startup_line_that_ends_the_process_shows_the_exit()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 3 }));
+    let (driver, rx) = drive_startup(session(&mock), &["continue"]);
+    match next(&rx) {
+        Update::Exited(StopEvent::Exited { code: 3 }) => {}
+        other => panic!("expected the exit, got {other:?}"),
+    }
+    drop(driver);
+}
+
+/// `quit`, `q`, `exit` and `detach` are refused before they run: the process stays
+/// launched and stopped, and the lines after them are skipped.
+#[test]
+fn quit_and_detach_are_refused_as_startup_lines_before_they_run()
+{
+    for line in ["quit", "q", "exit", "detach"] {
+        let mock = mock();
+        let (driver, rx) = drive_startup(session(&mock), &[line, "break nowhere.rs:1"]);
+        let Update::Message(message) = next(&rx) else {
+            panic!("`{line}`: the refusal comes first")
+        };
+        assert!(message.contains(&format!("startup command `{line}` failed")), "{message}");
+        let Update::Stopped(snapshot) = next(&rx) else {
+            panic!("`{line}`: then the stop the program is still in")
+        };
+        assert!(snapshot.breakpoints.is_empty(), "`{line}`: the next line was skipped");
+        assert!(
+            !mock
+                .calls()
+                .iter()
+                .any(|call| matches!(call.kind(), MockCallKind::Kill | MockCallKind::Detach)),
+            "`{line}` released the process"
+        );
+        driver.quit().expect("release");
+    }
 }

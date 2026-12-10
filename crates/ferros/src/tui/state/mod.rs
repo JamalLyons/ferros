@@ -32,6 +32,7 @@ use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::msg::{Cmd, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::output::OutputPane;
+use super::panes::variables::Variables;
 use super::theme::{Role, Theme};
 
 /// The hint `Ctrl-C` shows while the program is stopped: it never ends ferros.
@@ -115,7 +116,9 @@ impl AppState
     {
         Self {
             model: Model::default(),
-            panes: Panes::placeholders().with(Box::new(OutputPane::new())),
+            panes: Panes::placeholders()
+                .with(Box::new(OutputPane::new()))
+                .with(Box::new(Variables::default())),
             focus: PaneId::Source,
             layout: LayoutState::new(),
             theme: Theme::color(),
@@ -140,11 +143,22 @@ impl AppState
     /// Apply one message; return the commands for the driver thread.
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd>
     {
-        let cmds = self.apply(msg);
+        let mut cmds = self.apply(msg);
         // A pane on screen now is seen: its tab loses the changed mark.
         self.layout.focused(self.focus);
         self.layout.settle(self.focus);
+        if !self.flow.quit {
+            cmds.extend(self.wants());
+        }
         cmds
+    }
+
+    /// The reads the panes need for what they show now; the event loop also asks after
+    /// each draw, when a pane knows its size.
+    pub fn wants(&mut self) -> Vec<Cmd>
+    {
+        let model = &self.model;
+        self.panes.iter_mut().flat_map(|pane| pane.wants(model)).collect()
     }
 
     /// The terminal is `size`: lay the panes out again. Focus and selection stay.
@@ -250,7 +264,11 @@ impl AppState
             Update::Console(_) => &[Console],
             _ => &[],
         };
-        let changed = self.engine_model(update);
+        let mut changed = false;
+        for pane in self.panes.iter_mut() {
+            changed |= pane.engine(&update);
+        }
+        let changed = self.engine_model(update) || changed;
         if changed {
             self.layout.changed(panes, self.focus);
         }
@@ -286,7 +304,7 @@ impl AppState
                 index,
                 nodes,
             } => self.model.frame_read(stop_generation, index, nodes),
-            Update::Message(text) => {
+            Update::Message(text) | Update::ChildrenFailed { message: text, .. } => {
                 self.message = Some(Message::info(text));
                 true
             }
@@ -310,7 +328,8 @@ impl AppState
                 self.model.output.push_log(&message);
                 true
             }
-            // Owned by panes not built yet (Console, Variables paging).
+            // The Variables pane keeps its pages itself (`Pane::engine`); the Console pane is
+            // not built yet.
             Update::Children { .. } | Update::Console(_) => false,
         }
     }

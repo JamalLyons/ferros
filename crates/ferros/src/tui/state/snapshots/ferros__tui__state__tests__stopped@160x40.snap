@@ -4,7 +4,8 @@ expression: screen
 ---
  ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
 ┏ [1 Source] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ 2 Variables ─────────────────────────────────────────────────┐
-┃nothing to show yet                                                                           ┃│nothing to show yet                                           │
+┃nothing to show yet                                                                           ┃│  maybe_len  2                                                │
+┃                                                                                              ┃│  weight     40                                               │
 ┃                                                                                              ┃│                                                              │
 ┃                                                                                              ┃│                                                              │
 ┃                                                                                              ┃│                                                              │
@@ -13,8 +14,7 @@ expression: screen
 ┃                                                                                              ┃│                                                              │
 ┃                                                                                              ┃│                                                              │
 ┃                                                                                              ┃│                                                              │
-┃                                                                                              ┃│                                                              │
-┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│usize                                                         │
 ┃                                                                                              ┃└──────────────────────────────────────────────────────────────┘
 ┃                                                                                              ┃┌ 3 Stack ─────────────────────────────────────────────────────┐
 ┃                                                                                              ┃│nothing to show yet                                           │

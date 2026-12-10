@@ -24,8 +24,10 @@
 //!
 //! A logical breakpoint set while there is no process is *pending*. Every source
 //! breakpoint is resolved again when a process is launched or attached, at its first stop,
-//! so it holds across runs; a failure leaves it pending with the reason. Address
-//! breakpoints mean nothing in another process and are deleted when the process ends.
+//! so it holds across runs; a failure leaves it pending with the reason. With a stopped
+//! process, a file or function no loaded image has is also kept pending and resolved
+//! when a library that has it loads. Address breakpoints mean nothing in another
+//! process and are deleted when the process ends.
 //!
 //! # Hit conditions
 //!
@@ -52,7 +54,7 @@
 //! In source order:
 //!
 //! - `---- Logical breakpoint types ----`: `LogicalBreakpointId`, `HitCondition`,
-//!   `LogicalBreakpoint`, `BreakpointHit`, `NO_PROCESS`.
+//!   `LogicalBreakpoint`, `BreakpointHit`, `NO_PROCESS`, `pending_until_load`.
 //! - `---- Address breakpoint table ----`: crate-internal `Session` address-table
 //!   operations (`add_address_breakpoint`, `claim_site`, `remove_address_breakpoint`,
 //!   `enable_address_breakpoint`, `disable_address_breakpoint`, `address_traps`,
@@ -234,6 +236,20 @@ pub struct BreakpointHit
 
 /// Pending reason of a breakpoint set while there is no process.
 const NO_PROCESS: &str = "the program is not running";
+
+/// The pending reason for `error` when it means only that no loaded image has the
+/// location yet: a `file:line` naming an unknown file or a function name matching
+/// nothing. A library loaded later may have it, so the breakpoint is kept pending and
+/// resolved on load. `None` for any other error.
+fn pending_until_load(error: &DebuggerError) -> Option<String>
+{
+    match error {
+        DebuggerError::SourceLookup(SourceLookupError::UnknownFile { .. } | SourceLookupError::UnknownFunction { .. }) => {
+            Some(format!("{error} in the loaded images; it may resolve when a library loads"))
+        }
+        _ => None,
+    }
+}
 
 // ---- Address breakpoint table ----
 impl Session
@@ -576,16 +592,17 @@ impl Session
     /// Add a logical breakpoint at `location` and insert a trap at each of its sites.
     ///
     /// With a stopped process the location is resolved immediately. A `file:line` location
-    /// naming a file no currently loaded image has (`SourceLookupError::UnknownFile`) is
-    /// kept pending and the dynamic image-load hook is armed so it resolves when a library
-    /// with that file loads; any other lookup error adds nothing. With no process, a source
+    /// naming a file no currently loaded image has (`SourceLookupError::UnknownFile`), or a
+    /// function name no loaded image has (`SourceLookupError::UnknownFunction`), is kept
+    /// pending and the dynamic image-load hook is armed so it resolves when a library
+    /// that has it loads; any other lookup error adds nothing. With no process, a source
     /// location is kept pending and resolved when a process is launched or attached.
     ///
     /// # Errors
     ///
     /// [`DebuggerError::NotStopped`] while running; [`DebuggerError::NotAttached`] for an
     /// address with no process; [`DebuggerError::SourceLookup`] for an ambiguous file, an
-    /// unknown or ambiguous function, or a line with no code at or after it; the main
+    /// invalid or ambiguous function name, or a line with no code at or after it; the main
     /// image's symbol-loading error; or an error inserting a trap (overlapping trap,
     /// unsupported architecture, or memory read/write failure; traps already inserted are
     /// removed).
@@ -620,10 +637,10 @@ impl Session
                     self.insert_sites(&sites)?;
                     (sites, None)
                 }
-                Err(error @ DebuggerError::SourceLookup(SourceLookupError::UnknownFile { .. })) => {
-                    (Vec::new(), Some(error.to_string()))
-                }
-                Err(error) => return Err(error),
+                Err(error) => match pending_until_load(&error) {
+                    Some(reason) => (Vec::new(), Some(reason)),
+                    None => return Err(error),
+                },
             },
             super::SessionState::NotStarted | super::SessionState::Exited => {
                 if matches!(location, BreakpointLocation::Address(_)) {
@@ -721,13 +738,15 @@ impl Session
                 let location = self.logical[index].location.clone();
                 match self.resolve_location(&location) {
                     Ok(sites) => sites,
-                    Err(error @ DebuggerError::SourceLookup(SourceLookupError::UnknownFile { .. })) => {
-                        self.logical[index].pending = Some(error.to_string());
+                    Err(error) => {
+                        let Some(reason) = pending_until_load(&error) else {
+                            return Err(error);
+                        };
+                        self.logical[index].pending = Some(reason);
                         self.logical[index].enabled = true;
                         self.sync_image_load_hook();
                         return Ok(());
                     }
-                    Err(error) => return Err(error),
                 }
             } else {
                 self.logical[index].sites.clone()
@@ -864,7 +883,7 @@ impl Session
                 Err(error) => {
                     tracing::debug!("breakpoint {} at {} stays pending: {error}", breakpoint.id.raw(), location);
                     breakpoint.sites.clear();
-                    breakpoint.pending = Some(error.to_string());
+                    breakpoint.pending = Some(pending_until_load(&error).unwrap_or_else(|| error.to_string()));
                 }
             }
         }

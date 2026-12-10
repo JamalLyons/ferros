@@ -25,6 +25,8 @@ break *<address>
 
 `<file>` is a full path or its last components, such as `main.rs` or `src/main.rs`. If the line has no code, Ferros uses the next line that has code in the same function and says which line it chose. It never slides into a later function: a line outside every function body, such as a doc comment or attribute above a `fn`, is an error. A trailing `:<column>` is accepted and ignored.
 
+A short suffix such as `src/lib.rs` also matches the files of your dependencies. When it matches your project's own files, Ferros ignores matches under the Cargo registry and git checkouts (`~/.cargo/registry`, `~/.cargo/git`, and the remapped `/cargo/registry`, `/cargo/git`, `/cargo/deps`) and the standard library (`/rustc/`, `rustlib/src/rust`). Name a dependency's file with a longer path, such as `hashbrown-0.17.1/src/lib.rs`. If the suffix still matches more than one file, the error lists the first few matches, one per line, and suggests a longer path.
+
 ### Function
 
 ```text
@@ -140,6 +142,8 @@ Addresses and thread ids differ between runs.
 Source breakpoints (`file:line` and function) survive a relaunch. After the program exits or is killed, `run` launches it again stopped at entry and resolves every source breakpoint again against the new process. Address breakpoints are deleted when the process ends, because addresses change between runs.
 
 A source breakpoint that cannot be resolved stays in the list as pending, with the reason.
+
+While the program is stopped, a `file:line` naming a file no loaded image has, or a function name no loaded image has, is not an error: the breakpoint is added as pending (`... in the loaded images; it may resolve when a library loads`) and resolves when a library that has it loads, whether a linked library dyld has not mapped yet at the entry stop or one the program `dlopen`s later.
 
 ## Memory reads hide traps
 

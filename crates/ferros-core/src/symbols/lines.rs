@@ -42,7 +42,8 @@
 //!   `crate::error` and re-exported by `symbols`).
 //! - `---- Results ----`: `LineAddresses`, `AddressLine`.
 //! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build`; `row_at`.
-//! - `---- Path rendering and normalization ----`: `render_file`, `normalize_path`.
+//! - `---- Path rendering and normalization ----`: `normalize_path`, `is_dependency_source`,
+//!   `render_file`.
 //! - `---- impl BinaryImage ----`: `line_index`, `skipped_debug_info`, `line_addresses`,
 //!   `line_at_address`, `statement_at_address`; then the skip helpers `merge_skipped`,
 //!   `warn_skipped`.
@@ -369,6 +370,14 @@ impl LineIndex
             if !absolute && have.ends_with(&wanted) {
                 candidates.insert(file as u32);
             }
+        }
+        // Issue #772: a short suffix (`src/lib.rs`) also matches every dependency's file;
+        // the program's own files win when any matches.
+        if candidates
+            .iter()
+            .any(|&file| !is_dependency_source(&self.files[file as usize]))
+        {
+            candidates.retain(|&file| !is_dependency_source(&self.files[file as usize]));
         }
         let mut found = candidates.iter();
         match (found.next(), found.next()) {
@@ -721,6 +730,24 @@ pub(crate) fn normalize_path(path: &str) -> String
     if path.starts_with('/') { format!("/{joined}") } else { joined }
 }
 
+/// Whether a normalized source path is a dependency's rather than the program's own: a
+/// file Cargo unpacked from a registry or git source (`.cargo/registry/`, `.cargo/git/`
+/// under any directory, or the remapped `/cargo/registry/`, `/cargo/git/` and
+/// `/cargo/deps/`), the standard library's (`/rustc/<hash>/` or a `rustlib/src/rust/`
+/// checkout). A short `file:line` suffix prefers the program's own files over these
+/// (issue #772). A `CARGO_HOME` with another name is not recognized.
+pub(crate) fn is_dependency_source(path: &str) -> bool
+{
+    let parts = components(path);
+    let rooted = path.starts_with('/');
+    (rooted && parts.first() == Some(&"rustc"))
+        || (rooted && parts.first() == Some(&"cargo") && matches!(parts.get(1), Some(&("registry" | "git" | "deps"))))
+        || parts
+            .windows(2)
+            .any(|pair| pair[0] == ".cargo" && matches!(pair[1], "registry" | "git"))
+        || parts.windows(3).any(|triple| triple == ["rustlib", "src", "rust"])
+}
+
 /// Render a line-program file entry for both frame and source lookups.
 pub(super) fn render_file(
     dwarf: &OwnedDwarf,
@@ -817,7 +844,9 @@ impl BinaryImage
     /// `file` matches a DWARF source path on path-component boundaries: `symbols.rs`,
     /// `fixtures/symbols.rs` and `src/main.rs` match any path ending in those components,
     /// and `os.rs` does not match `macos.rs`. An absolute `file` must equal the full path.
-    /// If more than one distinct path matches, the lookup fails with
+    /// When a suffix matches both the program's own files and dependency sources (Cargo
+    /// registry and git checkouts, the standard library), only the program's own count. If
+    /// more than one distinct path is left, the lookup fails with
     /// [`SourceLookupError::AmbiguousFile`].
     ///
     /// When `line` has no code, the nearest following line of the same file that has code
@@ -1445,6 +1474,51 @@ mod tests
                 candidates: vec!["/w/a/src/main.rs".into(), "/w/b/src/main.rs".into()],
             })
         );
+    }
+
+    /// Issue #772: a suffix matching the program's own file and dependency sources picks
+    /// the program's own; among dependency sources alone it stays ambiguous.
+    #[test]
+    fn a_short_suffix_prefers_the_programs_own_file_over_dependency_sources()
+    {
+        let index = index(&[
+            "/Users/me/.cargo/registry/src/index.crates.io-1/hashbrown-0.17.1/src/lib.rs",
+            "/cargo/deps/compact_str-0.10.0/src/lib.rs",
+            "/rustc/abc/library/core/src/lib.rs",
+            "/Users/me/app/src/lib.rs",
+            "/Users/me/.cargo/registry/src/index.crates.io-1/a-1.0.0/src/mod.rs",
+            "/Users/me/.cargo/git/checkouts/b-123/src/mod.rs",
+        ]);
+        assert_eq!(index.resolve_file("src/lib.rs"), Ok(3));
+        assert_eq!(index.resolve_file("lib.rs"), Ok(3));
+        assert_eq!(index.resolve_file("hashbrown-0.17.1/src/lib.rs"), Ok(0));
+        assert!(
+            matches!(index.resolve_file("mod.rs"), Err(SourceLookupError::AmbiguousFile { ref candidates, .. }) if candidates.len() == 2)
+        );
+    }
+
+    #[test]
+    fn dependency_sources_are_recognized_by_path()
+    {
+        for path in [
+            "/Users/me/.cargo/registry/src/index.crates.io-1/serde-1.0.0/src/lib.rs",
+            "/home/ci/.cargo/git/checkouts/x-1/src/lib.rs",
+            "/cargo/registry/src/index.crates.io-1/serde-1.0.0/src/lib.rs",
+            "/cargo/deps/hashbrown-0.17.1/src/lib.rs",
+            "/rustc/0123abc/library/std/src/lib.rs",
+            "/Users/me/.rustup/toolchains/stable/lib/rustlib/src/rust/library/core/src/lib.rs",
+        ] {
+            assert!(is_dependency_source(path), "{path}");
+        }
+        for path in [
+            "/Users/me/app/src/lib.rs",
+            "/Users/me/cargo/src/lib.rs",
+            "src/lib.rs",
+            "/w/registry/src/lib.rs",
+            "/work/rustc/src/lib.rs",
+        ] {
+            assert!(!is_dependency_source(path), "{path}");
+        }
     }
 
     /// Issue #766: a line's canonical address is its first `is_stmt` row in each function

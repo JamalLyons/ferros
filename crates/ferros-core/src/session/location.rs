@@ -16,7 +16,9 @@
 //! Matches in several images are one result, by the rules of a single image: a query that
 //! matches two different source files, or two different function paths, across images is
 //! ambiguous (unless one of the paths is the whole function name), and the error lists
-//! every candidate. One file or function path found in several images resolves in the main
+//! the candidates. A file suffix that matches both the program's own sources and
+//! dependency sources (Cargo registry and git checkouts, the standard library) resolves
+//! among the program's own alone, per image and across images. One file or function path found in several images resolves in the main
 //! executable alone when it is one of them: a library's copy of the program's code (a
 //! statically linked `std`, a source file compiled into both) does not add sites to a
 //! breakpoint the program already resolves, so what resolves in the main executable is
@@ -50,7 +52,7 @@ use std::sync::Arc;
 use super::Session;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::functions::normalized_path;
-use crate::symbols::lines::normalize_path;
+use crate::symbols::lines::{is_dependency_source, normalize_path};
 use crate::symbols::{BinaryImage, LineAddresses, SourceLookupError, SymbolFrame};
 use crate::types::Address;
 
@@ -290,7 +292,8 @@ impl Session
 /// image with its library path, as [`BinaryImage::line_addresses`] finds them in one.
 ///
 /// The images are one search: `file` must name one source path across them all; two
-/// different paths are [`SourceLookupError::AmbiguousFile`], like two in one image. The
+/// different paths are [`SourceLookupError::AmbiguousFile`], like two in one image, except
+/// that dependency sources drop out when one of the paths is the program's own. The
 /// path's sites are the main executable's when it has the path, else those of every
 /// library that has it. An
 /// image where `file` names no path is skipped, and so is a library whose debug info cannot
@@ -323,6 +326,19 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
             }
             Err(error) if image.library.is_none() => return Err(error.into()),
             Err(error) => skip_library(image, &error),
+        }
+    }
+    // Issue #772: across images too, the program's own files win over dependency sources.
+    if paths.len() > 1 && paths.iter().any(|path| !is_dependency_source(path)) {
+        paths.retain(|path| !is_dependency_source(path));
+        found.retain(|(_, addresses)| !is_dependency_source(&addresses.file));
+        if let Some(
+            SourceLookupError::NoCodeAtOrAfterLine { file: path, .. }
+            | SourceLookupError::NoCodeInEnclosingFunction { file: path, .. },
+        ) = &no_code
+            && is_dependency_source(path)
+        {
+            no_code = None;
         }
     }
     if paths.len() > 1 {

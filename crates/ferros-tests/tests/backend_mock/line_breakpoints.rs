@@ -445,3 +445,63 @@ fn a_file_name_two_images_spell_differently_is_ambiguous()
     assert_eq!(site.address, TWO_IMAGES_LIBRARY + 0x1000);
     assert!(site.image.is_some(), "{site:?}");
 }
+
+#[test]
+fn a_short_suffix_prefers_the_programs_own_file_over_a_dependency_source()
+{
+    // Issue #772: `src/lib.rs` names the program's own `/src/app/src/lib.rs` and a Cargo
+    // registry dependency's `src/lib.rs`, in either image. The program's own file wins; the
+    // dependency's is still reachable by a longer suffix.
+    const DEPENDENCY: &str = "/Users/me/.cargo/registry/src/index.crates.io-1/dep-1.0.0/src/lib.rs";
+
+    let (mut session, _files, _) = main_and_library("ferros-mock-772-own-in-main", "app/src/lib.rs", DEPENDENCY);
+    let id = session
+        .set_breakpoint(BreakpointLocation::Line {
+            file: "src/lib.rs".into(),
+            line: 3,
+        })
+        .expect("the program's own file");
+    let sites = &session
+        .breakpoints()
+        .iter()
+        .find(|breakpoint| breakpoint.id == id)
+        .expect("the logical breakpoint")
+        .sites;
+    assert_eq!(sites.len(), 1, "{sites:?}");
+    assert_eq!(sites[0].address, TWO_IMAGES_EXECUTABLE + 0x1000);
+    assert_eq!(sites[0].image, None);
+
+    let id = session
+        .set_breakpoint(BreakpointLocation::Line {
+            file: "dep-1.0.0/src/lib.rs".into(),
+            line: 3,
+        })
+        .expect("the dependency's file by a longer suffix");
+    let site = &session
+        .breakpoints()
+        .iter()
+        .find(|breakpoint| breakpoint.id == id)
+        .expect("the logical breakpoint")
+        .sites[0];
+    assert_eq!(site.address, TWO_IMAGES_LIBRARY + 0x1000);
+
+    // The program's own file in a library and a dependency's in the main executable: the
+    // library's own file still wins.
+    let (mut session, _files, library_path) =
+        main_and_library("ferros-mock-772-own-in-library", DEPENDENCY, "app/src/lib.rs");
+    let id = session
+        .set_breakpoint(BreakpointLocation::Line {
+            file: "src/lib.rs".into(),
+            line: 3,
+        })
+        .expect("the program's own file in the library");
+    let sites = &session
+        .breakpoints()
+        .iter()
+        .find(|breakpoint| breakpoint.id == id)
+        .expect("the logical breakpoint")
+        .sites;
+    assert_eq!(sites.len(), 1, "{sites:?}");
+    assert_eq!(sites[0].address, TWO_IMAGES_LIBRARY + 0x1000);
+    assert_eq!(sites[0].image.as_deref(), Some(library_path.as_path()));
+}

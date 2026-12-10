@@ -261,30 +261,35 @@ fn line_between_functions_is_rejected()
     });
 }
 
-/// Unknown and ambiguous files and functions keep their `SourceLookupError` variant (with
-/// an unknown `file:line` kept pending for libraries loaded later, #706), add no bad
-/// traps, and leave the session usable. AC4, AC7.
+/// Ambiguous files and functions keep their `SourceLookupError` variant, add no bad
+/// traps, and leave the session usable; an unknown `file:line` (#706) or function (#774)
+/// is kept pending for libraries loaded later, with a reason that says so. AC4, AC7.
 #[test]
 fn lookup_errors_are_typed_and_leave_the_session_usable()
 {
     harness::run(|t| {
         let fixture = fixture!("symbols");
         let mut d = t.launch(&fixture);
-        // Issue #706: a `file:line` naming a file no loaded image has stays pending.
-        let pending_id = d
-            .set_breakpoint(BreakpointLocation::Line {
+        let unknown = vec![
+            BreakpointLocation::Line {
                 file: "no_such_file.rs".into(),
                 line: 1,
-            })
-            .expect("unknown file stays pending");
-        let pending_bp = d
-            .breakpoints()
-            .iter()
-            .find(|bp| bp.id == pending_id)
-            .expect("pending breakpoint");
-        assert!(pending_bp.pending.is_some(), "{pending_bp:?}");
-        assert!(pending_bp.sites.is_empty(), "{pending_bp:?}");
-        d.delete_breakpoint(pending_id).expect("delete pending breakpoint");
+            },
+            function("no_such_function"),
+        ];
+        for location in unknown {
+            let shown = location.to_string();
+            let pending_id = d.set_breakpoint(location).expect("unknown location stays pending");
+            let pending_bp = d
+                .breakpoints()
+                .iter()
+                .find(|bp| bp.id == pending_id)
+                .expect("pending breakpoint");
+            let reason = pending_bp.pending.as_deref().unwrap_or_default();
+            assert!(reason.contains("when a library loads"), "{shown}: {pending_bp:?}");
+            assert!(pending_bp.sites.is_empty(), "{shown}: {pending_bp:?}");
+            d.delete_breakpoint(pending_id).expect("delete pending breakpoint");
+        }
 
         let cases: Vec<(BreakpointLocation, IsExpected)> = vec![
             (
@@ -301,9 +306,6 @@ fn lookup_errors_are_typed_and_leave_the_session_usable()
                 },
                 |error| matches!(error, SourceLookupError::NoCodeAtOrAfterLine { .. }),
             ),
-            (function("no_such_function"), |error| {
-                matches!(error, SourceLookupError::UnknownFunction { .. })
-            }),
             (function("twin"), |error| {
                 matches!(error, SourceLookupError::AmbiguousFunction { .. })
             }),
@@ -493,7 +495,7 @@ where
 
 /// One batch transcript through the `ferros` binary: a `file:line` breakpoint set before
 /// `run`, a function breakpoint, a stop banner with the location and the source text, a
-/// list, disable, an unknown function, and delete. AC1, AC4, AC5.
+/// list, disable, an unknown function (kept pending, #774), and delete. AC1, AC4, AC5.
 #[test]
 fn batch_transcript_with_source_breakpoints()
 {
@@ -519,8 +521,9 @@ fn batch_transcript_with_source_breakpoints()
         ];
         let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
         let run = transcript::launch_batch(&tag, &fixture, &[], &commands);
-        assert_eq!(run.status.code(), Some(1), "{run:?}");
-        assert_eq!(run.stderr, "error: no function matching `no_such_function`\n", "{run:?}");
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stderr, "", "{run:?}");
+        let pending = "no function matching `no_such_function` in the loaded images; it may resolve when a library loads";
 
         let level_b = qualified(&fixture, "level_b");
         let level_c = qualified(&fixture, "level_c");
@@ -533,11 +536,14 @@ fn batch_transcript_with_source_breakpoints()
             "(ferros) break level_c".to_owned(),
             format!("breakpoint 2 at 0x<hex>: {level_c} at {file}:{in_c}"),
             "(ferros) break no_such_function".to_owned(),
+            format!("breakpoint 3 at no_such_function (pending: {pending})"),
             "(ferros) breakpoints".to_owned(),
             format!("1 nested_calls.rs:{in_b} enabled hits=0"),
             format!("  0x<hex>: {level_b} at {file}:{in_b}"),
             "2 level_c enabled hits=0".to_owned(),
             format!("  0x<hex>: {level_c} at {file}:{in_c}"),
+            "3 no_such_function enabled hits=0".to_owned(),
+            format!("  pending: {pending}"),
             "(ferros) run".to_owned(),
             "stopped: breakpoint 1 at 0x<hex> (thread <tid>)".to_owned(),
             format!("  {level_b} at {file}:{in_b}"),
@@ -553,6 +559,8 @@ fn batch_transcript_with_source_breakpoints()
             "(ferros) breakpoints".to_owned(),
             format!("1 nested_calls.rs:{in_b} disabled hits=1"),
             format!("  0x<hex>: {level_b} at {file}:{in_b}"),
+            "3 no_such_function enabled hits=0".to_owned(),
+            format!("  pending: {pending}"),
             "killed process <pid>".to_owned(),
         ]
         .into_iter()

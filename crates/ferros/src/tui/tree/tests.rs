@@ -222,3 +222,25 @@ fn ancestors_name_the_rows_that_hold_a_row()
     roots.truncate(1);
     assert_eq!(tree.ancestors(&roots, 9), Vec::<usize>::new(), "past the end");
 }
+
+/// A failed page read is not asked again on every draw, and is asked again once the node
+/// is closed and opened, or at the next stop.
+#[test]
+fn a_failed_page_is_asked_again_only_after_a_reopen_or_a_stop()
+{
+    let roots = value_nodes();
+    let mut tree = Tree::default();
+    tree.stopped(1);
+    tree.expand("point");
+    assert_eq!(tree.requests(&roots, 0, 10).len(), 1);
+    assert!(tree.failed("point", 0));
+    assert_eq!(tree.requests(&roots, 0, 10), [], "not retried on the next draw");
+
+    tree.collapse("point");
+    tree.expand("point");
+    assert_eq!(tree.requests(&roots, 0, 10).len(), 1, "asked again after a reopen");
+    assert!(tree.failed("point", 0));
+    tree.stopped(2);
+    assert_eq!(tree.requests(&roots, 0, 10).len(), 1, "asked again at the next stop");
+    assert!(!tree.failed("other", 0), "a failure for a page never asked for is ignored");
+}

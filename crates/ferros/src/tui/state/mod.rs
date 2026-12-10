@@ -304,7 +304,7 @@ impl AppState
                 index,
                 nodes,
             } => self.model.frame_read(stop_generation, index, nodes),
-            Update::Message(text) => {
+            Update::Message(text) | Update::ChildrenFailed { message: text, .. } => {
                 self.message = Some(Message::info(text));
                 true
             }

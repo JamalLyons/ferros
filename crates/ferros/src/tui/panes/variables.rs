@@ -298,6 +298,7 @@ impl Pane for Variables
                 true
             }
             Update::Frame { stop_generation, .. } => self.tree.frame(*stop_generation),
+            Update::ChildrenFailed { path, start, .. } => self.tree.failed(path, *start),
             Update::Children {
                 stop_generation,
                 path,

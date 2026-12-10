@@ -187,8 +187,11 @@ impl Serve
     /// then release the process.
     fn run(mut self, startup: &[String], wakes: &Receiver<Wake>) -> ferros_core::Result<Quit>
     {
-        let event = self.startup(startup);
-        self.stopped(event);
+        match self.startup(startup) {
+            // A startup line ended the process: there is no stop to read.
+            Some(event) if event.is_terminal() => self.send(Update::Exited(event)),
+            event => self.stopped(event),
+        }
         loop {
             self.pending.store(false, Ordering::Release);
             self.pump();
@@ -218,6 +221,14 @@ impl Serve
         let mut jobs = NoJobControl;
         let (mut out, mut err) = (io::sink(), io::sink());
         for line in lines {
+            // These end the session or give the process up; reject them before they run.
+            let verb = line.split_whitespace().next().unwrap_or_default();
+            if matches!(verb, "quit" | "q" | "exit" | "detach") {
+                self.send(Update::Message(format!(
+                    "startup command `{line}` failed: `{verb}` is not a startup command"
+                )));
+                break;
+            }
             let mut ctx = Ctx {
                 debugger: &mut self.debugger,
                 out: &mut out,
@@ -230,7 +241,6 @@ impl Serve
             };
             let failed = match repl::run_line(&mut ctx, line) {
                 Some(Ran { result: Err(error), .. }) => Some(error.to_string()),
-                _ if ctx.quit => Some("quitting is not a startup command".to_owned()),
                 _ => None,
             };
             if let Some(error) = failed {
@@ -388,7 +398,11 @@ impl Serve
     /// so an expansion can be asked again after a step.
     fn expand(&self, path: String, start: usize, count: usize) -> Update
     {
-        let fail = |error: &dyn std::fmt::Display| Update::Message(format!("cannot expand {path}: {error}"));
+        let fail = |error: &dyn std::fmt::Display| Update::ChildrenFailed {
+            path: path.clone(),
+            start,
+            message: format!("cannot expand {path}: {error}"),
+        };
         let Some(thread) = self.thread else {
             return fail(&"no thread is selected");
         };

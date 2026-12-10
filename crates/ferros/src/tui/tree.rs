@@ -16,7 +16,7 @@
 //!   from each open node's child count, so a `Vec` of a million elements is a million rows
 //!   that cost nothing until they are on screen ([`Tree::rows`] builds only a window).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use ferros_controller::{ChildKind, ValueChildren, ValueNode};
 
@@ -41,6 +41,9 @@ pub struct Tree
     /// Pages asked for and not answered in this stop, by (path, start), with the kind of
     /// children they hold.
     requested: HashMap<(String, usize), ChildKind>,
+    /// Pages whose read failed in this stop, by (path, start). Not asked for again until
+    /// the next stop or until that node is closed and opened again.
+    failed: HashSet<(String, usize)>,
 }
 
 /// The loaded pages of one node: each page's start and its children with their paths.
@@ -164,6 +167,7 @@ impl Tree
         self.generation = generation;
         self.loaded.clear();
         self.requested.clear();
+        self.failed.clear();
     }
 
     /// Another frame's values of stop `generation` are shown: drop every page. Returns
@@ -175,6 +179,7 @@ impl Tree
         }
         self.loaded.clear();
         self.requested.clear();
+        self.failed.clear();
         true
     }
 
@@ -206,6 +211,18 @@ impl Tree
         true
     }
 
+    /// A page read that failed. It is not asked for again (each draw would retry it) until
+    /// the next stop or until the node is closed and opened again.
+    pub fn failed(&mut self, path: &str, start: usize) -> bool
+    {
+        let key = (path.to_owned(), start);
+        let asked = self.requested.remove(&key).is_some();
+        if asked {
+            self.failed.insert(key);
+        }
+        asked
+    }
+
     /// Whether the node at `path` is open.
     #[cfg(test)]
     #[must_use]
@@ -223,6 +240,7 @@ impl Tree
     /// Close the node at `path`. Returns whether it was open.
     pub fn collapse(&mut self, path: &str) -> bool
     {
+        self.failed.retain(|(failed, _)| failed != path);
         self.expanded.remove(path)
     }
 
@@ -353,7 +371,8 @@ impl Tree
             };
             let start = index / PAGE * PAGE;
             let answered = self.loaded.get(path).is_some_and(|pages| pages.has(start));
-            let asked = self.requested.contains_key(&(path.to_owned(), start));
+            let key = (path.to_owned(), start);
+            let asked = self.requested.contains_key(&key) || self.failed.contains(&key);
             let listed = wanted.iter().any(|(p, s, _)| p == path && *s == start);
             if !answered && !asked && !listed {
                 wanted.push((path.to_owned(), start, kind));

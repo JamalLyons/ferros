@@ -235,6 +235,32 @@ fn line_without_code_reports_the_line_used()
     });
 }
 
+/// Issue #785: a breakpoint on the doc comment above `after_doc_comment` (a line between
+/// functions) fails with `NoCodeInEnclosingFunction` and adds no trap, instead of sliding
+/// into the function below.
+#[test]
+fn line_between_functions_is_rejected()
+{
+    harness::run(|t| {
+        let fixture = fixture!("symbols");
+        let mut d = t.launch(&fixture);
+        let doc = fixture.marker_line("in_after_doc_comment") - 4;
+        let result = d.set_breakpoint(BreakpointLocation::Line {
+            file: source_name(&fixture),
+            line: doc,
+        });
+        assert!(
+            matches!(
+                result,
+                Err(DebuggerError::SourceLookup(SourceLookupError::NoCodeInEnclosingFunction { line, .. })) if line == doc
+            ),
+            "{result:?}"
+        );
+        assert_eq!(d.breakpoints().len(), 0);
+        assert_eq!(d.address_traps().len(), 0);
+    });
+}
+
 /// Ambiguous files and functions keep their `SourceLookupError` variant, add no bad
 /// traps, and leave the session usable; an unknown `file:line` (#706) or function (#774)
 /// is kept pending for libraries loaded later, with a reason that says so. AC4, AC7.

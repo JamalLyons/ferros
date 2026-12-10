@@ -345,6 +345,49 @@ fn line_without_code_resolves_to_next_line_with_code()
     assert_eq!(found.addresses, direct.addresses);
 }
 
+/// Issue #785: a line between functions (the doc comment and attribute above
+/// `after_doc_comment`) has no code, and the lookup does not slide into the function below
+/// it; a line with no code inside that function (its `{` line) still slides to the body.
+#[test]
+fn line_between_functions_does_not_slide_into_the_next_function()
+{
+    let fixture = fixture!("symbols");
+    let image = load(&fixture);
+    let body = fixture.marker_line("in_after_doc_comment");
+    let text = source(&fixture);
+    let line_text = |line: u32| {
+        text.lines()
+            .nth(usize::try_from(line - 1).expect("line"))
+            .expect("line")
+            .trim()
+            .to_owned()
+    };
+    let doc = body - 4;
+    let attribute = body - 3;
+    assert!(line_text(doc).starts_with("///"), "{:?}", line_text(doc));
+    assert!(line_text(attribute).starts_with("#["), "{:?}", line_text(attribute));
+    assert_eq!(line_text(body - 1), "{");
+
+    for line in [doc, attribute] {
+        let found = image.line_addresses("fixtures/symbols.rs", line);
+        let Err(SourceLookupError::NoCodeInEnclosingFunction { file, line: requested }) = &found else {
+            panic!("line {line} must not slide into `after_doc_comment`: {found:?}");
+        };
+        assert!(file.ends_with("fixtures/symbols.rs"), "{file}");
+        assert_eq!(*requested, line);
+    }
+
+    let brace = image.line_addresses("fixtures/symbols.rs", body - 1).expect("`{` line");
+    assert!(brace.line < body + 1, "the `{{` line slides within its function: {brace:?}");
+    assert!(
+        brace
+            .addresses
+            .iter()
+            .all(|&address| in_function(&image, address, "after_doc_comment")),
+        "{brace:?}"
+    );
+}
+
 #[test]
 fn path_queries_match_on_component_boundaries()
 {

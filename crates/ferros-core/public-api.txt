@@ -1859,6 +1859,9 @@ pub ferros_core::symbols::SourceLookupError::NoCodeAtOrAfterLine
 pub ferros_core::symbols::SourceLookupError::NoCodeAtOrAfterLine::file: alloc::string::String
 pub ferros_core::symbols::SourceLookupError::NoCodeAtOrAfterLine::last_line: u32
 pub ferros_core::symbols::SourceLookupError::NoCodeAtOrAfterLine::line: u32
+pub ferros_core::symbols::SourceLookupError::NoCodeInEnclosingFunction
+pub ferros_core::symbols::SourceLookupError::NoCodeInEnclosingFunction::file: alloc::string::String
+pub ferros_core::symbols::SourceLookupError::NoCodeInEnclosingFunction::line: u32
 pub ferros_core::symbols::SourceLookupError::UnknownFile
 pub ferros_core::symbols::SourceLookupError::UnknownFile::query: alloc::string::String
 pub ferros_core::symbols::SourceLookupError::UnknownFunction

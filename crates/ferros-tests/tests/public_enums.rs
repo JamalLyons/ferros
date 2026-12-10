@@ -69,6 +69,7 @@ fn lookup_name(error: &SourceLookupError) -> &'static str
         SourceLookupError::UnknownFile { .. } => "unknown_file",
         SourceLookupError::AmbiguousFile { .. } => "ambiguous_file",
         SourceLookupError::NoCodeAtOrAfterLine { .. } => "no_code_at_or_after_line",
+        SourceLookupError::NoCodeInEnclosingFunction { .. } => "no_code_in_enclosing_function",
         SourceLookupError::InvalidFunctionName { .. } => "invalid_function_name",
         SourceLookupError::UnknownFunction { .. } => "unknown_function",
         SourceLookupError::AmbiguousFunction { .. } => "ambiguous_function",

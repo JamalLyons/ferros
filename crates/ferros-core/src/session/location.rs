@@ -297,8 +297,9 @@ impl Session
 /// path's sites are the main executable's when it has the path, else those of every
 /// library that has it. An
 /// image where `file` names no path is skipped, and so is a library whose debug info cannot
-/// be read. When no image has code at or after `line`, the first such image's
-/// [`SourceLookupError::NoCodeAtOrAfterLine`] is returned.
+/// be read. When no image has code for `line`, the first such image's
+/// [`SourceLookupError::NoCodeAtOrAfterLine`] or
+/// [`SourceLookupError::NoCodeInEnclosingFunction`] is returned.
 fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec<(Option<PathBuf>, LineAddresses)>>
 {
     let mut found = Vec::new();
@@ -312,17 +313,16 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
             }
             Err(SourceLookupError::UnknownFile { .. }) => {}
             Err(SourceLookupError::AmbiguousFile { candidates, .. }) => paths.extend(candidates),
-            Err(SourceLookupError::NoCodeAtOrAfterLine {
-                file: path,
-                line,
-                last_line,
-            }) => {
-                paths.insert(path.clone());
-                no_code.get_or_insert(SourceLookupError::NoCodeAtOrAfterLine {
-                    file: path,
-                    line,
-                    last_line,
-                });
+            Err(
+                error
+                @ (SourceLookupError::NoCodeAtOrAfterLine { .. } | SourceLookupError::NoCodeInEnclosingFunction { .. }),
+            ) => {
+                if let SourceLookupError::NoCodeAtOrAfterLine { file: path, .. }
+                | SourceLookupError::NoCodeInEnclosingFunction { file: path, .. } = &error
+                {
+                    paths.insert(path.clone());
+                }
+                no_code.get_or_insert(error);
             }
             Err(error) if image.library.is_none() => return Err(error.into()),
             Err(error) => skip_library(image, &error),
@@ -332,7 +332,10 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
     if paths.len() > 1 && paths.iter().any(|path| !is_dependency_source(path)) {
         paths.retain(|path| !is_dependency_source(path));
         found.retain(|(_, addresses)| !is_dependency_source(&addresses.file));
-        if let Some(SourceLookupError::NoCodeAtOrAfterLine { file: path, .. }) = &no_code
+        if let Some(
+            SourceLookupError::NoCodeAtOrAfterLine { file: path, .. }
+            | SourceLookupError::NoCodeInEnclosingFunction { file: path, .. },
+        ) = &no_code
             && is_dependency_source(path)
         {
             no_code = None;

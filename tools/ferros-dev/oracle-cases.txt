@@ -172,6 +172,7 @@ symbols before_gap
 symbols call_inline_child
 symbols call_inlined_first
 symbols call_inlined_second
+symbols in_after_doc_comment
 symbols in_generic
 symbols in_inline_child
 symbols in_inlined

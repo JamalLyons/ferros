@@ -23,7 +23,7 @@ break *<address>
 (ferros) break main.rs:9
 ```
 
-`<file>` is a full path or its last components, such as `main.rs` or `src/main.rs`. If the line has no code, Ferros uses the next line that has code and says which line it chose. A trailing `:<column>` is accepted and ignored.
+`<file>` is a full path or its last components, such as `main.rs` or `src/main.rs`. If the line has no code, Ferros uses the next line that has code in the same function and says which line it chose. It never slides into a later function: a line outside every function body, such as a doc comment or attribute above a `fn`, is an error. A trailing `:<column>` is accepted and ignored.
 
 A short suffix such as `src/lib.rs` also matches the files of your dependencies. When it matches your project's own files, Ferros ignores matches under the Cargo registry and git checkouts (`~/.cargo/registry`, `~/.cargo/git`, and the remapped `/cargo/registry`, `/cargo/git`, `/cargo/deps`) and the standard library (`/rustc/`, `rustlib/src/rust`). Name a dependency's file with a longer path, such as `hashbrown-0.17.1/src/lib.rs`. If the suffix still matches more than one file, the error lists the first few matches, one per line, and suggests a longer path.
 

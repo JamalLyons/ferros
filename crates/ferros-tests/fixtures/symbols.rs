@@ -8,6 +8,8 @@
 //! - `shapes::area` (inside a module)
 //! - `always_inlined` (`#[inline(always)]`; inlined into `main` at two call sites)
 //! - `with_gap` (a comment-only line between two code lines, just before `after_gap`)
+//! - `after_doc_comment` (the doc comment four lines above `in_after_doc_comment` lies
+//!   between functions: a lookup there must not slide into the function, issue #785)
 //! - `left::twin`, `right::twin` (same function name, each in its own `twin.rs`, so both
 //!   the name `twin` and the file `twin.rs` are ambiguous)
 //!
@@ -20,6 +22,7 @@
 //! - `call_inlined_first`, `call_inlined_second` (the two calls of `always_inlined`)
 //! - `before_gap`
 //! - `after_gap`
+//! - `in_after_doc_comment`
 
 #[inline(never)]
 fn generic_identity<T: Copy>(value: T) -> T
@@ -91,6 +94,13 @@ fn with_gap(value: u64) -> u64
     std::hint::black_box(first.wrapping_add(1)) // BREAK: after_gap
 }
 
+/// A doc comment between functions: no function contains this line.
+#[inline(never)]
+fn after_doc_comment(value: u64) -> u64
+{
+    std::hint::black_box(value.wrapping_mul(3)) // BREAK: in_after_doc_comment
+}
+
 fn main()
 {
     let wide = generic_identity(std::hint::black_box(1_u64));
@@ -103,7 +113,7 @@ fn main()
     let first = always_inlined(std::hint::black_box(10)); // BREAK: call_inlined_first
     let second = always_inlined(std::hint::black_box(first)); // BREAK: call_inlined_second
     let gap = with_gap(5);
-    let through_inline = always_inlined_call(gap);
+    let through_inline = always_inlined_call(after_doc_comment(gap));
     let twins = left::twin(6).wrapping_add(right::twin(7));
     let total = wide
         .wrapping_add(u64::from(narrow))

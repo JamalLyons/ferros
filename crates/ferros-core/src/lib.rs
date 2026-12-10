@@ -159,7 +159,8 @@ pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointSt
 pub use error::{DebuggerError, Result};
 pub use session::{
     BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, HitCondition, LogicalBreakpoint,
-    LogicalBreakpointId, LogpointMessage, ProcessOwnership, SIGKILL, Session, SessionState, SourcePosition,
+    LogicalBreakpointId, LogpointMessage, ProcessOwnership, ResolvedLocation, SIGKILL, Session, SessionState,
+    SourcePosition,
 };
 pub use symbols::{SymbolCache, SymbolFrame, Symbolication};
 pub use types::{

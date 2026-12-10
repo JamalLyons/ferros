@@ -21,7 +21,7 @@ use ferros_core::Symbolication;
 use ferros_core::backend::{DetachMode, LoadedImage, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{
-    BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session, SourcePosition,
+    BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, ResolvedLocation, Session, SourcePosition,
 };
 use ferros_core::types::{Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
@@ -767,6 +767,22 @@ impl Requester
     {
         match self.request(Request::Breakpoints)? {
             Response::Breakpoints(breakpoints) => Ok(breakpoints),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Where a breakpoint at `location` would land, without setting one
+    /// ([`Request::ResolveLocation`]): the sites [`set_breakpoint`](Self::set_breakpoint)
+    /// would set (a `file:line` without code reports the line it slides to), or the reason
+    /// it would be pending. No breakpoint changes.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, as [`Session::preview_location`] gives it.
+    pub fn resolve_location(&self, location: BreakpointLocation) -> Result<ResolvedLocation>
+    {
+        match self.request(Request::ResolveLocation(location))? {
+            Response::ResolvedLocation(resolved) => Ok(resolved),
             other => Err(unexpected(&other)),
         }
     }

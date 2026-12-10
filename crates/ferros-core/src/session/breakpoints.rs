@@ -235,13 +235,13 @@ pub struct BreakpointHit
 }
 
 /// Pending reason of a breakpoint set while there is no process.
-const NO_PROCESS: &str = "the program is not running";
+pub(super) const NO_PROCESS: &str = "the program is not running";
 
 /// The pending reason for `error` when it means only that no loaded image has the
 /// location yet: a `file:line` naming an unknown file or a function name matching
 /// nothing. A library loaded later may have it, so the breakpoint is kept pending and
 /// resolved on load. `None` for any other error.
-fn pending_until_load(error: &DebuggerError) -> Option<String>
+pub(super) fn pending_until_load(error: &DebuggerError) -> Option<String>
 {
     match error {
         DebuggerError::SourceLookup(SourceLookupError::UnknownFile { .. } | SourceLookupError::UnknownFunction { .. }) => {

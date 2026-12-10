@@ -26,7 +26,7 @@ use ferros_core::error::DebuggerError;
 use ferros_core::session::Session;
 use ferros_core::session::{
     BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, ProcessOwnership,
-    SessionState, SourcePosition,
+    ResolvedLocation, SessionState, SourcePosition,
 };
 use ferros_core::types::{Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
@@ -577,6 +577,10 @@ pub enum Request
     /// Every breakpoint ([`Session::breakpoints`]). Answered with
     /// [`Response::Breakpoints`].
     Breakpoints,
+    /// Where a breakpoint at a location would land, without setting one
+    /// ([`Session::preview_location`]): its sites, or why it would be pending. Changes no
+    /// breakpoint. Answered with [`Response::ResolvedLocation`].
+    ResolveLocation(BreakpointLocation),
     /// Enable or disable stopping when the debuggee panics
     /// ([`Session::set_break_on_panic`]). Applied like a breakpoint edit while the
     /// program runs. Answered with [`Response::Done`].
@@ -865,6 +869,8 @@ pub enum Response
     Breakpoint(LogicalBreakpoint),
     /// Every breakpoint, in id order.
     Breakpoints(Vec<LogicalBreakpoint>),
+    /// Where a [`Request::ResolveLocation`] would land.
+    ResolvedLocation(ResolvedLocation),
     /// What each part of a [`Request::EditBreakpoints`] did.
     BreakpointEdits(BreakpointEdits),
     /// Whether stopping on panics is enabled.

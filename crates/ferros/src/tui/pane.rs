@@ -177,6 +177,12 @@ pub trait Pane
         None
     }
 
+    /// Text after the pane's title when it has a frame of its own (Source's file name).
+    fn detail(&self, _view: &View<'_>) -> Option<String>
+    {
+        None
+    }
+
     /// Whether the pane is taking text (a search box): every key goes to it first, before
     /// the global keymap.
     fn captures_text(&self) -> bool

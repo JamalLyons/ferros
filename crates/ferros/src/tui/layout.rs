@@ -318,14 +318,21 @@ impl Slot
 {
     /// The slot's frame: heavy when `focus` is the shown pane, titled with the pane or, for a
     /// group, a tab strip (the shown tab in brackets, a `•` after a tab that changed). Tab
-    /// labels shorten to fit the width.
+    /// labels shorten to fit the width. `detail` follows a lone pane's title.
     #[must_use]
-    pub fn frame(&self, focus: PaneId, layout: &LayoutState, theme: Theme, glyphs: &'static Glyphs) -> Block<'static>
+    pub fn frame<'a>(
+        &self,
+        focus: PaneId,
+        layout: &LayoutState,
+        theme: Theme,
+        glyphs: &'static Glyphs,
+        detail: Option<&'a str>,
+    ) -> Block<'a>
     {
         let focused = self.shown == focus;
         if self.panes.len() <= 1 {
             if !self.panes.is_empty() {
-                return pane::frame(self.shown, None, focused, theme, glyphs);
+                return pane::frame(self.shown, detail, focused, theme, glyphs);
             }
             let id = self.shown;
             let label = if focused {

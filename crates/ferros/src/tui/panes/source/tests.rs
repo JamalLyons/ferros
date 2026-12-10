@@ -1,0 +1,443 @@
+//! T1 and T2 tests of the Source pane, on the dx-demo program's `main.rs`
+//! (`dx_demo_main.rs.txt`, a copy of `tools/dx-walkthrough/demo/src/main.rs`) as the mockups
+//! draw it.
+
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use crossterm::event::KeyCode;
+use ferros_controller::{LaunchSpec, Target};
+use ratatui::buffer::Buffer;
+
+use super::*;
+use crate::tui::glyphs::{ASCII, UNICODE};
+use crate::tui::msg::{Msg, Update};
+use crate::tui::pane;
+use crate::tui::state::AppState;
+use crate::tui::test_util::{
+    MAIN_THREAD, assert_named_colors, assert_no_color, assert_style, breakpoint, breakpoint_stop, cells_with, find, key,
+    text,
+};
+use crate::tui::theme::Theme;
+
+/// The dx-demo `main.rs` the mockups show.
+const DX_DEMO: &str = include_str!("dx_demo_main.rs.txt");
+
+/// The stop line of the mockups (`BP-VALUES`).
+fn stop_line() -> u32
+{
+    let index = DX_DEMO
+        .lines()
+        .position(|line| line.contains("// BP-VALUES"))
+        .expect("BP-VALUES marker");
+    u32::try_from(index + 1).expect("small")
+}
+
+/// A scratch directory removed on drop.
+pub struct TempDir(PathBuf);
+
+impl TempDir
+{
+    /// A new empty directory under the system temp directory.
+    pub fn new() -> Self
+    {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "ferros-tui-source-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create temp dir");
+        Self(path)
+    }
+
+    /// The directory.
+    pub fn path(&self) -> &Path
+    {
+        &self.0
+    }
+
+    /// Write `text` to `name` under the directory (parents created) and return its path.
+    pub fn write(&self, name: &str, text: &str) -> PathBuf
+    {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+        fs::write(&path, text).expect("write");
+        path
+    }
+}
+
+impl Drop for TempDir
+{
+    fn drop(&mut self)
+    {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn set_mtime(path: &Path, time: SystemTime)
+{
+    File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(time))
+        .expect("set mtime");
+}
+
+/// A dx-demo workspace: `src/main.rs` and the program path `target/debug/dx-demo` (not
+/// created: there is no binary to compare with unless a test makes one).
+struct Workspace
+{
+    dir: TempDir,
+}
+
+impl Workspace
+{
+    fn new() -> Self
+    {
+        let dir = TempDir::new();
+        dir.write("src/main.rs", DX_DEMO);
+        Self { dir }
+    }
+
+    fn program(&self) -> PathBuf
+    {
+        self.dir.path().join("target/debug/dx-demo")
+    }
+
+    fn source(&self) -> PathBuf
+    {
+        self.dir.path().join("src/main.rs")
+    }
+
+    /// The fake breakpoint stop, in this workspace: frame 0 at `file:line`, breakpoint 1 on
+    /// the stop line, and the given generation.
+    fn stop_at(&self, generation: u64, file: &str, line: u32) -> Update
+    {
+        let Update::Stopped(mut snapshot) = breakpoint_stop(generation, MAIN_THREAD) else {
+            unreachable!()
+        };
+        snapshot.status.target = Some(Target::Launch(LaunchSpec::new(self.program())));
+        let location = snapshot.frames[0].location.as_mut().expect("location");
+        location.file = file.to_owned();
+        location.line = Some(line);
+        snapshot.breakpoints = vec![breakpoint(1, "src/main.rs", stop_line(), "dx_demo::main")];
+        Update::Stopped(snapshot)
+    }
+
+    fn stop(&self, generation: u64) -> Update
+    {
+        self.stop_at(generation, &self.source().display().to_string(), stop_line())
+    }
+
+    /// An app stopped in this workspace with Source as its only real pane.
+    fn app(&self) -> AppState
+    {
+        let mut app = AppState::new("launched process 4242");
+        app.update(Msg::Engine(self.stop(1)));
+        app.take_flow();
+        app
+    }
+}
+
+/// Draw the Source pane of `app` in its frame over `width`×`height`, as the body draws it.
+fn draw(app: &AppState, theme: Theme, glyphs: &'static Glyphs, width: u16, height: u16) -> Buffer
+{
+    let area = Rect::new(0, 0, width, height);
+    let mut buf = Buffer::empty(area);
+    let view = View {
+        model: &app.model,
+        theme,
+        glyphs,
+        focused: app.focus == PaneId::Source,
+    };
+    let source = app.panes.get(PaneId::Source);
+    let detail = source.detail(&view);
+    let block = pane::frame(PaneId::Source, detail.as_deref(), view.focused, theme, glyphs);
+    pane::draw(source, &view, block, area, &mut buf);
+    buf
+}
+
+/// The mockup's Source region: 80 columns, ten source rows.
+fn region(app: &AppState) -> Buffer
+{
+    draw(app, Theme::color(), &UNICODE, 80, 12)
+}
+
+/// The row of the screen that shows line `line`'s number in the gutter.
+fn row_of(buf: &Buffer, line: u32) -> Option<String>
+{
+    text(buf)
+        .lines()
+        .find(|row| row.contains(&format!(" {line}  ")))
+        .map(str::to_owned)
+}
+
+// ---- T1: cursor and `.` ----
+
+#[test]
+fn cursor_keys_move_the_cursor_and_never_the_current_line()
+{
+    let workspace = Workspace::new();
+    let mut app = workspace.app();
+    let line = stop_line();
+    let buf = region(&app);
+    let current = row_of(&buf, line).expect("stop line shown");
+    assert!(
+        current.contains("●▶"),
+        "breakpoint and current marks: {current:?}\n{}",
+        text(&buf)
+    );
+
+    for code in [KeyCode::Char('j'), KeyCode::Down, KeyCode::Char('j')] {
+        app.update(key(code));
+    }
+    let buf = region(&app);
+    let current = row_of(&buf, line).expect("stop line still shown");
+    assert!(current.contains("●▶"), "▶ stays on the stop line: {current:?}");
+    let cursor = row_of(&buf, line + 3).expect("cursor line shown");
+    assert!(cursor.contains(&format!("› {}", line + 3)), "{cursor:?}");
+    assert_eq!(cells_with(&buf, "▶").len(), 1, "one current line");
+    assert!(text(&buf).contains(&format!("{}/", line + 3)), "footer follows the cursor");
+
+    app.update(key(KeyCode::Char('k')));
+    app.update(key(KeyCode::Up));
+    assert!(row_of(&region(&app), line + 1).expect("shown").contains('›'));
+
+    // `G` goes to the last line, far from the stop: the stop line scrolls out of view.
+    app.update(key(KeyCode::Char('G')));
+    let buf = region(&app);
+    let last = u32::try_from(DX_DEMO.lines().count()).expect("small");
+    assert!(row_of(&buf, last).expect("last line shown").contains('›'));
+    assert!(cells_with(&buf, "▶").is_empty(), "the stop line is off screen");
+
+    // `.` brings the view back, centered on the stop line, and the cursor with it.
+    app.update(key(KeyCode::Char('.')));
+    let back = region(&app);
+    assert_eq!(text(&back), text(&region(&workspace.app())), "`.` restores the stop view");
+    assert!(cells_with(&back, "›").is_empty(), "the cursor is on the stop line again");
+
+    // `g` and `PgDn`/`PgUp` stay inside the file.
+    app.update(key(KeyCode::Char('g')));
+    assert!(row_of(&region(&app), 1).expect("first line").contains('›'));
+    app.update(key(KeyCode::PageUp));
+    assert!(row_of(&region(&app), 1).expect("first line").contains('›'));
+    app.update(key(KeyCode::PageDown));
+    assert!(row_of(&region(&app), 10).expect("one page down").contains('›'));
+}
+
+#[test]
+fn a_new_stop_recenters_on_its_line_but_a_redraw_of_the_same_stop_keeps_the_cursor()
+{
+    let workspace = Workspace::new();
+    let mut app = workspace.app();
+    app.update(key(KeyCode::Char('g')));
+    region(&app);
+    // Another draw, a resize, a focus change: the cursor stays where the user put it.
+    app.update(key(KeyCode::Tab));
+    app.update(key(KeyCode::Char('1')));
+    assert!(row_of(&region(&app), 1).expect("first line").contains('›'));
+
+    let next = stop_line() + 6;
+    app.update(Msg::Engine(workspace.stop_at(
+        2,
+        &workspace.source().display().to_string(),
+        next,
+    )));
+    let buf = region(&app);
+    assert!(row_of(&buf, next).expect("new stop shown").contains(&format!("▶ {next}")));
+    assert!(cells_with(&buf, "›").is_empty(), "the cursor moved to the new stop");
+}
+
+#[test]
+fn the_source_pane_handles_only_its_keys()
+{
+    let workspace = Workspace::new();
+    let mut app = workspace.app();
+    let pane = app.panes.get_mut(PaneId::Source);
+    let model = Model::default();
+    assert_eq!(
+        pane.handle_key(KeyEvent::from(KeyCode::Char('x')), &model),
+        KeyOutcome::Ignored
+    );
+    assert_eq!(
+        pane.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL), &app.model),
+        KeyOutcome::Ignored
+    );
+    assert_eq!(
+        pane.handle_key(KeyEvent::from(KeyCode::Char('j')), &app.model),
+        KeyOutcome::Handled(Vec::new())
+    );
+    assert_eq!(pane.help(), HELP);
+}
+
+// ---- T2: the mockups' Source region ----
+
+#[test]
+fn stopped_at_a_breakpoint_renders_as_the_mockup_draws_it()
+{
+    let workspace = Workspace::new();
+    let app = workspace.app();
+    let buf = region(&app);
+    insta::assert_snapshot!("stopped", text(&buf));
+
+    let line = stop_line();
+    let at = find(&buf, &format!("▶ {line}")).expect("current line");
+    assert_style(&buf, at, 5, Theme::color().style(Role::CurrentLine));
+    let mark = find(&buf, "●").expect("breakpoint mark");
+    assert_style(&buf, mark, 1, Theme::color().style(Role::Breakpoint));
+    assert_named_colors(&buf);
+}
+
+#[test]
+fn running_keeps_the_last_stop_dimmed_without_the_current_line()
+{
+    let workspace = Workspace::new();
+    let mut app = workspace.app();
+    app.update(Msg::Engine(Update::Running { thread: None }));
+    let buf = region(&app);
+    insta::assert_snapshot!("running", text(&buf));
+    assert!(text(&buf).contains("program running"));
+    assert!(cells_with(&buf, "▶").is_empty(), "no current line while running");
+    let row = find(&buf, &format!(" {}  ", stop_line())).expect("stop line still shown");
+    assert_style(&buf, row, 20, Theme::color().style(Role::Dim));
+}
+
+#[test]
+fn a_frame_without_readable_source_shows_its_function_address_and_a_hint()
+{
+    let workspace = Workspace::new();
+    let mut app = AppState::new("");
+    app.update(Msg::Engine(workspace.stop_at(1, "/nowhere/src/gone.rs", 12)));
+    let buf = region(&app);
+    insta::assert_snapshot!("no_source", text(&buf));
+    let screen = text(&buf);
+    assert!(screen.contains("dx_demo::main"), "{screen}");
+    assert!(screen.contains("at 0x0000000000001000"), "{screen}");
+    assert!(screen.contains(":frame / u to a frame with source"), "{screen}");
+
+    // No line information at all: the same view.
+    let Update::Stopped(mut snapshot) = workspace.stop(2) else {
+        unreachable!()
+    };
+    snapshot.frames[0].location = None;
+    app.update(Msg::Engine(Update::Stopped(snapshot)));
+    let screen = text(&region(&app));
+    assert!(screen.contains("no source for this frame"), "{screen}");
+    assert!(screen.contains("dx_demo::main"), "{screen}");
+}
+
+#[test]
+fn a_source_file_newer_than_the_binary_says_so_in_the_title()
+{
+    let workspace = Workspace::new();
+    let program = workspace.program();
+    fs::create_dir_all(program.parent().expect("parent")).expect("mkdir");
+    fs::write(&program, b"binary").expect("write binary");
+    let built = SystemTime::now() - Duration::from_secs(3600);
+    set_mtime(&program, built);
+    set_mtime(&workspace.source(), built - Duration::from_secs(60));
+    let app = workspace.app();
+    assert!(!text(&region(&app)).contains("newer"), "an older source is fine");
+
+    set_mtime(&workspace.source(), built + Duration::from_secs(60));
+    let buf = region(&app);
+    insta::assert_snapshot!("newer_than_binary", text(&buf));
+    assert!(text(&buf).contains("src/main.rs · source is newer than the binary"));
+}
+
+#[test]
+fn ascii_and_monochrome_keep_every_mark()
+{
+    let workspace = Workspace::new();
+    let mut app = workspace.app();
+    app.update(key(KeyCode::Char('j')));
+    let buf = draw(&app, Theme::monochrome(), &ASCII, 80, 12);
+    assert_no_color(&buf);
+    let screen = text(&buf);
+    assert!(screen.is_ascii(), "{screen}");
+    let line = stop_line();
+    assert!(
+        row_of(&buf, line).expect("stop line").contains(&format!("*> {line}")),
+        "{screen}"
+    );
+    assert!(
+        row_of(&buf, line + 1)
+            .expect("cursor line")
+            .contains(&format!(" > {}", line + 1)),
+        "{screen}"
+    );
+}
+
+#[test]
+fn every_breakpoint_kind_has_its_own_gutter_mark()
+{
+    let file = "src/main.rs";
+    let plain = breakpoint(1, file, 10, "main");
+    let mut conditional = breakpoint(2, file, 11, "main");
+    conditional.hit_condition = Some(ferros_controller::HitCondition::Equal(3));
+    let mut logpoint = breakpoint(3, file, 12, "main");
+    logpoint.log_message = Some(ferros_controller::LogMessage::parse("x={x}").expect("log message"));
+    let mut pending = breakpoint(4, file, 13, "main");
+    pending.sites.clear();
+    pending.pending = Some("no code".to_owned());
+    let mut disabled = breakpoint(5, file, 14, "main");
+    disabled.enabled = false;
+    let other = breakpoint(6, "src/other.rs", 15, "other");
+
+    let marks = gutter_marks(
+        &[plain, conditional, logpoint, pending, disabled, other],
+        "/work/dx-demo/src/main.rs",
+        &UNICODE,
+    );
+    let glyphs: Vec<_> = marks.iter().map(|(line, glyph, _)| (*line, *glyph)).collect();
+    assert_eq!(glyphs, [(10, "●"), (11, "◐"), (12, "◆"), (13, "◌"), (14, "○")]);
+}
+
+#[test]
+fn paths_are_shown_relative_to_the_workspace_or_as_std()
+{
+    let roots = [PathBuf::from("/work/app"), PathBuf::from("/work")];
+    assert_eq!(display_path("/work/app/src/main.rs", &roots), "src/main.rs");
+    assert_eq!(display_path("/work/lib/src/lib.rs", &roots), "lib/src/lib.rs");
+    assert_eq!(display_path("/elsewhere/x.rs", &roots), "/elsewhere/x.rs");
+    assert_eq!(display_path("/rustc/abc123/library/std/src/rt.rs", &roots), "std/rt.rs");
+    assert_eq!(
+        display_path(
+            "/Users/me/.rustup/toolchains/x/lib/rustlib/src/rust/library/core/src/fmt/mod.rs",
+            &[]
+        ),
+        "core/fmt/mod.rs"
+    );
+}
+
+#[test]
+fn tabs_expand_and_long_lines_are_cut_with_an_ellipsis()
+{
+    assert_eq!(fit("\tx", 10, "…"), "    x");
+    assert_eq!(fit("ab\tx", 10, "…"), "ab  x");
+    assert_eq!(fit("abcdef", 4, "…"), "abc…");
+    assert_eq!(fit("abcd", 4, "…"), "abcd");
+    assert_eq!(fit("abc", 0, "…"), "");
+    assert_eq!(
+        fit("a\u{1b}[2Jb", 10, "…"),
+        "a?[2Jb",
+        "control characters never reach the terminal"
+    );
+    assert_eq!(digits(9), 1);
+    assert_eq!(digits(10), 2);
+    assert_eq!(digits(245), 3);
+}
+
+#[test]
+fn newer_needs_both_times()
+{
+    let now = SystemTime::now();
+    assert!(newer_than(Some(now), Some(now - Duration::from_secs(1))));
+    assert!(!newer_than(Some(now), Some(now)));
+    assert!(!newer_than(None, Some(now)));
+    assert!(!newer_than(Some(now), None));
+}

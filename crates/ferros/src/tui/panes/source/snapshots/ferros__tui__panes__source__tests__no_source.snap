@@ -1,0 +1,16 @@
+---
+source: crates/ferros/src/tui/panes/source/tests.rs
+expression: text(&buf)
+---
+┏ [1 Source] /nowhere/src/gone.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ dx_demo::main                                                                ┃
+┃ at 0x0000000000001000                                                        ┃
+┃                                                                              ┃
+┃ no source for this frame (cannot read /nowhere/src/gone.rs)                  ┃
+┃ :frame / u to a frame with source                                            ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛

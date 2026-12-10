@@ -1,0 +1,16 @@
+---
+source: crates/ferros/src/tui/panes/source/tests.rs
+expression: text(&buf)
+---
+┏ [1 Source] src/main.rs · source is newer than the binary ━━━━━━━━━━━━━━━━━━━━┓
+┃   201      let mut stock: HashMap<&str, u32> = HashMap::new();               ┃
+┃   202      stock.insert("bolts", 40);                                        ┃
+┃   203      stock.insert("nuts", 7);                                          ┃
+┃   204      stock.insert("gears", 3);                                         ┃
+┃   205      let maybe: Option<Vec<&str>> = Some(vec!["a", "b"]);              ┃
+┃●▶ 206      let maybe_len = maybe.as_ref().map_or(0, Vec::len); // BP-VALUES:…┃
+┃   207      println!(                                                         ┃
+┃   208          "[dx-demo] path: values ({} {} {maybe_len})",                 ┃
+┃   209          inventory.weight, inventory.active                            ┃
+┃   210      );                                                                ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 206/244 ┛

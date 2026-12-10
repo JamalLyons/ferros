@@ -4,6 +4,7 @@
 #![cfg(target_os = "macos")]
 
 mod output;
+mod source;
 
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::tui_screen::{ROWS, Stdout, TIMEOUT, TuiScreen};

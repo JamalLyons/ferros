@@ -32,6 +32,7 @@ use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::msg::{Cmd, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::output::OutputPane;
+use super::panes::source::SourcePane;
 use super::theme::{Role, Theme};
 
 /// The hint `Ctrl-C` shows while the program is stopped: it never ends ferros.
@@ -115,7 +116,9 @@ impl AppState
     {
         Self {
             model: Model::default(),
-            panes: Panes::placeholders().with(Box::new(OutputPane::new())),
+            panes: Panes::placeholders()
+                .with(Box::new(OutputPane::new()))
+                .with(Box::new(SourcePane::new())),
             focus: PaneId::Source,
             layout: LayoutState::new(),
             theme: Theme::color(),

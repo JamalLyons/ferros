@@ -6,15 +6,16 @@
 //!   receives every [`Msg`] on one `std::sync::mpsc` channel, applies it, and redraws only when
 //!   something changed, at most once per [`FRAME`];
 //! - the **input thread** ([`input`]) is the only reader of terminal events;
-//! - the **driver thread** (a later task) owns the [`Debugger`] and serves [`msg::Cmd`]s.
+//! - the **driver thread** ([`driver`]) owns the [`Debugger`] and serves [`msg::Cmd`]s.
 //!
-//! This skeleton draws a placeholder frame until `q`. Until the driver thread exists, the UI
-//! thread holds the [`Debugger`] and touches it only after the loop, to release the process
-//! once the terminal is restored.
+//! The UI draws a placeholder frame until `q`; the panes are later tasks. `Ctrl-C` interrupts
+//! the running program through the driver's interrupter. After the terminal is restored the
+//! driver releases the process.
 //!
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
-//! thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`).
+//! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`).
 
+mod driver;
 mod input;
 mod msg;
 mod terminal;
@@ -24,11 +25,13 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use ferros_controller::Interrupter;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
+use self::driver::Driver;
 use self::input::InputThread;
 use self::msg::Msg;
 use self::terminal::Tui;
@@ -46,16 +49,24 @@ pub const NEEDS_TERMINAL: &str = "--tui needs a terminal: stdin and stdout must 
 /// release the process (kill a launch, detach an attach) and print what that did.
 ///
 /// `started` is the start line (`launched process <pid>`). Returns `true` when nothing failed.
-pub fn run(mut debugger: Debugger, started: &str) -> bool
+pub fn run(debugger: Debugger, started: &str) -> bool
 {
-    let mut ok = match ui(started) {
+    let (tx, rx) = mpsc::channel();
+    let driver = match Driver::spawn(debugger, tx.clone()) {
+        Ok(driver) => driver,
+        Err(error) => {
+            eprintln!("error: cannot start the TUI driver: {error}");
+            return false;
+        }
+    };
+    let mut ok = match ui(tx, &rx, &driver.interrupter(), started) {
         Ok(()) => true,
         Err(error) => {
             eprintln!("error: terminal UI: {error}");
             false
         }
     };
-    match debugger.finish() {
+    match driver.quit() {
         Ok(quit) => {
             if let Some(line) = released(&quit) {
                 println!("{line}");
@@ -71,19 +82,18 @@ pub fn run(mut debugger: Debugger, started: &str) -> bool
 }
 
 /// Own the terminal and run the UI loop; the terminal is restored on return.
-fn ui(started: &str) -> io::Result<()>
+fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, interrupter: &Interrupter, started: &str) -> io::Result<()>
 {
-    let (tx, rx) = mpsc::channel();
     let mut tui = Tui::enter()?;
     let mut input = InputThread::spawn(tx)?;
-    let result = event_loop(&mut tui, &rx, App::new(started));
+    let result = event_loop(&mut tui, rx, interrupter, App::new(started));
     // Join the reader before leaving raw mode, so no read races the restore.
     input.stop();
     tui.restore().and(result)
 }
 
 /// Apply messages and redraw when dirty, at most once per [`FRAME`], until the app quits.
-fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, mut app: App) -> io::Result<()>
+fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, interrupter: &Interrupter, mut app: App) -> io::Result<()>
 {
     let mut clock = FrameClock::default();
     loop {
@@ -103,6 +113,11 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, mut app: App) -> io::Result<()>
                 Err(_) => return Ok(()),
             },
         };
+        if is_ctrl_c(&msg) {
+            // Straight to the controller, so a driver busy with a slow request does not
+            // delay it. A stopped program ignores it.
+            let _ = interrupter.interrupt();
+        }
         match app.update(msg) {
             Flow::Quit => return Ok(()),
             Flow::Failed(error) => return Err(io::Error::other(error)),
@@ -110,6 +125,12 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, mut app: App) -> io::Result<()>
             Flow::Same => {}
         }
     }
+}
+
+/// Whether `msg` is a `Ctrl-C` key press (raw mode turns it into a key).
+fn is_ctrl_c(msg: &Msg) -> bool
+{
+    matches!(msg, Msg::Input(Event::Key(key)) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
 }
 
 /// When the next redraw is due: never while nothing changed, and not sooner than [`FRAME`]

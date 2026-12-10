@@ -18,6 +18,7 @@ pub use ferros_controller::FaultKind
 pub use ferros_controller::FormatOptions
 pub use ferros_controller::FrameId
 pub use ferros_controller::FrameKind
+pub use ferros_controller::FrameOrigin
 pub use ferros_controller::FrameRegisters
 pub use ferros_controller::HitCondition
 pub use ferros_controller::ImageRole

@@ -416,6 +416,7 @@ Built from `StackFrame` (`crates/ferros-core/src/types/stack.rs`). `StackFrame::
 | `language` | `string \| null` | `"rust"`, `"c++"`, `"c"`, or `"unknown"`. |
 | `location` | `object \| null` | `{ "file": string, "line": u32 \| null, "column": u32 \| null }`. |
 | `status` | `string` | `"complete"`, `"cfi_fallback"`, or `"instruction_analysis"`. |
+| `origin` | `string` | `"user"`, `"std"`, `"dependency"`, or `"unknown"`: whose code the frame runs, from its function name and source path (`StackFrame::origin`). |
 | `selected` | `bool` | `true` if this frame is currently selected. |
 
 ```json
@@ -439,6 +440,7 @@ Built from `StackFrame` (`crates/ferros-core/src/types/stack.rs`). `StackFrame::
     "column": 13
   },
   "status": "complete",
+  "origin": "user",
   "selected": true
 }
 ```

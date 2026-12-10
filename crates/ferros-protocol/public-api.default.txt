@@ -658,6 +658,13 @@ pub mod ferros_protocol::frame
 pub enum ferros_protocol::frame::FrameKind
 pub ferros_protocol::frame::FrameKind::Inlined
 pub ferros_protocol::frame::FrameKind::Physical
+pub enum ferros_protocol::frame::FrameOrigin
+pub ferros_protocol::frame::FrameOrigin::Dependency
+pub ferros_protocol::frame::FrameOrigin::Std
+pub ferros_protocol::frame::FrameOrigin::Unknown
+pub ferros_protocol::frame::FrameOrigin::User
+impl core::convert::From<ferros_core::types::origin::FrameOrigin> for ferros_protocol::frame::FrameOrigin
+pub fn ferros_protocol::frame::FrameOrigin::from(ferros_core::types::origin::FrameOrigin) -> Self
 pub enum ferros_protocol::frame::FrameStatus
 pub ferros_protocol::frame::FrameStatus::CfiFallback
 pub ferros_protocol::frame::FrameStatus::Complete
@@ -685,6 +692,7 @@ pub ferros_protocol::frame::Frame::inline_depth: core::option::Option<u8>
 pub ferros_protocol::frame::Frame::kind: ferros_protocol::frame::FrameKind
 pub ferros_protocol::frame::Frame::language: core::option::Option<ferros_protocol::frame::SymbolLanguage>
 pub ferros_protocol::frame::Frame::location: core::option::Option<ferros_protocol::frame::FrameLocation>
+pub ferros_protocol::frame::Frame::origin: ferros_protocol::frame::FrameOrigin
 pub ferros_protocol::frame::Frame::pc: ferros_protocol::hex::HexAddress
 pub ferros_protocol::frame::Frame::physical_frame_id: core::option::Option<ferros_protocol::hex::HexFrameId>
 pub ferros_protocol::frame::Frame::return_address: core::option::Option<ferros_protocol::hex::HexAddress>
@@ -1080,6 +1088,13 @@ pub fn ferros_protocol::stop::FaultKind::from(ferros_core::backend::types::Fault
 pub enum ferros_protocol::FrameKind
 pub ferros_protocol::FrameKind::Inlined
 pub ferros_protocol::FrameKind::Physical
+pub enum ferros_protocol::FrameOrigin
+pub ferros_protocol::FrameOrigin::Dependency
+pub ferros_protocol::FrameOrigin::Std
+pub ferros_protocol::FrameOrigin::Unknown
+pub ferros_protocol::FrameOrigin::User
+impl core::convert::From<ferros_core::types::origin::FrameOrigin> for ferros_protocol::frame::FrameOrigin
+pub fn ferros_protocol::frame::FrameOrigin::from(ferros_core::types::origin::FrameOrigin) -> Self
 pub enum ferros_protocol::FrameStatus
 pub ferros_protocol::FrameStatus::CfiFallback
 pub ferros_protocol::FrameStatus::Complete
@@ -1250,6 +1265,7 @@ pub ferros_protocol::Frame::inline_depth: core::option::Option<u8>
 pub ferros_protocol::Frame::kind: ferros_protocol::frame::FrameKind
 pub ferros_protocol::Frame::language: core::option::Option<ferros_protocol::frame::SymbolLanguage>
 pub ferros_protocol::Frame::location: core::option::Option<ferros_protocol::frame::FrameLocation>
+pub ferros_protocol::Frame::origin: ferros_protocol::frame::FrameOrigin
 pub ferros_protocol::Frame::pc: ferros_protocol::hex::HexAddress
 pub ferros_protocol::Frame::physical_frame_id: core::option::Option<ferros_protocol::hex::HexFrameId>
 pub ferros_protocol::Frame::return_address: core::option::Option<ferros_protocol::hex::HexAddress>

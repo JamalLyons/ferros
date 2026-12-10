@@ -97,6 +97,34 @@ impl From<ferros_core::FrameStatus> for FrameStatus
     }
 }
 
+/// Whose code a frame runs (`origin`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameOrigin
+{
+    /// The program's own code.
+    User,
+    /// Rust's standard library.
+    Std,
+    /// A dependency's code (a Cargo registry or git source).
+    Dependency,
+    /// Not known (no source file and a name outside the standard library).
+    Unknown,
+}
+
+impl From<ferros_core::FrameOrigin> for FrameOrigin
+{
+    fn from(origin: ferros_core::FrameOrigin) -> Self
+    {
+        match origin {
+            ferros_core::FrameOrigin::User => Self::User,
+            ferros_core::FrameOrigin::Std => Self::Std,
+            ferros_core::FrameOrigin::Dependency => Self::Dependency,
+            ferros_core::FrameOrigin::Unknown => Self::Unknown,
+        }
+    }
+}
+
 /// A frame's source location (`location`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FrameLocation
@@ -155,6 +183,8 @@ pub struct Frame
     pub location: Option<FrameLocation>,
     /// How the frame was recovered.
     pub status: FrameStatus,
+    /// Whose code the frame runs.
+    pub origin: FrameOrigin,
     /// Whether this frame is selected.
     pub selected: bool,
 }
@@ -187,6 +217,7 @@ impl Frame
             language: frame.symbol.as_ref().map(|symbol| SymbolLanguage::from(symbol.language())),
             location: frame.location.as_ref().map(FrameLocation::from),
             status: FrameStatus::from(frame.status),
+            origin: FrameOrigin::from(frame.origin()),
             selected,
         }
     }

@@ -164,9 +164,9 @@ pub use session::{
 };
 pub use symbols::{SymbolCache, SymbolFrame, Symbolication};
 pub use types::{
-    Address, Architecture, BuildId, BuildIdentity, FloatingPointState, FrameId, FrameKind, FrameRegisters, FrameStatus,
-    MemoryPermissions, MemoryRegion, MemoryRegionId, ProcessId, RegisterId, Registers, SourceLocation, StackFrame,
-    StackTrace, SymbolLanguage, SymbolName, SymbolSource, ThreadId, VectorRegisterValue,
+    Address, Architecture, BuildId, BuildIdentity, FloatingPointState, FrameId, FrameKind, FrameOrigin, FrameRegisters,
+    FrameStatus, MemoryPermissions, MemoryRegion, MemoryRegionId, ProcessId, RegisterId, Registers, SourceLocation,
+    StackFrame, StackTrace, SymbolLanguage, SymbolName, SymbolSource, ThreadId, VectorRegisterValue,
 };
 pub use values::{
     ChildKind, CompareOp, FormatOptions, FormattedValue, LogMessage, MAX_PAGE, Path, PathError, Static, Unavailable,

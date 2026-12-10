@@ -1,3 +1,4 @@
-//! The TUI's panes, each implementing [`super::pane::Pane`].
+//! The TUI's panes, each implementing [`super::pane::Pane`], one module each.
 
 pub mod output;
+pub mod variables;

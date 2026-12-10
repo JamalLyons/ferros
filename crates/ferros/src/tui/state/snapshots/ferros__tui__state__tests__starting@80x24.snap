@@ -16,7 +16,7 @@ expression: screen
 ┃                                                                              ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ┌ 2 Variables ─────────────────────────┐┌ [3 Stack] 4 Thr 5 Bp 6 Out 7 Con ────┐
-│nothing to show yet                   ││nothing to show yet                   │
+│(values are shown at the first stop)  ││nothing to show yet                   │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │

@@ -1,0 +1,456 @@
+//! The Variables pane's value tree: expansion kept by path, children loaded a page at a
+//! time, and only the rows on screen built.
+//!
+//! Design: `docs/design/tui.md`, section 3 ("Expansion state") and section 5 ("Large
+//! locals"). The top-level nodes are the selected frame's arguments and locals
+//! ([`Model::nodes`](super::state::Model::nodes)); the tree adds what is under them:
+//!
+//! - **Expansion by path.** A node is open when its path (`inventory`, `inventory.owner`,
+//!   `numbers[3]`, `(*boxed).0`) is in the expanded set. The set outlives every stop, so a
+//!   step re-opens the same values with the new stop's data. Handles never leave the driver.
+//! - **Pages.** An open node's children arrive in pages of [`PAGE`] (`Cmd::Expand`), each
+//!   stamped with the stop it was read in; a page of another stop is dropped. Only pages
+//!   that hold a row on screen are asked for, never one `MAX_PAGE` read, and a node keeps at
+//!   most [`MAX_PAGES`] pages, so memory follows what was looked at, not the value's size.
+//! - **Virtual rows.** A child that has no page yet is a loading row. The row count comes
+//!   from each open node's child count, so a `Vec` of a million elements is a million rows
+//!   that cost nothing until they are on screen ([`Tree::rows`] builds only a window).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use ferros_controller::{ChildKind, ValueChildren, ValueNode};
+
+use super::msg::Cmd;
+
+/// Children per `Cmd::Expand` (`docs/design/tui.md`, "Latency and scale targets").
+pub const PAGE: usize = 200;
+
+/// The most pages one node keeps; a new page past this drops the one farthest from it.
+pub const MAX_PAGES: usize = 8;
+
+/// The expansion state and loaded pages of the value tree.
+#[derive(Debug, Default)]
+pub struct Tree
+{
+    /// The stop the pages belong to.
+    generation: u64,
+    /// The paths of the open nodes. Kept across stops.
+    expanded: BTreeSet<String>,
+    /// The loaded pages of each node, by the node's path. Cleared at each stop.
+    loaded: BTreeMap<String, Pages>,
+    /// Pages asked for and not answered in this stop, by (path, start), with the kind of
+    /// children they hold.
+    requested: HashMap<(String, usize), ChildKind>,
+}
+
+/// The loaded pages of one node: each page's start and its children with their paths.
+#[derive(Debug, Default)]
+struct Pages
+{
+    pages: BTreeMap<usize, Vec<(String, ValueNode)>>,
+}
+
+impl Pages
+{
+    /// Child `index`, with its path, when its page is loaded.
+    fn get(&self, index: usize) -> Option<&(String, ValueNode)>
+    {
+        let (start, page) = self.pages.range(..=index).next_back()?;
+        page.get(index - start)
+    }
+
+    /// Whether the page from `start` was answered (it may be short or empty).
+    fn has(&self, start: usize) -> bool
+    {
+        self.pages.contains_key(&start)
+    }
+
+    /// The first loaded child after `index`, or `None`.
+    fn next_loaded_after(&self, index: usize) -> Option<usize>
+    {
+        self.pages
+            .range(index + 1..)
+            .find(|(_, page)| !page.is_empty())
+            .map(|(start, _)| *start)
+    }
+
+    fn children(&self) -> impl Iterator<Item = &(String, ValueNode)>
+    {
+        self.pages.values().flatten()
+    }
+}
+
+/// What a row shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry<'a>
+{
+    /// A value.
+    Value
+    {
+        /// The value.
+        node: &'a ValueNode,
+        /// Whether it is open.
+        expanded: bool,
+    },
+    /// A child whose page has not arrived: the `index`th child of the node at the row's path.
+    Loading
+    {
+        /// The child's index.
+        index: usize,
+        /// What the parent's children are.
+        kind: ChildKind,
+    },
+}
+
+/// One row of the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row<'a>
+{
+    /// How deep the row is: 0 for a top-level value.
+    pub depth: usize,
+    /// The value's path, or for a loading row its parent's.
+    pub path: &'a str,
+    /// What the row shows.
+    pub entry: Entry<'a>,
+}
+
+impl Row<'_>
+{
+    /// The row's value, unless it is still loading.
+    #[must_use]
+    pub fn node(&self) -> Option<&ValueNode>
+    {
+        match self.entry {
+            Entry::Value { node, .. } => Some(node),
+            Entry::Loading { .. } => None,
+        }
+    }
+}
+
+/// The path of `parent`'s child `name`, as `print` takes it.
+///
+/// Fields are `parent.name` (tuple fields `parent.0`), elements and set members
+/// `parent[3]`, map entries `parent[key]` with the key's summary as the literal, and a
+/// pointee `(*parent)`, in parentheses so a later field applies to the pointee.
+#[must_use]
+pub fn child_path(parent: &str, kind: ChildKind, name: &str) -> String
+{
+    match kind {
+        ChildKind::Fields => format!("{parent}.{name}"),
+        ChildKind::Elements => format!("{parent}{name}"),
+        ChildKind::Entries if name.starts_with('[') => format!("{parent}{name}"),
+        ChildKind::Entries => format!("{parent}[{name}]"),
+        ChildKind::Pointee => format!("(*{parent})"),
+    }
+}
+
+/// The children of `node`, when it has any.
+fn openable(node: &ValueNode) -> Option<ValueChildren>
+{
+    node.children.filter(|children| children.count > 0)
+}
+
+/// A child count as a row count.
+fn rows_of(count: u64) -> usize
+{
+    usize::try_from(count).unwrap_or(usize::MAX)
+}
+
+impl Tree
+{
+    /// A new stop: drop every page. The expanded paths stay.
+    pub fn stopped(&mut self, generation: u64)
+    {
+        self.generation = generation;
+        self.loaded.clear();
+        self.requested.clear();
+    }
+
+    /// Another frame's values of stop `generation` are shown: drop every page. Returns
+    /// `false` (and changes nothing) for a read of another stop.
+    pub fn frame(&mut self, generation: u64) -> bool
+    {
+        if generation != self.generation {
+            return false;
+        }
+        self.loaded.clear();
+        self.requested.clear();
+        true
+    }
+
+    /// A page of `path`'s children read in stop `generation`, from child `start`. Returns
+    /// `false` (and keeps nothing) for a page of another stop or one not asked for in this
+    /// one.
+    pub fn page(&mut self, generation: u64, path: &str, start: usize, nodes: Vec<ValueNode>) -> bool
+    {
+        if generation != self.generation {
+            return false;
+        }
+        let Some(kind) = self.requested.remove(&(path.to_owned(), start)) else {
+            return false;
+        };
+        let page = nodes
+            .into_iter()
+            .map(|node| (child_path(path, kind, &node.name), node))
+            .collect();
+        let pages = &mut self.loaded.entry(path.to_owned()).or_default().pages;
+        pages.insert(start, page);
+        while pages.len() > MAX_PAGES {
+            let farthest = pages
+                .keys()
+                .copied()
+                .max_by_key(|other| other.abs_diff(start))
+                .unwrap_or(start);
+            pages.remove(&farthest);
+        }
+        true
+    }
+
+    /// Whether the node at `path` is open.
+    #[cfg(test)]
+    #[must_use]
+    pub fn is_expanded(&self, path: &str) -> bool
+    {
+        self.expanded.contains(path)
+    }
+
+    /// Open the node at `path`. Returns whether it was closed.
+    pub fn expand(&mut self, path: &str) -> bool
+    {
+        self.expanded.insert(path.to_owned())
+    }
+
+    /// Close the node at `path`. Returns whether it was open.
+    pub fn collapse(&mut self, path: &str) -> bool
+    {
+        self.expanded.remove(path)
+    }
+
+    /// The children of `node` at `path` when it is open and has any.
+    fn open(&self, node: &ValueNode, path: &str) -> Option<ValueChildren>
+    {
+        openable(node).filter(|_| self.expanded.contains(path))
+    }
+
+    /// The rows below `node` at `path`: its child count when open, plus the rows below
+    /// each open child that is loaded.
+    fn rows_below(&self, node: &ValueNode, path: &str) -> usize
+    {
+        let Some(children) = self.open(node, path) else {
+            return 0;
+        };
+        let mut rows = rows_of(children.count);
+        if let Some(pages) = self.loaded.get(path) {
+            for (child_path, child) in pages.children() {
+                rows = rows.saturating_add(self.rows_below(child, child_path));
+            }
+        }
+        rows
+    }
+
+    /// Every row of the tree over `roots`, built or not.
+    #[must_use]
+    pub fn total_rows(&self, roots: &[ValueNode]) -> usize
+    {
+        roots
+            .iter()
+            .map(|root| 1 + self.rows_below(root, &root.name))
+            .fold(0, usize::saturating_add)
+    }
+
+    /// The rows `first..first + len` over `roots`. Only these are built.
+    #[must_use]
+    pub fn rows<'a>(&'a self, roots: &'a [ValueNode], first: usize, len: usize) -> Vec<Row<'a>>
+    {
+        let mut walk = Walk {
+            skip: first,
+            want: len,
+            rows: Vec::with_capacity(len.min(256)),
+        };
+        for root in roots {
+            if walk.full() {
+                break;
+            }
+            self.visit(root, &root.name, 0, &mut walk);
+        }
+        walk.rows
+    }
+
+    /// Add `node` at `path` and its open subtree to `walk`.
+    fn visit<'a>(&'a self, node: &'a ValueNode, path: &'a str, depth: usize, walk: &mut Walk<'a>)
+    {
+        if walk.skip > 0 {
+            let below = self.rows_below(node, path);
+            if walk.skip > below {
+                // The node and everything under it are above the window.
+                walk.skip -= below + 1;
+                return;
+            }
+            walk.skip -= 1;
+        } else {
+            walk.rows.push(Row {
+                depth,
+                path,
+                entry: Entry::Value {
+                    node,
+                    expanded: self.open(node, path).is_some(),
+                },
+            });
+        }
+        if let Some(children) = self.open(node, path) {
+            self.visit_children(path, children, depth + 1, walk);
+        }
+    }
+
+    /// Add the children of the open node at `path` to `walk`: loaded ones as values, the
+    /// rest as loading rows, skipped in runs.
+    fn visit_children<'a>(&'a self, path: &'a str, children: ValueChildren, depth: usize, walk: &mut Walk<'a>)
+    {
+        let count = rows_of(children.count);
+        let pages = self.loaded.get(path);
+        let mut index = 0;
+        while index < count && !walk.full() {
+            if let Some((child_path, child)) = pages.and_then(|pages| pages.get(index)) {
+                self.visit(child, child_path, depth, walk);
+                index += 1;
+                continue;
+            }
+            let end = pages
+                .and_then(|pages| pages.next_loaded_after(index))
+                .unwrap_or(count)
+                .min(count);
+            let run = end - index;
+            if walk.skip >= run {
+                walk.skip -= run;
+                index = end;
+                continue;
+            }
+            index += walk.skip;
+            walk.skip = 0;
+            while index < end && !walk.full() {
+                walk.rows.push(Row {
+                    depth,
+                    path,
+                    entry: Entry::Loading {
+                        index,
+                        kind: children.kind,
+                    },
+                });
+                index += 1;
+            }
+        }
+    }
+
+    /// The `Cmd::Expand`s for the pages that the loading rows among rows
+    /// `first..first + len` wait for and that were neither asked for nor answered in this
+    /// stop. Each asks for one page of [`PAGE`].
+    pub fn requests(&mut self, roots: &[ValueNode], first: usize, len: usize) -> Vec<Cmd>
+    {
+        let mut wanted: Vec<(String, usize, ChildKind)> = Vec::new();
+        for row in self.rows(roots, first, len) {
+            let (Entry::Loading { index, kind }, path) = (row.entry, row.path) else {
+                continue;
+            };
+            let start = index / PAGE * PAGE;
+            let answered = self.loaded.get(path).is_some_and(|pages| pages.has(start));
+            let asked = self.requested.contains_key(&(path.to_owned(), start));
+            let listed = wanted.iter().any(|(p, s, _)| p == path && *s == start);
+            if !answered && !asked && !listed {
+                wanted.push((path.to_owned(), start, kind));
+            }
+        }
+        wanted
+            .into_iter()
+            .map(|(path, start, kind)| {
+                self.requested.insert((path.clone(), start), kind);
+                Cmd::Expand {
+                    path,
+                    start,
+                    count: PAGE,
+                }
+            })
+            .collect()
+    }
+
+    /// The row indices of the values that hold row `target`, outermost first: the last is
+    /// its parent. Empty for a top-level row or a row past the end.
+    #[must_use]
+    pub fn ancestors(&self, roots: &[ValueNode], target: usize) -> Vec<usize>
+    {
+        let mut chain = Vec::new();
+        let mut at = 0;
+        for root in roots {
+            let size = 1 + self.rows_below(root, &root.name);
+            if target < at + size {
+                self.descend(root, &root.name, at, target, &mut chain);
+                return chain;
+            }
+            at += size;
+        }
+        Vec::new()
+    }
+
+    /// `node` at `path` is row `at` and holds row `target`: push the rows above `target`.
+    fn descend(&self, node: &ValueNode, path: &str, at: usize, target: usize, chain: &mut Vec<usize>)
+    {
+        if target == at {
+            return;
+        }
+        let Some(children) = self.open(node, path) else {
+            return;
+        };
+        chain.push(at);
+        let pages = self.loaded.get(path);
+        let count = rows_of(children.count);
+        let mut row = at + 1;
+        let mut index = 0;
+        while index < count {
+            if let Some((child_path, child)) = pages.and_then(|pages| pages.get(index)) {
+                let size = 1 + self.rows_below(child, child_path);
+                if target < row + size {
+                    self.descend(child, child_path, row, target, chain);
+                    return;
+                }
+                row += size;
+                index += 1;
+                continue;
+            }
+            let end = pages
+                .and_then(|pages| pages.next_loaded_after(index))
+                .unwrap_or(count)
+                .min(count);
+            if target < row + (end - index) {
+                // A loading row: its parent is `node`.
+                return;
+            }
+            row += end - index;
+            index = end;
+        }
+    }
+
+    /// How many children are loaded, over every node.
+    #[cfg(test)]
+    pub fn loaded_children(&self) -> usize
+    {
+        self.loaded.values().map(|pages| pages.children().count()).sum()
+    }
+}
+
+/// A window being filled: rows still to skip, rows wanted, rows built.
+struct Walk<'a>
+{
+    skip: usize,
+    want: usize,
+    rows: Vec<Row<'a>>,
+}
+
+impl Walk<'_>
+{
+    fn full(&self) -> bool
+    {
+        self.rows.len() >= self.want
+    }
+}
+
+#[cfg(test)]
+mod tests;

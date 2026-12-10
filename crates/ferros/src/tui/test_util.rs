@@ -295,3 +295,160 @@ pub fn assert_no_color(buffer: &Buffer)
         );
     }
 }
+
+/// The thread of [`values_session`].
+pub const VALUES_THREAD: ThreadId = ThreadId::new(7);
+
+/// The elements of `items` in [`values_session`].
+pub const ITEMS: u64 = 1000;
+
+/// A stopped mock session whose frame has a struct local `point` (`Point { x: 3, y: 4 }`)
+/// and an array local `items` (`[u8; 1000]`, element `i` is `i % 256`). Its nodes carry real
+/// value handles, which have no public constructor. Returns the session, its backend, and
+/// the image file, removed on drop.
+#[expect(clippy::too_many_lines, reason = "one DWARF unit and the memory it describes, in order")]
+pub fn values_session() -> (
+    ferros_core::Session,
+    ferros_core::backend::mock::MockBackend,
+    crate::repl::tests::RemoveOnDrop,
+)
+{
+    use ferros_core::backend::mock::{MockBackend, arm64_registers};
+    use ferros_core::backend::{ImageRole, LoadedImage};
+    use ferros_core::objfile::DwarfSection;
+    use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat, MockObjectImage};
+    use ferros_core::types::BuildIdentity;
+    use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, DwarfUnit, EndianVec, Expression, Sections};
+    use gimli::{Encoding, Format, LittleEndian};
+
+    const IMAGE: u64 = 0x2_0000_0000;
+    const IMAGE_SIZE: u64 = 0x1000;
+    const PC: u64 = IMAGE + 0x108;
+    // In the image: a fixed DWARF address must map into a loaded image.
+    const DATA: u64 = IMAGE + 0x400;
+
+    let mut dwarf = DwarfUnit::new(Encoding {
+        format: Format::Dwarf32,
+        version: 4,
+        address_size: 8,
+    });
+    let unit = &mut dwarf.unit;
+    let root = unit.root();
+    unit.get_mut(root)
+        .set(gimli::DW_AT_language, Attr::Language(gimli::DW_LANG_Rust));
+    unit.get_mut(root)
+        .set(gimli::DW_AT_low_pc, Attr::Address(DwarfAddress::Constant(IMAGE + 0x100)));
+    unit.get_mut(root).set(gimli::DW_AT_high_pc, Attr::Udata(0x30));
+    let function = unit.add(root, gimli::DW_TAG_subprogram);
+    unit.get_mut(function)
+        .set(gimli::DW_AT_name, Attr::String(b"function".to_vec()));
+    unit.get_mut(function)
+        .set(gimli::DW_AT_low_pc, Attr::Address(DwarfAddress::Constant(IMAGE + 0x100)));
+    unit.get_mut(function).set(gimli::DW_AT_high_pc, Attr::Udata(0x20));
+    let byte = unit.add(root, gimli::DW_TAG_base_type);
+    unit.get_mut(byte).set(gimli::DW_AT_name, Attr::String(b"u8".to_vec()));
+    unit.get_mut(byte).set(gimli::DW_AT_byte_size, Attr::Udata(1));
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let index = unit.add(root, gimli::DW_TAG_base_type);
+    unit.get_mut(index)
+        .set(gimli::DW_AT_name, Attr::String(b"__ARRAY_SIZE_TYPE__".to_vec()));
+    unit.get_mut(index).set(gimli::DW_AT_byte_size, Attr::Udata(8));
+    unit.get_mut(index)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+
+    let point = unit.add(root, gimli::DW_TAG_structure_type);
+    unit.get_mut(point).set(gimli::DW_AT_name, Attr::String(b"Point".to_vec()));
+    unit.get_mut(point).set(gimli::DW_AT_byte_size, Attr::Udata(2));
+    for (name, offset) in [(&b"x"[..], 0), (&b"y"[..], 1)] {
+        let member = unit.add(point, gimli::DW_TAG_member);
+        unit.get_mut(member).set(gimli::DW_AT_name, Attr::String(name.to_vec()));
+        unit.get_mut(member).set(gimli::DW_AT_type, Attr::UnitRef(byte));
+        unit.get_mut(member)
+            .set(gimli::DW_AT_data_member_location, Attr::Udata(offset));
+    }
+    let array = unit.add(root, gimli::DW_TAG_array_type);
+    unit.get_mut(array).set(gimli::DW_AT_type, Attr::UnitRef(byte));
+    let range = unit.add(array, gimli::DW_TAG_subrange_type);
+    unit.get_mut(range).set(gimli::DW_AT_type, Attr::UnitRef(index));
+    unit.get_mut(range).set(gimli::DW_AT_count, Attr::Udata(ITEMS));
+
+    for (name, ty, at) in [(&b"point"[..], point, DATA), (&b"items"[..], array, DATA + 0x10)] {
+        let variable = unit.add(function, gimli::DW_TAG_variable);
+        unit.get_mut(variable).set(gimli::DW_AT_name, Attr::String(name.to_vec()));
+        unit.get_mut(variable).set(gimli::DW_AT_type, Attr::UnitRef(ty));
+        let mut location = Expression::new();
+        location.op_addr(DwarfAddress::Constant(at));
+        unit.get_mut(variable).set(gimli::DW_AT_location, Attr::Exprloc(location));
+    }
+    let mut sections = Sections::new(EndianVec::new(LittleEndian));
+    dwarf.write(&mut sections).expect("write DWARF");
+
+    let mut file = MockObjectFile::new(IMAGE, IMAGE_SIZE);
+    sections
+        .for_each(|id, data| {
+            if let Some(section) = DwarfSection::from_name(id.name())
+                && !data.slice().is_empty()
+            {
+                file = std::mem::replace(&mut file, MockObjectFile::new(0, 0)).with_dwarf(section, data.slice());
+            }
+            Ok::<_, ()>(())
+        })
+        .expect("collect DWARF");
+    let path = std::env::temp_dir().join(format!(
+        "ferros-tui-values-{}-{:?}.mock",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::write(&path, file.to_bytes()).expect("write mock image");
+    let cleanup = crate::repl::tests::RemoveOnDrop::new(path.clone());
+
+    let mut image = MockObjectImage::new(0..1, 0, 0)
+        .with_mapping(IMAGE, IMAGE_SIZE)
+        .header_bytes();
+    image.resize(usize::try_from(IMAGE_SIZE).expect("size"), 0);
+    let data = usize::try_from(DATA - IMAGE).expect("offset");
+    image[data..data + 2].copy_from_slice(&[3, 4]);
+    for (i, byte) in image[data + 0x10..][..usize::try_from(ITEMS).expect("count")]
+        .iter_mut()
+        .enumerate()
+    {
+        *byte = u8::try_from(i % 256).expect("a byte");
+    }
+    let mut registers = arm64_registers();
+    registers.pc = Address::new(PC);
+    registers.fp = Address::new(0x8000);
+    registers.sp = Address::new(0x8000);
+    let mock = MockBackend::new()
+        .with_pid(ProcessId::new(42))
+        .with_thread(VALUES_THREAD, registers)
+        .with_region(Address::new(IMAGE), "r-x", image)
+        .with_region(Address::new(0x8000), "rw-", vec![0u8; 64])
+        .with_image(LoadedImage {
+            path,
+            load_address: Address::new(IMAGE),
+            build_id: BuildIdentity::Unknown,
+            role: ImageRole::MainExecutable,
+        });
+    let session = ferros_core::Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    (session, mock, cleanup)
+}
+
+/// The top-level nodes of [`values_session`]'s frame, read in a launched session: `point`
+/// and `items`, with real handles. The session is dropped; the handles are only compared.
+#[must_use]
+pub fn value_nodes() -> Vec<ValueNode>
+{
+    let (session, _mock, _image) = values_session();
+    let (debugger, _) = crate::repl::Debugger::start(
+        session,
+        crate::repl::Target::Launch(LaunchSpec::new("/bin/prog")),
+        crate::repl::tests::TEST_TERMINAL_SIGNALS,
+        None,
+    )
+    .expect("start");
+    debugger
+        .controller
+        .frame_nodes(VALUES_THREAD, 0)
+        .expect("read the frame's nodes")
+}

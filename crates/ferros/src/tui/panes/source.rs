@@ -295,15 +295,14 @@ impl Pane for SourcePane
             return;
         };
         let path = Self::resolve(model, &place.file);
-        match self.cache.get(&path) {
-            Some(file) => self.render_file(view, area, buf, &place, &file),
-            None => {
-                let reason = format!(
-                    "no source for this frame (cannot read {})",
-                    display_path(&place.file, &roots(model))
-                );
-                Self::render_missing(view, area, buf, frame, &reason);
-            }
+        if let Some(file) = self.cache.get(&path) {
+            self.render_file(view, area, buf, &place, &file);
+        } else {
+            let reason = format!(
+                "no source for this frame (cannot read {})",
+                display_path(&place.file, &roots(model))
+            );
+            Self::render_missing(view, area, buf, frame, &reason);
         }
     }
 

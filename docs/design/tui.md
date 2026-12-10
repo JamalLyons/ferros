@@ -563,7 +563,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 | `--tui` on `launch` and `attach`, terminal checks, restore on every exit path | ready |
 | Driver/UI/input threads, wake-driven redraw, stamped stop snapshot | ready |
 | Layout classes (wide, medium, compact, narrow, too small), zoom | ready |
-| Source pane: gutter glyphs, current line, cursor, `.` back to stop, minimal in-house Rust token coloring (comments, strings, keywords, numbers; no syntect) | ready |
+| Source pane: gutter glyphs, current line, cursor, `.` back to stop, minimal in-house Rust token coloring (comments, strings, keywords, numbers, lifetimes; no syntect) | ready |
 | Stack pane: inlined marks, folded runtime frames, select frame | ready |
 | Threads pane: index, id, top user frame, select thread | ready |
 | Variables tree: lazy, paged (200), virtualized, expansion kept by path across stops | ready (E4 improves unavailable styling) |

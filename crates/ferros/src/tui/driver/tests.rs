@@ -84,6 +84,7 @@ fn label(update: &Update) -> &'static str
         Update::BreakpointChanged(_) => "breakpoint-changed",
         Update::Breakpoints(_) => "breakpoints",
         Update::Frame { .. } => "frame",
+        Update::Stack { .. } => "stack",
         Update::Children { .. } => "children",
         Update::ChildrenFailed { .. } => "children-failed",
         Update::Console(_) => "console",
@@ -535,4 +536,29 @@ fn quit_and_detach_are_refused_as_startup_lines_before_they_run()
         );
         driver.quit().expect("release");
     }
+}
+
+/// `more` reads the stack again for the stop the snapshot belongs to, past the first page.
+#[test]
+fn more_frames_rereads_the_stack_for_this_stop()
+{
+    let (session, _mock, _image) = dwarf_session();
+    let (driver, _tx, rx) = drive(session, None);
+    let Update::Stopped(start) = next(&rx) else {
+        panic!("start stop")
+    };
+
+    assert!(driver.send(Cmd::MoreFrames));
+    let Update::Stack {
+        stop_generation,
+        frames,
+        truncated,
+    } = next(&rx)
+    else {
+        panic!("expected the rest of the stack")
+    };
+    assert_eq!(stop_generation, start.stop_generation);
+    assert!(!frames.is_empty(), "the stack is read");
+    assert!(!truncated, "the fixture's stack is shorter than two pages");
+    driver.quit().expect("release");
 }

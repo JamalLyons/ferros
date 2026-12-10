@@ -21,8 +21,8 @@ expression: screen
 ┃                                                                                                                      ┃│usize                                                                         │
 ┃                                                                                                                      ┃└──────────────────────────────────────────────────────────────────────────────┘
 ┃                                                                                                                      ┃┌ 3 Stack ─────────────────────────────────────────────────────────────────────┐
-┃                                                                                                                      ┃│nothing to show yet                                                           │
-┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│▶ 0  dx_demo::main                                                 main.rs:206│
+┃                                                                                                                      ┃│  1  core::ops::function::FnOnce::call_once                    function.rs:250│
 ┃                                                                                                                      ┃│                                                                              │
 ┃                                                                                                                      ┃│                                                                              │
 ┃                                                                                                                      ┃│                                                                              │
@@ -51,4 +51,4 @@ expression: screen
 │                                                                 ││                                                                ││                                                                 │
 └─────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────── follow ┘└─────────────────────────────────────────────────────────────────┘
 
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit  j/k move  . back to stop
+ Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit  u/d caller / callee  j/k move  . back to stop

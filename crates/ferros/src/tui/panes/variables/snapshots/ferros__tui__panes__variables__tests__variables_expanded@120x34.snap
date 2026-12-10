@@ -15,8 +15,8 @@ expression: screen
 │                                                                      │┃[u8; 1000]                                    ┃
 │                                                                      │┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 │                                                                      │┌ [3 Stack] 4 Threads• ────────────────────────┐
-│                                                                      ││nothing to show yet                           │
-│                                                                      ││                                              │
+│                                                                      ││▶ 0  dx_demo::main                 main.rs:206│
+│                                                                      ││  1  core::ops::function::Fn…  function.rs:250│
 │                                                                      ││                                              │
 │                                                                      ││                                              │
 │                                                                      ││                                              │
@@ -35,4 +35,4 @@ expression: screen
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit  j/k move  l/h expan
+ Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit  u/d caller / callee

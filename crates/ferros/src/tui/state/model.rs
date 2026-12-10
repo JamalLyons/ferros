@@ -74,6 +74,17 @@ impl Model
         self.event = Some(event);
     }
 
+    /// The selected thread's frames, read for `stop_generation`. Returns `false` (and changes
+    /// nothing) for a read of an earlier stop. The selected frame stays.
+    pub fn frames_read(&mut self, stop_generation: u64, frames: Vec<StackFrame>) -> bool
+    {
+        if stop_generation != self.stop_generation {
+            return false;
+        }
+        self.frames = frames;
+        true
+    }
+
     /// The selected frame's values, read for `stop_generation`. Returns `false` (and changes
     /// nothing) for a read of an earlier stop.
     pub fn frame_read(&mut self, stop_generation: u64, index: usize, nodes: Vec<ValueNode>) -> bool

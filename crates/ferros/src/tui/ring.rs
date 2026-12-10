@@ -1,0 +1,641 @@
+//! Bounded ring buffer of captured program output, logpoint messages and dropped markers.
+//!
+//! Design: `docs/design/tui.md`, section 4 ("Program output"). Holds at most [`DEFAULT_MAX_LINES`]
+//! lines and [`DEFAULT_MAX_BYTES`] bytes of text. Partial lines from consecutive chunks of the
+//! same stream are joined; ANSI escape sequences and control characters are stripped so program
+//! output can never inject terminal escapes into the TUI.
+
+use std::collections::VecDeque;
+
+use ferros_controller::{LogpointMessage, Output, OutputStream};
+
+/// Default line bound for the output ring buffer.
+pub const DEFAULT_MAX_LINES: usize = 10_000;
+
+/// Default byte bound for the output ring buffer (4 MiB).
+pub const DEFAULT_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// Tab expansion width in spaces.
+const TAB_WIDTH: usize = 4;
+
+/// What produced a line in the Output pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputKind
+{
+    /// Captured program stdout.
+    Stdout,
+    /// Captured program stderr (marked `!`).
+    Stderr,
+    /// A logpoint message (marked `◆` / `@`).
+    Log,
+    /// A dropped-output or dropped-log marker (`… 12.4 KB dropped`).
+    Dropped,
+}
+
+impl From<OutputStream> for OutputKind
+{
+    fn from(stream: OutputStream) -> Self
+    {
+        match stream {
+            OutputStream::Stdout => Self::Stdout,
+            OutputStream::Stderr => Self::Stderr,
+        }
+    }
+}
+
+/// One line stored in [`OutputRing`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputLine
+{
+    /// Which stream or event produced this line.
+    pub kind: OutputKind,
+    /// Sanitized plain text (no trailing newline, no ANSI escapes or control characters).
+    pub text: String,
+}
+
+/// Bounded ring buffer of [`OutputLine`]s with partial-line joining and streaming ANSI stripping.
+#[derive(Debug)]
+pub struct OutputRing
+{
+    lines: VecDeque<OutputLine>,
+    bytes: usize,
+    max_lines: usize,
+    max_bytes: usize,
+    /// Sequence number of `lines[0]` (monotonically increases as older lines are evicted).
+    first_seq: u64,
+    /// Sequence numbers of the unterminated partial line of stdout and of stderr. Each
+    /// stream keeps appending to its own line even after other lines were pushed after it.
+    open_stdout: Option<u64>,
+    open_stderr: Option<u64>,
+    /// Per-stream streaming ANSI strippers so escapes split across chunks are stripped cleanly.
+    stdout_ansi: AnsiStripper,
+    stderr_ansi: AnsiStripper,
+}
+
+impl Default for OutputRing
+{
+    fn default() -> Self
+    {
+        Self::new()
+    }
+}
+
+impl OutputRing
+{
+    /// An empty ring buffer with [`DEFAULT_MAX_LINES`] and [`DEFAULT_MAX_BYTES`] bounds.
+    #[must_use]
+    pub fn new() -> Self
+    {
+        Self::with_limits(DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES)
+    }
+
+    /// An empty ring buffer bounded by `max_lines` and `max_bytes` (each at least 1).
+    #[must_use]
+    pub fn with_limits(max_lines: usize, max_bytes: usize) -> Self
+    {
+        Self {
+            lines: VecDeque::new(),
+            bytes: 0,
+            max_lines: max_lines.max(1),
+            max_bytes: max_bytes.max(1),
+            first_seq: 0,
+            open_stdout: None,
+            open_stderr: None,
+            stdout_ansi: AnsiStripper::default(),
+            stderr_ansi: AnsiStripper::default(),
+        }
+    }
+
+    /// Number of lines currently stored.
+    #[must_use]
+    pub fn len(&self) -> usize
+    {
+        self.lines.len()
+    }
+
+    /// Whether no lines are stored.
+    #[must_use]
+    pub fn is_empty(&self) -> bool
+    {
+        self.lines.is_empty()
+    }
+
+    /// Total UTF-8 text bytes currently stored across all lines.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn bytes(&self) -> usize
+    {
+        self.bytes
+    }
+
+    /// Sequence number of the oldest line currently in the ring.
+    #[must_use]
+    pub const fn first_seq(&self) -> u64
+    {
+        self.first_seq
+    }
+
+    /// Sequence number one past the newest line in the ring.
+    #[cfg(test)]
+    #[must_use]
+    pub fn next_seq(&self) -> u64
+    {
+        self.next_seq_inner()
+    }
+
+    /// The line at index `index` (0 is the oldest stored line).
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&OutputLine>
+    {
+        self.lines.get(index)
+    }
+
+    /// Append a batch of captured output chunks.
+    pub fn push_output(&mut self, chunks: &[Output])
+    {
+        for chunk in chunks {
+            self.push_chunk(chunk.stream, &chunk.text);
+        }
+    }
+
+    /// Append one captured output chunk from `stream`, stripping ANSI escapes and joining
+    /// partial lines when the previous line is an open partial from the same stream.
+    pub fn push_chunk(&mut self, stream: OutputStream, text: &str)
+    {
+        if text.is_empty() {
+            return;
+        }
+        let cleaned = match stream {
+            OutputStream::Stdout => self.stdout_ansi.strip(text),
+            OutputStream::Stderr => self.stderr_ansi.strip(text),
+        };
+        if cleaned.is_empty() {
+            return;
+        }
+        let kind = OutputKind::from(stream);
+        let mut parts = cleaned.split('\n').peekable();
+        while let Some(part) = parts.next() {
+            let ended_with_newline = parts.peek().is_some();
+            let open = self.open(stream).filter(|&seq| seq >= self.first_seq);
+            if let Some(seq) = open {
+                self.append_to(seq, part);
+            } else if !part.is_empty() || ended_with_newline {
+                self.push_line(kind, part);
+            } else {
+                continue;
+            }
+            let next = (!ended_with_newline).then(|| open.unwrap_or(self.next_seq_inner() - 1));
+            *self.open_mut(stream) = next;
+        }
+    }
+
+    const fn open(&self, stream: OutputStream) -> Option<u64>
+    {
+        match stream {
+            OutputStream::Stdout => self.open_stdout,
+            OutputStream::Stderr => self.open_stderr,
+        }
+    }
+
+    const fn open_mut(&mut self, stream: OutputStream) -> &mut Option<u64>
+    {
+        match stream {
+            OutputStream::Stdout => &mut self.open_stdout,
+            OutputStream::Stderr => &mut self.open_stderr,
+        }
+    }
+
+    fn next_seq_inner(&self) -> u64
+    {
+        self.first_seq + self.lines.len() as u64
+    }
+
+    /// Record a `Log` event (a logpoint hit). An open partial stdout/stderr line stays open.
+    pub fn push_log(&mut self, message: &LogpointMessage)
+    {
+        if message.dropped_before > 0 {
+            let noun = if message.dropped_before == 1 {
+                "log message"
+            } else {
+                "log messages"
+            };
+            self.push_line(OutputKind::Dropped, &format!("{} {noun} dropped", message.dropped_before));
+        }
+        let cleaned = strip_ansi(&message.text);
+        let prefix = format!("log {}: ", message.id.raw());
+        let mut any = false;
+        for line in cleaned.split('\n') {
+            any = true;
+            self.push_line(OutputKind::Log, &format!("{prefix}{line}"));
+        }
+        if !any {
+            self.push_line(OutputKind::Log, &prefix);
+        }
+    }
+
+    /// Record an `OutputDropped` marker. An open partial stdout/stderr line stays open.
+    pub fn push_dropped(&mut self, bytes: u64)
+    {
+        self.push_line(OutputKind::Dropped, &format!("{} dropped", format_bytes(bytes)));
+    }
+
+    /// Append `part` to the line numbered `seq`, capping that line's length at `max_bytes`.
+    fn append_to(&mut self, seq: u64, part: &str)
+    {
+        if part.is_empty() {
+            return;
+        }
+        let Some(last) = usize::try_from(seq - self.first_seq).ok().and_then(|i| self.lines.get_mut(i)) else {
+            return;
+        };
+        let room = self.max_bytes.saturating_sub(last.text.len());
+        if room > 0 {
+            let slice = truncate_utf8(part, room);
+            last.text.push_str(slice);
+            self.bytes += slice.len();
+        }
+        self.enforce_bounds();
+    }
+
+    /// Push a new line, capping its length at `max_bytes`, and evict older lines past the bounds.
+    fn push_line(&mut self, kind: OutputKind, text: &str)
+    {
+        let slice = truncate_utf8(text, self.max_bytes);
+        self.bytes += slice.len();
+        self.lines.push_back(OutputLine {
+            kind,
+            text: slice.to_owned(),
+        });
+        self.enforce_bounds();
+    }
+
+    /// Evict oldest lines until both line-count and byte-count bounds hold.
+    fn enforce_bounds(&mut self)
+    {
+        while self.lines.len() > self.max_lines || (self.bytes > self.max_bytes && self.lines.len() > 1) {
+            if let Some(evicted) = self.lines.pop_front() {
+                self.bytes = self.bytes.saturating_sub(evicted.text.len());
+                self.first_seq += 1;
+            }
+        }
+    }
+}
+
+/// Format a byte count for dropped-output markers (`512 B`, `12.4 KB`, `1.5 MB`, `2.0 GB`).
+#[must_use]
+pub fn format_bytes(bytes: u64) -> String
+{
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+
+    if bytes < KB {
+        return format!("{bytes} B");
+    }
+    let (unit, suffix) = if bytes < MB {
+        (KB, "KB")
+    } else if bytes < GB {
+        (MB, "MB")
+    } else {
+        (GB, "GB")
+    };
+    let tenths = (u128::from(bytes) * 10 + u128::from(unit / 2)) / u128::from(unit);
+    let whole = tenths / 10;
+    let frac = tenths % 10;
+    format!("{whole}.{frac} {suffix}")
+}
+
+/// Strip ANSI escape sequences and control characters from a standalone string.
+#[must_use]
+pub fn strip_ansi(input: &str) -> String
+{
+    AnsiStripper::default().strip(input)
+}
+
+/// Streaming ANSI escape sequence and control-character stripper (O(1) state).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct AnsiStripper
+{
+    state: AnsiState,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum AnsiState
+{
+    /// Plain text.
+    #[default]
+    Normal,
+    /// Saw `ESC` (`\x1b`).
+    Esc,
+    /// Inside an `ESC` sequence with intermediate bytes (e.g. `ESC ( B`).
+    EscIntermediate,
+    /// Inside a CSI sequence (`ESC [` or 8-bit `\u{9b}`).
+    Csi,
+    /// Inside an OSC sequence (`ESC ]` or 8-bit `\u{9d}`).
+    Osc,
+    /// Saw `ESC` inside an OSC sequence (waiting for `\` to form ST).
+    OscEsc,
+    /// Inside a DCS / SOS / PM / APC string sequence (`ESC P`/`X`/`^`/`_`).
+    StringTerm,
+    /// Saw `ESC` inside a string sequence (waiting for `\` to form ST).
+    StringTermEsc,
+}
+
+impl AnsiStripper
+{
+    /// Strip ANSI escapes and control characters from `input`, carrying parser state across chunks.
+    fn strip(&mut self, input: &str) -> String
+    {
+        let mut out = String::with_capacity(input.len());
+        for ch in input.chars() {
+            self.feed(ch, &mut out);
+        }
+        out
+    }
+
+    fn feed(&mut self, ch: char, out: &mut String)
+    {
+        match self.state {
+            AnsiState::Normal => match ch {
+                '\x1b' => self.state = AnsiState::Esc,
+                '\u{9b}' => self.state = AnsiState::Csi,
+                '\u{9d}' => self.state = AnsiState::Osc,
+                '\u{90}' | '\u{98}' | '\u{9e}' | '\u{9f}' => self.state = AnsiState::StringTerm,
+                '\n' => out.push('\n'),
+                '\t' => {
+                    for _ in 0..TAB_WIDTH {
+                        out.push(' ');
+                    }
+                }
+                '\r' => {}
+                c if c.is_control() => {}
+                c => out.push(c),
+            },
+            AnsiState::Esc => match ch {
+                '[' => self.state = AnsiState::Csi,
+                ']' => self.state = AnsiState::Osc,
+                'P' | 'X' | '^' | '_' => self.state = AnsiState::StringTerm,
+                ' '..='/' => self.state = AnsiState::EscIntermediate,
+                '\x1b' => {}
+                '\n' => {
+                    self.state = AnsiState::Normal;
+                    out.push('\n');
+                }
+                // Final byte (`0`..=`~`) or malformed escape: return to normal text.
+                _ => self.state = AnsiState::Normal,
+            },
+            AnsiState::EscIntermediate => match ch {
+                ' '..='/' => {}
+                '\x1b' => self.state = AnsiState::Esc,
+                '\n' => {
+                    self.state = AnsiState::Normal;
+                    out.push('\n');
+                }
+                // Final byte (`0`..=`~`) or malformed escape: return to normal text.
+                _ => self.state = AnsiState::Normal,
+            },
+            AnsiState::Csi => match ch {
+                ' '..='?' => {}
+                '\x1b' => self.state = AnsiState::Esc,
+                '\n' => {
+                    self.state = AnsiState::Normal;
+                    out.push('\n');
+                }
+                // Final byte (`@`..=`~`) or malformed CSI: return to normal text.
+                _ => self.state = AnsiState::Normal,
+            },
+            AnsiState::Osc => match ch {
+                '\x07' | '\u{9c}' => self.state = AnsiState::Normal,
+                '\x1b' => self.state = AnsiState::OscEsc,
+                '\n' => {
+                    self.state = AnsiState::Normal;
+                    out.push('\n');
+                }
+                _ => {}
+            },
+            AnsiState::OscEsc => match ch {
+                '\\' => self.state = AnsiState::Normal,
+                '\n' => {
+                    self.state = AnsiState::Normal;
+                    out.push('\n');
+                }
+                _ => {
+                    self.state = AnsiState::Esc;
+                    self.feed(ch, out);
+                }
+            },
+            AnsiState::StringTerm => match ch {
+                '\u{9c}' => self.state = AnsiState::Normal,
+                '\x1b' => self.state = AnsiState::StringTermEsc,
+                '\n' => {
+                    self.state = AnsiState::Normal;
+                    out.push('\n');
+                }
+                _ => {}
+            },
+            AnsiState::StringTermEsc => match ch {
+                '\\' => self.state = AnsiState::Normal,
+                '\n' => {
+                    self.state = AnsiState::Normal;
+                    out.push('\n');
+                }
+                _ => self.state = AnsiState::StringTerm,
+            },
+        }
+    }
+}
+
+/// The longest prefix of `text` whose UTF-8 byte length is at most `max_bytes`.
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str
+{
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+#[cfg(test)]
+mod tests
+{
+    use ferros_controller::{LogicalBreakpointId, ThreadId};
+
+    use super::*;
+
+    fn chunk(stream: OutputStream, text: &str) -> Output
+    {
+        Output {
+            stream,
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn partial_lines_are_joined_within_the_same_stream()
+    {
+        let mut ring = OutputRing::new();
+        ring.push_output(&[
+            chunk(OutputStream::Stdout, "hel"),
+            chunk(OutputStream::Stdout, "lo "),
+            chunk(OutputStream::Stdout, "world\nsecond"),
+        ]);
+        assert_eq!(ring.len(), 2);
+        assert_eq!(
+            ring.get(0),
+            Some(&OutputLine {
+                kind: OutputKind::Stdout,
+                text: "hello world".to_owned()
+            })
+        );
+        assert_eq!(
+            ring.get(1),
+            Some(&OutputLine {
+                kind: OutputKind::Stdout,
+                text: "second".to_owned()
+            })
+        );
+
+        ring.push_chunk(OutputStream::Stdout, " line\n");
+        assert_eq!(ring.len(), 2);
+        assert_eq!(
+            ring.get(1),
+            Some(&OutputLine {
+                kind: OutputKind::Stdout,
+                text: "second line".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_partial_line_is_joined_across_other_streams_and_markers()
+    {
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "part1");
+        ring.push_chunk(OutputStream::Stderr, "err\n");
+        ring.push_dropped(12_698);
+        ring.push_chunk(OutputStream::Stdout, "part2\n");
+        ring.push_chunk(OutputStream::Stdout, "after\n");
+
+        let lines: Vec<_> = (0..ring.len())
+            .map(|i| ring.get(i).expect("line"))
+            .map(|line| (line.kind, line.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                (OutputKind::Stdout, "part1part2"),
+                (OutputKind::Stderr, "err"),
+                (OutputKind::Dropped, "12.4 KB dropped"),
+                (OutputKind::Stdout, "after"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_evicted_partial_line_starts_a_new_one()
+    {
+        let mut ring = OutputRing::with_limits(2, 1024);
+        ring.push_chunk(OutputStream::Stdout, "old");
+        ring.push_chunk(OutputStream::Stderr, "a\nb\n");
+        ring.push_chunk(OutputStream::Stdout, "new\n");
+        let lines: Vec<_> = (0..ring.len()).map(|i| ring.get(i).expect("line").text.as_str()).collect();
+        assert_eq!(lines, vec!["b", "new"]);
+    }
+
+    #[test]
+    fn ansi_escapes_and_control_chars_are_stripped_including_across_chunk_boundaries()
+    {
+        assert_eq!(strip_ansi("\x1b[31;1mred\x1b[0m"), "red");
+        assert_eq!(strip_ansi("\x1b]0;evil title\x07hello"), "hello");
+        assert_eq!(strip_ansi("\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\"), "link");
+        assert_eq!(strip_ansi("\x1b[2J\x1b[Hcleared"), "cleared");
+        assert_eq!(strip_ansi("\x1b(Bplain\x00\x07\x7f"), "plain");
+        assert_eq!(strip_ansi("a\tb\r\nc"), "a    b\nc");
+
+        // Escape sequence split across two stdout chunks.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "before \x1b[3");
+        ring.push_chunk(OutputStream::Stdout, "1mred\x1b[0m after\n");
+        assert_eq!(ring.len(), 1);
+        assert_eq!(ring.get(0).expect("line").text, "before red after");
+    }
+
+    #[test]
+    fn log_messages_format_with_id_and_dropped_before()
+    {
+        let mut ring = OutputRing::new();
+        ring.push_log(&LogpointMessage {
+            id: LogicalBreakpointId::new(3),
+            thread: ThreadId::new(1),
+            text: "\x1b[32mstep=0 running=0\x1b[0m".to_owned(),
+            dropped_before: 5,
+        });
+        assert_eq!(ring.len(), 2);
+        assert_eq!(
+            ring.get(0),
+            Some(&OutputLine {
+                kind: OutputKind::Dropped,
+                text: "5 log messages dropped".to_owned()
+            })
+        );
+        assert_eq!(
+            ring.get(1),
+            Some(&OutputLine {
+                kind: OutputKind::Log,
+                text: "log 3: step=0 running=0".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn format_bytes_covers_all_units()
+    {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1024), "1.0 KB");
+        assert_eq!(format_bytes(12_698), "12.4 KB");
+        assert_eq!(format_bytes(1024 * 1024), "1.0 MB");
+        assert_eq!(format_bytes(3 * 1024 * 1024 / 2), "1.5 MB");
+        assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.0 GB");
+    }
+
+    #[test]
+    fn byte_bound_evicts_old_lines_and_caps_oversized_single_lines()
+    {
+        let mut ring = OutputRing::with_limits(100, 20);
+        ring.push_chunk(OutputStream::Stdout, "1234567890\n");
+        ring.push_chunk(OutputStream::Stdout, "abcdefghij\n");
+        assert_eq!(ring.len(), 2);
+        assert_eq!(ring.bytes(), 20);
+
+        ring.push_chunk(OutputStream::Stdout, "klmno\n");
+        assert_eq!(ring.len(), 2);
+        assert_eq!(ring.bytes(), 15);
+        assert_eq!(ring.first_seq(), 1);
+        assert_eq!(ring.get(0).expect("line").text, "abcdefghij");
+        assert_eq!(ring.get(1).expect("line").text, "klmno");
+
+        // A single line larger than max_bytes is capped to max_bytes.
+        ring.push_chunk(OutputStream::Stdout, "0123456789abcdefghijklmnopqrstuvwxyz\n");
+        assert_eq!(ring.len(), 1);
+        assert_eq!(ring.bytes(), 20);
+        assert_eq!(ring.get(0).expect("line").text, "0123456789abcdefghij");
+    }
+
+    #[test]
+    fn memory_stays_bounded_after_one_million_lines()
+    {
+        let mut ring = OutputRing::new();
+        let batch = "program output line for memory bound test\n".repeat(1_000);
+        for _ in 0..1_000 {
+            ring.push_chunk(OutputStream::Stdout, &batch);
+        }
+        assert_eq!(ring.len(), DEFAULT_MAX_LINES);
+        assert!(ring.bytes() <= DEFAULT_MAX_BYTES);
+        assert_eq!(ring.first_seq(), 1_000_000 - DEFAULT_MAX_LINES as u64);
+        assert_eq!(ring.next_seq(), 1_000_000);
+    }
+}

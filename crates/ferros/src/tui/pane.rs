@@ -128,7 +128,6 @@ pub enum KeyOutcome
 {
     /// Not one of the pane's keys: the global keymap may take it.
     Ignored,
-    #[cfg_attr(not(test), expect(dead_code, reason = "the panes handle their keys"))]
     /// The pane took the key. Its display may have changed; the commands go to the driver.
     Handled(Vec<Cmd>),
 }
@@ -138,15 +137,12 @@ pub enum KeyOutcome
 pub struct View<'a>
 {
     /// The engine data every pane reads.
-    #[expect(dead_code, reason = "the panes read it")]
     pub model: &'a Model,
     /// Role to style.
     pub theme: Theme,
     /// The glyph set.
-    #[expect(dead_code, reason = "the panes read it")]
     pub glyphs: &'static Glyphs,
     /// Whether this pane has focus.
-    #[expect(dead_code, reason = "the panes read it")]
     pub focused: bool,
 }
 
@@ -174,6 +170,12 @@ pub trait Pane
 
     /// The pane's own keys, for the help overlay and the hints line.
     fn help(&self) -> &'static [Help];
+
+    /// Optional status label drawn on the bottom-right border (for example `follow`).
+    fn footer(&self, _view: &View<'_>) -> Option<String>
+    {
+        None
+    }
 
     /// Whether the pane is taking text (a search box): every key goes to it first, before
     /// the global keymap.
@@ -220,8 +222,12 @@ pub fn frame_titled<'a>(mut title: Vec<Span<'a>>, focused: bool, theme: Theme, g
 }
 
 /// Draw `pane` in `block` (its frame, from [`frame`] or a tab group's) over `area`.
-pub fn draw(pane: &dyn Pane, view: &View<'_>, block: Block<'_>, area: Rect, buf: &mut Buffer)
+pub fn draw(pane: &dyn Pane, view: &View<'_>, mut block: Block<'_>, area: Rect, buf: &mut Buffer)
 {
+    if let Some(footer) = pane.footer(view) {
+        let role = if view.focused { Role::Focus } else { Role::Dim };
+        block = block.title_bottom(Line::styled(format!(" {footer} "), view.style(role)).right_aligned());
+    }
     let inner = block.inner(area);
     block.render(area, buf);
     pane.render(view, inner, buf);
@@ -272,7 +278,6 @@ impl Panes
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "each pane task registers its pane"))]
     /// Put `pane` in its slot, replacing what was there.
     #[must_use]
     pub fn with(mut self, pane: Box<dyn Pane>) -> Self

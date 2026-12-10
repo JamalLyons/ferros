@@ -10,9 +10,9 @@
 //!
 //! Types only: no behavior lives here.
 
-// The driver (#810) and the state model (#811) construct and match the variants the
-// skeleton does not use yet.
-#![expect(dead_code, reason = "message types the driver and state tasks build on")]
+// The state model (#811) and the panes match the variants and read the fields the
+// placeholder UI does not use yet.
+#![expect(dead_code, reason = "message types the state and pane tasks build on")]
 
 use std::path::PathBuf;
 
@@ -41,6 +41,9 @@ pub enum Cmd
 {
     /// Resume the program: continue or one of the steps.
     Resume(ResumeMode),
+    /// Ask the running program to stop. The UI thread interrupts through the driver's
+    /// [`Interrupter`](ferros_controller::Interrupter) instead when the driver may be busy.
+    Interrupt,
     /// Select a frame of the selected thread by index (0 is innermost).
     SelectFrame(usize),
     /// Select a thread.
@@ -96,6 +99,8 @@ pub enum Update
     Log(LogpointMessage),
     /// A breakpoint changed without a request (a pending one resolved).
     BreakpointChanged(Box<LogicalBreakpoint>),
+    /// The answer to [`Cmd::ToggleBreakpoint`]: every breakpoint, in id order.
+    Breakpoints(Vec<LogicalBreakpoint>),
     /// The answer to [`Cmd::SelectFrame`]: the frame's top-level values.
     Frame
     {
@@ -136,8 +141,9 @@ pub struct StopSnapshot
     pub stop_generation: u64,
     /// The session's status at the stop.
     pub status: Status,
-    /// The stop itself.
-    pub event: StopEvent,
+    /// The stop itself; `None` for the stop a launch or attach starts in, which publishes
+    /// no event.
+    pub event: Option<StopEvent>,
     /// The hit breakpoint, pc and source position of the stop.
     pub details: StopDetails,
     /// The selected thread's frames, innermost first.

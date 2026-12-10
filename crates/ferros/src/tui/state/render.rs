@@ -96,7 +96,14 @@ impl AppState
             RunState::Exited => (format!("{} EXITED", glyphs.exited), Role::Dim),
         };
         spans.push(Span::styled(state, self.theme.style(role)));
-        if let Some(reason) = model.event.as_ref().map(|event| reason(event, model)) {
+        let reason = match (&model.event, model.run) {
+            (Some(event), _) => Some(reason(event, model)),
+            // The stop a launch or attach starts in publishes no event.
+            (None, RunState::Stopped) if model.attached() => Some("attached".to_owned()),
+            (None, RunState::Stopped) => Some("at entry".to_owned()),
+            (None, _) => None,
+        };
+        if let Some(reason) = reason {
             spans.push(Span::raw(format!("  {reason}")));
         }
         if model.run == RunState::Stopped {

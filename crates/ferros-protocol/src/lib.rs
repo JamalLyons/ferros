@@ -89,7 +89,7 @@ pub use envelope::{
     ResponseKind,
 };
 pub use error::{ErrorCode, ErrorDetail, ErrorObject};
-pub use frame::{Frame, FrameKind, FrameLocation, FrameStatus, SymbolLanguage, SymbolSource};
+pub use frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
 pub use hex::{HexAddress, HexFrameId};
 pub use stop::{FaultKind, SourcePosition, Stop, StopReason};
 pub use variable::{Variable, VariableScope};

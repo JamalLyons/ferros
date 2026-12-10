@@ -41,7 +41,7 @@ fn main()
 {
     let (ran, first) = mpsc::channel();
     queue().exec_async(move || {
-        println!("first block ran");
+        println!("first block ran"); // BREAK: in_first_block
         let _ = ran.send(thread::current().id());
     });
     let first = first.recv().expect("the first work item did not run");

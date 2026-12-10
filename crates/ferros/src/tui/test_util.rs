@@ -166,7 +166,7 @@ pub fn breakpoint_stop(stop_generation: u64, thread: ThreadId) -> Update
     Update::Stopped(Box::new(StopSnapshot {
         stop_generation,
         status: status(stop_generation, &event, thread, 0),
-        event,
+        event: Some(event),
         details,
         frames: vec![
             frame(thread, 0, "dx_demo::main", "src/main.rs", 206),

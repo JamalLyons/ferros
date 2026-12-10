@@ -6,23 +6,24 @@
 //!   receives every [`Msg`] on one `std::sync::mpsc` channel, applies it, and redraws only when
 //!   something changed, at most once per [`FRAME`];
 //! - the **input thread** ([`input`]) is the only reader of terminal events;
-//! - the **driver thread** (a later task) owns the [`Debugger`] and serves [`msg::Cmd`]s.
+//! - the **driver thread** ([`driver`]) owns the [`Debugger`] and serves [`msg::Cmd`]s.
 //!
-//! The UI thread applies each message to an [`AppState`] (`state/`), which returns the
-//! [`msg::Cmd`]s for the driver. Until the driver thread exists, the UI thread holds the
-//! [`Debugger`] and touches it only after the loop, to release the process once the terminal
-//! is restored; the commands are dropped.
+//! The UI thread applies each message to an [`AppState`] (`state/`) and sends the
+//! [`msg::Cmd`]s it returns to the driver. `Ctrl-C` also interrupts the running program
+//! straight through the driver's interrupter. After the terminal is restored the driver
+//! releases the process.
 //!
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
-//! thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`), `state/` (`AppState`, the
-//! `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `keymap.rs` (global keys),
-//! `theme.rs` (roles to styles), `glyphs.rs` (Unicode and ASCII glyphs), `test_util.rs`
-//! (snapshot and style helpers).
+//! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`),
+//! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry),
+//! `keymap.rs` (global keys), `theme.rs` (roles to styles), `glyphs.rs` (Unicode and ASCII
+//! glyphs), `test_util.rs` (snapshot and style helpers).
 
 // Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
 // this lint (a known false positive; `ferros-protocol` allows it crate-wide for the same reason).
 #![allow(clippy::large_stack_arrays)]
 
+mod driver;
 mod glyphs;
 mod input;
 mod keymap;
@@ -38,8 +39,11 @@ use std::io::{self, Write as _};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crossterm::event::{Event, KeyCode, KeyModifiers};
+
+use self::driver::Driver;
 use self::input::InputThread;
-use self::msg::Msg;
+use self::msg::{Cmd, Msg};
 use self::state::AppState;
 use self::terminal::Tui;
 use crate::repl::Debugger;
@@ -56,16 +60,24 @@ pub const NEEDS_TERMINAL: &str = "--tui needs a terminal: stdin and stdout must 
 /// release the process (kill a launch, detach an attach) and print what that did.
 ///
 /// `started` is the start line (`launched process <pid>`). Returns `true` when nothing failed.
-pub fn run(mut debugger: Debugger, started: &str) -> bool
+pub fn run(debugger: Debugger, started: &str) -> bool
 {
-    let mut ok = match ui(started) {
+    let (tx, rx) = mpsc::channel();
+    let driver = match Driver::spawn(debugger, tx.clone()) {
+        Ok(driver) => driver,
+        Err(error) => {
+            eprintln!("error: cannot start the TUI driver: {error}");
+            return false;
+        }
+    };
+    let mut ok = match ui(tx, &rx, &driver, started) {
         Ok(()) => true,
         Err(error) => {
             eprintln!("error: terminal UI: {error}");
             false
         }
     };
-    match debugger.finish() {
+    match driver.quit() {
         Ok(quit) => {
             if let Some(line) = released(&quit) {
                 println!("{line}");
@@ -81,19 +93,18 @@ pub fn run(mut debugger: Debugger, started: &str) -> bool
 }
 
 /// Own the terminal and run the UI loop; the terminal is restored on return.
-fn ui(started: &str) -> io::Result<()>
+fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, driver: &Driver, started: &str) -> io::Result<()>
 {
-    let (tx, rx) = mpsc::channel();
     let mut tui = Tui::enter()?;
     let mut input = InputThread::spawn(tx)?;
-    let result = event_loop(&mut tui, &rx, AppState::new(started));
+    let result = event_loop(&mut tui, rx, driver, AppState::new(started));
     // Join the reader before leaving raw mode, so no read races the restore.
     input.stop();
     tui.restore().and(result)
 }
 
 /// Apply messages and redraw when dirty, at most once per [`FRAME`], until the app quits.
-fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, mut app: AppState) -> io::Result<()>
+fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, mut app: AppState) -> io::Result<()>
 {
     let mut clock = FrameClock::default();
     loop {
@@ -113,8 +124,17 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, mut app: AppState) -> io::Resul
                 Err(_) => return Ok(()),
             },
         };
-        // No driver thread yet: the commands have nowhere to go.
-        let _cmds = app.update(msg);
+        if is_ctrl_c(&msg) {
+            // Straight to the controller, so a driver busy with a slow request does not
+            // delay it. A stopped program ignores it.
+            let _ = driver.interrupter().interrupt();
+        }
+        for cmd in app.update(msg) {
+            // `Driver::quit` sends the quit after the terminal is restored.
+            if cmd != Cmd::Quit {
+                driver.send(cmd);
+            }
+        }
         let flow = app.take_flow();
         if let Some(error) = app.failed.take() {
             return Err(io::Error::other(error));
@@ -129,6 +149,12 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, mut app: AppState) -> io::Resul
             clock.dirty();
         }
     }
+}
+
+/// Whether `msg` is a `Ctrl-C` key press (raw mode turns it into a key).
+fn is_ctrl_c(msg: &Msg) -> bool
+{
+    matches!(msg, Msg::Input(Event::Key(key)) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
 }
 
 /// When the next redraw is due: never while nothing changed, and not sooner than [`FRAME`]

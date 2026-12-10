@@ -777,4 +777,4 @@ fn report_failure(format: OutputFormat, out: &mut dyn Write, err: &mut dyn Write
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

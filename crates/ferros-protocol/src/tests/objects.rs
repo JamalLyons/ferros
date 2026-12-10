@@ -3,7 +3,7 @@
 use super::golden;
 use crate::breakpoint::{Breakpoint, BreakpointLocation, BreakpointSite};
 use crate::error::{ErrorCode, ErrorDetail, ErrorObject};
-use crate::frame::{Frame, FrameKind, FrameLocation, FrameStatus, SymbolLanguage, SymbolSource};
+use crate::frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
 use crate::hex::{HexAddress, HexFrameId};
 use crate::payloads::{Output, OutputStream};
 use crate::stop::{FaultKind, SourcePosition, Stop, StopReason};
@@ -249,11 +249,12 @@ fn sample_frame() -> Frame
             column: Some(13),
         }),
         status: FrameStatus::Complete,
+        origin: FrameOrigin::User,
         selected: true,
     }
 }
 
-pub(super) const SAMPLE_FRAME_JSON: &str = r#"{"id":"0x7f1a0000000000018a9b000000001000","index":0,"thread_id":259,"kind":"physical","physical_frame_id":null,"inline_depth":null,"pc":"0x100003e20","sp":"0x16fdfea00","fp":"0x16fdfea40","return_address":"0x100003f04","function":"demo::compute","symbol_source":"debug_info","language":"rust","location":{"file":"/Users/dev/demo/src/main.rs","line":42,"column":13},"status":"complete","selected":true}"#;
+pub(super) const SAMPLE_FRAME_JSON: &str = r#"{"id":"0x7f1a0000000000018a9b000000001000","index":0,"thread_id":259,"kind":"physical","physical_frame_id":null,"inline_depth":null,"pc":"0x100003e20","sp":"0x16fdfea00","fp":"0x16fdfea40","return_address":"0x100003f04","function":"demo::compute","symbol_source":"debug_info","language":"rust","location":{"file":"/Users/dev/demo/src/main.rs","line":42,"column":13},"status":"complete","origin":"user","selected":true}"#;
 
 pub(super) fn frame() -> Frame
 {
@@ -275,16 +276,19 @@ fn frame_object()
         language: Some(SymbolLanguage::Cpp),
         location: None,
         status: FrameStatus::CfiFallback,
+        origin: FrameOrigin::Unknown,
         selected: false,
         ..sample_frame()
     };
     golden(
         &inlined,
-        r#"{"id":"0x7f1a0000000000018a9b000000001000","index":1,"thread_id":259,"kind":"inlined","physical_frame_id":"0xab","inline_depth":0,"pc":"0x100003e20","sp":"0x16fdfea00","fp":"0x16fdfea40","return_address":null,"function":null,"symbol_source":"symbol_table","language":"c++","location":null,"status":"cfi_fallback","selected":false}"#,
+        r#"{"id":"0x7f1a0000000000018a9b000000001000","index":1,"thread_id":259,"kind":"inlined","physical_frame_id":"0xab","inline_depth":0,"pc":"0x100003e20","sp":"0x16fdfea00","fp":"0x16fdfea40","return_address":null,"function":null,"symbol_source":"symbol_table","language":"c++","location":null,"status":"cfi_fallback","origin":"unknown","selected":false}"#,
     );
     golden(&SymbolLanguage::C, r#""c""#);
     golden(&SymbolLanguage::Unknown, r#""unknown""#);
     golden(&FrameStatus::InstructionAnalysis, r#""instruction_analysis""#);
+    golden(&FrameOrigin::Std, r#""std""#);
+    golden(&FrameOrigin::Dependency, r#""dependency""#);
 }
 
 pub(super) fn variable() -> Variable

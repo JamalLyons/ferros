@@ -293,3 +293,28 @@ fn snapshot_stopped_ascii_with_an_error()
     state.update(Msg::Engine(Update::Failed("the controller stopped".to_owned())));
     snapshot_sizes!("stopped_ascii_error", &state);
 }
+
+#[test]
+fn the_start_stop_has_no_event_and_a_breakpoint_list_replaces_the_known_one()
+{
+    let mut state = AppState::new("");
+    let Update::Stopped(mut snapshot) = breakpoint_stop(1, MAIN_THREAD) else {
+        unreachable!()
+    };
+    snapshot.event = None;
+    snapshot.selected_thread = None;
+    state.update(Msg::Engine(Update::Stopped(snapshot)));
+    assert_eq!(state.model.run, RunState::Stopped);
+    assert_eq!(state.model.event, None);
+    assert_eq!(state.model.selected_thread, None);
+    assert!(text(&render(&state, 80, 24)).contains("STOPPED  at entry"));
+
+    state.update(Msg::Engine(Update::Breakpoints(vec![breakpoint(
+        4,
+        "src/lib.rs",
+        9,
+        "dx_demo::scale",
+    )])));
+    let ids: Vec<_> = state.model.breakpoints.iter().map(|bp| bp.id).collect();
+    assert_eq!(ids, [LogicalBreakpointId::new(4)]);
+}

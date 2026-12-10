@@ -51,7 +51,7 @@
 
 use std::ops::Range;
 
-use ferros_controller::{NodeEvaluation, Stamped, Status};
+use ferros_controller::{FrameOrigin, NodeEvaluation, Stamped, Status};
 use ferros_core::types::{Architecture, FrameKind, FrameRegisters, Registers};
 use ferros_core::values::{ChildKind, MAX_PAGE, Path, ValueHandle, ValueNode};
 use ferros_core::{DebuggerError, ThreadId};
@@ -176,7 +176,8 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
                 line: location.and_then(|location| location.line).map_or(0, i64::from),
                 column: location.and_then(|location| location.column).map_or(0, i64::from),
                 instruction_pointer_reference: Some(address(frame.pc.value())),
-                presentation_hint: frame.symbol.is_none().then_some(StackFramePresentationHint::Subtle),
+                presentation_hint: (frame.symbol.is_none() || frame.origin() == FrameOrigin::Std)
+                    .then_some(StackFramePresentationHint::Subtle),
             }
         })
         .collect();

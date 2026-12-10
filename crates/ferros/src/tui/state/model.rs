@@ -37,7 +37,8 @@ pub struct Model
     pub stop_generation: u64,
     /// The session's status at the last stop.
     pub status: Option<Status>,
-    /// The last stop, or the exit.
+    /// The last stop, or the exit; `None` before any, and for the stop a launch or attach
+    /// starts in, which publishes no event.
     pub event: Option<StopEvent>,
     /// The hit breakpoint, pc and source position of the last stop.
     pub details: StopDetails,
@@ -100,10 +101,10 @@ impl Model
         } = snapshot;
         self.run = RunState::Stopped;
         self.stop_generation = stop_generation;
-        self.selected_thread = selected_thread.or_else(|| event.thread());
+        self.selected_thread = selected_thread.or_else(|| event.as_ref().and_then(StopEvent::thread));
         self.selected_frame = selected_frame;
         self.status = Some(status);
-        self.event = Some(event);
+        self.event = event;
         self.details = details;
         self.frames = frames;
         self.nodes = nodes;

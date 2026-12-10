@@ -15,8 +15,8 @@
 
 use super::{Session, SourcePosition};
 use crate::error::{DebuggerError, Result};
-use crate::symbols::lines::normalize_path;
 use crate::types::StackFrame;
+use crate::types::origin::normalize_path;
 
 /// Logical frames read when looking for a position's frame: the inline chain at one pc and
 /// its physical frame. A longer chain is searched only as far as this.

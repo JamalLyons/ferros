@@ -208,6 +208,10 @@ impl AppState
                 self.model.exited(event);
                 true
             }
+            Update::Breakpoints(breakpoints) => {
+                self.model.breakpoints = breakpoints;
+                true
+            }
             Update::BreakpointChanged(breakpoint) => {
                 self.model.breakpoint_changed(*breakpoint);
                 true

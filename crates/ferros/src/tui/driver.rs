@@ -105,7 +105,6 @@ impl Driver
     }
 
     /// Queue `cmd` for the driver. Never blocks. Returns `false` when the driver has ended.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the state model (#811) sends the keys' commands"))]
     pub fn send(&self, cmd: Cmd) -> bool
     {
         self.inbox.send(Wake::Cmd(cmd)).is_ok()

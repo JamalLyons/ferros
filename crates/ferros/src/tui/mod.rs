@@ -8,32 +8,43 @@
 //! - the **input thread** ([`input`]) is the only reader of terminal events;
 //! - the **driver thread** ([`driver`]) owns the [`Debugger`] and serves [`msg::Cmd`]s.
 //!
-//! The UI draws a placeholder frame until `q`; the panes are later tasks. `Ctrl-C` interrupts
-//! the running program through the driver's interrupter. After the terminal is restored the
-//! driver releases the process.
+//! The UI thread applies each message to an [`AppState`] (`state/`) and sends the
+//! [`msg::Cmd`]s it returns to the driver. `Ctrl-C` also interrupts the running program
+//! straight through the driver's interrupter. After the terminal is restored the driver
+//! releases the process.
 //!
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
-//! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`).
+//! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`),
+//! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry),
+//! `keymap.rs` (global keys), `theme.rs` (roles to styles), `glyphs.rs` (Unicode and ASCII
+//! glyphs), `test_util.rs` (snapshot and style helpers).
+
+// Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
+// this lint (a known false positive; `ferros-protocol` allows it crate-wide for the same reason).
+#![allow(clippy::large_stack_arrays)]
 
 mod driver;
+mod glyphs;
 mod input;
+mod keymap;
 mod msg;
+mod pane;
+mod state;
 mod terminal;
+#[cfg(test)]
+mod test_util;
+mod theme;
 
 use std::io::{self, Write as _};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use ferros_controller::Interrupter;
-use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Layout};
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph};
+use crossterm::event::{Event, KeyCode, KeyModifiers};
 
 use self::driver::Driver;
 use self::input::InputThread;
-use self::msg::Msg;
+use self::msg::{Cmd, Msg};
+use self::state::AppState;
 use self::terminal::Tui;
 use crate::repl::Debugger;
 use crate::repl::output::released;
@@ -59,7 +70,7 @@ pub fn run(debugger: Debugger, started: &str) -> bool
             return false;
         }
     };
-    let mut ok = match ui(tx, &rx, &driver.interrupter(), started) {
+    let mut ok = match ui(tx, &rx, &driver, started) {
         Ok(()) => true,
         Err(error) => {
             eprintln!("error: terminal UI: {error}");
@@ -82,18 +93,18 @@ pub fn run(debugger: Debugger, started: &str) -> bool
 }
 
 /// Own the terminal and run the UI loop; the terminal is restored on return.
-fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, interrupter: &Interrupter, started: &str) -> io::Result<()>
+fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, driver: &Driver, started: &str) -> io::Result<()>
 {
     let mut tui = Tui::enter()?;
     let mut input = InputThread::spawn(tx)?;
-    let result = event_loop(&mut tui, rx, interrupter, App::new(started));
+    let result = event_loop(&mut tui, rx, driver, AppState::new(started));
     // Join the reader before leaving raw mode, so no read races the restore.
     input.stop();
     tui.restore().and(result)
 }
 
 /// Apply messages and redraw when dirty, at most once per [`FRAME`], until the app quits.
-fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, interrupter: &Interrupter, mut app: App) -> io::Result<()>
+fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, mut app: AppState) -> io::Result<()>
 {
     let mut clock = FrameClock::default();
     loop {
@@ -116,13 +127,26 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, interrupter: &Interrupter, mut 
         if is_ctrl_c(&msg) {
             // Straight to the controller, so a driver busy with a slow request does not
             // delay it. A stopped program ignores it.
-            let _ = interrupter.interrupt();
+            let _ = driver.interrupter().interrupt();
         }
-        match app.update(msg) {
-            Flow::Quit => return Ok(()),
-            Flow::Failed(error) => return Err(io::Error::other(error)),
-            Flow::Redraw => clock.dirty(),
-            Flow::Same => {}
+        for cmd in app.update(msg) {
+            // `Driver::quit` sends the quit after the terminal is restored.
+            if cmd != Cmd::Quit {
+                driver.send(cmd);
+            }
+        }
+        let flow = app.take_flow();
+        if let Some(error) = app.failed.take() {
+            return Err(io::Error::other(error));
+        }
+        if flow.quit {
+            return Ok(());
+        }
+        if flow.clear {
+            tui.clear()?;
+        }
+        if flow.redraw || flow.clear {
+            clock.dirty();
         }
     }
 }
@@ -172,117 +196,10 @@ impl FrameClock
     }
 }
 
-/// What the UI loop does after a message.
-#[derive(Debug, PartialEq, Eq)]
-enum Flow
-{
-    /// Nothing visible changed.
-    Same,
-    /// Redraw.
-    Redraw,
-    /// Leave the loop and release the process.
-    Quit,
-    /// Leave the loop with an error.
-    Failed(String),
-}
-
-/// The skeleton's display state: a placeholder until the state model lands.
-#[derive(Debug)]
-struct App
-{
-    started: String,
-    hint: Option<&'static str>,
-}
-
-impl App
-{
-    fn new(started: &str) -> Self
-    {
-        Self {
-            started: started.to_owned(),
-            hint: None,
-        }
-    }
-
-    /// Apply one message.
-    fn update(&mut self, msg: Msg) -> Flow
-    {
-        match msg {
-            Msg::Input(Event::Key(key)) => self.key(key),
-            Msg::Input(Event::Resize(..)) => Flow::Redraw,
-            Msg::Input(_) | Msg::Engine(_) => Flow::Same,
-            Msg::InputFailed(error) => Flow::Failed(format!("reading the terminal: {error}")),
-        }
-    }
-
-    fn key(&mut self, key: KeyEvent) -> Flow
-    {
-        match key.code {
-            KeyCode::Char('q') if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => Flow::Quit,
-            // Raw mode turns Ctrl-C into a key; it never ends ferros.
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.hint = Some("press q to quit");
-                Flow::Redraw
-            }
-            _ => Flow::Same,
-        }
-    }
-
-    fn draw(&self, frame: &mut Frame<'_>)
-    {
-        let block = Block::bordered().title(" ferros ");
-        let inner = block.inner(frame.area());
-        frame.render_widget(block, frame.area());
-        let lines = vec![
-            Line::from(self.started.clone()),
-            Line::from(""),
-            Line::from("The terminal UI is under construction."),
-            Line::from(self.hint.unwrap_or("q quits")),
-        ];
-        let [middle] = Layout::vertical([Constraint::Length(4)])
-            .flex(ratatui::layout::Flex::Center)
-            .areas(inner);
-        frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), middle);
-    }
-}
-
 #[cfg(test)]
 mod tests
 {
-    use crossterm::event::{KeyEventKind, KeyEventState};
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
     use super::*;
-
-    fn key(code: KeyCode, modifiers: KeyModifiers) -> Msg
-    {
-        Msg::Input(Event::Key(KeyEvent {
-            code,
-            modifiers,
-            kind: KeyEventKind::Press,
-            state: KeyEventState::NONE,
-        }))
-    }
-
-    #[test]
-    fn q_quits_and_ctrl_c_only_shows_a_hint()
-    {
-        let mut app = App::new("launched process 1");
-        assert_eq!(app.update(key(KeyCode::Char('x'), KeyModifiers::NONE)), Flow::Same);
-        assert_eq!(app.update(key(KeyCode::Char('c'), KeyModifiers::CONTROL)), Flow::Redraw);
-        assert_eq!(app.hint, Some("press q to quit"));
-        assert_eq!(app.update(key(KeyCode::Char('q'), KeyModifiers::CONTROL)), Flow::Same);
-        assert_eq!(app.update(key(KeyCode::Char('q'), KeyModifiers::NONE)), Flow::Quit);
-    }
-
-    #[test]
-    fn a_resize_redraws_and_a_failed_read_ends_the_loop()
-    {
-        let mut app = App::new("");
-        assert_eq!(app.update(Msg::Input(Event::Resize(80, 24))), Flow::Redraw);
-        assert!(matches!(app.update(Msg::InputFailed("gone".to_owned())), Flow::Failed(_)));
-    }
 
     #[test]
     fn the_first_frame_is_due_at_once_and_later_ones_only_when_dirty_and_a_frame_apart()
@@ -299,17 +216,5 @@ mod tests
         assert_eq!(clock.wait(start + FRAME), Some(Duration::ZERO));
         clock.drawn(start + FRAME);
         assert_eq!(clock.wait(start + FRAME * 2), None);
-    }
-
-    #[test]
-    fn the_placeholder_frame_shows_the_start_line_and_how_to_quit()
-    {
-        let app = App::new("launched process 1");
-        let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
-        terminal.draw(|frame| app.draw(frame)).unwrap();
-        let screen = format!("{:?}", terminal.backend().buffer());
-        assert!(screen.contains("ferros"), "{screen}");
-        assert!(screen.contains("launched process 1"), "{screen}");
-        assert!(screen.contains("q quits"), "{screen}");
     }
 }

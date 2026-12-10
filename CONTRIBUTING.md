@@ -135,7 +135,7 @@ Formatting and lints are enforced by the checks below. Beyond those, a few rules
 | `just public-api` | The public APIs of `ferros-core`, `ferros-controller`, `ferros-macos`, `ferros-protocol` and `ferros-sdk` match their snapshots in `crates/<crate>/public-api.txt` and `public-api.default.txt`. After a deliberate API change, run `just public-api bless` and commit the new snapshots. |
 | `just lint` | Clippy, with warnings denied: all targets, then library targets with default features (catches imports used only by tests). |
 | `just doc-check` | Rustdoc with `-D warnings`. |
-| `just test` | Unit tests and doctests. |
+| `just test` | Unit tests and doctests. TUI render snapshots (`insta`) are not written: a new or changed one fails until you review it with `cargo insta review` (`brew install cargo-insta`) and commit the `.snap` file. |
 | `just test-scripts` | Shell-script tests in `scripts/tests` (needs `git` and `jq`). |
 | `just test-tools` | The Swift tests for `tools/ferros-dev` (macOS only). |
 | `just test-integration` | Integration tests against real processes. |

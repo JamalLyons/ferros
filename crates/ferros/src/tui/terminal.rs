@@ -17,6 +17,7 @@ use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracket
 use crossterm::execute;
 use crossterm::terminal::{Clear, ClearType};
 use ratatui::DefaultTerminal;
+use ratatui::layout::Rect;
 
 /// The terminal while the TUI owns it.
 pub struct Tui
@@ -53,6 +54,21 @@ impl Tui
     pub fn terminal(&mut self) -> &mut DefaultTerminal
     {
         &mut self.terminal
+    }
+
+    /// Clear the screen and draw everything again on the next draw (`Ctrl-L`).
+    ///
+    /// A resize to the current size clears the screen and resets ratatui's previous buffer
+    /// without asking the terminal for the cursor position, which `Terminal::clear` does and
+    /// a terminal that never answers turns into an error.
+    ///
+    /// # Errors
+    ///
+    /// The size could not be read or the screen could not be cleared.
+    pub fn clear(&mut self) -> io::Result<()>
+    {
+        let size = self.terminal.size()?;
+        self.terminal.resize(Rect::from(size))
     }
 
     /// Give the terminal back: mouse capture and bracketed paste off, normal screen, raw mode

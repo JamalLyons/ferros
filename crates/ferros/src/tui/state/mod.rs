@@ -26,7 +26,10 @@
 //! `:` opens the command line on the message line ([`AppState::command_line`], an editor with
 //! history and completion: [`super::cmdline`]): it takes every key but `Ctrl-C`, `Ctrl-L` and
 //! `Ctrl-Z`; `Enter` sends the line to the driver as [`Cmd::RunCommand`], whose text the
-//! Console pane shows, and `Esc` cancels it. `:quit` quits as `q` does. A failed command's
+//! Console pane shows, and `Esc` cancels it. `:quit` quits as `q` does. The commands the TUI
+//! adds (`:mouse`, `:layout`, `:expand`, and `:help` with no argument or of one of those) run
+//! here instead ([`super::commands`]); their text and errors go to the Console as a driver's
+//! would. A failed command's
 //! error is also shown on the message line, for [`ERROR_SHOWN`] or until the next key
 //! ([`AppState::tick`]).
 //!
@@ -54,12 +57,13 @@ use ratatui::layout::{Rect, Size};
 
 pub use self::model::{Model, RunState};
 use super::cmdline::{CommandLine, Edit, History};
+use super::commands::{self as tui_commands, TuiLine};
 use super::glyphs::Glyphs;
 use super::help::HelpOverlay;
 use super::keymap::{self, Action, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::mouse::{self, Mouse};
-use super::msg::{Cmd, Msg, Update};
+use super::msg::{Cmd, ConsoleText, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::breakpoints::BreakpointsPane;
 use super::panes::console::ConsolePane;
@@ -300,7 +304,6 @@ impl AppState
     }
 
     /// `:mouse on|off`: turn mouse capture on or off at runtime.
-    #[cfg_attr(not(test), expect(dead_code, reason = "`:mouse` is wired by the TUI-commands task (#826)"))]
     pub fn set_mouse(&mut self, on: bool)
     {
         self.mouse = on;
@@ -317,6 +320,11 @@ impl AppState
         self.layout.settle(self.focus);
         if !self.flow.quit {
             cmds.extend(self.wants());
+        }
+        if let Some(error) = self.panes.get_mut(PaneId::Variables).take_error() {
+            // An `:expand` that found nothing.
+            self.show_transient(Message::error(error));
+            self.flow.redraw = true;
         }
         cmds
     }
@@ -337,7 +345,6 @@ impl AppState
     }
 
     /// `:layout`: fix the size class, or follow the terminal size again (`auto`).
-    #[cfg_attr(not(test), expect(dead_code, reason = "`:layout` is wired by the TUI-commands task (#826)"))]
     pub fn set_layout(&mut self, choice: LayoutChoice)
     {
         self.layout.choice = choice;
@@ -680,17 +687,80 @@ impl AppState
     }
 
     /// Run a `:` line: `quit` (and its aliases) quits as `q` does, a blank line does
-    /// nothing, and every other line goes to the driver.
+    /// nothing, a command the TUI adds runs here ([`tui_commands::parse`]), and every other
+    /// line goes to the driver.
     fn run_command(&mut self, line: &str) -> Vec<Cmd>
     {
-        match crate::repl::split_line(line) {
-            None => Vec::new(),
-            Some(("quit" | "q" | "exit", "")) => self.action(Action::Quit),
-            Some(_) => {
-                self.message = None;
-                vec![Cmd::RunCommand(line.trim().to_owned())]
-            }
+        let Some((name, args)) = crate::repl::split_line(line) else {
+            return Vec::new();
+        };
+        if matches!(name, "quit" | "q" | "exit") && args.is_empty() {
+            return self.action(Action::Quit);
         }
+        self.message = None;
+        let Some(parsed) = tui_commands::parse(name, args) else {
+            return vec![Cmd::RunCommand(line.trim().to_owned())];
+        };
+        let mut console = ConsoleText {
+            input: Some(line.trim().to_owned()),
+            ..ConsoleText::default()
+        };
+        let cmds = match parsed {
+            Ok(command) => self.tui_command(command, &mut console),
+            Err(error) => {
+                console.error = Some(error);
+                Vec::new()
+            }
+        };
+        self.engine(Update::Console(console));
+        self.flow.redraw = true;
+        cmds
+    }
+
+    /// Run a command the TUI adds; its text goes to `console`.
+    fn tui_command(&mut self, command: TuiLine, console: &mut ConsoleText) -> Vec<Cmd>
+    {
+        match command {
+            TuiLine::Mouse(Some(on)) => self.set_mouse(on),
+            TuiLine::Mouse(None) => {
+                console.output = format!("mouse: {}\n", if self.mouse { "on" } else { "off" });
+            }
+            TuiLine::Layout(Some(choice)) => {
+                self.set_layout(choice);
+                console.output = format!("layout: {}\n", self.layout_text());
+            }
+            TuiLine::Layout(None) => console.output = format!("layout: {}\n", self.layout_text()),
+            TuiLine::Expand(path) => return self.expand(&path, console),
+            TuiLine::HelpOverlay => {
+                self.help = Some(HelpOverlay::with_commands(self.focus));
+                console.output = tui_commands::command_list();
+            }
+            TuiLine::Help(command) => console.output = tui_commands::help_text(command),
+        }
+        Vec::new()
+    }
+
+    /// What `:layout` reports: the choice and, for `auto`, the class it picked.
+    fn layout_text(&self) -> String
+    {
+        match self.layout.choice {
+            LayoutChoice::Auto => format!("auto ({})", self.layout.class().name()),
+            LayoutChoice::Fixed(class) => class.name().to_owned(),
+        }
+    }
+
+    /// `:expand <path>`: Variables opens the values on the way and selects it, focused.
+    fn expand(&mut self, path: &str, console: &mut ConsoleText) -> Vec<Cmd>
+    {
+        if self.model.run != RunState::Stopped {
+            console.error = Some("the program is not stopped: values are read at a stop".to_owned());
+            return Vec::new();
+        }
+        self.panes.get_mut(PaneId::Variables).expand_path(path);
+        self.focus = PaneId::Variables;
+        // The walk starts at once with the pages already loaded; `update` asks for the rest
+        // (`wants`).
+        Vec::new()
     }
 
     /// `Ctrl-C` at `now`: interrupt a program that may run; at a stop, say how to quit, and
@@ -780,6 +850,7 @@ impl AppState
         for pane in self.panes.iter_mut() {
             changed |= pane.engine(&update);
         }
+
         let changed = self.engine_model(update) || changed;
         if changed {
             self.layout.changed(panes, self.focus);

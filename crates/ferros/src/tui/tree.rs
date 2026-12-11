@@ -147,6 +147,40 @@ pub fn child_path(parent: &str, kind: ChildKind, name: &str) -> String
     }
 }
 
+/// Whether the value at `ancestor` is the value at `path` or holds it: `inventory` holds
+/// `inventory.owner`, `numbers[3]` and `(*inventory).0`, but not `inventory_count`.
+#[must_use]
+pub fn holds(ancestor: &str, path: &str) -> bool
+{
+    // A pointee wraps its pointer's path: `(*boxed).0` is under `boxed`.
+    let mut rest = path;
+    loop {
+        if let Some(after) = rest.strip_prefix(ancestor)
+            && (after.is_empty() || after.starts_with(['.', '[', ')']))
+        {
+            return true;
+        }
+        match rest.strip_prefix("(*") {
+            Some(inner) => rest = inner,
+            None => return false,
+        }
+    }
+}
+
+/// Whether a page of a node's children was answered, asked for, or failed in this stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageState
+{
+    /// Neither asked for nor answered.
+    Unasked,
+    /// Asked for and not answered yet.
+    Asked,
+    /// Answered (it may be short or empty).
+    Loaded,
+    /// Its read failed.
+    Failed,
+}
+
 /// The children of `node`, when it has any.
 fn openable(node: &ValueNode) -> Option<ValueChildren>
 {
@@ -445,6 +479,96 @@ impl Tree
             row += end - index;
             index = end;
         }
+    }
+
+    /// The state of the page of `path`'s children from `start` in this stop.
+    #[must_use]
+    pub fn page_state(&self, path: &str, start: usize) -> PageState
+    {
+        let key = (path.to_owned(), start);
+        if self.loaded.get(path).is_some_and(|pages| pages.has(start)) {
+            PageState::Loaded
+        } else if self.requested.contains_key(&key) {
+            PageState::Asked
+        } else if self.failed.contains(&key) {
+            PageState::Failed
+        } else {
+            PageState::Unasked
+        }
+    }
+
+    /// Ask for the page of `path`'s children (of `kind`) from `start`, whether or not a
+    /// row of it is on screen.
+    pub fn ask(&mut self, path: &str, start: usize, kind: ChildKind) -> Cmd
+    {
+        self.requested.insert((path.to_owned(), start), kind);
+        Cmd::Expand {
+            path: path.to_owned(),
+            start,
+            count: PAGE,
+        }
+    }
+
+    /// The loaded child of the node at `path` that is the value at `target` or holds it,
+    /// with its path. An exact match wins over a child that only holds it.
+    #[must_use]
+    pub fn child_holding(&self, path: &str, target: &str) -> Option<(String, ValueNode)>
+    {
+        let pages = self.loaded.get(path)?;
+        let exact = pages.children().find(|(child, _)| child == target);
+        exact
+            .or_else(|| {
+                pages
+                    .children()
+                    .filter(|(child, _)| holds(child, target))
+                    .max_by_key(|(child, _)| child.len())
+            })
+            .cloned()
+    }
+
+    /// The row of the value at `target`, when it and every node above it are open and
+    /// loaded.
+    #[must_use]
+    pub fn row_of(&self, roots: &[ValueNode], target: &str) -> Option<usize>
+    {
+        let mut at = 0;
+        for root in roots {
+            if let Some(row) = self.row_in(root, &root.name, at, target) {
+                return Some(row);
+            }
+            at += 1 + self.rows_below(root, &root.name);
+        }
+        None
+    }
+
+    /// `node` at `path` is row `at`: the row of `target` inside it.
+    fn row_in(&self, node: &ValueNode, path: &str, at: usize, target: &str) -> Option<usize>
+    {
+        if path == target {
+            return Some(at);
+        }
+        if !holds(path, target) {
+            return None;
+        }
+        let children = self.open(node, path)?;
+        let pages = self.loaded.get(path)?;
+        let count = rows_of(children.count);
+        let mut row = at + 1;
+        let mut index = 0;
+        while index < count {
+            if let Some((child_path, child)) = pages.get(index) {
+                if let Some(found) = self.row_in(child, child_path, row, target) {
+                    return Some(found);
+                }
+                row += 1 + self.rows_below(child, child_path);
+                index += 1;
+                continue;
+            }
+            let end = pages.next_loaded_after(index).unwrap_or(count).min(count);
+            row += end - index;
+            index = end;
+        }
+        None
     }
 
     /// How many children are loaded, over every node.

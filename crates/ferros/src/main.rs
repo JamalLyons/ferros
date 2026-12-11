@@ -207,8 +207,8 @@ struct Script
     /// drawing (also `FERROS_ASCII=1`)
     #[arg(long, requires = "tui")]
     ascii: bool,
-    /// With --tui: never turn on mouse capture, so the terminal selects text as usual (the
-    /// mouse is on by default; every mouse action also has a key)
+    /// With --tui: start with mouse capture off, so the terminal selects text as usual (the
+    /// mouse is on by default; every mouse action also has a key; `:mouse on` turns it on)
     #[arg(long, requires = "tui")]
     no_mouse: bool,
 }

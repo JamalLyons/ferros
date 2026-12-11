@@ -1,0 +1,28 @@
+---
+source: crates/ferros/src/tui/commands/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::m
+┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ dx_┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓     ┃
+┃ at ┃Source                                                             ┃     ┃
+┃    ┃ j/k   move                                                        ┃     ┃
+┃ no ┃ .     back to stop                                                ┃     ┃
+┃ :fr┃ b/F9  breakpoint                                                  ┃     ┃
+┃    ┃                                                                   ┃     ┃
+┃    ┃Navigate                                                           ┃     ┃
+┃    ┃ Tab    next pane                                                  ┃     ┃
+┃    ┃ S-Tab  previous pane                                              ┃     ┃
+┃    ┃ 1-7    jump to pane                                               ┃     ┃
+┗━━━━┃ z      zoom pane                                                  ┃━━━━━┛
+┌ 2 V┃ u      caller frame                                               ┃ ────┐
+│  ma┃ d      callee frame                                               ┃s:206│
+│  we┃                                                                   ┃s:250│
+│    ┃Breakpoints                                                        ┃     │
+│    ┃ b/F9  breakpoint                                                  ┃     │
+│    ┃ P     catch panic                                                 ┃     │
+│    ┃                                                                   ┃     │
+│usiz┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓21 Esc closes ┛     │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+
+ ↑↓ scroll  Esc back out  q quit

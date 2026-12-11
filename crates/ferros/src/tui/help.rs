@@ -6,6 +6,8 @@
 //!
 //! - **Overlay.** `?` opens a `Keys` box over the body: the focused pane's keys first, then
 //!   the global sections, then a note that `Shift`-drag selects text while the mouse is on.
+//!   `:help` opens it with a `Commands` section too: the commands the TUI adds
+//!   ([`commands::OVERLAY`]) and a note that every REPL command works after `:`.
 //!   Sections flow into as many columns as the width allows; what does not fit scrolls with
 //!   `↑↓`/`jk`, `PgUp`/`PgDn`, `g`/`G` or the wheel. `Esc`, `?` or `q` close it.
 //! - **Hints line.** The keys that act in the current state, most useful first, cut to the
@@ -23,6 +25,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Widget as _};
 use unicode_width::UnicodeWidthStr as _;
 
+use super::commands;
 use super::glyphs::Glyphs;
 use super::keymap::{self, Action};
 use super::pane::{Help, PaneId};
@@ -42,6 +45,8 @@ pub struct HelpOverlay
 {
     /// The pane focused when `?` was pressed: its keys come first.
     pub pane: PaneId,
+    /// Opened by `:help`: list the commands too.
+    pub commands: bool,
     /// The first line shown.
     scroll: usize,
     /// The rows the last draw showed, for paging and clamping.
@@ -58,10 +63,20 @@ impl HelpOverlay
     {
         Self {
             pane,
+            commands: false,
             scroll: 0,
             page: Cell::new(1),
             max_scroll: Cell::new(usize::MAX),
         }
+    }
+
+    /// The overlay `:help` opens: `pane`'s keys and the command list.
+    #[must_use]
+    pub const fn with_commands(pane: PaneId) -> Self
+    {
+        let mut overlay = Self::new(pane);
+        overlay.commands = true;
+        overlay
     }
 
     /// The first line shown.
@@ -155,6 +170,8 @@ pub struct Content<'a>
     pub pane_help: &'a [Help],
     /// Mouse capture is on: add [`SHIFT_DRAG`].
     pub mouse: bool,
+    /// List the commands the TUI adds and [`commands::REPL_NOTE`] (`:help`).
+    pub commands: bool,
     /// Role to style.
     pub theme: Theme,
     /// The glyph set.
@@ -214,7 +231,13 @@ impl Content<'_>
         let globals = keymap::SECTIONS
             .iter()
             .flat_map(|section| section.actions.iter().map(|&action| keymap::help(action)));
-        self.pane_help.iter().copied().chain(globals).collect()
+        let commands = if self.commands { commands::OVERLAY } else { &[] };
+        self.pane_help
+            .iter()
+            .copied()
+            .chain(globals)
+            .chain(commands.iter().copied())
+            .collect()
     }
 
     fn sections(&self) -> Vec<Section>
@@ -228,7 +251,11 @@ impl Content<'_>
                 theme,
             )
         });
-        pane.into_iter().chain(globals).collect()
+        let commands = self
+            .commands
+            .then(|| Section::new("Commands", commands::OVERLAY.iter().copied(), theme))
+            .flatten();
+        pane.into_iter().chain(globals).chain(commands).collect()
     }
 
     /// The overlay's lines for an inner width of `width`: sections in as many columns as
@@ -260,8 +287,14 @@ impl Content<'_>
             }
             lines.push(Line::from(spans));
         }
-        if self.mouse {
+        if self.commands {
             lines.push(Line::default());
+            lines.push(Line::styled(commands::REPL_NOTE, self.theme.style(Role::Dim)));
+        }
+        if self.mouse {
+            if !self.commands {
+                lines.push(Line::default());
+            }
             lines.push(Line::styled(SHIFT_DRAG, self.theme.style(Role::Dim)));
         }
         lines

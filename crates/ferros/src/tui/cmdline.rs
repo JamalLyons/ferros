@@ -15,7 +15,8 @@
 //! - `Up`/`Down` (`Ctrl-P`/`Ctrl-N`) walk the [`History`]; `Down` past the newest entry brings
 //!   back the line being typed;
 //! - `Tab` completes the command name under the cursor from the REPL registry
-//!   ([`commands::COMMANDS`], names and aliases): one match completes it and adds a space,
+//!   ([`commands::COMMANDS`], names and aliases) and the commands the TUI adds
+//!   ([`super::commands`]): one match completes it and adds a space,
 //!   several extend it to their common prefix (`br` to `break`);
 //! - `Enter` runs the line ([`Edit::Run`]) and `Esc` cancels it.
 //!
@@ -239,14 +240,15 @@ impl CommandLine
     }
 }
 
-/// Every command name and alias of the REPL registry that starts with `prefix`, in `help`
-/// order.
+/// Every command name and alias of the REPL registry, then every command the TUI adds
+/// ([`super::commands::COMMANDS`]), that starts with `prefix`, in `help` order.
 #[must_use]
 pub fn command_names(prefix: &str) -> Vec<&'static str>
 {
     commands::COMMANDS
         .iter()
         .flat_map(|command| command.names().iter().copied())
+        .chain(super::commands::COMMANDS.iter().map(|command| command.name))
         .filter(|name| name.starts_with(prefix))
         .collect()
 }

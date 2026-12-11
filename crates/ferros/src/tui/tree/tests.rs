@@ -244,3 +244,18 @@ fn a_failed_page_is_asked_again_only_after_a_reopen_or_a_stop()
     assert_eq!(tree.requests(&roots, 0, 10).len(), 1, "asked again at the next stop");
     assert!(!tree.failed("other", 0), "a failure for a page never asked for is ignored");
 }
+
+#[test]
+fn a_path_holds_its_fields_elements_and_pointee_but_not_a_longer_name()
+{
+    use super::holds;
+    assert!(holds("inventory", "inventory"));
+    assert!(holds("inventory", "inventory.owner"));
+    assert!(holds("numbers", "numbers[3]"));
+    assert!(holds("boxed", "(*boxed)"));
+    assert!(holds("boxed", "(*boxed).0"));
+    assert!(holds("(*boxed)", "(*boxed).0"));
+    assert!(!holds("inventory", "inventory_count"));
+    assert!(!holds("inventory.owner", "inventory"));
+    assert!(!holds("numbers", "other[3]"));
+}

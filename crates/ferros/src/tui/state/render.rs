@@ -160,6 +160,7 @@ impl AppState
             pane,
             pane_help: self.panes.get(pane).help(),
             mouse: self.mouse,
+            commands: self.help.as_ref().is_some_and(|help| help.commands),
             theme: self.theme,
             glyphs: self.glyphs,
         }

@@ -13,6 +13,9 @@
 //! - A read stamped with an earlier `stop_generation` is dropped.
 //! - Keys go to the focused pane unless they are global ([`super::keymap`]). `u` and `d`
 //!   select the caller and callee frame from any pane.
+//! - `?` opens the help overlay ([`super::help`]) with the focused pane's keys first. While
+//!   it is open, `Esc`, `?` and `q` close it, the scroll keys and the wheel scroll it,
+//!   `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` act as always, and every other key and click is dropped.
 //! - A left click focuses the pane under the pointer (on its tab, frame or content) and
 //!   hands a content click to the pane ([`super::mouse`]); the wheel scrolls the pane under
 //!   the pointer without moving focus. With the mouse off no mouse event acts.
@@ -41,12 +44,13 @@ mod render;
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::{Rect, Size};
 
 pub use self::model::{Model, RunState};
 use super::cmdline::{CommandLine, Edit, History};
 use super::glyphs::Glyphs;
+use super::help::HelpOverlay;
 use super::keymap::{self, Action, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::mouse::{self, Mouse};
@@ -171,6 +175,8 @@ pub struct AppState
     /// Mouse capture is wanted: on by default, off with `--no-mouse` or `:mouse off`. The
     /// event loop turns the terminal's capture on or off to match.
     pub mouse: bool,
+    /// The help overlay, when `?` opened it.
+    pub help: Option<HelpOverlay>,
     flow: Flow,
 }
 
@@ -204,6 +210,7 @@ impl AppState
             history: History::in_memory(),
             transient: None,
             mouse: true,
+            help: None,
             flow: Flow::default(),
         }
     }
@@ -395,6 +402,9 @@ impl AppState
                 Route::Pane => self.command_key(key),
             };
         }
+        if self.help.is_some() {
+            return self.help_key(key);
+        }
         let captures_text = self.panes.get(self.focus).captures_text();
         match keymap::route(key, captures_text) {
             Route::Global(action) => self.action(action),
@@ -405,11 +415,42 @@ impl AppState
         }
     }
 
+    /// A key while the help overlay is open: close it, scroll it, or one of the keys that
+    /// act everywhere.
+    fn help_key(&mut self, key: KeyEvent) -> Vec<Cmd>
+    {
+        match keymap::global(key) {
+            Some(Action::Back | Action::Help | Action::Quit) => {
+                self.help = None;
+                self.flow.redraw = true;
+                Vec::new()
+            }
+            Some(action @ (Action::Interrupt | Action::Redraw | Action::Suspend)) => self.action(action),
+            _ => {
+                if self.help.as_mut().is_some_and(|help| help.key(key)) {
+                    self.flow.redraw = true;
+                }
+                Vec::new()
+            }
+        }
+    }
+
     /// Act on a mouse event, hit-tested against the layout the last draw used.
     fn mouse_event(&mut self, event: MouseEvent) -> Vec<Cmd>
     {
         // A quit prompt or a too-small screen takes keys only.
         if !self.mouse || self.confirm_quit {
+            return Vec::new();
+        }
+        if let Some(help) = &mut self.help {
+            // The overlay covers the panes: the wheel scrolls it, a click does nothing.
+            let lines = match event.kind {
+                MouseEventKind::ScrollUp => -mouse::SCROLL_LINES,
+                MouseEventKind::ScrollDown => mouse::SCROLL_LINES,
+                _ => return Vec::new(),
+            };
+            help.scroll_by(isize::from(lines));
+            self.flow.redraw = true;
             return Vec::new();
         }
         let screen = Rect::from((ratatui::layout::Position::ORIGIN, self.layout.size));
@@ -476,6 +517,7 @@ impl AppState
             }
             Action::CatchPanic => return self.catch_panic(),
             Action::ToggleBreakpoint => return self.toggle_breakpoint(),
+            Action::Help => self.help = Some(HelpOverlay::new(self.focus)),
             Action::CommandLine => self.command_line = Some(CommandLine::new()),
             Action::Caller => return self.shift_frame(1),
             Action::Callee => return self.shift_frame(-1),

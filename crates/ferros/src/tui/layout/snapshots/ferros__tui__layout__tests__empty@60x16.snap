@@ -17,4 +17,4 @@ expression: screen
 ┃                                                          ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  launched process 4242
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pa
+ Ctrl-C interrupt  b/F9 breakpoint  ? help  q quit

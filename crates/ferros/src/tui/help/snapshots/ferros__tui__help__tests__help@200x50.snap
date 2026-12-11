@@ -1,0 +1,54 @@
+---
+source: crates/ferros/src/tui/help/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
+┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ 2 Variables ─────────────────────────────────────────────────────────────────┐
+┃ dx_demo::main                                                                                                        ┃│  maybe_len  2                                                                │
+┃ at 0x0000000000001000                                                                                                ┃│  weight     40                                                               │
+┃                                                                                                                      ┃│                                                                              │
+┃ no source for this frame (cannot read src/main.rs)                                                                   ┃│                                                                              │
+┃ :frame / u to a frame with source                                                                                    ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│usize                                                                         │
+┃                                                                                                                      ┃└──────────────────────────────────────────────────────────────────────────────┘
+┃                                                       ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓────────────────────────────────────────────────────────┐
+┃                                                       ┃Source                Navigate                Breakpoints          Other             ┃                                             main.rs:206│
+┃                                                       ┃ j/k   move            Tab    next pane        b/F9  breakpoint     Ctrl-C  interrupt┃on::FnOnce::call_once                    function.rs:250│
+┃                                                       ┃ .     back to stop    S-Tab  previous pane    P     catch panic    :       command  ┃                                                        │
+┃                                                       ┃ b/F9  breakpoint      1-7    jump to pane                          ?       help     ┃                                                        │
+┃                                                       ┃                       z      zoom pane                             Esc     back out ┃                                                        │
+┃                                                       ┃                       u      caller frame                          Ctrl-L  redraw   ┃                                                        │
+┃                                                       ┃                       d      callee frame                          Ctrl-Z  suspend  ┃────────────────────────────────────────────────────────┘
+┃                                                       ┃                                                                    q       quit     ┃────────────────────────────────────────────────────────┐
+┃                                                       ┃                                                                                     ┃ bp 1                                        main.rs:206│
+┃                                                       ┃Shift-drag selects text while the mouse is on                                        ┃                                                        │
+┃                                                       ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛                                                        │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┃                                                                                                                      ┃│                                                                              │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────┘
+┌ 5 Breakpoints 1 ────────────────────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────────────────┐┌ 7 Console ──────────────────────────────────────────────────────┐
+│    id  location     condition / message                     hits││(no output yet)                                                 ││(press : to run a command)                                       │
+│▶ ●  1  main.rs:206                                             1││                                                                ││                                                                 │
+│                                                                 ││                                                                ││                                                                 │
+│  catch panic: off                                               ││                                                                ││                                                                 │
+│                                                                 ││                                                                ││                                                                 │
+│                                                                 ││                                                                ││                                                                 │
+│                                                                 ││                                                                ││                                                                 │
+│                                                                 ││                                                                ││                                                                 │
+│                                                                 ││                                                                ││                                                                 │
+│                                                                 ││                                                                ││                                                                 │
+│                                                                 ││                                                                ││                                                                 │
+│                                                                 ││                                                                ││                                                                 │
+└─────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────── follow ┘└───────────────────────────────────────────────────────── follow ┘
+
+ ↑↓ scroll  Esc back out  q quit

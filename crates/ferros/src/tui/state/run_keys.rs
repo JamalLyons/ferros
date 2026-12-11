@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use super::super::actions::run::{self, Confirm, Outcome, Pending};
 use super::super::msg::{Cmd, Update};
-use super::{AppState, DOUBLE_CTRL_C, Message, QUIT_HINT, QUIT_PROMPT};
+use super::{AppState, DOUBLE_CTRL_C, Message, QUIT_HINT, QUIT_PROMPT, RunState};
 
 impl AppState
 {
@@ -34,6 +34,13 @@ impl AppState
         self.pending = Some(pending);
         self.message = None;
         vec![cmd]
+    }
+
+    /// Whether the program may be running: a resume succeeded or is in flight, or the
+    /// startup lines may have resumed it before the first stop.
+    pub(super) fn may_run(&self) -> bool
+    {
+        matches!(self.model.run, RunState::Running | RunState::Starting) || self.pending == Some(Pending::Resume)
     }
 
     /// Leave the loop and release the process.

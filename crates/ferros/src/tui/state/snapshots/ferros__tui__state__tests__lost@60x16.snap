@@ -1,0 +1,20 @@
+---
+source: crates/ferros/src/tui/state/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242 · launched   ▶ RUNNING 0:00
+┏ [1 Src] 2 Var 3 Stk 4 Thr• 5 Bp• 6 Out 7 Con ━━━━━━━━━━━━┓
+┃ dx_demo::main                                            ┃
+┃ at 0x0000000000001000                                    ┃
+┃ ┏ error ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┃
+┃ ┃ the debugger lost the program: waiting for the       ┃ ┃
+┃ ┃ program failed: the task port died                   ┃ ┃
+┃ ┃                                                      ┃ ┃
+┃ ┃ r relaunch · q quit                                  ┃ ┃
+┃ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+ r relaunch  q quit

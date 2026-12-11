@@ -391,7 +391,13 @@ impl Pane for Variables
             .and_then(|node| node.type_name.clone())
             .unwrap_or_default();
         lines.push(Line::styled(detail, view.style(Role::Dim)));
-        Paragraph::new(lines).render(area, buf);
+        // After an exit the last stop's values stay, dimmed.
+        let style = if model.run == RunState::Exited {
+            view.style(Role::Dim)
+        } else {
+            ratatui::style::Style::default()
+        };
+        Paragraph::new(lines).style(style).render(area, buf);
     }
 
     fn handle_key(&mut self, key: KeyEvent, model: &Model) -> KeyOutcome

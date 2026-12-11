@@ -28,6 +28,7 @@ use unicode_width::UnicodeWidthStr as _;
 use super::commands;
 use super::glyphs::Glyphs;
 use super::keymap::{self, Action};
+use super::modal::LostModal;
 use super::pane::{Help, PaneId};
 use super::state::RunState;
 use super::theme::{Role, Theme};
@@ -358,6 +359,8 @@ pub struct Hints<'a>
     pub run: RunState,
     /// The help overlay is open.
     pub overlay: bool,
+    /// The lost-program modal is open: only its keys act.
+    pub lost: Option<&'a LostModal>,
     /// The focused pane's keys.
     pub pane_help: &'a [Help],
     /// Role to style.
@@ -374,6 +377,14 @@ impl Hints<'_>
     {
         let global = |action, rank| (keymap::help(action), rank);
         let tail = [global(Action::Help, 0), global(Action::Quit, 0)];
+        if let Some(modal) = self.lost {
+            let mut items = Vec::new();
+            if !modal.attached {
+                items.push((keymap::help(Action::Relaunch), 0));
+            }
+            items.push((tail[1].0, 0));
+            return items;
+        }
         if self.overlay {
             let scroll = Help {
                 keys: "↑↓",

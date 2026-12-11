@@ -216,8 +216,12 @@ pub enum Update
     /// A [`Cmd::Resume`] or [`Cmd::Relaunch`] failed; the message says why. The key may be
     /// pressed again.
     Refused(String),
-    /// The engine failed (waiting failed or the controller stopped); the terminal stays usable.
+    /// A request failed in a way that leaves the program as it was (a stop could not be
+    /// read, the release failed); the message line shows it.
     Failed(String),
+    /// The debugger lost the program: waiting for it failed or the controller stopped. The
+    /// UI shows the lost-program modal (`modal.rs`); the terminal stays usable.
+    Lost(String),
     /// The process was released; the driver has ended.
     Released(Quit),
 }

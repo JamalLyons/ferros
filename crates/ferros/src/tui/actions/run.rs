@@ -169,10 +169,18 @@ pub const fn answered(pending: Pending, update: &Update) -> bool
     match pending {
         Pending::Resume => matches!(
             update,
-            Update::Running { .. } | Update::Stopped(_) | Update::Exited(_) | Update::Refused(_) | Update::Failed(_)
+            Update::Running { .. }
+                | Update::Stopped(_)
+                | Update::Exited(_)
+                | Update::Refused(_)
+                | Update::Failed(_)
+                | Update::Lost(_)
         ),
         // The relaunch's kill publishes an exit first; only the new stop answers it.
-        Pending::Relaunch => matches!(update, Update::Stopped(_) | Update::Refused(_) | Update::Failed(_)),
+        Pending::Relaunch => matches!(
+            update,
+            Update::Stopped(_) | Update::Refused(_) | Update::Failed(_) | Update::Lost(_)
+        ),
     }
 }
 

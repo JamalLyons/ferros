@@ -1,0 +1,28 @@
+---
+source: crates/ferros/src/tui/state/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242 · launched   ▶ RUNNING 0:00
+┏ [1 Source] src/main.rs · program running ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ dx_demo::main                                                                ┃
+┃ at 0x0000000000001000                                                        ┃
+┃                                                                              ┃
+┃ no source for this frame (cannot read src/main.rs)                           ┃
+┃ :frame / u to a frame with source                                            ┃
+┃                                                                              ┃
+┃ ┏ error ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┃
+┃ ┃ the debugger lost the program: waiting for the program failed: the task  ┃ ┃
+┃ ┃ port died                                                                ┃ ┃
+┃ ┃                                                                          ┃ ┃
+┗━┃ r relaunch · q quit                                                      ┃━┛
+┌ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛─┐
+│(program running: values are shown at ││(program running: frames are shown at │
+│the next stop)                        ││the next stop)                        │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+
+ r relaunch  q quit

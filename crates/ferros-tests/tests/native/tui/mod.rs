@@ -6,6 +6,7 @@
 mod attach;
 mod breakpoints;
 mod console;
+mod exit;
 mod gutter;
 mod look;
 mod mouse;

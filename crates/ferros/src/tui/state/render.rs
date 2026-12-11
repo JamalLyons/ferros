@@ -60,6 +60,9 @@ impl AppState
         if let Some(overlay) = &self.help {
             overlay.render(&self.help_content(), body, buf);
         }
+        if let Some(modal) = &self.lost {
+            modal.render(self.theme, self.glyphs, body, buf);
+        }
         Paragraph::new(self.message_line()).render(message, buf);
         Paragraph::new(self.hints_line(usize::from(hints.width))).render(hints, buf);
     }
@@ -136,6 +139,7 @@ impl AppState
         Hints {
             run: self.model.run,
             overlay: self.help.is_some(),
+            lost: self.lost.as_ref(),
             pane_help: self.panes.get(self.focus).help(),
             theme: self.theme,
         }

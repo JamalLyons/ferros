@@ -1,0 +1,38 @@
+---
+source: crates/ferros/src/tui/state/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242 · launched   ▶ RUNNING 0:00
+┏ [1 Source] src/main.rs · program running ━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ 2 Variables ─────────────────────────────────┐
+┃ dx_demo::main                                                        ┃│(program running: values are shown at the next│
+┃ at 0x0000000000001000                                                ┃│stop)                                         │
+┃                                                                      ┃│                                              │
+┃ no source for this frame (cannot read src/main.rs)                   ┃│                                              │
+┃ :frame / u to a frame with source                                    ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃└──────────────────────────────────────────────┘
+┃                                                                      ┃┌ [3 Stack] 4 Threads• ────────────────────────┐
+┃                                                                      ┃│(program running: frames are shown at the next│
+┃                ┏ error ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                 │
+┃                ┃ the debugger lost the program: waiting for the program failed: the task port died ┃                 │
+┃                ┃                                                                                   ┃                 │
+┃                ┃ r relaunch · q quit                                                               ┃                 │
+┃                ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                 │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────┘
+┌ [5 Breakpoints] 6 Output 7 Console ──────────────────────────────────────────────────────────────────────────────────┐
+│    id  location     condition / message                                                                          hits│
+│▶ ●  1  main.rs:206                                                                                                  1│
+│                                                                                                                      │
+│  catch panic: off                                                                                                    │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+ r relaunch  q quit

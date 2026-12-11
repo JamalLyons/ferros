@@ -568,3 +568,90 @@ fn a_click_on_a_breakpoint_row_selects_it()
         [Cmd::DeleteBreakpoint(LogicalBreakpointId::new(2))]
     );
 }
+
+// ---- the `:` line's errors and history ----
+
+fn command_error(state: &mut AppState, error: &str)
+{
+    state.update(Msg::Engine(Update::Console(crate::tui::msg::ConsoleText {
+        input: Some("frame 9".to_owned()),
+        output: String::new(),
+        error: Some(error.to_owned()),
+    })));
+}
+
+#[test]
+fn a_command_error_stays_for_five_seconds_by_a_fake_clock()
+{
+    let mut state = stopped();
+    command_error(&mut state, "no frame 9");
+    assert_eq!(state.message, Some(Message::error("no frame 9")));
+    let start = Instant::now();
+    assert_eq!(
+        state.tick(start),
+        Some(start + ERROR_SHOWN),
+        "the clock starts at the first tick"
+    );
+    assert_eq!(
+        state.tick(start + ERROR_SHOWN.saturating_sub(Duration::from_millis(1))),
+        Some(start + ERROR_SHOWN)
+    );
+    assert_eq!(state.message, Some(Message::error("no frame 9")));
+    state.take_flow();
+    assert_eq!(state.tick(start + ERROR_SHOWN), None);
+    assert_eq!(state.message, None);
+    assert!(state.take_flow().redraw);
+}
+
+#[test]
+fn a_command_error_goes_at_the_next_key_and_the_key_still_acts()
+{
+    let mut state = stopped();
+    command_error(&mut state, "no frame 9");
+    state.tick(Instant::now());
+    state.update(key(KeyCode::Char('2')));
+    assert_eq!(state.message, None);
+    assert_eq!(state.focus, PaneId::from_number(2).expect("pane 2"));
+    assert_eq!(state.tick(Instant::now()), None);
+}
+
+#[test]
+fn a_message_that_replaces_the_error_is_not_cleared_by_its_timer()
+{
+    let mut state = stopped();
+    command_error(&mut state, "no frame 9");
+    let start = Instant::now();
+    state.tick(start);
+    state.update(Msg::Engine(Update::Message("breakpoint 2 set".to_owned())));
+    assert_eq!(state.tick(start + ERROR_SHOWN), None);
+    assert_eq!(state.message, Some(Message::info("breakpoint 2 set")));
+}
+
+#[test]
+fn a_line_run_from_the_command_line_is_added_to_the_history()
+{
+    let mut state = stopped();
+    state.update(key(KeyCode::Char(':')));
+    for c in "bt".chars() {
+        state.update(key(KeyCode::Char(c)));
+    }
+    assert_eq!(state.update(key(KeyCode::Enter)), [Cmd::RunCommand("bt".to_owned())]);
+    assert_eq!(state.history.get(0), Some("bt"));
+
+    state.update(key(KeyCode::Char(':')));
+    state.update(key(KeyCode::Up));
+    assert_eq!(state.command_line.as_ref().map(CommandLine::text), Some("bt"));
+}
+
+#[test]
+fn tab_on_the_command_line_completes_instead_of_moving_focus()
+{
+    let mut state = stopped();
+    let focus = state.focus;
+    state.update(key(KeyCode::Char(':')));
+    state.update(key(KeyCode::Char('b')));
+    state.update(key(KeyCode::Char('r')));
+    state.update(key(KeyCode::Tab));
+    assert_eq!(state.command_line.as_ref().map(CommandLine::text), Some("break"));
+    assert_eq!(state.focus, focus);
+}

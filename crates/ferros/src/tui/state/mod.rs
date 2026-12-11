@@ -20,10 +20,12 @@
 //!   selection and every pane's own state stay. Below the minimum size only `q`, `Ctrl-C`,
 //!   `Ctrl-L` and `Ctrl-Z` act.
 //!
-//! `:` opens the command line on the message line ([`AppState::command_line`]): it takes every
-//! key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z`; `Enter` sends the line to the driver as
-//! [`Cmd::RunCommand`], whose text the Console pane shows, and `Esc` cancels it. `:quit`
-//! quits as `q` does. A failed command's error is also shown on the message line.
+//! `:` opens the command line on the message line ([`AppState::command_line`], an editor with
+//! history and completion: [`super::cmdline`]): it takes every key but `Ctrl-C`, `Ctrl-L` and
+//! `Ctrl-Z`; `Enter` sends the line to the driver as [`Cmd::RunCommand`], whose text the
+//! Console pane shows, and `Esc` cancels it. `:quit` quits as `q` does. A failed command's
+//! error is also shown on the message line, for [`ERROR_SHOWN`] or until the next key
+//! ([`AppState::tick`]).
 //!
 //! Exit paths (`docs/design/tui.md`, "Terminal restore"): `Ctrl-C` never ends ferros. It
 //! interrupts a program that may be running; at a stop it shows [`QUIT_HINT`], and a second
@@ -43,6 +45,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::layout::{Rect, Size};
 
 pub use self::model::{Model, RunState};
+use super::cmdline::{CommandLine, Edit, History};
 use super::glyphs::Glyphs;
 use super::keymap::{self, Action, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
@@ -73,6 +76,9 @@ pub const NO_LINE_TO_TOGGLE: &str = "no source line to put a breakpoint on: sele
 
 /// What the message line says while a `Ctrl-Z` waits for the running program to stop.
 pub const SUSPEND_WAIT: &str = "interrupting the program before suspending";
+
+/// How long a command's error stays on the message line when no key is pressed.
+pub const ERROR_SHOWN: Duration = Duration::from_secs(5);
 
 /// A line for the message line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,7 +162,12 @@ pub struct AppState
     /// A `Ctrl-Z` waits for the program's stop before suspending.
     pub suspend_pending: bool,
     /// The `:` line being typed, when it is open.
-    pub command_line: Option<String>,
+    pub command_line: Option<CommandLine>,
+    /// The `:` lines run before, shared with the REPL's history file.
+    pub history: History,
+    /// A command error on the message line that goes away after [`ERROR_SHOWN`] or at the
+    /// next key: the message, and when it was first seen by [`tick`](Self::tick).
+    transient: Option<(Message, Option<Instant>)>,
     /// Mouse capture is wanted: on by default, off with `--no-mouse` or `:mouse off`. The
     /// event loop turns the terminal's capture on or off to match.
     pub mouse: bool,
@@ -190,6 +201,8 @@ impl AppState
             confirm_quit: false,
             suspend_pending: false,
             command_line: None,
+            history: History::in_memory(),
+            transient: None,
             mouse: true,
             flow: Flow::default(),
         }
@@ -202,6 +215,42 @@ impl AppState
         self.theme = theme;
         self.glyphs = glyphs;
         self
+    }
+
+    /// Keep `:` lines in `history` (the REPL's file in a real session).
+    #[must_use]
+    pub fn with_history(mut self, history: History) -> Self
+    {
+        self.history = history;
+        self
+    }
+
+    /// The clock reads `now`: a command error shown for [`ERROR_SHOWN`] goes away. Returns
+    /// when to call again, if a message is waiting to go.
+    pub fn tick(&mut self, now: Instant) -> Option<Instant>
+    {
+        let (message, since) = self.transient.as_mut()?;
+        if self.message.as_ref() != Some(message) {
+            // Something else replaced it.
+            self.transient = None;
+            return None;
+        }
+        let since = *since.get_or_insert(now);
+        let until = since + ERROR_SHOWN;
+        if now < until {
+            return Some(until);
+        }
+        self.message = None;
+        self.transient = None;
+        self.flow.redraw = true;
+        None
+    }
+
+    /// Show a command's error until [`ERROR_SHOWN`] has passed or a key is pressed.
+    fn show_transient(&mut self, message: Message)
+    {
+        self.transient = Some((message.clone(), None));
+        self.message = Some(message);
     }
 
     /// Start with the mouse on or off (`--no-mouse`).
@@ -319,6 +368,13 @@ impl AppState
     /// Route a key to a global action or the focused pane.
     fn key(&mut self, key: KeyEvent) -> Vec<Cmd>
     {
+        // A key ends a command error's display; the key still acts.
+        if let Some((message, _)) = self.transient.take()
+            && self.message.as_ref() == Some(&message)
+        {
+            self.message = None;
+            self.flow.redraw = true;
+        }
         if std::mem::take(&mut self.confirm_quit) {
             self.flow.redraw = true;
             self.message = None;
@@ -420,7 +476,7 @@ impl AppState
             }
             Action::CatchPanic => return self.catch_panic(),
             Action::ToggleBreakpoint => return self.toggle_breakpoint(),
-            Action::CommandLine => self.command_line = Some(String::new()),
+            Action::CommandLine => self.command_line = Some(CommandLine::new()),
             Action::Caller => return self.shift_frame(1),
             Action::Callee => return self.shift_frame(-1),
         }
@@ -434,18 +490,14 @@ impl AppState
         let Some(line) = self.command_line.as_mut() else {
             return Vec::new();
         };
-        match key.code {
-            KeyCode::Esc => self.command_line = None,
-            KeyCode::Backspace if line.is_empty() => self.command_line = None,
-            KeyCode::Backspace => {
-                line.pop();
-            }
-            KeyCode::Enter => {
-                let line = self.command_line.take().unwrap_or_default();
+        match line.key(key, &self.history) {
+            Edit::Edited => {}
+            Edit::Cancel => self.command_line = None,
+            Edit::Run(line) => {
+                self.command_line = None;
+                self.history.add(&line);
                 return self.run_command(&line);
             }
-            KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => line.push(c),
-            _ => {}
         }
         Vec::new()
     }
@@ -609,7 +661,8 @@ impl AppState
                 // The Console pane keeps the transcript (`Pane::engine`); an error also goes
                 // to the message line.
                 if let Some(error) = entry.error {
-                    self.message = Some(Message::error(error));
+                    self.show_transient(Message::error(error));
+                    return true;
                 }
                 false
             }

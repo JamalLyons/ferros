@@ -40,6 +40,8 @@ pub enum Action
     /// Toggle a breakpoint on the Source cursor line, or the selected frame's line when
     /// Source shows no file (`b`, `F9`).
     ToggleBreakpoint,
+    /// Open the command line (`:`).
+    CommandLine,
 }
 
 /// Where a key goes.
@@ -105,6 +107,7 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('d') => Some(Action::Callee),
         KeyCode::Char('P') => Some(Action::CatchPanic),
         KeyCode::Char('b') => Some(Action::ToggleBreakpoint),
+        KeyCode::Char(':') => Some(Action::CommandLine),
         KeyCode::Char(digit @ '1'..='7') => {
             let number = u8::try_from(digit).ok()? - b'0';
             PaneId::from_number(number).map(Action::Focus)
@@ -154,6 +157,7 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('P'), KeyModifiers::SHIFT)), Some(Action::CatchPanic));
         assert_eq!(global(key(KeyCode::Char('b'), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::F(9), none)), Some(Action::ToggleBreakpoint));
+        assert_eq!(global(key(KeyCode::Char(':'), none)), Some(Action::CommandLine));
         assert_eq!(global(key(KeyCode::Char('l'), KeyModifiers::CONTROL)), Some(Action::Redraw));
         assert_eq!(
             global(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),

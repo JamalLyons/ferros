@@ -100,7 +100,9 @@ pub enum Cmd
     DeleteBreakpoint(LogicalBreakpointId),
     /// Turn stopping on a panic on or off (`P`).
     SetBreakOnPanic(bool),
-    /// Run one REPL command line and report its text output.
+    /// Run one REPL command line (the `:` line) and report its text output as
+    /// [`Update::Console`]. A command that lets the program run answers at once; its stop
+    /// arrives as an event, and its REPL text follows as another [`Update::Console`].
     RunCommand(String),
     /// Release the process (kill a launch, detach an attach) and end the driver.
     Quit,
@@ -202,14 +204,28 @@ pub enum Update
         /// The children read.
         nodes: Vec<ValueNode>,
     },
-    /// The text output of a [`Cmd::RunCommand`] line.
-    Console(String),
+    /// Text for the Console transcript: a [`Cmd::RunCommand`] line and what it printed, or
+    /// the stop a command line resumed into.
+    Console(ConsoleText),
     /// A one-line message for the status line (a refused edit, a hint).
     Message(String),
     /// The engine failed (waiting failed or the controller stopped); the terminal stays usable.
     Failed(String),
     /// The process was released; the driver has ended.
     Released(Quit),
+}
+
+/// One entry of the Console transcript, as the REPL prints it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConsoleText
+{
+    /// The command line, echoed after the prompt; `None` for text no line printed (the stop
+    /// a command line resumed into).
+    pub input: Option<String>,
+    /// The REPL's text output, every line ending with a newline; may be empty.
+    pub output: String,
+    /// The error the REPL prints as `error: <message>`, if the command failed.
+    pub error: Option<String>,
 }
 
 /// What the panes show after a stop, read with stamped reads of one stop.

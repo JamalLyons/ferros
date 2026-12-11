@@ -246,7 +246,7 @@ impl Debugger
     }
 
     /// The plain-text renderer for this platform's signals.
-    fn text(&self) -> Text<'static>
+    pub(crate) fn text(&self) -> Text<'static>
     {
         Text {
             background_io: self.terminal_signals.background_io,
@@ -556,6 +556,19 @@ fn is_skipped(line: &str) -> bool
     line.is_empty() || line.starts_with('#')
 }
 
+/// A command line's name and its arguments, both trimmed; `None` for a line that is
+/// skipped (blank or a `#` comment).
+#[must_use]
+pub fn split_line(line: &str) -> Option<(&str, &str)>
+{
+    if is_skipped(line) {
+        return None;
+    }
+    let line = line.trim();
+    let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    Some((name, args.trim()))
+}
+
 /// One command line, run.
 pub struct Ran<'a>
 {
@@ -570,12 +583,7 @@ pub struct Ran<'a>
 /// Run one command line. Returns `None` for a line that is skipped.
 pub fn run_line<'a>(ctx: &mut Ctx<'_>, line: &'a str) -> Option<Ran<'a>>
 {
-    if is_skipped(line) {
-        return None;
-    }
-    let line = line.trim();
-    let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    let args = args.trim();
+    let (name, args) = split_line(line)?;
     Some(match commands::find(name) {
         Some(command) => Ran {
             command: Some(command.names()[0]),

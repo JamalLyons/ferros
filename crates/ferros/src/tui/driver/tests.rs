@@ -21,7 +21,7 @@ use crate::tui::msg::{Cmd, Msg, Update};
 /// Long enough for any update on a loaded machine; a hang fails instead of blocking.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-fn mock() -> MockBackend
+pub(super) fn mock() -> MockBackend
 {
     let mut registers = arm64_registers();
     registers.pc = Address::new(0x1_0000);
@@ -30,7 +30,7 @@ fn mock() -> MockBackend
 
 /// Start `session` under a driver; returns it, the UI channel's sender (for input-derived
 /// messages) and its receiver.
-fn drive(session: Session, capture: Option<Box<dyn StdioCapture>>) -> (Driver, Sender<Msg>, Receiver<Msg>)
+pub(super) fn drive(session: Session, capture: Option<Box<dyn StdioCapture>>) -> (Driver, Sender<Msg>, Receiver<Msg>)
 {
     let (debugger, _) = Debugger::start(
         session,
@@ -44,13 +44,13 @@ fn drive(session: Session, capture: Option<Box<dyn StdioCapture>>) -> (Driver, S
     (driver, tx, rx)
 }
 
-fn session(mock: &MockBackend) -> Session
+pub(super) fn session(mock: &MockBackend) -> Session
 {
     Session::new(Box::new(mock.clone()), MockObjectFormat::shared())
 }
 
 /// The next update from the driver.
-fn next(rx: &Receiver<Msg>) -> Update
+pub(super) fn next(rx: &Receiver<Msg>) -> Update
 {
     match rx.recv_timeout(TIMEOUT).expect("an update from the driver") {
         Msg::Engine(update) => update,
@@ -59,7 +59,7 @@ fn next(rx: &Receiver<Msg>) -> Update
 }
 
 /// Every update up to and including the first that `done` accepts.
-fn until(rx: &Receiver<Msg>, done: impl Fn(&Update) -> bool) -> Vec<Update>
+pub(super) fn until(rx: &Receiver<Msg>, done: impl Fn(&Update) -> bool) -> Vec<Update>
 {
     let mut seen = Vec::new();
     loop {
@@ -72,7 +72,7 @@ fn until(rx: &Receiver<Msg>, done: impl Fn(&Update) -> bool) -> Vec<Update>
     }
 }
 
-fn label(update: &Update) -> &'static str
+pub(super) fn label(update: &Update) -> &'static str
 {
     match update {
         Update::Running { .. } => "running",

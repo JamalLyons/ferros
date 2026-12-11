@@ -122,9 +122,16 @@ impl AppState
         Line::from(spans)
     }
 
-    /// The message, or the start line before the first stop.
+    /// The open `:` line, the message, or the start line before the first stop.
     fn message_line(&self) -> Line<'static>
     {
+        if let Some(line) = &self.command_line {
+            return Line::from(vec![
+                Span::styled(":", self.theme.style(Role::Focus)),
+                Span::raw(line.clone()),
+                Span::styled(" ", self.theme.style(Role::Selection)),
+            ]);
+        }
         match &self.message {
             Some(message) => Line::styled(format!(" {}", message.text), self.theme.style(message.role)),
             None if self.model.run == RunState::Starting => Line::raw(format!(" {}", self.started)),

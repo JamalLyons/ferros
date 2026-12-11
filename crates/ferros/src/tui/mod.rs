@@ -50,10 +50,13 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 
 use self::driver::Driver;
+use self::glyphs::Glyphs;
 use self::input::InputThread;
 use self::msg::{Cmd, Msg};
 use self::state::AppState;
 use self::terminal::Tui;
+pub use self::theme::ColorChoice;
+use self::theme::Theme;
 use crate::repl::Debugger;
 use crate::repl::output::released;
 
@@ -64,13 +67,29 @@ pub const FRAME: Duration = Duration::from_millis(16);
 /// The error `--tui` reports when stdin or stdout is not a terminal.
 pub const NEEDS_TERMINAL: &str = "--tui needs a terminal: stdin and stdout must both be a terminal";
 
+/// How the TUI looks: `--color` (with `NO_COLOR`) and `--ascii` (with `FERROS_ASCII`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Look
+{
+    /// When to use color.
+    pub color: ColorChoice,
+    /// `--ascii`: ASCII glyphs and borders.
+    pub ascii: bool,
+}
+
 /// Run the TUI over a started `debugger` until the user quits, then restore the terminal,
 /// release the process (kill a launch, detach an attach) and print what that did.
 ///
 /// `started` is the start line (`launched process <pid>`). `startup` holds the `-c` command
-/// lines the driver runs before the first stop is shown. Returns `true` when nothing failed.
-pub fn run(debugger: Debugger, started: &str, startup: Vec<String>) -> bool
+/// lines the driver runs before the first stop is shown. `look` picks the theme and glyphs,
+/// read with this process's `NO_COLOR` and `FERROS_ASCII`. Returns `true` when nothing failed.
+pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, look: Look) -> bool
 {
+    let theme = Theme::from_env(look.color);
+    let glyphs = Glyphs::from_env(look.ascii);
+    // crossterm reads `NO_COLOR` on its own; make it follow the theme instead, so
+    // `--color always` overrides `NO_COLOR` and `--color never` writes no color reset either.
+    crossterm::style::force_color_output(theme.has_color());
     let (tx, rx) = mpsc::channel();
     let driver = match Driver::spawn_with(debugger, tx.clone(), startup) {
         Ok(driver) => driver,
@@ -79,7 +98,7 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>) -> bool
             return false;
         }
     };
-    let mut ok = match ui(tx, &rx, &driver, started) {
+    let mut ok = match ui(tx, &rx, &driver, AppState::new(started).styled(theme, glyphs)) {
         Ok(()) => true,
         Err(error) => {
             eprintln!("error: terminal UI: {error}");
@@ -102,11 +121,10 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>) -> bool
 }
 
 /// Own the terminal and run the UI loop; the terminal is restored on return.
-fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, driver: &Driver, started: &str) -> io::Result<()>
+fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, driver: &Driver, mut app: AppState) -> io::Result<()>
 {
     let mut tui = Tui::enter()?;
     let mut input = InputThread::spawn(tx)?;
-    let mut app = AppState::new(started);
     app.resized(tui.terminal().size()?);
     let result = event_loop(&mut tui, rx, driver, app);
     // Join the reader before leaving raw mode, so no read races the restore.

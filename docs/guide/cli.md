@@ -47,6 +47,8 @@ Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary 
 | `--command <CMD>`, `-c <CMD>` | `launch`, `attach` | Run CMD (repeatable; runs after --batch), then end the session. With --tui, run each CMD before the first stop is shown and keep the session open |
 | `--json` | `launch`, `attach` | Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or --command, read one JSON request per line on stdin, served while the program runs. On launch it also turns on output capture |
 | `--tui` | `launch`, `attach` | Open the terminal UI instead of the line REPL. Needs a terminal on stdin and stdout. On launch it also turns on output capture, and the program's stdin is /dev/null unless --stdin FILE is passed. --command lines run first |
+| `--color <WHEN>` | `launch`, `attach` | With --tui: when to use color. `auto` uses color unless `NO_COLOR` is set and non-empty; bold, reverse and glyphs carry the meaning without it |
+| `--ascii` | `launch`, `attach` | With --tui: draw ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing (also `FERROS_ASCII=1`) |
 | `--stdin <FILE>` | `launch`, `rpc launch` | Feed FILE to the program's stdin. Terminal reads otherwise stop the background program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless `--stdin FILE` is passed; plain batch stdin is inherited |
 | `--terminal` | `launch` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui |
 | `--capture-output` | `launch` | Capture the program's stdout and stderr instead of sharing ferros's: ferros reads both and prints them on its own stderr, in order with its output, so its stdout carries only ferros's lines. Not with --terminal: a program that owns the terminal writes to it directly |
@@ -65,6 +67,8 @@ Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary 
 | `RUST_LOG` | Log level/filter, when `--log-level` is not given. |
 | `FERROS_LOG_FORMAT` | Log format (`pretty` or `json`), when `--log-format` is not given. |
 | `FERROS_LOG_FILE` | Log file path, when `--log-file` is not given. |
+| `NO_COLOR` | Set and non-empty: `--tui` draws without color (bold, reverse and glyphs remain), unless `--color always` is given. See [no-color.org](https://no-color.org/). |
+| `FERROS_ASCII` | Set to anything but empty or `0`: `--tui` draws ASCII glyphs and `+-\|` borders, like `--ascii`. |
 | `FERROS_RECORD_TRACE` | When set to a file path, records every low-level debugger operation to that file (JSON lines) so a session can be replayed later. Useful for bug reports. Read only by `ferros`; a `ferros-sdk` embedder records with `RecordingBackend` instead ([`crates/ferros-sdk/README.md`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-sdk/README.md#recording-a-trace)). |
 
 ## Machine interfaces (`--json`, `ferros rpc`, `ferros dap`)

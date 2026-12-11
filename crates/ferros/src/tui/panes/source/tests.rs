@@ -169,6 +169,16 @@ fn region(app: &AppState) -> Buffer
     draw(app, Theme::color(), &UNICODE, 80, 12)
 }
 
+/// The monochrome pass of a Source snapshot: `buf` drawn again without color reads the same.
+#[track_caller]
+fn assert_monochrome_reads_the_same(app: &AppState, buf: &Buffer)
+{
+    let area = buf.area;
+    let mono = draw(app, Theme::monochrome(), &UNICODE, area.width, area.height);
+    assert_no_color(&mono);
+    assert_eq!(text(&mono), text(buf), "monochrome changed the Source region");
+}
+
 /// The row of the screen that shows line `line`'s number in the gutter.
 fn row_of(buf: &Buffer, line: u32) -> Option<String>
 {
@@ -285,6 +295,7 @@ fn stopped_at_a_breakpoint_renders_as_the_mockup_draws_it()
     let app = workspace.app();
     let buf = region(&app);
     insta::assert_snapshot!("stopped", text(&buf));
+    assert_monochrome_reads_the_same(&app, &buf);
 
     let line = stop_line();
     let at = find(&buf, &format!("▶ {line}")).expect("current line");
@@ -308,6 +319,7 @@ fn running_keeps_the_last_stop_dimmed_without_the_current_line()
     app.update(Msg::Engine(Update::Running { thread: None }));
     let buf = region(&app);
     insta::assert_snapshot!("running", text(&buf));
+    assert_monochrome_reads_the_same(&app, &buf);
     assert!(text(&buf).contains("program running"));
     assert!(cells_with(&buf, "▶").is_empty(), "no current line while running");
     let row = find(&buf, &format!(" {}  ", stop_line())).expect("stop line still shown");
@@ -322,6 +334,7 @@ fn a_frame_without_readable_source_shows_its_function_address_and_a_hint()
     app.update(Msg::Engine(workspace.stop_at(1, "/nowhere/src/gone.rs", 12)));
     let buf = region(&app);
     insta::assert_snapshot!("no_source", text(&buf));
+    assert_monochrome_reads_the_same(&app, &buf);
     let screen = text(&buf);
     assert!(screen.contains("dx_demo::main"), "{screen}");
     assert!(screen.contains("at 0x0000000000001000"), "{screen}");
@@ -367,6 +380,7 @@ fn a_source_file_newer_than_the_binary_says_so_in_the_title()
     set_mtime(&workspace.source(), built + Duration::from_secs(60));
     let buf = region(&app);
     insta::assert_snapshot!("newer_than_binary", text(&buf));
+    assert_monochrome_reads_the_same(&app, &buf);
     assert!(text(&buf).contains("src/main.rs · source is newer than the binary"));
 }
 

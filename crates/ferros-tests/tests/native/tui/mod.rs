@@ -4,6 +4,7 @@
 #![cfg(target_os = "macos")]
 
 mod breakpoints;
+mod look;
 mod output;
 mod source;
 mod stack;

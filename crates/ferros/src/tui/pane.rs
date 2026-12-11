@@ -9,9 +9,9 @@
 //! The focused pane has a heavy border **and** its number in brackets in the title
 //! (`[1 Source]`), so focus never depends on color ([`frame`]).
 
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Widget as _};
 
@@ -224,6 +224,27 @@ pub trait Pane
     fn captures_text(&self) -> bool
     {
         false
+    }
+
+    /// A left click at `at`, relative to the content area of the last draw (inside the
+    /// border). The pane is focused already; by default the click does nothing more.
+    fn click(&mut self, _at: Position, _model: &Model) -> KeyOutcome
+    {
+        KeyOutcome::Handled(Vec::new())
+    }
+
+    /// The wheel turned over the pane: `lines` rows down, or up when negative. By default
+    /// the pane gets that many `Down` (or `Up`) keys.
+    fn scroll(&mut self, lines: i16, model: &Model) -> Vec<Cmd>
+    {
+        let code = if lines < 0 { KeyCode::Up } else { KeyCode::Down };
+        let mut cmds = Vec::new();
+        for _ in 0..lines.unsigned_abs() {
+            if let KeyOutcome::Handled(more) = self.handle_key(KeyEvent::from(code), model) {
+                cmds.extend(more);
+            }
+        }
+        cmds
     }
 }
 

@@ -22,7 +22,7 @@
 //! test panic),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
-//! `keymap.rs` (global keys), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
+//! `keymap.rs` (global keys), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
 //! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).
 
 // Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
@@ -35,6 +35,7 @@ mod gutter;
 mod input;
 mod keymap;
 mod layout;
+mod mouse;
 mod msg;
 mod pane;
 mod panes;
@@ -73,7 +74,8 @@ pub const FRAME: Duration = Duration::from_millis(16);
 /// The error `--tui` reports when stdin or stdout is not a terminal.
 pub const NEEDS_TERMINAL: &str = "--tui needs a terminal: stdin and stdout must both be a terminal";
 
-/// How the TUI looks: `--color` (with `NO_COLOR`) and `--ascii` (with `FERROS_ASCII`).
+/// How the TUI looks and takes input: `--color` (with `NO_COLOR`), `--ascii` (with
+/// `FERROS_ASCII`) and `--no-mouse`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Look
 {
@@ -81,6 +83,8 @@ pub struct Look
     pub color: ColorChoice,
     /// `--ascii`: ASCII glyphs and borders.
     pub ascii: bool,
+    /// `--no-mouse`: never turn mouse capture on.
+    pub no_mouse: bool,
 }
 
 /// Run the TUI over a started `debugger` until the user quits, then restore the terminal,
@@ -104,7 +108,8 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, look: Look) 
             return false;
         }
     };
-    let mut ok = match ui(tx, &rx, &driver, AppState::new(started).styled(theme, glyphs)) {
+    let app = AppState::new(started).styled(theme, glyphs).with_mouse(!look.no_mouse);
+    let mut ok = match ui(tx, &rx, &driver, app) {
         Ok(()) => true,
         Err(error) => {
             eprintln!("error: terminal UI: {error}");
@@ -133,7 +138,7 @@ fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, driver: &Driver, mut app: AppSt
     let _signals = platform::watch_tui_signals(move |signal| {
         let _ = signal_tx.send(Msg::Signal(signal));
     })?;
-    let mut tui = Tui::enter()?;
+    let mut tui = Tui::enter(app.mouse)?;
     let mut input = Input {
         thread: InputThread::spawn(tx.clone())?,
         tx,
@@ -221,6 +226,9 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
             clock.dirty();
             continue;
         }
+        if tui_mouse_changed(tui, &app)? {
+            clock.dirty();
+        }
         if flow.clear {
             tui.clear()?;
         }
@@ -228,6 +236,17 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
             clock.dirty();
         }
     }
+}
+
+/// Turn mouse capture on or off when the app's setting changed (`:mouse`); returns whether
+/// it did.
+fn tui_mouse_changed(tui: &mut Tui, app: &AppState) -> io::Result<bool>
+{
+    if tui.mouse() == app.mouse {
+        return Ok(false);
+    }
+    tui.set_mouse(app.mouse)?;
+    Ok(true)
 }
 
 /// When the next redraw is due: never while nothing changed, and not sooner than [`FRAME`]

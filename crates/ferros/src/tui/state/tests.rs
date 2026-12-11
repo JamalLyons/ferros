@@ -9,7 +9,7 @@ use crate::tui::glyphs::{ASCII, UNICODE};
 use crate::tui::signals::Signal;
 use crate::tui::test_util::{
     MAIN_THREAD, SIZES, WORKER_THREAD, assert_named_colors, assert_no_color, assert_style, breakpoint, breakpoint_stop,
-    cells_with, find, key, key_with, leaf, render, snapshot_sizes, text,
+    cells_with, click, find, key, key_with, leaf, render, snapshot_sizes, text, wheel,
 };
 
 fn stopped() -> AppState
@@ -421,4 +421,150 @@ fn the_start_stop_has_no_event_and_a_breakpoint_list_replaces_the_known_one()
     )])));
     let ids: Vec<_> = state.model.breakpoints.iter().map(|bp| bp.id).collect();
     assert_eq!(ids, [LogicalBreakpointId::new(4)]);
+}
+
+// ---- T1: mouse ----
+
+/// [`stopped`] on a `width`×`height` terminal, drawn once so the panes know their rows,
+/// with the reads that draw asks for taken, as the event loop takes them.
+fn stopped_at(width: u16, height: u16) -> (AppState, ratatui::buffer::Buffer)
+{
+    let mut state = stopped();
+    state.resized(Size::new(width, height));
+    state.take_flow();
+    let buffer = drawn(&mut state, width, height);
+    (state, buffer)
+}
+
+/// Draw `state` and take the reads the draw asks for.
+fn drawn(state: &mut AppState, width: u16, height: u16) -> ratatui::buffer::Buffer
+{
+    let buffer = render(state, width, height);
+    let _ = state.wants();
+    buffer
+}
+
+#[test]
+fn a_click_on_a_frame_row_focuses_stack_and_selects_that_frame()
+{
+    let (mut state, buffer) = stopped_at(200, 50);
+    let at = find(&buffer, "core::ops::function::FnOnce::call_once").expect("frame 1 is shown");
+    assert_eq!(state.update(click(at)), [Cmd::SelectFrame(1)]);
+    assert_eq!(state.focus, PaneId::Stack);
+    assert!(state.take_flow().redraw);
+}
+
+#[test]
+fn a_click_on_a_tab_focuses_its_pane()
+{
+    // Compact: the bottom-right group holds Stack, Threads, Breakpoints, Output and Console.
+    let (mut state, buffer) = stopped_at(80, 24);
+    let at = find(&buffer, "4 Thr").expect("the Threads tab");
+    assert_eq!(state.update(click(at)), []);
+    assert_eq!(state.focus, PaneId::Threads);
+    let screen = text(&render(&state, 80, 24));
+    assert!(screen.contains("[4 Thr"), "the group shows Threads now\n{screen}");
+}
+
+#[test]
+fn a_click_on_a_border_focuses_the_pane_without_acting_on_a_row()
+{
+    let (mut state, buffer) = stopped_at(200, 50);
+    let title = find(&buffer, "3 Stack").expect("the Stack title");
+    assert_eq!(state.update(click(title)), []);
+    assert_eq!(state.focus, PaneId::Stack);
+}
+
+#[test]
+fn the_wheel_scrolls_the_pane_under_the_pointer_and_leaves_focus()
+{
+    let (mut state, buffer) = stopped_at(200, 50);
+    let title = find(&buffer, "3 Stack").expect("the Stack title");
+    let inside = Position::new(title.x, title.y + 1);
+    assert_eq!(state.update(wheel(true, inside)), []);
+    assert_eq!(state.focus, PaneId::Source, "the wheel never moves focus");
+    // The Stack cursor moved down to the last frame: Enter there selects it.
+    state.update(key(KeyCode::Char('3')));
+    let last = state.model.frames.len() - 1;
+    assert_eq!(state.update(key(KeyCode::Enter)), [Cmd::SelectFrame(last)]);
+    state.update(wheel(false, inside));
+    assert_eq!(state.update(key(KeyCode::Enter)), [Cmd::SelectFrame(last.saturating_sub(3))]);
+}
+
+#[test]
+fn with_the_mouse_off_no_mouse_event_acts()
+{
+    let (state, buffer) = stopped_at(200, 50);
+    let mut state = state.with_mouse(false);
+    let at = find(&buffer, "core::ops::function::FnOnce::call_once").expect("frame 1");
+    assert_eq!(state.update(click(at)), []);
+    assert_eq!(state.update(wheel(true, at)), []);
+    assert_eq!(state.focus, PaneId::Source);
+    assert!(!state.take_flow().redraw);
+
+    // `:mouse on` turns it back on and says so.
+    state.set_mouse(true);
+    assert!(state.mouse);
+    assert_eq!(state.message, Some(Message::info("mouse: on")));
+    assert_eq!(state.update(click(at)), [Cmd::SelectFrame(1)]);
+    state.set_mouse(false);
+    assert!(!state.mouse);
+    assert_eq!(state.message, Some(Message::info("mouse: off")));
+}
+
+#[test]
+fn a_click_on_the_status_bar_a_too_small_screen_or_the_quit_prompt_does_nothing()
+{
+    let (mut state, _) = stopped_at(200, 50);
+    assert_eq!(state.update(click(Position::new(20, 0))), []);
+    assert_eq!(state.update(click(Position::new(20, 49))), [], "the hints line");
+    assert_eq!(state.focus, PaneId::Source);
+
+    let (mut small, _) = stopped_at(50, 12);
+    assert_eq!(small.update(click(Position::new(25, 6))), []);
+    assert_eq!(small.focus, PaneId::Source);
+
+    let (mut prompt, buffer) = stopped_at(200, 50);
+    prompt.confirm_quit = true;
+    let at = find(&buffer, "core::ops::function::FnOnce::call_once").expect("frame 1");
+    assert_eq!(prompt.update(click(at)), []);
+    assert!(prompt.confirm_quit, "only a key answers the prompt");
+}
+
+#[test]
+fn a_click_on_a_thread_row_selects_that_thread()
+{
+    let (mut state, buffer) = stopped_at(200, 50);
+    // The Threads rows name each thread by its id; the worker is the second row.
+    let threads = find(&buffer, "4 Threads").expect("the Threads title");
+    let row = Position::new(threads.x, threads.y + 2);
+    assert_eq!(state.update(click(row)), [Cmd::SelectThread(WORKER_THREAD)]);
+    assert_eq!(state.focus, PaneId::Threads);
+    let first = Position::new(threads.x, threads.y + 1);
+    assert_eq!(state.update(click(first)), [], "the selected thread is selected already");
+}
+
+#[test]
+fn a_click_on_a_breakpoint_row_selects_it()
+{
+    let (mut state, _) = stopped_at(200, 50);
+    state.update(Msg::Engine(Update::Breakpoints(vec![
+        breakpoint(1, "src/main.rs", 206, "dx_demo::main"),
+        breakpoint(2, "src/lib.rs", 9, "dx_demo::scale"),
+    ])));
+    let buffer = drawn(&mut state, 200, 50);
+    let at = find(&buffer, "lib.rs:9").expect("breakpoint 2's row");
+    assert_eq!(state.update(click(at)), []);
+    assert_eq!(state.focus, PaneId::Breakpoints);
+    assert_eq!(
+        state.update(key(KeyCode::Char('x'))),
+        [Cmd::DeleteBreakpoint(LogicalBreakpointId::new(2))]
+    );
+    // The header row selects nothing.
+    let header = Position::new(at.x, at.y - 2);
+    state.update(click(header));
+    assert_eq!(
+        state.update(key(KeyCode::Char('x'))),
+        [Cmd::DeleteBreakpoint(LogicalBreakpointId::new(2))]
+    );
 }

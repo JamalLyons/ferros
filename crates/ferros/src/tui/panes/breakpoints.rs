@@ -25,7 +25,7 @@ use std::path::Path;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ferros_controller::{BreakpointLocation, LogicalBreakpoint};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
 use unicode_width::UnicodeWidthStr;
@@ -117,6 +117,8 @@ pub struct BreakpointsPane
     top: Cell<usize>,
     /// Rows the last draw had for breakpoints.
     height: Cell<usize>,
+    /// Whether the last draw had a column header above the rows.
+    header: Cell<bool>,
 }
 
 impl Default for BreakpointsPane
@@ -127,6 +129,7 @@ impl Default for BreakpointsPane
             cursor: Cell::new(0),
             top: Cell::new(0),
             height: Cell::new(DEFAULT_HEIGHT),
+            header: Cell::new(false),
         }
     }
 }
@@ -203,6 +206,7 @@ impl Pane for BreakpointsPane
             let has_header = list_height > 1;
             let rows = if has_header { list_height - 1 } else { list_height };
             self.height.set(rows);
+            self.header.set(has_header);
             let cursor = self.clamped(model);
             let top = self.top_for(rows);
             if has_header {
@@ -253,6 +257,20 @@ impl Pane for BreakpointsPane
             _ => return KeyOutcome::Ignored,
         };
         self.cursor.set(moved);
+        KeyOutcome::Handled(Vec::new())
+    }
+
+    /// A click selects the breakpoint on the row.
+    fn click(&mut self, at: Position, model: &Model) -> KeyOutcome
+    {
+        let header = usize::from(self.header.get());
+        let Some(row) = usize::from(at.y).checked_sub(header) else {
+            return KeyOutcome::Handled(Vec::new());
+        };
+        let index = self.top.get() + row;
+        if row < self.height.get() && index < model.breakpoints.len() {
+            self.cursor.set(index);
+        }
         KeyOutcome::Handled(Vec::new())
     }
 

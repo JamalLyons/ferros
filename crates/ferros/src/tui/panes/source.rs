@@ -21,7 +21,7 @@
 //!   the cursor; `▶` stays on the frame's line. `.` puts the cursor back on it and centers it.
 //! - The title names the file relative to the program's working directory (or its Cargo
 //!   workspace root), `std/…` for the standard library. While the program runs the file stays,
-//!   dimmed, titled `program running`. The bottom border shows `line/lines`, after
+//!   dimmed, titled `program running` (`program exited` after an exit). The bottom border shows `line/lines`, after
 //!   `source is newer than the binary` when the file was modified after the image that holds
 //!   the frame (the main executable or a library, launched or attached); the border is drawn
 //!   in a tab strip too, so the warning stays visible there.
@@ -188,12 +188,14 @@ impl SourcePane
         }
     }
 
-    /// The title detail: the short path, then `program running`.
+    /// The title detail: the short path, then `program running` or `program exited`.
     fn title_detail(model: &Model, place: &Place) -> String
     {
         let mut detail = display_path(&place.file, &roots(model));
-        if model.run == RunState::Running {
-            detail.push_str(" · program running");
+        match model.run {
+            RunState::Running => detail.push_str(" · program running"),
+            RunState::Exited => detail.push_str(" · program exited"),
+            RunState::Starting | RunState::Stopped => {}
         }
         detail
     }

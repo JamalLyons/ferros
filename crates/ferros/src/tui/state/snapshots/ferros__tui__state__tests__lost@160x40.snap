@@ -1,0 +1,44 @@
+---
+source: crates/ferros/src/tui/state/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242 · launched   ▶ RUNNING 0:00
+┏ [1 Source] src/main.rs · program running ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ 2 Variables ─────────────────────────────────────────────────┐
+┃ dx_demo::main                                                                                ┃│(program running: values are shown at the next stop)          │
+┃ at 0x0000000000001000                                                                        ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃ no source for this frame (cannot read src/main.rs)                                           ┃│                                                              │
+┃ :frame / u to a frame with source                                                            ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃└──────────────────────────────────────────────────────────────┘
+┃                                                                                              ┃┌ 3 Stack ─────────────────────────────────────────────────────┐
+┃                                                                                              ┃│(program running: frames are shown at the next stop)          │
+┃                                                                                              ┃│                                                              │
+┃                                    ┏ error ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                     │
+┃                                    ┃ the debugger lost the program: waiting for the program failed: the task port died ┃                                     │
+┃                                    ┃                                                                                   ┃                                     │
+┃                                    ┃ r relaunch · q quit                                                               ┃─────────────────────────────────────┘
+┃                                    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛─────────────────────────────────────┐
+┃                                                                                              ┃│(program running: threads are shown at the next stop)         │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────┘
+┌ 5 Breakpoints 1 ──────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────┐┌ 7 Console ────────────────────────────────────────┐
+│    id  location     condition / message       hits││(no output yet)                                     ││(press : to run a command)                         │
+│▶ ●  1  main.rs:206                               1││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+│  catch panic: off                                 ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+└───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
+
+ r relaunch  q quit

@@ -990,3 +990,122 @@ fn q_quits_at_once_after_an_exit_and_asks_before_detaching_an_attach()
     );
     assert_eq!(attached.update(key(KeyCode::Char('y'))), vec![Cmd::Quit], "y detaches");
 }
+
+// ---- states: exited, lost program ----
+
+fn exited(code: i32) -> AppState
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Running { thread: None }));
+    state.update(Msg::Engine(Update::Exited(StopEvent::Exited { code })));
+    state.take_flow();
+    state
+}
+
+fn lost() -> AppState
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Running { thread: None }));
+    state.update(Msg::Engine(Update::Lost(
+        "waiting for the program failed: the task port died".to_owned(),
+    )));
+    state.take_flow();
+    state
+}
+
+#[test]
+fn an_exit_shows_its_code_keeps_the_panes_dimmed_and_offers_relaunch()
+{
+    let state = exited(7);
+    let buffer = render(&state, 120, 34);
+    let screen = text(&buffer);
+    assert!(
+        screen.lines().next().is_some_and(|bar| bar.contains("□ EXITED  code 7")),
+        "{screen}"
+    );
+    assert!(screen.contains("program exited"), "Source says the program exited\n{screen}");
+    let hints = screen.lines().last().unwrap_or_default();
+    assert!(hints.contains("r relaunch") && hints.contains("q quit"), "{hints}");
+    // The last stop's values stay, dimmed.
+    let at = find(&buffer, "maybe_len").expect("the last stop's local stays");
+    assert_style(&buffer, at, 9, state.theme.style(Role::Dim));
+}
+
+#[test]
+fn a_kill_shows_the_signal_that_ended_the_program()
+{
+    let mut state = stopped().with_signal_names(|signal| (signal == 9).then_some("SIGKILL"));
+    state.update(Msg::Engine(Update::Exited(StopEvent::Killed { signal: 9 })));
+    let screen = text(&render(&state, 120, 34));
+    assert!(screen.contains("□ EXITED  killed by SIGKILL"), "{screen}");
+}
+
+#[test]
+fn a_lost_program_opens_the_modal_and_q_quits_at_once()
+{
+    let mut state = lost();
+    assert!(state.lost.is_some());
+    let screen = text(&render(&state, 120, 34));
+    assert!(
+        screen.contains("the debugger lost the program: waiting for the program failed"),
+        "{screen}"
+    );
+    assert!(screen.contains("r relaunch · q quit"), "{screen}");
+    // Other keys are dropped while it is open.
+    assert_eq!(state.update(key(KeyCode::Char('c'))), []);
+    assert_eq!(state.update(key(KeyCode::Tab)), []);
+    assert_eq!(state.focus, PaneId::Source);
+    assert_eq!(state.update(key(KeyCode::Char('q'))), [Cmd::Quit]);
+    assert!(state.take_flow().quit, "q quits without a question");
+}
+
+#[test]
+fn r_on_the_lost_modal_relaunches_and_the_new_stop_closes_it()
+{
+    let mut state = lost();
+    assert_eq!(state.update(key(KeyCode::Char('r'))), [Cmd::Relaunch]);
+    assert_eq!(state.update(key(KeyCode::Char('r'))), [], "one relaunch at a time");
+    assert!(state.lost.is_some(), "open until the relaunch stops");
+    state.update(Msg::Engine(breakpoint_stop(2, MAIN_THREAD)));
+    assert!(state.lost.is_none());
+    assert_eq!(state.model.run, RunState::Stopped);
+}
+
+#[test]
+fn the_lost_modal_keeps_ctrl_l_and_ctrl_c_and_drops_clicks()
+{
+    let mut state = lost();
+    state.update(key_with(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    assert!(state.take_flow().clear);
+    state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(state.take_flow().interrupt, "the program may still run");
+    assert_eq!(state.update(click(Position::new(10, 10))), []);
+}
+
+#[test]
+fn an_attached_process_lost_offers_only_quit()
+{
+    let mut state = AppState::new("attached to process 4242");
+    let Update::Stopped(mut snapshot) = breakpoint_stop(1, MAIN_THREAD) else {
+        unreachable!()
+    };
+    snapshot.status.ownership = Some(ferros_controller::ProcessOwnership::Attached);
+    state.update(Msg::Engine(Update::Stopped(snapshot)));
+    state.update(Msg::Engine(Update::Lost("the controller thread has stopped".to_owned())));
+    assert_eq!(state.update(key(KeyCode::Char('r'))), []);
+    let screen = text(&render(&state, 120, 34));
+    assert!(!screen.contains("r relaunch ·"), "{screen}");
+    assert_eq!(state.update(key(KeyCode::Char('q'))), [Cmd::Quit]);
+}
+
+#[test]
+fn snapshot_exited()
+{
+    snapshot_sizes!("exited", &mut exited(7));
+}
+
+#[test]
+fn snapshot_lost_program()
+{
+    snapshot_sizes!("lost", &mut lost());
+}

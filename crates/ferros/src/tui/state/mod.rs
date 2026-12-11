@@ -54,9 +54,12 @@
 //! message line ([`AppState::confirm`]) takes the next key: `y` does it, any other key closes
 //! it.
 //!
+//! A lost program ([`Update::Lost`]) opens a modal that takes every key (`lost.rs`).
+//!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
-//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes).
+//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `lost.rs` (the exited and lost-program states).
 
+mod lost;
 mod model;
 mod render;
 mod run_keys;
@@ -74,6 +77,7 @@ use super::glyphs::Glyphs;
 use super::help::HelpOverlay;
 use super::keymap::{self, Action, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
+use super::modal::LostModal;
 use super::mouse::{self, Mouse};
 use super::msg::{Cmd, ConsoleText, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
@@ -228,6 +232,8 @@ pub struct AppState
     pub mouse: bool,
     /// The help overlay, when `?` opened it.
     pub help: Option<HelpOverlay>,
+    /// The lost-program modal, when the debugger lost the program.
+    pub lost: Option<LostModal>,
     /// The status bar's clock: time running and how long the driver has been busy.
     pub activity: Activity,
     /// Signal numbers to names for the status bar (the host's table in a real session).
@@ -269,6 +275,7 @@ impl AppState
             transient: None,
             mouse: true,
             help: None,
+            lost: None,
             activity: Activity::default(),
             signals: no_signal_names,
             flow: Flow::default(),
@@ -411,7 +418,10 @@ impl AppState
             }
             Msg::Signal(signal) => self.signal(signal),
             Msg::Engine(update) => {
-                let stop = matches!(update, Update::Stopped(_) | Update::Exited(_) | Update::Failed(_));
+                let stop = matches!(
+                    update,
+                    Update::Stopped(_) | Update::Exited(_) | Update::Failed(_) | Update::Lost(_)
+                );
                 self.engine(update);
                 if stop && std::mem::take(&mut self.suspend_pending) {
                     // The interrupt a `Ctrl-Z` sent has stopped the program: suspend now.
@@ -437,13 +447,6 @@ impl AppState
                 Vec::new()
             }
         }
-    }
-
-    /// Whether the program may be running: a resume succeeded or is in flight, or the
-    /// startup lines may have resumed it before the first stop.
-    fn may_run(&self) -> bool
-    {
-        matches!(self.model.run, RunState::Running | RunState::Starting) || self.pending == Some(Pending::Resume)
     }
 
     /// What the loop does now; resets it.
@@ -473,6 +476,9 @@ impl AppState
                 Confirm::Quit | Confirm::Detach => self.quit_now(),
                 Confirm::Relaunch => self.send_run(Cmd::Relaunch, Pending::Relaunch),
             };
+        }
+        if self.lost.is_some() {
+            return self.lost_key(key);
         }
         if self.layout.class() == SizeClass::TooSmall {
             // Nothing is drawn but the too-small screen: only quitting, redrawing and
@@ -533,8 +539,8 @@ impl AppState
     /// Act on a mouse event, hit-tested against the layout the last draw used.
     fn mouse_event(&mut self, event: MouseEvent) -> Vec<Cmd>
     {
-        // A quit prompt or a too-small screen takes keys only.
-        if !self.mouse || self.confirm.is_some() {
+        // A quit prompt, the lost-program modal or a too-small screen takes keys only.
+        if !self.mouse || self.confirm.is_some() || self.lost.is_some() {
             return Vec::new();
         }
         if let Some(help) = &mut self.help {
@@ -590,7 +596,7 @@ impl AppState
         }
     }
 
-    fn action(&mut self, action: Action) -> Vec<Cmd>
+    pub(super) fn action(&mut self, action: Action) -> Vec<Cmd>
     {
         self.flow.redraw = true;
         match action {
@@ -896,6 +902,8 @@ impl AppState
     {
         match update {
             Update::Stopped(snapshot) => {
+                // A stop (the relaunch's) means the debugger has the program again.
+                self.lost = None;
                 self.model.stopped(*snapshot);
                 if self.model.panicked() {
                     self.message = Some(Message::info(format!(
@@ -943,6 +951,10 @@ impl AppState
             }
             Update::Failed(error) => {
                 self.message = Some(Message::error(error));
+                true
+            }
+            Update::Lost(error) => {
+                self.lose(error);
                 true
             }
             Update::Console(entry) => {

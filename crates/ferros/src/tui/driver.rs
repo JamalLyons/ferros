@@ -352,6 +352,7 @@ impl Serve
     {
         match self.snapshot(event) {
             Ok(snapshot) => Update::Stopped(Box::new(snapshot)),
+            Err(error @ DebuggerError::ControllerStopped) => Update::Lost(error.to_string()),
             Err(error) => Update::Failed(format!("reading the stop: {error}")),
         }
     }
@@ -721,7 +722,7 @@ fn coalesce(events: Vec<ControllerEvent>) -> Vec<Next>
             ControllerEvent::Stopped(stop) => Next::Stop(stop),
             ControllerEvent::Exited(stop) => Next::Send(Update::Exited(stop)),
             ControllerEvent::WaitFailed(error) => {
-                Next::Send(Update::Failed(format!("waiting for the program failed: {error}")))
+                Next::Send(Update::Lost(format!("waiting for the program failed: {error}")))
             }
             ControllerEvent::Log(message) => Next::Send(Update::Log(message)),
             ControllerEvent::BreakpointChanged(breakpoint) => Next::Send(Update::BreakpointChanged(breakpoint)),

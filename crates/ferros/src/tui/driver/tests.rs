@@ -93,6 +93,7 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::Message(_) => "message",
         Update::Refused(_) => "refused",
         Update::Failed(_) => "failed",
+        Update::Lost(_) => "lost",
         Update::Released(_) => "released",
         Update::CodeLines { .. } => "code lines",
     }
@@ -425,7 +426,7 @@ fn a_failed_wait_becomes_an_update()
     assert!(driver.send(Cmd::Resume(ResumeMode::Continue)));
     assert_eq!(label(&next(&rx)), "running");
     mock.fail_next(MockCallKind::Wait, BackendError::Unsupported("wait boom".to_owned()));
-    let Update::Failed(message) = next(&rx) else {
+    let Update::Lost(message) = next(&rx) else {
         panic!("the failed wait is reported")
     };
     assert!(message.contains("waiting for the program failed"), "{message}");

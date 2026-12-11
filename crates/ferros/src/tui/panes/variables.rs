@@ -18,7 +18,7 @@ use std::cell::Cell;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _, Wrap};
 
@@ -302,6 +302,29 @@ impl Pane for Variables
             KeyCode::Left | KeyCode::Char('h') => self.collapse(model),
             KeyCode::Enter => self.toggle(model),
             _ => return KeyOutcome::Ignored,
+        }
+        self.clamp(model);
+        KeyOutcome::Handled(self.requests(model))
+    }
+
+    /// A click selects the row; a click on its `▸`/`▾` also opens or closes it.
+    fn click(&mut self, at: Position, model: &Model) -> KeyOutcome
+    {
+        // The last row is the type line, not a tree row.
+        if model.run != RunState::Stopped || usize::from(at.y) >= self.height.get() {
+            return KeyOutcome::Handled(Vec::new());
+        }
+        let row = self.top.get() + usize::from(at.y);
+        if row >= self.tree.total_rows(&model.nodes) {
+            return KeyOutcome::Handled(Vec::new());
+        }
+        self.selected = row;
+        let glyph = self
+            .selected_row(model)
+            .filter(|row| matches!(row.entry, Entry::Value { .. }))
+            .map(|row| 2 * row.depth);
+        if glyph == Some(usize::from(at.x)) {
+            self.toggle(model);
         }
         self.clamp(model);
         KeyOutcome::Handled(self.requests(model))

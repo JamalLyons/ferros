@@ -10,7 +10,7 @@
 //!
 //! [ratatui #1402]: https://github.com/ratatui/ratatui/issues/1402
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ferros_controller::{
     Address, BreakpointHit, BreakpointLocation, BreakpointSite, FrameId, FrameKind, LaunchSpec, LogicalBreakpoint,
     LogicalBreakpointId, ProcessId, ProcessOwnership, SessionState, SourcePosition, StackFrame, Status, StopDetails,
@@ -48,6 +48,35 @@ pub fn key(code: KeyCode) -> Msg
 pub fn key_with(code: KeyCode, modifiers: KeyModifiers) -> Msg
 {
     Msg::Input(Event::Key(KeyEvent::new(code, modifiers)))
+}
+
+/// A left click on the cell at `at`.
+#[must_use]
+pub fn click(at: Position) -> Msg
+{
+    mouse(MouseEventKind::Down(MouseButton::Left), at)
+}
+
+/// A wheel notch over the cell at `at`: down, or up when `down` is false.
+#[must_use]
+pub fn wheel(down: bool, at: Position) -> Msg
+{
+    let kind = if down {
+        MouseEventKind::ScrollDown
+    } else {
+        MouseEventKind::ScrollUp
+    };
+    mouse(kind, at)
+}
+
+fn mouse(kind: MouseEventKind, at: Position) -> Msg
+{
+    Msg::Input(Event::Mouse(MouseEvent {
+        kind,
+        column: at.x,
+        row: at.y,
+        modifiers: KeyModifiers::NONE,
+    }))
 }
 
 /// A frame at `index` of `thread` in `function`, at `file:line`.
@@ -185,6 +214,7 @@ pub fn breakpoint_stop(stop_generation: u64, thread: ThreadId) -> Update
         break_on_panic: false,
         threads: vec![MAIN_THREAD, WORKER_THREAD],
         selected_thread: Some(thread),
+        images: Vec::new(),
     }))
 }
 

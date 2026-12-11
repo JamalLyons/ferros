@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
 
 use super::super::keymap;
-use super::super::layout::{SizeClass, too_small_lines};
+use super::super::layout::{SizeClass, screen, too_small_lines};
 use super::super::pane::{self, Help, View};
 use super::super::theme::Role;
 use super::{AppState, RunState};
@@ -46,13 +46,7 @@ impl AppState
                 .render(middle, buf);
             return;
         }
-        let [status, body, message, hints] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Fill(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .areas(area);
+        let [status, body, message, hints] = screen(area);
         Paragraph::new(self.status_line()).render(status, buf);
         self.render_body(class, body, buf);
         Paragraph::new(self.message_line()).render(message, buf);

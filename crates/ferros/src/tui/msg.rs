@@ -18,8 +18,8 @@ use std::path::PathBuf;
 
 use crossterm::event::Event;
 use ferros_controller::{
-    LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, Output, ResumeMode, StackFrame, Status, StopDetails, StopEvent,
-    ThreadId, ValueNode,
+    LoadedImage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, Output, ResumeMode, StackFrame, Status,
+    StopDetails, StopEvent, ThreadId, ValueNode,
 };
 use ferros_protocol::payloads::Quit;
 
@@ -255,4 +255,7 @@ pub struct StopSnapshot
     pub threads: Vec<ThreadId>,
     /// The selected thread.
     pub selected_thread: Option<ThreadId>,
+    /// The main executable and the loaded libraries; empty when the backend cannot list
+    /// them. Source compares a file's mtime with the image that holds the frame.
+    pub images: Vec<LoadedImage>,
 }

@@ -656,7 +656,7 @@ Ordered by how much the answer changes the plan.
 | R5 | **Breakpoint edits during a long step** are refused under `StepEditPolicy::Reject` | Keep Reject (same as `ferros rpc`); the message line says "a step is running: Ctrl-C to stop it, then edit". `Hold` would block the driver and queue every other command behind the edit |
 | R6 | **Terminal and tmux differences** (F-keys, Shift-F11, mouse, Unicode width) | Letter keys primary, F-keys optional; `--ascii` fallback; a manual matrix (Terminal.app, iTerm2, Ghostty, kitty, WezTerm, Alacritty, VS Code terminal, tmux 3.x) in a TUI section of the dx-walkthrough checklist |
 | R7 | **Stop snapshot cost** on large programs (huge locals, hundreds of threads) makes stepping feel slow | Snapshot only what is visible: frame 0 nodes (top level), visible thread rows, stack limit 64 with "more" row; budgets in section 5 checked in T3 |
-| R8 | **Source newer than the binary** shows wrong lines | Compare the file's mtime with the image's; show "source is newer than the binary" in the Source title |
+| R8 | **Source newer than the binary** shows wrong lines | Compare the file's mtime with the image that holds the frame (main executable or library); show "source is newer than the binary" on the Source bottom border, which a tab strip keeps |
 | R9 | **Dependency weight** in the `ferros` binary (ratatui 0.30.2, crossterm 0.29.0, vt100 dev-only, insta dev-only) | Accept; measure release size in the skeleton PR; `cargo deny` must pass |
 | R10 | **Default UI** (`--tui` flag vs default on a terminal) | Flag in the first release; default in the next, after a TUI walkthrough (decision 2) |
 

@@ -264,3 +264,55 @@ fn the_first_page_of_two_hundred_children_is_drawn_within_fifty_milliseconds()
     assert!(elapsed < Duration::from_millis(50), "the first page took {elapsed:?} to draw");
     driver.quit().expect("release");
 }
+
+// ---- T1: mouse ----
+
+/// The cell `x` columns into the Variables content on the row showing `needle`, relative
+/// to the content area, at 80×24 (compact: Variables is the bottom-left slot, its title on
+/// the slot's top border).
+fn cell_of(state: &AppState, needle: &str, x: u16) -> ratatui::layout::Position
+{
+    let buffer = render(state, 80, 24);
+    let at = find(&buffer, needle).unwrap_or_else(|| panic!("{needle} is not shown\n{}", text(&buffer)));
+    let title = find(&buffer, "2 Variables").expect("the Variables title");
+    ratatui::layout::Position::new(x, at.y - title.y - 1)
+}
+
+#[test]
+fn a_click_on_the_expand_glyph_opens_and_closes_a_node_and_a_click_on_the_name_selects_it()
+{
+    let mut state = focused();
+    // The glyph is the first content column of a top-level row.
+    let glyph = cell_of(&state, "▸ point", 0);
+    let pane = state.panes.get_mut(PaneId::Variables);
+    assert_eq!(pane.click(glyph, &state.model), KeyOutcome::Handled(vec![expand("point", 0)]));
+    state.update(children(1, "point", 0, point_fields("3", "4")));
+    assert!(screen(&state).contains("▾ point"), "{}", screen(&state));
+
+    // A click on `x`'s name selects it without opening anything.
+    let name = cell_of(&state, "x ", 4);
+    let pane = state.panes.get_mut(PaneId::Variables);
+    assert_eq!(pane.click(name, &state.model), KeyOutcome::Handled(Vec::new()));
+    assert!(screen(&state).contains("▾ point"));
+    assert!(
+        find(&render(&state, 80, 24), "u8").is_some(),
+        "the detail line shows x's type"
+    );
+
+    // A click on `▾` closes it again.
+    let glyph = cell_of(&state, "▾ point", 0);
+    let pane = state.panes.get_mut(PaneId::Variables);
+    assert_eq!(pane.click(glyph, &state.model), KeyOutcome::Handled(Vec::new()));
+    assert!(screen(&state).contains("▸ point"), "{}", screen(&state));
+}
+
+#[test]
+fn a_click_through_the_app_focuses_variables_and_expands()
+{
+    let mut state = focused();
+    state.update(key(KeyCode::Char('1')));
+    let buffer = render(&state, 80, 24);
+    let at = find(&buffer, "▸ point").expect("point is shown");
+    assert_eq!(state.update(crate::tui::test_util::click(at)), [expand("point", 0)]);
+    assert_eq!(state.focus, PaneId::Variables);
+}

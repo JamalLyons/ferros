@@ -7,6 +7,7 @@ mod breakpoints;
 mod console;
 mod gutter;
 mod look;
+mod mouse;
 mod output;
 mod restore;
 mod source;

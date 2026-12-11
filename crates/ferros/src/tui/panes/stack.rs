@@ -26,7 +26,7 @@ use std::path::Path;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ferros_controller::{FrameOrigin, StackFrame};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget as _, Wrap};
 
@@ -338,6 +338,22 @@ impl Pane for StackPane
     fn help(&self) -> &'static [Help]
     {
         HELP
+    }
+
+    /// A click selects the row and acts on it as `Enter` does: selects the frame, unfolds a
+    /// folded run, or reads more frames.
+    fn click(&mut self, at: Position, model: &Model) -> KeyOutcome
+    {
+        if !matches!(model.run, RunState::Stopped | RunState::Exited) {
+            return KeyOutcome::Handled(Vec::new());
+        }
+        self.sync(model);
+        let row = self.top.get() + usize::from(at.y);
+        if row >= self.rows(model).len() {
+            return KeyOutcome::Handled(Vec::new());
+        }
+        self.cursor.set(row);
+        KeyOutcome::Handled(self.activate(model))
     }
 
     fn engine(&mut self, update: &Update) -> bool

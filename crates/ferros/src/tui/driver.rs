@@ -360,6 +360,7 @@ impl Serve
         let breakpoints = controller.breakpoints()?;
         let break_on_panic = controller.break_on_panic()?;
         let (threads, _) = controller.threads().unwrap_or_default();
+        let images = controller.images().unwrap_or_default();
         self.thread = thread;
         self.frame = selected_frame;
         Ok(StopSnapshot {
@@ -374,6 +375,7 @@ impl Serve
             break_on_panic,
             threads,
             selected_thread: thread,
+            images,
         })
     }
 

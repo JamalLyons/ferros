@@ -21,15 +21,18 @@
 //!   the cursor; `▶` stays on the frame's line. `.` puts the cursor back on it and centers it.
 //! - The title names the file relative to the program's working directory (or its Cargo
 //!   workspace root), `std/…` for the standard library. While the program runs the file stays,
-//!   dimmed, titled `program running`; a file modified after the program was built is titled
-//!   `source is newer than the binary`. The bottom border shows `line/lines`.
+//!   dimmed, titled `program running`. The bottom border shows `line/lines`, after
+//!   `source is newer than the binary` when the file was modified after the image that holds
+//!   the frame (the main executable or a library, launched or attached); the border is drawn
+//!   in a tab strip too, so the warning stays visible there.
 //! - `Enter` on a breakpoint in the Breakpoints pane shows its file with the cursor on its
 //!   line ([`Pane::show`]); `▶` stays on the frame's line when that is the same file. The
 //!   next stop, a frame selection or `.` goes back to the frame's file.
 //! - A frame without a line, or a file that cannot be read, shows the function, the address
 //!   and how to reach a frame with source.
 //! - `b`/`F9` (a global key, `tui::gutter`) toggles a breakpoint on the cursor line
-//!   ([`Pane::breakpoint_line`]). Lines that can take a breakpoint show a dim `·` in the mark
+//!   ([`Pane::breakpoint_line`]). A click in the gutter (the mark, pointer and line number
+//!   columns) toggles one on the clicked line; a click on the text moves the cursor there. Lines that can take a breakpoint show a dim `·` in the mark
 //!   column, asked for the lines on screen at a stop ([`Pane::wants`]) and cached per file.
 
 use std::cell::{Cell, RefCell};
@@ -37,9 +40,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ferros_controller::{LogicalBreakpoint, StackFrame, Target};
+use ferros_controller::{ImageRole, LoadedImage, LogicalBreakpoint, StackFrame, Target};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
@@ -133,7 +136,7 @@ impl SourcePane
     fn current_line(model: &Model, place: &Place) -> Option<u32>
     {
         let frame = Self::frame_place(model)?;
-        if same_file(&frame.file, &place.file) {
+        if same_file(&frame.file, &place.file, &roots(model)) {
             frame.line
         } else {
             None
@@ -184,16 +187,29 @@ impl SourcePane
         }
     }
 
-    /// The title detail: the short path, then `program running` or the stale-source warning.
-    fn title_detail(model: &Model, place: &Place, file: Option<&SourceFile>) -> String
+    /// The title detail: the short path, then `program running`.
+    fn title_detail(model: &Model, place: &Place) -> String
     {
         let mut detail = display_path(&place.file, &roots(model));
         if model.run == RunState::Running {
             detail.push_str(" · program running");
-        } else if file.is_some_and(|file| newer_than(file.modified, binary_modified(model))) {
-            detail.push_str(" · source is newer than the binary");
         }
         detail
+    }
+
+    /// Whether `file`, shown at `place`, was modified after the image that holds the frame was
+    /// built. Only the frame's own file is compared: another file shown with [`Pane::show`]
+    /// may be built into another image.
+    fn stale(model: &Model, place: &Place, file: &SourceFile) -> bool
+    {
+        if model.run == RunState::Running {
+            return false;
+        }
+        let roots = roots(model);
+        if !Self::frame_place(model).is_some_and(|frame| same_file(&frame.file, &place.file, &roots)) {
+            return false;
+        }
+        newer_than(file.modified, frame_image_modified(model))
     }
 
     /// The first line to show so `cursor` is in a view of `height` rows over `lines` lines:
@@ -236,7 +252,7 @@ impl SourcePane
         let frame_line = Self::current_line(model, place);
         let current = frame_line.filter(|_| !running);
         let number_width = digits(lines);
-        let marks = gutter_marks(&model.breakpoints, &place.file, glyphs);
+        let marks = gutter_marks(&model.breakpoints, &place.file, &roots(model), glyphs);
         let dim = view.style(Role::Dim);
         // Color only the visible lines. The lines above the window are scanned for a block
         // comment or raw string that has not closed yet.
@@ -334,8 +350,7 @@ impl Pane for SourcePane
     fn detail(&self, view: &View<'_>) -> Option<String>
     {
         let place = self.place(view.model)?;
-        let file = self.cache.get(&Self::resolve(view.model, &place.file));
-        Some(Self::title_detail(view.model, &place, file.as_deref()))
+        Some(Self::title_detail(view.model, &place))
     }
 
     fn footer(&self, view: &View<'_>) -> Option<String>
@@ -345,7 +360,12 @@ impl Pane for SourcePane
         self.sync(view.model);
         let cursor = self.cursor.get();
         let shown = if file.len() == 0 { 0 } else { cursor.clamp(1, file.len()) };
-        Some(format!("{shown}/{}", file.len()))
+        let position = format!("{shown}/{}", file.len());
+        if Self::stale(view.model, &place, &file) {
+            Some(format!("source is newer than the binary · {position}"))
+        } else {
+            Some(position)
+        }
     }
 
     fn render(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
@@ -462,6 +482,35 @@ impl Pane for SourcePane
         self.code.want(&file, start, end, model.stop_generation).into_iter().collect()
     }
 
+    fn click(&mut self, at: Position, model: &Model) -> KeyOutcome
+    {
+        self.sync(model);
+        let window = self.window.borrow().clone();
+        // Only a line of the file the last draw showed.
+        let Some((file, top, bottom)) = window.filter(|(file, ..)| {
+            self.place(model)
+                .is_some_and(|place| place.line.is_some() && place.file == *file)
+        }) else {
+            return KeyOutcome::Handled(Vec::new());
+        };
+        let line = top.saturating_add(u32::from(at.y));
+        if line > bottom {
+            return KeyOutcome::Handled(Vec::new());
+        }
+        self.cursor.set(line);
+        let lines = self
+            .cache
+            .get(&Self::resolve(model, &file))
+            .map_or(bottom, |source| source.len().max(1));
+        // The mark, the pointer, a space and the line number.
+        let gutter = 3 + digits(lines);
+        let editable = !matches!(model.run, RunState::Starting | RunState::Exited);
+        if usize::from(at.x) < gutter && editable {
+            return KeyOutcome::Handled(vec![Cmd::ToggleBreakpoint { file: file.into(), line }]);
+        }
+        KeyOutcome::Handled(Vec::new())
+    }
+
     fn breakpoint_line(&self, model: &Model) -> Option<(String, u32)>
     {
         self.sync(model);
@@ -491,18 +540,25 @@ impl Pane for SourcePane
 }
 
 /// The directories a short path is relative to: the launched program's working directory,
-/// then the Cargo workspace above the program (`<root>/target/<profile>/<program>`).
+/// then the Cargo workspace above the program (`<root>/target/<profile>/<program>`). An
+/// attached program's path is the main executable in the image list.
 fn roots(model: &Model) -> Vec<PathBuf>
 {
-    let Some(Target::Launch(spec)) = model.status.as_ref().and_then(|status| status.target.as_ref()) else {
-        return Vec::new();
-    };
     let mut roots = Vec::new();
-    if let Some(cwd) = &spec.cwd {
-        roots.push(cwd.clone());
-    }
-    let workspace = spec
-        .program
+    let program = match model.status.as_ref().and_then(|status| status.target.as_ref()) {
+        Some(Target::Launch(spec)) => {
+            if let Some(cwd) = &spec.cwd {
+                roots.push(cwd.clone());
+            }
+            spec.program.as_path()
+        }
+        Some(Target::Attach(_)) => match model.images.iter().find(|image| image.role == ImageRole::MainExecutable) {
+            Some(image) => image.path.as_path(),
+            None => return roots,
+        },
+        None => return roots,
+    };
+    let workspace = program
         .ancestors()
         .find(|dir| dir.file_name().is_some_and(|name| name == "target"))
         .and_then(Path::parent);
@@ -533,13 +589,29 @@ fn display_path(file: &str, roots: &[PathBuf]) -> String
         .map_or_else(|| file.to_owned(), |relative| relative.display().to_string())
 }
 
-/// When the launched program's file was last modified.
-fn binary_modified(model: &Model) -> Option<SystemTime>
+/// When the file of the image that holds the selected frame was last modified: the loaded
+/// image the frame's pc is in, else (no image list) the launched program.
+fn frame_image_modified(model: &Model) -> Option<SystemTime>
 {
-    let Some(Target::Launch(spec)) = model.status.as_ref()?.target.as_ref() else {
-        return None;
+    let path = match model.frame().and_then(|frame| image_at(&model.images, frame.pc)) {
+        Some(image) => image.path.clone(),
+        None if model.images.is_empty() => match model.status.as_ref()?.target.as_ref()? {
+            Target::Launch(spec) => spec.program.clone(),
+            Target::Attach(_) => return None,
+        },
+        None => return None,
     };
-    std::fs::metadata(&spec.program).ok()?.modified().ok()
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+/// The image `pc` is in: the one loaded at the highest address at or below it. The list has
+/// no image sizes; an image starts at its load address.
+fn image_at(images: &[LoadedImage], pc: ferros_controller::Address) -> Option<&LoadedImage>
+{
+    images
+        .iter()
+        .filter(|image| image.load_address <= pc)
+        .max_by_key(|image| image.load_address)
 }
 
 /// Whether a source file modified at `source` was edited after the binary was built at `binary`.
@@ -549,7 +621,12 @@ fn newer_than(source: Option<SystemTime>, binary: Option<SystemTime>) -> bool
 }
 
 /// The gutter mark of each line of `file` that has a breakpoint: `(line, glyph, role)`.
-fn gutter_marks(breakpoints: &[LogicalBreakpoint], file: &str, glyphs: &'static Glyphs) -> Vec<(u32, &'static str, Role)>
+fn gutter_marks(
+    breakpoints: &[LogicalBreakpoint],
+    file: &str,
+    roots: &[PathBuf],
+    glyphs: &'static Glyphs,
+) -> Vec<(u32, &'static str, Role)>
 {
     let mut marks: Vec<(u32, &'static str, Role, u8)> = Vec::new();
     for breakpoint in breakpoints {
@@ -557,12 +634,12 @@ fn gutter_marks(breakpoints: &[LogicalBreakpoint], file: &str, glyphs: &'static 
         let mut lines: Vec<u32> = breakpoint
             .sites
             .iter()
-            .filter(|site| site.position.file.as_deref().is_some_and(|at| same_file(at, file)))
+            .filter(|site| site.position.file.as_deref().is_some_and(|at| same_file(at, file, roots)))
             .filter_map(|site| site.position.line)
             .collect();
         if lines.is_empty()
             && let ferros_controller::BreakpointLocation::Line { file: asked, line } = &breakpoint.location
-            && same_file(asked, file)
+            && same_file(asked, file, roots)
         {
             lines.push(*line);
         }
@@ -596,12 +673,21 @@ fn mark_rank(breakpoint: &LogicalBreakpoint) -> u8
     }
 }
 
-/// Whether two names of a source file are the same file: equal, or one ends with the other
-/// on a component boundary (`main.rs` and `/work/src/main.rs`).
-fn same_file(a: &str, b: &str) -> bool
+/// Whether two names of a source file are the same file: equal, or one is relative and names
+/// the other under one of `roots` (`src/lib.rs` and `/work/src/lib.rs` when `/work` is a
+/// root). A bare suffix is not enough: `src/lib.rs` must not match every crate's `lib.rs`.
+fn same_file(a: &str, b: &str, roots: &[PathBuf]) -> bool
 {
     let (a, b) = (Path::new(a), Path::new(b));
-    a == b || a.ends_with(b) || b.ends_with(a)
+    if a == b {
+        return true;
+    }
+    let (relative, absolute) = match (a.is_absolute(), b.is_absolute()) {
+        (false, true) => (a, b),
+        (true, false) => (b, a),
+        _ => return false,
+    };
+    roots.iter().any(|root| root.join(relative) == absolute)
 }
 
 /// How many decimal digits `n` has.

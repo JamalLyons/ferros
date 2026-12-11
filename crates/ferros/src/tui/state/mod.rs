@@ -13,6 +13,9 @@
 //! - A read stamped with an earlier `stop_generation` is dropped.
 //! - Keys go to the focused pane unless they are global ([`super::keymap`]). `u` and `d`
 //!   select the caller and callee frame from any pane.
+//! - A left click focuses the pane under the pointer (on its tab, frame or content) and
+//!   hands a content click to the pane ([`super::mouse`]); the wheel scrolls the pane under
+//!   the pointer without moving focus. With the mouse off no mouse event acts.
 //! - A resize, zoom or `:layout` changes only where panes are drawn ([`LayoutState`]): focus,
 //!   selection and every pane's own state stay. Below the minimum size only `q`, `Ctrl-C`,
 //!   `Ctrl-L` and `Ctrl-Z` act.
@@ -36,13 +39,14 @@ mod render;
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::Size;
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+use ratatui::layout::{Rect, Size};
 
 pub use self::model::{Model, RunState};
 use super::glyphs::Glyphs;
 use super::keymap::{self, Action, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
+use super::mouse::{self, Mouse};
 use super::msg::{Cmd, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::breakpoints::BreakpointsPane;
@@ -153,6 +157,9 @@ pub struct AppState
     pub suspend_pending: bool,
     /// The `:` line being typed, when it is open.
     pub command_line: Option<String>,
+    /// Mouse capture is wanted: on by default, off with `--no-mouse` or `:mouse off`. The
+    /// event loop turns the terminal's capture on or off to match.
+    pub mouse: bool,
     flow: Flow,
 }
 
@@ -183,6 +190,7 @@ impl AppState
             confirm_quit: false,
             suspend_pending: false,
             command_line: None,
+            mouse: true,
             flow: Flow::default(),
         }
     }
@@ -194,6 +202,23 @@ impl AppState
         self.theme = theme;
         self.glyphs = glyphs;
         self
+    }
+
+    /// Start with the mouse on or off (`--no-mouse`).
+    #[must_use]
+    pub const fn with_mouse(mut self, on: bool) -> Self
+    {
+        self.mouse = on;
+        self
+    }
+
+    /// `:mouse on|off`: turn mouse capture on or off at runtime.
+    #[cfg_attr(not(test), expect(dead_code, reason = "`:mouse` is wired by the TUI-commands task (#826)"))]
+    pub fn set_mouse(&mut self, on: bool)
+    {
+        self.mouse = on;
+        self.message = Some(Message::info(format!("mouse: {}", if on { "on" } else { "off" })));
+        self.flow.redraw = true;
     }
 
     /// Apply one message; return the commands for the driver thread.
@@ -241,6 +266,7 @@ impl AppState
                 self.resized(Size::new(width, height));
                 Vec::new()
             }
+            Msg::Input(Event::Mouse(event)) => self.mouse_event(event),
             Msg::Input(_) => Vec::new(),
             Msg::InputFailed(error) => {
                 self.failed = Some(format!("reading the terminal: {error}"));
@@ -316,20 +342,55 @@ impl AppState
         let captures_text = self.panes.get(self.focus).captures_text();
         match keymap::route(key, captures_text) {
             Route::Global(action) => self.action(action),
-            Route::Pane => match self.panes.get_mut(self.focus).handle_key(key, &self.model) {
-                KeyOutcome::Ignored => Vec::new(),
-                KeyOutcome::Handled(cmds) => {
-                    self.flow.redraw = true;
-                    cmds
+            Route::Pane => {
+                let outcome = self.panes.get_mut(self.focus).handle_key(key, &self.model);
+                self.outcome(outcome)
+            }
+        }
+    }
+
+    /// Act on a mouse event, hit-tested against the layout the last draw used.
+    fn mouse_event(&mut self, event: MouseEvent) -> Vec<Cmd>
+    {
+        // A quit prompt or a too-small screen takes keys only.
+        if !self.mouse || self.confirm_quit {
+            return Vec::new();
+        }
+        let screen = Rect::from((ratatui::layout::Position::ORIGIN, self.layout.size));
+        let Some(action) = mouse::event(&self.layout, screen, self.focus, self.glyphs, event) else {
+            return Vec::new();
+        };
+        self.flow.redraw = true;
+        match action {
+            Mouse::Focus(id) => {
+                self.focus = id;
+                Vec::new()
+            }
+            Mouse::Click(id, at) => {
+                self.focus = id;
+                let outcome = self.panes.get_mut(id).click(at, &self.model);
+                self.outcome(outcome)
+            }
+            Mouse::Scroll(id, lines) => self.panes.get_mut(id).scroll(lines, &self.model),
+        }
+    }
+
+    /// Act on what a pane did with a key or a click.
+    fn outcome(&mut self, outcome: KeyOutcome) -> Vec<Cmd>
+    {
+        match outcome {
+            KeyOutcome::Ignored => Vec::new(),
+            KeyOutcome::Handled(cmds) => {
+                self.flow.redraw = true;
+                cmds
+            }
+            KeyOutcome::Show { file, line } => {
+                self.flow.redraw = true;
+                if self.panes.get_mut(PaneId::Source).show(&file, line, &self.model) {
+                    self.focus = PaneId::Source;
                 }
-                KeyOutcome::Show { file, line } => {
-                    self.flow.redraw = true;
-                    if self.panes.get_mut(PaneId::Source).show(&file, line, &self.model) {
-                        self.focus = PaneId::Source;
-                    }
-                    Vec::new()
-                }
-            },
+                Vec::new()
+            }
         }
     }
 

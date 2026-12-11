@@ -5,6 +5,7 @@ use ferros_controller::{LogicalBreakpointId, StopEvent};
 use ratatui::layout::Position;
 
 use super::*;
+use crate::tui::actions::run::{Confirm, KILL_PROMPT};
 use crate::tui::glyphs::{ASCII, UNICODE};
 use crate::tui::signals::Signal;
 use crate::tui::test_util::{
@@ -143,7 +144,11 @@ fn q_quits_through_the_driver_and_ctrl_c_only_shows_a_hint()
     assert_eq!(state.update(key_with(KeyCode::Char('q'), KeyModifiers::CONTROL)), []);
     assert!(!state.take_flow().quit);
 
-    assert_eq!(state.update(key(KeyCode::Char('q'))), vec![Cmd::Quit]);
+    // A launched program is alive: `q` asks before killing it.
+    assert_eq!(state.update(key(KeyCode::Char('q'))), []);
+    assert_eq!(state.message, Some(Message::info(KILL_PROMPT)));
+    assert!(!state.take_flow().quit);
+    assert_eq!(state.update(key(KeyCode::Char('y'))), vec![Cmd::Quit]);
     assert!(state.take_flow().quit);
 }
 
@@ -174,11 +179,11 @@ fn two_ctrl_c_within_a_second_at_a_stop_ask_to_quit_and_only_y_quits()
     assert_eq!(state.message, Some(Message::info(QUIT_HINT)));
     state.update(ctrl_c());
     assert_eq!(state.message, Some(Message::info(QUIT_PROMPT)));
-    assert!(state.confirm_quit);
+    assert_eq!(state.confirm, Some(Confirm::Quit));
 
     // Any other key closes the prompt and does nothing else.
     assert_eq!(state.update(key(KeyCode::Char('2'))), []);
-    assert!(!state.confirm_quit);
+    assert_eq!(state.confirm, None);
     assert_eq!(state.focus, PaneId::Source, "the closing key is not also a focus key");
     assert!(!state.take_flow().quit);
 
@@ -196,7 +201,7 @@ fn ctrl_c_presses_more_than_a_second_apart_only_show_the_hint()
     let long_ago = state.last_ctrl_c.and_then(|at| at.checked_sub(DOUBLE_CTRL_C * 2));
     state.last_ctrl_c = long_ago;
     state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
-    assert!(!state.confirm_quit);
+    assert_eq!(state.confirm, None);
     assert_eq!(state.message, Some(Message::info(QUIT_HINT)));
 }
 
@@ -752,10 +757,10 @@ fn a_click_on_the_status_bar_a_too_small_screen_or_the_quit_prompt_does_nothing(
     assert_eq!(small.focus, PaneId::Source);
 
     let (mut prompt, buffer) = stopped_at(200, 50);
-    prompt.confirm_quit = true;
+    prompt.confirm = Some(Confirm::Quit);
     let at = find(&buffer, "core::ops::function::FnOnce::call_once").expect("frame 1");
     assert_eq!(prompt.update(click(at)), []);
-    assert!(prompt.confirm_quit, "only a key answers the prompt");
+    assert_eq!(prompt.confirm, Some(Confirm::Quit), "only a key answers the prompt");
 }
 
 #[test]
@@ -881,4 +886,105 @@ fn tab_on_the_command_line_completes_instead_of_moving_focus()
     state.update(key(KeyCode::Tab));
     assert_eq!(state.command_line.as_ref().map(CommandLine::text), Some("break"));
     assert_eq!(state.focus, focus);
+}
+
+// ---- T1: run control (#830) ----
+
+#[test]
+fn n_at_a_stop_sends_a_step_and_run_keys_wait_for_its_answer()
+{
+    use ferros_controller::ResumeMode;
+
+    use crate::tui::actions::run::{IN_FLIGHT_HINT, RUNNING_HINT};
+
+    let mut state = stopped();
+    assert_eq!(state.update(key(KeyCode::Char('n'))), vec![Cmd::Resume(ResumeMode::StepOver)]);
+    // Sent, not answered: a second key only says so, as the REPL refuses a command mid-run.
+    assert_eq!(state.update(key(KeyCode::Char('c'))), []);
+    assert_eq!(state.message, Some(Message::info(IN_FLIGHT_HINT)));
+    assert_eq!(state.update(key(KeyCode::F(10))), []);
+
+    state.update(Msg::Engine(Update::Running {
+        thread: Some(MAIN_THREAD),
+    }));
+    assert_eq!(state.update(key(KeyCode::Char('s'))), []);
+    assert_eq!(state.message, Some(Message::info(RUNNING_HINT)));
+
+    state.update(Msg::Engine(breakpoint_stop(2, MAIN_THREAD)));
+    assert_eq!(state.update(key(KeyCode::F(5))), vec![Cmd::Resume(ResumeMode::Continue)]);
+}
+
+#[test]
+fn a_refused_resume_frees_the_run_keys_and_shows_why()
+{
+    use ferros_controller::ResumeMode;
+
+    let mut state = stopped();
+    state.update(key(KeyCode::Char('f')));
+    state.update(Msg::Engine(Update::Refused("cannot resume: no".to_owned())));
+    assert_eq!(state.message, Some(Message::info("cannot resume: no")));
+    assert_eq!(
+        state.update(key(KeyCode::Char('i'))),
+        vec![Cmd::Resume(ResumeMode::StepInstruction(MAIN_THREAD))]
+    );
+}
+
+#[test]
+fn ctrl_c_and_f6_interrupt_while_a_resume_is_in_flight()
+{
+    let mut state = stopped();
+    state.update(key(KeyCode::Char('c')));
+    state.take_flow();
+    // The driver may be blocked in the resume: the interrupt goes through the interrupter.
+    state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(state.take_flow().interrupt);
+    state.update(key(KeyCode::F(6)));
+    assert!(state.take_flow().interrupt);
+}
+
+#[test]
+fn r_relaunches_after_an_exit_and_asks_first_while_the_program_lives()
+{
+    use crate::tui::actions::run::RELAUNCH_PROMPT;
+
+    let mut state = stopped();
+    assert_eq!(state.update(key(KeyCode::Char('r'))), []);
+    assert_eq!(state.message, Some(Message::info(RELAUNCH_PROMPT)));
+    assert_eq!(state.update(key(KeyCode::Char('n'))), [], "any other key stays");
+    assert_eq!(state.confirm, None);
+    state.update(key(KeyCode::Char('r')));
+    assert_eq!(state.update(key(KeyCode::Char('y'))), vec![Cmd::Relaunch]);
+
+    // The kill's exit does not answer the relaunch; the new entry stop does.
+    state.update(Msg::Engine(Update::Exited(StopEvent::Killed { signal: 9 })));
+    assert_eq!(state.pending, Some(crate::tui::actions::run::Pending::Relaunch));
+    state.update(Msg::Engine(breakpoint_stop(3, MAIN_THREAD)));
+    assert_eq!(state.pending, None);
+
+    state.update(Msg::Engine(Update::Exited(StopEvent::Exited { code: 0 })));
+    assert_eq!(
+        state.update(key(KeyCode::Char('r'))),
+        vec![Cmd::Relaunch],
+        "no question after an exit"
+    );
+}
+
+#[test]
+fn q_quits_at_once_after_an_exit_or_from_an_attach()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Exited(StopEvent::Exited { code: 0 })));
+    assert_eq!(state.update(key(KeyCode::Char('q'))), vec![Cmd::Quit]);
+
+    let mut attached = AppState::new("");
+    let Update::Stopped(mut snapshot) = breakpoint_stop(1, MAIN_THREAD) else {
+        unreachable!()
+    };
+    snapshot.status.ownership = Some(ferros_controller::ProcessOwnership::Attached);
+    attached.update(Msg::Engine(Update::Stopped(snapshot)));
+    assert_eq!(
+        attached.update(key(KeyCode::Char('q'))),
+        vec![Cmd::Quit],
+        "q detaches an attach"
+    );
 }

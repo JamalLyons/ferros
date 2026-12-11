@@ -17,4 +17,4 @@ expression: screen
 |usize                                                     |
 +==========================================================+
  error: the controller stopped
- j/k move  l/h expand / collapse  : command  ? help  q quit
+ c/F5 continue  n/F10 next  j/k move  ? help  q quit

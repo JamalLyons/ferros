@@ -91,6 +91,7 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::ChildrenFailed { .. } => "children-failed",
         Update::Console(_) => "console",
         Update::Message(_) => "message",
+        Update::Refused(_) => "refused",
         Update::Failed(_) => "failed",
         Update::Released(_) => "released",
         Update::CodeLines { .. } => "code lines",

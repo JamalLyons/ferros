@@ -19,7 +19,7 @@
 //! answer with [`Update::Frame`], `thread N` with a new snapshot, breakpoint edits with
 //! [`Update::Breakpoints`], `catch panic` with [`Update::BreakOnPanic`], and `detach`
 //! releases the process and ends the TUI ([`Update::Released`]). `quit` never reaches the
-//! driver: the UI thread quits as `q` does.
+//! driver: the UI thread quits at once.
 
 use std::io;
 use std::sync::atomic::AtomicBool;

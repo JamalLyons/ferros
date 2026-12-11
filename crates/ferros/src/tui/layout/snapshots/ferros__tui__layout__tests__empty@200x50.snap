@@ -51,4 +51,4 @@ expression: screen
 │                                                                 ││                                                                ││                                                                 │
 └─────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────── follow ┘└───────────────────────────────────────────────────────── follow ┘
  launched process 4242
- Ctrl-C interrupt  b/F9 breakpoint  : command  j/k move  . back to stop  ? help  q quit
+ Ctrl-C/F6 interrupt  b/F9 breakpoint  : command  j/k move  . back to stop  ? help  q quit

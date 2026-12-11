@@ -65,7 +65,7 @@ fn frame_1_selects_the_caller_in_the_stack_and_an_error_shows_on_the_message_lin
         tui.send_keys(b":frame 999\r");
         tui.wait_for(r"^ error: ", TIMEOUT);
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

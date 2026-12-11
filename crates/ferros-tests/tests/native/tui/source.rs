@@ -43,7 +43,7 @@ fn a_breakpoint_stop_shows_the_marker_line_as_the_current_line()
         });
         assert!(gone, "the cursor mark is still shown after `.`\n{}", tui.dump());
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

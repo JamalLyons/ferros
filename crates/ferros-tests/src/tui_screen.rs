@@ -30,7 +30,8 @@
 //!     let tag = t.tag();
 //!     let mut tui = TuiScreen::launch(&tag, &fixture!("loop_counter"));
 //!     tui.wait_for(r"STOPPED", Duration::from_secs(15));
-//!     tui.send_keys(b"q");
+//!     // `q` asks before it kills the launched program; `y` answers.
+//!     tui.send_keys(b"qy");
 //!     assert!(tui.wait_exit().success(), "{}", tui.dump());
 //! });
 //! ```
@@ -191,6 +192,26 @@ impl TuiScreen
     pub fn launch_running(tag: &Tag, fixture: &Fixture, commands: &[&str]) -> Self
     {
         Self::start(tag, fixture, Stdout::Terminal, commands, &Look::default())
+    }
+
+    /// [`TuiScreen::launch_running`] with `program_args` passed to the program before the tag
+    /// (`&["one-line"]` for `hot_loop`).
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn launch_args(tag: &Tag, fixture: &Fixture, commands: &[&str], program_args: &[&str]) -> Self
+    {
+        let mut args = vec!["launch".to_owned(), "--tui".to_owned()];
+        for line in commands {
+            args.extend(["-c".to_owned(), (*line).to_owned()]);
+        }
+        args.push(fixture.path().display().to_string());
+        args.push("--".to_owned());
+        args.extend(program_args.iter().map(|arg| (*arg).to_owned()));
+        args.push(tag.as_str().to_owned());
+        Self::spawn(tag, &args, Stdout::Terminal, &[])
     }
 
     /// [`TuiScreen::launch`] with the environment variables in `env` set for `ferros`

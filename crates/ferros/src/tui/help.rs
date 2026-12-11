@@ -391,6 +391,11 @@ impl Hints<'_>
                 items.extend(self.pane_help.iter().map(|&help| (help, 3)));
             }
             RunState::Stopped => {
+                items.push(global(Action::Continue, 0));
+                items.push(global(Action::StepOver, 0));
+                items.push(global(Action::StepInto, 2));
+                items.push(global(Action::StepOut, 2));
+                items.push(global(Action::StepInstruction, 3));
                 items.extend(self.pane_help.iter().map(|&help| (help, 1)));
                 items.push(global(Action::ToggleBreakpoint, 2));
                 items.push(global(Action::CommandLine, 2));
@@ -404,6 +409,7 @@ impl Hints<'_>
             }
             // Nothing runs: browse what is left, or leave.
             RunState::Exited => {
+                items.push(global(Action::Relaunch, 0));
                 items.extend(self.pane_help.iter().map(|&help| (help, 2)));
                 items.push(global(Action::FocusNext, 1));
                 items.push(global(Action::Focus(PaneId::Source), 1));

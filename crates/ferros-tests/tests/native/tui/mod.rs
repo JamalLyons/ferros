@@ -11,6 +11,7 @@ mod mouse;
 mod output;
 mod panics;
 mod restore;
+mod run_control;
 mod source;
 mod stack;
 mod statusbar;
@@ -78,7 +79,7 @@ fn q_quits_kills_the_launch_and_leaves_the_terminal_in_cooked_mode_with_echo()
         let mut tui = TuiScreen::launch(&tag, &fixture!("loop_counter"));
         tui.wait_for(r"STOPPED", TIMEOUT);
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         let status = tui.wait_exit();
         assert!(status.success(), "ferros exited with {status:?}\n{}", tui.dump());
         // The release line is printed on the normal screen after the terminal is restored.

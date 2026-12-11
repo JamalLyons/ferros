@@ -54,7 +54,7 @@ fn selecting_the_stopped_worker_moves_source_to_its_line()
         tui.wait_for(&format!(r"STOPPED .* thread {} ", index + 1), TIMEOUT);
         tui.wait_for(&format!(r"●▶ +{line}  .*black_box\(id\)"), TIMEOUT);
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

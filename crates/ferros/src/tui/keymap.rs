@@ -2,8 +2,10 @@
 //!
 //! Design: `docs/design/tui.md`, "Keymap (normal mode)". A key goes to the focused pane
 //! first when it is taking text (a search box); otherwise the global keys below win, and
-//! every other key goes to the focused pane. Run-control keys (`c`, `n`, `s` …) are added
-//! here by their own task.
+//! every other key goes to the focused pane. Run-control keys follow gdb's `SingleKey` mode and
+//! lldb's `gui`, with F-key alternates (VS Code, Xcode); what they do is in
+//! [`super::actions::run`]. None uses `Ctrl-A`, `Ctrl-B`, `Ctrl-S` or `Ctrl-Q`, or needs the
+//! kitty keyboard protocol, and kill is `:kill` only.
 //!
 //! The help overlay and the hints line ([`super::help`]) are built from [`SECTIONS`] and
 //! [`help`], whose `match` has an arm per [`Action`]: a new action does not compile until it
@@ -35,8 +37,20 @@ pub enum Action
     Callee,
     /// Redraw the whole screen (`Ctrl-L`).
     Redraw,
-    /// `Ctrl-C`: never ends ferros.
+    /// `Ctrl-C` or `F6`: interrupt a running program; never ends ferros.
     Interrupt,
+    /// Continue, or run from the entry stop (`c`, `F5`).
+    Continue,
+    /// Step over one source line (`n`, `F10`).
+    StepOver,
+    /// Step into one source line (`s`, `F11`).
+    StepInto,
+    /// Run to the caller (`f`, `Shift-F11`).
+    StepOut,
+    /// Execute one instruction (`i`).
+    StepInstruction,
+    /// Relaunch the program (`r`): at once after it exited, after a confirmation while it lives.
+    Relaunch,
     /// `Ctrl-Z`: give the terminal back and stop ferros until `fg`.
     Suspend,
     /// Turn stopping on a panic on or off (`P`).
@@ -79,6 +93,18 @@ pub struct Section
 /// Every global action, grouped as the help overlay shows them.
 pub const SECTIONS: &[Section] = &[
     Section {
+        title: "Run",
+        actions: &[
+            Action::Continue,
+            Action::StepOver,
+            Action::StepInto,
+            Action::StepOut,
+            Action::StepInstruction,
+            Action::Interrupt,
+            Action::Relaunch,
+        ],
+    },
+    Section {
         title: "Navigate",
         actions: &[
             Action::FocusNext,
@@ -96,7 +122,6 @@ pub const SECTIONS: &[Section] = &[
     Section {
         title: "Other",
         actions: &[
-            Action::Interrupt,
             Action::CommandLine,
             Action::Help,
             Action::Back,
@@ -125,7 +150,13 @@ pub const fn help(action: Action) -> Help
         Action::Caller => ("u", "caller frame"),
         Action::Callee => ("d", "callee frame"),
         Action::Redraw => ("Ctrl-L", "redraw"),
-        Action::Interrupt => ("Ctrl-C", "interrupt"),
+        Action::Interrupt => ("Ctrl-C/F6", "interrupt"),
+        Action::Continue => ("c/F5", "continue"),
+        Action::StepOver => ("n/F10", "next"),
+        Action::StepInto => ("s/F11", "step"),
+        Action::StepOut => ("f/S-F11", "finish"),
+        Action::StepInstruction => ("i", "stepi"),
+        Action::Relaunch => ("r", "relaunch"),
         Action::Suspend => ("Ctrl-Z", "suspend"),
         Action::CatchPanic => ("P", "catch panic"),
         Action::ToggleBreakpoint => ("b/F9", "breakpoint"),
@@ -152,7 +183,20 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('c') if ctrl => Some(Action::Interrupt),
         KeyCode::Char('z') if ctrl => Some(Action::Suspend),
         KeyCode::F(9) if !ctrl && !alt => Some(Action::ToggleBreakpoint),
+        KeyCode::F(5) if !ctrl && !alt => Some(Action::Continue),
+        KeyCode::F(6) if !ctrl && !alt => Some(Action::Interrupt),
+        KeyCode::F(10) if !ctrl && !alt => Some(Action::StepOver),
+        KeyCode::F(11) if !ctrl && !alt && key.modifiers.contains(KeyModifiers::SHIFT) => Some(Action::StepOut),
+        KeyCode::F(11) if !ctrl && !alt => Some(Action::StepInto),
+        // Some terminals send Shift-F11 as F23.
+        KeyCode::F(23) if !ctrl && !alt => Some(Action::StepOut),
         _ if ctrl || alt => None,
+        KeyCode::Char('c') => Some(Action::Continue),
+        KeyCode::Char('n') => Some(Action::StepOver),
+        KeyCode::Char('s') => Some(Action::StepInto),
+        KeyCode::Char('f') => Some(Action::StepOut),
+        KeyCode::Char('i') => Some(Action::StepInstruction),
+        KeyCode::Char('r') => Some(Action::Relaunch),
         KeyCode::Char('q') => Some(Action::Quit),
         KeyCode::Char('z') => Some(Action::Zoom),
         KeyCode::Char('u') => Some(Action::Caller),
@@ -228,6 +272,36 @@ mod tests
             let digit = char::from(b'0' + id.number());
             assert_eq!(global(key(KeyCode::Char(digit), none)), Some(Action::Focus(id)));
         }
+    }
+
+    #[test]
+    fn the_run_keys_and_their_f_key_alternates_map_to_their_actions()
+    {
+        let none = KeyModifiers::NONE;
+        let pairs = [
+            (KeyCode::Char('c'), KeyCode::F(5), Action::Continue),
+            (KeyCode::Char('n'), KeyCode::F(10), Action::StepOver),
+            (KeyCode::Char('s'), KeyCode::F(11), Action::StepInto),
+        ];
+        for (letter, fkey, action) in pairs {
+            assert_eq!(global(key(letter, none)), Some(action), "{letter:?}");
+            assert_eq!(global(key(fkey, none)), Some(action), "{fkey:?}");
+        }
+        assert_eq!(global(key(KeyCode::Char('f'), none)), Some(Action::StepOut));
+        assert_eq!(global(key(KeyCode::F(11), KeyModifiers::SHIFT)), Some(Action::StepOut));
+        assert_eq!(global(key(KeyCode::F(23), none)), Some(Action::StepOut));
+        assert_eq!(global(key(KeyCode::Char('i'), none)), Some(Action::StepInstruction));
+        assert_eq!(global(key(KeyCode::Char('r'), none)), Some(Action::Relaunch));
+        assert_eq!(global(key(KeyCode::F(6), none)), Some(Action::Interrupt));
+        // Kill is `:kill` only; `k` stays a movement key.
+        assert_eq!(global(key(KeyCode::Char('k'), none)), None);
+        // No run key takes a modifier: `Ctrl-S` and `Ctrl-Q` are flow control.
+        for letter in ['c', 'n', 's', 'f', 'i', 'r'] {
+            assert_eq!(global(key(KeyCode::Char(letter), KeyModifiers::ALT)), None, "Alt-{letter}");
+        }
+        assert_eq!(global(key(KeyCode::Char('s'), KeyModifiers::CONTROL)), None);
+        assert_eq!(global(key(KeyCode::Char('n'), KeyModifiers::CONTROL)), None);
+        assert_eq!(global(key(KeyCode::F(5), KeyModifiers::CONTROL)), None);
     }
 
     #[test]

@@ -46,7 +46,7 @@ fn mouse_capture_is_on_by_default_and_a_click_on_a_tab_focuses_its_pane()
         tui.send_keys(&left_press(row, col));
         tui.wait_for(r"\[4 Threads\]", TIMEOUT);
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
@@ -59,7 +59,7 @@ fn no_mouse_writes_no_mouse_capture_sequence()
         let look = Look::default().arg("--no-mouse");
         let mut tui = TuiScreen::launch_looking(&tag, &fixture!("loop_counter"), &look);
         tui.wait_for(r"STOPPED", TIMEOUT);
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
         tui.wait_for(r"^killed process \d+$", TIMEOUT);
 

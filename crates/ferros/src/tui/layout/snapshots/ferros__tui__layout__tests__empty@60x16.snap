@@ -17,4 +17,4 @@ expression: screen
 ┃                                                          ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  launched process 4242
- Ctrl-C interrupt  b/F9 breakpoint  ? help  q quit
+ Ctrl-C/F6 interrupt  b/F9 breakpoint  ? help  q quit

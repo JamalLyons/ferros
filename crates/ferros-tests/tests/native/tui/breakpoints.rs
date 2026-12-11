@@ -44,7 +44,7 @@ fn a_library_breakpoint_is_pending_before_dlopen_and_resolved_after_it()
         let mut tui = stopped_at(&tag, &fixture, "before_dlopen");
         tui.wait_for(&format!(r"◌ +1  lib\.rs:{line} +pending: "), TIMEOUT);
         tui.wait_for(r"● +2  main\.rs:\d+ ", TIMEOUT);
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
 
         let tag = t.tag();
@@ -55,7 +55,7 @@ fn a_library_breakpoint_is_pending_before_dlopen_and_resolved_after_it()
             "the library breakpoint is still pending after dlopen\n{}",
             tui.dump()
         );
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
@@ -87,15 +87,13 @@ fn space_disables_x_deletes_and_p_turns_catch_panic_on()
         tui.send_keys(b"P");
         tui.wait_for(r"catch panic: on", TIMEOUT);
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
 
-// The pending to resolved change while running, and a disabled breakpoint not stopping,
-// need the continue key (#830).
+/// The pending to resolved change while running, and a disabled breakpoint not stopping.
 #[test]
-#[ignore = "needs run-control keys (#830)"]
 fn a_pending_breakpoint_resolves_on_continue_and_a_disabled_one_does_not_stop()
 {
     run(|t| {
@@ -113,7 +111,7 @@ fn a_pending_breakpoint_resolves_on_continue_and_a_disabled_one_does_not_stop()
         tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
         tui.wait_for(&format!(r"● +1  lib\.rs:{line} "), TIMEOUT);
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

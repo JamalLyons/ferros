@@ -104,6 +104,10 @@ pub enum Cmd
     /// [`Update::Console`]. A command that lets the program run answers at once; its stop
     /// arrives as an event, and its REPL text follows as another [`Update::Console`].
     RunCommand(String),
+    /// Kill a launched program that is alive, launch it again stopped at entry with its
+    /// breakpoints resolved again (`r`), and answer with the new stop's
+    /// [`Update::Stopped`] and an [`Update::Message`]; a refusal is an [`Update::Message`].
+    Relaunch,
     /// Release the process (kill a launch, detach an attach) and end the driver.
     Quit,
 }
@@ -209,6 +213,9 @@ pub enum Update
     Console(ConsoleText),
     /// A one-line message for the status line (a refused edit, a hint).
     Message(String),
+    /// A [`Cmd::Resume`] or [`Cmd::Relaunch`] failed; the message says why. The key may be
+    /// pressed again.
+    Refused(String),
     /// The engine failed (waiting failed or the controller stopped); the terminal stays usable.
     Failed(String),
     /// The process was released; the driver has ended.

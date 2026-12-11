@@ -53,6 +53,8 @@ pub struct Model
     pub nodes: Vec<ValueNode>,
     /// Every breakpoint, in id order.
     pub breakpoints: Vec<LogicalBreakpoint>,
+    /// Whether a panic stops the program (`catch panic`).
+    pub break_on_panic: bool,
     /// Every thread.
     pub threads: Vec<ThreadId>,
     /// Captured program output, logpoint lines and dropped markers.
@@ -110,6 +112,7 @@ impl Model
             selected_frame,
             nodes,
             breakpoints,
+            break_on_panic,
             threads,
             selected_thread,
         } = snapshot;
@@ -123,15 +126,27 @@ impl Model
         self.frames = frames;
         self.nodes = nodes;
         self.breakpoints = breakpoints;
+        self.break_on_panic = break_on_panic;
         self.threads = threads;
     }
 
-    /// Replace the breakpoint with `breakpoint`'s id, or add it in id order.
-    pub fn breakpoint_changed(&mut self, breakpoint: LogicalBreakpoint)
+    /// Replace the breakpoint with `breakpoint`'s id, or add it in id order. Returns the
+    /// message for a pending breakpoint that resolved (`breakpoint 5 resolved in
+    /// libplugin.dylib`).
+    pub fn breakpoint_changed(&mut self, breakpoint: LogicalBreakpoint) -> Option<String>
     {
+        let resolved = |known: &LogicalBreakpoint| known.pending.is_some() && breakpoint.pending.is_none();
         match self.breakpoints.binary_search_by_key(&breakpoint.id, |known| known.id) {
-            Ok(index) => self.breakpoints[index] = breakpoint,
-            Err(index) => self.breakpoints.insert(index, breakpoint),
+            Ok(index) => {
+                let message = resolved(&self.breakpoints[index]).then(|| resolved_message(&breakpoint));
+                self.breakpoints[index] = breakpoint;
+                message
+            }
+            Err(index) => {
+                let message = breakpoint.pending.is_none().then(|| resolved_message(&breakpoint));
+                self.breakpoints.insert(index, breakpoint);
+                message
+            }
         }
     }
 
@@ -160,5 +175,21 @@ impl Model
     pub fn frame(&self) -> Option<&StackFrame>
     {
         self.frames.get(self.selected_frame)
+    }
+}
+
+/// `breakpoint 5 resolved in libplugin.dylib`, naming the image of its first site, or
+/// `breakpoint 5 resolved` when the site names no image.
+fn resolved_message(breakpoint: &LogicalBreakpoint) -> String
+{
+    let image = breakpoint
+        .sites
+        .first()
+        .and_then(|site| site.image.as_deref())
+        .and_then(|image| image.file_name())
+        .map(|name| name.to_string_lossy().into_owned());
+    match image {
+        Some(image) => format!("breakpoint {} resolved in {image}", breakpoint.id),
+        None => format!("breakpoint {} resolved", breakpoint.id),
     }
 }

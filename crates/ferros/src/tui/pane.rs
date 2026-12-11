@@ -130,6 +130,14 @@ pub enum KeyOutcome
     Ignored,
     /// The pane took the key. Its display may have changed; the commands go to the driver.
     Handled(Vec<Cmd>),
+    /// Show `file:line` in Source and focus it (`Enter` on a breakpoint).
+    Show
+    {
+        /// The file, as the debug info or the breakpoint names it.
+        file: String,
+        /// The 1-based line.
+        line: u32,
+    },
 }
 
 /// What a pane is drawn with.
@@ -195,6 +203,13 @@ pub trait Pane
     fn detail(&self, _view: &View<'_>) -> Option<String>
     {
         None
+    }
+
+    /// Show `file:line` until the next stop or frame selection (Source only). Returns
+    /// whether the pane shows it.
+    fn show(&mut self, _file: &str, _line: u32, _model: &Model) -> bool
+    {
+        false
     }
 
     /// Whether the pane is taking text (a search box): every key goes to it first, before

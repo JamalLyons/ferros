@@ -83,6 +83,7 @@ fn label(update: &Update) -> &'static str
         Update::Log(_) => "log",
         Update::BreakpointChanged(_) => "breakpoint-changed",
         Update::Breakpoints(_) => "breakpoints",
+        Update::BreakOnPanic(_) => "break-on-panic",
         Update::Frame { .. } => "frame",
         Update::Stack { .. } => "stack",
         Update::Children { .. } => "children",
@@ -231,7 +232,21 @@ fn an_edit_while_a_step_runs_is_rejected_with_a_message()
     let Update::Message(message) = next(&rx) else {
         panic!("the edit is refused with a message")
     };
-    assert!(message.contains("a step is running"), "{message}");
+    assert_eq!(message, super::STEP_EDIT_REFUSED);
+    for edit in [
+        Cmd::SetBreakpointEnabled {
+            id: 1.into(),
+            enabled: false,
+        },
+        Cmd::DeleteBreakpoint(1.into()),
+        Cmd::SetBreakOnPanic(true),
+    ] {
+        assert!(driver.send(edit.clone()));
+        let Update::Message(message) = next(&rx) else {
+            panic!("{edit:?} is refused with a message")
+        };
+        assert_eq!(message, super::STEP_EDIT_REFUSED, "{edit:?}");
+    }
 
     assert!(driver.send(Cmd::Interrupt));
     let Update::Stopped(snapshot) = next(&rx) else {
@@ -280,6 +295,59 @@ fn a_toggle_while_stopped_removes_the_breakpoint_or_says_why_none_was_added()
         panic!("why none was added")
     };
     assert!(message.contains("cannot change the breakpoint at line 3"), "{message}");
+    driver.quit().expect("release");
+}
+
+/// Disabling and deleting a breakpoint answer with the new list, a failed edit with why;
+/// catch panic
+/// answers with its new state, which the next snapshot also carries.
+#[test]
+fn breakpoint_edits_answer_with_the_list_and_catch_panic_with_its_state()
+{
+    let mock = mock();
+    let mut session = session(&mock);
+    let location = ferros_core::BreakpointLocation::Line {
+        file: "src/main.rs".to_owned(),
+        line: 3,
+    };
+    let id = session.set_breakpoint(location).expect("a pending breakpoint");
+    let (driver, _tx, rx) = drive(session, None);
+    let Update::Stopped(start) = next(&rx) else {
+        panic!("start stop")
+    };
+    assert!(!start.break_on_panic, "catch panic starts off");
+
+    assert!(driver.send(Cmd::SetBreakpointEnabled { id, enabled: false }));
+    let Update::Breakpoints(breakpoints) = next(&rx) else {
+        panic!("the list after disabling")
+    };
+    assert!(!breakpoints[0].enabled);
+    // Enabling resolves it again; the mock reports no image, so that fails and says why.
+    assert!(driver.send(Cmd::SetBreakpointEnabled { id, enabled: true }));
+    let Update::Message(message) = next(&rx) else {
+        panic!("a failed enable says why")
+    };
+    assert!(message.starts_with("cannot change the breakpoint:"), "{message}");
+
+    assert!(driver.send(Cmd::SetBreakOnPanic(true)));
+    assert!(matches!(next(&rx), Update::BreakOnPanic(true)));
+
+    assert!(driver.send(Cmd::DeleteBreakpoint(id)));
+    let Update::Breakpoints(breakpoints) = next(&rx) else {
+        panic!("the list after deleting")
+    };
+    assert_eq!(breakpoints.len(), 0, "deleted: {breakpoints:?}");
+    assert!(driver.send(Cmd::DeleteBreakpoint(id)));
+    let Update::Message(message) = next(&rx) else {
+        panic!("deleting an unknown id says why")
+    };
+    assert!(message.starts_with("cannot change the breakpoint:"), "{message}");
+
+    assert!(driver.send(Cmd::SelectThread(THREAD)));
+    let Update::Stopped(snapshot) = next(&rx) else {
+        panic!("a thread selection is a snapshot")
+    };
+    assert!(snapshot.break_on_panic, "the snapshot reads catch panic");
     driver.quit().expect("release");
 }
 

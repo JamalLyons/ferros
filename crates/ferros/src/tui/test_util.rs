@@ -182,6 +182,7 @@ pub fn breakpoint_stop(stop_generation: u64, thread: ThreadId) -> Update
         selected_frame: 0,
         nodes: vec![leaf("maybe_len", "usize", "2"), leaf("weight", "u32", "40")],
         breakpoints: vec![bp],
+        break_on_panic: false,
         threads: vec![MAIN_THREAD, WORKER_THREAD],
         selected_thread: Some(thread),
     }))

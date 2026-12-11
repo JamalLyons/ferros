@@ -35,6 +35,8 @@ pub enum Action
     Interrupt,
     /// `Ctrl-Z`: give the terminal back and stop ferros until `fg`.
     Suspend,
+    /// Turn stopping on a panic on or off (`P`).
+    CatchPanic,
 }
 
 /// Where a key goes.
@@ -97,6 +99,7 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('z') => Some(Action::Zoom),
         KeyCode::Char('u') => Some(Action::Caller),
         KeyCode::Char('d') => Some(Action::Callee),
+        KeyCode::Char('P') => Some(Action::CatchPanic),
         KeyCode::Char(digit @ '1'..='7') => {
             let number = u8::try_from(digit).ok()? - b'0';
             PaneId::from_number(number).map(Action::Focus)
@@ -143,6 +146,7 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('z'), none)), Some(Action::Zoom));
         assert_eq!(global(key(KeyCode::Char('u'), none)), Some(Action::Caller));
         assert_eq!(global(key(KeyCode::Char('d'), none)), Some(Action::Callee));
+        assert_eq!(global(key(KeyCode::Char('P'), KeyModifiers::SHIFT)), Some(Action::CatchPanic));
         assert_eq!(global(key(KeyCode::Char('l'), KeyModifiers::CONTROL)), Some(Action::Redraw));
         assert_eq!(
             global(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),

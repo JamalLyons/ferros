@@ -16,7 +16,8 @@
 //! - consecutive `Output` events become one [`Update::Output`];
 //! - a stop becomes one [`Update::Stopped`] with a [`StopSnapshot`] read with stamped reads
 //!   right after it (status, stop details, the selected thread's stack up to
-//!   [`STACK_LIMIT`] frames, the selected frame's top-level nodes, breakpoints, threads).
+//!   [`STACK_LIMIT`] frames, the selected frame's top-level nodes, breakpoints, catch
+//!   panic, threads).
 //!   [`Cmd::MoreFrames`] reads another [`STACK_LIMIT`] frames and answers with
 //!   [`Update::Stack`].
 //!
@@ -32,7 +33,8 @@
 //!
 //! The controller is built with [`StepEditPolicy::Reject`](ferros_controller::StepEditPolicy::Reject)
 //! ([`Debugger::start`]): a breakpoint edit while a step runs fails at once and becomes an
-//! [`Update::Message`], so the driver never waits for a step that may not stop.
+//! [`Update::Message`] ([`STEP_EDIT_REFUSED`]), so the driver never waits for a step that
+//! may not stop.
 
 use std::io;
 use std::path::Path as FilePath;
@@ -50,6 +52,9 @@ use ferros_protocol::payloads::Quit;
 use super::msg::{Cmd, Msg, StopSnapshot, Update};
 use crate::repl::jobs::NoJobControl;
 use crate::repl::{self, Ctx, Debugger, OutputFormat, Ran};
+
+/// The message for a breakpoint edit refused while a step runs (`docs/design/tui.md`, R5).
+pub const STEP_EDIT_REFUSED: &str = "a step is running: Ctrl-C to stop it, then edit";
 
 /// The most frames a stop snapshot reads for the selected thread.
 pub const STACK_LIMIT: usize = 64;
@@ -325,6 +330,7 @@ impl Serve
             }
         }
         let breakpoints = controller.breakpoints()?;
+        let break_on_panic = controller.break_on_panic()?;
         let (threads, _) = controller.threads().unwrap_or_default();
         self.thread = thread;
         self.frame = selected_frame;
@@ -337,6 +343,7 @@ impl Serve
             selected_frame,
             nodes,
             breakpoints,
+            break_on_panic,
             threads,
             selected_thread: thread,
         })
@@ -375,6 +382,31 @@ impl Serve
             },
             Cmd::Expand { path, start, count } => Some(self.expand(path, start, count)),
             Cmd::ToggleBreakpoint { file, line } => Some(self.toggle_breakpoint(&file, line)),
+            Cmd::SetBreakpointEnabled { id, enabled } => {
+                let controller = &self.debugger.controller;
+                let edited = if enabled {
+                    controller.enable_breakpoint(id)
+                } else {
+                    controller.disable_breakpoint(id)
+                };
+                Some(self.edited(edited))
+            }
+            Cmd::DeleteBreakpoint(id) => {
+                let deleted = self.debugger.controller.delete_breakpoint(id);
+                Some(self.edited(deleted))
+            }
+            Cmd::SetBreakOnPanic(enabled) => {
+                let controller = &self.debugger.controller;
+                Some(
+                    match controller
+                        .set_break_on_panic(enabled)
+                        .and_then(|()| controller.break_on_panic())
+                    {
+                        Ok(enabled) => Update::BreakOnPanic(enabled),
+                        Err(error) => Update::Message(edit_refused(error, "cannot change catch panic")),
+                    },
+                )
+            }
             // The Console pane's task (#824) runs REPL lines here; until then the driver says so.
             Cmd::RunCommand(line) => Some(Update::Console(format!("not available yet: {line}"))),
             Cmd::Quit => None,
@@ -497,7 +529,7 @@ impl Serve
         };
         let edits = match controller.edit_breakpoints(here, add) {
             Ok(edits) => edits,
-            Err(error) => return Update::Message(format!("cannot change breakpoints: {}", edit_hint(error))),
+            Err(error) => return Update::Message(edit_refused(error, "cannot change breakpoints")),
         };
         let failure = edits
             .deleted
@@ -509,6 +541,18 @@ impl Serve
             (Some(error), _) => Update::Message(format!("cannot change the breakpoint at line {line}: {error}")),
             (None, Ok(breakpoints)) => Update::Breakpoints(breakpoints),
             (None, Err(error)) => Update::Message(format!("cannot read breakpoints: {error}")),
+        }
+    }
+
+    /// The answer to a one-breakpoint edit: every breakpoint, or why the edit failed.
+    fn edited(&self, edit: Result<(), DebuggerError>) -> Update
+    {
+        if let Err(error) = edit {
+            return Update::Message(edit_refused(error, "cannot change the breakpoint"));
+        }
+        match self.debugger.controller.breakpoints() {
+            Ok(breakpoints) => Update::Breakpoints(breakpoints),
+            Err(error) => Update::Message(format!("cannot read breakpoints: {error}")),
         }
     }
 
@@ -541,6 +585,17 @@ fn edit_hint(error: DebuggerError) -> String
     match error {
         DebuggerError::EditDuringStep => "a step is running; wait for its stop or interrupt it first".to_owned(),
         error => error.to_string(),
+    }
+}
+
+/// What the message line says when an edit fails: [`STEP_EDIT_REFUSED`] when a step
+/// runs (the controller's [`StepEditPolicy::Reject`](ferros_controller::StepEditPolicy::Reject)),
+/// otherwise `what` and the error.
+fn edit_refused(error: DebuggerError, what: &str) -> String
+{
+    match error {
+        DebuggerError::EditDuringStep => STEP_EDIT_REFUSED.to_owned(),
+        error => format!("{what}: {error}"),
     }
 }
 

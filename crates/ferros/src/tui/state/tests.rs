@@ -9,7 +9,7 @@ use crate::tui::glyphs::{ASCII, UNICODE};
 use crate::tui::signals::Signal;
 use crate::tui::test_util::{
     MAIN_THREAD, SIZES, WORKER_THREAD, assert_named_colors, assert_no_color, assert_style, breakpoint, breakpoint_stop,
-    cells_with, click, find, key, key_with, leaf, render, snapshot_sizes, text, wheel,
+    cells_with, click, find, key, key_with, leaf, panic_stop, render, snapshot_sizes, text, wheel,
 };
 
 fn stopped() -> AppState
@@ -534,6 +534,95 @@ fn snapshot_stopped_ascii_with_an_error()
     state.update(key(KeyCode::Char('2')));
     state.update(Msg::Engine(Update::Failed("the controller stopped".to_owned())));
     snapshot_sizes!("stopped_ascii_error", &mut state);
+}
+
+fn panicked() -> AppState
+{
+    let mut state = AppState::new("launched process 4242");
+    state.update(Msg::Engine(panic_stop(1, MAIN_THREAD)));
+    state.take_flow();
+    state
+}
+
+#[test]
+fn snapshot_stopped_on_a_panic()
+{
+    snapshot_sizes!("panicked", &mut panicked());
+}
+
+#[test]
+fn a_panic_stop_shows_the_strip_the_stop_message_and_the_stack_from_the_users_frame()
+{
+    let mut state = panicked();
+    let buffer = render(&state, 80, 24);
+    let screen = text(&buffer);
+    let title = find(&buffer, "panicked").expect("the strip's title");
+    let message = find(&buffer, "dx-demo panic: --panic").expect("the panic message");
+    assert_eq!(message.y, title.y + 1, "the message is the strip's first line\n{screen}");
+    let place = find(&buffer, "at src/main.rs:166 · thread 1 · c lets the panic unwind").expect("the place");
+    assert_eq!(place.y, title.y + 2, "{screen}");
+    // The strip is between Source and the panes under it.
+    let source = find(&buffer, "[1 Source]").expect("Source");
+    let variables = find(&buffer, "2 Variables").expect("Variables");
+    assert!(source.y < title.y && title.y < variables.y, "{screen}");
+    assert_eq!(
+        message_text(&buffer),
+        "■ stopped: panic (catch panic is on; P turns it off)",
+        "{screen}"
+    );
+    // The panic machinery is folded and scrolled past: the stack starts at `explode`.
+    state.update(key(KeyCode::Char('3')));
+    let buffer = render(&state, 80, 24);
+    let stack = find(&buffer, "[3 Stack]").expect("Stack focused");
+    let first = row_text(&buffer, stack.y + 1);
+    assert!(first.contains("▶ 2  dx_demo::explode"), "{first:?}\n{}", text(&buffer));
+    assert!(find(&buffer, "panic_fmt").is_none(), "{}", text(&buffer));
+
+    // A resume takes the strip away; the next breakpoint stop does not bring it back.
+    state.update(Msg::Engine(Update::Running { thread: None }));
+    assert!(find(&render(&state, 80, 24), "panicked").is_none());
+    state.update(Msg::Engine(breakpoint_stop(2, MAIN_THREAD)));
+    assert!(find(&render(&state, 80, 24), "panicked").is_none());
+    assert!(!state.layout.panic_strip);
+}
+
+#[test]
+fn the_narrow_strip_is_one_line_and_zoom_hides_it()
+{
+    let mut state = panicked();
+    state.resized(Size::new(60, 16));
+    let buffer = render(&state, 60, 16);
+    let line = find(&buffer, "panicked: dx-demo panic: --panic").expect("the one-line strip");
+    assert_eq!(line.y, 1, "the strip is the body's first row\n{}", text(&buffer));
+    state.update(key(KeyCode::Char('z')));
+    let buffer = render(&state, 60, 16);
+    assert!(find(&buffer, "panicked").is_none(), "{}", text(&buffer));
+}
+
+#[test]
+fn a_click_on_the_strip_does_nothing_and_a_click_under_it_lands_on_the_drawn_pane()
+{
+    let mut state = panicked();
+    state.resized(Size::new(80, 24));
+    let buffer = drawn(&mut state, 80, 24);
+    let message = find(&buffer, "dx-demo panic").expect("the strip");
+    assert_eq!(state.update(click(message)), []);
+    assert_eq!(state.focus, PaneId::Source, "the strip is no pane");
+    let at = find(&buffer, "dx_demo::main").expect("frame 3 is shown");
+    assert_eq!(state.update(click(at)), [Cmd::SelectFrame(3)]);
+}
+
+fn row_text(buffer: &ratatui::buffer::Buffer, y: u16) -> String
+{
+    (buffer.area.left()..buffer.area.right())
+        .map(|x| buffer[(x, y)].symbol())
+        .collect()
+}
+
+/// The message line (second from the bottom), trimmed.
+fn message_text(buffer: &ratatui::buffer::Buffer) -> String
+{
+    row_text(buffer, buffer.area.bottom() - 2).trim().to_owned()
 }
 
 #[test]

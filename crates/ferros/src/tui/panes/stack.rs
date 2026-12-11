@@ -156,19 +156,23 @@ impl StackPane
             return;
         }
         self.followed.set(Some(key));
-        if let Some(first) = run_containing(&model.frames, model.selected_frame) {
+        if let Some(first) = run_containing(model, model.selected_frame) {
             self.unfolded.borrow_mut().insert(first);
         }
         let rows = self.rows(model);
         let at = rows.iter().position(|row| row.shows(model.selected_frame)).unwrap_or(0);
         self.cursor.set(at);
+        if model.panic_frame == Some(model.selected_frame) {
+            // A panic stop: the list starts at the user's frame, the folded machinery above.
+            self.top.set(at);
+        }
     }
 
     /// The rows in order: frames, one row per folded run, then `more` when the read was cut.
     fn rows(&self, model: &Model) -> Vec<Row>
     {
         let frames = &model.frames;
-        let runs = runtime_runs(frames);
+        let runs = runtime_runs(model);
         let unfolded = self.unfolded.borrow();
         let mut rows = Vec::new();
         let mut index = 0;
@@ -253,7 +257,7 @@ impl StackPane
         let Some(Row::Frame { index }) = rows.get(self.cursor.get()).copied() else {
             return;
         };
-        let Some(first) = run_containing(&model.frames, index) else {
+        let Some(first) = run_containing(model, index) else {
             return;
         };
         self.unfolded.borrow_mut().remove(&first);
@@ -491,19 +495,34 @@ fn fold_text(view: &View<'_>, count: usize, width: usize, index_width: usize, po
     }
 }
 
-/// Contiguous [`FrameOrigin::Std`] runs after the last frame of the program's own code.
+/// The runs of frames one row hides: at a `catch panic` stop, the panic machinery above the
+/// user's panicking frame, then contiguous [`FrameOrigin::Std`] runs after the last frame of
+/// the program's own code.
 ///
-/// That is the tail after the user's `main`, and the std thread-start path after a worker's
-/// last frame of its own code. A thread with no frame of the program's code folds nothing:
-/// a stop inside the standard library still lists every frame. A run shorter than
-/// [`MIN_FOLD`] stays visible.
-fn runtime_runs(frames: &[StackFrame]) -> Vec<Range<usize>>
+/// At a panic stop the engine selects the user's frame that panicked; every frame above it is
+/// the standard library's panic path (`panic_fmt`, `begin_panic_handler`, `rust_panic`). They
+/// fold into the first row, which a stop scrolls past, so the list starts at the user's
+/// frame; `k` or `g` shows the row again. The std tail is the frames after the user's `main`, and
+/// the std thread-start path after a worker's last frame of its own code. A thread with no
+/// frame of the program's code folds nothing else: a stop inside the standard library still
+/// lists every frame. A run shorter than [`MIN_FOLD`] stays visible.
+fn runtime_runs(model: &Model) -> Vec<Range<usize>>
 {
-    let Some(last_user) = frames.iter().rposition(|frame| frame.origin() == FrameOrigin::User) else {
-        return Vec::new();
-    };
+    let frames = &model.frames;
     let mut runs = Vec::new();
-    let mut index = last_user + 1;
+    let after_panic = match model.panic_frame {
+        Some(origin) if frames.get(origin).is_some_and(|frame| frame.origin() == FrameOrigin::User) => {
+            if origin >= MIN_FOLD {
+                runs.push(0..origin);
+            }
+            origin
+        }
+        _ => 0,
+    };
+    let Some(last_user) = frames.iter().rposition(|frame| frame.origin() == FrameOrigin::User) else {
+        return runs;
+    };
+    let mut index = (last_user + 1).max(after_panic);
     while index < frames.len() {
         if frames[index].origin() == FrameOrigin::Std {
             let start = index;
@@ -522,10 +541,10 @@ fn runtime_runs(frames: &[StackFrame]) -> Vec<Range<usize>>
     runs
 }
 
-/// The first index of the runtime run that contains `index`, when `index` is in one.
-fn run_containing(frames: &[StackFrame], index: usize) -> Option<usize>
+/// The first index of the run that contains `index`, when `index` is in one.
+fn run_containing(model: &Model, index: usize) -> Option<usize>
 {
-    runtime_runs(frames)
+    runtime_runs(model)
         .into_iter()
         .find(|run| run.contains(&index))
         .map(|run| run.start)

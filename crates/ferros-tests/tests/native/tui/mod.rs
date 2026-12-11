@@ -9,6 +9,7 @@ mod gutter;
 mod look;
 mod mouse;
 mod output;
+mod panics;
 mod restore;
 mod source;
 mod stack;

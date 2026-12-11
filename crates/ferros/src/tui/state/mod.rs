@@ -72,6 +72,7 @@ use super::panes::source::SourcePane;
 use super::panes::stack::StackPane;
 use super::panes::threads::ThreadsPane;
 use super::panes::variables::Variables;
+use super::panic_strip;
 use super::search::{self, Direction, Query};
 use super::signals::Signal;
 use super::statusbar::{Activity, SignalNames, no_signal_names};
@@ -876,6 +877,8 @@ impl AppState
         }
 
         let changed = self.engine_model(update) || changed;
+        // The strip shows while the panic stop is the one shown.
+        self.layout.panic_strip = self.model.panicked();
         if changed {
             self.layout.changed(panes, self.focus);
         }
@@ -888,6 +891,13 @@ impl AppState
         match update {
             Update::Stopped(snapshot) => {
                 self.model.stopped(*snapshot);
+                if self.model.panicked() {
+                    self.message = Some(Message::info(format!(
+                        "{} {}",
+                        self.glyphs.stopped,
+                        panic_strip::STOP_MESSAGE
+                    )));
+                }
                 true
             }
             Update::Running { .. } => {

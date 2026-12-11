@@ -19,7 +19,7 @@
 
 use std::time::{Duration, Instant};
 
-use ferros_controller::{ImageRole, ProcessOwnership, StopEvent, Target, ThreadId};
+use ferros_controller::{ImageRole, ProcessOwnership, StopEvent, Target};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr as _;
@@ -248,10 +248,7 @@ impl StatusBar<'_>
         }
         if model.run == RunState::Stopped {
             if let Some(thread) = model.selected_thread {
-                parts.push(Part::new(
-                    format!("   thread {}", thread_number(&model.threads, thread)),
-                    normal,
-                ));
+                parts.push(Part::new(format!("   thread {}", model.thread_number(thread)), normal));
             }
             if let Some(frame) = model.frame() {
                 let name = frame.symbol.as_ref().map_or("??", |symbol| symbol.display_name());
@@ -345,16 +342,6 @@ fn elapsed_text(elapsed: Duration) -> String
     } else {
         format!("{minutes}:{seconds:02}")
     }
-}
-
-/// The thread's 1-based position in `threads` (the REPL's thread number), or its id when it
-/// is not listed. Ids change from run to run; positions do not.
-fn thread_number(threads: &[ThreadId], thread: ThreadId) -> String
-{
-    threads
-        .iter()
-        .position(|known| *known == thread)
-        .map_or_else(|| thread.to_string(), |index| (index + 1).to_string())
 }
 
 /// `text` cut to `width` cells, its end replaced by `ellipsis`.

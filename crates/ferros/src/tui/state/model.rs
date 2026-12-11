@@ -49,6 +49,9 @@ pub struct Model
     pub selected_thread: Option<ThreadId>,
     /// The selected frame's index in `frames`.
     pub selected_frame: usize,
+    /// At a `catch panic` stop, the frame the engine selected: the user's frame that
+    /// panicked. Every frame above it is the panic machinery.
+    pub panic_frame: Option<usize>,
     /// The selected frame's arguments and locals, top level.
     pub nodes: Vec<ValueNode>,
     /// Every breakpoint, in id order.
@@ -123,6 +126,7 @@ impl Model
         self.stop_generation = stop_generation;
         self.selected_thread = selected_thread.or_else(|| event.as_ref().and_then(StopEvent::thread));
         self.selected_frame = selected_frame;
+        self.panic_frame = matches!(event, Some(StopEvent::Panic { .. })).then_some(selected_frame);
         self.status = Some(status);
         self.event = event;
         self.details = details;
@@ -161,6 +165,24 @@ impl Model
         self.status
             .as_ref()
             .is_some_and(|status| status.ownership == Some(ProcessOwnership::Attached))
+    }
+
+    /// The thread's 1-based position in [`threads`](Self::threads) (the REPL's thread
+    /// number), or its id when it is not listed. Ids change from run to run; positions do not.
+    #[must_use]
+    pub fn thread_number(&self, thread: ThreadId) -> String
+    {
+        self.threads
+            .iter()
+            .position(|known| *known == thread)
+            .map_or_else(|| thread.to_string(), |index| (index + 1).to_string())
+    }
+
+    /// Whether the last stop is a `catch panic` stop the program has not left.
+    #[must_use]
+    pub const fn panicked(&self) -> bool
+    {
+        matches!(self.run, RunState::Stopped) && self.panic_frame.is_some()
     }
 
     /// The selected frame, if the stack has it.

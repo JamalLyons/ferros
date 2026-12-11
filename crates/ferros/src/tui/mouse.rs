@@ -66,8 +66,8 @@ pub enum Mouse
 }
 
 /// What the cell at `column`, `row` of a `screen`-sized terminal is, laid out as drawn while
-/// `focus` has focus. `None` outside the body (status bar, message and hints lines) and on a
-/// too-small screen.
+/// `focus` has focus. `None` outside the slots (status bar, panic strip, message and hints
+/// lines) and on a too-small screen.
 #[must_use]
 pub fn hit(layout: &LayoutState, screen: Rect, focus: PaneId, glyphs: &'static Glyphs, column: u16, row: u16)
 -> Option<Hit>

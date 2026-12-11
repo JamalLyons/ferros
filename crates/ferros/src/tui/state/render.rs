@@ -1,6 +1,8 @@
 //! Drawing an [`AppState`]: status bar, body, message line, hints line and the help overlay.
 //!
-//! The status bar comes from [`super::super::statusbar`]. The hints line and the overlay come from [`super::super::help`]. The body is split by [`super::super::layout`] for
+//! A `catch panic` stop adds the panic strip to the body ([`panic_strip`]). The status bar
+//! comes from [`super::super::statusbar`]. The hints line and the overlay come from
+//! [`super::super::help`]. The body is split by [`super::super::layout`] for
 //! the frame's size; under the minimum the whole screen is the too-small notice.
 
 use ratatui::Frame;
@@ -12,9 +14,9 @@ use ratatui::widgets::{Paragraph, Widget as _};
 use super::super::help::{Content, Hints};
 use super::super::layout::{SizeClass, screen, too_small_lines};
 use super::super::pane::{self, View};
-use super::super::search;
 use super::super::statusbar::StatusBar;
 use super::super::theme::Role;
+use super::super::{panic_strip, search};
 use super::{AppState, RunState};
 
 impl AppState
@@ -65,7 +67,11 @@ impl AppState
     /// Every slot of `class` in `area`: each draws the pane it shows in its frame.
     fn render_body(&self, class: SizeClass, area: Rect, buf: &mut Buffer)
     {
-        for slot in self.layout.slots(class, area, self.focus) {
+        let (slots, strip) = self.layout.body(class, area, self.focus);
+        if let Some(strip) = strip {
+            panic_strip::render(&self.model, self.theme, self.glyphs, strip, buf);
+        }
+        for slot in slots {
             let view = View {
                 model: &self.model,
                 theme: self.theme,

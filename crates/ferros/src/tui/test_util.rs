@@ -16,6 +16,8 @@ use ferros_controller::{
     LogicalBreakpointId, ProcessId, ProcessOwnership, SessionState, SourcePosition, StackFrame, Status, StopDetails,
     StopEvent, Target, ThreadId, ValueNode,
 };
+/// The mock backend's scripted stop, for tests outside `tests.rs` files.
+pub use ferros_core::backend::mock::MockStop;
 use ferros_core::types::{FrameStatus, SourceLocation, SymbolLanguage, SymbolName};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;

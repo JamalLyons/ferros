@@ -123,10 +123,15 @@ impl AppState
     fn message_line(&self) -> Line<'static>
     {
         if let Some(line) = &self.command_line {
+            // The cursor is the reversed cell: the character under it, or a space at the end.
+            let (before, after) = line.text().split_at(line.cursor());
+            let mut rest = after.chars();
+            let under = rest.next().map_or_else(|| " ".to_owned(), String::from);
             return Line::from(vec![
                 Span::styled(":", self.theme.style(Role::Focus)),
-                Span::raw(line.clone()),
-                Span::styled(" ", self.theme.style(Role::Selection)),
+                Span::raw(before.to_owned()),
+                Span::styled(under, self.theme.style(Role::Selection)),
+                Span::raw(rest.as_str().to_owned()),
             ]);
         }
         match &self.message {

@@ -254,5 +254,8 @@ fn question_mark_types_into_an_open_command_line_instead_of_opening_help()
     state.update(key(KeyCode::Char(':')));
     state.update(key(KeyCode::Char('?')));
     assert!(state.help.is_none());
-    assert_eq!(state.command_line.as_deref(), Some("?"));
+    assert_eq!(
+        state.command_line.as_ref().map(crate::tui::cmdline::CommandLine::text),
+        Some("?")
+    );
 }

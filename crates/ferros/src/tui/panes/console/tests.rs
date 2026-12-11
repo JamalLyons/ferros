@@ -5,6 +5,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use super::*;
+use crate::tui::cmdline::CommandLine;
 use crate::tui::glyphs::UNICODE;
 use crate::tui::msg::{Cmd, Msg};
 use crate::tui::pane;
@@ -140,7 +141,11 @@ fn colon_opens_the_line_enter_sends_it_to_the_driver_and_esc_cancels()
 
     state.update(key(KeyCode::Char(':')));
     state.update(key(KeyCode::Char('q')));
-    assert_eq!(state.command_line.as_deref(), Some("q"), "q types, it does not quit");
+    assert_eq!(
+        state.command_line.as_ref().map(CommandLine::text),
+        Some("q"),
+        "q types, it does not quit"
+    );
     let screen = text(&render(&state, 120, 34));
     assert!(screen.lines().any(|line| line.starts_with(":q")), "{screen}");
     assert_eq!(state.update(key(KeyCode::Esc)), []);
@@ -156,7 +161,7 @@ fn backspace_edits_the_line_and_closes_it_when_empty()
     state.update(key(KeyCode::Char('c')));
     state.update(key(KeyCode::Char('x')));
     state.update(key(KeyCode::Backspace));
-    assert_eq!(state.command_line.as_deref(), Some("c"));
+    assert_eq!(state.command_line.as_ref().map(CommandLine::text), Some("c"));
     state.update(key(KeyCode::Backspace));
     state.update(key(KeyCode::Backspace));
     assert_eq!(state.command_line, None);
@@ -179,7 +184,11 @@ fn ctrl_c_still_reaches_the_global_keymap_while_the_line_is_open()
     state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert_eq!(state.model.run, RunState::Stopped);
     assert!(state.message.is_some(), "Ctrl-C shows how to quit");
-    assert_eq!(state.command_line.as_deref(), Some(""), "the line stays open");
+    assert_eq!(
+        state.command_line.as_ref().map(CommandLine::text),
+        Some(""),
+        "the line stays open"
+    );
 }
 
 #[test]

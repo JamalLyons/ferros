@@ -220,6 +220,21 @@ pub trait Pane
         None
     }
 
+    /// `:expand <path>`: open every value on the way to `path` and select it (Variables
+    /// only). Pages that are not loaded yet are asked for through [`wants`](Self::wants)
+    /// and the walk goes on as they arrive. Returns whether the pane took it.
+    fn expand_path(&mut self, _path: &str) -> bool
+    {
+        false
+    }
+
+    /// A message for the message line the pane has for the user (an `:expand` that found
+    /// no such value), taken once.
+    fn take_error(&mut self) -> Option<String>
+    {
+        None
+    }
+
     /// Whether the pane is taking text (a search box): every key goes to it first, before
     /// the global keymap.
     fn captures_text(&self) -> bool

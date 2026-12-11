@@ -3,7 +3,7 @@
 //! Design: `docs/design/tui.md`, sections 2 and 3. The top level is the frame's nodes from the
 //! stop snapshot ([`Model::nodes`]); everything under them is the [`Tree`]: open nodes are
 //! kept by path across stops and re-read with each stop's data, children arrive a page of
-//! [`PAGE`](crate::tui::tree::PAGE) at a time for the rows on screen, and only those rows are
+//! [`PAGE`] at a time for the rows on screen, and only those rows are
 //! built. A row with children shows its type shortened ([`typename::short`]) unless the value's text
 //! already names it; the last line shows the selected row's full type name.
 //!
@@ -11,12 +11,17 @@
 //! to the first or last row, `→`/`l` opens a node (on an open one, moves to its first child),
 //! `←`/`h` closes one (on a closed one or a leaf, moves to its parent), `Enter` toggles.
 //!
+//! `:expand <path>` ([`Pane::expand_path`]) opens each value on the way to `path`, asking for
+//! the pages it needs one at a time, then selects the value; a path that names nothing
+//! leaves an error for the message line ([`Pane::take_error`]).
+//!
 //! While the program runs, or before the first stop, the pane shows one line instead of
 //! values from an earlier stop. An unavailable value shows its reason in the dim role.
 
 use std::cell::Cell;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ferros_controller::ChildKind;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
@@ -27,7 +32,7 @@ use crate::tui::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use crate::tui::search::Searchable;
 use crate::tui::state::{Model, RunState};
 use crate::tui::theme::Role;
-use crate::tui::tree::{Entry, Row, Tree};
+use crate::tui::tree::{self, Entry, MAX_PAGES, PAGE, PageState, Row, Tree};
 use crate::tui::typename;
 
 /// The line shown while the program runs.
@@ -71,6 +76,19 @@ pub struct Variables
     top: Cell<usize>,
     /// How many tree rows the last draw had room for.
     height: Cell<usize>,
+    /// The path `:expand` is walking to while pages it needs load.
+    target: Option<String>,
+    /// Why the last `:expand` stopped short, until [`Pane::take_error`] takes it.
+    error: Option<String>,
+}
+
+/// Where an `:expand` walk got to.
+enum Walk
+{
+    /// The target is open and selected.
+    Done,
+    /// Waiting for these pages (and any asked for before).
+    Waiting(Vec<Cmd>),
 }
 
 impl Default for Variables
@@ -82,6 +100,8 @@ impl Default for Variables
             selected: 0,
             top: Cell::new(0),
             height: Cell::new(DEFAULT_HEIGHT),
+            target: None,
+            error: None,
         }
     }
 }
@@ -170,6 +190,85 @@ impl Variables
         }
     }
 
+    /// Go on with the `:expand` walk, if one is waiting.
+    fn advance(&mut self, model: &Model) -> Vec<Cmd>
+    {
+        let Some(target) = self.target.clone() else {
+            return Vec::new();
+        };
+        if model.run != RunState::Stopped {
+            return Vec::new();
+        }
+        match self.walk(&target, model) {
+            Ok(Walk::Done) => {
+                self.target = None;
+                Vec::new()
+            }
+            Ok(Walk::Waiting(cmds)) => cmds,
+            Err(error) => {
+                self.target = None;
+                self.error = Some(error);
+                Vec::new()
+            }
+        }
+    }
+
+    /// Open each value on the way to `target` that is loaded, ask for the next page needed,
+    /// and select `target` once it is reached.
+    fn walk(&mut self, target: &str, model: &Model) -> Result<Walk, String>
+    {
+        let root = model
+            .nodes
+            .iter()
+            .filter(|node| tree::holds(&node.name, target))
+            .max_by_key(|node| node.name.len())
+            .ok_or_else(|| format!("no variable '{target}' in this frame"))?;
+        let (mut path, mut node) = (root.name.clone(), root.clone());
+        loop {
+            let children = node.children.filter(|children| children.count > 0);
+            if path == target {
+                if children.is_some() {
+                    self.tree.expand(&path);
+                }
+                let row = self
+                    .tree
+                    .row_of(&model.nodes, &path)
+                    .ok_or_else(|| format!("cannot show '{target}'"))?;
+                self.selected = row;
+                return Ok(Walk::Done);
+            }
+            let children = children.ok_or_else(|| format!("'{path}' has nothing under it: no '{target}'"))?;
+            self.tree.expand(&path);
+            if let Some((child_path, child)) = self.tree.child_holding(&path, target) {
+                (path, node) = (child_path, child);
+                continue;
+            }
+            return self.next_page(&path, children.kind, children.count, target);
+        }
+    }
+
+    /// The child of `path` that holds `target` is not loaded: ask for the page it can be
+    /// in, or say there is none.
+    fn next_page(&mut self, path: &str, kind: ChildKind, count: u64, target: &str) -> Result<Walk, String>
+    {
+        let count = usize::try_from(count).unwrap_or(usize::MAX);
+        // An element names its index: only its page can hold it.
+        let starts: Vec<usize> = match element_index(path, kind, target) {
+            Some(index) if index < count => vec![index / PAGE * PAGE],
+            Some(_) => Vec::new(),
+            None => (0..count).step_by(PAGE).take(MAX_PAGES).collect(),
+        };
+        for start in starts {
+            match self.tree.page_state(path, start) {
+                PageState::Loaded => {}
+                PageState::Asked => return Ok(Walk::Waiting(Vec::new())),
+                PageState::Unasked => return Ok(Walk::Waiting(vec![self.tree.ask(path, start, kind)])),
+                PageState::Failed => return Err(format!("cannot read the children of '{path}'")),
+            }
+        }
+        Err(format!("no '{target}' under '{path}'"))
+    }
+
     /// Draw one tree row.
     fn line(view: &View<'_>, row: &Row<'_>, name_width: usize, selected: bool) -> Line<'static>
     {
@@ -209,6 +308,17 @@ impl Variables
             line
         }
     }
+}
+
+/// The index `target` names right under the element list at `path` (`numbers[3]...`
+/// under `numbers` is 3), if it names one.
+fn element_index(path: &str, kind: ChildKind, target: &str) -> Option<usize>
+{
+    if kind != ChildKind::Elements {
+        return None;
+    }
+    let rest = target.strip_prefix(path)?.strip_prefix('[')?;
+    rest[..rest.find(']')?].trim().parse().ok()
 }
 
 /// Whether `summary` starts with the type's name (a struct or enum prints its own), so the
@@ -338,6 +448,11 @@ impl Pane for Variables
                 self.tree.stopped(snapshot.stop_generation);
                 true
             }
+            Update::Running { .. } => {
+                // An `:expand` waiting for pages ends with the stop they belong to.
+                self.target = None;
+                false
+            }
             Update::Frame { stop_generation, .. } => self.tree.frame(*stop_generation),
             Update::ChildrenFailed { path, start, .. } => self.tree.failed(path, *start),
             Update::Children {
@@ -358,8 +473,22 @@ impl Pane for Variables
 
     fn wants(&mut self, model: &Model) -> Vec<Cmd>
     {
+        let mut cmds = self.advance(model);
         self.clamp(model);
-        self.requests(model)
+        cmds.extend(self.requests(model));
+        cmds
+    }
+
+    fn expand_path(&mut self, path: &str) -> bool
+    {
+        self.target = Some(path.to_owned());
+        self.error = None;
+        true
+    }
+
+    fn take_error(&mut self) -> Option<String>
+    {
+        self.error.take()
     }
 
     fn help(&self) -> &'static [Help]

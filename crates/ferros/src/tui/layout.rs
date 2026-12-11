@@ -48,6 +48,19 @@ pub enum SizeClass
 
 impl SizeClass
 {
+    /// The class's name, as `:layout` takes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str
+    {
+        match self {
+            Self::TooSmall => "too small",
+            Self::Narrow => "narrow",
+            Self::Compact => "compact",
+            Self::Medium => "medium",
+            Self::Wide => "wide",
+        }
+    }
+
     /// The class a terminal of `size` gets by default.
     #[must_use]
     pub const fn of(size: Size) -> Self
@@ -132,11 +145,9 @@ pub enum LayoutChoice
 impl LayoutChoice
 {
     /// The words `:layout` takes: `auto`, `wide`, `medium`, `compact`, `narrow`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "`:layout` is wired by the TUI-commands task (#826)"))]
     pub const WORDS: &'static str = "auto, wide, medium, compact or narrow";
 
     /// Parse the argument of `:layout`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "`:layout` is wired by the TUI-commands task (#826)"))]
     #[must_use]
     pub fn parse(word: &str) -> Option<Self>
     {

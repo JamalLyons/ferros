@@ -1,0 +1,178 @@
+//! The commands the TUI adds to the REPL's (`docs/design/tui.md`, "Command line and
+//! Console"): `:mouse on|off`, `:layout wide|medium|compact|narrow|auto`, `:expand <path>`,
+//! and `:help` with no argument, which opens the help overlay with the command list.
+//!
+//! A `:` line is looked up here first ([`parse`]); only a line this table does not own goes
+//! to the driver and the REPL's registry. `:help <name>` of a command here shows its
+//! [`TuiCommand::help`] in the Console; `:help` of a REPL command still goes to the REPL.
+//! The REPL's `help` list in the Console gets these commands too ([`help_entries`]), and
+//! `:` completes their names ([`super::cmdline::command_names`]).
+
+use ferros_protocol::ResponseData;
+use ferros_protocol::payloads::{Help as HelpData, HelpEntry};
+
+use super::layout::LayoutChoice;
+use super::pane::Help;
+use crate::repl;
+use crate::repl::output::Text;
+
+/// One command the TUI adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TuiCommand
+{
+    /// The name typed after `:`.
+    pub name: &'static str,
+    /// One line, for the command list.
+    pub summary: &'static str,
+    /// The page `:help <name>` shows.
+    pub help: &'static str,
+}
+
+/// Every command the TUI adds, in the order `:help` lists them.
+pub const COMMANDS: &[TuiCommand] = &[
+    TuiCommand {
+        name: "mouse",
+        summary: "turn mouse capture on or off",
+        help: "mouse [on|off]\n\nTurn mouse capture on or off. While it is on, a click focuses a pane and selects a row, \
+               and the wheel scrolls the pane under the pointer; Shift-drag selects text in most terminals. With it off \
+               the terminal selects text as usual. Without an argument, say whether it is on. --no-mouse starts with it \
+               off.",
+    },
+    TuiCommand {
+        name: "layout",
+        summary: "fix the layout class, or follow the terminal size (auto)",
+        help: "layout [auto|wide|medium|compact|narrow]\n\nArrange the panes as that size class whatever the terminal \
+               size, while the terminal is at least 60x16; auto (the default) picks the class from the size again. Without \
+               an argument, say which is in use.",
+    },
+    TuiCommand {
+        name: "expand",
+        summary: "open a value in Variables by path and select it",
+        help: "expand <path>\n\nOpen every value on the way to <path> in the Variables pane, open the value itself, select \
+               it and focus Variables. A path is what print takes: inventory.owner, numbers[3], (*boxed).0. The program \
+               must be stopped.",
+    },
+];
+
+/// The help overlay's line for each command, in [`COMMANDS`] order: shorter than the
+/// summaries, so the section fits beside the keys.
+pub const OVERLAY: &[Help] = &[
+    Help {
+        keys: ":mouse on|off",
+        action: "mouse capture",
+    },
+    Help {
+        keys: ":layout wide|medium|compact|narrow|auto",
+        action: "arrange the panes",
+    },
+    Help {
+        keys: ":expand <path>",
+        action: "open a value in Variables",
+    },
+];
+
+/// The overlay's note under the command list.
+pub const REPL_NOTE: &str = "Every REPL command works after ':' (:help <command>)";
+
+/// A `:` line the TUI runs itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TuiLine
+{
+    /// `:mouse on|off`; `None` asks which it is.
+    Mouse(Option<bool>),
+    /// `:layout <class>`; `None` asks which is in use.
+    Layout(Option<LayoutChoice>),
+    /// `:expand <path>`.
+    Expand(String),
+    /// `:help` with no argument: the overlay with the command list.
+    HelpOverlay,
+    /// `:help <name>` of a command in [`COMMANDS`].
+    Help(&'static TuiCommand),
+}
+
+/// The command named `name`, if the TUI owns it.
+#[must_use]
+pub fn find(name: &str) -> Option<&'static TuiCommand>
+{
+    COMMANDS.iter().find(|command| command.name == name)
+}
+
+/// The TUI's reading of `name` with `args`: `None` when the line belongs to the REPL,
+/// otherwise what to do or the usage error.
+///
+/// # Errors
+///
+/// The message for a command of [`COMMANDS`] given an argument it does not take.
+pub fn parse(name: &str, args: &str) -> Option<Result<TuiLine, String>>
+{
+    let args = args.trim();
+    if matches!(name, "help" | "h" | "?") {
+        return if args.is_empty() {
+            Some(Ok(TuiLine::HelpOverlay))
+        } else {
+            find(args).map(|command| Ok(TuiLine::Help(command)))
+        };
+    }
+    let command = find(name)?;
+    Some(match (command.name, args) {
+        ("mouse", "") => Ok(TuiLine::Mouse(None)),
+        ("mouse", "on") => Ok(TuiLine::Mouse(Some(true))),
+        ("mouse", "off") => Ok(TuiLine::Mouse(Some(false))),
+        ("mouse", _) => Err("usage: mouse on|off".to_owned()),
+        ("layout", "") => Ok(TuiLine::Layout(None)),
+        ("layout", word) => LayoutChoice::parse(word)
+            .map(|choice| TuiLine::Layout(Some(choice)))
+            .ok_or_else(|| format!("unknown layout '{word}': use {}", LayoutChoice::WORDS)),
+        ("expand", "") => Err("usage: expand <path>".to_owned()),
+        ("expand", path) => Ok(TuiLine::Expand(path.to_owned())),
+        _ => unreachable!("every command in COMMANDS is parsed"),
+    })
+}
+
+/// [`COMMANDS`] as entries of the REPL's `help` list.
+#[must_use]
+pub fn help_entries() -> Vec<HelpEntry>
+{
+    COMMANDS
+        .iter()
+        .map(|command| HelpEntry {
+            name: command.name.to_owned(),
+            aliases: Vec::new(),
+            summary: command.summary.to_owned(),
+            help: None,
+        })
+        .collect()
+}
+
+/// The Console text of `:help` with no argument: the REPL's command list with these
+/// commands after it, as the REPL prints it.
+#[must_use]
+pub fn command_list() -> String
+{
+    let mut commands: Vec<HelpEntry> = repl::commands::COMMANDS
+        .iter()
+        .map(|command| {
+            let names = command.names();
+            HelpEntry {
+                name: names[0].to_owned(),
+                aliases: names[1..].iter().map(|&alias| alias.to_owned()).collect(),
+                summary: command.summary().to_owned(),
+                help: None,
+            }
+        })
+        .collect();
+    commands.extend(help_entries());
+    Text { background_io: &[] }.render("help", "", &ResponseData::Help(HelpData { commands }))
+}
+
+/// The page `:help <name>` shows, every line ending with a newline as the REPL prints it.
+#[must_use]
+pub fn help_text(command: &TuiCommand) -> String
+{
+    let mut text = command.help.to_owned();
+    text.push('\n');
+    text
+}
+
+#[cfg(test)]
+mod tests;

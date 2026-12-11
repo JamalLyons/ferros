@@ -465,6 +465,12 @@ impl Pane for Variables
         }
     }
 
+    #[cfg(test)]
+    fn footprint(&self) -> usize
+    {
+        self.tree.footprint()
+    }
+
     fn wants(&mut self, model: &Model) -> Vec<Cmd>
     {
         let mut cmds = self.advance(model);

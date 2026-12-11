@@ -47,11 +47,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use ferros_controller::{
     ControllerEvent, DebuggerError, Interrupter, NodeEvaluation, Output, Path, StopDetails, StopEvent, ThreadId,
 };
 use ferros_protocol::payloads::Quit;
+use ferros_utils::debug;
 
 use super::gutter;
 use super::msg::{Cmd, Msg, StopSnapshot, Update};
@@ -314,7 +316,11 @@ impl Serve
     /// Read and send the snapshot of the stop the process is in.
     fn stopped(&mut self, event: Option<StopEvent>)
     {
+        let started = Instant::now();
         let update = self.snapshot_update(event);
+        // The manual check of the stop budget (`docs/design/tui.md`, section 5); the UI
+        // thread logs the rest, up to the draw.
+        debug!("tui: stop snapshot read in {} us", started.elapsed().as_micros());
         self.send(update);
     }
 

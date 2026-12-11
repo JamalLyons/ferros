@@ -254,6 +254,14 @@ pub trait Pane
         None
     }
 
+    /// How many entries the pane keeps beyond the [`Model`] (cached reads, open paths,
+    /// pages): the memory budget's measure (`docs/design/tui.md`, section 5).
+    #[cfg(test)]
+    fn footprint(&self) -> usize
+    {
+        0
+    }
+
     /// A left click at `at`, relative to the content area of the last draw (inside the
     /// border). The pane is focused already; by default the click does nothing more.
     fn click(&mut self, _at: Position, _model: &Model) -> KeyOutcome

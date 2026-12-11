@@ -336,6 +336,12 @@ impl Pane for StackPane
         KeyOutcome::Handled(Vec::new())
     }
 
+    #[cfg(test)]
+    fn footprint(&self) -> usize
+    {
+        self.unfolded.borrow().len()
+    }
+
     fn help(&self) -> &'static [Help]
     {
         HELP

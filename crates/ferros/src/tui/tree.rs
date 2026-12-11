@@ -571,6 +571,13 @@ impl Tree
         None
     }
 
+    /// Every entry the tree keeps: open paths, loaded children, asked and failed pages.
+    #[cfg(test)]
+    pub fn footprint(&self) -> usize
+    {
+        self.expanded.len() + self.loaded_children() + self.requested.len() + self.failed.len()
+    }
+
     /// How many children are loaded, over every node.
     #[cfg(test)]
     pub fn loaded_children(&self) -> usize

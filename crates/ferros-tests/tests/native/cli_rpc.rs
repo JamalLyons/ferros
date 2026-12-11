@@ -770,3 +770,50 @@ fn json_lines_take_structured_arguments()
 {
     run(|t| structured_args_scenario(t, Framing::Lines));
 }
+
+/// #781: a process attached mid-run is not at its entry. JSON `status` says
+/// `at_entry: false` and `ownership: "attached"`, `run` refuses to restart it, and the
+/// text `status` says `stopped by attach`, not `at entry`. A launch still reads as at
+/// entry and launched.
+#[test]
+fn status_after_attach_is_not_at_entry()
+{
+    run(|t| {
+        let (_, gate) = t.scratch_file("ferros-rpc-attach-status", ".gate");
+        let gate_path = gate.to_str().expect("UTF-8 gate path").to_owned();
+        let target = t.spawn(&fixture!("loop_counter"), &["0", "--exit-gate", &gate_path]);
+        let pid = target.pid().raw();
+
+        let mut client = Client::attach(t, Framing::Lines, pid);
+        client.expect_event("attached");
+        let (kind, data) = client.request("status", "");
+        assert_eq!(kind, "status", "{data}");
+        assert_eq!(data["state"], "stopped", "{data}");
+        assert_eq!(data["at_entry"], false, "{data}");
+        assert_eq!(data["ownership"], "attached", "{data}");
+        let id = client.send("run", "");
+        let (code, message) = client.expect_error(&id);
+        assert_eq!(code, "invalid_argument", "{message}");
+        assert!(message.contains("already started"), "{message}");
+        let (kind, data) = client.request("detach", "");
+        assert_eq!(kind, "quit", "{data}");
+        let (status, _) = client.session.wait_exit();
+        assert!(status.success(), "status {status}");
+
+        let text = JsonSession::attach(t.tag(), &["attach", "-c", "status"], pid);
+        let stderr = text.stderr();
+        let (status, lines) = text.wait_exit();
+        let stdout = lines.join("\n");
+        assert!(status.success(), "status {status}; stderr: {stderr}\n{stdout}");
+        assert!(stdout.contains("stopped by attach"), "{stdout}");
+        assert!(!stdout.contains("at entry"), "{stdout}");
+
+        let mut launched = Client::launch(t, Framing::Lines, &fixture!("hello"), &[]);
+        launched.expect_event("launched");
+        let (_, data) = launched.request("status", "");
+        assert_eq!(data["at_entry"], true, "{data}");
+        assert_eq!(data["ownership"], "launched", "{data}");
+        let (status, _) = launched.session.finish();
+        assert!(status.success(), "status {status}");
+    });
+}

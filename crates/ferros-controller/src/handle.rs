@@ -458,8 +458,9 @@ impl Requester
 
     /// Launch or attach to `target` ([`Request::Start`]). Returns the pid.
     ///
-    /// On return the process is stopped at entry and has never run
-    /// ([`Status::at_entry`]): breakpoints set now resolve against it, and the first
+    /// On return the process is stopped: a launch at entry, never having run
+    /// ([`Status::at_entry`]), an attach wherever it was. Breakpoints set now resolve
+    /// against it, and the first
     /// [`resume`](Self::resume) runs it. No event is published for this initial stop:
     /// there is no [`ControllerEvent::Stopped`] to wait for, so an event loop must not
     /// wait for one before its first resume. The first events are that resume's

@@ -321,7 +321,8 @@ pub struct Status
     pub ownership: Option<ProcessOwnership>,
     /// The target of the last successful start, if any.
     pub target: Option<Target>,
-    /// The process is at its initial stop and has never run.
+    /// The process was launched and is at its initial stop, having never run. Always
+    /// `false` for an attached process, which was already running when it stopped.
     pub at_entry: bool,
     /// A resume succeeded and its stop has not been published yet.
     pub running: bool,
@@ -468,7 +469,8 @@ impl fmt::Debug for SessionTask
 pub enum Request
 {
     /// Launch or attach. Answered with [`Response::Started`] once the process is stopped
-    /// at entry ([`Status::at_entry`]); that stop publishes no [`ControllerEvent`].
+    /// (a launch at entry, [`Status::at_entry`]); that stop publishes no
+    /// [`ControllerEvent`].
     Start(Target),
     /// Launch the [`Target::Launch`] program again after it ended. Answered with
     /// [`Response::Started`] once the new process is stopped at entry; like

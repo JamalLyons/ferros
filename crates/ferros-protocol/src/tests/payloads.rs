@@ -7,8 +7,8 @@ use crate::hex::HexAddress;
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointEventReason, BreakpointToggled, BreakpointsList, BuildIdInfo,
     Continued, ExitReason, Exited, FrameSelected, Globals, Help, HelpEntry, Image, ImageRole, ImagesList, Locals, Memory,
-    Print, Quit, QuitAction, RegisterSet, RegisterValue, Started, State, StaticEntry, Status, ThreadEntry, ThreadSelected,
-    ThreadsList, ValueChildrenPage,
+    Ownership, Print, Quit, QuitAction, RegisterSet, RegisterValue, Started, State, StaticEntry, Status, ThreadEntry,
+    ThreadSelected, ThreadsList, ValueChildrenPage,
 };
 use crate::stop::{Stop, StopReason};
 
@@ -96,6 +96,7 @@ fn status()
         &Status {
             state: State::Stopped,
             pid: Some(4242),
+            ownership: Some(Ownership::Attached),
             selected_thread: Some(259),
             at_entry: false,
             last_stop: Some(Stop {
@@ -103,18 +104,20 @@ fn status()
                 ..Stop::new(StopReason::SingleStep)
             }),
         },
-        r#"{"state":"stopped","pid":4242,"selected_thread":259,"at_entry":false,"last_stop":{"reason":"single_step","terminal":false,"thread_id":259,"pc":null,"breakpoint_id":null,"signal":null,"suppressed":null,"fault_kind":null,"exit_code":null,"detail":null,"location":null,"source_line":null}}"#,
+        r#"{"state":"stopped","pid":4242,"ownership":"attached","selected_thread":259,"at_entry":false,"last_stop":{"reason":"single_step","terminal":false,"thread_id":259,"pc":null,"breakpoint_id":null,"signal":null,"suppressed":null,"fault_kind":null,"exit_code":null,"detail":null,"location":null,"source_line":null}}"#,
     );
     golden(
         &Status {
             state: State::NotStarted,
             pid: None,
+            ownership: None,
             selected_thread: None,
             at_entry: false,
             last_stop: None,
         },
-        r#"{"state":"not_started","pid":null,"selected_thread":null,"at_entry":false,"last_stop":null}"#,
+        r#"{"state":"not_started","pid":null,"ownership":null,"selected_thread":null,"at_entry":false,"last_stop":null}"#,
     );
+    golden(&Ownership::Launched, r#""launched""#);
     golden(&State::Running, r#""running""#);
     golden(&State::Exited, r#""exited""#);
 }

@@ -31,7 +31,7 @@ These notes come from running a signed `target/debug/ferros` against `tools/dx-w
 - **The REPL covers the whole engine.** 32 commands with gdb-style aliases (`b`, `c`, `n`, `s`, `fin`, `si`, `bt`, `f`, `p`, `x`, `regs`, `d`, `cond`, `q`); see `help` and `crates/ferros/src/repl/commands/`. Breakpoints by `file:line`, function and address, with `hits`, `if` and `log` clauses, pending breakpoints that resolve on `dlopen`, `catch panic`, scoped-thread and inlined-frame stops all work on the demo.
 - **What a text session looks like.** Program output interleaves with Ferros's own lines (`[dx-demo] path: ...` between `stopped:` banners). Logpoints print `log 2: step=0 running=0`. Backtraces carry full absolute paths and runtime frames (`std::rt::lang_start_internal`, `start`) after `main`. The TUI's main value is organizing exactly this.
 - **#782 reproduces.** `step` at `describe` (`BP-STEP-IN`) stops in `<core::fmt::rt::Argument>::new_display::<alloc::string::String>` at `.../library/core/src/fmt/rt.rs:47`, and again in `new_display::<u32>` after `finish`. A TUI demo that steps into a function would show this.
-- **#781 reproduces.** `ferros attach <pid>` on `dx-demo --loop 20`, then `status`, prints `at entry`. The controller sets `at_entry = true` for both launch and attach (`crates/ferros-controller/src/worker.rs`, `start`).
+- **#781 is fixed.** `ferros attach <pid>`, then `status`, prints `stopped by attach`; `at_entry` is `true` only after a launch, and JSON `status` carries `ownership`.
 - **#779 reproduces.** `expand_value 1` happened to expand `inventory`; text `locals` and `print` never show the handle.
 - **Threads have no names.** `threads` prints `* 1 thread 4867`. The backend has no thread-name call.
 - **The controller is ready for a non-blocking front end.** `ControllerOptions::event_wake` (#659), `Requester` (cloneable, `Send`), `Interrupter`, stamped reads (`*_stamped`, keyed by `stop_generation`), paged `ExpandValue`, `FrameNodes`, `StackTrace { thread, limit }`, `BreakpointChanged` and `Log` events, bounded output queue with `OutputDropped` markers, and `StepEditPolicy::Reject`. `crates/ferros/src/rpc/mod.rs` already runs a wake-driven loop over all of this.
@@ -462,7 +462,7 @@ Each gap is a separate PR with its own integration test, before or alongside the
 
 | # | Gap | Why the TUI needs it | Proposed change |
 |---|---|---|---|
-| E1 | **`status` after attach says "at entry" (#781)** | Status bar and help hints must say "attached", and `c`/`r` semantics differ | See decision #781 below |
+| E1 | **`status` after attach says "at entry" (#781)** | Status bar and help hints must say "attached", and `c`/`r` semantics differ | Fixed: see decision #781 below |
 | E2 | **No step filter for std/core/alloc (#782)** | `s` on any `format!` line lands in `core::fmt`; the demo and every first session hit it | See decision #782 below |
 | E3 | **No way to ask "what would a breakpoint here resolve to" without setting one** | Gutter click on a line without code should show where it will land (the REPL slides to the next line with code and says so) before committing; also to mark lines that can take a breakpoint | `Request::ResolveLocation(BreakpointLocation)` answering the sites (address, position, image) or the pending reason, with no side effect. Small: reuses `session::location` |
 | E4 | **Value-tree nodes carry no structured "unavailable" reason** | `RenderedValue` has `unavailable: Option<String>`; `ValueNode` only has the summary text, so the tree cannot style `<optimized out>` or the 1 MiB limit differently from a real string | Add `unavailable: Option<String>` to `ValueNode` (additive; DAP can use it for `presentationHint`) |
@@ -517,7 +517,9 @@ Measured in T3 with timestamps and in a manual check on the demo; a regression p
 
 ### #781: `status` after attach reports "at entry"
 
-**Cause.** `Worker::start` sets `at_entry = true` for both `Target::Launch` and `Target::Attach` (`crates/ferros-controller/src/worker.rs`), and the text renderer prints `at entry` when there is no last stop (`crates/ferros/src/repl/output.rs`, `status`).
+**Status: fixed** as recommended below (`cli_rpc::status_after_attach_is_not_at_entry`).
+
+**Cause.** `Worker::start` set `at_entry = true` for both `Target::Launch` and `Target::Attach` (`crates/ferros-controller/src/worker.rs`), and the text renderer printed `at entry` when there was no last stop (`crates/ferros/src/repl/output.rs`, `status`).
 
 **Recommendation: fix in the controller, before the TUI.**
 

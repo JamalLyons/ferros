@@ -19,7 +19,7 @@ use crate::frame::{Frame, FrameKind, SymbolLanguage, SymbolSource};
 use crate::hex::{HexAddress, HexFrameId};
 use crate::payloads::{
     BuildIdInfo, Continued, ExitReason, Exited, Image, ImageRole, Locals, Memory, Output, OutputDropped, OutputStream,
-    Print, Quit, QuitAction, RegisterSet, Started, State, StaticEntry, Status, ThreadsList,
+    Ownership, Print, Quit, QuitAction, RegisterSet, Started, State, StaticEntry, Status, ThreadsList,
 };
 use crate::stop::{FaultKind, SourcePosition, Stop, StopReason};
 use crate::variable::{Variable, VariableScope};
@@ -646,6 +646,7 @@ fn payloads_from_core()
 
     let mut status = controller::Status::new(SessionState::Stopped)
         .pid(Some(ferros_core::ProcessId::new(10)))
+        .ownership(Some(ferros_core::ProcessOwnership::Attached))
         .at_entry(true)
         .last_stop(Some(StopEvent::Interrupted { thread: Some(THREAD) }))
         .selected_thread(Some(THREAD))
@@ -653,6 +654,7 @@ fn payloads_from_core()
     let wire = Status::from(&status);
     assert_eq!(wire.state, State::Stopped);
     assert_eq!((wire.pid, wire.selected_thread, wire.at_entry), (Some(10), Some(259), true));
+    assert_eq!(wire.ownership, Some(Ownership::Attached));
     assert_eq!(wire.last_stop.map(|stop| stop.reason), Some(StopReason::Interrupted));
     // A resume whose stop is not published yet reads as running.
     status.running = true;

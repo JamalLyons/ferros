@@ -9,7 +9,8 @@ use ferros_controller as controller;
 use ferros_controller::{Released, RenderedValue};
 use ferros_core::backend::LoadedImage;
 use ferros_core::{
-    Architecture, BuildIdentity, LogicalBreakpointId, ProcessId, Registers, SessionState, StopEvent, ThreadId,
+    Architecture, BuildIdentity, LogicalBreakpointId, ProcessId, ProcessOwnership, Registers, SessionState, StopEvent,
+    ThreadId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -258,9 +259,13 @@ pub struct Status
     pub state: State,
     /// The process, if any.
     pub pid: Option<u32>,
+    /// Whether the process was launched or attached; `null` before the first start.
+    #[serde(default)]
+    pub ownership: Option<Ownership>,
     /// The selected thread.
     pub selected_thread: Option<u64>,
-    /// The process is at its initial stop and has never run.
+    /// The process was launched and is at its initial stop, having never run. Always
+    /// `false` for an attached process.
     pub at_entry: bool,
     /// The last stop, if any.
     pub last_stop: Option<Stop>,
@@ -280,9 +285,32 @@ impl From<&controller::Status> for Status
         Self {
             state,
             pid: status.pid.map(ProcessId::raw),
+            ownership: status.ownership.map(Ownership::from),
             selected_thread: status.selected_thread.map(ThreadId::raw),
             at_entry: status.at_entry,
             last_stop: status.last_stop.as_ref().map(Stop::from),
+        }
+    }
+}
+
+/// How the session got its process (`ownership` of `status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ownership
+{
+    /// Started by `launch` (or `run` after an exit).
+    Launched,
+    /// Taken over by `attach` while it ran.
+    Attached,
+}
+
+impl From<ProcessOwnership> for Ownership
+{
+    fn from(ownership: ProcessOwnership) -> Self
+    {
+        match ownership {
+            ProcessOwnership::Launched => Self::Launched,
+            ProcessOwnership::Attached => Self::Attached,
         }
     }
 }

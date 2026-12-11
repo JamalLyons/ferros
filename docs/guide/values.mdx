@@ -45,7 +45,7 @@ seed: u64 = 40
 point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 } #1
 pair: (u64, &str) = (40, "two") #2
 numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3) #3
-boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1 #4
+boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1 #5
 ```
 
 A value with fields, elements, or a pointee ends in `#<handle>`; see [expand_value](#expand_value). An inlined frame sees only its inlined function's variables. A variable in a nested block appears only while the pc is inside that block.

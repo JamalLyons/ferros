@@ -25,4 +25,4 @@ expression: screen
 │usize                                 ││                                      │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
 
- j/k move  . back to stop  b/F9 breakpoint  u caller frame  ? help  q quit
+ j/k move  . back to stop  b/F9 breakpoint  : command  ? help  q quit

@@ -5,15 +5,15 @@ expression: screen
  ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::m
 ┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ dx_demo::main                                                                ┃
-┃ at 0x0000000000001000                                                        ┃
-┃      ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓      ┃
-┃ no so┃Source                Navigate                Breakpoints       ┃      ┃
-┃ :fram┃ j/k   move            Tab    next pane        b/F9  breakpoint ┃      ┃
-┃      ┃ .     back to stop    S-Tab  previous pane    P     catch panic┃      ┃
+┃ at 0x┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓      ┃
+┃      ┃Source                Navigate                Breakpoints       ┃      ┃
+┃ no so┃ j/k   move            Tab    next pane        b/F9  breakpoint ┃      ┃
+┃ :fram┃ .     back to stop    S-Tab  previous pane    P     catch panic┃      ┃
 ┃      ┃ b/F9  breakpoint      1-7    jump to pane                      ┃      ┃
 ┃      ┃                       z      zoom pane       Other             ┃      ┃
 ┃      ┃                       u      caller frame     Ctrl-C  interrupt┃      ┃
-┃      ┃                       d      callee frame     ?       help     ┃      ┃
+┃      ┃                       d      callee frame     :       command  ┃      ┃
+┃      ┃                                               ?       help     ┃      ┃
 ┗━━━━━━┃                                               Esc     back out ┃━━━━━━┛
 ┌ 2 Var┃                                               Ctrl-L  redraw   ┃Con ──┐
 │  mayb┃                                               Ctrl-Z  suspend  ┃rs:206│

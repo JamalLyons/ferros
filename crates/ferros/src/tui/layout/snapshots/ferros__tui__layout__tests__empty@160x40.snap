@@ -30,7 +30,7 @@ expression: screen
 ┃                                                                                              ┃│                                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────┘
 ┌ 5 Breakpoints ────────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────┐┌ 7 Console ────────────────────────────────────────┐
-│(no breakpoints: :break <file:line | function>)    ││(no output yet)                                     ││nothing to show yet                                │
+│(no breakpoints: :break <file:line | function>)    ││(no output yet)                                     ││(press : to run a command)                         │
 │                                                   ││                                                    ││                                                   │
 │  catch panic: off                                 ││                                                    ││                                                   │
 │                                                   ││                                                    ││                                                   │
@@ -39,6 +39,6 @@ expression: screen
 │                                                   ││                                                    ││                                                   │
 │                                                   ││                                                    ││                                                   │
 │                                                   ││                                                    ││                                                   │
-└───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└───────────────────────────────────────────────────┘
+└───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
  launched process 4242
- Ctrl-C interrupt  b/F9 breakpoint  j/k move  . back to stop  ? help  q quit
+ Ctrl-C interrupt  b/F9 breakpoint  : command  j/k move  . back to stop  ? help  q quit

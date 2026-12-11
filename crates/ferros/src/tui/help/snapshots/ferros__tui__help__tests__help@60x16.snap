@@ -11,9 +11,9 @@ expression: screen
 ┃ :fra┃ b/F9  breakpoint                            ┃      ┃
 ┃     ┃                        Other                ┃      ┃
 ┃     ┃Navigate                 Ctrl-C  interrupt   ┃      ┃
-┃     ┃ Tab    next pane        ?       help        ┃      ┃
-┃     ┃ S-Tab  previous pane    Esc     back out    ┃      ┃
-┃     ┃ 1-7    jump to pane     Ctrl-L  redraw      ┃      ┃
+┃     ┃ Tab    next pane        :       command     ┃      ┃
+┃     ┃ S-Tab  previous pane    ?       help        ┃      ┃
+┃     ┃ 1-7    jump to pane     Esc     back out    ┃      ┃
 ┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓5 Esc closes ┛      ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 

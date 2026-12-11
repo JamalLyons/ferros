@@ -35,4 +35,4 @@ expression: screen
 |                                                                                                                      |
 +----------------------------------------------------------------------------------------------------------------------+
  error: the controller stopped
- j/k move  l/h expand / collapse  Enter toggle  b/F9 breakpoint  u caller frame  d callee frame  ? help  q quit
+ j/k move  l/h expand / collapse  Enter toggle  b/F9 breakpoint  : command  u caller frame  z zoom pane  ? help  q quit

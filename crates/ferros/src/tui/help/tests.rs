@@ -246,3 +246,13 @@ fn a_global_key_a_pane_also_lists_shows_once_in_the_hints_line()
     let line = hints(&stopped(), 200);
     assert_eq!(line.matches("b/F9").count(), 1, "{line}");
 }
+
+#[test]
+fn question_mark_types_into_an_open_command_line_instead_of_opening_help()
+{
+    let mut state = stopped();
+    state.update(key(KeyCode::Char(':')));
+    state.update(key(KeyCode::Char('?')));
+    assert!(state.help.is_none());
+    assert_eq!(state.command_line.as_deref(), Some("?"));
+}

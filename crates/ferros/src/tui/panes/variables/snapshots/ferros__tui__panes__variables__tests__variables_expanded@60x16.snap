@@ -17,4 +17,4 @@ expression: screen
 ┃[u8; 1000]                                                ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
- j/k move  l/h expand / collapse  ? help  q quit
+ j/k move  l/h expand / collapse  : command  ? help  q quit

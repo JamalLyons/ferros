@@ -25,4 +25,4 @@ expression: screen
 ┃                                                                              ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  launched process 4242
- Ctrl-C interrupt  b/F9 breakpoint  j/k move  Enter toggle  ? help  q quit
+ Ctrl-C interrupt  b/F9 breakpoint  : command  j/k move  ? help  q quit

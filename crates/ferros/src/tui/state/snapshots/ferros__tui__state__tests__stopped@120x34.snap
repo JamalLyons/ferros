@@ -35,4 +35,4 @@ expression: screen
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
- j/k move  . back to stop  b/F9 breakpoint  u caller frame  d callee frame  Tab next pane  z zoom pane  ? help  q quit
+ j/k move  . back to stop  b/F9 breakpoint  : command  u caller frame  d callee frame  Tab next pane  ? help  q quit

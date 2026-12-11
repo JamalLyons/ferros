@@ -354,11 +354,13 @@ impl Hints<'_>
             RunState::Starting | RunState::Running => {
                 items.push(global(Action::Interrupt, 0));
                 items.push(global(Action::ToggleBreakpoint, 2));
+                items.push(global(Action::CommandLine, 2));
                 items.extend(self.pane_help.iter().map(|&help| (help, 3)));
             }
             RunState::Stopped => {
                 items.extend(self.pane_help.iter().map(|&help| (help, 1)));
                 items.push(global(Action::ToggleBreakpoint, 2));
+                items.push(global(Action::CommandLine, 2));
                 items.push(global(Action::Caller, 3));
                 items.push(global(Action::Callee, 3));
                 items.push(global(Action::FocusNext, 4));

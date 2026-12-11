@@ -32,10 +32,15 @@
 //! becomes an [`Update::Message`] and the rest are skipped. The first snapshot then
 //! carries the stop they left the program in.
 //!
+//! `:` lines ([`Cmd::RunCommand`]) run through the REPL's command registry here
+//! (`commands.rs`); their text becomes [`Update::Console`].
+//!
 //! The controller is built with [`StepEditPolicy::Reject`](ferros_controller::StepEditPolicy::Reject)
 //! ([`Debugger::start`]): a breakpoint edit while a step runs fails at once and becomes an
 //! [`Update::Message`] ([`STEP_EDIT_REFUSED`]), so the driver never waits for a step that
 //! may not stop.
+
+mod commands;
 
 use std::io;
 use std::sync::Arc;
@@ -127,6 +132,8 @@ impl Driver
             thread: None,
             frame: 0,
             stack_limit: STACK_LIMIT,
+            console_stop: false,
+            released: None,
         };
         let handle = thread::Builder::new()
             .name("ferros-tui-driver".to_owned())
@@ -195,6 +202,10 @@ struct Serve
     /// How many frames the next stack read asks for. A stop resets it to [`STACK_LIMIT`];
     /// [`Cmd::MoreFrames`] adds another [`STACK_LIMIT`].
     stack_limit: usize,
+    /// A `:` line resumed or interrupted the program: its stop also goes to the Console.
+    console_stop: bool,
+    /// A `:detach` released the process; [`release`](Self::release) reports it.
+    released: Option<Quit>,
 }
 
 impl Serve
@@ -281,8 +292,21 @@ impl Serve
     {
         for next in coalesce(self.debugger.controller.drain_events()) {
             match next {
+                Next::Send(Update::Exited(event)) => {
+                    let console = self.console_stop_text(&event);
+                    self.send(Update::Exited(event));
+                    if let Some(console) = console {
+                        self.send(console);
+                    }
+                }
                 Next::Send(update) => self.send(update),
-                Next::Stop(event) => self.stopped(Some(event)),
+                Next::Stop(event) => {
+                    let console = self.console_stop_text(&event);
+                    self.stopped(Some(event));
+                    if let Some(console) = console {
+                        self.send(console);
+                    }
+                }
             }
         }
     }
@@ -365,6 +389,7 @@ impl Serve
         match cmd {
             Cmd::ToggleBreakpoint { file, line } => gutter::toggle(controller, &file, line),
             Cmd::CodeLines { file, start, end } => vec![gutter::code_lines(controller, &file, start, end)],
+            Cmd::RunCommand(line) => self.run_command(&line),
             cmd => self.serve_one(cmd).into_iter().collect(),
         }
     }
@@ -374,6 +399,8 @@ impl Serve
     {
         match cmd {
             Cmd::Resume(mode) => {
+                // A key's resume: its stop is not a `:` line's.
+                self.console_stop = false;
                 // The `Continued` event becomes `Update::Running` on the next pump.
                 let resumed = self.debugger.controller.resume(mode);
                 resumed
@@ -424,10 +451,8 @@ impl Serve
                     },
                 )
             }
-            // The Console pane's task (#824) runs REPL lines here; until then the driver says so.
-            Cmd::RunCommand(line) => Some(Update::Console(format!("not available yet: {line}"))),
-            // `Quit` ends the loop; the gutter's commands are served by `serve`.
-            Cmd::Quit | Cmd::ToggleBreakpoint { .. } | Cmd::CodeLines { .. } => None,
+            // `Quit` ends the loop; the gutter's commands and `:` lines are served by `serve`.
+            Cmd::Quit | Cmd::ToggleBreakpoint { .. } | Cmd::CodeLines { .. } | Cmd::RunCommand(_) => None,
         }
     }
 
@@ -568,7 +593,11 @@ impl Serve
     fn release(mut self) -> ferros_core::Result<Quit>
     {
         self.debugger.controller.set_event_wake(None);
-        let released = self.debugger.finish();
+        // A `:detach` already released the process.
+        let released = match self.released.take() {
+            Some(quit) => Ok(quit),
+            None => self.debugger.finish(),
+        };
         // The output a kill drained still reaches the Output pane; the exit is the release.
         for next in coalesce(self.debugger.controller.drain_events()) {
             match next {

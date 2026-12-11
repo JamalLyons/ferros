@@ -37,7 +37,7 @@ expression: screen
 ┃                                                                                                                      ┃│                                                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────┘
 ┌ 5 Breakpoints 1 ────────────────────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────────────────┐┌ 7 Console ──────────────────────────────────────────────────────┐
-│    id  location     condition / message                     hits││(no output yet)                                                 ││nothing to show yet                                              │
+│    id  location     condition / message                     hits││(no output yet)                                                 ││(press : to run a command)                                       │
 │▶ ●  1  main.rs:206                                             1││                                                                ││                                                                 │
 │                                                                 ││                                                                ││                                                                 │
 │  catch panic: off                                               ││                                                                ││                                                                 │
@@ -49,6 +49,6 @@ expression: screen
 │                                                                 ││                                                                ││                                                                 │
 │                                                                 ││                                                                ││                                                                 │
 │                                                                 ││                                                                ││                                                                 │
-└─────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────── follow ┘└─────────────────────────────────────────────────────────────────┘
+└─────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────── follow ┘└───────────────────────────────────────────────────────── follow ┘
 
- j/k move  . back to stop  b/F9 breakpoint  u caller frame  d callee frame  Tab next pane  1-7 jump to pane  z zoom pane  P catch panic  ? help  q quit
+ j/k move  . back to stop  b/F9 breakpoint  : command  u caller frame  d callee frame  Tab next pane  1-7 jump to pane  z zoom pane  P catch panic  ? help  q quit

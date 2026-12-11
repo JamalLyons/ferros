@@ -46,6 +46,8 @@ pub enum Action
     ToggleBreakpoint,
     /// Open or close the help overlay (`?`).
     Help,
+    /// Open the command line (`:`).
+    CommandLine,
 }
 
 /// Where a key goes.
@@ -89,6 +91,7 @@ pub const SECTIONS: &[Section] = &[
         title: "Other",
         actions: &[
             Action::Interrupt,
+            Action::CommandLine,
             Action::Help,
             Action::Back,
             Action::Redraw,
@@ -117,6 +120,7 @@ pub const fn help(action: Action) -> Help
         Action::CatchPanic => ("P", "catch panic"),
         Action::ToggleBreakpoint => ("b/F9", "breakpoint"),
         Action::Help => ("?", "help"),
+        Action::CommandLine => (":", "command"),
     };
     Help { keys, action }
 }
@@ -143,6 +147,7 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('P') => Some(Action::CatchPanic),
         KeyCode::Char('b') => Some(Action::ToggleBreakpoint),
         KeyCode::Char('?') => Some(Action::Help),
+        KeyCode::Char(':') => Some(Action::CommandLine),
         KeyCode::Char(digit @ '1'..='7') => {
             let number = u8::try_from(digit).ok()? - b'0';
             PaneId::from_number(number).map(Action::Focus)
@@ -193,6 +198,7 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('b'), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::F(9), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::Char('?'), KeyModifiers::SHIFT)), Some(Action::Help));
+        assert_eq!(global(key(KeyCode::Char(':'), none)), Some(Action::CommandLine));
         assert_eq!(global(key(KeyCode::Char('l'), KeyModifiers::CONTROL)), Some(Action::Redraw));
         assert_eq!(
             global(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),

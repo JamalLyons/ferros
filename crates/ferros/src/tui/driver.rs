@@ -19,10 +19,11 @@
 //!   [`STACK_LIMIT`] frames, the selected frame's top-level nodes, breakpoints, catch
 //!   panic, threads).
 //!   [`Cmd::MoreFrames`] reads another [`STACK_LIMIT`] frames and answers with
-//!   [`Update::Stack`].
+//!   [`Update::Stack`]. [`Cmd::ThreadFrames`] reads the top [`THREAD_FRAME_LIMIT`] frames of
+//!   the threads the Threads pane shows and answers with [`Update::ThreadFrames`].
 //!
-//! Every per-stop read ([`Update::Stopped`], [`Update::Stack`], [`Update::Frame`],
-//! [`Update::Children`]) carries
+//! Every per-stop read ([`Update::Stopped`], [`Update::Stack`], [`Update::ThreadFrames`],
+//! [`Update::Frame`], [`Update::Children`]) carries
 //! the `stop_generation` it was read in, so the UI drops one that belongs to an earlier stop.
 //!
 //! Startup commands (`ferros launch --tui -c <line>`) run on the driver thread, as the
@@ -58,6 +59,10 @@ pub const STEP_EDIT_REFUSED: &str = "a step is running: Ctrl-C to stop it, then 
 
 /// The most frames a stop snapshot reads for the selected thread.
 pub const STACK_LIMIT: usize = 64;
+
+/// The most frames [`Cmd::ThreadFrames`] reads per thread: enough for the top frame and the
+/// first frame with source of a thread waiting in the system (`docs/design/tui.md`, section 5).
+pub const THREAD_FRAME_LIMIT: usize = 8;
 
 /// What wakes the driver.
 enum Wake
@@ -380,6 +385,7 @@ impl Serve
                 }
                 Err(error) => Some(Update::Message(format!("cannot select thread {}: {error}", thread.raw()))),
             },
+            Cmd::ThreadFrames(threads) => Some(self.thread_frames(threads)),
             Cmd::Expand { path, start, count } => Some(self.expand(path, start, count)),
             Cmd::ToggleBreakpoint { file, line } => Some(self.toggle_breakpoint(&file, line)),
             Cmd::SetBreakpointEnabled { id, enabled } => {
@@ -434,6 +440,35 @@ impl Serve
             }
             Err(error) => Update::Message(format!("cannot read the stack: {error}")),
         }
+    }
+
+    /// Read the top [`THREAD_FRAME_LIMIT`] frames of each of `threads`, all in one stop.
+    /// A thread whose stack cannot be read (it has no unwind info) gets no frames; a read of
+    /// a later stop than the first is dropped, so every row belongs to one stop.
+    fn thread_frames(&self, threads: Vec<ThreadId>) -> Update
+    {
+        let controller = &self.debugger.controller;
+        let mut stop_generation = None;
+        let mut frames = Vec::with_capacity(threads.len());
+        for thread in threads {
+            let top = match controller.stack_trace_stamped(thread, THREAD_FRAME_LIMIT) {
+                Ok(trace) if *stop_generation.get_or_insert(trace.stop_generation) == trace.stop_generation => {
+                    trace.value.frames().to_vec()
+                }
+                Ok(_) => break,
+                Err(DebuggerError::NotStopped) => return Update::Message("the program is running".to_owned()),
+                Err(_) => Vec::new(),
+            };
+            frames.push((thread, top));
+        }
+        let stop_generation = match stop_generation {
+            Some(generation) => generation,
+            None => match controller.status() {
+                Ok(status) => status.stop_generation,
+                Err(error) => return Update::Message(format!("cannot read the threads: {error}")),
+            },
+        };
+        Update::ThreadFrames { stop_generation, frames }
     }
 
     fn select_frame(&mut self, index: usize) -> Update

@@ -55,6 +55,9 @@ pub enum Cmd
     MoreFrames,
     /// Select a thread.
     SelectThread(ThreadId),
+    /// Read the top frames of these threads (the Threads pane's rows on screen), at most
+    /// [`THREAD_FRAME_LIMIT`](super::driver::THREAD_FRAME_LIMIT) each.
+    ThreadFrames(Vec<ThreadId>),
     /// Read a page of the children of the value at `path` in the selected frame.
     Expand
     {
@@ -132,6 +135,15 @@ pub enum Update
         frames: Vec<StackFrame>,
         /// The read filled its limit, so another page may exist.
         truncated: bool,
+    },
+    /// The answer to [`Cmd::ThreadFrames`]: each asked thread's top frames, innermost first.
+    /// A thread whose stack could not be read has no frames.
+    ThreadFrames
+    {
+        /// The stop the reads belong to.
+        stop_generation: u64,
+        /// Each thread and its top frames, in the order asked.
+        frames: Vec<(ThreadId, Vec<StackFrame>)>,
     },
     /// The answer to [`Cmd::SelectFrame`]: the frame's top-level values.
     Frame

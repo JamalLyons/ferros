@@ -9,6 +9,7 @@ mod output;
 mod restore;
 mod source;
 mod stack;
+mod threads;
 mod variables;
 
 use ferros_tests::harness::{self, TestContext};

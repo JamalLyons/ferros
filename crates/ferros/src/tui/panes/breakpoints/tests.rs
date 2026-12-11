@@ -109,7 +109,8 @@ fn every_glyph_state_renders_with_its_location_detail_and_hits()
         let rows = rows_with(&screen, &format!("  {location}"));
         let row = rows
             .iter()
-            .find(|row| row.contains(glyph) && row.contains(detail))
+            // The Threads pane marks the stopped thread's row with `● bp 1` too.
+            .find(|row| row.contains(glyph) && row.contains(detail) && !row.contains(" tid "))
             .unwrap_or_else(|| panic!("no {glyph} row for {location} with {detail:?}:\n{screen}"));
         assert!(
             row.contains(&format!("{glyph}   ")) || row.contains(&format!("{glyph}  ")),

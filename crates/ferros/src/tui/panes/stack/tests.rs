@@ -74,6 +74,12 @@ fn stop_with(frames: Vec<StackFrame>) -> AppState
     state
 }
 
+/// `cmds` without the Threads pane's reads of the rows it shows.
+fn own(cmds: Vec<Cmd>) -> Vec<Cmd>
+{
+    cmds.into_iter().filter(|cmd| !matches!(cmd, Cmd::ThreadFrames(_))).collect()
+}
+
 fn screen(state: &AppState) -> String
 {
     text(&render(state, 200, 50))
@@ -228,7 +234,7 @@ fn selecting_frame_1_then_a_stop_returns_to_the_engines_frame()
         "{shown}"
     );
     assert_eq!(
-        state.update(key(KeyCode::Char('u'))),
+        own(state.update(key(KeyCode::Char('u')))),
         Vec::<Cmd>::new(),
         "no caller past the last frame"
     );
@@ -255,7 +261,7 @@ fn the_more_row_asks_for_the_frames_past_the_limit()
     state.update(key(KeyCode::Char('3')));
     state.update(key(KeyCode::Char('G')));
     assert!(screen(&state).contains("more"), "{}", screen(&state));
-    assert_eq!(state.update(key(KeyCode::Enter)), vec![Cmd::MoreFrames]);
+    assert_eq!(own(state.update(key(KeyCode::Enter))), vec![Cmd::MoreFrames]);
 
     state.update(Msg::Engine(Update::Stack {
         stop_generation: 1,
@@ -264,7 +270,7 @@ fn the_more_row_asks_for_the_frames_past_the_limit()
     }));
     state.update(key(KeyCode::Char('G')));
     assert!(!screen(&state).contains("more"), "{}", screen(&state));
-    assert_eq!(state.update(key(KeyCode::Enter)), vec![Cmd::SelectFrame(63)]);
+    assert_eq!(own(state.update(key(KeyCode::Enter))), vec![Cmd::SelectFrame(63)]);
 }
 
 #[test]

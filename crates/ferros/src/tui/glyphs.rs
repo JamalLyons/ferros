@@ -33,6 +33,8 @@ pub struct Glyphs
     pub collapsed: &'static str,
     /// A row of folded frames.
     pub folded: &'static str,
+    /// Before the first frame with source, after a thread's top frame (Threads).
+    pub caller: &'static str,
     /// A stderr line in Output.
     pub stderr: &'static str,
     /// Cut text.
@@ -67,6 +69,7 @@ pub const UNICODE: Glyphs = Glyphs {
     expanded: "▾",
     collapsed: "▸",
     folded: "┄",
+    caller: "‹",
     stderr: "!",
     ellipsis: "…",
     separator: "·",
@@ -92,6 +95,7 @@ pub const ASCII: Glyphs = Glyphs {
     expanded: "v",
     collapsed: ">",
     folded: ":",
+    caller: "<",
     stderr: "!",
     ellipsis: "~",
     separator: "-",
@@ -164,6 +168,7 @@ mod tests
             glyphs.expanded,
             glyphs.collapsed,
             glyphs.folded,
+            glyphs.caller,
             glyphs.stderr,
             glyphs.ellipsis,
             glyphs.separator,

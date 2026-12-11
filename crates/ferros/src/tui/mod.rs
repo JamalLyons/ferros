@@ -23,7 +23,7 @@
 //! test panic),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
-//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `keymap.rs` (global keys), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
+//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `keymap.rs` (global keys), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
 //! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).
 
 // Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
@@ -43,6 +43,7 @@ mod mouse;
 mod msg;
 mod pane;
 mod panes;
+mod panic_strip;
 #[cfg(test)]
 mod perf_tests;
 mod ring;

@@ -220,6 +220,51 @@ pub fn breakpoint_stop(stop_generation: u64, thread: ThreadId) -> Update
     }))
 }
 
+/// A `catch panic` stop on `thread`: `dx_demo::explode` panicked at line 166 of
+/// `src/main.rs` with `dx-demo panic: --panic`. Frames 0 and 1 are the standard library's
+/// panic path; the engine selected frame 2, the user's `explode`.
+#[must_use]
+pub fn panic_stop(stop_generation: u64, thread: ThreadId) -> Update
+{
+    let event = StopEvent::Panic {
+        thread,
+        pc: Address::from(0x2000),
+        message: Some("dx-demo panic: --panic".to_owned()),
+    };
+    let std_file = "/rustc/0000/library/core/src/panicking.rs";
+    let main = "/work/dx-demo/src/main.rs";
+    let details = StopDetails {
+        breakpoint: None,
+        pc: Some(Address::from(0x2000)),
+        position: SourcePosition {
+            function: Some("dx_demo::explode".to_owned()),
+            file: Some(main.to_owned()),
+            line: Some(166),
+        },
+    };
+    Update::Stopped(Box::new(StopSnapshot {
+        stop_generation,
+        status: status(stop_generation, &event, thread, 2),
+        event: Some(event),
+        details,
+        frames: vec![
+            frame(thread, 0, "core::panicking::panic_fmt", std_file, 75),
+            frame(thread, 1, "std::panicking::begin_panic_handler", std_file, 697),
+            frame(thread, 2, "dx_demo::explode", main, 166),
+            frame(thread, 3, "dx_demo::main", main, 236),
+            frame(thread, 4, "core::ops::function::FnOnce::call_once", std_file, 250),
+            frame(thread, 5, "std::rt::lang_start::{closure#0}", std_file, 206),
+        ],
+        selected_frame: 2,
+        nodes: vec![leaf("reason", "&str", "\"--panic\"")],
+        breakpoints: Vec::new(),
+        break_on_panic: true,
+        threads: vec![MAIN_THREAD, WORKER_THREAD],
+        selected_thread: Some(thread),
+        images: Vec::new(),
+    }))
+}
+
 /// Render `state` into a `width`×`height` `TestBackend` and return its buffer.
 #[must_use]
 pub fn render(state: &AppState, width: u16, height: u16) -> Buffer

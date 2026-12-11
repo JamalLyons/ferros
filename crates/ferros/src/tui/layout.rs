@@ -18,6 +18,11 @@
 //! state whether or not they are shown; a stop (or new output) that changes a pane nobody can
 //! see marks its tab with `•` until it is shown again. `:layout` fixes a class
 //! ([`LayoutChoice`]); a terminal under the minimum still gets the too-small screen.
+//!
+//! At a `catch panic` stop the body also holds the **panic strip** ([`LayoutState::panic_strip`],
+//! drawn by [`super::panic_strip`]): [`STRIP_ROWS`] rows between the Source row and the panes
+//! under it, or one row above the group in the narrow class. Zoomed, the pane fills the body
+//! and the strip is not shown.
 
 use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::text::{Line, Span};
@@ -29,6 +34,9 @@ use super::theme::{Role, Theme};
 
 /// The smallest terminal the panes are drawn in.
 pub const MIN: Size = Size::new(60, 16);
+
+/// Rows the framed panic strip takes: a border, the message, the place, a border.
+pub const STRIP_ROWS: u16 = 4;
 
 /// A terminal size class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +137,52 @@ impl SizeClass
             Self::TooSmall => Vec::new(),
         }
     }
+
+    /// Rows the panic strip takes in this class: one line in the narrow class, a framed
+    /// strip of [`STRIP_ROWS`] otherwise.
+    #[must_use]
+    pub const fn strip_rows(self) -> u16
+    {
+        match self {
+            Self::TooSmall => 0,
+            Self::Narrow => 1,
+            Self::Compact | Self::Medium | Self::Wide => STRIP_ROWS,
+        }
+    }
+
+    /// [`areas`](Self::areas) of `body` with the panic strip's rows taken out, and the
+    /// strip's area: between the Source row and the panes under it (above the one group in
+    /// the narrow class). No strip when the body has no room for it beside one row per slot.
+    #[must_use]
+    pub fn areas_with_strip(self, body: Rect) -> (Vec<Rect>, Option<Rect>)
+    {
+        let rows = self.strip_rows();
+        // Each slot keeps at least its frame and one row.
+        if rows == 0 || body.height < rows + 6 {
+            return (self.areas(body), None);
+        }
+        let rest = Rect {
+            height: body.height - rows,
+            ..body
+        };
+        let mut areas = self.areas(rest);
+        // The row the strip goes in: under the Source row, or the top of the narrow body.
+        let cut = match self {
+            Self::Narrow => body.y,
+            _ => areas.first().map_or(body.y, |source| source.bottom()),
+        };
+        for area in &mut areas {
+            if area.y >= cut {
+                area.y += rows;
+            }
+        }
+        let strip = Rect {
+            y: cut,
+            height: rows,
+            ..body
+        };
+        (areas, Some(strip))
+    }
 }
 
 /// The class `:layout` asks for.
@@ -173,6 +227,8 @@ pub struct LayoutState
     pub choice: LayoutChoice,
     /// Whether the focused pane fills the body (`z`).
     pub zoomed: bool,
+    /// Whether the body holds the panic strip (a `catch panic` stop is shown).
+    pub panic_strip: bool,
     /// Every pane, most recently focused first: a group not holding focus shows its first.
     recent: [PaneId; 7],
     /// Per pane: changed while hidden, not shown since.
@@ -197,6 +253,7 @@ impl LayoutState
             size: Size::new(80, 24),
             choice: LayoutChoice::Auto,
             zoomed: false,
+            panic_strip: false,
             recent: PaneId::ALL,
             changed: [false; 7],
         }
@@ -242,26 +299,42 @@ impl LayoutState
     #[must_use]
     pub fn slots(&self, class: SizeClass, body: Rect, focus: PaneId) -> Vec<Slot>
     {
+        self.body(class, body, focus).0
+    }
+
+    /// The slots of a body of `area` at `class`, as [`slots`](Self::slots), and the panic
+    /// strip's area when [`panic_strip`](Self::panic_strip) is set, the layout is not zoomed
+    /// and the body has room for it.
+    #[must_use]
+    pub fn body(&self, class: SizeClass, body: Rect, focus: PaneId) -> (Vec<Slot>, Option<Rect>)
+    {
         if class == SizeClass::TooSmall {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         if self.zoomed {
-            return vec![Slot {
+            let slot = Slot {
                 area: body,
                 panes: &[],
                 shown: focus,
-            }];
+            };
+            return (vec![slot], None);
         }
-        class
+        let (areas, strip) = if self.panic_strip {
+            class.areas_with_strip(body)
+        } else {
+            (class.areas(body), None)
+        };
+        let slots = class
             .groups()
             .iter()
-            .zip(class.areas(body))
+            .zip(areas)
             .map(|(&panes, area)| Slot {
                 area,
                 panes,
                 shown: self.shown(panes, focus),
             })
-            .collect()
+            .collect();
+        (slots, strip)
     }
 
     /// Which panes are on screen at the current size while `focus` has focus.

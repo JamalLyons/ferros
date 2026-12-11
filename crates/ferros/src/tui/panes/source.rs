@@ -559,7 +559,7 @@ impl Pane for SourcePane
 /// The directories a short path is relative to: the launched program's working directory,
 /// then the Cargo workspace above the program (`<root>/target/<profile>/<program>`). An
 /// attached program's path is the main executable in the image list.
-fn roots(model: &Model) -> Vec<PathBuf>
+pub fn roots(model: &Model) -> Vec<PathBuf>
 {
     let mut roots = Vec::new();
     let program = match model.status.as_ref().and_then(|status| status.target.as_ref()) {
@@ -589,7 +589,7 @@ fn roots(model: &Model) -> Vec<PathBuf>
 
 /// `file` for a title: `std/…` for the standard library, relative to the first of `roots`
 /// it is under, otherwise as named.
-fn display_path(file: &str, roots: &[PathBuf]) -> String
+pub fn display_path(file: &str, roots: &[PathBuf]) -> String
 {
     for marker in ["/library/std/", "/library/core/", "/library/alloc/"] {
         if let Some(at) = file.find(marker) {

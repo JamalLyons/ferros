@@ -1,0 +1,44 @@
+---
+source: crates/ferros/src/tui/state/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242   ■ STOPPED  panic   thread 1   #2 dx_demo::explode
+┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ 2 Variables ─────────────────────────────────────────────────┐
+┃ dx_demo::explode                                                                             ┃│  reason  "--panic"                                           │
+┃ at 0x0000000000001020                                                                        ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃ no source for this frame (cannot read src/main.rs)                                           ┃│                                                              │
+┃ :frame / u to a frame with source                                                            ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│&str                                                          │
+┃                                                                                              ┃└──────────────────────────────────────────────────────────────┘
+┃                                                                                              ┃┌ 3 Stack ─────────────────────────────────────────────────────┐
+┃                                                                                              ┃│▶ 2  dx_demo::explode                              main.rs:166│
+┃                                                                                              ┃│  3  dx_demo::main                                 main.rs:236│
+┃                                                                                              ┃│  ┄  2 runtime frames (Enter)                                 │
+┃                                                                                              ┃└──────────────────────────────────────────────────────────────┘
+┃                                                                                              ┃┌ 4 Threads 2 ─────────────────────────────────────────────────┐
+┃                                                                                              ┃│▶ 0  tid 4097  panic_fmt  panic                panicking.rs:75│
+┃                                                                                              ┃│  1  tid 4098  …                                              │
+┃                                                                                              ┃│                                                              │
+┃                                                                                              ┃│                                                              │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────┘
+┌ panicked ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ dx-demo panic: --panic                                                                                                                                       │
+│ at src/main.rs:166 · thread 1 · c lets the panic unwind                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ 5 Breakpoints ────────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────┐┌ 7 Console ────────────────────────────────────────┐
+│(no breakpoints: :break <file:line | function>)    ││(no output yet)                                     ││(press : to run a command)                         │
+│                                                   ││                                                    ││                                                   │
+│  catch panic: on                                  ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+│                                                   ││                                                    ││                                                   │
+└───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
+ ■ stopped: panic (catch panic is on; P turns it off)
+ j/k move  . back to stop  b/F9 breakpoint  : command  u caller frame  d callee frame  Tab next pane  1-7 jump to pane  z zoom pane  / search  ? help  q quit

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use ferros_core::{BreakpointLocation, LogicalBreakpointId, Session, StopEvent, ThreadId};
-use ferros_tests::{Fixture, fixture, harness};
+use ferros_tests::{Fixture, fixture, harness, transcript};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -160,7 +160,7 @@ fn step_runs_over_standard_library_callees_by_default()
     harness::run(|t| {
         let fixture = fixture!("step_targets");
         let mut d = t.launch(&fixture);
-        assert!(d.step_avoid_std(), "on by default");
+        assert_eq!(d.step_filter(), ferros_core::StepFilter::Std, "std by default");
         start(&mut d, &fixture, "call_format");
         let thread = thread_before_step(&d);
         d.step_into().expect("step");
@@ -177,7 +177,7 @@ fn step_enters_standard_library_callees_when_asked()
     harness::run(|t| {
         let fixture = fixture!("step_targets");
         let mut d = t.launch(&fixture);
-        d.set_step_avoid_std(false);
+        d.set_step_filter(ferros_core::StepFilter::Off);
         start(&mut d, &fixture, "call_format");
         let thread = thread_before_step(&d);
         d.step_into().expect("step");
@@ -986,5 +986,109 @@ fn next_over_a_call_logs_nested_spans_at_trace_level()
             "no event inside wait > line_stopped > run_line_to:\n{text}"
         );
         assert_eq!(line(&mut d), fixture.marker_line("after_calls"));
+    });
+}
+
+/// Run `commands` at the `(ferros)` prompt of a batch launch of `step_targets`, after a
+/// breakpoint at `marker` is hit, and return each command's reply by its command line.
+fn step_targets_replies(t: &harness::TestContext, marker: &str, commands: &[&str]) -> Vec<(String, String)>
+{
+    let fixture = fixture!("step_targets");
+    let tag = t.tag();
+    let break_at = format!("break step_targets.rs:{}", fixture.marker_line(marker));
+    let mut all = vec![break_at.as_str(), "continue"];
+    all.extend_from_slice(commands);
+    let run = transcript::launch_batch(&tag, &fixture, &[], &all);
+    assert!(run.status.success(), "status {}: {run:?}", run.status);
+    assert_eq!(harness::tagged_pids(tag.as_str()), Vec::<u32>::new());
+    run.stdout
+        .split("(ferros) ")
+        .filter_map(|reply| reply.split_once('\n'))
+        .map(|(command, rest)| (command.to_owned(), rest.to_owned()))
+        .collect()
+}
+
+/// The reply to the `nth` (0-based) `command` in `replies`.
+fn reply<'a>(replies: &'a [(String, String)], command: &str, nth: usize) -> &'a str
+{
+    replies
+        .iter()
+        .filter(|(line, _)| line == command)
+        .nth(nth)
+        .map_or_else(|| panic!("no reply {nth} to {command}: {replies:?}"), |(_, reply)| reply)
+}
+
+/// The `file:line` suffix the stop location line of a source-step reply ends with.
+fn stopped_at(reply: &str) -> &str
+{
+    reply
+        .lines()
+        .nth(1)
+        .unwrap_or_else(|| panic!("no location line in {reply:?}"))
+}
+
+/// Print the level, turn the filter off, print it again, then `step`.
+const SHOW_THEN_TURN_OFF: &[&str] = &["step-filter", "step-filter off", "step-filter", "step"];
+
+/// Issue #807: `step-filter` with no argument prints the level (`std` by default);
+/// `step-filter off` then `step` on a `format!` line stops in `core::fmt`, and
+/// `step-filter std` then `step` stops on the next user line.
+#[test]
+fn step_filter_command_chooses_whether_step_enters_std()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let replies = step_targets_replies(t, "call_format", SHOW_THEN_TURN_OFF);
+        assert_eq!(reply(&replies, "step-filter", 0), "step filter: std\n");
+        assert_eq!(reply(&replies, "step-filter off", 0), "step filter: off\n");
+        assert_eq!(reply(&replies, "step-filter", 1), "step filter: off\n");
+        let entered = stopped_at(reply(&replies, "step", 0));
+        assert!(entered.contains("core::fmt"), "{entered:?}");
+
+        let replies = step_targets_replies(t, "call_format", &["step-filter off", "step-filter std", "step"]);
+        assert_eq!(reply(&replies, "step-filter std", 0), "step filter: std\n");
+        let over = stopped_at(reply(&replies, "step", 0));
+        let after = format!("/fixtures/step_targets.rs:{}", fixture.marker_line("after_format"));
+        assert!(over.ends_with(&after), "{over:?}");
+    });
+}
+
+/// Issue #807: `step` on a call into a dependency (`rustc_demangle::demangle`) enters it
+/// at the default `std` level, and runs over it after `step-filter deps`.
+#[test]
+fn step_filter_deps_runs_over_dependency_callees()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let replies = step_targets_replies(t, "call_dependency", &["step"]);
+        let entered = stopped_at(reply(&replies, "step", 0));
+        assert!(entered.contains("rustc_demangle::"), "{entered:?}");
+
+        let replies = step_targets_replies(t, "call_dependency", &["step-filter deps", "step"]);
+        assert_eq!(reply(&replies, "step-filter deps", 0), "step filter: deps\n");
+        let over = stopped_at(reply(&replies, "step", 0));
+        let after = format!("/fixtures/step_targets.rs:{}", fixture.marker_line("after_dependency"));
+        assert!(over.ends_with(&after), "{over:?}");
+    });
+}
+
+/// Issue #807: a bad `step-filter` level is an error naming the levels, and the filter
+/// keeps its level.
+#[test]
+fn step_filter_rejects_an_unknown_level()
+{
+    let _ = transcript::ferros_bin();
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let tag = t.tag();
+        let run = transcript::launch_batch(&tag, &fixture, &[], &["step-filter all", "step-filter"]);
+        assert!(
+            run.stderr.contains("unknown step filter 'all' (use off, std or deps)"),
+            "{run:?}"
+        );
+        assert!(run.stdout.contains("step filter: std\n"), "{run:?}");
+        assert_eq!(harness::tagged_pids(tag.as_str()), Vec::<u32>::new());
     });
 }

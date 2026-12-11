@@ -28,7 +28,9 @@ use ferros_core::session::{
     BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, ProcessOwnership,
     ResolvedLocation, SessionState, SourcePosition,
 };
-use ferros_core::types::{Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
+use ferros_core::types::{
+    Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
+};
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
 #[cfg(doc)]
@@ -98,6 +100,10 @@ pub struct ControllerOptions
     /// nodes). [`Request::WithFormat`] overrides it for one request. Default
     /// [`FormatOptions::default`].
     pub format: FormatOptions,
+    /// Which callees `step` runs over, set on the session when the controller spawns
+    /// ([`Session::set_step_filter`]); [`Request::SetStepFilter`] changes it later.
+    /// Default [`StepFilter::Std`].
+    pub step_filter: StepFilter,
 }
 
 /// What a [`Controller`] does with a breakpoint edit (set, delete, enable, disable, a
@@ -133,6 +139,7 @@ impl fmt::Debug for ControllerOptions
             .field("event_wake", &self.event_wake.as_ref().map(|_| ".."))
             .field("step_edits", &self.step_edits)
             .field("format", &self.format)
+            .field("step_filter", &self.step_filter)
             .finish()
     }
 }
@@ -149,6 +156,7 @@ impl Default for ControllerOptions
             event_wake: None,
             step_edits: StepEditPolicy::Hold,
             format: FormatOptions::default(),
+            step_filter: StepFilter::Std,
         }
     }
 }
@@ -223,6 +231,14 @@ impl ControllerOptions
     pub fn format(mut self, format: FormatOptions) -> Self
     {
         self.format = format;
+        self
+    }
+
+    /// Set [`step_filter`](Self::step_filter).
+    #[must_use]
+    pub fn step_filter(mut self, filter: StepFilter) -> Self
+    {
+        self.step_filter = filter;
         self
     }
 }
@@ -647,12 +663,12 @@ pub enum Request
     /// Whether source steps keep every other thread suspended
     /// ([`Session::scheduler_locking`]). Answered with [`Response::SchedulerLocking`].
     SchedulerLocking,
-    /// Run over standard-library callees on `step`, or enter them
-    /// ([`Session::set_step_avoid_std`]). Answered with [`Response::Done`].
-    SetStepAvoidStd(bool),
-    /// Whether `step` runs over standard-library callees
-    /// ([`Session::step_avoid_std`]). Answered with [`Response::StepAvoidStd`].
-    StepAvoidStd,
+    /// Choose which callees `step` runs over ([`Session::set_step_filter`]). Answered
+    /// with [`Response::Done`].
+    SetStepFilter(StepFilter),
+    /// Which callees `step` runs over ([`Session::step_filter`]). Answered with
+    /// [`Response::StepFilter`].
+    StepFilter,
     /// The symbols at an address ([`Session::symbolicate`]). Answered with
     /// [`Response::Symbolication`].
     Symbolicate(Address),
@@ -909,8 +925,8 @@ pub enum Response
     MemoryRegions(Vec<MemoryRegion>),
     /// Whether source steps keep every other thread suspended.
     SchedulerLocking(bool),
-    /// Whether `step` runs over standard-library callees.
-    StepAvoidStd(bool),
+    /// Which callees `step` runs over.
+    StepFilter(StepFilter),
     /// The symbols at an address, or `None` when no loaded image has any there.
     Symbolication(Option<Symbolication>),
     /// The function and source line of an address.

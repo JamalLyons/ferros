@@ -279,6 +279,14 @@ fn every_response_type()
             r#"{"panic":true}"#.into(),
         ),
         (
+            "step-filter",
+            ResponseData::StepFilter(crate::payloads::StepFilter {
+                step_filter: crate::payloads::StepFilterLevel::Deps,
+            }),
+            "step_filter",
+            r#"{"step_filter":"deps"}"#.into(),
+        ),
+        (
             "registers",
             ResponseData::Registers(RegisterSet {
                 thread_id: 5,
@@ -405,7 +413,7 @@ fn every_response_type()
         ),
     ];
     let tags: std::collections::HashSet<_> = cases.iter().map(|case| case.2).collect();
-    assert_eq!(tags.len(), 21, "one case per ResponseData variant");
+    assert_eq!(tags.len(), 22, "one case per ResponseData variant");
     for (command, data, type_name, json) in cases {
         golden(
             &Response::new(Some(RequestId::Number(1)), command, data),

@@ -23,7 +23,9 @@ use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{
     BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, ResolvedLocation, Session, SourcePosition,
 };
-use ferros_core::types::{Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, ThreadId};
+use ferros_core::types::{
+    Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
+};
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
 use crate::{
@@ -964,26 +966,26 @@ impl Requester
         }
     }
 
-    /// Run over standard-library callees on `step`, or enter them
-    /// ([`Request::SetStepAvoidStd`]).
+    /// Choose which callees `step` runs over: none, the standard library (the default),
+    /// or the standard library and dependencies ([`Request::SetStepFilter`]).
     ///
     /// # Errors
     ///
     /// [`DebuggerError::ControllerStopped`] when the worker has ended.
-    pub fn set_step_avoid_std(&self, on: bool) -> Result<()>
+    pub fn set_step_filter(&self, filter: StepFilter) -> Result<()>
     {
-        self.done(Request::SetStepAvoidStd(on))
+        self.done(Request::SetStepFilter(filter))
     }
 
-    /// Whether `step` runs over standard-library callees ([`Request::StepAvoidStd`]).
+    /// Which callees `step` runs over ([`Request::StepFilter`]).
     ///
     /// # Errors
     ///
     /// [`DebuggerError::ControllerStopped`] when the worker has ended.
-    pub fn step_avoid_std(&self) -> Result<bool>
+    pub fn step_filter(&self) -> Result<StepFilter>
     {
-        match self.request(Request::StepAvoidStd)? {
-            Response::StepAvoidStd(on) => Ok(on),
+        match self.request(Request::StepFilter)? {
+            Response::StepFilter(filter) => Ok(filter),
             other => Err(unexpected(&other)),
         }
     }

@@ -548,6 +548,7 @@ pub ferros_protocol::envelope::ResponseData::Print(ferros_protocol::payloads::Pr
 pub ferros_protocol::envelope::ResponseData::Quit(ferros_protocol::payloads::Quit)
 pub ferros_protocol::envelope::ResponseData::Registers(ferros_protocol::payloads::RegisterSet)
 pub ferros_protocol::envelope::ResponseData::Status(ferros_protocol::payloads::Status)
+pub ferros_protocol::envelope::ResponseData::StepFilter(ferros_protocol::payloads::StepFilter)
 pub ferros_protocol::envelope::ResponseData::Stop(ferros_protocol::stop::Stop)
 pub ferros_protocol::envelope::ResponseData::ThreadSelected(ferros_protocol::payloads::ThreadSelected)
 pub ferros_protocol::envelope::ResponseData::ThreadsList(ferros_protocol::payloads::ThreadsList)
@@ -804,6 +805,14 @@ pub ferros_protocol::payloads::State::Running
 pub ferros_protocol::payloads::State::Stopped
 impl core::convert::From<ferros_core::session::SessionState> for ferros_protocol::payloads::State
 pub fn ferros_protocol::payloads::State::from(ferros_core::session::SessionState) -> Self
+pub enum ferros_protocol::payloads::StepFilterLevel
+pub ferros_protocol::payloads::StepFilterLevel::Deps
+pub ferros_protocol::payloads::StepFilterLevel::Off
+pub ferros_protocol::payloads::StepFilterLevel::Std
+impl core::convert::From<ferros_core::types::origin::StepFilter> for ferros_protocol::payloads::StepFilterLevel
+pub fn ferros_protocol::payloads::StepFilterLevel::from(ferros_core::types::origin::StepFilter) -> Self
+impl core::convert::From<ferros_protocol::payloads::StepFilterLevel> for ferros_core::types::origin::StepFilter
+pub fn ferros_core::types::origin::StepFilter::from(ferros_protocol::payloads::StepFilterLevel) -> Self
 pub struct ferros_protocol::payloads::Backtrace
 pub ferros_protocol::payloads::Backtrace::frames: alloc::vec::Vec<ferros_protocol::frame::Frame>
 pub ferros_protocol::payloads::Backtrace::thread_id: u64
@@ -930,6 +939,8 @@ pub ferros_protocol::payloads::Status::selected_thread: core::option::Option<u64
 pub ferros_protocol::payloads::Status::state: ferros_protocol::payloads::State
 impl core::convert::From<&ferros_controller::types::Status> for ferros_protocol::payloads::Status
 pub fn ferros_protocol::payloads::Status::from(&ferros_controller::types::Status) -> Self
+pub struct ferros_protocol::payloads::StepFilter
+pub ferros_protocol::payloads::StepFilter::step_filter: ferros_protocol::payloads::StepFilterLevel
 pub struct ferros_protocol::payloads::ThreadEntry
 pub ferros_protocol::payloads::ThreadEntry::index: usize
 pub ferros_protocol::payloads::ThreadEntry::selected: bool
@@ -1161,6 +1172,7 @@ pub ferros_protocol::ResponseData::Print(ferros_protocol::payloads::Print)
 pub ferros_protocol::ResponseData::Quit(ferros_protocol::payloads::Quit)
 pub ferros_protocol::ResponseData::Registers(ferros_protocol::payloads::RegisterSet)
 pub ferros_protocol::ResponseData::Status(ferros_protocol::payloads::Status)
+pub ferros_protocol::ResponseData::StepFilter(ferros_protocol::payloads::StepFilter)
 pub ferros_protocol::ResponseData::Stop(ferros_protocol::stop::Stop)
 pub ferros_protocol::ResponseData::ThreadSelected(ferros_protocol::payloads::ThreadSelected)
 pub ferros_protocol::ResponseData::ThreadsList(ferros_protocol::payloads::ThreadsList)

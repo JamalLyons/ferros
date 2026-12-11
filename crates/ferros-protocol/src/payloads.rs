@@ -406,6 +406,51 @@ pub struct Catch
     pub panic: bool,
 }
 
+/// Which callees `step` runs over instead of entering (`step_filter` of `step-filter`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepFilterLevel
+{
+    /// Enter every callee with line information.
+    Off,
+    /// Run over the Rust standard library (`std`, `core`, `alloc`). The default.
+    Std,
+    /// Run over the standard library and dependencies.
+    Deps,
+}
+
+impl From<ferros_core::StepFilter> for StepFilterLevel
+{
+    fn from(filter: ferros_core::StepFilter) -> Self
+    {
+        match filter {
+            ferros_core::StepFilter::Off => Self::Off,
+            ferros_core::StepFilter::Std => Self::Std,
+            ferros_core::StepFilter::Deps => Self::Deps,
+        }
+    }
+}
+
+impl From<StepFilterLevel> for ferros_core::StepFilter
+{
+    fn from(level: StepFilterLevel) -> Self
+    {
+        match level {
+            StepFilterLevel::Off => Self::Off,
+            StepFilterLevel::Std => Self::Std,
+            StepFilterLevel::Deps => Self::Deps,
+        }
+    }
+}
+
+/// The step filter (`step-filter`): its level after the command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepFilter
+{
+    /// Which callees `step` runs over.
+    pub step_filter: StepFilterLevel,
+}
+
 impl From<&[ferros_core::LogicalBreakpoint]> for BreakpointsList
 {
     fn from(breakpoints: &[ferros_core::LogicalBreakpoint]) -> Self

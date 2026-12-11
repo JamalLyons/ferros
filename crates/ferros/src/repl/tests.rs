@@ -871,6 +871,19 @@ fn every_command_returns_its_structured_payload()
     assert!(matches!(ok(run("catch")), Data::Catch(catch) if !catch.panic));
     assert!(matches!(ok(run("catch panic")), Data::Catch(catch) if catch.panic));
     assert!(matches!(ok(run("catch panic off")), Data::Catch(catch) if !catch.panic));
+    let level = |data| match data {
+        Data::StepFilter(filter) => filter.step_filter,
+        other => panic!("not a step filter: {other:?}"),
+    };
+    assert_eq!(level(ok(run("step-filter"))), ferros_protocol::payloads::StepFilterLevel::Std);
+    assert_eq!(
+        level(ok(run("step-filter deps"))),
+        ferros_protocol::payloads::StepFilterLevel::Deps
+    );
+    assert_eq!(
+        run("step-filter all").map_err(|error| error.0.code),
+        Err(ErrorCode::InvalidArgument)
+    );
     assert_eq!(
         run("delete 1").map_err(|error| error.0.code),
         Err(ErrorCode::BreakpointNotFound)

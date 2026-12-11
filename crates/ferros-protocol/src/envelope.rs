@@ -15,7 +15,7 @@ use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
     FrameSelected, Globals, Help, ImagesList, Locals, Log, Memory, Output, OutputDropped, Print, Quit, RegisterSet, Started,
-    Status, ThreadSelected, ThreadsList, ValueChildrenPage,
+    Status, StepFilter, ThreadSelected, ThreadsList, ValueChildrenPage,
 };
 use crate::stop::Stop;
 
@@ -182,6 +182,8 @@ pub enum ResponseData
     BreakpointsList(BreakpointsList),
     /// Catchpoint settings.
     Catch(Catch),
+    /// The step filter.
+    StepFilter(StepFilter),
     /// A thread's registers.
     Registers(RegisterSet),
     /// Bytes read.

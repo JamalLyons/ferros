@@ -189,6 +189,7 @@
 //! - Frames, registers and memory: `StackFrame`, `StackTrace`, `FrameId`, `FrameKind`, `FrameOrigin`,
 //!   `FrameRegisters`, `Registers`, `Architecture`, `Address`, `MemoryPermissions`,
 //!   `MemoryRegion`, `MemoryRegionId`.
+//! - Stepping: `StepFilter` ([`Request::SetStepFilter`]).
 //! - Symbols ([`Request::Symbolicate`]): `Symbolication`, `SymbolFrame`.
 //! - Images: `LoadedImage`, `ImageRole`, `BuildIdentity`.
 //! - Values: `Path`, `PathError`, `ValueHandle`, `ValueNode`, `ValueChildren`, `ChildKind`,
@@ -238,7 +239,8 @@ pub use ferros_core::{
     FrameRegisters, HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId,
     LogpointMessage, MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId, Path, PathError, ProcessGroup, ProcessId,
     ProcessOwnership, Registers, ResolvedLocation, Result, Session, SessionState, SourcePosition, StackFrame, StackTrace,
-    StdioSpec, StopEvent, SymbolFrame, Symbolication, ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode,
+    StdioSpec, StepFilter, StopEvent, SymbolFrame, Symbolication, ThreadId, ValueChildren, ValueCondition, ValueHandle,
+    ValueNode,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

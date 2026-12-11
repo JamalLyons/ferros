@@ -19,6 +19,10 @@
 //! `after_format`): the call enters standard-library code with line information
 //! (`core::fmt::rt::Argument::new_display`, `alloc::fmt::format`), which `step` runs over
 //! by default (issue #782).
+//!
+//! `demangle` calls `rustc_demangle::demangle`, a dependency's function with line
+//! information under Cargo's registry checkout (marker `call_dependency`, next line
+//! `after_dependency`): `step` enters it unless the step filter is `deps` (issue #807).
 
 trait Bump
 {
@@ -92,6 +96,14 @@ fn describe(name: &str) -> usize
     std::hint::black_box(label.len()) // BREAK: after_format
 }
 
+#[cfg(target_os = "macos")]
+#[inline(never)]
+fn demangle(symbol: &str) -> usize
+{
+    let name = rustc_demangle::demangle(symbol); // BREAK: call_dependency
+    std::hint::black_box(name.to_string().len()) // BREAK: after_dependency
+}
+
 fn main()
 {
     let mut open = Gate::<'<'>(1);
@@ -100,4 +112,6 @@ fn main()
     println!("step targets: {a} {b}");
     with_owner();
     describe("ferros");
+    #[cfg(target_os = "macos")]
+    demangle("_ZN6ferros4stepE");
 }

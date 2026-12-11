@@ -39,9 +39,9 @@ stopped: step at 0x10044cc6c (thread 3331)
 (ferros) locals
 seed: u64 = 40
 result: u64 = 41
-point: my_app::Point = my_app::Point { x: 3, y: -4 }
-numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3)
-ages: std::collections::hash::map::HashMap<&str, i32, ...> = {"ada": 36}
+point: my_app::Point = my_app::Point { x: 3, y: -4 } #1
+numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3) #2
+ages: std::collections::hash::map::HashMap<&str, i32, ...> = {"ada": 36} #3
 (ferros) print ages["ada"]
 ages["ada"]: i32 = 36
 ```

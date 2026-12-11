@@ -215,12 +215,15 @@ Now `locals` shows `main`'s variables, each formatted according to its Rust type
 ```text
 seed: u64 = 40
 result: u64 = 41
-point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 }
-pair: (u64, &str) = (40, "two")
-numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3)
-ages: std::collections::hash::map::HashMap<&str, i32, std::hash::random::RandomState, alloc::alloc::Global> = {"ada": 36}
-boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1
+point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 } #1
+pair: (u64, &str) = (40, "two") #2
+numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3) #3
+ages: std::collections::hash::map::HashMap<&str, i32, std::hash::random::RandomState, alloc::alloc::Global> = {"ada": 36} #4
+boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1 #5
 ```
+
+A value with fields or elements ends in `#<handle>`, which `expand_value` takes to list
+them a page at a time (see [Inspecting values](/docs/values/#expand_value)).
 
 `print <path>` shows a single value, or a value inside one:
 

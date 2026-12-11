@@ -15,7 +15,7 @@ use ferros_protocol::payloads::{
 };
 use ferros_protocol::{
     Breakpoint, BreakpointLocation, BreakpointSite, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
-    StopReason,
+    StopReason, Variable,
 };
 
 /// Bytes shown by `memory` when no length is given.
@@ -83,7 +83,7 @@ impl Text<'_>
             ResponseData::Globals(globals) => self::globals(&mut text, globals),
             ResponseData::ValueChildren(page) => {
                 for child in &page.children {
-                    variable_line(&mut text, &child.name, child.type_name.as_deref(), &child.value);
+                    variable_line(&mut text, &child.name, child);
                 }
             }
             // `ResponseData` is `#[non_exhaustive]`; a payload this build cannot render
@@ -584,10 +584,22 @@ fn help(text: &mut String, help: &Help)
     }
 }
 
-/// `<name>: <type> = <value>`, `?` for an unknown type.
-fn variable_line(text: &mut String, name: &str, type_name: Option<&str>, value: &str)
+/// `<name>: <type> = <value>`, `?` for an unknown type, then ` #<handle>` when the value
+/// has children `expand_value <handle>` can page through.
+fn variable_line(text: &mut String, name: &str, variable: &Variable)
 {
-    line(text, format_args!("{name}: {} = {value}", type_name.unwrap_or("?")));
+    let _ = write!(text, "{name}: {}", variable.type_name.as_deref().unwrap_or("?"));
+    let _ = write!(text, " = {}", variable.value);
+    push_handle(text, variable);
+    text.push('\n');
+}
+
+/// ` #<handle>` for a value with an `expand_value` handle; nothing for a leaf.
+fn push_handle(text: &mut String, variable: &Variable)
+{
+    if let Some(handle) = variable.children_handle {
+        let _ = write!(text, " #{handle}");
+    }
 }
 
 /// `locals`: one line per variable.
@@ -597,7 +609,7 @@ fn locals(text: &mut String, locals: &Locals)
         text.push_str("No variables in scope.\n");
     }
     for variable in &locals.variables {
-        variable_line(text, &variable.name, variable.type_name.as_deref(), &variable.value);
+        variable_line(text, &variable.name, variable);
     }
 }
 
@@ -611,10 +623,11 @@ fn print(text: &mut String, print: &Print)
         Some(name) => format!("{} (static {name})", print.path),
         None => print.path.clone(),
     };
-    variable_line(text, &name, variable.type_name.as_deref(), &variable.value);
+    variable_line(text, &name, variable);
 }
 
-/// `globals`: `<name>: <type> = <value> @ <address>`, the address padded to 16 digits.
+/// `globals`: `<name>: <type> = <value> @ <address>`, the address padded to 16 digits,
+/// then ` #<handle>` as [`variable_line`] adds it.
 fn globals(text: &mut String, globals: &Globals)
 {
     if globals.statics.is_empty() {
@@ -631,6 +644,7 @@ fn globals(text: &mut String, globals: &Globals)
         if let Some(address) = found.address {
             let _ = write!(text, " @ {:#018x}", address.0);
         }
+        push_handle(text, variable);
         text.push('\n');
     }
 }

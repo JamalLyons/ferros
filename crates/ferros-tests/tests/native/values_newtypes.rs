@@ -30,7 +30,7 @@ fn print_shows_newtypes_as_their_inner_value()
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(prints.iter().map(String::as_str));
         commands.push("quit");
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         let mismatches: Vec<_> = SAMPLES
             .iter()

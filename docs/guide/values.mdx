@@ -42,13 +42,13 @@ From the [walkthrough](/docs/walkthrough/), in `main`:
 
 ```text
 seed: u64 = 40
-point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 }
-pair: (u64, &str) = (40, "two")
-numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3)
-boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1
+point: ferros_walkthrough::Point = ferros_walkthrough::Point { x: 3, y: -4 } #1
+pair: (u64, &str) = (40, "two") #2
+numbers: alloc::vec::Vec<i32, alloc::alloc::Global> = [10, 20, 30] (len: 3, capacity: 3) #3
+boxed: alloc::boxed::Box<i32, alloc::alloc::Global> = -1 #4
 ```
 
-An inlined frame sees only its inlined function's variables. A variable in a nested block appears only while the pc is inside that block.
+A value with fields, elements, or a pointee ends in `#<handle>`; see [expand_value](#expand_value). An inlined frame sees only its inlined function's variables. A variable in a nested block appears only while the pc is inside that block.
 
 ## print
 
@@ -109,7 +109,19 @@ Function calls and operators are not supported in `print`. There is no `expr` co
 <name>: <type> = <value> @ <address>
 ```
 
-The address is the static's runtime address in the loaded image. With a filter, only statics whose qualified name contains it are listed, such as a crate or module name. Thread-locals are not listed. `print <name>` shows one static.
+As with `locals`, a static with children ends in `#<handle>`. The address is the static's runtime address in the loaded image. With a filter, only statics whose qualified name contains it are listed, such as a crate or module name. Thread-locals are not listed. `print <name>` shows one static.
+
+## expand_value
+
+`expand_value <handle> [start [count]]` lists a page of the children of the value whose line ended in `#<handle>`, one per line, each with its own `#<handle>` when it has children. `start` defaults to 0 and `count` to 4096, so it reaches elements past the 16 that `locals` and `print` show:
+
+```text
+(ferros) expand_value 3 1 2
+[1]: i32 = 20
+[2]: i32 = 30
+```
+
+`locals`, `print`, `globals`, and `expand_value` each hand out new handles. Handles expire when the program resumes or its memory or registers change; an expired one is an error. JSON clients read the same number from `children_handle`.
 
 ## How values are formatted
 

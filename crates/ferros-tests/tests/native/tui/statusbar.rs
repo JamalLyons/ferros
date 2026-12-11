@@ -25,7 +25,7 @@ fn after_attach_the_status_bar_says_stopped_attached_never_at_entry()
         assert!(bar.contains("loop_counter"), "the program is named: {bar:?}");
         assert!(!bar.contains("at entry"), "{bar:?}");
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

@@ -44,7 +44,8 @@
 //! `Ctrl-Z` (or `SIGTSTP`) interrupts a program that may be running, waits for its stop, and
 //! then asks the loop to suspend ([`Flow::suspend`]). `q` asks
 //! [`KILL_PROMPT`](super::actions::run::KILL_PROMPT) first when quitting would kill a
-//! launched program that is alive.
+//! launched program that is alive, and [`DETACH_PROMPT`](super::actions::attach::DETACH_PROMPT)
+//! for an attached process.
 //!
 //! Run control (`c`, `n`, `s`, `f`, `i`, `r`) is decided in [`super::actions::run`]: a resume
 //! or relaunch sent and not yet answered is [`AppState::pending`], and while it is a run key
@@ -204,7 +205,8 @@ pub struct AppState
     /// When `Ctrl-C` last showed [`QUIT_HINT`] at a stop.
     pub last_ctrl_c: Option<Instant>,
     /// A question on the message line ([`QUIT_PROMPT`], [`run::KILL_PROMPT`],
-    /// [`run::RELAUNCH_PROMPT`]): `y` does it, any other key closes it.
+    /// [`run::RELAUNCH_PROMPT`], [`DETACH_PROMPT`](super::actions::attach::DETACH_PROMPT)):
+    /// `y` does it, any other key closes it.
     pub confirm: Option<Confirm>,
     /// A resume or relaunch sent to the driver and not answered yet.
     pub pending: Option<Pending>,
@@ -468,7 +470,7 @@ impl AppState
                 return Vec::new();
             }
             return match confirm {
-                Confirm::Quit => self.quit_now(),
+                Confirm::Quit | Confirm::Detach => self.quit_now(),
                 Confirm::Relaunch => self.send_run(Cmd::Relaunch, Pending::Relaunch),
             };
         }

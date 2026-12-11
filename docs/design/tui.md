@@ -337,7 +337,7 @@ Single letters follow gdb's SingleKey mode and lldb's `gui`. F-keys follow VS Co
 | `P` | | toggle catch panic | `catch panic on|off` |
 | `:` | | command line (any REPL command) | — |
 | `?` | | help overlay; `?` in a pane opens that pane's keys | `help` |
-| `q` | | quit (confirm when it would kill a launched program; detach for attach) | `quit` |
+| `q` | | quit (confirm when it would kill a launched program, or detach and leave an attached one running) | `quit` |
 | `Ctrl-L` | | redraw | — |
 
 `k` stays a movement key (vim up), so kill is `:kill` only: destructive actions never sit on a single letter next to movement keys.

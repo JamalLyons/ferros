@@ -970,7 +970,7 @@ fn r_relaunches_after_an_exit_and_asks_first_while_the_program_lives()
 }
 
 #[test]
-fn q_quits_at_once_after_an_exit_or_from_an_attach()
+fn q_quits_at_once_after_an_exit_and_asks_before_detaching_an_attach()
 {
     let mut state = stopped();
     state.update(Msg::Engine(Update::Exited(StopEvent::Exited { code: 0 })));
@@ -982,9 +982,11 @@ fn q_quits_at_once_after_an_exit_or_from_an_attach()
     };
     snapshot.status.ownership = Some(ferros_controller::ProcessOwnership::Attached);
     attached.update(Msg::Engine(Update::Stopped(snapshot)));
+    assert_eq!(attached.update(key(KeyCode::Char('q'))), Vec::<Cmd>::new(), "q asks first");
+    assert_eq!(attached.confirm, Some(Confirm::Detach));
     assert_eq!(
-        attached.update(key(KeyCode::Char('q'))),
-        vec![Cmd::Quit],
-        "q detaches an attach"
+        attached.message,
+        Some(Message::info(crate::tui::actions::attach::DETACH_PROMPT))
     );
+    assert_eq!(attached.update(key(KeyCode::Char('y'))), vec![Cmd::Quit], "y detaches");
 }

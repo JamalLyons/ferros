@@ -25,4 +25,4 @@ expression: screen
 |usize                                 ||                                      |
 +======================================++--------------------------------------+
  error: the controller stopped
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ct
+ j/k move  l/h expand / collapse  Enter toggle  b/F9 breakpoint  ? help  q quit

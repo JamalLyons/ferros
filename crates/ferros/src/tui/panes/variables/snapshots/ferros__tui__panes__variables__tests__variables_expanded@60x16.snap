@@ -17,4 +17,4 @@ expression: screen
 ┃[u8; 1000]                                                ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pa
+ j/k move  l/h expand / collapse  : command  ? help  q quit

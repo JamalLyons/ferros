@@ -25,4 +25,4 @@ expression: screen
 │                                      ││                                      │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
  launched process 4242
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ct
+ Ctrl-C interrupt  b/F9 breakpoint  : command  j/k move  ? help  q quit

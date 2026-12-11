@@ -1,0 +1,20 @@
+---
+source: crates/ferros/src/tui/help/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thre
+┏ [1 Src] 2 Var 3 Stk 4 Thr• 5 Bp• 6 Out 7 Con ━━━━━━━━━━━━┓
+┃ dx_d┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓      ┃
+┃ at 0┃Source                  Other                ┃      ┃
+┃     ┃ j/k   move              Ctrl-C  interrupt   ┃      ┃
+┃ no s┃ .     back to stop      :       command     ┃      ┃
+┃ :fra┃ b/F9  breakpoint        ?       help        ┃      ┃
+┃     ┃                         Esc     back out    ┃      ┃
+┃     ┃Navigate                 Ctrl-L  redraw      ┃      ┃
+┃     ┃ Tab    next pane        Ctrl-Z  suspend     ┃      ┃
+┃     ┃ S-Tab  previous pane    q       quit        ┃      ┃
+┃     ┃ 1-7    jump to pane                         ┃      ┃
+┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓9 Esc closes ┛      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+ ↑↓ scroll  Esc back out  q quit

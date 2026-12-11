@@ -22,16 +22,18 @@
 //! test panic),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
-//! `keymap.rs` (global keys), `search.rs` (`/` search), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
+//! `cmdline.rs` (the `:` line editor, history and completion), `keymap.rs` (global keys), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
 //! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).
 
 // Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
 // this lint (a known false positive; `ferros-protocol` allows it crate-wide for the same reason).
 #![allow(clippy::large_stack_arrays)]
 
+mod cmdline;
 mod driver;
 mod glyphs;
 mod gutter;
+mod help;
 mod input;
 mod keymap;
 mod layout;
@@ -56,6 +58,7 @@ use std::io::{self, Write as _};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use self::cmdline::History;
 use self::driver::Driver;
 use self::glyphs::Glyphs;
 use self::input::InputThread;
@@ -109,7 +112,10 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, look: Look) 
             return false;
         }
     };
-    let app = AppState::new(started).styled(theme, glyphs).with_mouse(!look.no_mouse);
+    let app = AppState::new(started)
+        .styled(theme, glyphs)
+        .with_mouse(!look.no_mouse)
+        .with_history(History::from_env());
     let mut ok = match ui(tx, &rx, &driver, app) {
         Ok(()) => true,
         Err(error) => {
@@ -176,7 +182,13 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
     let mut clock = FrameClock::default();
     let test_panic = signals::test_panic_from_env();
     loop {
-        let msg = match clock.wait(Instant::now()) {
+        // A command error shown long enough goes away; `due` is when the next one does.
+        let now = Instant::now();
+        let due = app.tick(now);
+        if app.take_flow().redraw {
+            clock.dirty();
+        }
+        let msg = match clock.wait(now) {
             Some(wait) if wait.is_zero() => {
                 tui.terminal().draw(|frame| app.draw(frame))?;
                 clock.drawn(Instant::now());
@@ -197,9 +209,16 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             },
-            None => match rx.recv() {
-                Ok(msg) => msg,
-                Err(_) => return Ok(()),
+            None => match due {
+                Some(due) => match rx.recv_timeout(due.saturating_duration_since(now)) {
+                    Ok(msg) => msg,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                },
+                None => match rx.recv() {
+                    Ok(msg) => msg,
+                    Err(_) => return Ok(()),
+                },
             },
         };
         for cmd in app.update(msg) {

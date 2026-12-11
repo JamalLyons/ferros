@@ -4,6 +4,10 @@
 //! first when it is taking text (a search box); otherwise the global keys below win, and
 //! every other key goes to the focused pane. Run-control keys (`c`, `n`, `s` …) are added
 //! here by their own task.
+//!
+//! The help overlay and the hints line ([`super::help`]) are built from [`SECTIONS`] and
+//! [`help`], whose `match` has an arm per [`Action`]: a new action does not compile until it
+//! has a help line, and a test checks that every key [`global`] binds is in a section.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -40,6 +44,8 @@ pub enum Action
     /// Toggle a breakpoint on the Source cursor line, or the selected frame's line when
     /// Source shows no file (`b`, `F9`).
     ToggleBreakpoint,
+    /// Open or close the help overlay (`?`).
+    Help,
     /// Open the command line (`:`).
     CommandLine,
     /// Open the search line for the focused pane (`/`).
@@ -60,45 +66,77 @@ pub enum Route
     Pane,
 }
 
-/// The global keys, for the help overlay and the hints line.
-pub const HELP: &[Help] = &[
-    Help {
-        keys: "Tab/S-Tab",
-        action: "next / previous pane",
+/// A titled group of global keys in the help overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Section
+{
+    /// The group's title (`Navigate`).
+    pub title: &'static str,
+    /// Its actions, in overlay order. [`Action::Focus`] stands for every pane number.
+    pub actions: &'static [Action],
+}
+
+/// Every global action, grouped as the help overlay shows them.
+pub const SECTIONS: &[Section] = &[
+    Section {
+        title: "Navigate",
+        actions: &[
+            Action::FocusNext,
+            Action::FocusPrevious,
+            Action::Focus(PaneId::Source),
+            Action::Zoom,
+            Action::Caller,
+            Action::Callee,
+        ],
     },
-    Help {
-        keys: "1-7",
-        action: "jump to pane",
+    Section {
+        title: "Breakpoints",
+        actions: &[Action::ToggleBreakpoint, Action::CatchPanic],
     },
-    Help {
-        keys: "z",
-        action: "zoom pane",
+    Section {
+        title: "Other",
+        actions: &[
+            Action::Interrupt,
+            Action::CommandLine,
+            Action::Help,
+            Action::Back,
+            Action::Redraw,
+            Action::Suspend,
+            Action::Quit,
+        ],
     },
-    Help {
-        keys: "Esc",
-        action: "back out",
-    },
-    Help {
-        keys: "Ctrl-L",
-        action: "redraw",
-    },
-    Help {
-        keys: "q",
-        action: "quit",
-    },
-    Help {
-        keys: "u/d",
-        action: "caller / callee",
-    },
-    Help {
-        keys: "/",
-        action: "search",
-    },
-    Help {
-        keys: "]/[",
-        action: "match",
+    Section {
+        title: "Search",
+        actions: &[Action::Search, Action::NextMatch, Action::PreviousMatch],
     },
 ];
+
+/// The keys and description of `action`, for the help overlay and the hints line.
+#[must_use]
+pub const fn help(action: Action) -> Help
+{
+    let (keys, action) = match action {
+        Action::FocusNext => ("Tab", "next pane"),
+        Action::FocusPrevious => ("S-Tab", "previous pane"),
+        Action::Focus(_) => ("1-7", "jump to pane"),
+        Action::Back => ("Esc", "back out"),
+        Action::Zoom => ("z", "zoom pane"),
+        Action::Quit => ("q", "quit"),
+        Action::Caller => ("u", "caller frame"),
+        Action::Callee => ("d", "callee frame"),
+        Action::Redraw => ("Ctrl-L", "redraw"),
+        Action::Interrupt => ("Ctrl-C", "interrupt"),
+        Action::Suspend => ("Ctrl-Z", "suspend"),
+        Action::CatchPanic => ("P", "catch panic"),
+        Action::ToggleBreakpoint => ("b/F9", "breakpoint"),
+        Action::Help => ("?", "help"),
+        Action::CommandLine => (":", "command"),
+        Action::Search => ("/", "search"),
+        Action::NextMatch => ("]", "next match"),
+        Action::PreviousMatch => ("[", "previous match"),
+    };
+    Help { keys, action }
+}
 
 /// The global action of `key`, if it has one.
 #[must_use]
@@ -121,6 +159,7 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('d') => Some(Action::Callee),
         KeyCode::Char('P') => Some(Action::CatchPanic),
         KeyCode::Char('b') => Some(Action::ToggleBreakpoint),
+        KeyCode::Char('?') => Some(Action::Help),
         KeyCode::Char(':') => Some(Action::CommandLine),
         KeyCode::Char('/') => Some(Action::Search),
         KeyCode::Char(']') => Some(Action::NextMatch),
@@ -174,6 +213,7 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('P'), KeyModifiers::SHIFT)), Some(Action::CatchPanic));
         assert_eq!(global(key(KeyCode::Char('b'), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::F(9), none)), Some(Action::ToggleBreakpoint));
+        assert_eq!(global(key(KeyCode::Char('?'), KeyModifiers::SHIFT)), Some(Action::Help));
         assert_eq!(global(key(KeyCode::Char(':'), none)), Some(Action::CommandLine));
         assert_eq!(global(key(KeyCode::Char('/'), none)), Some(Action::Search));
         assert_eq!(global(key(KeyCode::Char(']'), none)), Some(Action::NextMatch));

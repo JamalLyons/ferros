@@ -20,6 +20,11 @@
 //!   selection and every pane's own state stay. Below the minimum size only `q`, `Ctrl-C`,
 //!   `Ctrl-L` and `Ctrl-Z` act.
 //!
+//! `:` opens the command line on the message line ([`AppState::command_line`]): it takes every
+//! key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z`; `Enter` sends the line to the driver as
+//! [`Cmd::RunCommand`], whose text the Console pane shows, and `Esc` cancels it. `:quit`
+//! quits as `q` does. A failed command's error is also shown on the message line.
+//!
 //! Exit paths (`docs/design/tui.md`, "Terminal restore"): `Ctrl-C` never ends ferros. It
 //! interrupts a program that may be running; at a stop it shows [`QUIT_HINT`], and a second
 //! one within [`DOUBLE_CTRL_C`] asks [`QUIT_PROMPT`]. `SIGTERM` and `SIGHUP` quit as `q` does.
@@ -45,6 +50,7 @@ use super::mouse::{self, Mouse};
 use super::msg::{Cmd, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::breakpoints::BreakpointsPane;
+use super::panes::console::ConsolePane;
 use super::panes::output::OutputPane;
 use super::panes::source::SourcePane;
 use super::panes::stack::StackPane;
@@ -149,6 +155,8 @@ pub struct AppState
     pub confirm_quit: bool,
     /// A `Ctrl-Z` waits for the program's stop before suspending.
     pub suspend_pending: bool,
+    /// The `:` line being typed, when it is open.
+    pub command_line: Option<String>,
     /// Mouse capture is wanted: on by default, off with `--no-mouse` or `:mouse off`. The
     /// event loop turns the terminal's capture on or off to match.
     pub mouse: bool,
@@ -165,6 +173,7 @@ impl AppState
             model: Model::default(),
             panes: Panes::placeholders()
                 .with(Box::new(BreakpointsPane::new()))
+                .with(Box::new(ConsolePane::new()))
                 .with(Box::new(OutputPane::new()))
                 .with(Box::new(SourcePane::new()))
                 .with(Box::new(StackPane::new()))
@@ -180,6 +189,7 @@ impl AppState
             last_ctrl_c: None,
             confirm_quit: false,
             suspend_pending: false,
+            command_line: None,
             mouse: true,
             flow: Flow::default(),
         }
@@ -323,6 +333,12 @@ impl AppState
                 _ => Vec::new(),
             };
         }
+        if self.command_line.is_some() {
+            return match keymap::route(key, true) {
+                Route::Global(action) => self.action(action),
+                Route::Pane => self.command_key(key),
+            };
+        }
         let captures_text = self.panes.get(self.focus).captures_text();
         match keymap::route(key, captures_text) {
             Route::Global(action) => self.action(action),
@@ -404,10 +420,48 @@ impl AppState
             }
             Action::CatchPanic => return self.catch_panic(),
             Action::ToggleBreakpoint => return self.toggle_breakpoint(),
+            Action::CommandLine => self.command_line = Some(String::new()),
             Action::Caller => return self.shift_frame(1),
             Action::Callee => return self.shift_frame(-1),
         }
         Vec::new()
+    }
+
+    /// A key while the `:` line is open: edit it, run it (`Enter`) or close it (`Esc`).
+    fn command_key(&mut self, key: KeyEvent) -> Vec<Cmd>
+    {
+        self.flow.redraw = true;
+        let Some(line) = self.command_line.as_mut() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc => self.command_line = None,
+            KeyCode::Backspace if line.is_empty() => self.command_line = None,
+            KeyCode::Backspace => {
+                line.pop();
+            }
+            KeyCode::Enter => {
+                let line = self.command_line.take().unwrap_or_default();
+                return self.run_command(&line);
+            }
+            KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => line.push(c),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Run a `:` line: `quit` (and its aliases) quits as `q` does, a blank line does
+    /// nothing, and every other line goes to the driver.
+    fn run_command(&mut self, line: &str) -> Vec<Cmd>
+    {
+        match crate::repl::split_line(line) {
+            None => Vec::new(),
+            Some(("quit" | "q" | "exit", "")) => self.action(Action::Quit),
+            Some(_) => {
+                self.message = None;
+                vec![Cmd::RunCommand(line.trim().to_owned())]
+            }
+        }
     }
 
     /// `Ctrl-C` at `now`: interrupt a program that may run; at a stop, say how to quit, and
@@ -551,6 +605,14 @@ impl AppState
                 self.message = Some(Message::error(error));
                 true
             }
+            Update::Console(entry) => {
+                // The Console pane keeps the transcript (`Pane::engine`); an error also goes
+                // to the message line.
+                if let Some(error) = entry.error {
+                    self.message = Some(Message::error(error));
+                }
+                false
+            }
             Update::Released(_) => {
                 self.flow.quit = true;
                 false
@@ -568,8 +630,8 @@ impl AppState
                 true
             }
             // The Variables and Threads panes keep their reads themselves, Source its code
-            // lines (`Pane::engine`); the Console pane is not built yet.
-            Update::Children { .. } | Update::ThreadFrames { .. } | Update::CodeLines { .. } | Update::Console(_) => false,
+            // lines (`Pane::engine`).
+            Update::Children { .. } | Update::ThreadFrames { .. } | Update::CodeLines { .. } => false,
         }
     }
 }

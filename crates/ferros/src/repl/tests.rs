@@ -19,7 +19,7 @@ pub(crate) const TEST_TERMINAL_SIGNALS: TerminalSignals = TerminalSignals {
     background_io: &[21, 22],
 };
 
-fn mock() -> MockBackend
+pub(crate) fn mock() -> MockBackend
 {
     let mut registers = arm64_registers();
     registers.pc = Address::new(CODE);
@@ -40,11 +40,11 @@ fn session(mock: &MockBackend) -> Session
     Session::new(Box::new(mock.clone()), MockObjectFormat::shared())
 }
 
-struct Transcript
+pub(crate) struct Transcript
 {
-    ok: bool,
-    out: String,
-    err: String,
+    pub(crate) ok: bool,
+    pub(crate) out: String,
+    pub(crate) err: String,
 }
 
 fn run_with(
@@ -72,7 +72,7 @@ fn run_with(
     }
 }
 
-fn batch(mock: &MockBackend, commands: &[&str]) -> Transcript
+pub(crate) fn batch(mock: &MockBackend, commands: &[&str]) -> Transcript
 {
     let lines = commands.iter().map(|line| (*line).to_owned()).collect();
     run_with(

@@ -4,6 +4,7 @@
 #![cfg(target_os = "macos")]
 
 mod breakpoints;
+mod console;
 mod gutter;
 mod look;
 mod mouse;

@@ -162,7 +162,7 @@ fn locals_command_formats_values_in_the_selected_frame()
             "print caller_int_arg",
             "quit",
         ];
-        let run = transcript::launch_batch(&tag, &fixture, &[], &commands);
+        let run = transcript::launch_batch(&tag, &fixture, &[], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         let locals = command_output(&run.stdout, "locals");
         assert_eq!(locals.len(), 2, "{}", run.stdout);
@@ -217,7 +217,7 @@ fn print_formats_aggregates_references_and_raw_pointers()
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(SAMPLES.iter().map(|&(command, _)| command));
         commands.extend(["locals", "quit"]);
-        let run = transcript::launch_batch(&tag, &fixture, &[], &commands);
+        let run = transcript::launch_batch(&tag, &fixture, &[], &commands).without_value_handles();
         assert!(
             run.status.success(),
             "status {:?}, stderr: {}\n{}",

@@ -52,7 +52,7 @@ fn print_shows_synchronized_values_and_their_state()
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(prints.iter().map(String::as_str));
         commands.push("quit");
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         let rendered = |name: &str| {
             let prefix = format!("{name}: ");
@@ -147,7 +147,7 @@ fn print_reads_unsized_and_large_guard_payloads()
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(prints.iter().map(String::as_str));
         commands.push("quit");
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         for &(name, expected) in SAMPLES {
             let prefix = format!("{name}: ");

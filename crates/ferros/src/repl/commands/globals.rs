@@ -28,7 +28,8 @@ impl ReplCommand for Globals
          '<name>: <type> = <value> @ <address>', where the address is the static's runtime address in the \
          loaded image. With a filter, list only the statics whose qualified name contains it, such as the \
          crate or module name. Statics that share a name (such as two in separate blocks of one function) are \
-         listed once each, in address order. Thread-locals are not listed. 'print <name>' shows one static."
+         listed once each, in address order. Thread-locals are not listed. 'print <name>' shows one static. A \
+         value with children ends in #<handle>, which expand_value takes."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult

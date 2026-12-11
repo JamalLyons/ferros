@@ -39,7 +39,7 @@ fn print_shows_active_variants_and_their_fields()
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(prints.iter().map(String::as_str));
         commands.push("quit");
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         let normalized = golden::normalize_transcript(&run.stdout);
         let mut rendered = String::new();

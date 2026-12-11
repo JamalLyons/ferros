@@ -782,3 +782,61 @@ fn launch_cwd_and_env_work_in_cli_and_rpc()
         assert!(status.success(), "{status}");
     });
 }
+
+/// Issue #779: text `locals`, `print` and `expand_value` end a value that has children
+/// with ` #<handle>`, a leaf with nothing, and `expand_value <handle>` pages that value's
+/// children, so a text user never needs `--json` to find a handle.
+#[test]
+fn text_values_show_the_handle_expand_value_takes()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("values_paths");
+        let mut ferros = Interactive::launch(&tag, &fixture, &[]);
+        let reply = ferros.send(&format!("break values_paths.rs:{}", fixture.marker_line("inspect")));
+        assert!(reply.starts_with("breakpoint 1 at "), "{reply:?}");
+        let reply = ferros.send("continue");
+        assert!(reply.starts_with("stopped: breakpoint 1 "), "{reply:?}");
+
+        // The handle after a value's text, or `None` for a leaf.
+        let handle = |line: &str| -> Option<u64> {
+            let (_, handle) = line.rsplit_once(" #")?;
+            handle.parse().ok()
+        };
+
+        let locals = ferros.send("locals");
+        let local = |name: &str| {
+            locals
+                .lines()
+                .find(|line| line.starts_with(&format!("{name}: ")))
+                .unwrap_or_else(|| panic!("no local {name} in:\n{locals}"))
+        };
+        let v = local("v");
+        assert!(
+            v.starts_with("v: alloc::vec::Vec<u32, alloc::alloc::Global> = [10, 20, 30, 40] "),
+            "{v}"
+        );
+        let v_handle = handle(v).unwrap_or_else(|| panic!("no handle on {v:?}"));
+        assert_eq!(local("count"), "count: u32 = 6", "a leaf has no handle");
+
+        let page = ferros.send(&format!("expand_value {v_handle} 1 2"));
+        assert_eq!(page, "[1]: u32 = 20\n[2]: u32 = 30\n", "{locals}");
+
+        // `print` registers a new handle, and `expand_value` gives nested values theirs.
+        let printed = ferros.send("print p");
+        let p_handle = handle(printed.trim_end()).unwrap_or_else(|| panic!("no handle on {printed:?}"));
+        assert_ne!(p_handle, v_handle, "{printed}");
+        let fields = ferros.send(&format!("expand_value {p_handle}"));
+        let inner = fields
+            .lines()
+            .find(|line| line.starts_with("inner: "))
+            .unwrap_or_else(|| panic!("no inner field in:\n{fields}"));
+        let inner_handle = handle(inner).unwrap_or_else(|| panic!("no handle on {inner:?}"));
+        let inner_fields = ferros.send(&format!("expand_value {inner_handle}"));
+        assert_eq!(inner_fields, "x: i32 = 5\ny: i32 = -9\n", "{fields}");
+
+        let _ = ferros.send("kill");
+        let (status, _) = ferros.finish();
+        assert!(status.success(), "{status}");
+    });
+}

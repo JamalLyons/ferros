@@ -311,7 +311,7 @@ fn print_selects_fields_and_elements_in_roots_over_the_read_limit()
             "print big_local",
             "quit",
         ];
-        let run = transcript::launch_batch(&t.tag(), &fixture, &["--large-values"], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &["--large-values"], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         assert!(run.stderr.is_empty(), "{}", run.stderr);
         for &expected in EXPECTED {
@@ -340,7 +340,7 @@ fn print_paths(
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(prints.iter().map(String::as_str));
         commands.push("quit");
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         for &(path, expected) in samples {
             let display = if path.contains(['\'', '"']) {
                 path.to_owned()

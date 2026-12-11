@@ -114,7 +114,7 @@ fn print_and_globals_read_statics_at_the_loaded_address()
         commands.extend(["print depth"]);
         commands.extend(failing);
         commands.extend(["globals no_such_static", "quit"]);
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         let context = format!("stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
 
         let globals = command_output(&run.stdout, "globals values_statics");
@@ -209,7 +209,7 @@ fn impl_statics_are_named_after_their_impl()
         let mut commands = vec![break_at.as_str(), "continue", "globals ::f::X"];
         commands.extend(prints.iter().map(String::as_str));
         commands.extend(["print f::X", "quit"]);
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         let context = format!("stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
 
         let globals = command_output(&run.stdout, "globals ::f::X");

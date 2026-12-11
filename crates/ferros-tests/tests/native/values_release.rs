@@ -57,7 +57,7 @@ fn std_values_follow_the_debuggee_release()
         let mut commands = vec![break_at.as_str(), "continue"];
         commands.extend(prints.iter().map(String::as_str));
         commands.push("quit");
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         let context = format!("rustc {release}\nstdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
         assert!(run.status.success(), "status {:?}\n{context}", run.status);
         assert!(!run.stderr.contains("error:"), "{context}");

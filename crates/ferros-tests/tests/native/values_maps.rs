@@ -32,7 +32,7 @@ fn print_shows_map_and_set_entries_with_limits()
         let break_at = format!("break values_maps.rs:{}", fixture.marker_line("inspect"));
         let mut commands = vec![break_at.as_str()];
         commands.extend(PRINTS);
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands).without_value_handles();
         assert!(run.status.success(), "status {:?}, stderr: {}", run.status, run.stderr);
         let render = |name: &str| {
             let prefix = format!("{name}: ");

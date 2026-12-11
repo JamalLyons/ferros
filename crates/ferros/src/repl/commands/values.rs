@@ -28,7 +28,8 @@ impl ReplCommand for Locals
 
     fn help(&self) -> &'static str
     {
-        "locals\n\nList the arguments and local variables visible in the selected frame with their types and values."
+        "locals\n\nList the arguments and local variables visible in the selected frame with their types and values. \
+         A value with children ends in #<handle>, which expand_value takes."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
@@ -83,7 +84,7 @@ impl ReplCommand for Print
          static, as in 'LIMIT (static my_crate::config::LIMIT): u16 = 512', and a name several statics share is \
          an error listing each with its address. Field access and indexing look through references, boxes, Rc, \
          Arc, Pin, cells and Cow; raw pointers and Weak need an explicit *. Function calls and operators are not \
-         supported."
+         supported. A value with children ends in #<handle>, which expand_value takes."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
@@ -139,9 +140,10 @@ impl ReplCommand for ExpandValue
 
     fn help(&self) -> &'static str
     {
-        "expand_value <handle> [start [count]]\n\nExpand a page of children for a stop-scoped children_handle \
-         returned by locals, globals, print, or expand_value. start defaults to 0 and count defaults to 4096. \
-         Handles expire when the program resumes or its memory or registers change."
+        "expand_value <handle> [start [count]]\n\nExpand a page of children for a stop-scoped handle returned \
+         by locals, globals, print, or expand_value: the #<handle> at the end of a text line, or children_handle \
+         in JSON. start defaults to 0 and count defaults to 4096. Handles expire when the program resumes or its \
+         memory or registers change."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult

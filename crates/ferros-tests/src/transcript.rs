@@ -376,6 +376,37 @@ pub struct Transcript
     pub status: ExitStatus,
 }
 
+impl Transcript
+{
+    /// This transcript with the ` #<handle>` that text `locals`, `print`, `globals` and
+    /// `expand_value` append to a value with children removed from each stdout line, for
+    /// tests about how values are formatted rather than which handle they got.
+    #[must_use]
+    pub fn without_value_handles(mut self) -> Self
+    {
+        self.stdout = strip_value_handles(&self.stdout);
+        self
+    }
+}
+
+/// `text` with a trailing ` #<digits>` removed from each line (see
+/// [`Transcript::without_value_handles`]).
+#[must_use]
+pub fn strip_value_handles(text: &str) -> String
+{
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let (body, newline) = line.strip_suffix('\n').map_or((line, ""), |body| (body, "\n"));
+        let stripped = body
+            .rsplit_once(" #")
+            .filter(|(_, handle)| !handle.is_empty() && handle.bytes().all(|byte| byte.is_ascii_digit()))
+            .map_or(body, |(value, _)| value);
+        out.push_str(stripped);
+        out.push_str(newline);
+    }
+    out
+}
+
 /// Run `ferros launch --command <c>... <fixture> -- <args>... <tag>` with stdin closed and
 /// wait for it to exit.
 ///
@@ -833,6 +864,16 @@ pub fn normalize_json(text: &str) -> String
 mod tests
 {
     use super::*;
+
+    #[test]
+    fn strip_value_handles_removes_only_a_trailing_handle()
+    {
+        let text = "v: Vec<i32> = [1, 2] (len: 2) #3\nn: i32 = 7\n#0 0x0000000000001000 in main\ns: &str = \"a #b\" #12";
+        assert_eq!(
+            strip_value_handles(text),
+            "v: Vec<i32> = [1, 2] (len: 2)\nn: i32 = 7\n#0 0x0000000000001000 in main\ns: &str = \"a #b\""
+        );
+    }
 
     #[test]
     fn normalize_replaces_addresses_pids_and_threads()

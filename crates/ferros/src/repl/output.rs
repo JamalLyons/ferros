@@ -10,8 +10,8 @@
 use std::fmt::Write as _;
 
 use ferros_protocol::payloads::{
-    Backtrace, BreakpointToggled, Catch, Globals, Help, ImagesList, Locals, Memory, Print, Quit, QuitAction, RegisterSet,
-    Started, State, Status, ThreadSelected, ThreadsList,
+    Backtrace, BreakpointToggled, Catch, Globals, Help, ImagesList, Locals, Memory, Ownership, Print, Quit, QuitAction,
+    RegisterSet, Started, State, Status, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
     Breakpoint, BreakpointLocation, BreakpointSite, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
@@ -120,6 +120,7 @@ impl Text<'_>
                 let detail = match &status.last_stop {
                     Some(stop) => describe_stop(stop),
                     None if status.at_entry => "at entry".to_owned(),
+                    None if status.ownership == Some(Ownership::Attached) => "stopped by attach".to_owned(),
                     None => "no stop event".to_owned(),
                 };
                 (head, Some(detail))

@@ -203,8 +203,9 @@ fn every_response_type()
     use super::objects::{VARIABLE_JSON, frame, variable};
     use super::payloads::{PENDING_JSON, pending_breakpoint};
     use crate::payloads::{
-        Backtrace, BreakpointToggled, BreakpointsList, Globals, Help, HelpEntry, ImagesList, Locals, Memory, Print, Quit,
-        QuitAction, RegisterSet, RegisterValue, State, Status, ThreadEntry, ThreadSelected, ThreadsList, ValueChildrenPage,
+        Backtrace, BreakpointToggled, BreakpointsList, Globals, Help, HelpEntry, ImagesList, Locals, Memory, Ownership,
+        Print, Quit, QuitAction, RegisterSet, RegisterValue, State, Status, ThreadEntry, ThreadSelected, ThreadsList,
+        ValueChildrenPage,
     };
 
     let cases: Vec<(&str, ResponseData, &str, String)> = vec![
@@ -228,12 +229,13 @@ fn every_response_type()
             ResponseData::Status(Status {
                 state: State::Running,
                 pid: Some(7),
+                ownership: Some(Ownership::Launched),
                 selected_thread: None,
                 at_entry: false,
                 last_stop: None,
             }),
             "status",
-            r#"{"state":"running","pid":7,"selected_thread":null,"at_entry":false,"last_stop":null}"#.into(),
+            r#"{"state":"running","pid":7,"ownership":"launched","selected_thread":null,"at_entry":false,"last_stop":null}"#.into(),
         ),
         (
             "quit",

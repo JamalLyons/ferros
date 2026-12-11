@@ -33,6 +33,7 @@ use ratatui::widgets::{Paragraph, Widget as _, Wrap};
 use super::super::driver::STACK_LIMIT;
 use super::super::msg::{Cmd, Update};
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
+use super::super::search::Searchable;
 use super::super::state::{Model, RunState};
 use super::super::theme::Role;
 
@@ -340,6 +341,16 @@ impl Pane for StackPane
         HELP
     }
 
+    fn searchable(&self) -> Option<&dyn Searchable>
+    {
+        Some(self)
+    }
+
+    fn searchable_mut(&mut self) -> Option<&mut dyn Searchable>
+    {
+        Some(self)
+    }
+
     /// A click selects the row and acts on it as `Enter` does: selects the frame, unfolds a
     /// folded run, or reads more frames.
     fn click(&mut self, at: Position, model: &Model) -> KeyOutcome
@@ -570,6 +581,41 @@ fn pad(text: &str, width: usize) -> String
         let mut out = text.to_owned();
         out.extend(std::iter::repeat_n(' ', width - count));
         out
+    }
+}
+
+impl Searchable for StackPane
+{
+    /// Each row's frame index, function and location; a folded run and `more` as drawn.
+    fn search_rows(&self, model: &Model) -> Vec<String>
+    {
+        if placeholder(model).is_some() {
+            return Vec::new();
+        }
+        self.sync(model);
+        self.rows(model)
+            .into_iter()
+            .map(|row| match row {
+                Row::Frame { index } => {
+                    let frame = &model.frames[index];
+                    format!("{}  {}  {}", frame.index, function_name(frame), location_text(frame))
+                }
+                Row::Fold { count, .. } => format!("{count} runtime frames"),
+                Row::More => "more".to_owned(),
+            })
+            .collect()
+    }
+
+    fn search_origin(&self, model: &Model) -> Option<usize>
+    {
+        self.sync(model);
+        Some(self.cursor.get())
+    }
+
+    fn reveal(&mut self, row: usize, model: &Model)
+    {
+        self.sync(model);
+        self.move_to(model, row);
     }
 }
 

@@ -33,6 +33,7 @@ use unicode_width::UnicodeWidthStr;
 use super::super::glyphs::Glyphs;
 use super::super::msg::Cmd;
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
+use super::super::search::Searchable;
 use super::super::state::Model;
 use super::super::theme::Role;
 
@@ -278,6 +279,16 @@ impl Pane for BreakpointsPane
     {
         HELP
     }
+
+    fn searchable(&self) -> Option<&dyn Searchable>
+    {
+        Some(self)
+    }
+
+    fn searchable_mut(&mut self) -> Option<&mut dyn Searchable>
+    {
+        Some(self)
+    }
 }
 
 /// The widths of the location and detail columns for a pane `width` wide.
@@ -427,6 +438,36 @@ fn pad(text: &str, width: usize) -> String
     let mut out = text.to_owned();
     out.extend(std::iter::repeat_n(' ', width.saturating_sub(text.width())));
     out
+}
+
+impl Searchable for BreakpointsPane
+{
+    /// Each breakpoint's id, location and clauses.
+    fn search_rows(&self, model: &Model) -> Vec<String>
+    {
+        model
+            .breakpoints
+            .iter()
+            .map(|breakpoint| {
+                format!(
+                    "{}  {}  {}",
+                    breakpoint.id.raw(),
+                    location_text(breakpoint),
+                    detail_text(breakpoint)
+                )
+            })
+            .collect()
+    }
+
+    fn search_origin(&self, model: &Model) -> Option<usize>
+    {
+        (!model.breakpoints.is_empty()).then(|| self.clamped(model))
+    }
+
+    fn reveal(&mut self, row: usize, _model: &Model)
+    {
+        self.cursor.set(row);
+    }
 }
 
 #[cfg(test)]

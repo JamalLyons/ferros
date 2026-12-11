@@ -55,6 +55,8 @@ pub enum Role
     Dim,
     /// The selected row of a list: reverse video.
     Selection,
+    /// A `/` search match: reverse video and underline, so it shows on a selected row too.
+    Match,
     /// A comment (`//`, `/* */`). Color only.
     Comment,
     /// A string or character literal. Color only.
@@ -71,7 +73,7 @@ impl Role
 {
     /// Every role, in declaration order.
     #[cfg(test)]
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Normal,
         Self::CurrentLine,
         Self::Breakpoint,
@@ -84,6 +86,7 @@ impl Role
         Self::Focus,
         Self::Dim,
         Self::Selection,
+        Self::Match,
         Self::Comment,
         Self::String,
         Self::Keyword,
@@ -169,6 +172,7 @@ impl Theme
             Role::Logpoint => (Some(Color::Magenta), Modifier::empty()),
             Role::Focus => (Some(Color::Cyan), Modifier::BOLD),
             Role::Selection => (None, Modifier::REVERSED),
+            Role::Match => (Some(Color::Yellow), Modifier::REVERSED.union(Modifier::UNDERLINED)),
             Role::Comment => (Some(Color::DarkGray), Modifier::empty()),
             Role::String => (Some(Color::Green), Modifier::empty()),
             Role::Keyword => (Some(Color::Blue), Modifier::empty()),
@@ -262,7 +266,14 @@ mod tests
     #[test]
     fn roles_that_must_stand_out_without_color_carry_a_modifier()
     {
-        for role in [Role::CurrentLine, Role::Error, Role::Focus, Role::Selection, Role::Dim] {
+        for role in [
+            Role::CurrentLine,
+            Role::Error,
+            Role::Focus,
+            Role::Selection,
+            Role::Match,
+            Role::Dim,
+        ] {
             assert!(
                 !Theme::monochrome().style(role).add_modifier.is_empty(),
                 "{role:?} is invisible in monochrome"

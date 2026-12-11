@@ -38,6 +38,7 @@ use ratatui::widgets::{Paragraph, Widget as _, Wrap};
 use super::super::driver::THREAD_FRAME_LIMIT;
 use super::super::msg::{Cmd, Update};
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
+use super::super::search::Searchable;
 use super::super::state::{Model, RunState};
 use super::super::theme::Role;
 
@@ -256,6 +257,16 @@ impl Pane for ThreadsPane
     fn help(&self) -> &'static [Help]
     {
         HELP
+    }
+
+    fn searchable(&self) -> Option<&dyn Searchable>
+    {
+        Some(self)
+    }
+
+    fn searchable_mut(&mut self) -> Option<&mut dyn Searchable>
+    {
+        Some(self)
     }
 
     fn engine(&mut self, update: &Update) -> bool
@@ -506,6 +517,49 @@ fn cut(text: &str, width: usize, ellipsis: &str) -> String
     let mut out: String = text.chars().take(width - ellipsis_width).collect();
     out.push_str(ellipsis);
     out
+}
+
+impl Searchable for ThreadsPane
+{
+    /// Each thread's index, id, top function and source location, once read.
+    fn search_rows(&self, model: &Model) -> Vec<String>
+    {
+        if placeholder(model).is_some() {
+            return Vec::new();
+        }
+        let frames = self.frames.borrow();
+        model
+            .threads
+            .iter()
+            .enumerate()
+            .map(|(index, thread)| {
+                let mut text = format!("{index}  tid {thread}");
+                if let Some(frames) = frames.get(thread) {
+                    if let Some(top) = frames.first() {
+                        text.push_str("  ");
+                        text.push_str(function_name(top));
+                    }
+                    if let Some(source) = frames.iter().find(|frame| has_line(frame)) {
+                        text.push_str("  ");
+                        text.push_str(&location_text(source));
+                    }
+                }
+                text
+            })
+            .collect()
+    }
+
+    fn search_origin(&self, model: &Model) -> Option<usize>
+    {
+        self.sync(model);
+        Some(self.cursor.get())
+    }
+
+    fn reveal(&mut self, row: usize, model: &Model)
+    {
+        self.sync(model);
+        self.move_to(model, row);
+    }
 }
 
 #[cfg(test)]

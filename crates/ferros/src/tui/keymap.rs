@@ -42,6 +42,12 @@ pub enum Action
     ToggleBreakpoint,
     /// Open the command line (`:`).
     CommandLine,
+    /// Open the search line for the focused pane (`/`).
+    Search,
+    /// Go to the next match of the search (`]`).
+    NextMatch,
+    /// Go to the previous match of the search (`[`).
+    PreviousMatch,
 }
 
 /// Where a key goes.
@@ -84,6 +90,14 @@ pub const HELP: &[Help] = &[
         keys: "u/d",
         action: "caller / callee",
     },
+    Help {
+        keys: "/",
+        action: "search",
+    },
+    Help {
+        keys: "]/[",
+        action: "match",
+    },
 ];
 
 /// The global action of `key`, if it has one.
@@ -108,6 +122,9 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('P') => Some(Action::CatchPanic),
         KeyCode::Char('b') => Some(Action::ToggleBreakpoint),
         KeyCode::Char(':') => Some(Action::CommandLine),
+        KeyCode::Char('/') => Some(Action::Search),
+        KeyCode::Char(']') => Some(Action::NextMatch),
+        KeyCode::Char('[') => Some(Action::PreviousMatch),
         KeyCode::Char(digit @ '1'..='7') => {
             let number = u8::try_from(digit).ok()? - b'0';
             PaneId::from_number(number).map(Action::Focus)
@@ -158,6 +175,9 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('b'), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::F(9), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::Char(':'), none)), Some(Action::CommandLine));
+        assert_eq!(global(key(KeyCode::Char('/'), none)), Some(Action::Search));
+        assert_eq!(global(key(KeyCode::Char(']'), none)), Some(Action::NextMatch));
+        assert_eq!(global(key(KeyCode::Char('['), none)), Some(Action::PreviousMatch));
         assert_eq!(global(key(KeyCode::Char('l'), KeyModifiers::CONTROL)), Some(Action::Redraw));
         assert_eq!(
             global(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),

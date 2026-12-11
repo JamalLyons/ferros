@@ -17,6 +17,7 @@ use ratatui::widgets::{Block, Paragraph, Widget as _};
 
 use super::glyphs::Glyphs;
 use super::msg::{Cmd, Update};
+use super::search::Searchable;
 use super::state::Model;
 use super::theme::{Role, Theme};
 
@@ -226,6 +227,18 @@ pub trait Pane
         false
     }
 
+    /// The pane's rows for `/` search, when it has any to search.
+    fn searchable(&self) -> Option<&dyn Searchable>
+    {
+        None
+    }
+
+    /// [`searchable`](Self::searchable), mutably: a match is revealed through it.
+    fn searchable_mut(&mut self) -> Option<&mut dyn Searchable>
+    {
+        None
+    }
+
     /// A left click at `at`, relative to the content area of the last draw (inside the
     /// border). The pane is focused already; by default the click does nothing more.
     fn click(&mut self, _at: Position, _model: &Model) -> KeyOutcome
@@ -284,8 +297,9 @@ pub fn frame_titled<'a>(mut title: Vec<Span<'a>>, focused: bool, theme: Theme, g
         .title(Line::from(title))
 }
 
-/// Draw `pane` in `block` (its frame, from [`frame`] or a tab group's) over `area`.
-pub fn draw(pane: &dyn Pane, view: &View<'_>, mut block: Block<'_>, area: Rect, buf: &mut Buffer)
+/// Draw `pane` in `block` (its frame, from [`frame`] or a tab group's) over `area`; returns
+/// the content area inside the border.
+pub fn draw(pane: &dyn Pane, view: &View<'_>, mut block: Block<'_>, area: Rect, buf: &mut Buffer) -> Rect
 {
     if let Some(footer) = pane.footer(view) {
         let role = if view.focused { Role::Focus } else { Role::Dim };
@@ -294,6 +308,7 @@ pub fn draw(pane: &dyn Pane, view: &View<'_>, mut block: Block<'_>, area: Rect, 
     let inner = block.inner(area);
     block.render(area, buf);
     pane.render(view, inner, buf);
+    inner
 }
 
 /// A pane that is not built yet: its frame and one dim line. Every pane starts as one, and

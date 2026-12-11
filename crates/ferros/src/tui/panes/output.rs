@@ -21,6 +21,7 @@ use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use super::super::ring::{OutputKind, OutputRing};
+use super::super::search::Searchable;
 use super::super::state::Model;
 use super::super::theme::Role;
 
@@ -207,6 +208,16 @@ impl Pane for OutputPane
     {
         HELP
     }
+
+    fn searchable(&self) -> Option<&dyn Searchable>
+    {
+        Some(self)
+    }
+
+    fn searchable_mut(&mut self) -> Option<&mut dyn Searchable>
+    {
+        Some(self)
+    }
 }
 
 /// Truncate `text` to at most `width` display columns, ending with `ellipsis` when it is longer.
@@ -234,6 +245,42 @@ fn truncate_cells<'a>(text: &'a str, width: usize, ellipsis: &str) -> Cow<'a, st
         }
     }
     Cow::Borrowed(text)
+}
+
+impl Searchable for OutputPane
+{
+    fn search_rows(&self, model: &Model) -> Vec<String>
+    {
+        let ring = &model.output;
+        (0..ring.len())
+            .filter_map(|at| ring.get(at))
+            .map(|line| line.text.clone())
+            .collect()
+    }
+
+    fn search_origin(&self, model: &Model) -> Option<usize>
+    {
+        let ring = &model.output;
+        let top = self.current_top(ring, self.last_height.get().max(1));
+        usize::try_from(top.saturating_sub(ring.first_seq())).ok()?.checked_sub(1)
+    }
+
+    /// Scroll so `row` is on screen, a third of the way down when it was off it; at the
+    /// bottom, follow again.
+    fn reveal(&mut self, row: usize, model: &Model)
+    {
+        let ring = &model.output;
+        let height = self.last_height.get().max(1);
+        let max_top = ring.first_seq() + ring.len().saturating_sub(height) as u64;
+        let row = ring.first_seq() + row as u64;
+        let top = self.current_top(ring, height);
+        if (top..top + height as u64).contains(&row) {
+            return;
+        }
+        let to = row.saturating_sub(height as u64 / 3).max(ring.first_seq());
+        self.follow = to >= max_top;
+        self.top_seq = to.min(max_top);
+    }
 }
 
 #[cfg(test)]

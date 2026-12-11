@@ -20,6 +20,7 @@ use ratatui::widgets::{Paragraph, Widget as _};
 
 use super::super::msg::{ConsoleText, Update};
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
+use super::super::search::Searchable;
 use super::super::state::Model;
 use super::super::theme::Role;
 use crate::repl::PROMPT;
@@ -201,6 +202,16 @@ impl Pane for ConsolePane
         HELP
     }
 
+    fn searchable(&self) -> Option<&dyn Searchable>
+    {
+        Some(self)
+    }
+
+    fn searchable_mut(&mut self) -> Option<&mut dyn Searchable>
+    {
+        Some(self)
+    }
+
     fn engine(&mut self, update: &Update) -> bool
     {
         match update {
@@ -209,6 +220,29 @@ impl Pane for ConsolePane
                 true
             }
             _ => false,
+        }
+    }
+}
+
+impl Searchable for ConsolePane
+{
+    fn search_rows(&self, _model: &Model) -> Vec<String>
+    {
+        self.lines.iter().map(|entry| entry.text.clone()).collect()
+    }
+
+    fn search_origin(&self, _model: &Model) -> Option<usize>
+    {
+        self.current_top(self.last_height.get().max(1)).checked_sub(1)
+    }
+
+    /// Scroll so `row` is on screen, a third of the way down when it was off it.
+    fn reveal(&mut self, row: usize, _model: &Model)
+    {
+        let height = self.last_height.get().max(1);
+        let top = self.current_top(height);
+        if !(top..top + height).contains(&row) {
+            self.scroll_to(row.saturating_sub(height / 3), height);
         }
     }
 }

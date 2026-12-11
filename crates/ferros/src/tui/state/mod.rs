@@ -25,6 +25,11 @@
 //! [`Cmd::RunCommand`], whose text the Console pane shows, and `Esc` cancels it. `:quit`
 //! quits as `q` does. A failed command's error is also shown on the message line.
 //!
+//! `/` opens the search line the same way ([`AppState::search_line`]); `Enter` searches the
+//! focused pane ([`super::search`]) and moves to the first match after its cursor, `]` and `[`
+//! move to the next and previous match, and `Esc` clears the search. Moving in the searched
+//! pane makes the next `]` or `[` start from where it now is.
+//!
 //! Exit paths (`docs/design/tui.md`, "Terminal restore"): `Ctrl-C` never ends ferros. It
 //! interrupts a program that may be running; at a stop it shows [`QUIT_HINT`], and a second
 //! one within [`DOUBLE_CTRL_C`] asks [`QUIT_PROMPT`]. `SIGTERM` and `SIGHUP` quit as `q` does.
@@ -56,6 +61,7 @@ use super::panes::source::SourcePane;
 use super::panes::stack::StackPane;
 use super::panes::threads::ThreadsPane;
 use super::panes::variables::Variables;
+use super::search::{self, Direction, Query};
 use super::signals::Signal;
 use super::theme::{Role, Theme};
 
@@ -73,6 +79,25 @@ pub const NO_LINE_TO_TOGGLE: &str = "no source line to put a breakpoint on: sele
 
 /// What the message line says while a `Ctrl-Z` waits for the running program to stop.
 pub const SUSPEND_WAIT: &str = "interrupting the program before suspending";
+
+/// What `]` and `[` say when there is no search.
+pub const NO_SEARCH: &str = "no search: press / to search the focused pane";
+
+/// What the message line says when a search went past the last (or first) match.
+pub const SEARCH_WRAPPED: &str = "search wrapped";
+
+/// A search made with `/`: what it looks for, in which pane, and the row it last moved to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Search
+{
+    /// The pane searched; its matches on screen are highlighted.
+    pub pane: PaneId,
+    /// What it looks for.
+    pub query: Query,
+    /// The row the last `Enter`, `]` or `[` moved to; `None` once the pane moved, so the next
+    /// one starts from the pane's cursor.
+    pub last: Option<usize>,
+}
 
 /// A line for the message line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +182,10 @@ pub struct AppState
     pub suspend_pending: bool,
     /// The `:` line being typed, when it is open.
     pub command_line: Option<String>,
+    /// The `/` line being typed, when it is open.
+    pub search_line: Option<String>,
+    /// The search `]` and `[` move through, until `Esc` clears it.
+    pub search: Option<Search>,
     /// Mouse capture is wanted: on by default, off with `--no-mouse` or `:mouse off`. The
     /// event loop turns the terminal's capture on or off to match.
     pub mouse: bool,
@@ -190,6 +219,8 @@ impl AppState
             confirm_quit: false,
             suspend_pending: false,
             command_line: None,
+            search_line: None,
+            search: None,
             mouse: true,
             flow: Flow::default(),
         }
@@ -339,11 +370,20 @@ impl AppState
                 Route::Pane => self.command_key(key),
             };
         }
+        if self.search_line.is_some() {
+            return match keymap::route(key, true) {
+                Route::Global(action) => self.action(action),
+                Route::Pane => self.search_key(key),
+            };
+        }
         let captures_text = self.panes.get(self.focus).captures_text();
         match keymap::route(key, captures_text) {
             Route::Global(action) => self.action(action),
             Route::Pane => {
                 let outcome = self.panes.get_mut(self.focus).handle_key(key, &self.model);
+                if outcome != KeyOutcome::Ignored {
+                    self.moved(self.focus);
+                }
                 self.outcome(outcome)
             }
         }
@@ -368,10 +408,14 @@ impl AppState
             }
             Mouse::Click(id, at) => {
                 self.focus = id;
+                self.moved(id);
                 let outcome = self.panes.get_mut(id).click(at, &self.model);
                 self.outcome(outcome)
             }
-            Mouse::Scroll(id, lines) => self.panes.get_mut(id).scroll(lines, &self.model),
+            Mouse::Scroll(id, lines) => {
+                self.moved(id);
+                self.panes.get_mut(id).scroll(lines, &self.model)
+            }
         }
     }
 
@@ -402,7 +446,11 @@ impl AppState
             Action::FocusPrevious => self.focus = self.focus.previous(),
             Action::Focus(id) => self.focus = id,
             Action::Zoom => self.layout.zoomed = !self.layout.zoomed,
-            // Leave zoom first, then clear the message.
+            // Clear the search first, then leave zoom, then clear the message.
+            Action::Back if self.search.is_some() => {
+                self.search = None;
+                self.message = None;
+            }
             Action::Back if self.layout.zoomed => self.layout.zoomed = false,
             Action::Back => self.message = None,
             Action::Redraw => self.flow.clear = true,
@@ -421,6 +469,14 @@ impl AppState
             Action::CatchPanic => return self.catch_panic(),
             Action::ToggleBreakpoint => return self.toggle_breakpoint(),
             Action::CommandLine => self.command_line = Some(String::new()),
+            Action::Search if self.panes.get(self.focus).searchable().is_some() => {
+                self.search_line = Some(String::new());
+            }
+            Action::Search => {
+                self.message = Some(Message::info(format!("nothing to search in {}", self.focus.title())));
+            }
+            Action::NextMatch => return self.next_match(Direction::Forward),
+            Action::PreviousMatch => return self.next_match(Direction::Backward),
             Action::Caller => return self.shift_frame(1),
             Action::Callee => return self.shift_frame(-1),
         }
@@ -448,6 +504,85 @@ impl AppState
             _ => {}
         }
         Vec::new()
+    }
+
+    /// A key while the `/` line is open: edit it, search (`Enter`) or close it (`Esc`).
+    fn search_key(&mut self, key: KeyEvent) -> Vec<Cmd>
+    {
+        self.flow.redraw = true;
+        let Some(line) = self.search_line.as_mut() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc => self.search_line = None,
+            KeyCode::Backspace if line.is_empty() => self.search_line = None,
+            KeyCode::Backspace => {
+                line.pop();
+            }
+            KeyCode::Enter => {
+                let line = self.search_line.take().unwrap_or_default();
+                let query = Query::new(&line);
+                if query.is_empty() {
+                    return Vec::new();
+                }
+                self.search = Some(Search {
+                    pane: self.focus,
+                    query,
+                    last: None,
+                });
+                return self.next_match(Direction::Forward);
+            }
+            KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => line.push(c),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// `]` or `[` (and `Enter` on the `/` line): move the focused pane to the next or previous
+    /// match of the search, wrapping around its rows, and say where it is.
+    fn next_match(&mut self, direction: Direction) -> Vec<Cmd>
+    {
+        let Some(search) = self.search.as_mut() else {
+            self.message = Some(Message::info(NO_SEARCH));
+            return Vec::new();
+        };
+        if search.pane != self.focus {
+            // The search follows focus: `]` searches the pane now focused.
+            search.pane = self.focus;
+            search.last = None;
+        }
+        let Some(pane) = self.panes.get(self.focus).searchable() else {
+            self.message = Some(Message::info(format!("nothing to search in {}", self.focus.title())));
+            return Vec::new();
+        };
+        let rows = pane.search_rows(&self.model);
+        let from = search.last.or_else(|| pane.search_origin(&self.model));
+        let Some(found) = search::find(&rows, &search.query, from, direction) else {
+            self.message = Some(Message::info(format!("no match for /{}", search.query.text())));
+            return Vec::new();
+        };
+        search.last = Some(found.row);
+        let position = format!("{}/{}", found.index, found.total);
+        self.message = Some(if found.wrapped {
+            Message {
+                text: format!("{SEARCH_WRAPPED}  {position}"),
+                role: Role::Warning,
+            }
+        } else {
+            Message::info(format!("/{}  {position}", search.query.text()))
+        });
+        if let Some(pane) = self.panes.get_mut(self.focus).searchable_mut() {
+            pane.reveal(found.row, &self.model);
+        }
+        Vec::new()
+    }
+
+    /// The user moved pane `id`: the next `]` or `[` there starts from where it now is.
+    fn moved(&mut self, id: PaneId)
+    {
+        if let Some(search) = self.search.as_mut().filter(|search| search.pane == id) {
+            search.last = None;
+        }
     }
 
     /// Run a `:` line: `quit` (and its aliases) quits as `q` does, a blank line does

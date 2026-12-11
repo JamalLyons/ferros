@@ -787,6 +787,11 @@ pub ferros_protocol::payloads::OutputStream::Stderr
 pub ferros_protocol::payloads::OutputStream::Stdout
 impl core::convert::From<ferros_controller::stdio::OutputStream> for ferros_protocol::payloads::OutputStream
 pub fn ferros_protocol::payloads::OutputStream::from(ferros_controller::stdio::OutputStream) -> Self
+pub enum ferros_protocol::payloads::Ownership
+pub ferros_protocol::payloads::Ownership::Attached
+pub ferros_protocol::payloads::Ownership::Launched
+impl core::convert::From<ferros_core::session::ProcessOwnership> for ferros_protocol::payloads::Ownership
+pub fn ferros_protocol::payloads::Ownership::from(ferros_core::session::ProcessOwnership) -> Self
 pub enum ferros_protocol::payloads::QuitAction
 pub ferros_protocol::payloads::QuitAction::Detached
 pub ferros_protocol::payloads::QuitAction::DetachedSuspended
@@ -919,6 +924,7 @@ pub fn ferros_protocol::payloads::StaticEntry::new(u64, &ferros_controller::insp
 pub struct ferros_protocol::payloads::Status
 pub ferros_protocol::payloads::Status::at_entry: bool
 pub ferros_protocol::payloads::Status::last_stop: core::option::Option<ferros_protocol::stop::Stop>
+pub ferros_protocol::payloads::Status::ownership: core::option::Option<ferros_protocol::payloads::Ownership>
 pub ferros_protocol::payloads::Status::pid: core::option::Option<u32>
 pub ferros_protocol::payloads::Status::selected_thread: core::option::Option<u64>
 pub ferros_protocol::payloads::Status::state: ferros_protocol::payloads::State

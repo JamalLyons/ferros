@@ -623,8 +623,9 @@ impl Worker
                 *pid
             }
         };
+        // Only a launch stops before the program ran; an attach stops it mid-run.
+        self.at_entry = matches!(target, Target::Launch(_));
         self.target = Some(target);
-        self.at_entry = true;
         self.running = false;
         self.clear_run();
         Ok(Response::Started(pid))

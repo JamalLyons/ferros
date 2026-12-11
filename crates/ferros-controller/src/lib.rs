@@ -23,8 +23,8 @@
 //!
 //! - **Target**: how the process was obtained ([`Target`]); [`Request::Relaunch`] starts a
 //!   launched program again.
-//! - **At entry**: whether the process is at its initial stop and has never run
-//!   ([`Status::at_entry`]).
+//! - **At entry**: whether a launched process is at its initial stop and has never run
+//!   ([`Status::at_entry`]); never for an attached one.
 //! - **Signals on continue**: [`ResumeMode::Continue`] passes a held signal back to the
 //!   program, except the ones in [`ControllerOptions::suppress_on_continue`]. The
 //!   numbers are data from the platform; this crate names none.
@@ -55,7 +55,7 @@
 //! ## Events
 //!
 //! [`Controller::start`](Requester::start) and [`Controller::relaunch`](Requester::relaunch) publish nothing: when they return,
-//! the process is stopped at entry ([`Status::at_entry`]) and the event queue holds no
+//! the process is stopped (a launch at entry, [`Status::at_entry`]) and the event queue holds no
 //! [`ControllerEvent::Stopped`] for that stop. A front end sets its breakpoints and
 //! resumes; it does not wait for an event first, which would never come. Every
 //! successful resume publishes [`ControllerEvent::Continued`]. The worker then

@@ -183,6 +183,7 @@ pub ferros_controller::Request::SetBreakpointWithConditions::hit_condition: core
 pub ferros_controller::Request::SetBreakpointWithConditions::location: ferros_core::session::location::BreakpointLocation
 pub ferros_controller::Request::SetBreakpointWithConditions::log_message: core::option::Option<ferros_core::values::condition::LogMessage>
 pub ferros_controller::Request::SetSchedulerLocking(bool)
+pub ferros_controller::Request::SetStepAvoidStd(bool)
 pub ferros_controller::Request::SourcePosition(ferros_core::types::address::Address)
 pub ferros_controller::Request::StackTrace
 pub ferros_controller::Request::StackTrace::limit: usize
@@ -193,6 +194,7 @@ pub ferros_controller::Request::StaticNodes
 pub ferros_controller::Request::StaticNodes::count: usize
 pub ferros_controller::Request::StaticNodes::start: usize
 pub ferros_controller::Request::Status
+pub ferros_controller::Request::StepAvoidStd
 pub ferros_controller::Request::StopDetails(ferros_core::backend::types::StopEvent)
 pub ferros_controller::Request::Symbolicate(ferros_core::types::address::Address)
 pub ferros_controller::Request::ThreadRegisters(ferros_core::types::process::ThreadId)
@@ -238,6 +240,7 @@ pub ferros_controller::Response::StaticNodes
 pub ferros_controller::Response::StaticNodes::nodes: alloc::vec::Vec<ferros_core::values::tree::ValueNode>
 pub ferros_controller::Response::StaticNodes::total: usize
 pub ferros_controller::Response::Status(ferros_controller::Status)
+pub ferros_controller::Response::StepAvoidStd(bool)
 pub ferros_controller::Response::StopDetails(ferros_controller::StopDetails)
 pub ferros_controller::Response::Symbolication(core::option::Option<ferros_core::symbols::cache::Symbolication>)
 pub ferros_controller::Response::Threads
@@ -388,6 +391,7 @@ pub fn ferros_controller::Requester::set_breakpoint_log_message(&self, ferros_co
 pub fn ferros_controller::Requester::set_breakpoint_with_condition(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_conditional_breakpoint(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>, core::option::Option<ferros_core::values::condition::ValueCondition>, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_scheduler_locking(&self, bool) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::set_step_avoid_std(&self, bool) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::source_position(&self, ferros_core::types::address::Address) -> ferros_core::error::Result<ferros_core::session::location::SourcePosition>
 pub fn ferros_controller::Requester::stack_trace_for(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackTrace>
 pub fn ferros_controller::Requester::stack_trace_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::types::stack::StackTrace>>
@@ -395,6 +399,7 @@ pub fn ferros_controller::Requester::start(&self, ferros_controller::Target) -> 
 pub fn ferros_controller::Requester::static_nodes(&self, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::values::tree::ValueNode>)>
 pub fn ferros_controller::Requester::static_nodes_stamped(&self, usize, usize) -> ferros_core::error::Result<ferros_controller::Stamped<(usize, alloc::vec::Vec<ferros_core::values::tree::ValueNode>)>>
 pub fn ferros_controller::Requester::status(&self) -> ferros_core::error::Result<ferros_controller::Status>
+pub fn ferros_controller::Requester::step_avoid_std(&self) -> ferros_core::error::Result<bool>
 pub fn ferros_controller::Requester::stop_details(&self, ferros_core::backend::types::StopEvent) -> ferros_core::error::Result<ferros_controller::StopDetails>
 pub fn ferros_controller::Requester::submit(&self, ferros_controller::Request) -> std::sync::mpsc::Receiver<ferros_core::error::Result<ferros_controller::Response>>
 pub fn ferros_controller::Requester::symbolicate(&self, ferros_core::types::address::Address) -> ferros_core::error::Result<core::option::Option<ferros_core::symbols::cache::Symbolication>>

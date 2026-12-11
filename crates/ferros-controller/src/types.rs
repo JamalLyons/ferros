@@ -647,6 +647,12 @@ pub enum Request
     /// Whether source steps keep every other thread suspended
     /// ([`Session::scheduler_locking`]). Answered with [`Response::SchedulerLocking`].
     SchedulerLocking,
+    /// Run over standard-library callees on `step`, or enter them
+    /// ([`Session::set_step_avoid_std`]). Answered with [`Response::Done`].
+    SetStepAvoidStd(bool),
+    /// Whether `step` runs over standard-library callees
+    /// ([`Session::step_avoid_std`]). Answered with [`Response::StepAvoidStd`].
+    StepAvoidStd,
     /// The symbols at an address ([`Session::symbolicate`]). Answered with
     /// [`Response::Symbolication`].
     Symbolicate(Address),
@@ -903,6 +909,8 @@ pub enum Response
     MemoryRegions(Vec<MemoryRegion>),
     /// Whether source steps keep every other thread suspended.
     SchedulerLocking(bool),
+    /// Whether `step` runs over standard-library callees.
+    StepAvoidStd(bool),
     /// The symbols at an address, or `None` when no loaded image has any there.
     Symbolication(Option<Symbolication>),
     /// The function and source line of an address.

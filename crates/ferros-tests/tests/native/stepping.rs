@@ -151,6 +151,48 @@ fn step_enters_a_closure_after_its_prologue()
     step_into_stops_after_the_prologue("call_closure", "in_closure");
 }
 
+/// Issue #782: `step` on a `format!` line runs over the standard-library calls it makes
+/// (`core::fmt::rt::Argument::new_display`, with line information under `/rustc/`) and
+/// stops on the user's next line.
+#[test]
+fn step_runs_over_standard_library_callees_by_default()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        assert!(d.step_avoid_std(), "on by default");
+        start(&mut d, &fixture, "call_format");
+        let thread = thread_before_step(&d);
+        d.step_into().expect("step");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("after_format"));
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// Issue #782: with the filter off, the same `step` enters standard-library code.
+#[test]
+fn step_enters_standard_library_callees_when_asked()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        d.set_step_avoid_std(false);
+        start(&mut d, &fixture, "call_format");
+        let thread = thread_before_step(&d);
+        d.step_into().expect("step");
+        stepped(&mut d, thread);
+        let frame = d.stack_trace(1).expect("stack").remove(0);
+        assert_eq!(
+            frame.origin(),
+            ferros_core::FrameOrigin::Std,
+            "stopped in {:?} at {:?}",
+            frame.symbol,
+            frame.location
+        );
+    });
+}
+
 #[test]
 fn finish_returns_to_the_caller()
 {

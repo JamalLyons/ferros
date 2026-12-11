@@ -338,7 +338,9 @@ fn controller_steps_the_named_thread_not_the_selected_one()
         assert_eq!(details.position.line, Some(body + 1), "{details:?}");
 
         // Step into, with `main` selected again: the worker enters the atomic load on
-        // the next line (a step over would stay in `worker_body`).
+        // the next line (a step over would stay in `worker_body`). That load is the
+        // standard library's, which `step` runs over by default (#782).
+        controller.set_step_avoid_std(false).expect("enter std");
         let in_worker_body = |details: &ferros_controller::StopDetails| {
             details
                 .position

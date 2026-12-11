@@ -10,7 +10,7 @@ Ferros has four stepping commands. Three work in source lines and one works in m
 | Command | Alias | What it does |
 | --- | --- | --- |
 | `next` | `n` | Advance one source line, stepping over calls. |
-| `step` | `s` | Advance one source line, entering a call that has line information. Stops after the callee's prologue. Calls without line information are stepped over. |
+| `step` | `s` | Advance one source line, entering a call that has line information. Stops after the callee's prologue. Calls without line information, and calls into the Rust standard library, are stepped over. |
 | `finish` | `fin` | Run until the current frame returns to its caller. |
 | `stepi` | `si` | Execute one machine instruction. |
 
@@ -21,6 +21,8 @@ Ferros has four stepping commands. Three work in source lines and one works in m
 ## Step into: `step`
 
 `step` enters a call when the callee has line information, and stops after the callee's prologue, at its first line. A call into code without line information, such as a system library, is stepped over.
+
+Calls into the Rust standard library (`std`, `core` and `alloc`, including the helpers a `format!` or `Option::as_ref` expands to) are stepped over too, although the standard library ships line information. A breakpoint you set inside one still stops the step. A program that embeds Ferros can enter them by calling `Session::set_step_avoid_std(false)` (or `Controller::set_step_avoid_std(false)`). This is not a command at the `(ferros)` prompt yet.
 
 ## Step out: `finish`
 

@@ -50,6 +50,72 @@ impl FrameOrigin
     }
 }
 
+/// Which callees source-line `step` runs over instead of entering
+/// ([`Session::set_step_filter`](crate::Session::set_step_filter)), judged by the
+/// callee's [`FrameOrigin`]. Instruction steps are never filtered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum StepFilter
+{
+    /// Enter every callee with line information.
+    Off,
+    /// Run over the Rust standard library ([`FrameOrigin::Std`]). The default.
+    #[default]
+    Std,
+    /// Run over the standard library and dependencies ([`FrameOrigin::Std`] and
+    /// [`FrameOrigin::Dependency`]).
+    Deps,
+}
+
+impl StepFilter
+{
+    /// Every filter level, from least to most filtering.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Std, Self::Deps];
+
+    /// Whether `step` runs over a callee of `origin`.
+    #[must_use]
+    pub fn skips(self, origin: FrameOrigin) -> bool
+    {
+        match self {
+            Self::Off => false,
+            Self::Std => origin == FrameOrigin::Std,
+            Self::Deps => matches!(origin, FrameOrigin::Std | FrameOrigin::Dependency),
+        }
+    }
+
+    /// The level's name: `off`, `std` or `deps`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str
+    {
+        match self {
+            Self::Off => "off",
+            Self::Std => "std",
+            Self::Deps => "deps",
+        }
+    }
+}
+
+impl std::fmt::Display for StepFilter
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for StepFilter
+{
+    type Err = String;
+
+    /// Parse `off`, `std` or `deps`.
+    fn from_str(text: &str) -> Result<Self, Self::Err>
+    {
+        Self::ALL
+            .into_iter()
+            .find(|level| level.as_str() == text)
+            .ok_or_else(|| format!("unknown step filter '{text}' (use off, std or deps)"))
+    }
+}
+
 /// Path components, ignoring empty and `.` components; `/` and `\` both separate.
 pub(crate) fn components(path: &str) -> Vec<&str>
 {
@@ -111,6 +177,21 @@ pub(crate) fn is_std_source_path(path: &str) -> bool
 mod tests
 {
     use super::*;
+
+    #[test]
+    fn step_filter_levels_skip_by_origin()
+    {
+        use FrameOrigin::{Dependency, Std, Unknown, User};
+        assert!(!StepFilter::Off.skips(Std));
+        assert!(StepFilter::Std.skips(Std) && !StepFilter::Std.skips(Dependency));
+        assert!(StepFilter::Deps.skips(Std) && StepFilter::Deps.skips(Dependency));
+        for level in StepFilter::ALL {
+            assert!(!level.skips(User) && !level.skips(Unknown));
+            assert_eq!(level.as_str().parse::<StepFilter>(), Ok(level));
+        }
+        assert_eq!(StepFilter::default(), StepFilter::Std);
+        assert!("all".parse::<StepFilter>().is_err());
+    }
 
     #[test]
     fn std_names_and_paths_are_std()

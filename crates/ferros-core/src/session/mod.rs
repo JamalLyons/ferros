@@ -107,7 +107,7 @@ use crate::error::{DebuggerError, Result};
 use crate::objfile::ObjectFormat;
 use crate::runtime::{NoRuntime, TargetRuntime};
 use crate::symbols::SymbolCache;
-use crate::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
+use crate::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, StepFilter, ThreadId};
 
 /// Where a [`Session`] is in its state machine. See the [module documentation](self).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,9 +167,8 @@ pub struct Session
     /// Whether source steps keep every other thread suspended while running over a call
     /// (see [`Session::set_scheduler_locking`]).
     scheduler_locking: bool,
-    /// Whether `step` runs over standard-library callees (see
-    /// [`Session::set_step_avoid_std`]).
-    step_avoid_std: bool,
+    /// Which callees `step` runs over (see [`Session::set_step_filter`]).
+    step_filter: StepFilter,
     /// A backend `wait` error met while `resume` drove a step-over, returned by the
     /// next `wait`.
     deferred_error: Option<DebuggerError>,
@@ -389,7 +388,7 @@ impl Session
             image_load_hook: None,
             interrupt_requested: false,
             scheduler_locking: false,
-            step_avoid_std: true,
+            step_filter: StepFilter::Std,
             deferred_error: None,
             stale_step: None,
             carried_signals: Vec::new(),
@@ -451,26 +450,29 @@ impl Session
         self.scheduler_locking
     }
 
-    /// Run over calls into the Rust standard library on [`step_into`](Self::step_into)
-    /// (`on`, the default), or enter them like any call with line information (`off`).
+    /// Choose which callees [`step_into`](Self::step_into) runs over instead of entering:
+    /// none ([`StepFilter::Off`]), the Rust standard library ([`StepFilter::Std`], the
+    /// default), or the standard library and dependencies ([`StepFilter::Deps`]).
     ///
-    /// A callee counts as standard library as a frame's
-    /// [`FrameOrigin::Std`](crate::FrameOrigin::Std) does: by a `std`, `core` or `alloc`
-    /// name (a standard type's method included, such as the `Argument::new_display` that
-    /// `format!` calls), or by a standard-library source file. It is run to its return as a call without line information is; a user
-    /// breakpoint it reaches still stops the step. The setting applies to steps started
+    /// A callee is judged as a frame's [`FrameOrigin`](crate::FrameOrigin) is: standard
+    /// library by a `std`, `core` or `alloc` name (a standard type's method included, such
+    /// as the `Argument::new_display` that `format!` calls) or a standard-library source
+    /// file; a dependency by a source file Cargo unpacked from a registry or git source. A
+    /// filtered callee is run to its return as a call without line information is; a user
+    /// breakpoint it reaches still stops the step, but a user closure it calls is not
+    /// entered. Instruction steps are never filtered. The setting applies to steps started
     /// after it changes, and survives a new process.
-    pub fn set_step_avoid_std(&mut self, on: bool)
+    pub fn set_step_filter(&mut self, filter: StepFilter)
     {
-        self.step_avoid_std = on;
+        self.step_filter = filter;
     }
 
-    /// Whether [`step_into`](Self::step_into) runs over standard-library callees (see
-    /// [`set_step_avoid_std`](Self::set_step_avoid_std)).
+    /// Which callees [`step_into`](Self::step_into) runs over (see
+    /// [`set_step_filter`](Self::set_step_filter)).
     #[must_use]
-    pub fn step_avoid_std(&self) -> bool
+    pub fn step_filter(&self) -> StepFilter
     {
-        self.step_avoid_std
+        self.step_filter
     }
 
     /// The current stop's number: raised by every stop the backend reports, internal

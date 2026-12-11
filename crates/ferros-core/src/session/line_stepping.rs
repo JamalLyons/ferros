@@ -164,9 +164,8 @@ impl Session
     ///
     /// Stops after the callee's prologue, found from the function whose code holds the
     /// callee's first instruction (so trait methods and closures are entered too). Calls
-    /// without line information, and standard-library calls while
-    /// [`step_avoid_std`](Self::step_avoid_std) is on (the default), are run to their
-    /// return address. Other threads run
+    /// without line information, and calls the [`step_filter`](Self::step_filter) skips
+    /// (the standard library's by default), are run to their return address. Other threads run
     /// only while a call is run to its return, with the same thread, stop reporting and
     /// no-line fallback policy as [`step_over`](Self::step_over).
     ///
@@ -315,12 +314,12 @@ impl Session
             && plan.ranges.iter().any(|range| range.contains(&pc))
     }
 
-    /// Whether `step` runs over a callee it would enter: with
-    /// [`step_avoid_std`](Self::step_avoid_std) on, a function of the Rust standard
-    /// library by its name or its source file ([`FrameOrigin::Std`]).
+    /// Whether `step` runs over a callee it would enter: one whose [`FrameOrigin`], by
+    /// its name or its source file, the [`step_filter`](Self::step_filter) skips.
     fn step_avoids(&self, function: &FunctionAddress, position: &SourcePosition) -> bool
     {
-        self.step_avoid_std && FrameOrigin::classify(Some(&function.name), position.file.as_deref()) == FrameOrigin::Std
+        self.step_filter
+            .skips(FrameOrigin::classify(Some(&function.name), position.file.as_deref()))
     }
 
     fn line_ranges(&self, pc: Address) -> Vec<Range<Address>>

@@ -159,6 +159,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `step` | `s` | *(none)* | `stop` | Source-line step into calls with line info; skips calls without line info. |
 | `finish` | — | *(none)* | `stop` | Step out to caller of selected thread's current frame (including non-local exits). |
 | `stepi` | `si` | *(none)* | `stop` | Execute one machine instruction on selected thread; other threads stay suspended. |
+| `step-filter` | — | `[off \| std \| deps]` | `step_filter` | Shows or sets which callees `step` runs over: none, the standard library (default), or the standard library and dependencies. Returns `{ "step_filter": "off" \| "std" \| "deps" }`. `stepi` is never filtered. |
 | `break` | `b` | `<file:line \| function \| *address>` | `breakpoint` | Accepts `file:line`, `file:line:column` (column ignored), function path, `*address`, or bare digit address. Returns the created `Breakpoint` (with resolved `sites` or `pending`). |
 | `delete` | `d` | `<id>` | `breakpoint_deleted` | Removes logical breakpoint `<id>` and restores original bytes at its sites. |
 | `enable` | — | `<id>` | `breakpoint_toggled` | Re-arms all sites of logical breakpoint `<id>`. |
@@ -507,6 +508,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`breakpoint_deleted`:** `{ "id": u64 }`.
 - **`breakpoint_toggled`:** `{ "id": u64, "enabled": bool }`.
 - **`breakpoints_list`:** `{ "breakpoints": Breakpoint[] }`.
+- **`step_filter`:** `{ "step_filter": "off" | "std" | "deps" }`.
 - **`registers`:** `{ "thread_id": u64, "architecture": "arm64" | "x86_64" | string, "pc": string, "sp": string, "fp": string, "lr": string | null, "status_name": "cpsr" | "flags", "status": string, "general": [{ "name": string, "value": string }] }`.
 - **`memory`:** `{ "address": string, "length": usize, "hex": string }` (lowercase hex byte string, trap bytes hidden).
 - **`threads_list`:** `{ "selected_thread": u64 | null, "threads": [{ "index": usize, "thread_id": u64, "selected": bool }] }`.

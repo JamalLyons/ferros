@@ -22,7 +22,23 @@ Ferros has four stepping commands. Three work in source lines and one works in m
 
 `step` enters a call when the callee has line information, and stops after the callee's prologue, at its first line. A call into code without line information, such as a system library, is stepped over.
 
-Calls into the Rust standard library (`std`, `core` and `alloc`, including the helpers a `format!` or `Option::as_ref` expands to) are stepped over too, although the standard library ships line information. A breakpoint you set inside one still stops the step. A program that embeds Ferros can enter them by calling `Session::set_step_avoid_std(false)` (or `Controller::set_step_avoid_std(false)`). This is not a command at the `(ferros)` prompt yet.
+Calls into the Rust standard library (`std`, `core` and `alloc`, including the helpers a `format!` or `Option::as_ref` expands to) are stepped over too, although the standard library ships line information. The step filter decides this; see below.
+
+### The step filter: `step-filter`
+
+`step-filter` chooses which calls `step` runs over instead of entering, judged by the callee's name and source file:
+
+| Command | What `step` runs over |
+| --- | --- |
+| `step-filter off` | Nothing: it enters every call with line information. |
+| `step-filter std` | The Rust standard library (`std`, `core`, `alloc`). The default. |
+| `step-filter deps` | The standard library and your dependencies: code Cargo unpacked from a registry or git source. |
+
+`step-filter` with no argument prints the current level, for example `step filter: std`. The level stays in force when you `run` the program again. The JSON front ends take the same command and answer with `{"step_filter": "std"}`; `ferros dap` uses the same filter for `stepIn`.
+
+A skipped call runs to its return. A breakpoint you set inside it still stops the step. A closure of yours that a skipped call invokes, such as the one you pass to `Iterator::map` or `Option::map`, is not entered: `step` on `let doubled: Vec<_> = values.iter().map(|v| v * 2).collect();` stops on the next line. Set a breakpoint inside the closure, use `step-filter off`, or `stepi` into the call; `stepi` is never filtered.
+
+A program that embeds Ferros sets the level with `Session::set_step_filter`, `Controller::set_step_filter`, or `ControllerOptions::step_filter`.
 
 ## Step out: `finish`
 

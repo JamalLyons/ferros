@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use ferros_protocol::payloads::{
     Backtrace, BreakpointToggled, Catch, Globals, Help, ImagesList, Locals, Memory, Ownership, Print, Quit, QuitAction,
-    RegisterSet, Started, State, Status, ThreadSelected, ThreadsList,
+    RegisterSet, Started, State, Status, StepFilter, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
     Breakpoint, BreakpointLocation, BreakpointSite, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
@@ -65,6 +65,10 @@ impl Text<'_>
             ResponseData::Catch(Catch { panic }) => {
                 let state = if *panic { "on" } else { "off" };
                 line(&mut text, format_args!("catch panic: {state}"));
+            }
+            ResponseData::StepFilter(StepFilter { step_filter }) => {
+                let level: ferros_controller::StepFilter = (*step_filter).into();
+                line(&mut text, format_args!("step filter: {level}"));
             }
             ResponseData::Registers(registers) => text.push_str(&format_registers(registers)),
             ResponseData::Memory(memory) => text.push_str(&hexdump_memory(memory)),

@@ -581,3 +581,34 @@ fn structured_arguments_run_the_typed_command()
         assert!(message.contains(needle), "{id}: {message}");
     }
 }
+
+/// Issue #807: `step-filter` is a JSON-lines command and a JSON-RPC method: a bare call
+/// reports the level, an argument sets it, and an unknown level is `invalid_argument`.
+#[test]
+fn step_filter_is_served_over_both_framings()
+{
+    let (ok, lines) = serve(
+        &mock(),
+        Framing::Lines,
+        "{\"id\":1,\"command\":\"step-filter\"}\n{\"id\":2,\"command\":\"step-filter\",\"args\":\"deps\"}\n",
+    );
+    assert!(ok);
+    assert_eq!(lines[0]["type"], "step_filter", "{lines:#?}");
+    assert_eq!(lines[0]["data"]["step_filter"], "std");
+    assert_eq!(lines[1]["data"]["step_filter"], "deps");
+
+    let (ok, lines) = serve(
+        &mock(),
+        Framing::JsonRpc,
+        concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"step-filter\",\"params\":[\"off\"]}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"step-filter\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"step-filter\",\"params\":[\"all\"]}\n",
+        ),
+    );
+    assert!(ok);
+    assert_eq!(lines[0]["result"]["data"]["step_filter"], "off", "{lines:#?}");
+    assert_eq!(lines[1]["result"]["type"], "step_filter");
+    assert_eq!(lines[1]["result"]["data"]["step_filter"], "off");
+    assert_eq!(lines[2]["error"]["data"]["code"], "invalid_argument");
+}

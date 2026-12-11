@@ -550,7 +550,7 @@ fn each_typed_inspection_request_is_served()
 #[test]
 fn scheduler_locking_and_format_overrides_are_served()
 {
-    use ferros_controller::{FormatOptions, Response};
+    use ferros_controller::{FormatOptions, Response, StepFilter};
 
     let mock = mock();
     let controller = spawn(&mock, Vec::new());
@@ -558,9 +558,16 @@ fn scheduler_locking_and_format_overrides_are_served()
     controller.set_scheduler_locking(true).expect("lock");
     assert!(controller.scheduler_locking().expect("locking"));
     assert!(controller.with_session(|session| session.scheduler_locking()).expect("task"));
-    assert!(controller.step_avoid_std().expect("avoid std"), "on by default (#782)");
-    controller.set_step_avoid_std(false).expect("enter std");
-    assert!(!controller.with_session(|session| session.step_avoid_std()).expect("task"));
+    assert_eq!(
+        controller.step_filter().expect("filter"),
+        StepFilter::Std,
+        "std by default (#782)"
+    );
+    controller.set_step_filter(StepFilter::Off).expect("enter std");
+    assert_eq!(
+        controller.with_session(|session| session.step_filter()).expect("task"),
+        StepFilter::Off
+    );
     let refused = controller.request(Request::WithFormat {
         format: FormatOptions::default(),
         request: Box::new(Request::Status),
@@ -2185,4 +2192,24 @@ fn evaluate_and_evaluate_node_name_projected_paths_consistently()
         assert_eq!(node_name, expected_name, "evaluate_node({expr})");
         assert_eq!(eval_name, node_name, "evaluate vs evaluate_node for {expr}");
     }
+}
+
+/// Issue #807: `ControllerOptions::step_filter` reaches the session when the controller
+/// spawns, and `Request::StepFilter` reports it.
+#[test]
+fn step_filter_option_is_set_on_the_session()
+{
+    use ferros_controller::{Response, StepFilter};
+
+    let mock = mock();
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let controller = Controller::spawn(session, ControllerOptions::new().step_filter(StepFilter::Deps)).expect("spawn");
+    assert_eq!(
+        controller.with_session(|session| session.step_filter()).expect("task"),
+        StepFilter::Deps
+    );
+    assert!(matches!(
+        controller.request(Request::StepFilter),
+        Ok(Response::StepFilter(StepFilter::Deps))
+    ));
 }

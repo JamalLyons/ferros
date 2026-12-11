@@ -100,6 +100,8 @@ impl Worker
         #[cfg(any(test, feature = "test-util"))] fail_reader_spawn: Option<OutputStream>,
     ) -> Self
     {
+        let mut session = session;
+        session.set_step_filter(options.step_filter);
         Self {
             session,
             options,
@@ -412,8 +414,8 @@ impl Worker
             | Request::MemoryRegions
             | Request::SetSchedulerLocking(_)
             | Request::SchedulerLocking
-            | Request::SetStepAvoidStd(_)
-            | Request::StepAvoidStd
+            | Request::SetStepFilter(_)
+            | Request::StepFilter
             | Request::Symbolicate(_)
             | Request::SourcePosition(_)) => self.serve_target(request),
             Request::Images => self.session.images().map(Response::Images),
@@ -475,11 +477,11 @@ impl Worker
                 Ok(Response::Done)
             }
             Request::SchedulerLocking => Ok(Response::SchedulerLocking(self.session.scheduler_locking())),
-            Request::SetStepAvoidStd(on) => {
-                self.session.set_step_avoid_std(on);
+            Request::SetStepFilter(filter) => {
+                self.session.set_step_filter(filter);
                 Ok(Response::Done)
             }
-            Request::StepAvoidStd => Ok(Response::StepAvoidStd(self.session.step_avoid_std())),
+            Request::StepFilter => Ok(Response::StepFilter(self.session.step_filter())),
             Request::Symbolicate(address) => self.session.symbolicate(address).map(Response::Symbolication),
             Request::SourcePosition(address) => self.session.source_position(address).map(Response::SourcePosition),
             other => unreachable!("not a target request: {other:?}"),

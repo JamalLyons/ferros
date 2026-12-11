@@ -191,6 +191,7 @@ These are the commands you type at the `(ferros)` prompt or put in a batch file,
 | `step` | `s` | advance one source line, into calls |
 | `finish` | `fin` | run to the caller of the current frame |
 | `stepi` | `si` | execute one instruction of the selected thread |
+| `step-filter` |  | choose which calls step runs over: step-filter [off \| std \| deps] |
 | `break` | `b` | add a breakpoint: break &lt;file:line \| function \| *address&gt; [hits &lt;op&gt; &lt;n&gt;] [if &lt;cond&gt;] [log &lt;msg&gt;] |
 | `condition` | `cond` | set or clear a breakpoint's conditions: condition &lt;id&gt; &lt;hit &lt;op&gt; &lt;n&gt; \| if &lt;cond&gt; \| log &lt;msg&gt; \| clear&gt; |
 | `delete` | `d` | remove a breakpoint: delete &lt;id&gt; |

@@ -2,7 +2,7 @@
 source: crates/ferros/src/tui/panes/variables/tests.rs
 expression: screen
 ---
- ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
+ ferros  dx-demo · pid 4242 · launched   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
 ┌ 1 Source src/main.rs ────────────────────────────────────────────────────────────────────────┐┏ [2 Variables] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 │ dx_demo::main                                                                                │┃▾ point  Point { x: 3, y: 4 }                                 ┃
 │ at 0x0000000000001000                                                                        │┃    x    3                                                    ┃

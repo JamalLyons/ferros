@@ -6,8 +6,7 @@
 //! positions, what is expanded) lives in [`AppState`](super::AppState) and the panes.
 
 use ferros_controller::{
-    LoadedImage, LogicalBreakpoint, ProcessOwnership, StackFrame, Status, StopDetails, StopEvent, Target, ThreadId,
-    ValueNode,
+    LoadedImage, LogicalBreakpoint, ProcessOwnership, StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode,
 };
 
 use super::super::msg::StopSnapshot;
@@ -156,17 +155,6 @@ impl Model
                 self.breakpoints.insert(index, breakpoint);
                 message
             }
-        }
-    }
-
-    /// The program's file name, when the status names it.
-    #[must_use]
-    pub fn program(&self) -> Option<String>
-    {
-        match &self.status.as_ref()?.target {
-            Some(Target::Launch(spec)) => spec.program.file_name().map(|name| name.to_string_lossy().into_owned()),
-            Some(Target::Attach(pid)) => Some(format!("process {pid}")),
-            None => None,
         }
     }
 

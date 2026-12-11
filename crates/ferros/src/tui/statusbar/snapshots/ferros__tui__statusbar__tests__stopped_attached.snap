@@ -1,0 +1,7 @@
+---
+source: crates/ferros/src/tui/statusbar/tests.rs
+expression: lines
+---
+ 60| ferros  dx-demo · pid 4242   ■ STOPPED  attached   threa…
+ 80| ferros  dx-demo · pid 4242   ■ STOPPED  attached   thread 1   #0 dx_demo::ma…
+200| ferros  dx-demo · pid 4242 · attached   ■ STOPPED  attached   thread 1   #0 dx_demo::main

@@ -1,0 +1,7 @@
+---
+source: crates/ferros/src/tui/statusbar/tests.rs
+expression: lines
+---
+ 60| ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1      ⠹
+ 80| ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo… ⠹
+200| ferros  dx-demo · pid 4242 · launched   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main                                                                                                         ⠹

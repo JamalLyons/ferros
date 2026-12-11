@@ -1,13 +1,10 @@
 //! Drawing an [`AppState`]: status bar, body, message line, hints line and the help overlay.
 //!
-//! A `catch panic` stop adds the panic strip to the body ([`panic_strip`]). The status bar and
-//! message line are plain components here; the status bar task replaces
-//! their contents. The hints line and the overlay come from [`super::super::help`]. The body is split by [`super::super::layout`] for
+//! A `catch panic` stop adds the panic strip to the body ([`panic_strip`]). The status bar
+//! comes from [`super::super::statusbar`]. The hints line and the overlay come from
+//! [`super::super::help`]. The body is split by [`super::super::layout`] for
 //! the frame's size; under the minimum the whole screen is the too-small notice.
 
-use std::fmt::Write as _;
-
-use ferros_controller::StopEvent;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -17,6 +14,7 @@ use ratatui::widgets::{Paragraph, Widget as _};
 use super::super::help::{Content, Hints};
 use super::super::layout::{SizeClass, screen, too_small_lines};
 use super::super::pane::{self, View};
+use super::super::statusbar::StatusBar;
 use super::super::theme::Role;
 use super::super::{panic_strip, search};
 use super::{AppState, RunState};
@@ -49,7 +47,15 @@ impl AppState
             return;
         }
         let [status, body, message, hints] = screen(area);
-        Paragraph::new(self.status_line()).render(status, buf);
+        let bar = StatusBar {
+            model: &self.model,
+            theme: self.theme,
+            glyphs: self.glyphs,
+            signals: self.signals,
+            elapsed: self.activity.elapsed(),
+            spinner: self.activity.spinner(),
+        };
+        Paragraph::new(bar.line(usize::from(status.width))).render(status, buf);
         self.render_body(class, body, buf);
         if let Some(overlay) = &self.help {
             overlay.render(&self.help_content(), body, buf);
@@ -79,53 +85,6 @@ impl AppState
                 search::highlight(buf, inner, &search.query, self.theme.style(Role::Match));
             }
         }
-    }
-
-    /// ` ferros  <program> · pid <pid>  <glyph> <STATE>  <reason>  thread <t>  #<n> <fn>`.
-    fn status_line(&self) -> Line<'static>
-    {
-        let model = &self.model;
-        let mut spans = vec![Span::styled(" ferros ", self.theme.style(Role::Focus))];
-        let mut head = String::new();
-        if let Some(program) = model.program() {
-            let _ = write!(head, " {program}");
-        }
-        if let Some(pid) = model.status.as_ref().and_then(|status| status.pid) {
-            let _ = write!(head, " {} pid {pid}", self.glyphs.separator);
-        }
-        if model.attached() {
-            let _ = write!(head, " {} attached", self.glyphs.separator);
-        }
-        spans.push(Span::raw(head));
-        spans.push(Span::raw("   "));
-        let glyphs = self.glyphs;
-        let (state, role) = match model.run {
-            RunState::Starting => (format!("{} STARTING", glyphs.stopped), Role::Dim),
-            RunState::Running => (format!("{} RUNNING", glyphs.running), Role::Normal),
-            RunState::Stopped => (format!("{} STOPPED", glyphs.stopped), Role::CurrentLine),
-            RunState::Exited => (format!("{} EXITED", glyphs.exited), Role::Dim),
-        };
-        spans.push(Span::styled(state, self.theme.style(role)));
-        let reason = match (&model.event, model.run) {
-            (Some(event), _) => Some(reason(event, model)),
-            // The stop a launch or attach starts in publishes no event.
-            (None, RunState::Stopped) if model.attached() => Some("attached".to_owned()),
-            (None, RunState::Stopped) => Some("at entry".to_owned()),
-            (None, _) => None,
-        };
-        if let Some(reason) = reason {
-            spans.push(Span::raw(format!("  {reason}")));
-        }
-        if model.run == RunState::Stopped {
-            if let Some(thread) = model.selected_thread {
-                spans.push(Span::raw(format!("   thread {}", model.thread_number(thread))));
-            }
-            if let Some(frame) = model.frame() {
-                let name = frame.symbol.as_ref().map_or("??", |symbol| symbol.display_name());
-                spans.push(Span::raw(format!("   #{} {name}", frame.index)));
-            }
-        }
-        Line::from(spans)
     }
 
     /// The open `:` or `/` line, the message, or the start line before the first stop.
@@ -181,25 +140,5 @@ impl AppState
             theme: self.theme,
         }
         .line(width)
-    }
-}
-
-/// The stop reason in words.
-fn reason(event: &StopEvent, model: &super::Model) -> String
-{
-    match event {
-        StopEvent::Breakpoint { .. } => match &model.details.breakpoint {
-            Some(hit) => format!("breakpoint {}", hit.id),
-            None => "trap".to_owned(),
-        },
-        StopEvent::Panic { .. } => "panic".to_owned(),
-        StopEvent::SingleStep { .. } => "step".to_owned(),
-        StopEvent::Signal { signal, .. } => format!("signal {signal}"),
-        StopEvent::Fault { detail, .. } => format!("fault: {detail}"),
-        StopEvent::Interrupted { .. } => "interrupted".to_owned(),
-        StopEvent::Exited { code } => format!("code {code}"),
-        StopEvent::Killed { signal } => format!("killed by signal {signal}"),
-        StopEvent::Other { reason, .. } => reason.clone(),
-        _ => "stopped".to_owned(),
     }
 }

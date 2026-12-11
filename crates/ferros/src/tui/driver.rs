@@ -44,7 +44,7 @@ mod commands;
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
@@ -85,6 +85,8 @@ pub struct Driver
 {
     inbox: Sender<Wake>,
     interrupter: Interrupter,
+    /// Requests sent and not yet served; the startup lines and first snapshot count as one.
+    in_flight: Arc<AtomicUsize>,
     handle: Option<JoinHandle<ferros_core::Result<Quit>>>,
 }
 
@@ -117,6 +119,7 @@ impl Driver
         let (inbox, wakes) = mpsc::channel();
         let interrupter = debugger.controller.interrupter();
         let pending = Arc::new(AtomicBool::new(false));
+        let in_flight = Arc::new(AtomicUsize::new(1));
         {
             let inbox = inbox.clone();
             let pending = Arc::clone(&pending);
@@ -131,6 +134,7 @@ impl Driver
             debugger,
             ui,
             pending,
+            in_flight: Arc::clone(&in_flight),
             thread: None,
             frame: 0,
             stack_limit: STACK_LIMIT,
@@ -143,6 +147,7 @@ impl Driver
         Ok(Self {
             inbox,
             interrupter,
+            in_flight,
             handle: Some(handle),
         })
     }
@@ -150,7 +155,20 @@ impl Driver
     /// Queue `cmd` for the driver. Never blocks. Returns `false` when the driver has ended.
     pub fn send(&self, cmd: Cmd) -> bool
     {
-        self.inbox.send(Wake::Cmd(cmd)).is_ok()
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        let sent = self.inbox.send(Wake::Cmd(cmd)).is_ok();
+        if !sent {
+            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+        }
+        sent
+    }
+
+    /// Whether the driver is serving a request or has one queued: the startup lines and the
+    /// first snapshot until it is sent, then every [`send`](Self::send) until its answers
+    /// are. The status bar shows a spinner once this has held for a while.
+    pub fn busy(&self) -> bool
+    {
+        self.in_flight.load(Ordering::Acquire) > 0
     }
 
     /// A handle that interrupts the running program from the UI thread, even while the
@@ -197,6 +215,8 @@ struct Serve
     ui: Sender<Msg>,
     /// A wake is queued and not yet taken.
     pending: Arc<AtomicBool>,
+    /// The [`Driver`]'s count of requests not yet served.
+    in_flight: Arc<AtomicUsize>,
     /// The selected thread, as the last snapshot or [`Cmd::SelectThread`] left it.
     thread: Option<ThreadId>,
     /// The selected frame's index, as the last snapshot or [`Cmd::SelectFrame`] left it.
@@ -221,6 +241,7 @@ impl Serve
             Some(event) if event.is_terminal() => self.send(Update::Exited(event)),
             event => self.stopped(event),
         }
+        self.in_flight.fetch_sub(1, Ordering::AcqRel);
         loop {
             self.pending.store(false, Ordering::Release);
             self.pump();
@@ -233,6 +254,7 @@ impl Serve
                     for answer in answers {
                         self.send(answer);
                     }
+                    self.in_flight.fetch_sub(1, Ordering::AcqRel);
                 }
             }
         }

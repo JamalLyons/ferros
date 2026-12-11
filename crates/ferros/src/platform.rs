@@ -1,5 +1,5 @@
-//! Selection of the backend, object format, terminal signals, job control and the TUI's
-//! signal watcher for the host operating system.
+//! Selection of the backend, object format, terminal signals, job control, the TUI's
+//! signal watcher and signal names for the host operating system.
 //!
 //! `ferros-core` holds no OS-specific code, so the CLI's OS-specific choices (entitlement
 //! checks, trace recording, terminal signals, and job control) live here. Host session
@@ -232,6 +232,61 @@ pub fn suspend_self() -> io::Result<()>
             "suspending is not supported on {}",
             std::env::consts::OS
         )))
+    }
+}
+
+/// The host's name for signal `number` (`SIGSEGV` for 11 on macOS), for the TUI status bar;
+/// `None` for a number the table does not hold, or on an OS without one.
+#[must_use]
+pub fn signal_name(number: i32) -> Option<&'static str>
+{
+    #[cfg(target_os = "macos")]
+    {
+        // `<sys/signal.h>` on Darwin.
+        static NAMES: [&str; 31] = [
+            "SIGHUP",
+            "SIGINT",
+            "SIGQUIT",
+            "SIGILL",
+            "SIGTRAP",
+            "SIGABRT",
+            "SIGEMT",
+            "SIGFPE",
+            "SIGKILL",
+            "SIGBUS",
+            "SIGSEGV",
+            "SIGSYS",
+            "SIGPIPE",
+            "SIGALRM",
+            "SIGTERM",
+            "SIGURG",
+            "SIGSTOP",
+            "SIGTSTP",
+            "SIGCONT",
+            "SIGCHLD",
+            "SIGTTIN",
+            "SIGTTOU",
+            "SIGIO",
+            "SIGXCPU",
+            "SIGXFSZ",
+            "SIGVTALRM",
+            "SIGPROF",
+            "SIGWINCH",
+            "SIGINFO",
+            "SIGUSR1",
+            "SIGUSR2",
+        ];
+        usize::try_from(number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| NAMES.get(index))
+            .copied()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = number;
+        None
     }
 }
 

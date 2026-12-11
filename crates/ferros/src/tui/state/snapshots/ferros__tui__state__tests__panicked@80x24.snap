@@ -2,7 +2,7 @@
 source: crates/ferros/src/tui/state/tests.rs
 expression: screen
 ---
- ferros  dx-demo · pid 4242   ■ STOPPED  panic   thread 1   #2 dx_demo::explode
+ ferros  dx-demo · pid 4242   ■ STOPPED  panic   thread 1   #2 dx_demo::explo…
 ┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ dx_demo::explode                                                             ┃
 ┃ at 0x0000000000001020                                                        ┃

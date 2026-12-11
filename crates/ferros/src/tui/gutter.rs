@@ -193,6 +193,16 @@ impl CodeLines
     {
         self.files.clear();
     }
+
+    /// Every file and line kept, known or asked.
+    #[cfg(test)]
+    pub fn footprint(&self) -> usize
+    {
+        self.files
+            .values()
+            .map(|lines| 1 + lines.known.len() + lines.asked.len())
+            .sum()
+    }
 }
 
 fn line_location(file: &Path, line: u32) -> BreakpointLocation

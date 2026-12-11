@@ -300,6 +300,12 @@ impl Pane for ThreadsPane
         }
     }
 
+    #[cfg(test)]
+    fn footprint(&self) -> usize
+    {
+        self.frames.borrow().values().map(|frames| 1 + frames.len()).sum::<usize>() + self.asked.borrow().len()
+    }
+
     fn wants(&mut self, model: &Model) -> Vec<Cmd>
     {
         self.requests(model)

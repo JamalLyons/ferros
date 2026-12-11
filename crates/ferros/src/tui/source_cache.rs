@@ -65,6 +65,13 @@ pub struct SourceCache
 
 impl SourceCache
 {
+    /// How many files are cached.
+    #[cfg(test)]
+    pub fn len(&self) -> usize
+    {
+        self.files.borrow().len()
+    }
+
     /// The file at `path`: the cached copy while its modification time and length are those
     /// it was read at, otherwise read again. `None` when it cannot be read, is larger than
     /// [`MAX_BYTES`], or holds a NUL byte (a binary file, not source).

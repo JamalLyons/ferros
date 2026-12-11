@@ -449,6 +449,12 @@ impl Pane for SourcePane
         KeyOutcome::Handled(Vec::new())
     }
 
+    #[cfg(test)]
+    fn footprint(&self) -> usize
+    {
+        self.cache.len() + self.code.footprint()
+    }
+
     fn help(&self) -> &'static [Help]
     {
         HELP

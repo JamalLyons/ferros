@@ -197,6 +197,12 @@ impl Pane for ConsolePane
         KeyOutcome::Handled(Vec::new())
     }
 
+    #[cfg(test)]
+    fn footprint(&self) -> usize
+    {
+        self.lines.len()
+    }
+
     fn help(&self) -> &'static [Help]
     {
         HELP

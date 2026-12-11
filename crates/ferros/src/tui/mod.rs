@@ -4,7 +4,8 @@
 //!
 //! - the **UI thread** (the caller of [`run`]) owns the terminal and all display state. It
 //!   receives every [`Msg`] on one `std::sync::mpsc` channel, applies it, and redraws only when
-//!   something changed, at most once per [`FRAME`];
+//!   something changed: at once for a key or a stop, otherwise at most once per [`FRAME`], so
+//!   a burst of output becomes one redraw;
 //! - the **input thread** ([`input`]) is the only reader of terminal events;
 //! - the **driver thread** ([`driver`]) owns the [`Debugger`] and serves [`msg::Cmd`]s.
 //!
@@ -41,6 +42,8 @@ mod mouse;
 mod msg;
 mod pane;
 mod panes;
+#[cfg(test)]
+mod perf_tests;
 mod ring;
 mod search;
 pub mod signals;
@@ -58,11 +61,13 @@ use std::io::{self, Write as _};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use ferros_utils::debug;
+
 use self::cmdline::History;
 use self::driver::Driver;
 use self::glyphs::Glyphs;
 use self::input::InputThread;
-use self::msg::{Cmd, Msg};
+use self::msg::{Cmd, Msg, Update};
 use self::state::AppState;
 use self::terminal::Tui;
 pub use self::theme::ColorChoice;
@@ -191,7 +196,15 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
         let msg = match clock.wait(now) {
             Some(wait) if wait.is_zero() => {
                 tui.terminal().draw(|frame| app.draw(frame))?;
-                clock.drawn(Instant::now());
+                let drawn = Instant::now();
+                if let Some((generation, arrived)) = clock.stop.take() {
+                    // The manual check of the stop budget (`docs/design/tui.md`, section 5).
+                    debug!(
+                        "tui: stop {generation} drawn {} us after its snapshot arrived",
+                        drawn.saturating_duration_since(arrived).as_micros()
+                    );
+                }
+                clock.drawn(drawn);
                 // A debug build's real-process test of the panic hooks, once a stop is shown.
                 assert!(
                     !(test_panic && app.model.run != state::RunState::Starting),
@@ -220,6 +233,11 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
                     Err(_) => return Ok(()),
                 },
             },
+        };
+        let keyed = draws_at_once(&msg);
+        let stop = match &msg {
+            Msg::Engine(Update::Stopped(snapshot)) => Some((snapshot.stop_generation, Instant::now())),
+            _ => None,
         };
         for cmd in app.update(msg) {
             // `Driver::quit` sends the quit after the terminal is restored.
@@ -253,9 +271,23 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
             tui.clear()?;
         }
         if flow.redraw || flow.clear {
-            clock.dirty();
+            if keyed {
+                clock.urgent();
+            } else {
+                clock.dirty();
+            }
+        }
+        if stop.is_some() {
+            clock.stop = stop;
         }
     }
+}
+
+/// Whether the screen `msg` changes is drawn without waiting out the [`FRAME`]: input and
+/// stops, which the user waits on. Other engine updates (output, pages) coalesce.
+const fn draws_at_once(msg: &Msg) -> bool
+{
+    matches!(msg, Msg::Input(_) | Msg::Engine(Update::Stopped(_)))
 }
 
 /// Turn mouse capture on or off when the app's setting changed (`:mouse`); returns whether
@@ -269,15 +301,23 @@ fn tui_mouse_changed(tui: &mut Tui, app: &AppState) -> io::Result<bool>
     Ok(true)
 }
 
-/// When the next redraw is due: never while nothing changed, and not sooner than [`FRAME`]
-/// after the last one.
+/// When the next redraw is due: never while nothing changed, at once for input, and
+/// otherwise not sooner than [`FRAME`] after the last one, so a burst of engine updates
+/// becomes one redraw.
 #[derive(Debug, Default)]
 struct FrameClock
 {
     dirty: bool,
+    /// Input or a stop changed the screen: draw without waiting out the frame, so a local
+    /// action is drawn within one frame of its key and a stop as soon as it arrives
+    /// (`docs/design/tui.md`, section 5).
+    urgent: bool,
     last: Option<Instant>,
     /// Set until the first frame is drawn.
     drawn_once: bool,
+    /// The stop applied and not drawn yet, with when its snapshot arrived; logged at the
+    /// draw that shows it.
+    stop: Option<(u64, Instant)>,
 }
 
 impl FrameClock
@@ -288,10 +328,18 @@ impl FrameClock
         self.dirty = true;
     }
 
+    /// Input or a stop changed something on screen: draw it now.
+    fn urgent(&mut self)
+    {
+        self.dirty = true;
+        self.urgent = true;
+    }
+
     /// A frame was drawn at `now`.
     fn drawn(&mut self, now: Instant)
     {
         self.dirty = false;
+        self.urgent = false;
         self.drawn_once = true;
         self.last = Some(now);
     }
@@ -302,6 +350,9 @@ impl FrameClock
     {
         if self.drawn_once && !self.dirty {
             return None;
+        }
+        if self.urgent {
+            return Some(Duration::ZERO);
         }
         let since = self.last.map_or(FRAME, |last| now.saturating_duration_since(last));
         Some(FRAME.saturating_sub(since))
@@ -328,5 +379,38 @@ mod tests
         assert_eq!(clock.wait(start + FRAME), Some(Duration::ZERO));
         clock.drawn(start + FRAME);
         assert_eq!(clock.wait(start + FRAME * 2), None);
+    }
+
+    #[test]
+    fn keys_and_stops_draw_at_once_and_output_coalesces()
+    {
+        use crossterm::event::{Event, KeyCode};
+        use ferros_controller::{Output, OutputStream};
+
+        use super::test_util::{MAIN_THREAD, breakpoint_stop};
+
+        assert!(draws_at_once(&Msg::Input(Event::Key(KeyCode::Char('j').into()))));
+        assert!(draws_at_once(&Msg::Engine(breakpoint_stop(1, MAIN_THREAD))));
+        assert!(!draws_at_once(&Msg::Engine(Update::Output(vec![Output {
+            stream: OutputStream::Stdout,
+            text: "y\n".to_owned(),
+        }]))));
+        assert!(!draws_at_once(&Msg::Engine(Update::Running { thread: None })));
+    }
+
+    /// A key or a stop right after a draw is drawn at once, not a frame later; another
+    /// engine update after it still waits out the frame.
+    #[test]
+    fn input_is_drawn_at_once_and_engine_updates_wait_for_the_frame()
+    {
+        let start = Instant::now();
+        let mut clock = FrameClock::default();
+        clock.drawn(start);
+        clock.urgent();
+        let soon = start + Duration::from_millis(1);
+        assert_eq!(clock.wait(soon), Some(Duration::ZERO));
+        clock.drawn(soon);
+        clock.dirty();
+        assert_eq!(clock.wait(soon), Some(FRAME));
     }
 }

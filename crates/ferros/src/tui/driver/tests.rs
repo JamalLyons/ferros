@@ -86,6 +86,7 @@ fn label(update: &Update) -> &'static str
         Update::BreakOnPanic(_) => "break-on-panic",
         Update::Frame { .. } => "frame",
         Update::Stack { .. } => "stack",
+        Update::ThreadFrames { .. } => "thread-frames",
         Update::Children { .. } => "children",
         Update::ChildrenFailed { .. } => "children-failed",
         Update::Console(_) => "console",

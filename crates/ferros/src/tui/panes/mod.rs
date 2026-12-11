@@ -4,4 +4,5 @@ pub mod breakpoints;
 pub mod output;
 pub mod source;
 pub mod stack;
+pub mod threads;
 pub mod variables;

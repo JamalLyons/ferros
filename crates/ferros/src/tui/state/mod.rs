@@ -44,6 +44,7 @@ use super::panes::breakpoints::BreakpointsPane;
 use super::panes::output::OutputPane;
 use super::panes::source::SourcePane;
 use super::panes::stack::StackPane;
+use super::panes::threads::ThreadsPane;
 use super::panes::variables::Variables;
 use super::signals::Signal;
 use super::theme::{Role, Theme};
@@ -160,6 +161,7 @@ impl AppState
                 .with(Box::new(OutputPane::new()))
                 .with(Box::new(SourcePane::new()))
                 .with(Box::new(StackPane::new()))
+                .with(Box::new(ThreadsPane::new()))
                 .with(Box::new(Variables::default())),
             focus: PaneId::Source,
             layout: LayoutState::new(),
@@ -424,6 +426,7 @@ impl AppState
             Update::Frame { index, .. } if *index != self.model.selected_frame => &[Source, Variables, Stack],
             Update::Frame { .. } | Update::Children { .. } => &[Variables],
             Update::Stack { .. } => &[Stack],
+            Update::ThreadFrames { .. } => &[Threads],
             Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
             Update::Console(_) => &[Console],
@@ -503,9 +506,9 @@ impl AppState
                 self.model.output.push_log(&message);
                 true
             }
-            // The Variables pane keeps its pages, Source its code lines (`Pane::engine`); the
-            // Console pane is not built yet.
-            Update::Children { .. } | Update::CodeLines { .. } | Update::Console(_) => false,
+            // The Variables and Threads panes keep their reads themselves, Source its code
+            // lines (`Pane::engine`); the Console pane is not built yet.
+            Update::Children { .. } | Update::ThreadFrames { .. } | Update::CodeLines { .. } | Update::Console(_) => false,
         }
     }
 }

@@ -1,7 +1,7 @@
-//! Drawing an [`AppState`]: status bar, body, message line and hints line.
+//! Drawing an [`AppState`]: status bar, body, message line, hints line and the help overlay.
 //!
-//! The status bar, message line and hints line are plain components here; the status bar
-//! and hints tasks replace their contents. The body is split by [`super::super::layout`] for
+//! The status bar and message line are plain components here; the status bar task replaces
+//! their contents. The hints line and the overlay come from [`super::super::help`]. The body is split by [`super::super::layout`] for
 //! the frame's size; under the minimum the whole screen is the too-small notice.
 
 use std::fmt::Write as _;
@@ -13,9 +13,9 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
 
-use super::super::keymap;
+use super::super::help::{Content, Hints};
 use super::super::layout::{SizeClass, screen, too_small_lines};
-use super::super::pane::{self, Help, View};
+use super::super::pane::{self, View};
 use super::super::theme::Role;
 use super::{AppState, RunState};
 
@@ -49,8 +49,11 @@ impl AppState
         let [status, body, message, hints] = screen(area);
         Paragraph::new(self.status_line()).render(status, buf);
         self.render_body(class, body, buf);
+        if let Some(overlay) = &self.help {
+            overlay.render(&self.help_content(), body, buf);
+        }
         Paragraph::new(self.message_line()).render(message, buf);
-        Paragraph::new(self.hints_line()).render(hints, buf);
+        Paragraph::new(self.hints_line(usize::from(hints.width))).render(hints, buf);
     }
 
     /// Every slot of `class` in `area`: each draws the pane it shows in its frame.
@@ -126,17 +129,29 @@ impl AppState
         }
     }
 
-    /// The global keys, then the focused pane's: quitting stays on screen when the line is cut.
-    fn hints_line(&self) -> Line<'static>
+    /// What the help overlay lists for the pane it was opened in.
+    pub(in super::super) fn help_content(&self) -> Content<'_>
     {
-        let pane_help = self.panes.get(self.focus).help();
-        let mut spans = Vec::new();
-        for Help { keys, action } in keymap::HELP.iter().chain(pane_help) {
-            spans.push(Span::raw(" "));
-            spans.push(Span::styled(*keys, self.theme.style(Role::Focus)));
-            spans.push(Span::styled(format!(" {action} "), self.theme.style(Role::Dim)));
+        let pane = self.help.as_ref().map_or(self.focus, |help| help.pane);
+        Content {
+            pane,
+            pane_help: self.panes.get(pane).help(),
+            mouse: self.mouse,
+            theme: self.theme,
+            glyphs: self.glyphs,
         }
-        Line::from(spans)
+    }
+
+    /// The keys that act now, cut to `width` ([`Hints`]).
+    fn hints_line(&self, width: usize) -> Line<'static>
+    {
+        Hints {
+            run: self.model.run,
+            overlay: self.help.is_some(),
+            pane_help: self.panes.get(self.focus).help(),
+            theme: self.theme,
+        }
+        .line(width)
     }
 }
 

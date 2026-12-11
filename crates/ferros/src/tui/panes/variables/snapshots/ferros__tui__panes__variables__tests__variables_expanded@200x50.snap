@@ -51,4 +51,4 @@ expression: screen
 │                                                                 ││                                                                ││                                                                 │
 └─────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────── follow ┘└─────────────────────────────────────────────────────────────────┘
 
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit  u/d caller / callee  j/k move  l/h expand / collapse  Enter toggle
+ j/k move  l/h expand / collapse  Enter toggle  b/F9 breakpoint  u caller frame  d callee frame  Tab next pane  1-7 jump to pane  z zoom pane  P catch panic  ? help  q quit

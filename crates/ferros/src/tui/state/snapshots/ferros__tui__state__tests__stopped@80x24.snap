@@ -25,4 +25,4 @@ expression: screen
 │usize                                 ││                                      │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
 
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ct
+ j/k move  . back to stop  b/F9 breakpoint  u caller frame  ? help  q quit

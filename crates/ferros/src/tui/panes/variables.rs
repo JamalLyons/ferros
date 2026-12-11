@@ -24,6 +24,7 @@ use ratatui::widgets::{Paragraph, Widget as _, Wrap};
 
 use crate::tui::msg::{Cmd, Update};
 use crate::tui::pane::{Help, KeyOutcome, Pane, PaneId, View};
+use crate::tui::search::Searchable;
 use crate::tui::state::{Model, RunState};
 use crate::tui::theme::Role;
 use crate::tui::tree::{Entry, Row, Tree};
@@ -358,6 +359,47 @@ impl Pane for Variables
     fn help(&self) -> &'static [Help]
     {
         HELP
+    }
+
+    fn searchable(&self) -> Option<&dyn Searchable>
+    {
+        Some(self)
+    }
+
+    fn searchable_mut(&mut self) -> Option<&mut dyn Searchable>
+    {
+        Some(self)
+    }
+}
+
+impl Searchable for Variables
+{
+    /// Every row of the tree as it is expanded: the name, then the summary.
+    fn search_rows(&self, model: &Model) -> Vec<String>
+    {
+        if !matches!(model.run, RunState::Stopped | RunState::Exited) {
+            return Vec::new();
+        }
+        let total = self.tree.total_rows(&model.nodes);
+        self.tree
+            .rows(&model.nodes, 0, total)
+            .iter()
+            .map(|row| {
+                row.node()
+                    .map_or_else(String::new, |node| format!("{}  {}", node.name, node.summary))
+            })
+            .collect()
+    }
+
+    fn search_origin(&self, _model: &Model) -> Option<usize>
+    {
+        Some(self.selected)
+    }
+
+    fn reveal(&mut self, row: usize, model: &Model)
+    {
+        self.selected = row;
+        self.clamp(model);
     }
 }
 

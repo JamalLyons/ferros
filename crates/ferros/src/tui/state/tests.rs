@@ -330,6 +330,144 @@ fn a_focused_pane_that_takes_text_gets_the_global_keys()
     assert!(!state.take_flow().quit);
 }
 
+// ---- T1: search ----
+
+/// [`stopped_at`] 200×50 with 300 output lines, `needle` on lines 5 and 10 (far above the
+/// followed tail), Output focused and drawn.
+fn output_to_search() -> AppState
+{
+    let (mut state, _) = stopped_at(200, 50);
+    let text: String = (0..300)
+        .map(|at| {
+            if at == 5 || at == 10 {
+                format!("a needle on {at}\n")
+            } else {
+                format!("line {at}\n")
+            }
+        })
+        .collect();
+    state.update(Msg::Engine(Update::Output(vec![ferros_controller::Output {
+        stream: ferros_controller::OutputStream::Stdout,
+        text,
+    }])));
+    state.update(key(KeyCode::Char('6')));
+    drawn(&mut state, 200, 50);
+    state.take_flow();
+    state
+}
+
+fn search_for(state: &mut AppState, query: &str)
+{
+    state.update(key(KeyCode::Char('/')));
+    for c in query.chars() {
+        state.update(key(KeyCode::Char(c)));
+    }
+    state.update(key(KeyCode::Enter));
+}
+
+fn message(state: &AppState) -> &str
+{
+    state.message.as_ref().map_or("", |message| message.text.as_str())
+}
+
+#[test]
+fn search_in_output_finds_a_line_not_on_screen_and_scrolls_to_it()
+{
+    let mut state = output_to_search();
+    let before = drawn(&mut state, 200, 50);
+    assert!(!text(&before).contains("needle"), "the needle starts off screen");
+
+    state.update(key(KeyCode::Char('/')));
+    state.update(key(KeyCode::Char('n')));
+    assert_eq!(state.search_line.as_deref(), Some("n"), "n is typed, not step over");
+    assert!(text(&drawn(&mut state, 200, 50)).contains("/n"), "the search line is shown");
+    for c in "eedle".chars() {
+        state.update(key(KeyCode::Char(c)));
+    }
+    state.update(key(KeyCode::Enter));
+    assert_eq!(state.search_line, None);
+
+    let after = drawn(&mut state, 200, 50);
+    let at = find(&after, "needle on 5").expect("the first match is scrolled to");
+    assert_style(
+        &after,
+        at,
+        6,
+        state.theme.style(Role::Match).patch(state.theme.style(Role::Normal)),
+    );
+    assert!(message(&state).contains("1/2"), "{}", message(&state));
+}
+
+#[test]
+fn next_and_previous_match_wrap_with_a_search_wrapped_message()
+{
+    let mut state = output_to_search();
+    // From the followed tail nothing is below: the search wraps to the first match.
+    search_for(&mut state, "NEEDLE");
+    assert!(message(&state).starts_with("no match"), "an uppercase query is exact");
+    search_for(&mut state, "needle");
+    assert!(message(&state).starts_with(SEARCH_WRAPPED), "{}", message(&state));
+    assert!(text(&drawn(&mut state, 200, 50)).contains("needle on 5"));
+
+    state.update(key(KeyCode::Char(']')));
+    assert_eq!(message(&state), "/needle  2/2");
+    assert!(text(&drawn(&mut state, 200, 50)).contains("needle on 10"));
+
+    state.update(key(KeyCode::Char(']')));
+    assert_eq!(message(&state), format!("{SEARCH_WRAPPED}  1/2"));
+
+    state.update(key(KeyCode::Char('[')));
+    assert_eq!(message(&state), format!("{SEARCH_WRAPPED}  2/2"));
+    state.update(key(KeyCode::Char('[')));
+    assert_eq!(message(&state), "/needle  1/2");
+}
+
+#[test]
+fn esc_clears_the_search_and_its_highlight()
+{
+    let mut state = output_to_search();
+    search_for(&mut state, "needle");
+    let shown = drawn(&mut state, 200, 50);
+    let at = find(&shown, "needle on 5").expect("shown");
+    assert!(shown[at].style().add_modifier.contains(ratatui::style::Modifier::UNDERLINED));
+
+    state.update(key(KeyCode::Esc));
+    assert_eq!(state.search, None);
+    let cleared = drawn(&mut state, 200, 50);
+    assert!(
+        !cleared[at]
+            .style()
+            .add_modifier
+            .contains(ratatui::style::Modifier::UNDERLINED)
+    );
+    state.update(key(KeyCode::Char(']')));
+    assert_eq!(message(&state), NO_SEARCH);
+
+    // Esc on the open search line closes it without searching.
+    state.update(key(KeyCode::Char('/')));
+    state.update(key(KeyCode::Char('x')));
+    state.update(key(KeyCode::Esc));
+    assert_eq!((state.search_line.as_deref(), state.search.as_ref()), (None, None));
+}
+
+#[test]
+fn search_moves_the_cursor_in_the_list_panes()
+{
+    let (mut state, _) = stopped_at(200, 50);
+    state.update(key(KeyCode::Char('3')));
+    search_for(&mut state, "call_once");
+    assert!(message(&state).contains("1/"), "{}", message(&state));
+    assert_eq!(
+        state.update(key(KeyCode::Enter)),
+        [Cmd::SelectFrame(1)],
+        "the cursor is on the match"
+    );
+
+    state.update(key(KeyCode::Char('5')));
+    search_for(&mut state, "zzz-nothing");
+    assert!(message(&state).starts_with("no match"), "{}", message(&state));
+}
+
 // ---- T2: render ----
 
 #[test]

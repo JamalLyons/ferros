@@ -48,6 +48,12 @@ pub enum Action
     Help,
     /// Open the command line (`:`).
     CommandLine,
+    /// Open the search line for the focused pane (`/`).
+    Search,
+    /// Go to the next match of the search (`]`).
+    NextMatch,
+    /// Go to the previous match of the search (`[`).
+    PreviousMatch,
 }
 
 /// Where a key goes.
@@ -99,6 +105,10 @@ pub const SECTIONS: &[Section] = &[
             Action::Quit,
         ],
     },
+    Section {
+        title: "Search",
+        actions: &[Action::Search, Action::NextMatch, Action::PreviousMatch],
+    },
 ];
 
 /// The keys and description of `action`, for the help overlay and the hints line.
@@ -121,6 +131,9 @@ pub const fn help(action: Action) -> Help
         Action::ToggleBreakpoint => ("b/F9", "breakpoint"),
         Action::Help => ("?", "help"),
         Action::CommandLine => (":", "command"),
+        Action::Search => ("/", "search"),
+        Action::NextMatch => ("]", "next match"),
+        Action::PreviousMatch => ("[", "previous match"),
     };
     Help { keys, action }
 }
@@ -148,6 +161,9 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('b') => Some(Action::ToggleBreakpoint),
         KeyCode::Char('?') => Some(Action::Help),
         KeyCode::Char(':') => Some(Action::CommandLine),
+        KeyCode::Char('/') => Some(Action::Search),
+        KeyCode::Char(']') => Some(Action::NextMatch),
+        KeyCode::Char('[') => Some(Action::PreviousMatch),
         KeyCode::Char(digit @ '1'..='7') => {
             let number = u8::try_from(digit).ok()? - b'0';
             PaneId::from_number(number).map(Action::Focus)
@@ -199,6 +215,9 @@ mod tests
         assert_eq!(global(key(KeyCode::F(9), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::Char('?'), KeyModifiers::SHIFT)), Some(Action::Help));
         assert_eq!(global(key(KeyCode::Char(':'), none)), Some(Action::CommandLine));
+        assert_eq!(global(key(KeyCode::Char('/'), none)), Some(Action::Search));
+        assert_eq!(global(key(KeyCode::Char(']'), none)), Some(Action::NextMatch));
+        assert_eq!(global(key(KeyCode::Char('['), none)), Some(Action::PreviousMatch));
         assert_eq!(global(key(KeyCode::Char('l'), KeyModifiers::CONTROL)), Some(Action::Redraw));
         assert_eq!(
             global(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),

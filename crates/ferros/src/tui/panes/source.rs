@@ -52,6 +52,7 @@ use super::super::glyphs::Glyphs;
 use super::super::gutter::CodeLines;
 use super::super::msg::{Cmd, Update};
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
+use super::super::search::Searchable;
 use super::super::source_cache::{SourceCache, SourceFile};
 use super::super::state::{Model, RunState};
 use super::super::syntax::{self, Token};
@@ -453,6 +454,16 @@ impl Pane for SourcePane
         HELP
     }
 
+    fn searchable(&self) -> Option<&dyn Searchable>
+    {
+        Some(self)
+    }
+
+    fn searchable_mut(&mut self) -> Option<&mut dyn Searchable>
+    {
+        Some(self)
+    }
+
     fn engine(&mut self, update: &Update) -> bool
     {
         match update {
@@ -826,3 +837,42 @@ fn spans(pieces: Vec<(String, Style)>) -> Vec<Span<'static>>
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+impl Searchable for SourcePane
+{
+    /// The shown file's lines; row `n` is line `n + 1`.
+    fn search_rows(&self, model: &Model) -> Vec<String>
+    {
+        if model.run == RunState::Starting {
+            return Vec::new();
+        }
+        let Some(place) = self.place(model).filter(|place| place.line.is_some()) else {
+            return Vec::new();
+        };
+        self.cache
+            .get(&Self::resolve(model, &place.file))
+            .map_or_else(Vec::new, |file| file.lines.clone())
+    }
+
+    fn search_origin(&self, model: &Model) -> Option<usize>
+    {
+        self.sync(model);
+        let cursor = usize::try_from(self.cursor.get()).ok()?;
+        cursor.checked_sub(1)
+    }
+
+    /// Put the cursor on the match's line, centered when it was off screen.
+    fn reveal(&mut self, row: usize, model: &Model)
+    {
+        self.sync(model);
+        let Ok(line) = u32::try_from(row + 1) else {
+            return;
+        };
+        let top = self.top.get();
+        let height = u32::from(self.height.get());
+        if line < top || line >= top.saturating_add(height) {
+            self.center.set(true);
+        }
+        self.cursor.set(line);
+    }
+}

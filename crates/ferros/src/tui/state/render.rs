@@ -16,6 +16,7 @@ use ratatui::widgets::{Paragraph, Widget as _};
 use super::super::help::{Content, Hints};
 use super::super::layout::{SizeClass, screen, too_small_lines};
 use super::super::pane::{self, View};
+use super::super::search;
 use super::super::theme::Role;
 use super::{AppState, RunState};
 
@@ -68,7 +69,10 @@ impl AppState
             };
             let detail = self.panes.get(slot.shown).detail(&view);
             let block = slot.frame(self.focus, &self.layout, self.theme, self.glyphs, detail.as_deref());
-            pane::draw(self.panes.get(slot.shown), &view, block, slot.area, buf);
+            let inner = pane::draw(self.panes.get(slot.shown), &view, block, slot.area, buf);
+            if let Some(search) = self.search.as_ref().filter(|search| search.pane == slot.shown) {
+                search::highlight(buf, inner, &search.query, self.theme.style(Role::Match));
+            }
         }
     }
 
@@ -119,9 +123,16 @@ impl AppState
         Line::from(spans)
     }
 
-    /// The open `:` line, the message, or the start line before the first stop.
+    /// The open `:` or `/` line, the message, or the start line before the first stop.
     fn message_line(&self) -> Line<'static>
     {
+        if let Some(line) = &self.search_line {
+            return Line::from(vec![
+                Span::styled("/", self.theme.style(Role::Focus)),
+                Span::raw(line.clone()),
+                Span::styled(" ", self.theme.style(Role::Selection)),
+            ]);
+        }
         if let Some(line) = &self.command_line {
             // The cursor is the reversed cell: the character under it, or a space at the end.
             let (before, after) = line.text().split_at(line.cursor());

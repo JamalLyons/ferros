@@ -367,6 +367,7 @@ impl Hints<'_>
                 items.push(global(Action::Focus(PaneId::Source), 4));
                 items.push(global(Action::Zoom, 5));
                 items.push(global(Action::CatchPanic, 5));
+                items.push(global(Action::Search, 5));
             }
             // Nothing runs: browse what is left, or leave.
             RunState::Exited => {

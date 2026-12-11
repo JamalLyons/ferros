@@ -41,4 +41,4 @@ expression: screen
 │                                                   ││                                                    ││                                                   │
 └───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
 
- j/k move  . back to stop  b/F9 breakpoint  : command  u caller frame  d callee frame  Tab next pane  1-7 jump to pane  z zoom pane  ? help  q quit
+ j/k move  . back to stop  b/F9 breakpoint  : command  u caller frame  d callee frame  Tab next pane  1-7 jump to pane  z zoom pane  / search  ? help  q quit

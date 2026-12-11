@@ -51,4 +51,4 @@ expression: screen
 |                                                                 ||                                                                ||                                                                 |
 +-----------------------------------------------------------------++-------------------------------------------------------- follow ++--------------------------------------------------------- follow +
  error: the controller stopped
- j/k move  l/h expand / collapse  Enter toggle  b/F9 breakpoint  : command  u caller frame  d callee frame  Tab next pane  1-7 jump to pane  z zoom pane  P catch panic  ? help  q quit
+ j/k move  l/h expand / collapse  Enter toggle  b/F9 breakpoint  : command  u caller frame  d callee frame  Tab next pane  1-7 jump to pane  z zoom pane  P catch panic  / search  ? help  q quit

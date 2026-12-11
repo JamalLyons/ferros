@@ -15,18 +15,18 @@ expression: screen
 ┃                                                                                              ┃│                                                              │
 ┃                                                                                              ┃│                                                              │
 ┃                                                                                              ┃│usize                                                         │
-┃                                   ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓────────────────────────────────────┘
-┃                                   ┃Source                Navigate                Breakpoints          Other             ┃────────────────────────────────────┐
-┃                                   ┃ j/k   move            Tab    next pane        b/F9  breakpoint     Ctrl-C  interrupt┃                         main.rs:206│
-┃                                   ┃ .     back to stop    S-Tab  previous pane    P     catch panic    :       command  ┃FnOnce::call_once    function.rs:250│
-┃                                   ┃ b/F9  breakpoint      1-7    jump to pane                          ?       help     ┃                                    │
-┃                                   ┃                       z      zoom pane                             Esc     back out ┃                                    │
-┃                                   ┃                       u      caller frame                          Ctrl-L  redraw   ┃                                    │
-┃                                   ┃                       d      callee frame                          Ctrl-Z  suspend  ┃────────────────────────────────────┘
-┃                                   ┃                                                                    q       quit     ┃────────────────────────────────────┐
-┃                                   ┃                                                                                     ┃1                        main.rs:206│
-┃                                   ┃Shift-drag selects text while the mouse is on                                        ┃                                    │
-┃                                   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛                                    │
+┃                         ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓─────────────────────────┘
+┃                         ┃Source                Navigate                Breakpoints          Other                Search            ┃─────────────────────────┐
+┃                         ┃ j/k   move            Tab    next pane        b/F9  breakpoint     Ctrl-C  interrupt    /  search        ┃              main.rs:206│
+┃                         ┃ .     back to stop    S-Tab  previous pane    P     catch panic    :       command      ]  next match    ┃l_once    function.rs:250│
+┃                         ┃ b/F9  breakpoint      1-7    jump to pane                          ?       help         [  previous match┃                         │
+┃                         ┃                       z      zoom pane                             Esc     back out                      ┃                         │
+┃                         ┃                       u      caller frame                          Ctrl-L  redraw                        ┃                         │
+┃                         ┃                       d      callee frame                          Ctrl-Z  suspend                       ┃─────────────────────────┘
+┃                         ┃                                                                    q       quit                          ┃─────────────────────────┐
+┃                         ┃                                                                                                          ┃              main.rs:206│
+┃                         ┃Shift-drag selects text while the mouse is on                                                             ┃                         │
+┃                         ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛                         │
 ┃                                                                                              ┃│                                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────┘
 ┌ 5 Breakpoints 1 ──────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────┐┌ 7 Console ────────────────────────────────────────┐

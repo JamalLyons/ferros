@@ -212,6 +212,13 @@ pub trait Pane
         false
     }
 
+    /// The source line `b`/`F9` toggles a breakpoint on, as `(file, line)` (Source only:
+    /// its cursor line).
+    fn breakpoint_line(&self, _model: &Model) -> Option<(String, u32)>
+    {
+        None
+    }
+
     /// Whether the pane is taking text (a search box): every key goes to it first, before
     /// the global keymap.
     fn captures_text(&self) -> bool

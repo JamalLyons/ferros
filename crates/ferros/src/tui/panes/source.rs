@@ -28,6 +28,9 @@
 //!   next stop, a frame selection or `.` goes back to the frame's file.
 //! - A frame without a line, or a file that cannot be read, shows the function, the address
 //!   and how to reach a frame with source.
+//! - `b`/`F9` (a global key, `tui::gutter`) toggles a breakpoint on the cursor line
+//!   ([`Pane::breakpoint_line`]). Lines that can take a breakpoint show a dim `·` in the mark
+//!   column, asked for the lines on screen at a stop ([`Pane::wants`]) and cached per file.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -43,6 +46,8 @@ use ratatui::widgets::{Paragraph, Widget as _};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::super::glyphs::Glyphs;
+use super::super::gutter::CodeLines;
+use super::super::msg::{Cmd, Update};
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use super::super::source_cache::{SourceCache, SourceFile};
 use super::super::state::{Model, RunState};
@@ -61,6 +66,10 @@ const HELP: &[Help] = &[
     Help {
         keys: ".",
         action: "back to stop",
+    },
+    Help {
+        keys: "b/F9",
+        action: "breakpoint",
     },
 ];
 
@@ -92,6 +101,10 @@ pub struct SourcePane
     /// A place shown instead of the frame's ([`Pane::show`]), for the stop and frame it was
     /// shown at.
     shown: RefCell<Option<(u64, usize, Place)>>,
+    /// Which lines can take a breakpoint, per file.
+    code: CodeLines,
+    /// The file and lines the last draw showed, for [`Pane::wants`].
+    window: RefCell<Option<(String, u32, u32)>>,
 }
 
 impl SourcePane
@@ -215,6 +228,8 @@ impl SourcePane
         self.top.set(top);
         self.center.set(false);
         self.height.set(area.height);
+        let bottom = top.saturating_add(u32::from(area.height)).saturating_sub(1).min(lines);
+        *self.window.borrow_mut() = Some((place.file.clone(), top, bottom));
 
         // While the program runs (or after it ended) the last stop's file stays, dimmed, without `▶`.
         let running = model.run != RunState::Stopped;
@@ -244,10 +259,16 @@ impl SourcePane
             let is_current = current == Some(line);
             // `›` only where the cursor left the frame's line.
             let is_cursor = line == cursor && frame_line != Some(cursor);
-            let (mark, mark_role) = marks
-                .iter()
-                .find(|(at, ..)| *at == line)
-                .map_or((" ", Role::Normal), |(_, glyph, role)| (*glyph, *role));
+            let (mark, mark_role) = marks.iter().find(|(at, ..)| *at == line).map_or_else(
+                || {
+                    if self.code.is_code(&place.file, line) {
+                        (glyphs.code, Role::Dim)
+                    } else {
+                        (" ", Role::Normal)
+                    }
+                },
+                |(_, glyph, role)| (*glyph, *role),
+            );
             let pointer = if is_current {
                 glyphs.current
             } else if is_cursor {
@@ -410,6 +431,47 @@ impl Pane for SourcePane
     fn help(&self) -> &'static [Help]
     {
         HELP
+    }
+
+    fn engine(&mut self, update: &Update) -> bool
+    {
+        match update {
+            Update::CodeLines { file, lines, .. } => self.code.answered(file, lines),
+            // A pending breakpoint resolved: an image loaded and may add code to a file.
+            Update::BreakpointChanged(breakpoint) if breakpoint.pending.is_none() => {
+                self.code.clear();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn wants(&mut self, model: &Model) -> Vec<Cmd>
+    {
+        if model.run != RunState::Stopped {
+            return Vec::new();
+        }
+        let window = self.window.borrow().clone();
+        let Some((file, start, end)) = window else {
+            return Vec::new();
+        };
+        // Only the file still shown: a stale window is asked at the next draw.
+        if self.place(model).is_none_or(|place| place.file != file) {
+            return Vec::new();
+        }
+        self.code.want(&file, start, end, model.stop_generation).into_iter().collect()
+    }
+
+    fn breakpoint_line(&self, model: &Model) -> Option<(String, u32)>
+    {
+        self.sync(model);
+        let place = self.place(model)?;
+        let line = place.line?;
+        // The cursor, once a draw or key placed it; otherwise the frame's line.
+        let cursor = self.cursor.get();
+        let line = if cursor == 0 { line } else { cursor };
+        // The file as the debug info names it: what the line table matches.
+        Some((place.file, line))
     }
 
     fn show(&mut self, file: &str, line: u32, model: &Model) -> bool

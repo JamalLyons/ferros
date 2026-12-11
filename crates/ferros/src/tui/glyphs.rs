@@ -23,6 +23,8 @@ pub struct Glyphs
     pub pending: &'static str,
     /// A disabled breakpoint.
     pub disabled: &'static str,
+    /// A Source line that can take a breakpoint, drawn dim in the gutter.
+    pub code: &'static str,
     /// The current line, or the selected item of a list.
     pub current: &'static str,
     /// The Source cursor line when it differs from the current line.
@@ -62,6 +64,7 @@ pub const UNICODE: Glyphs = Glyphs {
     logpoint: "◆",
     pending: "◌",
     disabled: "○",
+    code: "·",
     current: "▶",
     cursor: "›",
     expanded: "▾",
@@ -87,6 +90,7 @@ pub const ASCII: Glyphs = Glyphs {
     logpoint: "@",
     pending: "o",
     disabled: "-",
+    code: ".",
     current: ">",
     cursor: ">",
     expanded: "v",
@@ -159,6 +163,7 @@ mod tests
             glyphs.logpoint,
             glyphs.pending,
             glyphs.disabled,
+            glyphs.code,
             glyphs.current,
             glyphs.cursor,
             glyphs.expanded,
@@ -211,6 +216,7 @@ mod tests
                 glyphs.logpoint,
                 glyphs.pending,
                 glyphs.disabled,
+                glyphs.code,
             ];
             for (i, a) in marks.iter().enumerate() {
                 for b in &marks[i + 1..] {

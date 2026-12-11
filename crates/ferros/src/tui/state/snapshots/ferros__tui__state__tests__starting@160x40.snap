@@ -41,4 +41,4 @@ expression: screen
 │                                                   ││                                                    ││                                                   │
 └───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└───────────────────────────────────────────────────┘
  launched process 4242
- Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit  u/d caller / callee  j/k move  . back to stop
+ Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pane  Esc back out  Ctrl-L redraw  q quit  u/d caller / callee  j/k move  . back to stop  b/F9 breakpo

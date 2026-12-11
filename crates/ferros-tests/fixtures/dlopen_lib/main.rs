@@ -6,6 +6,7 @@
 //! Markers:
 //! - `before_dlopen` (before calling `dlopen`)
 //! - `after_dlopen` (after `dlopen` returns, before calling into the library)
+//! - `symbol_name` (the first line with code after a blank line inside `main`)
 //! - `call_loaded_entry` (calling the resolved `dlopen_lib_entry` function pointer)
 
 use std::ffi::{CString, c_char, c_int, c_void};
@@ -27,7 +28,7 @@ fn main()
     let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW) };
     assert!(!handle.is_null(), "dlopen failed for {}", env!("FERROS_DLOPEN_LIB_PATH"));
 
-    let symbol = CString::new("dlopen_lib_entry").expect("symbol name");
+    let symbol = CString::new("dlopen_lib_entry").expect("symbol name"); // BREAK: symbol_name
     // SAFETY: `handle` is a valid dlopen handle and `symbol` is NUL-terminated.
     let raw = unsafe { dlsym(handle, symbol.as_ptr()) }; // BREAK: after_dlopen
     assert!(!raw.is_null(), "dlsym(dlopen_lib_entry) failed");

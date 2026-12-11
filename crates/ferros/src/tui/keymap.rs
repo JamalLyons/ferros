@@ -37,6 +37,9 @@ pub enum Action
     Suspend,
     /// Turn stopping on a panic on or off (`P`).
     CatchPanic,
+    /// Toggle a breakpoint on the Source cursor line, or the selected frame's line when
+    /// Source shows no file (`b`, `F9`).
+    ToggleBreakpoint,
 }
 
 /// Where a key goes.
@@ -94,12 +97,14 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('l') if ctrl => Some(Action::Redraw),
         KeyCode::Char('c') if ctrl => Some(Action::Interrupt),
         KeyCode::Char('z') if ctrl => Some(Action::Suspend),
+        KeyCode::F(9) if !ctrl && !alt => Some(Action::ToggleBreakpoint),
         _ if ctrl || alt => None,
         KeyCode::Char('q') => Some(Action::Quit),
         KeyCode::Char('z') => Some(Action::Zoom),
         KeyCode::Char('u') => Some(Action::Caller),
         KeyCode::Char('d') => Some(Action::Callee),
         KeyCode::Char('P') => Some(Action::CatchPanic),
+        KeyCode::Char('b') => Some(Action::ToggleBreakpoint),
         KeyCode::Char(digit @ '1'..='7') => {
             let number = u8::try_from(digit).ok()? - b'0';
             PaneId::from_number(number).map(Action::Focus)
@@ -147,6 +152,8 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('u'), none)), Some(Action::Caller));
         assert_eq!(global(key(KeyCode::Char('d'), none)), Some(Action::Callee));
         assert_eq!(global(key(KeyCode::Char('P'), KeyModifiers::SHIFT)), Some(Action::CatchPanic));
+        assert_eq!(global(key(KeyCode::Char('b'), none)), Some(Action::ToggleBreakpoint));
+        assert_eq!(global(key(KeyCode::F(9), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::Char('l'), KeyModifiers::CONTROL)), Some(Action::Redraw));
         assert_eq!(
             global(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
@@ -171,6 +178,8 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('q'), KeyModifiers::CONTROL)), None);
         assert_eq!(global(key(KeyCode::Char('1'), KeyModifiers::ALT)), None);
         assert_eq!(global(key(KeyCode::Char('l'), none)), None);
+        assert_eq!(global(key(KeyCode::Char('b'), KeyModifiers::CONTROL)), None, "tmux's prefix");
+        assert_eq!(global(key(KeyCode::F(9), KeyModifiers::CONTROL)), None);
     }
 
     #[test]

@@ -57,6 +57,9 @@ pub const QUIT_PROMPT: &str = "quit ferros? y quits, any other key stays";
 /// How close two `Ctrl-C` presses at a stop must be to ask [`QUIT_PROMPT`].
 pub const DOUBLE_CTRL_C: Duration = Duration::from_secs(1);
 
+/// What `b` says when Source shows no line to put a breakpoint on.
+pub const NO_LINE_TO_TOGGLE: &str = "no source line to put a breakpoint on: select a frame with source";
+
 /// What the message line says while a `Ctrl-Z` waits for the running program to stop.
 pub const SUSPEND_WAIT: &str = "interrupting the program before suspending";
 
@@ -337,6 +340,7 @@ impl AppState
                 return vec![Cmd::Quit];
             }
             Action::CatchPanic => return self.catch_panic(),
+            Action::ToggleBreakpoint => return self.toggle_breakpoint(),
             Action::Caller => return self.shift_frame(1),
             Action::Callee => return self.shift_frame(-1),
         }
@@ -375,6 +379,22 @@ impl AppState
         vec![Cmd::SetBreakOnPanic(!self.model.break_on_panic)]
     }
 
+    /// `b`/`F9`: toggle a breakpoint on the Source cursor line (the selected frame's line
+    /// until the cursor moves), from any pane. Before the first stop and after the program
+    /// ended there is no process to edit; while it runs the edit is applied under an
+    /// interrupt and confirmed on the message line.
+    fn toggle_breakpoint(&mut self) -> Vec<Cmd>
+    {
+        if matches!(self.model.run, RunState::Starting | RunState::Exited) {
+            return Vec::new();
+        }
+        let Some((file, line)) = self.panes.get(PaneId::Source).breakpoint_line(&self.model) else {
+            self.message = Some(Message::info(NO_LINE_TO_TOGGLE));
+            return Vec::new();
+        };
+        vec![Cmd::ToggleBreakpoint { file: file.into(), line }]
+    }
+
     /// `u` (caller, `+1`) or `d` (callee, `-1`): select that frame of the stopped thread.
     ///
     /// The index changes when the driver's [`Update::Frame`]
@@ -404,7 +424,7 @@ impl AppState
             Update::Frame { index, .. } if *index != self.model.selected_frame => &[Source, Variables, Stack],
             Update::Frame { .. } | Update::Children { .. } => &[Variables],
             Update::Stack { .. } => &[Stack],
-            Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints],
+            Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
             Update::Console(_) => &[Console],
             _ => &[],
@@ -483,9 +503,9 @@ impl AppState
                 self.model.output.push_log(&message);
                 true
             }
-            // The Variables pane keeps its pages itself (`Pane::engine`); the Console pane is
-            // not built yet.
-            Update::Children { .. } | Update::Console(_) => false,
+            // The Variables pane keeps its pages, Source its code lines (`Pane::engine`); the
+            // Console pane is not built yet.
+            Update::Children { .. } | Update::CodeLines { .. } | Update::Console(_) => false,
         }
     }
 }

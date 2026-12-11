@@ -6,7 +6,8 @@
 //! positions, what is expanded) lives in [`AppState`](super::AppState) and the panes.
 
 use ferros_controller::{
-    LogicalBreakpoint, ProcessOwnership, StackFrame, Status, StopDetails, StopEvent, Target, ThreadId, ValueNode,
+    LoadedImage, LogicalBreakpoint, ProcessOwnership, StackFrame, Status, StopDetails, StopEvent, Target, ThreadId,
+    ValueNode,
 };
 
 use super::super::msg::StopSnapshot;
@@ -57,6 +58,8 @@ pub struct Model
     pub break_on_panic: bool,
     /// Every thread.
     pub threads: Vec<ThreadId>,
+    /// The loaded images at the last stop.
+    pub images: Vec<LoadedImage>,
     /// Captured program output, logpoint lines and dropped markers.
     pub output: OutputRing,
 }
@@ -115,6 +118,7 @@ impl Model
             break_on_panic,
             threads,
             selected_thread,
+            images,
         } = snapshot;
         self.run = RunState::Stopped;
         self.stop_generation = stop_generation;
@@ -128,6 +132,7 @@ impl Model
         self.breakpoints = breakpoints;
         self.break_on_panic = break_on_panic;
         self.threads = threads;
+        self.images = images;
     }
 
     /// Replace the breakpoint with `breakpoint`'s id, or add it in id order. Returns the

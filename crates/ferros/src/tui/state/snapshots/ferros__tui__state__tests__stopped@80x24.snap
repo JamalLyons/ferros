@@ -25,4 +25,4 @@ expression: screen
 │usize                                 ││                                      │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
 
- j/k move  . back to stop  b/F9 breakpoint  : command  / search  ? help  q quit
+ c/F5 continue  n/F10 next  j/k move  . back to stop  : command  ? help  q quit

@@ -197,7 +197,7 @@ fn ctrl_z_interrupts_the_program_restores_the_terminal_and_fg_redraws()
             tui.dump()
         );
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         let status = tui.wait_exit();
         assert!(status.success(), "ferros exited with {status:?}\n{}", tui.dump());
         tui.wait_for(r"^killed process \d+$", TIMEOUT);

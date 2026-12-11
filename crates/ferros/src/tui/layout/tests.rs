@@ -226,7 +226,11 @@ fn the_too_small_screen_takes_only_q_ctrl_c_ctrl_l_and_ctrl_z()
     );
     state.update(key_with(KeyCode::Char('l'), KeyModifiers::CONTROL));
     assert!(state.take_flow().clear);
-    assert_eq!(state.update(key(KeyCode::Char('q'))), vec![Cmd::Quit]);
+    // `q` asks before killing the launched program; the prompt shows under the notice.
+    assert_eq!(state.update(key(KeyCode::Char('q'))), []);
+    let screen = text(&render(&state, 59, 16));
+    assert!(screen.contains("y quits"), "the kill prompt is drawn\n{screen}");
+    assert_eq!(state.update(key(KeyCode::Char('y'))), vec![Cmd::Quit]);
     assert!(state.take_flow().quit);
 }
 

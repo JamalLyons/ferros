@@ -6,7 +6,7 @@
 //! [`Msg::Signal`](super::msg::Msg::Signal). The UI loop then does the work with the terminal
 //! in hand:
 //!
-//! - `SIGTERM` and `SIGHUP` quit as `q` does: restore the terminal, then release the process
+//! - `SIGTERM` and `SIGHUP` quit at once, without `q`'s question: restore the terminal, then release the process
 //!   (kill a launch, detach an attach). The ferros-dev reaper and a closing terminal send them.
 //! - `SIGTSTP` (`kill -TSTP`; the `Ctrl-Z` key arrives as a key in raw mode) suspends as
 //!   `Ctrl-Z` does: interrupt a running program and wait for its stop, restore the terminal,

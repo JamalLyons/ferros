@@ -50,7 +50,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use ferros_controller::{
-    ControllerEvent, DebuggerError, Interrupter, NodeEvaluation, Output, Path, StopDetails, StopEvent, ThreadId,
+    ControllerEvent, DebuggerError, Interrupter, NodeEvaluation, Output, Path, SessionState, StopDetails, StopEvent,
+    ThreadId,
 };
 use ferros_protocol::payloads::Quit;
 use ferros_utils::debug;
@@ -418,6 +419,7 @@ impl Serve
             Cmd::ToggleBreakpoint { file, line } => gutter::toggle(controller, &file, line),
             Cmd::CodeLines { file, start, end } => vec![gutter::code_lines(controller, &file, start, end)],
             Cmd::RunCommand(line) => self.run_command(&line),
+            Cmd::Relaunch => self.relaunch(),
             cmd => self.serve_one(cmd).into_iter().collect(),
         }
     }
@@ -433,7 +435,7 @@ impl Serve
                 let resumed = self.debugger.controller.resume(mode);
                 resumed
                     .err()
-                    .map(|error| Update::Message(format!("cannot resume: {}", edit_hint(error))))
+                    .map(|error| Update::Refused(format!("cannot resume: {}", edit_hint(error))))
             }
             Cmd::Interrupt => {
                 let interrupted = self.debugger.controller.interrupt();
@@ -480,7 +482,36 @@ impl Serve
                 )
             }
             // `Quit` ends the loop; the gutter's commands and `:` lines are served by `serve`.
-            Cmd::Quit | Cmd::ToggleBreakpoint { .. } | Cmd::CodeLines { .. } | Cmd::RunCommand(_) => None,
+            Cmd::Quit | Cmd::Relaunch | Cmd::ToggleBreakpoint { .. } | Cmd::CodeLines { .. } | Cmd::RunCommand(_) => None,
+        }
+    }
+
+    /// `r`: kill a launched program that is alive, then launch it again stopped at entry. The
+    /// kill's exit is published as an event, so the UI sees it before the new stop. Every
+    /// `file:line` and function breakpoint is resolved again, as the REPL's `run` does.
+    fn relaunch(&mut self) -> Vec<Update>
+    {
+        let controller = &self.debugger.controller;
+        let status = match controller.status() {
+            Ok(status) => status,
+            Err(error) => return vec![Update::Refused(format!("cannot relaunch: {error}"))],
+        };
+        if matches!(status.state, SessionState::Stopped | SessionState::Running)
+            && let Err(error) = controller.kill()
+        {
+            return vec![Update::Refused(format!("cannot relaunch: {error}"))];
+        }
+        // A key's relaunch: its stop is not a `:` line's.
+        self.console_stop = false;
+        match controller.relaunch() {
+            Ok(pid) => {
+                let event = controller.status().ok().and_then(|status| status.last_stop);
+                vec![
+                    self.snapshot_update(event),
+                    Update::Message(format!("relaunched process {pid} (stopped at entry)")),
+                ]
+            }
+            Err(error) => vec![Update::Refused(format!("cannot relaunch: {error}"))],
         }
     }
 

@@ -35,4 +35,4 @@ expression: screen
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
- j/k move  l/h expand / collapse  Enter toggle  b/F9 breakpoint  : command  u caller frame  z zoom pane  ? help  q quit
+ c/F5 continue  n/F10 next  s/F11 step  f/S-F11 finish  j/k move  l/h expand / collapse  Enter toggle  ? help  q quit

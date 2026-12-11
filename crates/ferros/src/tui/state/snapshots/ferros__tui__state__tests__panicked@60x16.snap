@@ -17,4 +17,4 @@ expression: screen
 ┃                                                          ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  ■ stopped: panic (catch panic is on; P turns it off)
- j/k move  . back to stop  b/F9 breakpoint  ? help  q quit
+ c/F5 continue  n/F10 next  j/k move  ? help  q quit

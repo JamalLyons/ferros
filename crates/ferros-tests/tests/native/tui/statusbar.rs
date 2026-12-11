@@ -50,7 +50,7 @@ fn a_running_program_shows_its_time_and_an_interrupt_shows_the_reason()
         assert_eq!(row, 0, "{}", tui.dump());
         assert!(!tui.row(0).contains("RUNNING"), "{}", tui.dump());
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

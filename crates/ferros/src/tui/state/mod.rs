@@ -26,7 +26,7 @@
 //! `:` opens the command line on the message line ([`AppState::command_line`], an editor with
 //! history and completion: [`super::cmdline`]): it takes every key but `Ctrl-C`, `Ctrl-L` and
 //! `Ctrl-Z`; `Enter` sends the line to the driver as [`Cmd::RunCommand`], whose text the
-//! Console pane shows, and `Esc` cancels it. `:quit` quits as `q` does. The commands the TUI
+//! Console pane shows, and `Esc` cancels it. `:quit` quits at once, without `q`'s question. The commands the TUI
 //! adds (`:mouse`, `:layout`, `:expand`, and `:help` with no argument or of one of those) run
 //! here instead ([`super::commands`]); their text and errors go to the Console as a driver's
 //! would. A failed command's
@@ -40,15 +40,25 @@
 //!
 //! Exit paths (`docs/design/tui.md`, "Terminal restore"): `Ctrl-C` never ends ferros. It
 //! interrupts a program that may be running; at a stop it shows [`QUIT_HINT`], and a second
-//! one within [`DOUBLE_CTRL_C`] asks [`QUIT_PROMPT`]. `SIGTERM` and `SIGHUP` quit as `q` does.
+//! one within [`DOUBLE_CTRL_C`] asks [`QUIT_PROMPT`]. `SIGTERM` and `SIGHUP` quit at once.
 //! `Ctrl-Z` (or `SIGTSTP`) interrupts a program that may be running, waits for its stop, and
-//! then asks the loop to suspend ([`Flow::suspend`]).
+//! then asks the loop to suspend ([`Flow::suspend`]). `q` asks
+//! [`KILL_PROMPT`](super::actions::run::KILL_PROMPT) first when quitting would kill a
+//! launched program that is alive.
+//!
+//! Run control (`c`, `n`, `s`, `f`, `i`, `r`) is decided in [`super::actions::run`]: a resume
+//! or relaunch sent and not yet answered is [`AppState::pending`], and while it is a run key
+//! only says so. `r` while the program lives asks
+//! [`RELAUNCH_PROMPT`](super::actions::run::RELAUNCH_PROMPT). A question on the
+//! message line ([`AppState::confirm`]) takes the next key: `y` does it, any other key closes
+//! it.
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
-//! status bar, body, message and hints lines).
+//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes).
 
 mod model;
 mod render;
+mod run_keys;
 
 use std::time::{Duration, Instant};
 
@@ -56,6 +66,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, Mouse
 use ratatui::layout::{Rect, Size};
 
 pub use self::model::{Model, RunState};
+use super::actions::run::{self, Confirm, Pending};
 use super::cmdline::{CommandLine, Edit, History};
 use super::commands::{self as tui_commands, TuiLine};
 use super::glyphs::Glyphs;
@@ -192,8 +203,11 @@ pub struct AppState
     pub failed: Option<String>,
     /// When `Ctrl-C` last showed [`QUIT_HINT`] at a stop.
     pub last_ctrl_c: Option<Instant>,
-    /// [`QUIT_PROMPT`] is open: `y` quits, any other key closes it.
-    pub confirm_quit: bool,
+    /// A question on the message line ([`QUIT_PROMPT`], [`run::KILL_PROMPT`],
+    /// [`run::RELAUNCH_PROMPT`]): `y` does it, any other key closes it.
+    pub confirm: Option<Confirm>,
+    /// A resume or relaunch sent to the driver and not answered yet.
+    pub pending: Option<Pending>,
     /// A `Ctrl-Z` waits for the program's stop before suspending.
     pub suspend_pending: bool,
     /// The `:` line being typed, when it is open.
@@ -243,7 +257,8 @@ impl AppState
             started: started.into(),
             failed: None,
             last_ctrl_c: None,
-            confirm_quit: false,
+            confirm: None,
+            pending: None,
             suspend_pending: false,
             command_line: None,
             search_line: None,
@@ -411,7 +426,7 @@ impl AppState
     {
         match signal {
             // A normal quit, so the terminal is restored before the process is released.
-            Signal::Terminate | Signal::Hangup => self.action(Action::Quit),
+            Signal::Terminate | Signal::Hangup => self.quit_now(),
             Signal::Suspend => self.action(Action::Suspend),
             // Continued after a stop ferros did not ask for: the screen may be stale.
             Signal::Continue => {
@@ -422,11 +437,11 @@ impl AppState
         }
     }
 
-    /// Whether the program may be running: a resume succeeded, or the startup lines may have
-    /// resumed it before the first stop.
+    /// Whether the program may be running: a resume succeeded or is in flight, or the
+    /// startup lines may have resumed it before the first stop.
     fn may_run(&self) -> bool
     {
-        matches!(self.model.run, RunState::Running | RunState::Starting)
+        matches!(self.model.run, RunState::Running | RunState::Starting) || self.pending == Some(Pending::Resume)
     }
 
     /// What the loop does now; resets it.
@@ -445,11 +460,17 @@ impl AppState
             self.message = None;
             self.flow.redraw = true;
         }
-        if std::mem::take(&mut self.confirm_quit) {
+        if let Some(confirm) = self.confirm.take() {
             self.flow.redraw = true;
             self.message = None;
             let yes = matches!(key.code, KeyCode::Char('y' | 'Y')) && !key.modifiers.contains(KeyModifiers::CONTROL);
-            return if yes { self.action(Action::Quit) } else { Vec::new() };
+            if !yes {
+                return Vec::new();
+            }
+            return match confirm {
+                Confirm::Quit => self.quit_now(),
+                Confirm::Relaunch => self.send_run(Cmd::Relaunch, Pending::Relaunch),
+            };
         }
         if self.layout.class() == SizeClass::TooSmall {
             // Nothing is drawn but the too-small screen: only quitting, redrawing and
@@ -511,7 +532,7 @@ impl AppState
     fn mouse_event(&mut self, event: MouseEvent) -> Vec<Cmd>
     {
         // A quit prompt or a too-small screen takes keys only.
-        if !self.mouse || self.confirm_quit {
+        if !self.mouse || self.confirm.is_some() {
             return Vec::new();
         }
         if let Some(help) = &mut self.help {
@@ -591,9 +612,12 @@ impl AppState
                 self.message = Some(Message::info(SUSPEND_WAIT));
             }
             Action::Suspend => self.flow.suspend = true,
-            Action::Quit => {
-                self.flow.quit = true;
-                return vec![Cmd::Quit];
+            Action::Quit => return self.run_outcome(run::quit(&self.model)),
+            Action::Relaunch => return self.run_outcome(run::relaunch(&self.model, self.pending)),
+            Action::Continue | Action::StepOver | Action::StepInto | Action::StepOut | Action::StepInstruction => {
+                if let Some(outcome) = run::resume(action, &self.model, self.pending) {
+                    return self.run_outcome(outcome);
+                }
             }
             Action::CatchPanic => return self.catch_panic(),
             Action::ToggleBreakpoint => return self.toggle_breakpoint(),
@@ -711,7 +735,7 @@ impl AppState
         }
     }
 
-    /// Run a `:` line: `quit` (and its aliases) quits as `q` does, a blank line does
+    /// Run a `:` line: `quit` (and its aliases) quits at once, a blank line does
     /// nothing, a command the TUI adds runs here ([`tui_commands::parse`]), and every other
     /// line goes to the driver.
     fn run_command(&mut self, line: &str) -> Vec<Cmd>
@@ -720,7 +744,8 @@ impl AppState
             return Vec::new();
         };
         if matches!(name, "quit" | "q" | "exit") && args.is_empty() {
-            return self.action(Action::Quit);
+            // Typed out: the user meant it, as the REPL's `quit` does.
+            return self.quit_now();
         }
         self.message = None;
         let Some(parsed) = tui_commands::parse(name, args) else {
@@ -788,28 +813,6 @@ impl AppState
         Vec::new()
     }
 
-    /// `Ctrl-C` at `now`: interrupt a program that may run; at a stop, say how to quit, and
-    /// ask [`QUIT_PROMPT`] when the last one was within [`DOUBLE_CTRL_C`].
-    fn ctrl_c(&mut self, now: Instant)
-    {
-        if self.may_run() {
-            self.flow.interrupt = true;
-            self.last_ctrl_c = None;
-            return;
-        }
-        let double = self
-            .last_ctrl_c
-            .is_some_and(|last| now.saturating_duration_since(last) <= DOUBLE_CTRL_C);
-        if double {
-            self.last_ctrl_c = None;
-            self.confirm_quit = true;
-            self.message = Some(Message::info(QUIT_PROMPT));
-        } else {
-            self.last_ctrl_c = Some(now);
-            self.message = Some(Message::info(QUIT_HINT));
-        }
-    }
-
     /// `P`: turn catch panic the other way. Before the first stop and after the program
     /// ended there is nothing to change.
     fn catch_panic(&self) -> Vec<Cmd>
@@ -859,6 +862,7 @@ impl AppState
     fn engine(&mut self, update: Update)
     {
         use PaneId::{Breakpoints, Console, Output, Source, Stack, Threads, Variables};
+        self.answer_pending(&update);
         let panes: &[PaneId] = match &update {
             Update::Stopped(_) => &[Source, Variables, Stack, Threads, Breakpoints],
             // A read of another frame also moves the Source and Stack selection.
@@ -931,7 +935,7 @@ impl AppState
             Update::Stack {
                 stop_generation, frames, ..
             } => self.model.frames_read(stop_generation, frames),
-            Update::Message(text) | Update::ChildrenFailed { message: text, .. } => {
+            Update::Message(text) | Update::Refused(text) | Update::ChildrenFailed { message: text, .. } => {
                 self.message = Some(Message::info(text));
                 true
             }

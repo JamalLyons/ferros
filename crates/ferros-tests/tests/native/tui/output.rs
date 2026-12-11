@@ -28,14 +28,12 @@ fn output_pane_focus_shows_empty_state_and_an_empty_pane_keeps_following()
         let (row, _) = tui.wait_for(r"follow ━*┛", TIMEOUT);
         assert_eq!(row, border_row, "the follow label stays on the Output border\n{}", tui.dump());
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
 
-// Blocked on run-control keys (#830) to continue past the entry stop.
 #[test]
-#[ignore = "needs run-control keys (#830)"]
 fn stdio_streams_shows_stdout_and_stderr_with_marks()
 {
     run(|t| {
@@ -56,9 +54,7 @@ fn stdio_streams_shows_stdout_and_stderr_with_marks()
     });
 }
 
-// Blocked on run-control keys (#830) to continue past the entry stop.
 #[test]
-#[ignore = "needs run-control keys (#830)"]
 fn stdio_burst_keeps_ui_responsive_within_one_second()
 {
     run(|t| {

@@ -73,10 +73,7 @@ fn expand_a_path_opens_each_value_on_the_way_and_selects_it()
     });
 }
 
-// `n` is a run-control key (#830); until it lands the TUI cannot step, so this test waits
-// for it.
 #[test]
-#[ignore = "needs run-control keys (#830)"]
 fn an_open_struct_stays_open_after_a_step()
 {
     run(|t| {

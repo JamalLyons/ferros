@@ -10,11 +10,11 @@ expression: screen
 ┃ ┃ .     back to stop                                   ┃ ┃
 ┃ ┃ b/F9  breakpoint                                     ┃ ┃
 ┃ ┃                                                      ┃ ┃
-┃ ┃Navigate                                              ┃ ┃
-┃ ┃ Tab    next pane                                     ┃ ┃
-┃ ┃ S-Tab  previous pane                                 ┃ ┃
-┃ ┃ 1-7    jump to pane                                  ┃ ┃
-┃ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓29 Esc closes ┛ ┃
+┃ ┃Run                                                   ┃ ┃
+┃ ┃ c/F5       continue                                  ┃ ┃
+┃ ┃ n/F10      next                                      ┃ ┃
+┃ ┃ s/F11      step                                      ┃ ┃
+┃ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓37 Esc closes ┛ ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  ↑↓ scroll  Esc back out  q quit

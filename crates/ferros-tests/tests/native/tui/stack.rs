@@ -33,7 +33,7 @@ fn an_inlined_stop_is_marked_and_u_moves_the_source_cursor_to_the_caller()
             tui.dump()
         );
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

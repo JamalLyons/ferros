@@ -10,19 +10,19 @@ expression: screen
 ┃ no ┃ .     back to stop                                                ┃     ┃
 ┃ :fr┃ b/F9  breakpoint                                                  ┃     ┃
 ┃    ┃                                                                   ┃     ┃
-┃    ┃Navigate                                                           ┃     ┃
-┃    ┃ Tab    next pane                                                  ┃     ┃
-┃    ┃ S-Tab  previous pane                                              ┃     ┃
-┃    ┃ 1-7    jump to pane                                               ┃     ┃
-┗━━━━┃ z      zoom pane                                                  ┃━━━━━┛
-┌ 2 V┃ u      caller frame                                               ┃ ────┐
-│  ma┃ d      callee frame                                               ┃s:206│
-│  we┃                                                                   ┃s:250│
-│    ┃Breakpoints                                                        ┃     │
-│    ┃ b/F9  breakpoint                                                  ┃     │
-│    ┃ P     catch panic                                                 ┃     │
+┃    ┃Run                                                                ┃     ┃
+┃    ┃ c/F5       continue                                               ┃     ┃
+┃    ┃ n/F10      next                                                   ┃     ┃
+┃    ┃ s/F11      step                                                   ┃     ┃
+┗━━━━┃ f/S-F11    finish                                                 ┃━━━━━┛
+┌ 2 V┃ i          stepi                                                  ┃ ────┐
+│  ma┃ Ctrl-C/F6  interrupt                                              ┃s:206│
+│  we┃ r          relaunch                                               ┃s:250│
 │    ┃                                                                   ┃     │
-│usiz┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓21 Esc closes ┛     │
+│    ┃Navigate                                                           ┃     │
+│    ┃ Tab    next pane                                                  ┃     │
+│    ┃ S-Tab  previous pane                                              ┃     │
+│usiz┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓29 Esc closes ┛     │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
 
  ↑↓ scroll  Esc back out  q quit

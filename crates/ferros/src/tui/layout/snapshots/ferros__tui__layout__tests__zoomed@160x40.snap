@@ -41,4 +41,4 @@ expression: screen
 ┃                                                                                                                                                              ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  launched process 4242
- Ctrl-C interrupt  b/F9 breakpoint  : command  j/k move  l/h expand / collapse  Enter toggle  ? help  q quit
+ Ctrl-C/F6 interrupt  b/F9 breakpoint  : command  j/k move  l/h expand / collapse  Enter toggle  ? help  q quit

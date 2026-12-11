@@ -5,32 +5,32 @@ expression: screen
  ferros  dx-demo · pid 4242 · launched   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
 ┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ 2 Variables ─────────────────────────────────┐
 ┃ dx_demo::main                                                        ┃│  maybe_len  2                                │
-┃ at 0x0000000000001000                                                ┃│  weight     40                               │
-┃                                                                      ┃│                                              │
-┃ no source for this frame (cannot read src/main.rs)                   ┃│                                              │
-┃ :frame / u to a frame with source                                    ┃│                                              │
-┃                                                                      ┃│                                              │
-┃  ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓  │
-┃  ┃Source                  Breakpoints          Search                                                             ┃  │
-┃  ┃ j/k   move              b/F9  breakpoint     /  search                                                         ┃  │
-┃  ┃ .     back to stop      P     catch panic    ]  next match                                                     ┃──┘
-┃  ┃ b/F9  breakpoint                             [  previous match                                                 ┃──┐
-┃  ┃                        Other                                                                                   ┃06│
-┃  ┃Navigate                 Ctrl-C  interrupt   Commands                                                           ┃50│
-┃  ┃ Tab    next pane        :       command      :mouse on|off                            mouse capture            ┃  │
-┃  ┃ S-Tab  previous pane    ?       help         :layout wide|medium|compact|narrow|auto  arrange the panes        ┃  │
-┃  ┃ 1-7    jump to pane     Esc     back out     :expand <path>                           open a value in Variables┃  │
-┃  ┃ z      zoom pane        Ctrl-L  redraw                                                                         ┃  │
-┃  ┃ u      caller frame     Ctrl-Z  suspend                                                                        ┃  │
-┃  ┃ d      callee frame     q       quit                                                                           ┃  │
-┃  ┃                                                                                                                ┃  │
-┗━━┃Every REPL command works after ':' (:help <command>)                                                            ┃──┘
-┌ [┃Shift-drag selects text while the mouse is on                                                                   ┃──┐
-│  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛ts│
-│▶ ●  1  main.rs:206                                                                                                  1│
-│                                                                                                                      │
-│  catch panic: off                                                                                                    │
-│                                                                                                                      │
+┃ at 0x000000┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓             │
+┃            ┃Source                  Breakpoints                                                        ┃             │
+┃ no source f┃ j/k   move              b/F9  breakpoint                                                  ┃             │
+┃ :frame / u ┃ .     back to stop      P     catch panic                                                 ┃             │
+┃            ┃ b/F9  breakpoint                                                                          ┃             │
+┃            ┃                        Other                                                              ┃             │
+┃            ┃Run                      :       command                                                   ┃             │
+┃            ┃ c/F5       continue     ?       help                                                      ┃             │
+┃            ┃ n/F10      next         Esc     back out                                                  ┃─────────────┘
+┃            ┃ s/F11      step         Ctrl-L  redraw                                                    ┃─────────────┐
+┃            ┃ f/S-F11    finish       Ctrl-Z  suspend                                                   ┃  main.rs:206│
+┃            ┃ i          stepi        q       quit                                                      ┃nction.rs:250│
+┃            ┃ Ctrl-C/F6  interrupt                                                                      ┃             │
+┃            ┃ r          relaunch    Search                                                             ┃             │
+┃            ┃                         /  search                                                         ┃             │
+┃            ┃Navigate                 ]  next match                                                     ┃             │
+┃            ┃ Tab    next pane        [  previous match                                                 ┃             │
+┃            ┃ S-Tab  previous pane                                                                      ┃             │
+┃            ┃ 1-7    jump to pane    Commands                                                           ┃             │
+┗━━━━━━━━━━━━┃ z      zoom pane        :mouse on|off                            mouse capture            ┃─────────────┘
+┌ [5 Breakpoi┃ u      caller frame     :layout wide|medium|compact|narrow|auto  arrange the panes        ┃─────────────┐
+│    id  loca┃ d      callee frame     :expand <path>                           open a value in Variables┃         hits│
+│▶ ●  1  main┃                                                                                           ┃            1│
+│            ┃Every REPL command works after ':' (:help <command>)                                       ┃             │
+│  catch pani┃Shift-drag selects text while the mouse is on                                              ┃             │
+│            ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛             │
 │                                                                                                                      │
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

@@ -173,9 +173,8 @@ fn the_overlay_fits_60x16_by_scrolling()
     let last = text(&render(&state, 60, 16));
     assert!(last.contains(SHIFT_DRAG), "{last}");
     assert!(last.contains('↑'), "{last}");
-    let screens = overlay_pages(&mut state, 60, 16);
     state.update(key(KeyCode::Char('g')));
-    let screens = text(&render(&state, 60, 16)) + &screens;
+    let screens = overlay_pages(&mut state, 60, 16);
     for Help { keys, action } in state.help_content().entries() {
         assert!(screens.contains(keys) && screens.contains(action), "{keys} {action}");
     }
@@ -212,10 +211,15 @@ fn the_hints_line_follows_the_run_state()
         "{stop}"
     );
     assert!(!stop.contains("Ctrl-C"), "{stop}");
+    assert!(
+        stop.starts_with(" c/F5 continue  n/F10 next"),
+        "the run keys lead at a stop: {stop}"
+    );
 
     state.update(Msg::Engine(Update::Running { thread: None }));
     let running = hints(&state, 200);
-    assert!(running.starts_with(" Ctrl-C interrupt"), "{running}");
+    assert!(running.starts_with(" Ctrl-C/F6 interrupt"), "{running}");
+    assert!(!running.contains("continue"), "no resume while running: {running}");
     assert!(!running.contains("u caller"), "no frame to move while running: {running}");
 
     state.update(key(KeyCode::Char('?')));

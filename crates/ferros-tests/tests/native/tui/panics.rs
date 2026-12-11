@@ -1,5 +1,5 @@
-//! Real-process pty test for the panic strip: `P` turns catch panic on, `:continue` runs into
-//! the `panics` fixture's panic (the `c` key arrives with #830), and the `panicked` strip shows the fixture's message, the
+//! Real-process pty test for the panic strip: `P` turns catch panic on, `c` runs into
+//! the `panics` fixture's panic, and the `panicked` strip shows the fixture's message, the
 //! user's line and the unwind hint (`docs/design/tui.md`, T4).
 
 use ferros_tests::fixture;
@@ -19,8 +19,7 @@ fn p_then_continue_stops_on_the_panic_with_the_panicked_strip_and_the_users_fram
 
         tui.send_keys(b"P");
         tui.wait_for(r"catch panic: on", TIMEOUT);
-        // The `c` key is #830's; `:continue` resumes the same way.
-        tui.send_keys(b":continue\r");
+        tui.send_keys(b"c");
 
         let (title, _) = tui.wait_for(r"panicked", TIMEOUT);
         let (message, _) = tui.wait_for(r"│ boom 7 +│", TIMEOUT);
@@ -44,7 +43,7 @@ fn p_then_continue_stops_on_the_panic_with_the_panicked_strip_and_the_users_fram
             tui.dump()
         );
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

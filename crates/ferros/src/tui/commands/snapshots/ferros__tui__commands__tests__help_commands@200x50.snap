@@ -19,20 +19,20 @@ expression: screen
 ┃                                                                                                                      ┃│                                                                              │
 ┃                                                                                                                      ┃│                                                                              │
 ┃                                                                                                                      ┃│usize                                                                         │
-┃                                                                                                                      ┃└──────────────────────────────────────────────────────────────────────────────┘
-┃          ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓──────────┐
-┃          ┃Source                Navigate                Breakpoints          Other                Search               Commands                                                           ┃ain.rs:206│
-┃          ┃ j/k   move            Tab    next pane        b/F9  breakpoint     Ctrl-C  interrupt    /  search            :mouse on|off                            mouse capture            ┃ion.rs:250│
-┃          ┃ .     back to stop    S-Tab  previous pane    P     catch panic    :       command      ]  next match        :layout wide|medium|compact|narrow|auto  arrange the panes        ┃          │
-┃          ┃ b/F9  breakpoint      1-7    jump to pane                          ?       help         [  previous match    :expand <path>                           open a value in Variables┃          │
-┃          ┃                       z      zoom pane                             Esc     back out                                                                                            ┃          │
-┃          ┃                       u      caller frame                          Ctrl-L  redraw                                                                                              ┃          │
-┃          ┃                       d      callee frame                          Ctrl-Z  suspend                                                                                             ┃──────────┘
-┃          ┃                                                                    q       quit                                                                                                ┃──────────┐
-┃          ┃                                                                                                                                                                                ┃ain.rs:206│
-┃          ┃Every REPL command works after ':' (:help <command>)                                                                                                                            ┃          │
-┃          ┃Shift-drag selects text while the mouse is on                                                                                                                                   ┃          │
-┃          ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛          │
+┃         ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓─────────┘
+┃         ┃Source                Run                     Navigate                Breakpoints          Other               Search                                                             ┃─────────┐
+┃         ┃ j/k   move            c/F5       continue     Tab    next pane        b/F9  breakpoint     :       command     /  search                                                         ┃in.rs:206│
+┃         ┃ .     back to stop    n/F10      next         S-Tab  previous pane    P     catch panic    ?       help        ]  next match                                                     ┃on.rs:250│
+┃         ┃ b/F9  breakpoint      s/F11      step         1-7    jump to pane                          Esc     back out    [  previous match                                                 ┃         │
+┃         ┃                       f/S-F11    finish       z      zoom pane                             Ctrl-L  redraw                                                                        ┃         │
+┃         ┃                       i          stepi        u      caller frame                          Ctrl-Z  suspend    Commands                                                           ┃         │
+┃         ┃                       Ctrl-C/F6  interrupt    d      callee frame                          q       quit        :mouse on|off                            mouse capture            ┃         │
+┃         ┃                       r          relaunch                                                                      :layout wide|medium|compact|narrow|auto  arrange the panes        ┃─────────┘
+┃         ┃                                                                                                                :expand <path>                           open a value in Variables┃─────────┐
+┃         ┃                                                                                                                                                                                  ┃in.rs:206│
+┃         ┃Every REPL command works after ':' (:help <command>)                                                                                                                              ┃         │
+┃         ┃Shift-drag selects text while the mouse is on                                                                                                                                     ┃         │
+┃         ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛         │
 ┃                                                                                                                      ┃│                                                                              │
 ┃                                                                                                                      ┃│                                                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────┘

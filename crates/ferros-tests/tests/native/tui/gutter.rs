@@ -72,14 +72,12 @@ fn b_on_a_blank_line_sets_the_breakpoint_on_the_next_code_line_and_b_again_delet
         tui.send_keys(b"\x1b[20~");
         tui.wait_for(&format!(r"breakpoint 3 will be at line {code}"), TIMEOUT);
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
 
-// Continuing to the slid breakpoint needs the continue key (#830).
 #[test]
-#[ignore = "needs run-control keys (#830)"]
 fn a_breakpoint_set_from_a_blank_line_stops_the_next_continue_on_its_code_line()
 {
     run(|t| {
@@ -94,7 +92,7 @@ fn a_breakpoint_set_from_a_blank_line_stops_the_next_continue_on_its_code_line()
         tui.wait_for(r"STOPPED +breakpoint 2", TIMEOUT);
         tui.wait_for(&format!(r"●▶ +{code}  +{SYMBOL_TEXT}"), TIMEOUT);
 
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

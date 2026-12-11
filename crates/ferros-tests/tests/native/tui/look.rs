@@ -37,7 +37,7 @@ fn session_output(look: &Look) -> String
         let tag = t.tag();
         let mut tui = TuiScreen::launch_looking(&tag, &fixture!("loop_counter"), &look);
         tui.wait_for(r"STOPPED", TIMEOUT);
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
         *sink.lock().unwrap_or_else(PoisonError::into_inner) = tui.raw_output();
     });
@@ -74,7 +74,7 @@ fn bold_survives_no_color_on_screen()
             "the ferros label is not bold with NO_COLOR\n{}",
             tui.dump()
         );
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
@@ -134,7 +134,7 @@ fn assert_ascii_screen(look: Look)
             }
         }
         assert!(tui.find("+=").is_some(), "no ASCII focus border\n{}", tui.dump());
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
@@ -158,7 +158,7 @@ fn the_default_screen_uses_unicode_glyphs()
         let tag = t.tag();
         let mut tui = TuiScreen::launch_looking(&tag, &fixture!("loop_counter"), &Look::default());
         tui.wait_for(r"■ STOPPED", TIMEOUT);
-        tui.send_keys(b"q");
+        tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }

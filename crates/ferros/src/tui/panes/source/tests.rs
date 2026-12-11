@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crossterm::event::KeyCode;
-use ferros_controller::{LaunchSpec, Target};
+use ferros_controller::{ImageRole, LaunchSpec, LoadedImage, Target};
 use ratatui::buffer::Buffer;
 use ratatui::style::Style;
 
@@ -450,7 +450,7 @@ fn a_frame_without_readable_source_shows_its_function_address_and_a_hint()
 }
 
 #[test]
-fn a_source_file_newer_than_the_binary_says_so_in_the_title()
+fn a_source_file_newer_than_the_binary_says_so_on_the_border()
 {
     let workspace = Workspace::new();
     let program = workspace.program();
@@ -466,7 +466,118 @@ fn a_source_file_newer_than_the_binary_says_so_in_the_title()
     let buf = region(&app);
     insta::assert_snapshot!("newer_than_binary", text(&buf));
     assert_monochrome_reads_the_same(&app, &buf);
-    assert!(text(&buf).contains("src/main.rs · source is newer than the binary"));
+    assert!(text(&buf).contains("source is newer than the binary · 206/244"));
+}
+
+/// `image` at `path`, loaded at `load_address`.
+fn image(path: &Path, load_address: u64, role: ImageRole) -> LoadedImage
+{
+    LoadedImage {
+        path: path.to_owned(),
+        load_address: ferros_controller::Address::from(load_address),
+        build_id: ferros_controller::BuildIdentity::Unknown,
+        role,
+    }
+}
+
+/// A file at `name` under `dir`, last modified at `time`.
+fn file_at(dir: &TempDir, name: &str, time: SystemTime) -> PathBuf
+{
+    let path = dir.write(name, "image");
+    set_mtime(&path, time);
+    path
+}
+
+#[test]
+fn a_frame_in_a_library_compares_with_the_library_not_the_executable()
+{
+    let workspace = Workspace::new();
+    let built = SystemTime::now() - Duration::from_secs(3600);
+    set_mtime(&workspace.source(), built);
+    // The main executable is older than the source; the library holding the frame (pc
+    // 0x1000) is newer.
+    let main = file_at(&workspace.dir, "target/debug/dx-demo", built - Duration::from_secs(60));
+    let library = file_at(&workspace.dir, "lib/libplugin.dylib", built + Duration::from_secs(60));
+    let mut app = workspace.app();
+    let Update::Stopped(mut snapshot) = workspace.stop(2) else {
+        unreachable!()
+    };
+    snapshot.images = vec![
+        image(&main, 0x100, ImageRole::MainExecutable),
+        image(&library, 0x800, ImageRole::Library),
+        image(&main, 0x2000, ImageRole::Library),
+    ];
+    app.update(Msg::Engine(Update::Stopped(snapshot)));
+    assert!(!text(&region(&app)).contains("newer"), "the library was built after the edit");
+
+    // The library is older than the source: stale, though the executable is older still.
+    set_mtime(&library, built - Duration::from_secs(30));
+    set_mtime(&main, built + Duration::from_secs(60));
+    assert!(text(&region(&app)).contains("source is newer than the binary"));
+}
+
+#[test]
+fn an_attached_program_warns_from_its_image_list()
+{
+    let workspace = Workspace::new();
+    let built = SystemTime::now() - Duration::from_secs(3600);
+    let main = file_at(&workspace.dir, "target/debug/dx-demo", built);
+    set_mtime(&workspace.source(), built + Duration::from_secs(60));
+    let mut app = workspace.app();
+    let Update::Stopped(mut snapshot) = workspace.stop(2) else {
+        unreachable!()
+    };
+    snapshot.status.target = Some(Target::Attach(ferros_controller::ProcessId::from(4242)));
+    snapshot.images = vec![image(&main, 0x100, ImageRole::MainExecutable)];
+    app.update(Msg::Engine(Update::Stopped(snapshot)));
+    let screen = text(&region(&app));
+    assert!(screen.contains("source is newer than the binary"), "{screen}");
+    // Paths are relative to the workspace above the attached executable.
+    assert!(screen.contains("[1 Source] src/main.rs "), "{screen}");
+}
+
+#[test]
+fn the_stale_warning_stays_visible_in_a_tab_strip()
+{
+    let workspace = Workspace::new();
+    file_at(
+        &workspace.dir,
+        "target/debug/dx-demo",
+        SystemTime::now() - Duration::from_secs(3600),
+    );
+    set_mtime(&workspace.source(), SystemTime::now());
+    let app = workspace.app();
+    // 60×16 is the narrow layout: every pane is a tab of one strip, which has no room for a
+    // title detail.
+    let screen = text(&crate::tui::test_util::render(&app, 60, 16));
+    assert!(screen.contains("source is newer than the binary"), "{screen}");
+}
+
+#[test]
+fn a_relative_breakpoint_marks_only_the_file_at_that_path_under_a_root()
+{
+    let roots = [PathBuf::from("/work/app"), PathBuf::from("/work")];
+    let mut pending = breakpoint(1, "src/lib.rs", 10, "lib");
+    pending.sites.clear();
+    pending.pending = Some("no code".to_owned());
+    let mut bare = breakpoint(2, "mod.rs", 11, "m");
+    bare.sites.clear();
+    bare.pending = Some("no code".to_owned());
+    let all = [pending, bare];
+    let lines = |file: &str| -> Vec<u32> {
+        gutter_marks(&all, file, &roots, &UNICODE)
+            .into_iter()
+            .map(|(line, ..)| line)
+            .collect()
+    };
+    assert_eq!(lines("/work/app/src/lib.rs"), [10]);
+    assert_eq!(lines("/work/src/lib.rs"), [10], "the second root too");
+    assert_eq!(lines("/work/app/vendor/dep/src/lib.rs"), Vec::<u32>::new(), "not a suffix");
+    assert_eq!(lines("/work/app/src/net/mod.rs"), Vec::<u32>::new());
+    assert_eq!(lines("src/lib.rs"), [10], "the same name");
+    assert!(same_file("/work/app/src/lib.rs", "/work/app/src/lib.rs", &[]));
+    assert!(!same_file("/a/src/lib.rs", "/b/src/lib.rs", &roots));
+    assert!(!same_file("src/lib.rs", "lib.rs", &roots));
 }
 
 #[test]
@@ -511,6 +622,7 @@ fn every_breakpoint_kind_has_its_own_gutter_mark()
     let marks = gutter_marks(
         &[plain, conditional, logpoint, pending, disabled, other],
         "/work/dx-demo/src/main.rs",
+        &[PathBuf::from("/work/dx-demo")],
         &UNICODE,
     );
     let glyphs: Vec<_> = marks.iter().map(|(line, glyph, _)| (*line, *glyph)).collect();
@@ -529,7 +641,12 @@ fn of_several_breakpoints_on_one_line_the_one_that_stops_wins()
     pending.pending = Some("no code".to_owned());
     let mut conditional = breakpoint(4, file, 11, "main");
     conditional.hit_condition = Some(ferros_controller::HitCondition::Equal(3));
-    let marks = gutter_marks(&[disabled, live, pending, conditional], "/work/dx-demo/src/main.rs", &UNICODE);
+    let marks = gutter_marks(
+        &[disabled, live, pending, conditional],
+        "/work/dx-demo/src/main.rs",
+        &[PathBuf::from("/work/dx-demo")],
+        &UNICODE,
+    );
     let glyphs: Vec<_> = marks.iter().map(|(line, glyph, _)| (*line, *glyph)).collect();
     assert_eq!(glyphs, [(10, "●"), (11, "◐")]);
 }

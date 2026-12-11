@@ -14,6 +14,11 @@
 //! A debug build gives that line one `is_stmt` row run before the call and another after
 //! the unwind-cleanup block, in the same function; a `file:line` breakpoint there resolves
 //! to the first only (issue #766).
+//!
+//! `describe` builds a `String` with `format!` (marker `call_format`, next line
+//! `after_format`): the call enters standard-library code with line information
+//! (`core::fmt::rt::Argument::new_display`, `alloc::fmt::format`), which `step` runs over
+//! by default (issue #782).
 
 trait Bump
 {
@@ -80,6 +85,13 @@ fn with_owner()
     println!("add = {r} {name}"); // BREAK: after_add
 }
 
+#[inline(never)]
+fn describe(name: &str) -> usize
+{
+    let label = format!("name = {name}"); // BREAK: call_format
+    std::hint::black_box(label.len()) // BREAK: after_format
+}
+
 fn main()
 {
     let mut open = Gate::<'<'>(1);
@@ -87,4 +99,5 @@ fn main()
     let b = Gate::<'>'>(7).run(a);
     println!("step targets: {a} {b}");
     with_owner();
+    describe("ferros");
 }

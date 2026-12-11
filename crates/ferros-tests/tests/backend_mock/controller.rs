@@ -558,6 +558,9 @@ fn scheduler_locking_and_format_overrides_are_served()
     controller.set_scheduler_locking(true).expect("lock");
     assert!(controller.scheduler_locking().expect("locking"));
     assert!(controller.with_session(|session| session.scheduler_locking()).expect("task"));
+    assert!(controller.step_avoid_std().expect("avoid std"), "on by default (#782)");
+    controller.set_step_avoid_std(false).expect("enter std");
+    assert!(!controller.with_session(|session| session.step_avoid_std()).expect("task"));
     let refused = controller.request(Request::WithFormat {
         format: FormatOptions::default(),
         request: Box::new(Request::Status),

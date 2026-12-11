@@ -963,6 +963,30 @@ impl Requester
         }
     }
 
+    /// Run over standard-library callees on `step`, or enter them
+    /// ([`Request::SetStepAvoidStd`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn set_step_avoid_std(&self, on: bool) -> Result<()>
+    {
+        self.done(Request::SetStepAvoidStd(on))
+    }
+
+    /// Whether `step` runs over standard-library callees ([`Request::StepAvoidStd`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::ControllerStopped`] when the worker has ended.
+    pub fn step_avoid_std(&self) -> Result<bool>
+    {
+        match self.request(Request::StepAvoidStd)? {
+            Response::StepAvoidStd(on) => Ok(on),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// The symbols at `address` ([`Request::Symbolicate`]).
     ///
     /// # Errors

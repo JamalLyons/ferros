@@ -167,6 +167,9 @@ pub struct Session
     /// Whether source steps keep every other thread suspended while running over a call
     /// (see [`Session::set_scheduler_locking`]).
     scheduler_locking: bool,
+    /// Whether `step` runs over standard-library callees (see
+    /// [`Session::set_step_avoid_std`]).
+    step_avoid_std: bool,
     /// A backend `wait` error met while `resume` drove a step-over, returned by the
     /// next `wait`.
     deferred_error: Option<DebuggerError>,
@@ -386,6 +389,7 @@ impl Session
             image_load_hook: None,
             interrupt_requested: false,
             scheduler_locking: false,
+            step_avoid_std: true,
             deferred_error: None,
             stale_step: None,
             carried_signals: Vec::new(),
@@ -445,6 +449,28 @@ impl Session
     pub fn scheduler_locking(&self) -> bool
     {
         self.scheduler_locking
+    }
+
+    /// Run over calls into the Rust standard library on [`step_into`](Self::step_into)
+    /// (`on`, the default), or enter them like any call with line information (`off`).
+    ///
+    /// A callee counts as standard library as a frame's
+    /// [`FrameOrigin::Std`](crate::FrameOrigin::Std) does: by a `std`, `core` or `alloc`
+    /// name (a standard type's method included, such as the `Argument::new_display` that
+    /// `format!` calls), or by a standard-library source file. It is run to its return as a call without line information is; a user
+    /// breakpoint it reaches still stops the step. The setting applies to steps started
+    /// after it changes, and survives a new process.
+    pub fn set_step_avoid_std(&mut self, on: bool)
+    {
+        self.step_avoid_std = on;
+    }
+
+    /// Whether [`step_into`](Self::step_into) runs over standard-library callees (see
+    /// [`set_step_avoid_std`](Self::set_step_avoid_std)).
+    #[must_use]
+    pub fn step_avoid_std(&self) -> bool
+    {
+        self.step_avoid_std
     }
 
     /// The current stop's number: raised by every stop the backend reports, internal

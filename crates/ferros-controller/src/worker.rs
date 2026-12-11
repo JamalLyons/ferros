@@ -412,6 +412,8 @@ impl Worker
             | Request::MemoryRegions
             | Request::SetSchedulerLocking(_)
             | Request::SchedulerLocking
+            | Request::SetStepAvoidStd(_)
+            | Request::StepAvoidStd
             | Request::Symbolicate(_)
             | Request::SourcePosition(_)) => self.serve_target(request),
             Request::Images => self.session.images().map(Response::Images),
@@ -473,6 +475,11 @@ impl Worker
                 Ok(Response::Done)
             }
             Request::SchedulerLocking => Ok(Response::SchedulerLocking(self.session.scheduler_locking())),
+            Request::SetStepAvoidStd(on) => {
+                self.session.set_step_avoid_std(on);
+                Ok(Response::Done)
+            }
+            Request::StepAvoidStd => Ok(Response::StepAvoidStd(self.session.step_avoid_std())),
             Request::Symbolicate(address) => self.session.symbolicate(address).map(Response::Symbolication),
             Request::SourcePosition(address) => self.session.source_position(address).map(Response::SourcePosition),
             other => unreachable!("not a target request: {other:?}"),

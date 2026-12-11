@@ -24,7 +24,8 @@ use super::{Session, SessionState, SourcePosition};
 use crate::backend::{ResumeRequest, StopEvent, ThreadAction};
 use crate::breakpoints::{BreakpointId, BreakpointKind};
 use crate::error::{DebuggerError, Result};
-use crate::types::{Address, ThreadId};
+use crate::symbols::FunctionAddress;
+use crate::types::{Address, FrameOrigin, ThreadId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode
@@ -163,7 +164,9 @@ impl Session
     ///
     /// Stops after the callee's prologue, found from the function whose code holds the
     /// callee's first instruction (so trait methods and closures are entered too). Calls
-    /// without line information are run to their return address. Other threads run
+    /// without line information, and standard-library calls while
+    /// [`step_avoid_std`](Self::step_avoid_std) is on (the default), are run to their
+    /// return address. Other threads run
     /// only while a call is run to its return, with the same thread, stop reporting and
     /// no-line fallback policy as [`step_over`](Self::step_over).
     ///
@@ -310,6 +313,14 @@ impl Session
             && plan.call.is_none()
             && plan.prologue_end.is_none()
             && plan.ranges.iter().any(|range| range.contains(&pc))
+    }
+
+    /// Whether `step` runs over a callee it would enter: with
+    /// [`step_avoid_std`](Self::step_avoid_std) on, a function of the Rust standard
+    /// library by its name or its source file ([`FrameOrigin::Std`]).
+    fn step_avoids(&self, function: &FunctionAddress, position: &SourcePosition) -> bool
+    {
+        self.step_avoid_std && FrameOrigin::classify(Some(&function.name), position.file.as_deref()) == FrameOrigin::Std
     }
 
     fn line_ranges(&self, pc: Address) -> Vec<Range<Address>>
@@ -763,7 +774,9 @@ impl Session
                 .symbols
                 .image_for_address(registers.pc)
                 .and_then(|image| image.function_containing(registers.pc).ok().flatten());
-            if let Some(function) = function.filter(|_| position.line.is_some()) {
+            if let Some(function) =
+                function.filter(|function| position.line.is_some() && !self.step_avoids(function, &position))
+            {
                 plan.prologue_end = Some(function.after_prologue);
             } else {
                 self.run_line_to(plan, return_pc, sp)?;

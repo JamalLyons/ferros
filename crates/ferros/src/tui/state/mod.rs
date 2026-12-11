@@ -171,7 +171,6 @@ impl AppState
     }
 
     /// Use `theme` and `glyphs`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "--color, NO_COLOR and --ascii choose them (#834)"))]
     #[must_use]
     pub fn styled(mut self, theme: Theme, glyphs: &'static Glyphs) -> Self
     {

@@ -2,8 +2,10 @@
 //!
 //! Design: `docs/design/tui.md`, "Accessibility and themes". Every glyph carries meaning on
 //! its own, so the UI stays usable in monochrome. [`ASCII`] maps `●◐◆◌○▶▾▸┄` to
-//! `* ? @ o - > v > :` and box drawing to `+-|`. Choosing the set (`--ascii`, `FERROS_ASCII`)
-//! is the front end's job; this module only defines the two sets.
+//! `* ? @ o - > v > :` and box drawing to `+-|`. [`Glyphs::choose`] picks the set from
+//! `--ascii` and `FERROS_ASCII`.
+
+use std::ffi::OsStr;
 
 use ratatui::symbols::border;
 
@@ -125,6 +127,22 @@ impl Glyphs
     {
         if ascii { &ASCII } else { &UNICODE }
     }
+
+    /// The ASCII set when `--ascii` was given (`flag`) or the `FERROS_ASCII` variable,
+    /// `env`, is set to anything but empty or `0`; the Unicode set otherwise.
+    #[must_use]
+    pub fn choose(flag: bool, env: Option<&OsStr>) -> &'static Self
+    {
+        let from_env = env.is_some_and(|value| !value.is_empty() && value != "0");
+        Self::select(flag || from_env)
+    }
+
+    /// [`Glyphs::choose`] with this process's `FERROS_ASCII`.
+    #[must_use]
+    pub fn from_env(flag: bool) -> &'static Self
+    {
+        Self::choose(flag, std::env::var_os("FERROS_ASCII").as_deref())
+    }
 }
 
 #[cfg(test)]
@@ -232,5 +250,16 @@ mod tests
         assert_eq!(ascii.concat(), "*?@o->v>:");
         assert_eq!(Glyphs::select(true), &ASCII);
         assert_eq!(Glyphs::select(false), &UNICODE);
+    }
+
+    #[test]
+    fn ascii_comes_from_the_flag_or_a_non_empty_non_zero_ferros_ascii()
+    {
+        assert_eq!(Glyphs::choose(false, None), &UNICODE);
+        assert_eq!(Glyphs::choose(true, None), &ASCII);
+        assert_eq!(Glyphs::choose(false, Some(OsStr::new("1"))), &ASCII);
+        assert_eq!(Glyphs::choose(false, Some(OsStr::new(""))), &UNICODE);
+        assert_eq!(Glyphs::choose(false, Some(OsStr::new("0"))), &UNICODE);
+        assert_eq!(Glyphs::choose(true, Some(OsStr::new("0"))), &ASCII, "the flag wins");
     }
 }

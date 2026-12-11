@@ -84,6 +84,40 @@ pub enum Stdout
     Null,
 }
 
+/// The environment variables that change how the TUI looks.
+const LOOK_VARIABLES: [&str; 2] = ["NO_COLOR", "FERROS_ASCII"];
+
+/// Extra `ferros` flags (`--color never`, `--ascii`) and look variables (`NO_COLOR`,
+/// `FERROS_ASCII`) for [`TuiScreen::launch_looking`]. The default is neither: the look
+/// variables are removed from the inherited environment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Look
+{
+    /// Flags after `launch --tui`.
+    pub args: Vec<String>,
+    /// Variables to set.
+    pub env: Vec<(String, String)>,
+}
+
+impl Look
+{
+    /// Add the flag `arg`.
+    #[must_use]
+    pub fn arg(mut self, arg: &str) -> Self
+    {
+        self.args.push(arg.to_owned());
+        self
+    }
+
+    /// Set the variable `name` to `value`.
+    #[must_use]
+    pub fn env(mut self, name: &str, value: &str) -> Self
+    {
+        self.env.push((name.to_owned(), value.to_owned()));
+        self
+    }
+}
+
 /// What the reader thread has seen.
 struct Output
 {
@@ -133,7 +167,18 @@ impl TuiScreen
     #[must_use]
     pub fn launch_with(tag: &Tag, fixture: &Fixture, stdout: Stdout) -> Self
     {
-        Self::start(tag, fixture, stdout, &[])
+        Self::start(tag, fixture, stdout, &[], &Look::default())
+    }
+
+    /// [`TuiScreen::launch`] with `look`'s flags and environment variables.
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn launch_looking(tag: &Tag, fixture: &Fixture, look: &Look) -> Self
+    {
+        Self::start(tag, fixture, Stdout::Terminal, &[], look)
     }
 
     /// [`TuiScreen::launch`] with `-c <command>` for each of `commands`, which the TUI runs
@@ -145,7 +190,7 @@ impl TuiScreen
     #[must_use]
     pub fn launch_running(tag: &Tag, fixture: &Fixture, commands: &[&str]) -> Self
     {
-        Self::start(tag, fixture, Stdout::Terminal, commands)
+        Self::start(tag, fixture, Stdout::Terminal, commands, &Look::default())
     }
 
     /// [`TuiScreen::launch`] with the environment variables in `env` set for `ferros`
@@ -157,10 +202,8 @@ impl TuiScreen
     #[must_use]
     pub fn launch_env(tag: &Tag, fixture: &Fixture, env: &[(&str, &str)]) -> Self
     {
-        let mut args = vec!["launch".to_owned(), "--tui".to_owned()];
-        args.push(fixture.path().display().to_string());
-        args.extend(["--".to_owned(), tag.as_str().to_owned()]);
-        Self::spawn(tag, &args, Stdout::Terminal, env)
+        let look = env.iter().fold(Look::default(), |look, (name, value)| look.env(name, value));
+        Self::start(tag, fixture, Stdout::Terminal, &[], &look)
     }
 
     /// Start `ferros attach --tui <pid>` on a new pty. The attached process is the caller's
@@ -176,19 +219,20 @@ impl TuiScreen
         Self::spawn(tag, &args, Stdout::Terminal, &[])
     }
 
-    fn start(tag: &Tag, fixture: &Fixture, stdout: Stdout, commands: &[&str]) -> Self
+    fn start(tag: &Tag, fixture: &Fixture, stdout: Stdout, commands: &[&str], appearance: &Look) -> Self
     {
         let mut args = vec!["launch".to_owned(), "--tui".to_owned()];
         for line in commands {
             args.extend(["-c".to_owned(), (*line).to_owned()]);
         }
+        args.extend(appearance.args.iter().cloned());
         args.push(fixture.path().display().to_string());
         args.extend(["--".to_owned(), tag.as_str().to_owned()]);
-        Self::spawn(tag, &args, stdout, &[])
+        Self::spawn(tag, &args, stdout, &appearance.env)
     }
 
     /// Run `ferros <args>` under the wrapper on a new 120×34 pty.
-    fn spawn(tag: &Tag, args: &[String], stdout: Stdout, env: &[(&str, &str)]) -> Self
+    fn spawn(tag: &Tag, args: &[String], stdout: Stdout, env: &[(String, String)]) -> Self
     {
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -206,6 +250,10 @@ impl TuiScreen
         command.arg(transcript::ferros_bin());
         command.args(args);
         command.env("TERM", "xterm-256color");
+        // The test's own environment never picks the look; `env` does.
+        for name in LOOK_VARIABLES {
+            command.env_remove(name);
+        }
         for (name, value) in env {
             command.env(name, value);
         }
@@ -286,6 +334,13 @@ impl TuiScreen
     {
         assert!(n < ROWS, "row {n} is off the {ROWS}-row screen\n{}", self.dump());
         rows(&self.lock().parser).swap_remove(usize::from(n))
+    }
+
+    /// Whether the cell at `row`, `col` (both from 0) is drawn bold now.
+    #[must_use]
+    pub fn is_bold(&self, row: u16, col: u16) -> bool
+    {
+        self.lock().parser.screen().cell(row, col).is_some_and(vt100::Cell::bold)
     }
 
     /// Where `text` first appears on the screen now, as (row, column), both from 0.

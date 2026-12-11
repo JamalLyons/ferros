@@ -25,7 +25,7 @@ use ratatui::style::{Color, Style};
 
 use super::msg::{Msg, StopSnapshot, Update};
 use super::state::AppState;
-use super::theme::is_named;
+use super::theme::{Theme, is_named};
 
 /// The sizes every layout is snapshotted at (`docs/design/tui.md`, "Test levels"): the
 /// smallest of the narrow, compact, medium (the demo's 120×34) and wide classes, and 200×50.
@@ -214,14 +214,16 @@ pub fn text(buffer: &Buffer) -> String
         .collect()
 }
 
-/// Snapshot an [`AppState`] at every size in [`SIZES`], named `<name>@<w>x<h>`, in the
-/// calling module's `snapshots/` directory.
+/// Snapshot an [`AppState`] (a `&mut`) at every size in [`SIZES`], named `<name>@<w>x<h>`,
+/// in the calling module's `snapshots/` directory, then run [`assert_monochrome_carries`].
 macro_rules! snapshot_sizes {
     ($name:expr, $state:expr) => {
+        let state: &mut $crate::tui::state::AppState = $state;
         for (width, height) in $crate::tui::test_util::SIZES {
-            let screen = $crate::tui::test_util::text(&$crate::tui::test_util::render($state, width, height));
+            let screen = $crate::tui::test_util::text(&$crate::tui::test_util::render(state, width, height));
             insta::assert_snapshot!(format!("{}@{width}x{height}", $name), screen);
         }
+        $crate::tui::test_util::assert_monochrome_carries(state);
     };
 }
 pub(crate) use snapshot_sizes;
@@ -269,6 +271,25 @@ pub fn assert_style(buffer: &Buffer, at: Position, len: u16, style: Style)
             style.add_modifier
         );
     }
+}
+
+/// The monochrome pass of every T2 snapshot (`docs/design/tui.md`, "Accessibility and
+/// themes"): render `state` at each of [`SIZES`] with its colors stripped
+/// ([`Theme::monochrome`]) and assert that no cell is colored and the screen reads the same,
+/// so every meaning is in a glyph or a word. The theme is put back afterwards.
+#[track_caller]
+pub fn assert_monochrome_carries(state: &mut AppState)
+{
+    let theme = state.theme;
+    for (width, height) in SIZES {
+        state.theme = theme;
+        let colored = text(&render(state, width, height));
+        state.theme = Theme::monochrome();
+        let mono = render(state, width, height);
+        assert_no_color(&mono);
+        assert_eq!(text(&mono), colored, "monochrome changed the screen at {width}x{height}");
+    }
+    state.theme = theme;
 }
 
 /// Assert that every cell uses only the 16 named colors or the terminal default.

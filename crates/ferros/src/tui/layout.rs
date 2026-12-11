@@ -348,9 +348,50 @@ impl Slot
             title.push(Span::raw(format!(" zoomed {} z restores", glyphs.separator)));
             return pane::frame_titled(title, focused, theme, glyphs);
         }
+        let spans = self
+            .strip(focus, layout, theme, glyphs)
+            .into_iter()
+            .map(|(_, span)| span)
+            .collect();
+        pane::frame_titled(spans, focused, theme, glyphs)
+    }
+
+    /// The tab whose label (or changed mark) is drawn at `column` of the slot's top border,
+    /// as [`frame`](Self::frame) draws the strip; `None` off every tab and for a lone pane.
+    #[must_use]
+    pub fn tab_at(&self, column: u16, focus: PaneId, layout: &LayoutState, glyphs: &'static Glyphs) -> Option<PaneId>
+    {
+        if self.panes.len() <= 1 {
+            return None;
+        }
+        // The left corner, then the space `frame_titled` puts before the title.
+        let mut x = self.area.x.saturating_add(2);
+        // The right corner is never part of the title.
+        let end = self.area.right().saturating_sub(1);
+        for (owner, span) in self.strip(focus, layout, Theme::monochrome(), glyphs) {
+            let width = u16::try_from(span.width()).unwrap_or(u16::MAX);
+            let next = x.saturating_add(width).min(end);
+            if (x..next).contains(&column) {
+                return owner;
+            }
+            x = next;
+        }
+        None
+    }
+
+    /// The tab strip's spans, each with the tab it belongs to (`None` between tabs), with
+    /// the labels shortened until the strip fits the width.
+    fn strip(
+        &self,
+        focus: PaneId,
+        layout: &LayoutState,
+        theme: Theme,
+        glyphs: &'static Glyphs,
+    ) -> Vec<(Option<PaneId>, Span<'static>)>
+    {
         // Corners plus the spaces around the title.
         let room = usize::from(self.area.width.saturating_sub(4));
-        let fits = |spans: &[Span<'_>]| spans.iter().map(Span::width).sum::<usize>() <= room;
+        let fits = |spans: &[(Option<PaneId>, Span<'_>)]| spans.iter().map(|(_, span)| span.width()).sum::<usize>() <= room;
         let mut spans = tabs(self, focus, layout, theme, glyphs, Labels::Full);
         // The narrow strip names every pane; it shortens them all at once, as the mockup does.
         if !fits(&spans) && self.panes.len() < PaneId::ALL.len() {
@@ -359,7 +400,7 @@ impl Slot
         if !fits(&spans) {
             spans = tabs(self, focus, layout, theme, glyphs, Labels::Short);
         }
-        pane::frame_titled(spans, focused, theme, glyphs)
+        spans
     }
 }
 
@@ -375,7 +416,7 @@ enum Labels
     Short,
 }
 
-/// The tab strip of `slot`.
+/// The tab strip of `slot`, each span with the tab it belongs to.
 fn tabs(
     slot: &Slot,
     focus: PaneId,
@@ -383,12 +424,12 @@ fn tabs(
     theme: Theme,
     glyphs: &'static Glyphs,
     labels: Labels,
-) -> Vec<Span<'static>>
+) -> Vec<(Option<PaneId>, Span<'static>)>
 {
     let mut spans = Vec::new();
     for (i, &id) in slot.panes.iter().enumerate() {
         if i > 0 {
-            spans.push(Span::raw(" "));
+            spans.push((None, Span::raw(" ")));
         }
         let shown = id == slot.shown;
         let title = match labels {
@@ -398,15 +439,35 @@ fn tabs(
         };
         if shown {
             let role = if id == focus { Role::Focus } else { Role::Normal };
-            spans.push(Span::styled(format!("[{} {title}]", id.number()), theme.style(role)));
+            spans.push((
+                Some(id),
+                Span::styled(format!("[{} {title}]", id.number()), theme.style(role)),
+            ));
         } else {
-            spans.push(Span::styled(format!("{} {title}", id.number()), theme.style(Role::Dim)));
+            spans.push((
+                Some(id),
+                Span::styled(format!("{} {title}", id.number()), theme.style(Role::Dim)),
+            ));
             if layout.is_marked(id) {
-                spans.push(Span::styled(glyphs.changed, theme.style(Role::Warning)));
+                spans.push((Some(id), Span::styled(glyphs.changed, theme.style(Role::Warning))));
             }
         }
     }
     spans
+}
+
+/// The four rows of a screen of `area` that is not too small: the status bar, the body the
+/// slots split, the message line and the hints line.
+#[must_use]
+pub fn screen(area: Rect) -> [Rect; 4]
+{
+    Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(area)
 }
 
 /// The too-small screen's lines: what is needed, and that `q` still quits.

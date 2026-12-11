@@ -31,7 +31,7 @@ use std::path::Path;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ferros_controller::{StackFrame, StopEvent, ThreadId};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget as _, Wrap};
 
@@ -141,6 +141,14 @@ impl ThreadsPane
         self.cursor.set(next.min(model.threads.len().saturating_sub(1)));
     }
 
+    /// `Enter` on row `row`: select its thread when it is not selected already.
+    fn select(model: &Model, row: usize) -> Vec<Cmd>
+    {
+        let thread = model.threads.get(row).copied();
+        let select = thread.filter(|thread| model.run == RunState::Stopped && model.selected_thread != Some(*thread));
+        select.map(Cmd::SelectThread).into_iter().collect()
+    }
+
     /// The reads for the rows on screen that this stop has not asked for.
     fn requests(&self, model: &Model) -> Vec<Cmd>
     {
@@ -239,12 +247,7 @@ impl Pane for ThreadsPane
             KeyCode::PageDown => self.move_to(model, cursor.saturating_add(page)),
             KeyCode::Home | KeyCode::Char('g') => self.move_to(model, 0),
             KeyCode::End | KeyCode::Char('G') => self.move_to(model, last),
-            KeyCode::Enter => {
-                let thread = model.threads.get(cursor).copied();
-                let select =
-                    thread.filter(|thread| model.run == RunState::Stopped && model.selected_thread != Some(*thread));
-                return KeyOutcome::Handled(select.map(Cmd::SelectThread).into_iter().collect());
-            }
+            KeyCode::Enter => return KeyOutcome::Handled(Self::select(model, cursor)),
             _ => return KeyOutcome::Ignored,
         }
         KeyOutcome::Handled(self.requests(model))
@@ -289,6 +292,21 @@ impl Pane for ThreadsPane
     fn wants(&mut self, model: &Model) -> Vec<Cmd>
     {
         self.requests(model)
+    }
+
+    /// A click selects the row and its thread, as `Enter` does.
+    fn click(&mut self, at: Position, model: &Model) -> KeyOutcome
+    {
+        if !matches!(model.run, RunState::Stopped | RunState::Exited) {
+            return KeyOutcome::Handled(Vec::new());
+        }
+        self.sync(model);
+        let row = self.top.get() + usize::from(at.y);
+        if row >= model.threads.len() {
+            return KeyOutcome::Handled(Vec::new());
+        }
+        self.cursor.set(row);
+        KeyOutcome::Handled(Self::select(model, row))
     }
 
     fn detail(&self, view: &View<'_>) -> Option<String>

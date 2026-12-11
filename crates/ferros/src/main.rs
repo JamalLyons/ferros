@@ -178,6 +178,7 @@ struct Streams
 // The derived `Args` code builds arrays of `&str` that trip this lint (a known false positive;
 // `tui/mod.rs` and `ferros-protocol` allow it for the same reason).
 #[allow(clippy::large_stack_arrays)]
+#[expect(clippy::struct_excessive_bools, reason = "independent command-line flags, one field each")]
 #[derive(Args, Debug)]
 struct Script
 {
@@ -206,6 +207,10 @@ struct Script
     /// drawing (also `FERROS_ASCII=1`)
     #[arg(long, requires = "tui")]
     ascii: bool,
+    /// With --tui: never turn on mouse capture, so the terminal selects text as usual (the
+    /// mouse is on by default; every mouse action also has a key)
+    #[arg(long, requires = "tui")]
+    no_mouse: bool,
 }
 
 impl Script
@@ -325,6 +330,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
             tui::Look {
                 color: script.color,
                 ascii: script.ascii,
+                no_mouse: script.no_mouse,
             },
         )
     } else {
@@ -417,6 +423,7 @@ fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathB
                 tui: false,
                 color: tui::ColorChoice::Auto,
                 ascii: false,
+                no_mouse: false,
             };
             match target {
                 RpcTarget::Launch {
@@ -510,7 +517,7 @@ enum Mode
     /// Lines read from stdin, which is not a terminal (a pipe or a file).
     Pipe,
     /// The terminal UI (`--tui`): it reads the terminal itself, after running the
-    /// `--command` lines it holds, drawn with `--color` and `--ascii`.
+    /// `--command` lines it holds, drawn with `--color` and `--ascii`, with `--no-mouse`.
     Tui(Vec<String>, tui::Look),
 }
 
@@ -745,9 +752,14 @@ mod tests
         let cli = Cli::try_parse_from(vec!["ferros", "launch", "--tui", "/bin/true"]).expect("parse");
         let (script, ..) = session_parts(cli.command, false);
         assert_eq!(script.color, tui::ColorChoice::Auto, "auto by default");
+        assert!(!script.no_mouse, "the mouse is on by default");
+        let cli = Cli::try_parse_from(vec!["ferros", "attach", "--tui", "--no-mouse", "123"]).expect("parse");
+        let (script, ..) = session_parts(cli.command, false);
+        assert!(script.no_mouse);
 
         assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "--color", "sometimes", "/bin/true"]).is_err());
-        for flags in [vec!["--ascii"], vec!["--color", "never"]] {
+        let needs_tui: &[&[&str]] = &[&["--ascii"], &["--color", "never"], &["--no-mouse"]];
+        for &flags in needs_tui {
             let mut args = vec!["ferros", "launch"];
             args.extend(flags);
             args.push("/bin/true");

@@ -1,7 +1,8 @@
 //! Terminal setup and restore for the TUI.
 //!
-//! [`Tui::enter`] turns on raw mode, the alternate screen, bracketed paste and mouse
-//! capture. Every way out puts them back: [`Tui::restore`] on a normal quit, `Drop` on an
+//! [`Tui::enter`] turns on raw mode, the alternate screen, bracketed paste and, unless
+//! `--no-mouse`, mouse capture; [`Tui::set_mouse`] turns capture off or on later
+//! (`:mouse off`). Every way out puts them back: [`Tui::restore`] on a normal quit, `Drop` on an
 //! early return, and two chained panic hooks on a panic. `ratatui::try_init` installs the
 //! first hook (raw mode off, alternate screen left); the hook installed after it turns off
 //! mouse capture and bracketed paste and then calls ratatui's, which restores the screen
@@ -25,17 +26,20 @@ pub struct Tui
 {
     terminal: DefaultTerminal,
     active: bool,
+    /// Mouse capture is on (it is taken again after a suspend).
+    mouse: bool,
 }
 
 impl Tui
 {
-    /// Take over the terminal: raw mode, alternate screen, bracketed paste and mouse capture,
-    /// with panic hooks that undo all of them.
+    /// Take over the terminal: raw mode, alternate screen, bracketed paste and, when `mouse`,
+    /// mouse capture, with panic hooks that undo all of them. Without `mouse` no capture
+    /// sequence is written (`--no-mouse`).
     ///
     /// # Errors
     ///
     /// A terminal setting could not be changed; whatever was already changed is restored.
-    pub fn enter() -> io::Result<Self>
+    pub fn enter(mouse: bool) -> io::Result<Self>
     {
         // Installs the panic hook that leaves the alternate screen and raw mode.
         let terminal = ratatui::try_init().inspect_err(|_| ratatui::restore())?;
@@ -43,12 +47,42 @@ impl Tui
         chain_panic_hook(|| {
             let _ = disable_extras();
         });
-        let tui = Self { terminal, active: true };
+        let mut tui = Self {
+            terminal,
+            active: true,
+            mouse: false,
+        };
         // On an error, `tui`'s drop restores everything.
         // A plain clear: `Terminal::clear` asks the terminal for the cursor position, which
         // a terminal that never answers (a test pty) turns into an error.
-        execute!(io::stdout(), EnableBracketedPaste, EnableMouseCapture, Clear(ClearType::All))?;
+        execute!(io::stdout(), EnableBracketedPaste, Clear(ClearType::All))?;
+        tui.set_mouse(mouse)?;
         Ok(tui)
+    }
+
+    /// Turn mouse capture on or off (`:mouse on|off`). Capture blocks the terminal's own
+    /// text selection; most terminals still select with `Shift`-drag.
+    ///
+    /// # Errors
+    ///
+    /// The terminal setting could not be changed.
+    pub fn set_mouse(&mut self, on: bool) -> io::Result<()>
+    {
+        if on != self.mouse {
+            if on {
+                execute!(io::stdout(), EnableMouseCapture)?;
+            } else {
+                execute!(io::stdout(), DisableMouseCapture)?;
+            }
+            self.mouse = on;
+        }
+        Ok(())
+    }
+
+    /// Whether mouse capture is on.
+    pub const fn mouse(&self) -> bool
+    {
+        self.mouse
     }
 
     /// The terminal to draw on.
@@ -97,9 +131,11 @@ impl Tui
             io::stdout(),
             crossterm::terminal::EnterAlternateScreen,
             EnableBracketedPaste,
-            EnableMouseCapture,
             crossterm::cursor::Hide,
         )?;
+        if self.mouse {
+            execute!(io::stdout(), EnableMouseCapture)?;
+        }
         self.clear()
     }
 
@@ -114,7 +150,12 @@ impl Tui
         if !std::mem::replace(&mut self.active, false) {
             return Ok(());
         }
-        let extras = disable_extras();
+        // Capture was never turned on with `--no-mouse`: nothing of it is written.
+        let extras = if self.mouse {
+            disable_extras()
+        } else {
+            execute!(io::stdout(), DisableBracketedPaste)
+        };
         let screen = ratatui::try_restore();
         let cursor = self.terminal.show_cursor();
         let _ = io::stdout().flush();

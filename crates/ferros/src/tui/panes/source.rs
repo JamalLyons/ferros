@@ -31,7 +31,8 @@
 //! - A frame without a line, or a file that cannot be read, shows the function, the address
 //!   and how to reach a frame with source.
 //! - `b`/`F9` (a global key, `tui::gutter`) toggles a breakpoint on the cursor line
-//!   ([`Pane::breakpoint_line`]). Lines that can take a breakpoint show a dim `·` in the mark
+//!   ([`Pane::breakpoint_line`]). A click in the gutter (the mark, pointer and line number
+//!   columns) toggles one on the clicked line; a click on the text moves the cursor there. Lines that can take a breakpoint show a dim `·` in the mark
 //!   column, asked for the lines on screen at a stop ([`Pane::wants`]) and cached per file.
 
 use std::cell::{Cell, RefCell};
@@ -41,7 +42,7 @@ use std::time::SystemTime;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ferros_controller::{ImageRole, LoadedImage, LogicalBreakpoint, StackFrame, Target};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
@@ -479,6 +480,35 @@ impl Pane for SourcePane
             return Vec::new();
         }
         self.code.want(&file, start, end, model.stop_generation).into_iter().collect()
+    }
+
+    fn click(&mut self, at: Position, model: &Model) -> KeyOutcome
+    {
+        self.sync(model);
+        let window = self.window.borrow().clone();
+        // Only a line of the file the last draw showed.
+        let Some((file, top, bottom)) = window.filter(|(file, ..)| {
+            self.place(model)
+                .is_some_and(|place| place.line.is_some() && place.file == *file)
+        }) else {
+            return KeyOutcome::Handled(Vec::new());
+        };
+        let line = top.saturating_add(u32::from(at.y));
+        if line > bottom {
+            return KeyOutcome::Handled(Vec::new());
+        }
+        self.cursor.set(line);
+        let lines = self
+            .cache
+            .get(&Self::resolve(model, &file))
+            .map_or(bottom, |source| source.len().max(1));
+        // The mark, the pointer, a space and the line number.
+        let gutter = 3 + digits(lines);
+        let editable = !matches!(model.run, RunState::Starting | RunState::Exited);
+        if usize::from(at.x) < gutter && editable {
+            return KeyOutcome::Handled(vec![Cmd::ToggleBreakpoint { file: file.into(), line }]);
+        }
+        KeyOutcome::Handled(Vec::new())
     }
 
     fn breakpoint_line(&self, model: &Model) -> Option<(String, u32)>

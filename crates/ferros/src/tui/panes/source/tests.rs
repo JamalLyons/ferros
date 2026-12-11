@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 use crossterm::event::KeyCode;
 use ferros_controller::{ImageRole, LaunchSpec, LoadedImage, Target};
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
 use ratatui::style::Style;
 
 use super::*;
@@ -707,4 +708,68 @@ fn newer_needs_both_times()
     assert!(!newer_than(Some(now), Some(now)));
     assert!(!newer_than(None, Some(now)));
     assert!(!newer_than(Some(now), None));
+}
+
+// ---- T1: mouse ----
+
+#[test]
+fn a_click_in_the_gutter_toggles_a_breakpoint_on_that_line_and_on_the_text_moves_the_cursor()
+{
+    let workspace = Workspace::new();
+    let mut app = workspace.app();
+    let file = workspace.source();
+    let line = stop_line();
+    // Draw the pane so it knows the window it shows (frame included: content starts at 1,1).
+    let buf = region(&app);
+    let row = |line: u32| {
+        (0..buf.area.height)
+            .find(|&y| {
+                let text: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+                text.contains(&format!(" {line}  "))
+            })
+            .expect("line shown")
+    };
+    let below = row(line + 1) - 1;
+    let pane = app.panes.get_mut(PaneId::Source);
+
+    // The mark column, and the last column of the line number.
+    for x in [0, 2 + 3] {
+        assert_eq!(
+            pane.click(Position::new(x, below), &app.model),
+            KeyOutcome::Handled(vec![Cmd::ToggleBreakpoint {
+                file: file.clone(),
+                line: line + 1,
+            }]),
+            "column {x}"
+        );
+    }
+    // The text moves the cursor only; `b` then toggles there.
+    let above = row(line - 2) - 1;
+    assert_eq!(
+        pane.click(Position::new(20, above), &app.model),
+        KeyOutcome::Handled(Vec::new())
+    );
+    assert_eq!(pane.breakpoint_line(&app.model), Some((file.display().to_string(), line - 2)));
+    // Past the last line of a short file nothing happens.
+    assert_eq!(pane.click(Position::new(0, 200), &app.model), KeyOutcome::Handled(Vec::new()));
+
+    // Through the app: a click on another pane's gutter focuses Source too.
+    app.update(key(KeyCode::Char('3')));
+    let _ = region(&app);
+    let cmds = app.panes.get_mut(PaneId::Source).click(Position::new(0, below), &app.model);
+    assert_eq!(
+        cmds,
+        KeyOutcome::Handled(vec![Cmd::ToggleBreakpoint { file, line: line + 1 }])
+    );
+}
+
+#[test]
+fn a_gutter_click_before_the_first_stop_toggles_nothing()
+{
+    let mut app = AppState::new("launched process 4242");
+    let _ = region(&app);
+    assert_eq!(
+        app.panes.get_mut(PaneId::Source).click(Position::new(0, 0), &app.model),
+        KeyOutcome::Handled(Vec::new())
+    );
 }

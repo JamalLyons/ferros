@@ -1,0 +1,7 @@
+---
+source: crates/ferros/src/tui/statusbar/tests.rs
+expression: lines
+---
+ 60| ferros  dx-demo · pid 4242 · launched   ▶ RUNNING 0:04
+ 80| ferros  dx-demo · pid 4242 · launched   ▶ RUNNING 0:04
+200| ferros  dx-demo · pid 4242 · launched   ▶ RUNNING 0:04

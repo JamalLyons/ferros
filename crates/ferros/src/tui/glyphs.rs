@@ -53,6 +53,8 @@ pub struct Glyphs
     pub exited: &'static str,
     /// Between a width and a height (`60×16`).
     pub times: &'static str,
+    /// The status bar's spinner frames, shown in turn while a request is slow.
+    pub spinner: &'static [&'static str],
     /// The border of an unfocused pane.
     pub border: border::Set<'static>,
     /// The border of the focused pane: heavy, so focus never depends on color.
@@ -81,6 +83,7 @@ pub const UNICODE: Glyphs = Glyphs {
     running: "▶",
     exited: "□",
     times: "×",
+    spinner: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
     border: border::PLAIN,
     focused_border: border::THICK,
 };
@@ -108,6 +111,7 @@ pub const ASCII: Glyphs = Glyphs {
     running: ">",
     exited: "-",
     times: "x",
+    spinner: &["|", "/", "-", "\\"],
     border: ASCII_BORDER,
     focused_border: border::Set {
         horizontal_top: "=",
@@ -195,7 +199,7 @@ mod tests
                 set.horizontal_bottom,
             ]
         });
-        marks.into_iter().chain(borders)
+        marks.into_iter().chain(glyphs.spinner.iter().copied()).chain(borders)
     }
 
     #[test]

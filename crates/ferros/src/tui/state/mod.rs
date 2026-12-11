@@ -74,6 +74,7 @@ use super::panes::threads::ThreadsPane;
 use super::panes::variables::Variables;
 use super::search::{self, Direction, Query};
 use super::signals::Signal;
+use super::statusbar::{Activity, SignalNames, no_signal_names};
 use super::theme::{Role, Theme};
 
 /// The hint `Ctrl-C` shows while the program is stopped: it never ends ferros.
@@ -210,6 +211,10 @@ pub struct AppState
     pub mouse: bool,
     /// The help overlay, when `?` opened it.
     pub help: Option<HelpOverlay>,
+    /// The status bar's clock: time running and how long the driver has been busy.
+    pub activity: Activity,
+    /// Signal numbers to names for the status bar (the host's table in a real session).
+    pub signals: SignalNames,
     flow: Flow,
 }
 
@@ -246,6 +251,8 @@ impl AppState
             transient: None,
             mouse: true,
             help: None,
+            activity: Activity::default(),
+            signals: no_signal_names,
             flow: Flow::default(),
         }
     }
@@ -257,6 +264,23 @@ impl AppState
         self.theme = theme;
         self.glyphs = glyphs;
         self
+    }
+
+    /// Name signals with `signals` in the status bar (`SIGSEGV` rather than `11`).
+    #[must_use]
+    pub fn with_signal_names(mut self, signals: SignalNames) -> Self
+    {
+        self.signals = signals;
+        self
+    }
+
+    /// The status bar's clock reads `now` while the driver is `busy` (or not): the running
+    /// time and the spinner move on. Returns when to call again, if either will change.
+    pub fn tick_activity(&mut self, now: Instant, busy: bool) -> Option<Instant>
+    {
+        let (changed, due) = self.activity.tick(now, self.model.run, busy);
+        self.flow.redraw |= changed;
+        due
     }
 
     /// Keep `:` lines in `history` (the REPL's file in a real session).

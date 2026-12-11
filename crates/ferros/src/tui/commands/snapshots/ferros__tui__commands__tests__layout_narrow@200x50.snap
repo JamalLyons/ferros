@@ -2,7 +2,7 @@
 source: crates/ferros/src/tui/commands/tests.rs
 expression: narrow
 ---
- ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
+ ferros  dx-demo · pid 4242 · launched   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
 ┏ [1 Source] 2 Variables 3 Stack 4 Threads 5 Breakpoints 6 Output 7 Console• ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ dx_demo::main                                                                                                                                                                                        ┃
 ┃ at 0x0000000000001000                                                                                                                                                                                ┃

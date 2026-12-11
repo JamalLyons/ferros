@@ -12,6 +12,7 @@ mod output;
 mod restore;
 mod source;
 mod stack;
+mod statusbar;
 mod threads;
 mod variables;
 

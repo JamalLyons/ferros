@@ -2,7 +2,7 @@
 source: crates/ferros/src/tui/state/tests.rs
 expression: screen
 ---
- ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::m
+ ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo…
 ┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ dx_demo::main                                                                ┃
 ┃ at 0x0000000000001000                                                        ┃

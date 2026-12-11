@@ -23,7 +23,7 @@
 //! test panic),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
-//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `keymap.rs` (global keys), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
+//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `keymap.rs` (global keys), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
 //! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).
 
 // Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
@@ -50,6 +50,7 @@ mod search;
 pub mod signals;
 mod source_cache;
 mod state;
+mod statusbar;
 mod syntax;
 mod terminal;
 #[cfg(test)]
@@ -121,7 +122,8 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, look: Look) 
     let app = AppState::new(started)
         .styled(theme, glyphs)
         .with_mouse(!look.no_mouse)
-        .with_history(History::from_env());
+        .with_history(History::from_env())
+        .with_signal_names(platform::signal_name);
     let mut ok = match ui(tx, &rx, &driver, app) {
         Ok(()) => true,
         Err(error) => {
@@ -190,7 +192,10 @@ fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut In
     loop {
         // A command error shown long enough goes away; `due` is when the next one does.
         let now = Instant::now();
-        let due = app.tick(now);
+        let due = match (app.tick(now), app.tick_activity(now, driver.busy())) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         if app.take_flow().redraw {
             clock.dirty();
         }

@@ -1,0 +1,7 @@
+---
+source: crates/ferros/src/tui/statusbar/tests.rs
+expression: lines
+---
+ 60| ferros    ■ STARTING
+ 80| ferros    ■ STARTING
+200| ferros    ■ STARTING

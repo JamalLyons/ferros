@@ -38,18 +38,17 @@
 //! may not stop.
 
 use std::io;
-use std::path::Path as FilePath;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
 use ferros_controller::{
-    BreakpointLocation, ControllerEvent, DebuggerError, Interrupter, LogicalBreakpoint, LogicalBreakpointId, NodeEvaluation,
-    Output, Path, StopDetails, StopEvent, ThreadId,
+    ControllerEvent, DebuggerError, Interrupter, NodeEvaluation, Output, Path, StopDetails, StopEvent, ThreadId,
 };
 use ferros_protocol::payloads::Quit;
 
+use super::gutter;
 use super::msg::{Cmd, Msg, StopSnapshot, Update};
 use crate::repl::jobs::NoJobControl;
 use crate::repl::{self, Ctx, Debugger, OutputFormat, Ran};
@@ -216,9 +215,9 @@ impl Serve
                 Ok(Wake::Events) => {}
                 Ok(Wake::Cmd(Cmd::Quit)) | Err(_) => return self.release(),
                 Ok(Wake::Cmd(cmd)) => {
-                    let answer = self.serve(cmd);
+                    let answers = self.serve(cmd);
                     self.pump();
-                    if let Some(answer) = answer {
+                    for answer in answers {
                         self.send(answer);
                     }
                 }
@@ -354,11 +353,22 @@ impl Serve
         })
     }
 
-    /// Serve one command other than [`Cmd::Quit`] and return its answer, if any.
+    /// Serve one command other than [`Cmd::Quit`] and return its answers, in order.
     ///
-    /// The caller pumps events before sending the answer: a stamped read served in a new
+    /// The caller pumps events before sending the answers: a stamped read served in a new
     /// stop is answered after that stop's snapshot, never before it.
-    fn serve(&mut self, cmd: Cmd) -> Option<Update>
+    fn serve(&mut self, cmd: Cmd) -> Vec<Update>
+    {
+        let controller = &self.debugger.controller;
+        match cmd {
+            Cmd::ToggleBreakpoint { file, line } => gutter::toggle(controller, &file, line),
+            Cmd::CodeLines { file, start, end } => vec![gutter::code_lines(controller, &file, start, end)],
+            cmd => self.serve_one(cmd).into_iter().collect(),
+        }
+    }
+
+    /// [`serve`](Self::serve) for a command with at most one answer.
+    fn serve_one(&mut self, cmd: Cmd) -> Option<Update>
     {
         match cmd {
             Cmd::Resume(mode) => {
@@ -387,7 +397,6 @@ impl Serve
             },
             Cmd::ThreadFrames(threads) => Some(self.thread_frames(threads)),
             Cmd::Expand { path, start, count } => Some(self.expand(path, start, count)),
-            Cmd::ToggleBreakpoint { file, line } => Some(self.toggle_breakpoint(&file, line)),
             Cmd::SetBreakpointEnabled { id, enabled } => {
                 let controller = &self.debugger.controller;
                 let edited = if enabled {
@@ -415,7 +424,8 @@ impl Serve
             }
             // The Console pane's task (#824) runs REPL lines here; until then the driver says so.
             Cmd::RunCommand(line) => Some(Update::Console(format!("not available yet: {line}"))),
-            Cmd::Quit => None,
+            // `Quit` ends the loop; the gutter's commands are served by `serve`.
+            Cmd::Quit | Cmd::ToggleBreakpoint { .. } | Cmd::CodeLines { .. } => None,
         }
     }
 
@@ -540,45 +550,6 @@ impl Serve
         }
     }
 
-    /// Delete the breakpoints at `file:line`, or add one there when there is none, and
-    /// answer with every breakpoint. A refused edit (a step runs) answers with a message.
-    fn toggle_breakpoint(&self, file: &FilePath, line: u32) -> Update
-    {
-        let controller = &self.debugger.controller;
-        let breakpoints = match controller.breakpoints() {
-            Ok(breakpoints) => breakpoints,
-            Err(error) => return Update::Message(format!("cannot read breakpoints: {error}")),
-        };
-        let here: Vec<LogicalBreakpointId> = breakpoints
-            .iter()
-            .filter(|breakpoint| at_line(breakpoint, file, line))
-            .map(|breakpoint| breakpoint.id)
-            .collect();
-        let add = if here.is_empty() {
-            vec![BreakpointLocation::Line {
-                file: file.display().to_string(),
-                line,
-            }]
-        } else {
-            Vec::new()
-        };
-        let edits = match controller.edit_breakpoints(here, add) {
-            Ok(edits) => edits,
-            Err(error) => return Update::Message(edit_refused(error, "cannot change breakpoints")),
-        };
-        let failure = edits
-            .deleted
-            .iter()
-            .flatten()
-            .chain(edits.added.iter().filter_map(|added| added.as_ref().err()))
-            .next();
-        match (failure, controller.breakpoints()) {
-            (Some(error), _) => Update::Message(format!("cannot change the breakpoint at line {line}: {error}")),
-            (None, Ok(breakpoints)) => Update::Breakpoints(breakpoints),
-            (None, Err(error)) => Update::Message(format!("cannot read breakpoints: {error}")),
-        }
-    }
-
     /// The answer to a one-breakpoint edit: every breakpoint, or why the edit failed.
     fn edited(&self, edit: Result<(), DebuggerError>) -> Update
     {
@@ -626,25 +597,12 @@ fn edit_hint(error: DebuggerError) -> String
 /// What the message line says when an edit fails: [`STEP_EDIT_REFUSED`] when a step
 /// runs (the controller's [`StepEditPolicy::Reject`](ferros_controller::StepEditPolicy::Reject)),
 /// otherwise `what` and the error.
-fn edit_refused(error: DebuggerError, what: &str) -> String
+pub fn edit_refused(error: DebuggerError, what: &str) -> String
 {
     match error {
         DebuggerError::EditDuringStep => STEP_EDIT_REFUSED.to_owned(),
         error => format!("{what}: {error}"),
     }
-}
-
-/// Whether `breakpoint` was asked for at `file:line` or has a site there.
-fn at_line(breakpoint: &LogicalBreakpoint, file: &FilePath, line: u32) -> bool
-{
-    let asked = matches!(
-        &breakpoint.location,
-        BreakpointLocation::Line { file: asked, line: at } if *at == line && FilePath::new(asked) == file
-    );
-    asked
-        || breakpoint.sites.iter().any(|site| {
-            site.position.line == Some(line) && site.position.file.as_deref().is_some_and(|at| FilePath::new(at) == file)
-        })
 }
 
 /// What one drained event, or run of events, becomes.

@@ -93,6 +93,7 @@ fn label(update: &Update) -> &'static str
         Update::Message(_) => "message",
         Update::Failed(_) => "failed",
         Update::Released(_) => "released",
+        Update::CodeLines { .. } => "code lines",
     }
 }
 
@@ -289,13 +290,74 @@ fn a_toggle_while_stopped_removes_the_breakpoint_or_says_why_none_was_added()
         panic!("the new list: {update:?}")
     };
     assert!(breakpoints.is_empty(), "removed");
+    let Update::Message(message) = next(&rx) else {
+        panic!("the toggle is confirmed")
+    };
+    assert_eq!(message, "breakpoint 1 deleted");
 
-    // The mock image has no line table, so nothing can be added at the line.
+    // The mock image has no line table: the preview says why nothing can be added.
     assert!(driver.send(toggle()));
     let Update::Message(message) = next(&rx) else {
         panic!("why none was added")
     };
-    assert!(message.contains("cannot change the breakpoint at line 3"), "{message}");
+    assert!(message.starts_with("no breakpoint at line 3: "), "{message}");
+
+    // Neither has any line of the file code.
+    assert!(driver.send(Cmd::CodeLines {
+        file: "src/main.rs".to_owned(),
+        start: 1,
+        end: 3,
+    }));
+    let Update::CodeLines { lines, .. } = next(&rx) else {
+        panic!("the code lines")
+    };
+    assert_eq!(lines, [(1, false), (2, false), (3, false)]);
+    driver.quit().expect("release");
+}
+
+/// A toggle while the program runs has no preview: the edit is applied under the
+/// controller's interrupt and confirmed on the message line, and the program keeps running.
+#[test]
+fn a_toggle_while_running_applies_the_edit_and_confirms_it()
+{
+    let (session, _mock, _image) = dwarf_session();
+    let (driver, _tx, rx) = drive(session, None);
+    next(&rx);
+    assert!(driver.send(Cmd::Resume(ResumeMode::Continue)));
+    assert_eq!(label(&next(&rx)), "running");
+
+    let toggle = || Cmd::ToggleBreakpoint {
+        file: PathBuf::from("src/main.rs"),
+        line: 3,
+    };
+    assert!(driver.send(toggle()));
+    let updates = until(&rx, |update| matches!(update, Update::Message(_)));
+    let Some(Update::Message(message)) = updates.last() else {
+        unreachable!()
+    };
+    // No image has the file: the breakpoint is kept pending, and says so.
+    assert!(message.starts_with("breakpoint 1 pending: "), "{message}");
+    let lists: Vec<_> = updates
+        .iter()
+        .filter_map(|update| match update {
+            Update::Breakpoints(list) => Some(list),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lists.len(), 1, "{:?}", updates.iter().map(label).collect::<Vec<_>>());
+    assert_eq!(lists[0].len(), 1);
+    assert!(
+        !updates.iter().any(|update| matches!(update, Update::Stopped(_))),
+        "the edit's interrupt is not shown as a stop"
+    );
+
+    // Toggling again removes it.
+    assert!(driver.send(toggle()));
+    let updates = until(&rx, |update| matches!(update, Update::Message(_)));
+    let Some(Update::Message(message)) = updates.last() else {
+        unreachable!()
+    };
+    assert_eq!(message, "breakpoint 1 deleted");
     driver.quit().expect("release");
 }
 

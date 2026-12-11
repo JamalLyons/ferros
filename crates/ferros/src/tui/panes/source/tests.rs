@@ -286,6 +286,91 @@ fn the_source_pane_handles_only_its_keys()
     assert_eq!(pane.help(), HELP);
 }
 
+// ---- T1: gutter breakpoints ----
+
+#[test]
+fn b_toggles_on_the_cursor_line_from_any_pane_and_f9_does_the_same()
+{
+    let workspace = Workspace::new();
+    let mut app = workspace.app();
+    let file = workspace.source();
+    let line = stop_line();
+    let toggle = |line| Cmd::ToggleBreakpoint {
+        file: file.clone(),
+        line,
+    };
+    // Before any draw or key: the frame's line.
+    assert_eq!(app.update(key(KeyCode::Char('b'))), [toggle(line)]);
+
+    app.update(key(KeyCode::Char('j')));
+    assert_eq!(app.update(key(KeyCode::F(9))), [toggle(line + 1)]);
+    // From another pane, still Source's cursor line.
+    app.update(key(KeyCode::Char('3')));
+    assert_eq!(app.update(key(KeyCode::Char('b'))), [toggle(line + 1)]);
+
+    // The confirmation reaches the message line.
+    app.update(Msg::Engine(Update::Message("breakpoint 2 at line 9".to_owned())));
+    assert_eq!(app.message.as_ref().map(|m| m.text.as_str()), Some("breakpoint 2 at line 9"));
+
+    // A frame without source has no line to toggle: say so instead.
+    let mut nowhere = AppState::new("launched process 4242");
+    let Update::Stopped(mut snapshot) = breakpoint_stop(1, MAIN_THREAD) else {
+        unreachable!()
+    };
+    snapshot.frames[0].location = None;
+    nowhere.update(Msg::Engine(Update::Stopped(snapshot)));
+    assert_eq!(nowhere.update(key(KeyCode::Char('b'))), []);
+    assert_eq!(
+        nowhere.message.as_ref().map(|m| m.text.as_str()),
+        Some(crate::tui::state::NO_LINE_TO_TOGGLE)
+    );
+
+    // Before the first stop there is nothing to edit.
+    let mut starting = AppState::new("launched process 4242");
+    assert_eq!(starting.update(key(KeyCode::Char('b'))), []);
+}
+
+#[test]
+fn lines_with_code_get_a_dim_dot_asked_for_once_per_stop()
+{
+    let workspace = Workspace::new();
+    let mut app = workspace.app();
+    let file = workspace.source().display().to_string();
+    let line = stop_line();
+    // A draw learns the window; then the pane asks which of its lines have code.
+    region(&app);
+    let wants = app.wants();
+    let [Cmd::CodeLines { file: asked, start, end }] = wants.as_slice() else {
+        panic!("one read for the window: {wants:?}")
+    };
+    assert_eq!(asked, &file);
+    assert!(*start <= line && line <= *end, "{start}..={end} holds the stop line");
+    assert_eq!(app.wants(), [], "asked once");
+
+    let code = line + 1;
+    app.update(Msg::Engine(Update::CodeLines {
+        file: file.clone(),
+        start: *start,
+        end: *end,
+        lines: (*start..=*end).map(|at| (at, at == code || at == line)).collect(),
+    }));
+    let buf = region(&app);
+    let dotted = row_of(&buf, code).expect("code line shown");
+    assert!(dotted.starts_with("┃· "), "a dot in the mark column: {dotted:?}");
+    let at = find(&buf, &format!("·  {code}  ")).expect("dot");
+    assert_style(&buf, at, 1, Theme::color().style(Role::Dim));
+    // A breakpoint's mark wins over the dot; a line without code has neither.
+    assert!(row_of(&buf, line).expect("stop line").contains("●▶"));
+    assert!(row_of(&buf, line + 2).expect("shown").starts_with("┃  "));
+
+    // A pending breakpoint resolving (a library loaded) forgets what is known.
+    let mut resolved = breakpoint(9, "lib.rs", 3, "lib");
+    resolved.pending = None;
+    let again = app.update(Msg::Engine(Update::BreakpointChanged(Box::new(resolved))));
+    assert!(matches!(again.as_slice(), [Cmd::CodeLines { .. }]), "asked again: {again:?}");
+    assert!(!row_of(&region(&app), code).expect("shown").contains('·'));
+}
+
 // ---- T2: the mockups' Source region ----
 
 #[test]

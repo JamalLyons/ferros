@@ -68,13 +68,25 @@ pub enum Cmd
         /// How many children to read at most.
         count: usize,
     },
-    /// Add a breakpoint at a source line, or remove the one there.
+    /// Add a breakpoint at a source line, or remove the one there (`b`/`F9`). A line without
+    /// code slides to the line the breakpoint would land on first. Answered with
+    /// [`Update::Breakpoints`] and an [`Update::Message`] confirming the edit.
     ToggleBreakpoint
     {
         /// The source file.
         file: PathBuf,
         /// The 1-based line.
         line: u32,
+    },
+    /// Which lines of a source window can take a breakpoint (the gutter's dots).
+    CodeLines
+    {
+        /// The source file, as the debug info names it.
+        file: String,
+        /// The first 1-based line.
+        start: u32,
+        /// The last line, inclusive.
+        end: u32,
     },
     /// Enable or disable a breakpoint (the Breakpoints pane's `Space`).
     SetBreakpointEnabled
@@ -124,6 +136,19 @@ pub enum Update
     /// The answer to a breakpoint edit ([`Cmd::ToggleBreakpoint`],
     /// [`Cmd::SetBreakpointEnabled`], [`Cmd::DeleteBreakpoint`]): every breakpoint, in id order.
     Breakpoints(Vec<LogicalBreakpoint>),
+    /// The answer to [`Cmd::CodeLines`]: the lines it could tell about, each with whether
+    /// it has code. Fewer than asked when the program resumed meanwhile.
+    CodeLines
+    {
+        /// The source file, as asked.
+        file: String,
+        /// The first line asked about.
+        start: u32,
+        /// The last line asked about.
+        end: u32,
+        /// `(line, has code)`, in line order.
+        lines: Vec<(u32, bool)>,
+    },
     /// The answer to [`Cmd::SetBreakOnPanic`]: whether a panic stops the program now.
     BreakOnPanic(bool),
     /// The answer to [`Cmd::MoreFrames`]: the selected thread's frames, innermost first.

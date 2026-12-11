@@ -3,6 +3,7 @@
 //! never at a whole screen, pids, thread ids, addresses or times.
 #![cfg(target_os = "macos")]
 
+mod attach;
 mod breakpoints;
 mod console;
 mod gutter;

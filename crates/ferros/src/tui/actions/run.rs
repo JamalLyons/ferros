@@ -10,8 +10,8 @@
 //! - `r` relaunches at once after the program exited and asks [`RELAUNCH_PROMPT`] while it
 //!   lives; an attached process cannot be relaunched;
 //! - `q` asks [`KILL_PROMPT`] when quitting would kill a launched program that is still
-//!   alive, and quits at once otherwise (an attach is detached, an exited program has
-//!   nothing to kill).
+//!   alive, asks [`DETACH_PROMPT`] for an attached process ([`super::attach`]), and quits at
+//!   once after an exit (nothing to kill).
 //!
 //! `Ctrl-C`/`F6` interrupts through the driver's interrupter (`state/`), so it reaches the
 //! program even while the driver is blocked in a long request. Kill is `:kill` only.
@@ -21,6 +21,7 @@ use ferros_controller::ResumeMode;
 use super::super::keymap::Action;
 use super::super::msg::{Cmd, Update};
 use super::super::state::{Model, RunState};
+use super::attach::{self, DETACH_PROMPT};
 
 /// What `r` asks while the program lives.
 pub const RELAUNCH_PROMPT: &str = "relaunch? the program is killed and started again: y relaunches, any other key stays";
@@ -64,6 +65,8 @@ pub enum Confirm
     Quit,
     /// Kill the program and launch it again ([`RELAUNCH_PROMPT`]).
     Relaunch,
+    /// Detach from an attached process and quit, leaving it running ([`DETACH_PROMPT`]).
+    Detach,
 }
 
 /// What a run key does.
@@ -133,12 +136,15 @@ pub fn relaunch(model: &Model, pending: Option<Pending>) -> Outcome
     }
 }
 
-/// `q`: ask first when quitting would kill a launched program that is alive.
+/// `q`: ask first when quitting would kill a launched program that is alive or detach an
+/// attached one.
 #[must_use]
 pub fn quit(model: &Model) -> Outcome
 {
-    if model.attached() || model.run == RunState::Exited {
+    if model.run == RunState::Exited {
         Outcome::Quit
+    } else if let Some(outcome) = attach::quit(model) {
+        outcome
     } else {
         Outcome::Ask(Confirm::Quit)
     }
@@ -151,6 +157,7 @@ pub const fn prompt(confirm: Confirm) -> &'static str
     match confirm {
         Confirm::Quit => KILL_PROMPT,
         Confirm::Relaunch => RELAUNCH_PROMPT,
+        Confirm::Detach => DETACH_PROMPT,
     }
 }
 
@@ -262,7 +269,7 @@ mod tests
     }
 
     #[test]
-    fn q_asks_before_killing_a_live_launch_and_quits_at_once_otherwise()
+    fn q_asks_before_killing_a_live_launch_or_detaching_and_quits_at_once_after_an_exit()
     {
         for run in [RunState::Starting, RunState::Stopped, RunState::Running] {
             assert_eq!(
@@ -272,7 +279,11 @@ mod tests
             );
         }
         assert_eq!(quit(&model(RunState::Exited, ProcessOwnership::Launched)), Outcome::Quit);
-        assert_eq!(quit(&model(RunState::Stopped, ProcessOwnership::Attached)), Outcome::Quit);
+        assert_eq!(
+            quit(&model(RunState::Stopped, ProcessOwnership::Attached)),
+            Outcome::Ask(Confirm::Detach)
+        );
+        assert_eq!(quit(&model(RunState::Exited, ProcessOwnership::Attached)), Outcome::Quit);
     }
 
     #[test]

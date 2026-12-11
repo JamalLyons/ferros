@@ -3,7 +3,9 @@
 //! Design: `docs/design/tui.md`, section 4 ("Program output"). Holds at most [`DEFAULT_MAX_LINES`]
 //! lines and [`DEFAULT_MAX_BYTES`] bytes of text. Partial lines from consecutive chunks of the
 //! same stream are joined; ANSI escape sequences and control characters are stripped so program
-//! output can never inject terminal escapes into the TUI.
+//! output can never inject terminal escapes into the TUI. A carriage return (`\r`) restarts that
+//! stream's open partial line: the next text on it replaces the line, so progress output such as
+//! `50%\r60%\r` shows `60%`, while `\r\n` keeps the line.
 
 use std::collections::VecDeque;
 
@@ -67,6 +69,10 @@ pub struct OutputRing
     /// stream keeps appending to its own line even after other lines were pushed after it.
     open_stdout: Option<u64>,
     open_stderr: Option<u64>,
+    /// Whether the stream's last text ended in a carriage return: its next text replaces the
+    /// open partial line instead of extending it.
+    cr_stdout: bool,
+    cr_stderr: bool,
     /// Per-stream streaming ANSI strippers so escapes split across chunks are stripped cleanly.
     stdout_ansi: AnsiStripper,
     stderr_ansi: AnsiStripper,
@@ -101,8 +107,10 @@ impl OutputRing
             first_seq: 0,
             open_stdout: None,
             open_stderr: None,
-            stdout_ansi: AnsiStripper::default(),
-            stderr_ansi: AnsiStripper::default(),
+            cr_stdout: false,
+            cr_stderr: false,
+            stdout_ansi: AnsiStripper::keeping_cr(),
+            stderr_ansi: AnsiStripper::keeping_cr(),
         }
     }
 
@@ -159,7 +167,8 @@ impl OutputRing
     }
 
     /// Append one captured output chunk from `stream`, stripping ANSI escapes and joining
-    /// partial lines when the previous line is an open partial from the same stream.
+    /// partial lines when the previous line is an open partial from the same stream. A `\r`
+    /// makes the next text on that line replace it.
     pub fn push_chunk(&mut self, stream: OutputStream, text: &str)
     {
         if text.is_empty() {
@@ -176,11 +185,16 @@ impl OutputRing
         let mut parts = cleaned.split('\n').peekable();
         while let Some(part) = parts.next() {
             let ended_with_newline = parts.peek().is_some();
+            let (replace, body, pending) = resolve_carriage_returns(part, *self.cr_mut(stream));
+            *self.cr_mut(stream) = pending && !ended_with_newline;
             let open = self.open(stream).filter(|&seq| seq >= self.first_seq);
             if let Some(seq) = open {
-                self.append_to(seq, part);
-            } else if !part.is_empty() || ended_with_newline {
-                self.push_line(kind, part);
+                if replace {
+                    self.clear_line(seq);
+                }
+                self.append_to(seq, body);
+            } else if !body.is_empty() || ended_with_newline {
+                self.push_line(kind, body);
             } else {
                 continue;
             }
@@ -202,6 +216,14 @@ impl OutputRing
         match stream {
             OutputStream::Stdout => &mut self.open_stdout,
             OutputStream::Stderr => &mut self.open_stderr,
+        }
+    }
+
+    const fn cr_mut(&mut self, stream: OutputStream) -> &mut bool
+    {
+        match stream {
+            OutputStream::Stdout => &mut self.cr_stdout,
+            OutputStream::Stderr => &mut self.cr_stderr,
         }
     }
 
@@ -257,6 +279,15 @@ impl OutputRing
         self.enforce_bounds();
     }
 
+    /// Empty the line numbered `seq` (a carriage return followed by new text).
+    fn clear_line(&mut self, seq: u64)
+    {
+        if let Some(line) = usize::try_from(seq - self.first_seq).ok().and_then(|i| self.lines.get_mut(i)) {
+            self.bytes = self.bytes.saturating_sub(line.text.len());
+            line.text.clear();
+        }
+    }
+
     /// Push a new line, capping its length at `max_bytes`, and evict older lines past the bounds.
     fn push_line(&mut self, kind: OutputKind, text: &str)
     {
@@ -279,6 +310,33 @@ impl OutputRing
             }
         }
     }
+}
+
+/// Apply carriage returns within one line segment `part` (no `\n`), given whether the stream's
+/// previous text ended in `\r` (`pending`).
+///
+/// Returns whether the open line must be emptied first, the text to append, and whether a `\r`
+/// is still waiting for text after `part`. The last non-empty `\r`-separated piece wins; text
+/// after a `\r` replaces the line, and a trailing `\r` (as in `\r\n`) keeps it.
+fn resolve_carriage_returns(part: &str, pending: bool) -> (bool, &str, bool)
+{
+    let mut replace = false;
+    let mut body = "";
+    let mut pending = pending;
+    for (i, piece) in part.split('\r').enumerate() {
+        if i > 0 {
+            pending = true;
+        }
+        if piece.is_empty() {
+            continue;
+        }
+        if pending {
+            replace = true;
+            pending = false;
+        }
+        body = piece;
+    }
+    (replace, body, pending)
 }
 
 /// Format a byte count for dropped-output markers (`512 B`, `12.4 KB`, `1.5 MB`, `2.0 GB`).
@@ -305,7 +363,7 @@ pub fn format_bytes(bytes: u64) -> String
     format!("{whole}.{frac} {suffix}")
 }
 
-/// Strip ANSI escape sequences and control characters from a standalone string.
+/// Strip ANSI escape sequences and control characters (including `\r`) from a standalone string.
 #[must_use]
 pub fn strip_ansi(input: &str) -> String
 {
@@ -317,6 +375,8 @@ pub fn strip_ansi(input: &str) -> String
 struct AnsiStripper
 {
     state: AnsiState,
+    /// Pass `\r` through (for [`OutputRing`]'s line restart) instead of dropping it.
+    keep_cr: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -343,6 +403,15 @@ enum AnsiState
 
 impl AnsiStripper
 {
+    /// A stripper that passes `\r` through in plain text.
+    const fn keeping_cr() -> Self
+    {
+        Self {
+            state: AnsiState::Normal,
+            keep_cr: true,
+        }
+    }
+
     /// Strip ANSI escapes and control characters from `input`, carrying parser state across chunks.
     fn strip(&mut self, input: &str) -> String
     {
@@ -367,7 +436,7 @@ impl AnsiStripper
                         out.push(' ');
                     }
                 }
-                '\r' => {}
+                '\r' if self.keep_cr => out.push('\r'),
                 c if c.is_control() => {}
                 c => out.push(c),
             },
@@ -561,6 +630,38 @@ mod tests
         ring.push_chunk(OutputStream::Stdout, "1mred\x1b[0m after\n");
         assert_eq!(ring.len(), 1);
         assert_eq!(ring.get(0).expect("line").text, "before red after");
+    }
+
+    #[test]
+    fn carriage_return_restarts_the_open_partial_line()
+    {
+        let texts = |ring: &OutputRing| -> Vec<String> {
+            (0..ring.len()).map(|i| ring.get(i).expect("line").text.clone()).collect()
+        };
+
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "a\rb\n");
+        assert_eq!(texts(&ring), vec!["b"]);
+
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "50%\r60%\r");
+        assert_eq!(texts(&ring), vec!["60%"]);
+        // Progress split across chunks, interleaved with stderr: the stdout line restarts.
+        ring.push_chunk(OutputStream::Stderr, "warn\n");
+        ring.push_chunk(OutputStream::Stdout, "70");
+        ring.push_chunk(OutputStream::Stdout, "%\r\x1b[2K100%\ndone\n");
+        assert_eq!(texts(&ring), vec!["100%", "warn", "done"]);
+
+        // CRLF keeps the line; a bare trailing `\r` before a newline keeps it too.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "one\r\ntwo\r");
+        ring.push_chunk(OutputStream::Stdout, "\nthree\n");
+        assert_eq!(texts(&ring), vec!["one", "two", "three"]);
+
+        // Byte accounting follows the replaced text.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "long progress text\rok\n");
+        assert_eq!(ring.bytes(), 2);
     }
 
     #[test]

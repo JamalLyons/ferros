@@ -17,6 +17,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
+use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use super::super::ring::{OutputKind, OutputRing};
@@ -208,31 +209,31 @@ impl Pane for OutputPane
     }
 }
 
-/// Truncate `text` to at most `max_chars` characters in O(`max_chars`) time, appending
-/// `ellipsis` when truncated.
-fn truncate_cells<'a>(text: &'a str, max_chars: usize, ellipsis: &str) -> Cow<'a, str>
+/// Truncate `text` to at most `width` display columns, ending with `ellipsis` when it is longer.
+/// Reads at most `width + 1` characters past the cut, so a huge line costs O(`width`).
+fn truncate_cells<'a>(text: &'a str, width: usize, ellipsis: &str) -> Cow<'a, str>
 {
-    if max_chars == 0 {
+    if width == 0 {
         return Cow::Borrowed("");
     }
-    let mut indices = text.char_indices();
-    // Advance past `max_chars` characters to see whether truncation is needed.
-    for _ in 0..max_chars {
-        if indices.next().is_none() {
-            return Cow::Borrowed(text);
+    let room = width.saturating_sub(ellipsis.width());
+    // Byte length of the prefix that fits in `room` columns: where a long line is cut.
+    let mut kept = 0;
+    let mut column = 0;
+    for (byte, ch) in text.char_indices() {
+        let cells = ch.width().unwrap_or(0);
+        if column + cells > width {
+            let mut out = String::with_capacity(kept + ellipsis.len());
+            out.push_str(&text[..kept]);
+            out.push_str(ellipsis);
+            return Cow::Owned(out);
+        }
+        column += cells;
+        if column <= room {
+            kept = byte + ch.len_utf8();
         }
     }
-    if indices.next().is_none() {
-        return Cow::Borrowed(text);
-    }
-    if max_chars == 1 {
-        return Cow::Owned(ellipsis.to_owned());
-    }
-    let cut = text.char_indices().nth(max_chars - 1).map_or(text.len(), |(byte, _)| byte);
-    let mut out = String::with_capacity(cut + ellipsis.len());
-    out.push_str(&text[..cut]);
-    out.push_str(ellipsis);
-    Cow::Owned(out)
+    Cow::Borrowed(text)
 }
 
 #[cfg(test)]
@@ -427,6 +428,27 @@ mod tests
         let screen = text(&buf);
         // Inner width is 18; prefix is 2 spaces -> 15 'y's + '…'.
         assert!(screen.contains(&format!("  {}…", "y".repeat(15))), "{screen}");
+    }
+
+    #[test]
+    fn wide_lines_are_truncated_by_display_width_with_a_visible_ellipsis()
+    {
+        let mut model = Model::default();
+        model
+            .output
+            .push_chunk(OutputStream::Stdout, &format!("{}\n", "漢".repeat(50)));
+
+        let pane = OutputPane::new();
+        let buf = render_pane(&pane, &model, Theme::color(), &UNICODE, 20, 4);
+        let screen = text(&buf);
+        // Inner width is 18; prefix is 2 columns -> 16 columns: 7 wide chars (14) + '…' (1).
+        // `text` shows each wide character's second cell as a space.
+        assert!(screen.contains(&format!("  {}…", "漢 ".repeat(7))), "{screen}");
+
+        assert_eq!(truncate_cells("漢字", 4, "…"), "漢字");
+        assert_eq!(truncate_cells("漢字x", 4, "…"), "漢…");
+        assert_eq!(truncate_cells("abc", 1, "…"), "…");
+        assert_eq!(truncate_cells("漢", 1, "…"), "…");
     }
 
     #[test]

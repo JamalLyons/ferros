@@ -1,0 +1,20 @@
+---
+source: crates/ferros/src/tui/state/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thre
+┏ [1 Src] 2 Var 3 Stk 4 Thr• 5 Bp• 6 Out 7 Con ━━━━━━━━━━━━┓
+┃ dx_demo::main                                            ┃
+┃ at 0x0000000000001000                                    ┃
+┃                                                          ┃
+┃ no source for this frame (cannot read src/main.rs)       ┃
+┃ :frame / u to a frame with source                        ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+ Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pa

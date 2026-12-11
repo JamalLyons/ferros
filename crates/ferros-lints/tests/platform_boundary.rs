@@ -2027,11 +2027,14 @@ const FILE_LINE_BUDGET: usize = 1_000;
 const MAP_EXEMPT: &[(&str, &str)] = &[];
 
 /// Whether `relative` (a path under a crate's `src/`) holds only unit tests: a file named
-/// `tests.rs` or a file inside a `tests/` module directory. Such files are a list of
+/// `tests.rs` or `test_util.rs` (helpers declared `#[cfg(test)] mod test_util;`), or a file
+/// inside a `tests/` module directory. Such files are a list of
 /// independent cases, not code a reader navigates top-down, so the budget skips them.
 fn is_test_module(relative: &Path) -> bool
 {
-    relative.file_name().is_some_and(|name| name == "tests.rs")
+    relative
+        .file_name()
+        .is_some_and(|name| name == "tests.rs" || name == "test_util.rs")
         || relative
             .parent()
             .is_some_and(|parent| parent.iter().any(|part| part == "tests"))
@@ -2170,7 +2173,7 @@ fn files_missing_a_map(files: &[(PathBuf, String)], exempt: &[(&str, &str)]) -> 
 /// `src/`, without unit-test modules ([`is_test_module`]). Integration tests (`tests/`),
 /// fixtures, examples, benches and build scripts are outside `src/` and are not covered:
 /// they are test inputs or one-off programs, not engine code a reader navigates.
-/// `ferros-ui` is not a workspace member, so it is skipped too.
+/// Crates outside the workspace are not walked.
 fn implementation_files(root: &Path, metadata: &Value) -> Vec<(PathBuf, String)>
 {
     let mut out = Vec::new();
@@ -2246,6 +2249,7 @@ fn file_map_check_flags_only_large_files_without_a_map()
     );
     assert!(is_test_module(Path::new("session/tests.rs")));
     assert!(is_test_module(Path::new("session/tests/stepping.rs")));
+    assert!(is_test_module(Path::new("tui/test_util.rs")));
     assert!(!is_test_module(Path::new("session/stepping.rs")));
 }
 

@@ -62,7 +62,7 @@ You do not need `sudo` for any of this, and you should not use it. Cargo is conf
 
 ```
 crates/
-├── ferros/             command-line interface: the prompt (src/repl/), --json and rpc (src/rpc/), dap (src/dap/)
+├── ferros/             command-line interface: the prompt (src/repl/), --json and rpc (src/rpc/), dap (src/dap/); terminal UI planned in src/tui/
 ├── ferros-controller/  the Controller front ends hold: a worker thread that owns the debugging Session
 ├── ferros-core/        portable engine: breakpoints, stepping, symbols, unwinding, values (no OS code, no unsafe)
 ├── ferros-lints/       boundary, layering and documentation lints run by `just check-boundary`
@@ -71,8 +71,7 @@ crates/
 ├── ferros-sdk/         one-call host setup for embedding Ferros in another tool
 ├── ferros-tests/       integration tests, test harness and the small fixture programs they debug
 ├── ferros-utils/       shared logging (tracing)
-├── ferros-mir/         empty, reserved for future compiler integration
-└── ferros-ui/          terminal UI, parked and excluded from the workspace while it is rebuilt
+└── ferros-mir/         empty, reserved for future compiler integration
 docs/
 ├── guide/              the published documentation (ferros.jamallyons.com/docs)
 ├── adr/                architecture decision records
@@ -136,7 +135,7 @@ Formatting and lints are enforced by the checks below. Beyond those, a few rules
 | `just public-api` | The public APIs of `ferros-core`, `ferros-controller`, `ferros-macos`, `ferros-protocol` and `ferros-sdk` match their snapshots in `crates/<crate>/public-api.txt` and `public-api.default.txt`. After a deliberate API change, run `just public-api bless` and commit the new snapshots. |
 | `just lint` | Clippy, with warnings denied: all targets, then library targets with default features (catches imports used only by tests). |
 | `just doc-check` | Rustdoc with `-D warnings`. |
-| `just test` | Unit tests and doctests. |
+| `just test` | Unit tests and doctests. TUI render snapshots (`insta`) are not written: a new or changed one fails until you review it with `cargo insta review` (`brew install cargo-insta`) and commit the `.snap` file. |
 | `just test-scripts` | Shell-script tests in `scripts/tests` (needs `git` and `jq`). |
 | `just test-tools` | The Swift tests for `tools/ferros-dev` (macOS only). |
 | `just test-integration` | Integration tests against real processes. |

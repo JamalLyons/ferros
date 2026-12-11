@@ -1,0 +1,312 @@
+//! The terminal UI: `ferros launch --tui` and `ferros attach --tui`.
+//!
+//! Design: `docs/design/tui.md`, section 4. Three threads, no async runtime:
+//!
+//! - the **UI thread** (the caller of [`run`]) owns the terminal and all display state. It
+//!   receives every [`Msg`] on one `std::sync::mpsc` channel, applies it, and redraws only when
+//!   something changed, at most once per [`FRAME`];
+//! - the **input thread** ([`input`]) is the only reader of terminal events;
+//! - the **driver thread** ([`driver`]) owns the [`Debugger`] and serves [`msg::Cmd`]s.
+//!
+//! The UI thread applies each message to an [`AppState`] (`state/`) and sends the
+//! [`msg::Cmd`]s it returns to the driver. `Ctrl-C` also interrupts the running program
+//! straight through the driver's interrupter. After the terminal is restored the driver
+//! releases the process.
+//!
+//! A fourth thread watches process signals (`signals.rs`): `SIGTERM` and `SIGHUP` quit as `q`
+//! does, and `SIGTSTP` suspends as `Ctrl-Z` does, so the terminal is restored on every way
+//! out (`docs/design/tui.md`, "Terminal restore").
+//!
+//! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
+//! thread), `driver.rs` (the driver thread), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`), `signals.rs` (process signals and the forced
+//! test panic),
+//! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
+//! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
+//! `keymap.rs` (global keys), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `theme.rs` (roles to styles), `syntax.rs` (Rust token
+//! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).
+
+// Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
+// this lint (a known false positive; `ferros-protocol` allows it crate-wide for the same reason).
+#![allow(clippy::large_stack_arrays)]
+
+mod driver;
+mod glyphs;
+mod gutter;
+mod input;
+mod keymap;
+mod layout;
+mod mouse;
+mod msg;
+mod pane;
+mod panes;
+mod ring;
+pub mod signals;
+mod source_cache;
+mod state;
+mod syntax;
+mod terminal;
+#[cfg(test)]
+mod test_util;
+mod theme;
+mod tree;
+mod typename;
+
+use std::io::{self, Write as _};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use self::driver::Driver;
+use self::glyphs::Glyphs;
+use self::input::InputThread;
+use self::msg::{Cmd, Msg};
+use self::state::AppState;
+use self::terminal::Tui;
+pub use self::theme::ColorChoice;
+use self::theme::Theme;
+use crate::platform;
+use crate::repl::Debugger;
+use crate::repl::output::released;
+
+/// The shortest time between two redraws (about 60 frames a second). A burst of messages
+/// inside one frame becomes one redraw.
+pub const FRAME: Duration = Duration::from_millis(16);
+
+/// The error `--tui` reports when stdin or stdout is not a terminal.
+pub const NEEDS_TERMINAL: &str = "--tui needs a terminal: stdin and stdout must both be a terminal";
+
+/// How the TUI looks and takes input: `--color` (with `NO_COLOR`), `--ascii` (with
+/// `FERROS_ASCII`) and `--no-mouse`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Look
+{
+    /// When to use color.
+    pub color: ColorChoice,
+    /// `--ascii`: ASCII glyphs and borders.
+    pub ascii: bool,
+    /// `--no-mouse`: never turn mouse capture on.
+    pub no_mouse: bool,
+}
+
+/// Run the TUI over a started `debugger` until the user quits, then restore the terminal,
+/// release the process (kill a launch, detach an attach) and print what that did.
+///
+/// `started` is the start line (`launched process <pid>`). `startup` holds the `-c` command
+/// lines the driver runs before the first stop is shown. `look` picks the theme and glyphs,
+/// read with this process's `NO_COLOR` and `FERROS_ASCII`. Returns `true` when nothing failed.
+pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, look: Look) -> bool
+{
+    let theme = Theme::from_env(look.color);
+    let glyphs = Glyphs::from_env(look.ascii);
+    // crossterm reads `NO_COLOR` on its own; make it follow the theme instead, so
+    // `--color always` overrides `NO_COLOR` and `--color never` writes no color reset either.
+    crossterm::style::force_color_output(theme.has_color());
+    let (tx, rx) = mpsc::channel();
+    let driver = match Driver::spawn_with(debugger, tx.clone(), startup) {
+        Ok(driver) => driver,
+        Err(error) => {
+            eprintln!("error: cannot start the TUI driver: {error}");
+            return false;
+        }
+    };
+    let app = AppState::new(started).styled(theme, glyphs).with_mouse(!look.no_mouse);
+    let mut ok = match ui(tx, &rx, &driver, app) {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("error: terminal UI: {error}");
+            false
+        }
+    };
+    match driver.quit() {
+        Ok(quit) => {
+            if let Some(line) = released(&quit) {
+                println!("{line}");
+            }
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ok = false;
+        }
+    }
+    let _ = io::stdout().flush();
+    ok
+}
+
+/// Own the terminal and run the UI loop; the terminal is restored on return.
+fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, driver: &Driver, mut app: AppState) -> io::Result<()>
+{
+    let signal_tx = tx.clone();
+    let _signals = platform::watch_tui_signals(move |signal| {
+        let _ = signal_tx.send(Msg::Signal(signal));
+    })?;
+    let mut tui = Tui::enter(app.mouse)?;
+    let mut input = Input {
+        thread: InputThread::spawn(tx.clone())?,
+        tx,
+    };
+    app.resized(tui.terminal().size()?);
+    let result = event_loop(&mut tui, rx, driver, &mut input, app);
+    // Join the reader before leaving raw mode, so no read races the restore.
+    input.thread.stop();
+    tui.restore().and(result)
+}
+
+/// The input thread and the sender it was given, to start it again after a suspend.
+struct Input
+{
+    thread: InputThread,
+    tx: mpsc::Sender<Msg>,
+}
+
+impl Input
+{
+    /// Stop reading the terminal while `call` runs, then read it again.
+    fn paused<T>(&mut self, call: impl FnOnce() -> io::Result<T>) -> io::Result<T>
+    {
+        self.thread.stop();
+        let result = call();
+        self.thread = InputThread::spawn(self.tx.clone())?;
+        result
+    }
+}
+
+/// Apply messages and redraw when dirty, at most once per [`FRAME`], until the app quits.
+fn event_loop(tui: &mut Tui, rx: &Receiver<Msg>, driver: &Driver, input: &mut Input, mut app: AppState) -> io::Result<()>
+{
+    let mut clock = FrameClock::default();
+    let test_panic = signals::test_panic_from_env();
+    loop {
+        let msg = match clock.wait(Instant::now()) {
+            Some(wait) if wait.is_zero() => {
+                tui.terminal().draw(|frame| app.draw(frame))?;
+                clock.drawn(Instant::now());
+                // A debug build's real-process test of the panic hooks, once a stop is shown.
+                assert!(
+                    !(test_panic && app.model.run != state::RunState::Starting),
+                    "{}",
+                    signals::TEST_PANIC_MESSAGE
+                );
+                // A pane that learned its size may need reads for its rows.
+                for cmd in app.wants() {
+                    driver.send(cmd);
+                }
+                continue;
+            }
+            Some(wait) => match rx.recv_timeout(wait) {
+                Ok(msg) => msg,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            },
+            None => match rx.recv() {
+                Ok(msg) => msg,
+                Err(_) => return Ok(()),
+            },
+        };
+        for cmd in app.update(msg) {
+            // `Driver::quit` sends the quit after the terminal is restored.
+            if cmd != Cmd::Quit {
+                driver.send(cmd);
+            }
+        }
+        let flow = app.take_flow();
+        if flow.interrupt {
+            // Straight to the controller, so a driver busy with a slow request does not
+            // delay it. A stopped program ignores it.
+            let _ = driver.interrupter().interrupt();
+        }
+        if let Some(error) = app.failed.take() {
+            return Err(io::Error::other(error));
+        }
+        if flow.quit {
+            return Ok(());
+        }
+        if flow.suspend {
+            if let Err(error) = input.paused(|| tui.suspend(platform::suspend_self)) {
+                app.message = Some(state::Message::error(format!("cannot suspend: {error}")));
+            }
+            clock.dirty();
+            continue;
+        }
+        if tui_mouse_changed(tui, &app)? {
+            clock.dirty();
+        }
+        if flow.clear {
+            tui.clear()?;
+        }
+        if flow.redraw || flow.clear {
+            clock.dirty();
+        }
+    }
+}
+
+/// Turn mouse capture on or off when the app's setting changed (`:mouse`); returns whether
+/// it did.
+fn tui_mouse_changed(tui: &mut Tui, app: &AppState) -> io::Result<bool>
+{
+    if tui.mouse() == app.mouse {
+        return Ok(false);
+    }
+    tui.set_mouse(app.mouse)?;
+    Ok(true)
+}
+
+/// When the next redraw is due: never while nothing changed, and not sooner than [`FRAME`]
+/// after the last one.
+#[derive(Debug, Default)]
+struct FrameClock
+{
+    dirty: bool,
+    last: Option<Instant>,
+    /// Set until the first frame is drawn.
+    drawn_once: bool,
+}
+
+impl FrameClock
+{
+    /// Something on screen changed.
+    fn dirty(&mut self)
+    {
+        self.dirty = true;
+    }
+
+    /// A frame was drawn at `now`.
+    fn drawn(&mut self, now: Instant)
+    {
+        self.dirty = false;
+        self.drawn_once = true;
+        self.last = Some(now);
+    }
+
+    /// How long to wait at `now` before drawing: `None` when nothing needs drawing (wait for
+    /// a message), zero when a frame is due now.
+    fn wait(&self, now: Instant) -> Option<Duration>
+    {
+        if self.drawn_once && !self.dirty {
+            return None;
+        }
+        let since = self.last.map_or(FRAME, |last| now.saturating_duration_since(last));
+        Some(FRAME.saturating_sub(since))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn the_first_frame_is_due_at_once_and_later_ones_only_when_dirty_and_a_frame_apart()
+    {
+        let start = Instant::now();
+        let mut clock = FrameClock::default();
+        assert_eq!(clock.wait(start), Some(Duration::ZERO));
+        clock.drawn(start);
+        assert_eq!(clock.wait(start + FRAME * 10), None, "nothing changed");
+
+        clock.dirty();
+        let soon = start + Duration::from_millis(4);
+        assert_eq!(clock.wait(soon), FRAME.checked_sub(Duration::from_millis(4)));
+        assert_eq!(clock.wait(start + FRAME), Some(Duration::ZERO));
+        clock.drawn(start + FRAME);
+        assert_eq!(clock.wait(start + FRAME * 2), None);
+    }
+}

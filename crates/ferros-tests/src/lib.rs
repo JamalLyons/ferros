@@ -20,5 +20,7 @@ pub mod symbols;
 mod toolchain_dir;
 #[cfg(target_os = "macos")]
 pub mod transcript;
+#[cfg(target_os = "macos")]
+pub mod tui_screen;
 
 pub use fixture::{Fixture, MarkerError, find_marker, marker_names};

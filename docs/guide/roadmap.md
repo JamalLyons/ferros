@@ -67,9 +67,9 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 - [ ] **Remote targets:** `ferros connect <uri>` over `ferros-protocol`, similar to `lldb-server`/`gdbserver`.
 - [ ] **Session transcripts:** Interactive history is saved (`~/.ferros_history` or `$FERROS_HISTORY`); a shareable transcript of command outcomes is not implemented.
 
-### `ferros-ui` (TUI)
+### Terminal UI
 
-`ferros-ui` is parked and excluded from the workspace while it is rebuilt on top of `Controller`.
+A terminal UI is planned in `crates/ferros/src/tui/`, inside the `ferros` binary.
 
 - [ ] **Command palette / mini-console**
 - [ ] **Source + breakpoint view**

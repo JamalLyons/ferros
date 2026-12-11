@@ -1,0 +1,578 @@
+//! The TUI's state: a pure `update(msg) -> Vec<Cmd>` model every pane plugs into.
+//!
+//! Design: `docs/design/tui.md`, sections 3 and 4. The UI thread owns one [`AppState`]. Each
+//! [`Msg`] goes through [`AppState::update`], which changes display state and the engine
+//! [`Model`] and returns the [`Cmd`]s for the driver thread. It never blocks and never calls
+//! the controller, so it is tested without a terminal or a process (T1 tests below). The
+//! event loop then asks [`AppState::take_flow`] whether to redraw, clear or quit.
+//!
+//! Focus and selection rules:
+//!
+//! - A **stop** selects the stopped thread and the frame the engine selected, and refreshes
+//!   every pane. It never moves focus.
+//! - A read stamped with an earlier `stop_generation` is dropped.
+//! - Keys go to the focused pane unless they are global ([`super::keymap`]). `u` and `d`
+//!   select the caller and callee frame from any pane.
+//! - A left click focuses the pane under the pointer (on its tab, frame or content) and
+//!   hands a content click to the pane ([`super::mouse`]); the wheel scrolls the pane under
+//!   the pointer without moving focus. With the mouse off no mouse event acts.
+//! - A resize, zoom or `:layout` changes only where panes are drawn ([`LayoutState`]): focus,
+//!   selection and every pane's own state stay. Below the minimum size only `q`, `Ctrl-C`,
+//!   `Ctrl-L` and `Ctrl-Z` act.
+//!
+//! Exit paths (`docs/design/tui.md`, "Terminal restore"): `Ctrl-C` never ends ferros. It
+//! interrupts a program that may be running; at a stop it shows [`QUIT_HINT`], and a second
+//! one within [`DOUBLE_CTRL_C`] asks [`QUIT_PROMPT`]. `SIGTERM` and `SIGHUP` quit as `q` does.
+//! `Ctrl-Z` (or `SIGTSTP`) interrupts a program that may be running, waits for its stop, and
+//! then asks the loop to suspend ([`Flow::suspend`]).
+//!
+//! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
+//! status bar, body, message and hints lines).
+
+mod model;
+mod render;
+
+use std::time::{Duration, Instant};
+
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+use ratatui::layout::{Rect, Size};
+
+pub use self::model::{Model, RunState};
+use super::glyphs::Glyphs;
+use super::keymap::{self, Action, Route};
+use super::layout::{LayoutChoice, LayoutState, SizeClass};
+use super::mouse::{self, Mouse};
+use super::msg::{Cmd, Msg, Update};
+use super::pane::{KeyOutcome, PaneId, Panes};
+use super::panes::breakpoints::BreakpointsPane;
+use super::panes::output::OutputPane;
+use super::panes::source::SourcePane;
+use super::panes::stack::StackPane;
+use super::panes::threads::ThreadsPane;
+use super::panes::variables::Variables;
+use super::signals::Signal;
+use super::theme::{Role, Theme};
+
+/// The hint `Ctrl-C` shows while the program is stopped: it never ends ferros.
+pub const QUIT_HINT: &str = "press q to quit";
+
+/// What a second `Ctrl-C` within [`DOUBLE_CTRL_C`] at a stop asks.
+pub const QUIT_PROMPT: &str = "quit ferros? y quits, any other key stays";
+
+/// How close two `Ctrl-C` presses at a stop must be to ask [`QUIT_PROMPT`].
+pub const DOUBLE_CTRL_C: Duration = Duration::from_secs(1);
+
+/// What `b` says when Source shows no line to put a breakpoint on.
+pub const NO_LINE_TO_TOGGLE: &str = "no source line to put a breakpoint on: select a frame with source";
+
+/// What the message line says while a `Ctrl-Z` waits for the running program to stop.
+pub const SUSPEND_WAIT: &str = "interrupting the program before suspending";
+
+/// A line for the message line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message
+{
+    /// The text, with its `error:` or `warning:` word when it has one.
+    pub text: String,
+    /// How it is styled.
+    pub role: Role,
+}
+
+impl Message
+{
+    /// A plain message.
+    #[must_use]
+    pub fn info(text: impl Into<String>) -> Self
+    {
+        Self {
+            text: text.into(),
+            role: Role::Normal,
+        }
+    }
+
+    /// An error: the word `error:`, then `text`, in the error role.
+    #[must_use]
+    pub fn error(text: impl std::fmt::Display) -> Self
+    {
+        Self {
+            text: format!("error: {text}"),
+            role: Role::Error,
+        }
+    }
+}
+
+/// What the event loop does after a batch of updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent requests of one batch; the loop acts on each that is set"
+)]
+pub struct Flow
+{
+    /// Something visible changed: redraw.
+    pub redraw: bool,
+    /// Clear the terminal and draw everything again (`Ctrl-L`).
+    pub clear: bool,
+    /// Leave the loop and release the process.
+    pub quit: bool,
+    /// Interrupt the program through the driver's interrupter (it may be running).
+    pub interrupt: bool,
+    /// Give the terminal back and stop ferros until `fg` (`Ctrl-Z`, `SIGTSTP`).
+    pub suspend: bool,
+}
+
+/// Everything the UI thread shows, and the rules for changing it.
+#[derive(Debug)]
+pub struct AppState
+{
+    /// Engine data the panes read.
+    pub model: Model,
+    /// The seven panes.
+    pub panes: Panes,
+    /// The focused pane.
+    pub focus: PaneId,
+    /// Where the panes go: size class, tab groups, zoom, changed-while-hidden marks.
+    pub layout: LayoutState,
+    /// Role to style.
+    pub theme: Theme,
+    /// The glyph set.
+    pub glyphs: &'static Glyphs,
+    /// The message line, when it shows something.
+    pub message: Option<Message>,
+    /// The start line (`launched process <pid>`), shown until the first stop.
+    pub started: String,
+    /// A failure that ends the loop with an error (the terminal could not be read).
+    pub failed: Option<String>,
+    /// When `Ctrl-C` last showed [`QUIT_HINT`] at a stop.
+    pub last_ctrl_c: Option<Instant>,
+    /// [`QUIT_PROMPT`] is open: `y` quits, any other key closes it.
+    pub confirm_quit: bool,
+    /// A `Ctrl-Z` waits for the program's stop before suspending.
+    pub suspend_pending: bool,
+    /// Mouse capture is wanted: on by default, off with `--no-mouse` or `:mouse off`. The
+    /// event loop turns the terminal's capture on or off to match.
+    pub mouse: bool,
+    flow: Flow,
+}
+
+impl AppState
+{
+    /// A state with placeholder panes, Source focused, the color theme and Unicode glyphs.
+    #[must_use]
+    pub fn new(started: impl Into<String>) -> Self
+    {
+        Self {
+            model: Model::default(),
+            panes: Panes::placeholders()
+                .with(Box::new(BreakpointsPane::new()))
+                .with(Box::new(OutputPane::new()))
+                .with(Box::new(SourcePane::new()))
+                .with(Box::new(StackPane::new()))
+                .with(Box::new(ThreadsPane::new()))
+                .with(Box::new(Variables::default())),
+            focus: PaneId::Source,
+            layout: LayoutState::new(),
+            theme: Theme::color(),
+            glyphs: Glyphs::select(false),
+            message: None,
+            started: started.into(),
+            failed: None,
+            last_ctrl_c: None,
+            confirm_quit: false,
+            suspend_pending: false,
+            mouse: true,
+            flow: Flow::default(),
+        }
+    }
+
+    /// Use `theme` and `glyphs`.
+    #[must_use]
+    pub fn styled(mut self, theme: Theme, glyphs: &'static Glyphs) -> Self
+    {
+        self.theme = theme;
+        self.glyphs = glyphs;
+        self
+    }
+
+    /// Start with the mouse on or off (`--no-mouse`).
+    #[must_use]
+    pub const fn with_mouse(mut self, on: bool) -> Self
+    {
+        self.mouse = on;
+        self
+    }
+
+    /// `:mouse on|off`: turn mouse capture on or off at runtime.
+    #[cfg_attr(not(test), expect(dead_code, reason = "`:mouse` is wired by the TUI-commands task (#826)"))]
+    pub fn set_mouse(&mut self, on: bool)
+    {
+        self.mouse = on;
+        self.message = Some(Message::info(format!("mouse: {}", if on { "on" } else { "off" })));
+        self.flow.redraw = true;
+    }
+
+    /// Apply one message; return the commands for the driver thread.
+    pub fn update(&mut self, msg: Msg) -> Vec<Cmd>
+    {
+        let mut cmds = self.apply(msg);
+        // A pane on screen now is seen: its tab loses the changed mark.
+        self.layout.focused(self.focus);
+        self.layout.settle(self.focus);
+        if !self.flow.quit {
+            cmds.extend(self.wants());
+        }
+        cmds
+    }
+
+    /// The reads the panes need for what they show now; the event loop also asks after
+    /// each draw, when a pane knows its size.
+    pub fn wants(&mut self) -> Vec<Cmd>
+    {
+        let model = &self.model;
+        self.panes.iter_mut().flat_map(|pane| pane.wants(model)).collect()
+    }
+
+    /// The terminal is `size`: lay the panes out again. Focus and selection stay.
+    pub fn resized(&mut self, size: Size)
+    {
+        self.layout.size = size;
+        self.flow.redraw = true;
+    }
+
+    /// `:layout`: fix the size class, or follow the terminal size again (`auto`).
+    #[cfg_attr(not(test), expect(dead_code, reason = "`:layout` is wired by the TUI-commands task (#826)"))]
+    pub fn set_layout(&mut self, choice: LayoutChoice)
+    {
+        self.layout.choice = choice;
+        self.layout.settle(self.focus);
+        self.flow.redraw = true;
+    }
+
+    fn apply(&mut self, msg: Msg) -> Vec<Cmd>
+    {
+        match msg {
+            Msg::Input(Event::Key(key)) => self.key(key),
+            Msg::Input(Event::Resize(width, height)) => {
+                self.resized(Size::new(width, height));
+                Vec::new()
+            }
+            Msg::Input(Event::Mouse(event)) => self.mouse_event(event),
+            Msg::Input(_) => Vec::new(),
+            Msg::InputFailed(error) => {
+                self.failed = Some(format!("reading the terminal: {error}"));
+                self.flow.quit = true;
+                Vec::new()
+            }
+            Msg::Signal(signal) => self.signal(signal),
+            Msg::Engine(update) => {
+                let stop = matches!(update, Update::Stopped(_) | Update::Exited(_) | Update::Failed(_));
+                self.engine(update);
+                if stop && std::mem::take(&mut self.suspend_pending) {
+                    // The interrupt a `Ctrl-Z` sent has stopped the program: suspend now.
+                    self.message = None;
+                    self.flow.suspend = true;
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// Act on a process signal.
+    fn signal(&mut self, signal: Signal) -> Vec<Cmd>
+    {
+        match signal {
+            // A normal quit, so the terminal is restored before the process is released.
+            Signal::Terminate | Signal::Hangup => self.action(Action::Quit),
+            Signal::Suspend => self.action(Action::Suspend),
+            // Continued after a stop ferros did not ask for: the screen may be stale.
+            Signal::Continue => {
+                self.flow.clear = true;
+                self.flow.redraw = true;
+                Vec::new()
+            }
+        }
+    }
+
+    /// Whether the program may be running: a resume succeeded, or the startup lines may have
+    /// resumed it before the first stop.
+    fn may_run(&self) -> bool
+    {
+        matches!(self.model.run, RunState::Running | RunState::Starting)
+    }
+
+    /// What the loop does now; resets it.
+    pub fn take_flow(&mut self) -> Flow
+    {
+        std::mem::take(&mut self.flow)
+    }
+
+    /// Route a key to a global action or the focused pane.
+    fn key(&mut self, key: KeyEvent) -> Vec<Cmd>
+    {
+        if std::mem::take(&mut self.confirm_quit) {
+            self.flow.redraw = true;
+            self.message = None;
+            let yes = matches!(key.code, KeyCode::Char('y' | 'Y')) && !key.modifiers.contains(KeyModifiers::CONTROL);
+            return if yes { self.action(Action::Quit) } else { Vec::new() };
+        }
+        if self.layout.class() == SizeClass::TooSmall {
+            // Nothing is drawn but the too-small screen: only quitting, redrawing and
+            // suspending act.
+            return match keymap::global(key) {
+                Some(action @ (Action::Quit | Action::Interrupt | Action::Redraw | Action::Suspend)) => self.action(action),
+                _ => Vec::new(),
+            };
+        }
+        let captures_text = self.panes.get(self.focus).captures_text();
+        match keymap::route(key, captures_text) {
+            Route::Global(action) => self.action(action),
+            Route::Pane => {
+                let outcome = self.panes.get_mut(self.focus).handle_key(key, &self.model);
+                self.outcome(outcome)
+            }
+        }
+    }
+
+    /// Act on a mouse event, hit-tested against the layout the last draw used.
+    fn mouse_event(&mut self, event: MouseEvent) -> Vec<Cmd>
+    {
+        // A quit prompt or a too-small screen takes keys only.
+        if !self.mouse || self.confirm_quit {
+            return Vec::new();
+        }
+        let screen = Rect::from((ratatui::layout::Position::ORIGIN, self.layout.size));
+        let Some(action) = mouse::event(&self.layout, screen, self.focus, self.glyphs, event) else {
+            return Vec::new();
+        };
+        self.flow.redraw = true;
+        match action {
+            Mouse::Focus(id) => {
+                self.focus = id;
+                Vec::new()
+            }
+            Mouse::Click(id, at) => {
+                self.focus = id;
+                let outcome = self.panes.get_mut(id).click(at, &self.model);
+                self.outcome(outcome)
+            }
+            Mouse::Scroll(id, lines) => self.panes.get_mut(id).scroll(lines, &self.model),
+        }
+    }
+
+    /// Act on what a pane did with a key or a click.
+    fn outcome(&mut self, outcome: KeyOutcome) -> Vec<Cmd>
+    {
+        match outcome {
+            KeyOutcome::Ignored => Vec::new(),
+            KeyOutcome::Handled(cmds) => {
+                self.flow.redraw = true;
+                cmds
+            }
+            KeyOutcome::Show { file, line } => {
+                self.flow.redraw = true;
+                if self.panes.get_mut(PaneId::Source).show(&file, line, &self.model) {
+                    self.focus = PaneId::Source;
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    fn action(&mut self, action: Action) -> Vec<Cmd>
+    {
+        self.flow.redraw = true;
+        match action {
+            Action::FocusNext => self.focus = self.focus.next(),
+            Action::FocusPrevious => self.focus = self.focus.previous(),
+            Action::Focus(id) => self.focus = id,
+            Action::Zoom => self.layout.zoomed = !self.layout.zoomed,
+            // Leave zoom first, then clear the message.
+            Action::Back if self.layout.zoomed => self.layout.zoomed = false,
+            Action::Back => self.message = None,
+            Action::Redraw => self.flow.clear = true,
+            Action::Interrupt => self.ctrl_c(Instant::now()),
+            Action::Suspend if self.may_run() => {
+                // Stop the program first, so it does not run on while ferros is suspended.
+                self.flow.interrupt = true;
+                self.suspend_pending = true;
+                self.message = Some(Message::info(SUSPEND_WAIT));
+            }
+            Action::Suspend => self.flow.suspend = true,
+            Action::Quit => {
+                self.flow.quit = true;
+                return vec![Cmd::Quit];
+            }
+            Action::CatchPanic => return self.catch_panic(),
+            Action::ToggleBreakpoint => return self.toggle_breakpoint(),
+            Action::Caller => return self.shift_frame(1),
+            Action::Callee => return self.shift_frame(-1),
+        }
+        Vec::new()
+    }
+
+    /// `Ctrl-C` at `now`: interrupt a program that may run; at a stop, say how to quit, and
+    /// ask [`QUIT_PROMPT`] when the last one was within [`DOUBLE_CTRL_C`].
+    fn ctrl_c(&mut self, now: Instant)
+    {
+        if self.may_run() {
+            self.flow.interrupt = true;
+            self.last_ctrl_c = None;
+            return;
+        }
+        let double = self
+            .last_ctrl_c
+            .is_some_and(|last| now.saturating_duration_since(last) <= DOUBLE_CTRL_C);
+        if double {
+            self.last_ctrl_c = None;
+            self.confirm_quit = true;
+            self.message = Some(Message::info(QUIT_PROMPT));
+        } else {
+            self.last_ctrl_c = Some(now);
+            self.message = Some(Message::info(QUIT_HINT));
+        }
+    }
+
+    /// `P`: turn catch panic the other way. Before the first stop and after the program
+    /// ended there is nothing to change.
+    fn catch_panic(&self) -> Vec<Cmd>
+    {
+        if matches!(self.model.run, RunState::Starting | RunState::Exited) {
+            return Vec::new();
+        }
+        vec![Cmd::SetBreakOnPanic(!self.model.break_on_panic)]
+    }
+
+    /// `b`/`F9`: toggle a breakpoint on the Source cursor line (the selected frame's line
+    /// until the cursor moves), from any pane. Before the first stop and after the program
+    /// ended there is no process to edit; while it runs the edit is applied under an
+    /// interrupt and confirmed on the message line.
+    fn toggle_breakpoint(&mut self) -> Vec<Cmd>
+    {
+        if matches!(self.model.run, RunState::Starting | RunState::Exited) {
+            return Vec::new();
+        }
+        let Some((file, line)) = self.panes.get(PaneId::Source).breakpoint_line(&self.model) else {
+            self.message = Some(Message::info(NO_LINE_TO_TOGGLE));
+            return Vec::new();
+        };
+        vec![Cmd::ToggleBreakpoint { file: file.into(), line }]
+    }
+
+    /// `u` (caller, `+1`) or `d` (callee, `-1`): select that frame of the stopped thread.
+    ///
+    /// The index changes when the driver's [`Update::Frame`]
+    /// arrives, so Source and Variables move with the stack. A step's stop selects the
+    /// engine's frame again ([`Model::stopped`]).
+    fn shift_frame(&self, delta: isize) -> Vec<Cmd>
+    {
+        if self.model.run != RunState::Stopped {
+            return Vec::new();
+        }
+        let Some(next) = self.model.selected_frame.checked_add_signed(delta) else {
+            return Vec::new();
+        };
+        if next >= self.model.frames.len() {
+            return Vec::new();
+        }
+        vec![Cmd::SelectFrame(next)]
+    }
+
+    /// Apply a driver report.
+    fn engine(&mut self, update: Update)
+    {
+        use PaneId::{Breakpoints, Console, Output, Source, Stack, Threads, Variables};
+        let panes: &[PaneId] = match &update {
+            Update::Stopped(_) => &[Source, Variables, Stack, Threads, Breakpoints],
+            // A read of another frame also moves the Source and Stack selection.
+            Update::Frame { index, .. } if *index != self.model.selected_frame => &[Source, Variables, Stack],
+            Update::Frame { .. } | Update::Children { .. } => &[Variables],
+            Update::Stack { .. } => &[Stack],
+            Update::ThreadFrames { .. } => &[Threads],
+            Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
+            Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
+            Update::Console(_) => &[Console],
+            _ => &[],
+        };
+        let mut changed = false;
+        for pane in self.panes.iter_mut() {
+            changed |= pane.engine(&update);
+        }
+        let changed = self.engine_model(update) || changed;
+        if changed {
+            self.layout.changed(panes, self.focus);
+        }
+        self.flow.redraw |= changed;
+    }
+
+    /// Apply a driver report to the model; returns whether anything visible changed.
+    fn engine_model(&mut self, update: Update) -> bool
+    {
+        match update {
+            Update::Stopped(snapshot) => {
+                self.model.stopped(*snapshot);
+                true
+            }
+            Update::Running { .. } => {
+                self.model.running();
+                true
+            }
+            Update::Exited(event) => {
+                self.model.exited(event);
+                true
+            }
+            Update::Breakpoints(breakpoints) => {
+                self.model.breakpoints = breakpoints;
+                true
+            }
+            Update::BreakpointChanged(breakpoint) => {
+                if let Some(text) = self.model.breakpoint_changed(*breakpoint) {
+                    self.message = Some(Message::info(text));
+                }
+                true
+            }
+            Update::BreakOnPanic(enabled) => {
+                self.model.break_on_panic = enabled;
+                self.message = Some(Message::info(format!("catch panic: {}", if enabled { "on" } else { "off" })));
+                true
+            }
+            Update::Frame {
+                stop_generation,
+                index,
+                nodes,
+            } => self.model.frame_read(stop_generation, index, nodes),
+            Update::Stack {
+                stop_generation, frames, ..
+            } => self.model.frames_read(stop_generation, frames),
+            Update::Message(text) | Update::ChildrenFailed { message: text, .. } => {
+                self.message = Some(Message::info(text));
+                true
+            }
+            Update::Failed(error) => {
+                self.message = Some(Message::error(error));
+                true
+            }
+            Update::Released(_) => {
+                self.flow.quit = true;
+                false
+            }
+            Update::Output(chunks) => {
+                self.model.output.push_output(&chunks);
+                true
+            }
+            Update::OutputDropped { bytes } => {
+                self.model.output.push_dropped(bytes);
+                true
+            }
+            Update::Log(message) => {
+                self.model.output.push_log(&message);
+                true
+            }
+            // The Variables and Threads panes keep their reads themselves, Source its code
+            // lines (`Pane::engine`); the Console pane is not built yet.
+            Update::Children { .. } | Update::ThreadFrames { .. } | Update::CodeLines { .. } | Update::Console(_) => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

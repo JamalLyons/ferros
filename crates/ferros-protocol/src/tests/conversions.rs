@@ -557,6 +557,7 @@ fn variables_from_rendered_values()
         name: "[0]".into(),
         type_name: Some("u32".into()),
         summary: "10".into(),
+        unavailable: None,
         children: None,
     };
     golden(
@@ -566,6 +567,16 @@ fn variables_from_rendered_values()
     golden(
         &Variable::from_node(&child_node, Some(9)),
         r#"{"name":"[0]","type_name":"u32","value":"10","available":true,"unavailable_reason":null,"address":null,"scope":null,"children_handle":9,"has_children":true}"#,
+    );
+    // A node that could not be read carries its reason; the summary is the marker text.
+    let missing_node = ferros_controller::ValueNode {
+        summary: "<unavailable: optimized out>".into(),
+        unavailable: Some("optimized out".into()),
+        ..child_node.clone()
+    };
+    golden(
+        &Variable::from_node(&missing_node, None),
+        r#"{"name":"[0]","type_name":"u32","value":"<unavailable: optimized out>","available":false,"unavailable_reason":"optimized out","address":null,"scope":null,"children_handle":null,"has_children":false}"#,
     );
 }
 

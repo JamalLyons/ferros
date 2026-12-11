@@ -8,7 +8,9 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ferros_core::{Address, DebuggerError, FrameKind, FrameStatus, Session, StackFrame, StopEvent, SymbolSource};
+use ferros_core::{
+    Address, DebuggerError, FrameKind, FrameOrigin, FrameStatus, Session, StackFrame, StopEvent, SymbolSource,
+};
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::stripped::StrippedFixture;
 use ferros_tests::symbols::{function_address, marker_address, raw_symbol_address};
@@ -173,6 +175,73 @@ fn backtrace_in_level_c_lists_the_callers_at_their_call_sites()
         for pair in frames[..5].windows(2) {
             assert_eq!(pair[0].return_address, Some(pair[1].pc), "{frames:#?}");
         }
+    });
+}
+
+/// Issue #806: stopped at the panic in `panics`, the fixture's own frames (`trigger_formatted`,
+/// `main`) are user code and `std::rt::lang_start_internal` below `main` is the standard
+/// library's, whether std was named from DWARF or from the symbol table.
+#[test]
+fn frame_origin_marks_fixture_frames_user_and_lang_start_internal_std()
+{
+    harness::run(|t| {
+        let fixture = fixture!("panics");
+        let mut d = t.launch_with_args(&fixture, &["--formatted"]);
+        d.run_to_marker(&fixture, "formatted_panic");
+
+        let frames = d.stack_trace(MAX_FRAMES).expect("stack trace");
+        assert_sane(&mut d, &frames);
+        let named = |function: &str| {
+            frames
+                .iter()
+                .find(|frame| fixture_function(frame, &fixture) == Some(function))
+                .unwrap_or_else(|| panic!("no frame for {function}: {frames:#?}"))
+        };
+        assert_eq!(named("trigger_formatted").origin(), FrameOrigin::User, "{frames:#?}");
+        assert_eq!(named("main").origin(), FrameOrigin::User, "{frames:#?}");
+        let lang_start = frames
+            .iter()
+            .find(|frame| {
+                frame
+                    .symbol
+                    .as_ref()
+                    .is_some_and(|symbol| symbol.display_name().contains("lang_start_internal"))
+            })
+            .unwrap_or_else(|| panic!("no lang_start_internal frame: {frames:#?}"));
+        assert_eq!(lang_start.origin(), FrameOrigin::Std, "{lang_start:#?}");
+    });
+}
+
+/// Issue #806: in a GCD work item of `workqueue`, the closure is called from
+/// `dispatch2`'s `function_wrapper`, whose source is in Cargo's registry checkout: that
+/// frame is a dependency's, and the closure's own frame is user code.
+#[test]
+fn frame_origin_marks_a_cargo_registry_frame_dependency()
+{
+    harness::run(|t| {
+        let fixture = fixture!("workqueue");
+        let mut d = t.launch(&fixture);
+        d.run_to_marker(&fixture, "in_first_block");
+
+        let frames = d.stack_trace(MAX_FRAMES).expect("stack trace");
+        assert_eq!(frames[0].origin(), FrameOrigin::User, "{:#?}", frames[0]);
+        let wrapper = frames
+            .iter()
+            .find(|frame| {
+                frame
+                    .location
+                    .as_ref()
+                    .is_some_and(|location| location.file.contains("/.cargo/registry/"))
+            })
+            .unwrap_or_else(|| panic!("no frame from a .cargo/registry source: {frames:#?}"));
+        assert_eq!(wrapper.origin(), FrameOrigin::Dependency, "{wrapper:#?}");
+        assert!(
+            wrapper
+                .symbol
+                .as_ref()
+                .is_some_and(|symbol| symbol.display_name().starts_with("dispatch2::")),
+            "{wrapper:#?}"
+        );
     });
 }
 

@@ -1,0 +1,19 @@
+batch,order_id,customer,sku,qty,unit_cents,notes
+standard,1001,wholesale:2,BOLT-M6,2,120,
+standard,1001,wholesale:2,NUT-M6,2,80,
+standard,1001,wholesale:2,WASHER-10,2,50,
+standard,1002,retail,GASKET-4,4,640,leave at dock B
+standard,1003,wholesale:1,CABLE-2M,2,1450,
+standard,1003,wholesale:1,BOLT-M6,10,120,
+standard,1004,retail,VALVE-BR,2,3200,fragile
+standard,1004,retail,GASKET-4,3,640,
+standard,1005,wholesale:3,CABLE-2M,5,1450,bulk crate
+standard,1005,wholesale:3,VALVE-BR,2,3200,
+standard,1006,retail,NUT-M6,6,80,
+standard,1007,wholesale:2,VALVE-BR,3,3200,
+standard,1007,wholesale:2,BOLT-M6,12,120,
+standard,1008,retail,WASHER-10,8,50,
+rush,1041,retail,CABLE-2M,1,1450,overnight
+rush,1042,wholesale:1,BOLT-M6,4,120,backorder correction
+rush,1042,wholesale:1,NUT-M6,4,80,
+rush,1042,wholesale:1,VALVE-BR,-3,3200,

@@ -390,6 +390,7 @@ impl Worker
             | Request::EditBreakpoints { .. }
             | Request::EditConditionalBreakpoints { .. }) => self.edit_breakpoint(request),
             Request::Breakpoints => Ok(Response::Breakpoints(self.session.breakpoints().to_vec())),
+            Request::ResolveLocation(location) => self.session.preview_location(&location).map(Response::ResolvedLocation),
             Request::BreakOnPanic => Ok(Response::BreakOnPanic(self.session.break_on_panic())),
             Request::Threads => Ok(Response::Threads {
                 threads: self.session.threads()?,

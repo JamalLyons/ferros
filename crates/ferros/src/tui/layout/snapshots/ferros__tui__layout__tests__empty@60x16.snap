@@ -1,0 +1,20 @@
+---
+source: crates/ferros/src/tui/layout/tests.rs
+expression: screen
+---
+ ferros    ■ STARTING
+┏ [1 Src] 2 Var 3 Stk 4 Thr 5 Bp 6 Out 7 Con ━━━━━━━━━━━━━━┓
+┃ waiting for the program to stop                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┃                                                          ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ launched process 4242
+ Tab/S-Tab next / previous pane  1-7 jump to pane  z zoom pa

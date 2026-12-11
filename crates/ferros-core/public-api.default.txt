@@ -488,6 +488,9 @@ pub fn ferros_core::HitCondition::fmt(&self, &mut core::fmt::Formatter<'_>) -> c
 pub enum ferros_core::session::ProcessOwnership
 pub ferros_core::session::ProcessOwnership::Attached
 pub ferros_core::session::ProcessOwnership::Launched
+pub enum ferros_core::session::ResolvedLocation
+pub ferros_core::session::ResolvedLocation::Pending(alloc::string::String)
+pub ferros_core::session::ResolvedLocation::Sites(alloc::vec::Vec<ferros_core::BreakpointSite>)
 pub enum ferros_core::session::SessionState
 pub ferros_core::session::SessionState::Exited
 pub ferros_core::session::SessionState::NotStarted
@@ -602,6 +605,9 @@ pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::Th
 pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::preview_location(&mut self, &ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::ResolvedLocation>
+pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::select_frame(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackFrame>
 pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::SourcePosition) -> ferros_core::error::Result<usize>
 pub fn ferros_core::session::Session::selected_frame(&self) -> usize
@@ -610,8 +616,6 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::ValueCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
-impl ferros_core::session::Session
-pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::Static>>
 pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Static>>
@@ -859,6 +863,13 @@ pub ferros_core::types::FrameKind::Inlined::physical: ferros_core::FrameId
 pub ferros_core::types::FrameKind::Physical
 impl ferros_core::FrameKind
 pub const fn ferros_core::FrameKind::is_inlined(self) -> bool
+pub enum ferros_core::types::FrameOrigin
+pub ferros_core::types::FrameOrigin::Dependency
+pub ferros_core::types::FrameOrigin::Std
+pub ferros_core::types::FrameOrigin::Unknown
+pub ferros_core::types::FrameOrigin::User
+impl ferros_core::FrameOrigin
+pub fn ferros_core::FrameOrigin::classify(core::option::Option<&str>, core::option::Option<&str>) -> Self
 pub enum ferros_core::types::FrameStatus
 pub ferros_core::types::FrameStatus::CfiFallback
 pub ferros_core::types::FrameStatus::Complete
@@ -1040,6 +1051,7 @@ pub ferros_core::types::StackFrame::symbol: core::option::Option<ferros_core::Sy
 pub ferros_core::types::StackFrame::thread: ferros_core::ThreadId
 impl ferros_core::StackFrame
 pub fn ferros_core::StackFrame::is_inlined(&self) -> bool
+pub fn ferros_core::StackFrame::origin(&self) -> ferros_core::FrameOrigin
 pub struct ferros_core::types::StackTrace
 impl ferros_core::StackTrace
 pub fn ferros_core::StackTrace::frame_registers(&self, usize) -> core::option::Option<&ferros_core::FrameRegisters>
@@ -1171,6 +1183,7 @@ pub ferros_core::values::ValueNode::children: core::option::Option<ferros_core::
 pub ferros_core::values::ValueNode::name: alloc::string::String
 pub ferros_core::values::ValueNode::summary: alloc::string::String
 pub ferros_core::values::ValueNode::type_name: core::option::Option<alloc::string::String>
+pub ferros_core::values::ValueNode::unavailable: core::option::Option<alloc::string::String>
 pub struct ferros_core::values::Variable
 pub ferros_core::values::Variable::image_id: ferros_core::symbols::ImageId
 pub ferros_core::values::Variable::kind: ferros_core::VariableKind
@@ -1295,6 +1308,13 @@ pub ferros_core::FrameKind::Inlined::physical: ferros_core::FrameId
 pub ferros_core::FrameKind::Physical
 impl ferros_core::FrameKind
 pub const fn ferros_core::FrameKind::is_inlined(self) -> bool
+pub enum ferros_core::FrameOrigin
+pub ferros_core::FrameOrigin::Dependency
+pub ferros_core::FrameOrigin::Std
+pub ferros_core::FrameOrigin::Unknown
+pub ferros_core::FrameOrigin::User
+impl ferros_core::FrameOrigin
+pub fn ferros_core::FrameOrigin::classify(core::option::Option<&str>, core::option::Option<&str>) -> Self
 pub enum ferros_core::FrameStatus
 pub ferros_core::FrameStatus::CfiFallback
 pub ferros_core::FrameStatus::Complete
@@ -1328,6 +1348,9 @@ pub ferros_core::RegisterId::Pc
 pub ferros_core::RegisterId::Sp
 pub ferros_core::RegisterId::Status
 pub ferros_core::RegisterId::X86_64(ferros_core::types::X86_64Register)
+pub enum ferros_core::ResolvedLocation
+pub ferros_core::ResolvedLocation::Pending(alloc::string::String)
+pub ferros_core::ResolvedLocation::Sites(alloc::vec::Vec<ferros_core::BreakpointSite>)
 pub enum ferros_core::SessionState
 pub ferros_core::SessionState::Exited
 pub ferros_core::SessionState::NotStarted
@@ -1733,6 +1756,9 @@ pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::Th
 pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::preview_location(&mut self, &ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::ResolvedLocation>
+pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::select_frame(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackFrame>
 pub fn ferros_core::session::Session::select_frame_at(&mut self, &ferros_core::SourcePosition) -> ferros_core::error::Result<usize>
 pub fn ferros_core::session::Session::selected_frame(&self) -> usize
@@ -1741,8 +1767,6 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::set_breakpoint_condition(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::ValueCondition>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::set_breakpoint_log_message(&mut self, ferros_core::LogicalBreakpointId, core::option::Option<ferros_core::LogMessage>) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::take_logpoint_messages(&mut self) -> alloc::vec::Vec<ferros_core::LogpointMessage>
-impl ferros_core::session::Session
-pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::static_variable(&mut self, &str) -> ferros_core::error::Result<core::option::Option<ferros_core::Static>>
 pub fn ferros_core::session::Session::statics(&mut self, core::option::Option<&str>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::Static>>
@@ -1789,6 +1813,7 @@ pub ferros_core::StackFrame::symbol: core::option::Option<ferros_core::SymbolNam
 pub ferros_core::StackFrame::thread: ferros_core::ThreadId
 impl ferros_core::StackFrame
 pub fn ferros_core::StackFrame::is_inlined(&self) -> bool
+pub fn ferros_core::StackFrame::origin(&self) -> ferros_core::FrameOrigin
 pub struct ferros_core::StackTrace
 impl ferros_core::StackTrace
 pub fn ferros_core::StackTrace::frame_registers(&self, usize) -> core::option::Option<&ferros_core::FrameRegisters>
@@ -1853,6 +1878,7 @@ pub ferros_core::ValueNode::children: core::option::Option<ferros_core::ValueChi
 pub ferros_core::ValueNode::name: alloc::string::String
 pub ferros_core::ValueNode::summary: alloc::string::String
 pub ferros_core::ValueNode::type_name: core::option::Option<alloc::string::String>
+pub ferros_core::ValueNode::unavailable: core::option::Option<alloc::string::String>
 pub struct ferros_core::Variable
 pub ferros_core::Variable::image_id: ferros_core::symbols::ImageId
 pub ferros_core::Variable::kind: ferros_core::VariableKind

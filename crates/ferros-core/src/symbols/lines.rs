@@ -42,8 +42,8 @@
 //!   `crate::error` and re-exported by `symbols`).
 //! - `---- Results ----`: `LineAddresses`, `AddressLine`.
 //! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build`; `row_at`.
-//! - `---- Path rendering and normalization ----`: `normalize_path`, `is_dependency_source`,
-//!   `render_file`.
+//! - `---- Path rendering and normalization ----`: `render_file` (path normalization and the
+//!   dependency-source test are in `crate::types::origin`).
 //! - `---- impl BinaryImage ----`: `line_index`, `skipped_debug_info`, `line_addresses`,
 //!   `line_at_address`, `statement_at_address`; then the skip helpers `merge_skipped`,
 //!   `warn_skipped`.
@@ -58,6 +58,7 @@ use super::image::BinaryImage;
 use super::{OwnedDwarf, OwnedReader};
 use crate::error::source_lookup::SourceLookupError;
 use crate::types::Address;
+use crate::types::origin::{components, is_dependency_source, normalize_path};
 
 // ---- Errors and skips ----
 /// Debug info that was skipped, because it could not be parsed, while building an image's
@@ -714,40 +715,6 @@ fn index_statements(
 }
 
 // ---- Path rendering and normalization ----
-/// Path components, ignoring empty and `.` components; `/` and `\` both separate.
-fn components(path: &str) -> Vec<&str>
-{
-    path.split(['/', '\\'])
-        .filter(|part| !part.is_empty() && *part != ".")
-        .collect()
-}
-
-/// A rendered path's [`components`] joined with `/`, with a leading `/` when the path is
-/// absolute. `..` components are kept.
-pub(crate) fn normalize_path(path: &str) -> String
-{
-    let joined = components(path).join("/");
-    if path.starts_with('/') { format!("/{joined}") } else { joined }
-}
-
-/// Whether a normalized source path is a dependency's rather than the program's own: a
-/// file Cargo unpacked from a registry or git source (`.cargo/registry/`, `.cargo/git/`
-/// under any directory, or the remapped `/cargo/registry/`, `/cargo/git/` and
-/// `/cargo/deps/`), the standard library's (`/rustc/<hash>/` or a `rustlib/src/rust/`
-/// checkout). A short `file:line` suffix prefers the program's own files over these
-/// (issue #772). A `CARGO_HOME` with another name is not recognized.
-pub(crate) fn is_dependency_source(path: &str) -> bool
-{
-    let parts = components(path);
-    let rooted = path.starts_with('/');
-    (rooted && parts.first() == Some(&"rustc"))
-        || (rooted && parts.first() == Some(&"cargo") && matches!(parts.get(1), Some(&("registry" | "git" | "deps"))))
-        || parts
-            .windows(2)
-            .any(|pair| pair[0] == ".cargo" && matches!(pair[1], "registry" | "git"))
-        || parts.windows(3).any(|triple| triple == ["rustlib", "src", "rust"])
-}
-
 /// Render a line-program file entry for both frame and source lookups.
 pub(super) fn render_file(
     dwarf: &OwnedDwarf,
@@ -1426,16 +1393,6 @@ mod tests
         }
     }
 
-    /// `normalize_path` drops empty and `.` components and keeps `..`.
-    #[test]
-    fn paths_normalize_without_resolving_parent_components()
-    {
-        assert_eq!(normalize_path("/w/./src//lib.rs"), "/w/src/lib.rs");
-        assert_eq!(normalize_path("/w/a/../lib.rs"), "/w/a/../lib.rs");
-        assert_eq!(normalize_path("./src/lib.rs"), "src/lib.rs");
-        assert_eq!(normalize_path(""), "");
-    }
-
     fn index(paths: &[&str]) -> LineIndex
     {
         LineIndex {
@@ -1495,30 +1452,6 @@ mod tests
         assert!(
             matches!(index.resolve_file("mod.rs"), Err(SourceLookupError::AmbiguousFile { ref candidates, .. }) if candidates.len() == 2)
         );
-    }
-
-    #[test]
-    fn dependency_sources_are_recognized_by_path()
-    {
-        for path in [
-            "/Users/me/.cargo/registry/src/index.crates.io-1/serde-1.0.0/src/lib.rs",
-            "/home/ci/.cargo/git/checkouts/x-1/src/lib.rs",
-            "/cargo/registry/src/index.crates.io-1/serde-1.0.0/src/lib.rs",
-            "/cargo/deps/hashbrown-0.17.1/src/lib.rs",
-            "/rustc/0123abc/library/std/src/lib.rs",
-            "/Users/me/.rustup/toolchains/stable/lib/rustlib/src/rust/library/core/src/lib.rs",
-        ] {
-            assert!(is_dependency_source(path), "{path}");
-        }
-        for path in [
-            "/Users/me/app/src/lib.rs",
-            "/Users/me/cargo/src/lib.rs",
-            "src/lib.rs",
-            "/w/registry/src/lib.rs",
-            "/work/rustc/src/lib.rs",
-        ] {
-            assert!(!is_dependency_source(path), "{path}");
-        }
     }
 
     /// Issue #766: a line's canonical address is its first `is_stmt` row in each function

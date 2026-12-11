@@ -18,6 +18,7 @@ pub use ferros_controller::FaultKind
 pub use ferros_controller::FormatOptions
 pub use ferros_controller::FrameId
 pub use ferros_controller::FrameKind
+pub use ferros_controller::FrameOrigin
 pub use ferros_controller::FrameRegisters
 pub use ferros_controller::HitCondition
 pub use ferros_controller::ImageRole
@@ -38,6 +39,7 @@ pub use ferros_controller::ProcessGroup
 pub use ferros_controller::ProcessId
 pub use ferros_controller::ProcessOwnership
 pub use ferros_controller::Registers
+pub use ferros_controller::ResolvedLocation
 pub use ferros_controller::Result
 pub use ferros_controller::Session
 pub use ferros_controller::SessionState
@@ -155,6 +157,7 @@ pub ferros_controller::Request::ReadMemory::len: usize
 pub ferros_controller::Request::Registers
 pub ferros_controller::Request::Relaunch
 pub ferros_controller::Request::Release
+pub ferros_controller::Request::ResolveLocation(ferros_core::session::location::BreakpointLocation)
 pub ferros_controller::Request::Resume(ferros_controller::ResumeMode)
 pub ferros_controller::Request::SchedulerLocking
 pub ferros_controller::Request::SelectFrame(usize)
@@ -224,6 +227,7 @@ pub ferros_controller::Response::MemoryRegions(alloc::vec::Vec<ferros_core::type
 pub ferros_controller::Response::NodeEvaluation(ferros_controller::NodeEvaluation)
 pub ferros_controller::Response::Registers(ferros_core::types::registers::Registers)
 pub ferros_controller::Response::Released(core::option::Option<ferros_controller::Released>)
+pub ferros_controller::Response::ResolvedLocation(ferros_core::session::location::ResolvedLocation)
 pub ferros_controller::Response::Resumed
 pub ferros_controller::Response::SchedulerLocking(bool)
 pub ferros_controller::Response::SourcePosition(ferros_core::session::location::SourcePosition)
@@ -370,6 +374,7 @@ pub fn ferros_controller::Requester::registers(&self) -> ferros_core::error::Res
 pub fn ferros_controller::Requester::relaunch(&self) -> ferros_core::error::Result<ferros_core::types::process::ProcessId>
 pub fn ferros_controller::Requester::release(&self) -> ferros_core::error::Result<core::option::Option<ferros_controller::Released>>
 pub fn ferros_controller::Requester::request(&self, ferros_controller::Request) -> ferros_core::error::Result<ferros_controller::Response>
+pub fn ferros_controller::Requester::resolve_location(&self, ferros_core::session::location::BreakpointLocation) -> ferros_core::error::Result<ferros_core::session::location::ResolvedLocation>
 pub fn ferros_controller::Requester::resume(&self, ferros_controller::ResumeMode) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::scheduler_locking(&self) -> ferros_core::error::Result<bool>
 pub fn ferros_controller::Requester::select_frame(&self, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackFrame>

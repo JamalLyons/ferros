@@ -203,6 +203,9 @@ test:
     # These tests need no debugger entitlement: skip the runner's signature checks.
     FERROS_RUNNER_SKIP=1
     export FERROS_RUNNER_SKIP
+    # A new or changed insta snapshot fails instead of being written; review with `cargo insta review`.
+    INSTA_UPDATE=no
+    export INSTA_UPDATE
     if [ -n "${VERBOSE:-}" ] && [ "${VERBOSE:-}" != "0" ]; then
         echo "Running tests..."
         cargo nextest run --workspace --exclude ferros-tests --all-features
@@ -524,6 +527,8 @@ test-crate CRATE:
         FERROS_RUNNER_SKIP=1
         export FERROS_RUNNER_SKIP
     fi
+    INSTA_UPDATE=no
+    export INSTA_UPDATE
     echo "Running tests for $crate..."
     cargo nextest run -p "$crate" --all-features --no-tests=pass
     if [ -f "crates/$crate/src/lib.rs" ]; then

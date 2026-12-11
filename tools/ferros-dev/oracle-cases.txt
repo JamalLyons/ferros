@@ -25,6 +25,7 @@ dlopen_lib before_dlopen
 dlopen_lib call_loaded
 dlopen_lib call_loaded_entry
 dlopen_lib in_loaded
+dlopen_lib symbol_name
 
 caught_panic after_catch
 caught_panic call_inner
@@ -222,3 +223,5 @@ values_sync inspect
 values_sync queued_readers -- --queued-rwlock
 
 values_types inspect
+
+workqueue in_first_block

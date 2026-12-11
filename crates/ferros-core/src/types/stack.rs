@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 
 use gimli::AArch64;
 
+use super::origin::FrameOrigin;
 use super::symbols::{FunctionParameter, SourceLocation, SymbolName};
 use super::{Address, ThreadId};
 
@@ -522,5 +523,19 @@ impl StackFrame
     pub fn is_inlined(&self) -> bool
     {
         self.kind.is_inlined()
+    }
+
+    /// Whose code this frame runs, from its function's display name and its source file
+    /// ([`FrameOrigin::classify`]): a standard-library name or `/rustc/` path is
+    /// [`Std`](FrameOrigin::Std), a Cargo registry or git checkout path is
+    /// [`Dependency`](FrameOrigin::Dependency), another source file is
+    /// [`User`](FrameOrigin::User), and a frame with neither is
+    /// [`Unknown`](FrameOrigin::Unknown).
+    pub fn origin(&self) -> FrameOrigin
+    {
+        FrameOrigin::classify(
+            self.symbol.as_ref().map(SymbolName::display_name),
+            self.location.as_ref().map(|location| location.file.as_str()),
+        )
     }
 }

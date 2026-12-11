@@ -22,7 +22,6 @@ test_tool = "nextest"
 test_workspace = true
 
 # Never mutate the test crate (fixtures and harness) or the empty reserved crate.
-# ferros-ui is excluded from the workspace and is never built.
 exclude_globs = [
     "crates/ferros-tests/**",
     "crates/ferros-mir/**",

@@ -58,6 +58,7 @@ impl Variable
     }
 
     /// Build a child variable from a value-tree [`ValueNode`] and its wire handle, if any.
+    /// `available` and `unavailable_reason` come from [`ValueNode::unavailable`].
     #[must_use]
     pub fn from_node(node: &ValueNode, children_handle: Option<u64>) -> Self
     {
@@ -65,8 +66,8 @@ impl Variable
             name: node.name.clone(),
             type_name: node.type_name.clone(),
             value: node.summary.clone(),
-            available: true,
-            unavailable_reason: None,
+            available: node.unavailable.is_none(),
+            unavailable_reason: node.unavailable.clone(),
             address: None,
             scope: None,
             children_handle,

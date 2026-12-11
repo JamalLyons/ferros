@@ -1,0 +1,227 @@
+//! Terminal setup and restore for the TUI.
+//!
+//! [`Tui::enter`] turns on raw mode, the alternate screen, bracketed paste and, unless
+//! `--no-mouse`, mouse capture; [`Tui::set_mouse`] turns capture off or on later
+//! (`:mouse off`). Every way out puts them back: [`Tui::restore`] on a normal quit, `Drop` on an
+//! early return, and two chained panic hooks on a panic. `ratatui::try_init` installs the
+//! first hook (raw mode off, alternate screen left); the hook installed after it turns off
+//! mouse capture and bracketed paste and then calls ratatui's, which restores the screen
+//! before the default hook prints the panic message on the normal screen.
+//!
+//! `Ctrl-Z` gives the terminal back for as long as ferros is stopped: [`Tui::suspend`]
+//! restores it, stops ferros, and on `fg` takes it over again. `SIGTERM` and `SIGHUP` reach
+//! the UI loop as messages ([`super::signals`]) and quit through [`Tui::restore`].
+
+use std::io::{self, Write as _};
+use std::panic::{self, PanicHookInfo};
+
+use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture};
+use crossterm::execute;
+use crossterm::terminal::{Clear, ClearType};
+use ratatui::DefaultTerminal;
+use ratatui::layout::Rect;
+
+/// The terminal while the TUI owns it.
+pub struct Tui
+{
+    terminal: DefaultTerminal,
+    active: bool,
+    /// Mouse capture is on (it is taken again after a suspend).
+    mouse: bool,
+}
+
+impl Tui
+{
+    /// Take over the terminal: raw mode, alternate screen, bracketed paste and, when `mouse`,
+    /// mouse capture, with panic hooks that undo all of them. Without `mouse` no capture
+    /// sequence is written (`--no-mouse`).
+    ///
+    /// # Errors
+    ///
+    /// A terminal setting could not be changed; whatever was already changed is restored.
+    pub fn enter(mouse: bool) -> io::Result<Self>
+    {
+        // Installs the panic hook that leaves the alternate screen and raw mode.
+        let terminal = ratatui::try_init().inspect_err(|_| ratatui::restore())?;
+        // Installed after ratatui's, so it runs first.
+        chain_panic_hook(|| {
+            let _ = disable_extras();
+        });
+        let mut tui = Self {
+            terminal,
+            active: true,
+            mouse: false,
+        };
+        // On an error, `tui`'s drop restores everything.
+        // A plain clear: `Terminal::clear` asks the terminal for the cursor position, which
+        // a terminal that never answers (a test pty) turns into an error.
+        execute!(io::stdout(), EnableBracketedPaste, Clear(ClearType::All))?;
+        tui.set_mouse(mouse)?;
+        Ok(tui)
+    }
+
+    /// Turn mouse capture on or off (`:mouse on|off`). Capture blocks the terminal's own
+    /// text selection; most terminals still select with `Shift`-drag.
+    ///
+    /// # Errors
+    ///
+    /// The terminal setting could not be changed.
+    pub fn set_mouse(&mut self, on: bool) -> io::Result<()>
+    {
+        if on != self.mouse {
+            if on {
+                execute!(io::stdout(), EnableMouseCapture)?;
+            } else {
+                execute!(io::stdout(), DisableMouseCapture)?;
+            }
+            self.mouse = on;
+        }
+        Ok(())
+    }
+
+    /// Whether mouse capture is on.
+    pub const fn mouse(&self) -> bool
+    {
+        self.mouse
+    }
+
+    /// The terminal to draw on.
+    pub fn terminal(&mut self) -> &mut DefaultTerminal
+    {
+        &mut self.terminal
+    }
+
+    /// Clear the screen and draw everything again on the next draw (`Ctrl-L`).
+    ///
+    /// A resize to the current size clears the screen and resets ratatui's previous buffer
+    /// without asking the terminal for the cursor position, which `Terminal::clear` does and
+    /// a terminal that never answers turns into an error.
+    ///
+    /// # Errors
+    ///
+    /// The size could not be read or the screen could not be cleared.
+    pub fn clear(&mut self) -> io::Result<()>
+    {
+        let size = self.terminal.size()?;
+        self.terminal.resize(Rect::from(size))
+    }
+
+    /// `Ctrl-Z`: give the terminal back, stop ferros with `suspend` (it returns after `fg`),
+    /// then take the terminal over again and clear it, so the next draw paints everything.
+    ///
+    /// # Errors
+    ///
+    /// The terminal could not be restored or taken over again, or `suspend` failed (the
+    /// terminal is taken over again first).
+    pub fn suspend(&mut self, suspend: impl FnOnce() -> io::Result<()>) -> io::Result<()>
+    {
+        self.restore()?;
+        let stopped = suspend();
+        self.resume()?;
+        stopped
+    }
+
+    /// Take the terminal over again after [`restore`](Self::restore), with the same settings
+    /// [`enter`](Self::enter) made, and clear it.
+    fn resume(&mut self) -> io::Result<()>
+    {
+        crossterm::terminal::enable_raw_mode()?;
+        self.active = true;
+        execute!(
+            io::stdout(),
+            crossterm::terminal::EnterAlternateScreen,
+            EnableBracketedPaste,
+            crossterm::cursor::Hide,
+        )?;
+        if self.mouse {
+            execute!(io::stdout(), EnableMouseCapture)?;
+        }
+        self.clear()
+    }
+
+    /// Give the terminal back: mouse capture and bracketed paste off, normal screen, raw mode
+    /// off, cursor shown. Does nothing the second time.
+    ///
+    /// # Errors
+    ///
+    /// The first setting that could not be restored; the others are still attempted.
+    pub fn restore(&mut self) -> io::Result<()>
+    {
+        if !std::mem::replace(&mut self.active, false) {
+            return Ok(());
+        }
+        // Capture was never turned on with `--no-mouse`: nothing of it is written.
+        let extras = if self.mouse {
+            disable_extras()
+        } else {
+            execute!(io::stdout(), DisableBracketedPaste)
+        };
+        let screen = ratatui::try_restore();
+        let cursor = self.terminal.show_cursor();
+        let _ = io::stdout().flush();
+        extras.and(screen).and(cursor)
+    }
+}
+
+impl Drop for Tui
+{
+    fn drop(&mut self)
+    {
+        let _ = self.restore();
+    }
+}
+
+/// Turn off what `ratatui::try_restore` does not: mouse capture and bracketed paste.
+fn disable_extras() -> io::Result<()>
+{
+    execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste)
+}
+
+/// Install a panic hook that calls `restore` and then the hook installed before it.
+fn chain_panic_hook(restore: impl Fn() + Send + Sync + 'static)
+{
+    let previous = panic::take_hook();
+    panic::set_hook(Box::new(move |info: &PanicHookInfo<'_>| {
+        restore();
+        previous(info);
+    }));
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use super::*;
+
+    /// A later hook runs before the earlier one, so the terminal is restored before the
+    /// panic message is printed. Nextest runs each test in its own process, so replacing
+    /// the global hook here touches no other test.
+    #[test]
+    fn a_chained_panic_hook_runs_before_the_hooks_installed_earlier()
+    {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let record = |name: &'static str| {
+            let calls = Arc::clone(&calls);
+            move || calls.lock().unwrap_or_else(PoisonError::into_inner).push(name)
+        };
+
+        let default = record("default hook prints the message");
+        panic::set_hook(Box::new(move |_| default()));
+        chain_panic_hook(record("ratatui restores the screen"));
+        chain_panic_hook(record("mouse capture and paste off"));
+
+        let result = panic::catch_unwind(|| panic!("in the UI loop"));
+        let _ = panic::take_hook();
+
+        assert!(result.is_err());
+        assert_eq!(
+            *calls.lock().unwrap_or_else(PoisonError::into_inner),
+            [
+                "mouse capture and paste off",
+                "ratatui restores the screen",
+                "default hook prints the message"
+            ]
+        );
+    }
+}

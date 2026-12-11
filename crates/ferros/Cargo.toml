@@ -23,9 +23,15 @@ rustyline = "17"
 serde = "1.0"
 serde_json = "1.0"
 ctrlc = "3.4"
+ratatui = "0.30.2"
+unicode-width = "0.2.3"
+crossterm = "0.29.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 ferros-macos = { path = "../ferros-macos" }
+# `platform::watch_tui_signals`: SIGTERM, SIGHUP and SIGTSTP become TUI messages. Already in
+# the build through crossterm.
+signal-hook = "0.3.18"
 
 [lints]
 workspace = true
@@ -39,3 +45,5 @@ ferros-core = { path = "../ferros-core", features = ["test-util"] }
 gimli = { version = "=0.32.3", default-features = false, features = ["write"] }
 # Cargo builds the CLI integration tests' binary with this feature enabled.
 ferros-utils = { path = "../ferros-utils", features = ["test-log-write-delay"] }
+# TUI render snapshots (`crates/ferros/src/tui/**/snapshots/`); `just test` sets INSTA_UPDATE=no.
+insta = "1.49"

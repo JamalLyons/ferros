@@ -1,7 +1,8 @@
 //! Values as trees: a node per value, with a summary and children loaded on demand.
 //!
 //! A [`ValueNode`] has a name, a type name, the summary [`ValueFormatter`] renders for the
-//! value (the text `print` shows), and, when the value has parts, [`ValueChildren`]: a
+//! value (the text `print` shows), why the value could not be read when it could not
+//! (`unavailable`), and, when the value has parts, [`ValueChildren`]: a
 //! [`ValueHandle`], what kind of children it opens, and how many. A front end expands the
 //! handle a page at a time (`start`, `count`) through `Session::expand_value`; nothing is
 //! read for children until then.
@@ -49,6 +50,11 @@ pub struct ValueNode
     pub type_name: Option<String>,
     /// The value's text, as the `print` formatter renders it with the same options.
     pub summary: String,
+    /// Why the value as a whole could not be read (optimized out, unreadable memory, over
+    /// the size limit), as [`FormattedValue::unavailable`](super::FormattedValue::unavailable)
+    /// gives it; `summary` is then `<unavailable: reason>`. `None` when the value rendered,
+    /// even with unreadable fields or elements inside it.
+    pub unavailable: Option<String>,
     /// The value's children, or `None` for a leaf.
     pub children: Option<ValueChildren>,
 }
@@ -239,20 +245,26 @@ pub(crate) struct Described
     pub(crate) name: String,
     pub(crate) type_name: Option<String>,
     pub(crate) summary: String,
+    /// Why the value as a whole could not be read.
+    pub(crate) unavailable: Option<String>,
     /// The value to expand, what it expands to and how many children it has.
     pub(crate) children: Option<(Place, ChildKind, u64)>,
 }
 
-/// Read `place` for a node named `name`: its type name, summary and what it expands to.
+/// Read `place` for a node named `name`: its type name, summary, why it is unavailable
+/// and what it expands to.
 pub(crate) fn describe(name: String, place: Place, formatter: &mut ValueFormatter<'_>) -> Described
 {
     let type_name = formatter.types().get(place.ty).and_then(|ty| ty.name.clone());
     let summary = summary(&place, formatter);
+    // Taken before listing children, which may render other values.
+    let unavailable = formatter.whole_unavailable();
     let children = children(&place, formatter).map(|children| (children.kind(), children.count()));
     Described {
         name,
         type_name,
         summary,
+        unavailable,
         children: children.map(|(kind, count)| (place, kind, count)),
     }
 }

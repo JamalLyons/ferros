@@ -12,7 +12,7 @@ This document is the design and wire contract for Ferros Phase 3. It defines the
 
 The following owner decisions from [#362](https://github.com/JamalLyons/ferros/issues/362) and [#41](https://github.com/JamalLyons/ferros/issues/41) bind all Phase 3 implementation tasks:
 
-1. **Scope is 3A + 3B; TUI is a separate epic.** Phase 3 delivers one shared session controller, the scriptable JSON CLI/RPC layer (3A), and the DAP server (3B). The Ratatui TUI (`crates/ferros-ui`) stays excluded from the Cargo workspace during this epic and gets its own dedicated epic right after DAP.
+1. **Scope is 3A + 3B; TUI is a separate epic.** Phase 3 delivers one shared session controller, the scriptable JSON CLI/RPC layer (3A), and the DAP server (3B). The terminal UI is a later epic. That epic places it in `crates/ferros/src/tui/` inside the `ferros` binary and deletes the parked `crates/ferros-ui` crate rather than reviving it ([`docs/design/tui.md`](tui.md), accepted 2026-12-10).
 2. **Hand-written DAP; `--json` mode coverage.** DAP protocol logic and `serde` structs are hand-written in `ferros-protocol`, with no external `dap` crate dependency. `--json` covers `--batch` / `--command` output, an interactive JSON-lines mode, and a JSON-RPC stdio loop.
 3. **Plain OS-thread concurrency.** Concurrency uses plain `std::thread` + `std::sync::mpsc` (no async runtime). `Session` stays pinned to one dedicated OS thread per the `Backend` single-thread contract.
 4. **Breakpoint edits while running.** Editing breakpoints while the target runs uses auto-interrupt, apply, and resume by default. Any concurrent real stop or process exit that arrives during the internal interrupt is kept and reported without resuming, and a target the user paused stays paused.
@@ -30,14 +30,14 @@ The following owner decisions from [#362](https://github.com/JamalLyons/ferros/i
 2. **Protocol schemas (`ferros-protocol`):** After [#40](https://github.com/JamalLyons/ferros/issues/40), implement JSON contract v1 types built from `StopEvent` and retire the unused `DebuggerEvent` / `StopReason` types in `ferros-core` ([#454](https://github.com/JamalLyons/ferros/issues/454)).
 3. **JSON CLI and RPC (Phase 3A):** Separate REPL command execution from plain-text rendering ([#455](https://github.com/JamalLyons/ferros/issues/455)), add `--json` for `--batch` / `--command` ([#456](https://github.com/JamalLyons/ferros/issues/456)), then add interactive JSON-lines and the `ferros rpc` JSON-RPC 2.0 stdio loop ([#457](https://github.com/JamalLyons/ferros/issues/457)).
 4. **DAP server (Phase 3B):** Add `ferros dap` with `Content-Length` framing, lifecycle, threads, and events ([#458](https://github.com/JamalLyons/ferros/issues/458)), then breakpoints and execution control ([#459](https://github.com/JamalLyons/ferros/issues/459)), then `stackTrace`, `scopes`, `variables`, and `evaluate` ([#460](https://github.com/JamalLyons/ferros/issues/460)).
-5. **Ratatui TUI (separate follow-up epic):** Unpark `crates/ferros-ui` on top of the stabilized controller, lazy value trees, and protocol types.
+5. **Terminal UI (separate follow-up epic):** Build it in `crates/ferros/src/tui/` on top of the stabilized controller, lazy value trees, and protocol types. The parked `crates/ferros-ui` crate is deleted, not revived ([`docs/design/tui.md`](tui.md)).
 
 ### Reasoning
 
 - **Controller before front ends:** Today `crates/ferros/src/repl/mod.rs` (`Debugger` and `Ctx`) mixes target lifecycle, `at_entry`, signal-suppression policy, and the 50 ms `WAIT_SLICE` interrupt loop (`crates/ferros/src/repl/interrupt.rs`) with `dyn Write` terminal output. Extracting that policy into `ferros-core` guarantees identical stop, signal, and breakpoint behavior across REPL, JSON, DAP, and the future TUI.
 - **JSON CLI/RPC before DAP:** Splitting command execution from text rendering immediately unlocks scripted testing, golden JSON verification, and AI/agent automation with a small command set. DAP builds on the same controller plus multi-thread stack/step APIs and lazy value-tree handles, so testing the core semantics in 3A catches protocol and lifecycle bugs early.
 - **Hand-written DAP in `ferros-protocol`:** A hand-written `serde` layer avoids external `dap` crate churn and keeps all types aligned with `ferros-core` IDs (`ThreadId`, `LogicalBreakpointId`, `FrameId`) and ADR 0001 boundaries.
-- **TUI after DAP:** Deferring `ferros-ui` prevents layout and terminal-event design from blocking agent and editor integration while guaranteeing the TUI shares the exact controller tested by JSON and DAP suites.
+- **TUI after DAP:** Deferring the terminal UI prevents layout and terminal-event design from blocking agent and editor integration while guaranteeing the TUI shares the exact controller tested by JSON and DAP suites. It lives in `crates/ferros/src/tui/`.
 
 ### Prior Art
 
@@ -83,7 +83,7 @@ Policy that previously lived in `crates/ferros/src/repl/mod.rs` moves into the c
 
 ### Retiring `DebuggerEvent`
 
-`crates/ferros-core/src/events.rs` (`DebuggerEvent`, `DebuggerEventSender`, `DebuggerEventReceiver`, `event_channel`, `format_stop_reason`) and `StopReason` in `crates/ferros-core/src/types/process.rs` are unused by any backend (only parked `ferros-ui` referenced them). `Session::wait` returning `StopEvent` (`crates/ferros-core/src/backend/types.rs`) is the live stop channel. Task [#454](https://github.com/JamalLyons/ferros/issues/454) removes those unused types; controller events and `ferros-protocol` replace them.
+`crates/ferros-core/src/events.rs` (`DebuggerEvent`, `DebuggerEventSender`, `DebuggerEventReceiver`, `event_channel`, `format_stop_reason`) and `StopReason` in `crates/ferros-core/src/types/process.rs` were unused by any backend. The parked TUI was their only caller, and that crate is deleted. `Session::wait` returning `StopEvent` (`crates/ferros-core/src/backend/types.rs`) is the live stop channel. Task [#454](https://github.com/JamalLyons/ferros/issues/454) removes those unused types; controller events and `ferros-protocol` replace them.
 
 As implemented ([#454](https://github.com/JamalLyons/ferros/issues/454)): `events.rs` and `StopReason` are deleted, and `ferros-core` no longer exports them. `ferros-protocol` holds the contract v1 serde types below, with `From` conversions from `StopEvent`, `DebuggerError`, `LogicalBreakpoint`, `StackFrame`, the controller's `RenderedValue`, `Status` and `ControllerEvent`. `ControllerEvent::WaitFailed` has no event form; a front end reports it as an `error`.
 
@@ -416,6 +416,7 @@ Built from `StackFrame` (`crates/ferros-core/src/types/stack.rs`). `StackFrame::
 | `language` | `string \| null` | `"rust"`, `"c++"`, `"c"`, or `"unknown"`. |
 | `location` | `object \| null` | `{ "file": string, "line": u32 \| null, "column": u32 \| null }`. |
 | `status` | `string` | `"complete"`, `"cfi_fallback"`, or `"instruction_analysis"`. |
+| `origin` | `string` | `"user"`, `"std"`, `"dependency"`, or `"unknown"`: whose code the frame runs, from its function name and source path (`StackFrame::origin`). |
 | `selected` | `bool` | `true` if this frame is currently selected. |
 
 ```json
@@ -439,6 +440,7 @@ Built from `StackFrame` (`crates/ferros-core/src/types/stack.rs`). `StackFrame::
     "column": 13
   },
   "status": "complete",
+  "origin": "user",
   "selected": true
 }
 ```
@@ -453,7 +455,7 @@ Grounded in `values::Variable`, the crate-internal `ValueFormatter` (`crates/fer
 | `type_name` | `string \| null` | DWARF/Rust type name, or `null` when unknown. |
 | `value` | `string` | Summary rendered by `ValueFormatter` / pretty-printers (or `<unavailable: reason>`). For a stdlib type from a rustc release older than `OLDEST_SUPPORTED` (`values/release.rs`), the older-release note is appended to `value`. |
 | `available` | `bool` | `false` when the value could not be read (`Unavailable`). |
-| `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`. |
+| `unavailable_reason` | `string \| null` | Diagnostic reason when `available == false`; for a child node, from `ValueNode::unavailable` (#805). |
 | `address` | `string \| null` | Target runtime address (`0x...`) when the location is `ValueLocation::Memory`; `null` otherwise. |
 | `scope` | `string \| null` | `"argument"`, `"local"`, `"static"`, or `null` for child nodes. `values::Variable` records it as `VariableKind` (#454); value-tree work ([#450](https://github.com/JamalLyons/ferros/issues/450)/[#455](https://github.com/JamalLyons/ferros/issues/455)) must keep it. |
 | `children_handle` | `u64 \| null` | Stop-scoped lazy expansion handle from [#450](https://github.com/JamalLyons/ferros/issues/450); `null` for leaves, invalidated on resume or memory/register writes. |
@@ -690,7 +692,7 @@ As implemented ([#460](https://github.com/JamalLyons/ferros/issues/460)):
 
 The following items are explicitly excluded from Phase 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)):
 
-- **Ratatui TUI (`crates/ferros-ui`):** Stays excluded from the workspace and moves to its own epic after Phase 3B.
+- **Terminal UI:** Out of Phase 3. It is a later epic in `crates/ferros/src/tui/` ([`docs/design/tui.md`](tui.md)). The parked `crates/ferros-ui` crate is deleted.
 - **Custom desktop GUI:** Out of scope.
 - **Full Rust expression evaluation:** Operators, function calls, and MIR interpretation wait for the `ferros-mir` epic; Phase 3 evaluates `values::Path` only.
 - **Advanced breakpoints:** Conditional breakpoints, hit-count conditions, logpoints, hardware breakpoints, and data breakpoints/watchpoints.

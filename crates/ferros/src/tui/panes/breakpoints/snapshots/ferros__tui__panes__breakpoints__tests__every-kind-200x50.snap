@@ -1,0 +1,16 @@
+---
+source: crates/ferros/src/tui/panes/breakpoints/tests.rs
+expression: pane
+---
+┏ [5 Breakpoints] 6 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+┃    id  location     condition / message                     hi
+┃▶ ●  1  main.rs:206
+┃  ◐  2  main.rs:113  if step == 3
+┃  ◆  3  main.rs:114  log "step={step}"
+┃  ◐  4  main.rs:95   hits >= 3
+┃  ◌  5  plugin.rs:8  pending: library not loaded
+┃  ○  6  describe     disabled
+┃
+┃  catch panic: on
+┃
+┃

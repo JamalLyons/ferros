@@ -1,0 +1,570 @@
+//! T1 state tests and T2 render tests of [`AppState`].
+
+use crossterm::event::{Event, KeyCode, KeyModifiers};
+use ferros_controller::{LogicalBreakpointId, StopEvent};
+use ratatui::layout::Position;
+
+use super::*;
+use crate::tui::glyphs::{ASCII, UNICODE};
+use crate::tui::signals::Signal;
+use crate::tui::test_util::{
+    MAIN_THREAD, SIZES, WORKER_THREAD, assert_named_colors, assert_no_color, assert_style, breakpoint, breakpoint_stop,
+    cells_with, click, find, key, key_with, leaf, render, snapshot_sizes, text, wheel,
+};
+
+fn stopped() -> AppState
+{
+    let mut state = AppState::new("launched process 4242");
+    state.update(Msg::Engine(breakpoint_stop(1, MAIN_THREAD)));
+    state.take_flow();
+    state
+}
+
+// ---- T1: focus and selection ----
+
+#[test]
+fn a_stop_selects_the_stopped_thread_and_frame_and_leaves_focus_where_it_was()
+{
+    let mut state = stopped();
+    state.update(key(KeyCode::Char('5')));
+    assert_eq!(state.focus, PaneId::Breakpoints);
+
+    // The user moved to frame 1 of the main thread; the next stop is on the worker.
+    state.model.selected_frame = 1;
+    let cmds = state.update(Msg::Engine(breakpoint_stop(2, WORKER_THREAD)));
+
+    assert_eq!(cmds, []);
+    assert_eq!(state.focus, PaneId::Breakpoints, "a stop never steals focus");
+    assert_eq!(state.model.selected_thread, Some(WORKER_THREAD));
+    assert_eq!(state.model.selected_frame, 0);
+    assert_eq!(state.model.stop_generation, 2);
+    assert_eq!(state.model.run, RunState::Stopped);
+    assert!(state.take_flow().redraw);
+}
+
+#[test]
+fn a_stop_without_a_selected_thread_selects_the_thread_that_stopped()
+{
+    let mut state = AppState::new("");
+    let Update::Stopped(mut snapshot) = breakpoint_stop(1, WORKER_THREAD) else {
+        unreachable!()
+    };
+    snapshot.selected_thread = None;
+    state.update(Msg::Engine(Update::Stopped(snapshot)));
+    assert_eq!(state.model.selected_thread, Some(WORKER_THREAD));
+}
+
+#[test]
+fn tab_and_shift_tab_cycle_focus_and_digits_jump_to_a_pane()
+{
+    let mut state = AppState::new("");
+    assert_eq!(state.focus, PaneId::Source);
+    state.update(key(KeyCode::Tab));
+    assert_eq!(state.focus, PaneId::Variables);
+    state.update(key_with(KeyCode::BackTab, KeyModifiers::SHIFT));
+    state.update(key_with(KeyCode::BackTab, KeyModifiers::SHIFT));
+    assert_eq!(state.focus, PaneId::Console);
+    for id in PaneId::ALL {
+        state.update(key(KeyCode::Char(char::from(b'0' + id.number()))));
+        assert_eq!(state.focus, id);
+    }
+    assert!(state.take_flow().redraw);
+}
+
+#[test]
+fn a_read_of_an_earlier_stop_is_dropped()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(breakpoint_stop(2, MAIN_THREAD)));
+    state.take_flow();
+
+    state.update(Msg::Engine(Update::Frame {
+        stop_generation: 1,
+        index: 1,
+        nodes: vec![leaf("stale", "u8", "0")],
+    }));
+    assert_eq!(state.model.selected_frame, 0);
+    assert_ne!(state.model.nodes[0].name, "stale");
+    assert!(!state.take_flow().redraw, "nothing changed");
+
+    state.update(Msg::Engine(Update::Frame {
+        stop_generation: 2,
+        index: 1,
+        nodes: vec![leaf("fresh", "u8", "1")],
+    }));
+    assert_eq!(state.model.selected_frame, 1);
+    assert_eq!(state.model.nodes[0].name, "fresh");
+    assert!(state.take_flow().redraw);
+}
+
+#[test]
+fn a_changed_breakpoint_replaces_its_record_or_is_added_in_id_order()
+{
+    let mut state = stopped();
+    let mut pending = breakpoint(3, "plugin.rs", 10, "plugin::run");
+    pending.sites.clear();
+    pending.pending = Some("no source file matching `plugin.rs`".to_owned());
+    state.update(Msg::Engine(Update::BreakpointChanged(Box::new(pending))));
+    state.update(Msg::Engine(Update::BreakpointChanged(Box::new(breakpoint(
+        2,
+        "src/lib.rs",
+        5,
+        "dx_demo::scale",
+    )))));
+    let resolved = breakpoint(3, "plugin.rs", 10, "plugin::run");
+    state.update(Msg::Engine(Update::BreakpointChanged(Box::new(resolved))));
+
+    let ids: Vec<_> = state.model.breakpoints.iter().map(|bp| bp.id).collect();
+    assert_eq!(ids, [1, 2, 3].map(LogicalBreakpointId::new));
+    assert_eq!(state.model.breakpoints[2].pending, None, "pending resolved in place");
+}
+
+#[test]
+fn running_and_exit_change_the_run_state_and_keep_the_last_stop()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Running { thread: None }));
+    assert_eq!(state.model.run, RunState::Running);
+    state.update(Msg::Engine(Update::Exited(StopEvent::Exited { code: 0 })));
+    assert_eq!(state.model.run, RunState::Exited);
+    assert_eq!(state.model.frames.len(), 2, "the last stop stays for the panes to dim");
+}
+
+// ---- T1: global keys ----
+
+#[test]
+fn q_quits_through_the_driver_and_ctrl_c_only_shows_a_hint()
+{
+    let mut state = stopped();
+    assert_eq!(state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL)), []);
+    assert_eq!(state.message, Some(Message::info(QUIT_HINT)));
+    assert!(!state.take_flow().quit);
+
+    assert_eq!(state.update(key_with(KeyCode::Char('q'), KeyModifiers::CONTROL)), []);
+    assert!(!state.take_flow().quit);
+
+    assert_eq!(state.update(key(KeyCode::Char('q'))), vec![Cmd::Quit]);
+    assert!(state.take_flow().quit);
+}
+
+#[test]
+fn ctrl_c_interrupts_a_running_program_and_never_quits()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Running { thread: None }));
+    state.take_flow();
+    assert_eq!(state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL)), []);
+    let flow = state.take_flow();
+    assert!(flow.interrupt && !flow.quit);
+    assert_eq!(state.message, None, "no quit hint while the program runs");
+
+    // Before the first stop the startup lines may be running the program.
+    let mut starting = AppState::new("");
+    starting.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(starting.take_flow().interrupt);
+}
+
+#[test]
+fn two_ctrl_c_within_a_second_at_a_stop_ask_to_quit_and_only_y_quits()
+{
+    let ctrl_c = || key_with(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let mut state = stopped();
+    state.update(ctrl_c());
+    assert!(!state.take_flow().interrupt, "a stopped program is not interrupted");
+    assert_eq!(state.message, Some(Message::info(QUIT_HINT)));
+    state.update(ctrl_c());
+    assert_eq!(state.message, Some(Message::info(QUIT_PROMPT)));
+    assert!(state.confirm_quit);
+
+    // Any other key closes the prompt and does nothing else.
+    assert_eq!(state.update(key(KeyCode::Char('2'))), []);
+    assert!(!state.confirm_quit);
+    assert_eq!(state.focus, PaneId::Source, "the closing key is not also a focus key");
+    assert!(!state.take_flow().quit);
+
+    state.update(ctrl_c());
+    state.update(ctrl_c());
+    assert_eq!(state.update(key(KeyCode::Char('y'))), vec![Cmd::Quit]);
+    assert!(state.take_flow().quit);
+}
+
+#[test]
+fn ctrl_c_presses_more_than_a_second_apart_only_show_the_hint()
+{
+    let mut state = stopped();
+    state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    let long_ago = state.last_ctrl_c.and_then(|at| at.checked_sub(DOUBLE_CTRL_C * 2));
+    state.last_ctrl_c = long_ago;
+    state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!state.confirm_quit);
+    assert_eq!(state.message, Some(Message::info(QUIT_HINT)));
+}
+
+#[test]
+fn sigterm_and_sighup_quit_as_q_does_and_sigcont_redraws_everything()
+{
+    for signal in [Signal::Terminate, Signal::Hangup] {
+        let mut state = stopped();
+        assert_eq!(state.update(Msg::Signal(signal)), vec![Cmd::Quit], "{signal:?}");
+        assert!(state.take_flow().quit, "{signal:?}");
+    }
+    let mut state = stopped();
+    assert_eq!(state.update(Msg::Signal(Signal::Continue)), []);
+    let flow = state.take_flow();
+    assert!(flow.clear && flow.redraw && !flow.quit);
+}
+
+#[test]
+fn ctrl_z_at_a_stop_suspends_at_once()
+{
+    for msg in [
+        key_with(KeyCode::Char('z'), KeyModifiers::CONTROL),
+        Msg::Signal(Signal::Suspend),
+    ] {
+        let mut state = stopped();
+        state.update(msg);
+        let flow = state.take_flow();
+        assert!(flow.suspend && !flow.interrupt && !flow.quit);
+        assert!(!state.layout.zoomed, "Ctrl-Z is not `z`");
+    }
+}
+
+#[test]
+fn ctrl_z_while_running_interrupts_first_and_suspends_at_the_stop()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Running { thread: None }));
+    state.take_flow();
+    state.update(key_with(KeyCode::Char('z'), KeyModifiers::CONTROL));
+    let flow = state.take_flow();
+    assert!(flow.interrupt && !flow.suspend);
+    assert_eq!(state.message, Some(Message::info(SUSPEND_WAIT)));
+
+    state.update(Msg::Engine(breakpoint_stop(2, MAIN_THREAD)));
+    let flow = state.take_flow();
+    assert!(flow.suspend, "the stop the interrupt caused suspends");
+    assert_eq!(state.message, None);
+
+    // Only once: the next stop does not suspend again.
+    state.update(Msg::Engine(breakpoint_stop(3, MAIN_THREAD)));
+    assert!(!state.take_flow().suspend);
+}
+
+#[test]
+fn esc_clears_the_message_and_ctrl_l_asks_for_a_full_redraw()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Failed("the controller stopped".to_owned())));
+    assert_eq!(state.message, Some(Message::error("the controller stopped")));
+    state.update(key(KeyCode::Esc));
+    assert_eq!(state.message, None);
+
+    state.take_flow();
+    state.update(key_with(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    let flow = state.take_flow();
+    assert!(flow.clear && flow.redraw);
+    assert_eq!(state.take_flow(), Flow::default(), "taking the flow resets it");
+}
+
+#[test]
+fn a_resize_redraws_a_failed_read_quits_and_a_release_ends_the_loop()
+{
+    let mut state = AppState::new("");
+    state.update(Msg::Input(Event::Resize(80, 24)));
+    assert!(state.take_flow().redraw);
+    state.update(Msg::Input(Event::FocusGained));
+    assert_eq!(state.take_flow(), Flow::default());
+
+    state.update(Msg::InputFailed("gone".to_owned()));
+    assert!(state.take_flow().quit);
+    assert_eq!(state.failed.as_deref(), Some("reading the terminal: gone"));
+
+    let mut state = AppState::new("");
+    state.update(Msg::Engine(Update::Released(ferros_protocol::payloads::Quit::from(None))));
+    assert!(state.take_flow().quit);
+}
+
+#[test]
+fn a_focused_pane_that_takes_text_gets_the_global_keys()
+{
+    use crossterm::event::KeyEvent;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    use crate::tui::pane::{Help, KeyOutcome, Pane, View};
+
+    struct Search(Vec<KeyCode>);
+    impl Pane for Search
+    {
+        fn id(&self) -> PaneId
+        {
+            PaneId::Output
+        }
+
+        fn render(&self, _: &View<'_>, _: Rect, _: &mut Buffer) {}
+
+        fn handle_key(&mut self, key: KeyEvent, _: &Model) -> KeyOutcome
+        {
+            self.0.push(key.code);
+            KeyOutcome::Handled(Vec::new())
+        }
+
+        fn help(&self) -> &'static [Help]
+        {
+            &[]
+        }
+
+        fn captures_text(&self) -> bool
+        {
+            true
+        }
+    }
+
+    let mut state = AppState::new("");
+    state.panes = Panes::placeholders().with(Box::new(Search(Vec::new())));
+    state.update(key(KeyCode::Char('6')));
+    assert_eq!(state.focus, PaneId::Output);
+    assert_eq!(state.update(key(KeyCode::Char('q'))), [], "q is typed, not quit");
+    state.update(key(KeyCode::Tab));
+    assert_eq!(state.focus, PaneId::Output);
+    assert!(!state.take_flow().quit);
+}
+
+// ---- T2: render ----
+
+#[test]
+fn the_focused_pane_has_a_heavy_border_and_a_bracketed_number()
+{
+    let mut state = stopped();
+    state.update(key(KeyCode::Char('3')));
+    let buffer = render(&state, 80, 24);
+
+    let focus = state.theme.style(Role::Focus);
+    let corners = cells_with(&buffer, UNICODE.focused_border.top_left);
+    assert_eq!(corners.len(), 1, "one focused pane");
+    let corner = corners[0];
+    assert_eq!(cells_with(&buffer, UNICODE.focused_border.bottom_right).len(), 1);
+    assert_style(&buffer, corner, 3, focus);
+    // The frame's title: ` [3 Stack] ` after the corner.
+    let title = Position::new(corner.x + 2, corner.y);
+    let label: String = (0..9).map(|i| buffer[(title.x + i, title.y)].symbol()).collect();
+    assert_eq!(label, "[3 Stack]");
+    assert_style(&buffer, title, 9, focus);
+    assert!(find(&buffer, "[1 Source]").is_none());
+}
+
+#[test]
+fn an_error_message_has_the_error_word_and_the_error_role()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Failed("waiting failed".to_owned())));
+    let buffer = render(&state, 80, 24);
+    let at = find(&buffer, "error: waiting failed").expect("error line");
+    assert_eq!(at.y, 22, "the message line is second from the bottom");
+    assert_style(&buffer, at, 21, state.theme.style(Role::Error));
+}
+
+#[test]
+fn every_size_uses_only_named_colors_and_monochrome_uses_none()
+{
+    let color = stopped();
+    let mono = stopped().styled(Theme::monochrome(), &ASCII);
+    for (width, height) in SIZES {
+        assert_named_colors(&render(&color, width, height));
+        let buffer = render(&mono, width, height);
+        assert_no_color(&buffer);
+        assert!(text(&buffer).is_ascii(), "the ASCII set draws only ASCII at {width}x{height}");
+    }
+}
+
+#[test]
+fn snapshot_starting()
+{
+    snapshot_sizes!("starting", &mut AppState::new("launched process 4242"));
+}
+
+#[test]
+fn snapshot_stopped_at_a_breakpoint()
+{
+    snapshot_sizes!("stopped", &mut stopped());
+}
+
+#[test]
+fn snapshot_stopped_ascii_with_an_error()
+{
+    let mut state = stopped().styled(Theme::monochrome(), &ASCII);
+    state.update(key(KeyCode::Char('2')));
+    state.update(Msg::Engine(Update::Failed("the controller stopped".to_owned())));
+    snapshot_sizes!("stopped_ascii_error", &mut state);
+}
+
+#[test]
+fn the_start_stop_has_no_event_and_a_breakpoint_list_replaces_the_known_one()
+{
+    let mut state = AppState::new("");
+    let Update::Stopped(mut snapshot) = breakpoint_stop(1, MAIN_THREAD) else {
+        unreachable!()
+    };
+    snapshot.event = None;
+    snapshot.selected_thread = None;
+    state.update(Msg::Engine(Update::Stopped(snapshot)));
+    assert_eq!(state.model.run, RunState::Stopped);
+    assert_eq!(state.model.event, None);
+    assert_eq!(state.model.selected_thread, None);
+    assert!(text(&render(&state, 80, 24)).contains("STOPPED  at entry"));
+
+    state.update(Msg::Engine(Update::Breakpoints(vec![breakpoint(
+        4,
+        "src/lib.rs",
+        9,
+        "dx_demo::scale",
+    )])));
+    let ids: Vec<_> = state.model.breakpoints.iter().map(|bp| bp.id).collect();
+    assert_eq!(ids, [LogicalBreakpointId::new(4)]);
+}
+
+// ---- T1: mouse ----
+
+/// [`stopped`] on a `width`×`height` terminal, drawn once so the panes know their rows,
+/// with the reads that draw asks for taken, as the event loop takes them.
+fn stopped_at(width: u16, height: u16) -> (AppState, ratatui::buffer::Buffer)
+{
+    let mut state = stopped();
+    state.resized(Size::new(width, height));
+    state.take_flow();
+    let buffer = drawn(&mut state, width, height);
+    (state, buffer)
+}
+
+/// Draw `state` and take the reads the draw asks for.
+fn drawn(state: &mut AppState, width: u16, height: u16) -> ratatui::buffer::Buffer
+{
+    let buffer = render(state, width, height);
+    let _ = state.wants();
+    buffer
+}
+
+#[test]
+fn a_click_on_a_frame_row_focuses_stack_and_selects_that_frame()
+{
+    let (mut state, buffer) = stopped_at(200, 50);
+    let at = find(&buffer, "core::ops::function::FnOnce::call_once").expect("frame 1 is shown");
+    assert_eq!(state.update(click(at)), [Cmd::SelectFrame(1)]);
+    assert_eq!(state.focus, PaneId::Stack);
+    assert!(state.take_flow().redraw);
+}
+
+#[test]
+fn a_click_on_a_tab_focuses_its_pane()
+{
+    // Compact: the bottom-right group holds Stack, Threads, Breakpoints, Output and Console.
+    let (mut state, buffer) = stopped_at(80, 24);
+    let at = find(&buffer, "4 Thr").expect("the Threads tab");
+    assert_eq!(state.update(click(at)), []);
+    assert_eq!(state.focus, PaneId::Threads);
+    let screen = text(&render(&state, 80, 24));
+    assert!(screen.contains("[4 Thr"), "the group shows Threads now\n{screen}");
+}
+
+#[test]
+fn a_click_on_a_border_focuses_the_pane_without_acting_on_a_row()
+{
+    let (mut state, buffer) = stopped_at(200, 50);
+    let title = find(&buffer, "3 Stack").expect("the Stack title");
+    assert_eq!(state.update(click(title)), []);
+    assert_eq!(state.focus, PaneId::Stack);
+}
+
+#[test]
+fn the_wheel_scrolls_the_pane_under_the_pointer_and_leaves_focus()
+{
+    let (mut state, buffer) = stopped_at(200, 50);
+    let title = find(&buffer, "3 Stack").expect("the Stack title");
+    let inside = Position::new(title.x, title.y + 1);
+    assert_eq!(state.update(wheel(true, inside)), []);
+    assert_eq!(state.focus, PaneId::Source, "the wheel never moves focus");
+    // The Stack cursor moved down to the last frame: Enter there selects it.
+    state.update(key(KeyCode::Char('3')));
+    let last = state.model.frames.len() - 1;
+    assert_eq!(state.update(key(KeyCode::Enter)), [Cmd::SelectFrame(last)]);
+    state.update(wheel(false, inside));
+    assert_eq!(state.update(key(KeyCode::Enter)), [Cmd::SelectFrame(last.saturating_sub(3))]);
+}
+
+#[test]
+fn with_the_mouse_off_no_mouse_event_acts()
+{
+    let (state, buffer) = stopped_at(200, 50);
+    let mut state = state.with_mouse(false);
+    let at = find(&buffer, "core::ops::function::FnOnce::call_once").expect("frame 1");
+    assert_eq!(state.update(click(at)), []);
+    assert_eq!(state.update(wheel(true, at)), []);
+    assert_eq!(state.focus, PaneId::Source);
+    assert!(!state.take_flow().redraw);
+
+    // `:mouse on` turns it back on and says so.
+    state.set_mouse(true);
+    assert!(state.mouse);
+    assert_eq!(state.message, Some(Message::info("mouse: on")));
+    assert_eq!(state.update(click(at)), [Cmd::SelectFrame(1)]);
+    state.set_mouse(false);
+    assert!(!state.mouse);
+    assert_eq!(state.message, Some(Message::info("mouse: off")));
+}
+
+#[test]
+fn a_click_on_the_status_bar_a_too_small_screen_or_the_quit_prompt_does_nothing()
+{
+    let (mut state, _) = stopped_at(200, 50);
+    assert_eq!(state.update(click(Position::new(20, 0))), []);
+    assert_eq!(state.update(click(Position::new(20, 49))), [], "the hints line");
+    assert_eq!(state.focus, PaneId::Source);
+
+    let (mut small, _) = stopped_at(50, 12);
+    assert_eq!(small.update(click(Position::new(25, 6))), []);
+    assert_eq!(small.focus, PaneId::Source);
+
+    let (mut prompt, buffer) = stopped_at(200, 50);
+    prompt.confirm_quit = true;
+    let at = find(&buffer, "core::ops::function::FnOnce::call_once").expect("frame 1");
+    assert_eq!(prompt.update(click(at)), []);
+    assert!(prompt.confirm_quit, "only a key answers the prompt");
+}
+
+#[test]
+fn a_click_on_a_thread_row_selects_that_thread()
+{
+    let (mut state, buffer) = stopped_at(200, 50);
+    // The Threads rows name each thread by its id; the worker is the second row.
+    let threads = find(&buffer, "4 Threads").expect("the Threads title");
+    let row = Position::new(threads.x, threads.y + 2);
+    assert_eq!(state.update(click(row)), [Cmd::SelectThread(WORKER_THREAD)]);
+    assert_eq!(state.focus, PaneId::Threads);
+    let first = Position::new(threads.x, threads.y + 1);
+    assert_eq!(state.update(click(first)), [], "the selected thread is selected already");
+}
+
+#[test]
+fn a_click_on_a_breakpoint_row_selects_it()
+{
+    let (mut state, _) = stopped_at(200, 50);
+    state.update(Msg::Engine(Update::Breakpoints(vec![
+        breakpoint(1, "src/main.rs", 206, "dx_demo::main"),
+        breakpoint(2, "src/lib.rs", 9, "dx_demo::scale"),
+    ])));
+    let buffer = drawn(&mut state, 200, 50);
+    let at = find(&buffer, "lib.rs:9").expect("breakpoint 2's row");
+    assert_eq!(state.update(click(at)), []);
+    assert_eq!(state.focus, PaneId::Breakpoints);
+    assert_eq!(
+        state.update(key(KeyCode::Char('x'))),
+        [Cmd::DeleteBreakpoint(LogicalBreakpointId::new(2))]
+    );
+    // The header row selects nothing.
+    let header = Position::new(at.x, at.y - 2);
+    state.update(click(header));
+    assert_eq!(
+        state.update(key(KeyCode::Char('x'))),
+        [Cmd::DeleteBreakpoint(LogicalBreakpointId::new(2))]
+    );
+}

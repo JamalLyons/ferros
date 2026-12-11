@@ -7,8 +7,9 @@
 //! mouse capture and bracketed paste and then calls ratatui's, which restores the screen
 //! before the default hook prints the panic message on the normal screen.
 //!
-//! SIGTERM, SIGHUP and Ctrl-Z are handled by a later task (`docs/design/tui.md`, "Terminal
-//! restore").
+//! `Ctrl-Z` gives the terminal back for as long as ferros is stopped: [`Tui::suspend`]
+//! restores it, stops ferros, and on `fg` takes it over again. `SIGTERM` and `SIGHUP` reach
+//! the UI loop as messages ([`super::signals`]) and quit through [`Tui::restore`].
 
 use std::io::{self, Write as _};
 use std::panic::{self, PanicHookInfo};
@@ -69,6 +70,37 @@ impl Tui
     {
         let size = self.terminal.size()?;
         self.terminal.resize(Rect::from(size))
+    }
+
+    /// `Ctrl-Z`: give the terminal back, stop ferros with `suspend` (it returns after `fg`),
+    /// then take the terminal over again and clear it, so the next draw paints everything.
+    ///
+    /// # Errors
+    ///
+    /// The terminal could not be restored or taken over again, or `suspend` failed (the
+    /// terminal is taken over again first).
+    pub fn suspend(&mut self, suspend: impl FnOnce() -> io::Result<()>) -> io::Result<()>
+    {
+        self.restore()?;
+        let stopped = suspend();
+        self.resume()?;
+        stopped
+    }
+
+    /// Take the terminal over again after [`restore`](Self::restore), with the same settings
+    /// [`enter`](Self::enter) made, and clear it.
+    fn resume(&mut self) -> io::Result<()>
+    {
+        crossterm::terminal::enable_raw_mode()?;
+        self.active = true;
+        execute!(
+            io::stdout(),
+            crossterm::terminal::EnterAlternateScreen,
+            EnableBracketedPaste,
+            EnableMouseCapture,
+            crossterm::cursor::Hide,
+        )?;
+        self.clear()
     }
 
     /// Give the terminal back: mouse capture and bracketed paste off, normal screen, raw mode

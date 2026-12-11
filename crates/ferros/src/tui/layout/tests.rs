@@ -200,7 +200,7 @@ fn a_stop_marks_the_tabs_of_hidden_panes_until_they_are_shown()
 }
 
 #[test]
-fn the_too_small_screen_takes_only_q_ctrl_c_and_ctrl_l()
+fn the_too_small_screen_takes_only_q_ctrl_c_ctrl_l_and_ctrl_z()
 {
     let mut state = sized(59, 16);
     assert_eq!(state.layout.class(), SizeClass::TooSmall);
@@ -215,6 +215,8 @@ fn the_too_small_screen_takes_only_q_ctrl_c_and_ctrl_l()
     assert!((6..=7).contains(&at.y), "centered vertically: row {}", at.y);
     assert!(text(&buffer).contains("this one is 59×16"));
 
+    // At a stop, Ctrl-C shows how to quit.
+    state.update(Msg::Engine(breakpoint_stop(1, MAIN_THREAD)));
     state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert_eq!(state.message.as_ref().map(|m| m.text.as_str()), Some(QUIT_HINT));
     let screen = text(&render(&state, 59, 16));

@@ -6,6 +6,7 @@
 mod breakpoints;
 mod look;
 mod output;
+mod restore;
 mod source;
 mod stack;
 mod variables;

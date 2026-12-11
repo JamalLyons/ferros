@@ -6,6 +6,7 @@ use ratatui::layout::Position;
 
 use super::*;
 use crate::tui::glyphs::{ASCII, UNICODE};
+use crate::tui::signals::Signal;
 use crate::tui::test_util::{
     MAIN_THREAD, SIZES, WORKER_THREAD, assert_named_colors, assert_no_color, assert_style, breakpoint, breakpoint_stop,
     cells_with, find, key, key_with, leaf, render, snapshot_sizes, text,
@@ -144,6 +145,109 @@ fn q_quits_through_the_driver_and_ctrl_c_only_shows_a_hint()
 
     assert_eq!(state.update(key(KeyCode::Char('q'))), vec![Cmd::Quit]);
     assert!(state.take_flow().quit);
+}
+
+#[test]
+fn ctrl_c_interrupts_a_running_program_and_never_quits()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Running { thread: None }));
+    state.take_flow();
+    assert_eq!(state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL)), []);
+    let flow = state.take_flow();
+    assert!(flow.interrupt && !flow.quit);
+    assert_eq!(state.message, None, "no quit hint while the program runs");
+
+    // Before the first stop the startup lines may be running the program.
+    let mut starting = AppState::new("");
+    starting.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(starting.take_flow().interrupt);
+}
+
+#[test]
+fn two_ctrl_c_within_a_second_at_a_stop_ask_to_quit_and_only_y_quits()
+{
+    let ctrl_c = || key_with(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let mut state = stopped();
+    state.update(ctrl_c());
+    assert!(!state.take_flow().interrupt, "a stopped program is not interrupted");
+    assert_eq!(state.message, Some(Message::info(QUIT_HINT)));
+    state.update(ctrl_c());
+    assert_eq!(state.message, Some(Message::info(QUIT_PROMPT)));
+    assert!(state.confirm_quit);
+
+    // Any other key closes the prompt and does nothing else.
+    assert_eq!(state.update(key(KeyCode::Char('2'))), []);
+    assert!(!state.confirm_quit);
+    assert_eq!(state.focus, PaneId::Source, "the closing key is not also a focus key");
+    assert!(!state.take_flow().quit);
+
+    state.update(ctrl_c());
+    state.update(ctrl_c());
+    assert_eq!(state.update(key(KeyCode::Char('y'))), vec![Cmd::Quit]);
+    assert!(state.take_flow().quit);
+}
+
+#[test]
+fn ctrl_c_presses_more_than_a_second_apart_only_show_the_hint()
+{
+    let mut state = stopped();
+    state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    let long_ago = state.last_ctrl_c.and_then(|at| at.checked_sub(DOUBLE_CTRL_C * 2));
+    state.last_ctrl_c = long_ago;
+    state.update(key_with(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!state.confirm_quit);
+    assert_eq!(state.message, Some(Message::info(QUIT_HINT)));
+}
+
+#[test]
+fn sigterm_and_sighup_quit_as_q_does_and_sigcont_redraws_everything()
+{
+    for signal in [Signal::Terminate, Signal::Hangup] {
+        let mut state = stopped();
+        assert_eq!(state.update(Msg::Signal(signal)), vec![Cmd::Quit], "{signal:?}");
+        assert!(state.take_flow().quit, "{signal:?}");
+    }
+    let mut state = stopped();
+    assert_eq!(state.update(Msg::Signal(Signal::Continue)), []);
+    let flow = state.take_flow();
+    assert!(flow.clear && flow.redraw && !flow.quit);
+}
+
+#[test]
+fn ctrl_z_at_a_stop_suspends_at_once()
+{
+    for msg in [
+        key_with(KeyCode::Char('z'), KeyModifiers::CONTROL),
+        Msg::Signal(Signal::Suspend),
+    ] {
+        let mut state = stopped();
+        state.update(msg);
+        let flow = state.take_flow();
+        assert!(flow.suspend && !flow.interrupt && !flow.quit);
+        assert!(!state.layout.zoomed, "Ctrl-Z is not `z`");
+    }
+}
+
+#[test]
+fn ctrl_z_while_running_interrupts_first_and_suspends_at_the_stop()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Running { thread: None }));
+    state.take_flow();
+    state.update(key_with(KeyCode::Char('z'), KeyModifiers::CONTROL));
+    let flow = state.take_flow();
+    assert!(flow.interrupt && !flow.suspend);
+    assert_eq!(state.message, Some(Message::info(SUSPEND_WAIT)));
+
+    state.update(Msg::Engine(breakpoint_stop(2, MAIN_THREAD)));
+    let flow = state.take_flow();
+    assert!(flow.suspend, "the stop the interrupt caused suspends");
+    assert_eq!(state.message, None);
+
+    // Only once: the next stop does not suspend again.
+    state.update(Msg::Engine(breakpoint_stop(3, MAIN_THREAD)));
+    assert!(!state.take_flow().suspend);
 }
 
 #[test]

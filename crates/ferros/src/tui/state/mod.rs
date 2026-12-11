@@ -14,8 +14,14 @@
 //! - Keys go to the focused pane unless they are global ([`super::keymap`]). `u` and `d`
 //!   select the caller and callee frame from any pane.
 //! - A resize, zoom or `:layout` changes only where panes are drawn ([`LayoutState`]): focus,
-//!   selection and every pane's own state stay. Below the minimum size only `q`, `Ctrl-C` and
-//!   `Ctrl-L` act.
+//!   selection and every pane's own state stay. Below the minimum size only `q`, `Ctrl-C`,
+//!   `Ctrl-L` and `Ctrl-Z` act.
+//!
+//! Exit paths (`docs/design/tui.md`, "Terminal restore"): `Ctrl-C` never ends ferros. It
+//! interrupts a program that may be running; at a stop it shows [`QUIT_HINT`], and a second
+//! one within [`DOUBLE_CTRL_C`] asks [`QUIT_PROMPT`]. `SIGTERM` and `SIGHUP` quit as `q` does.
+//! `Ctrl-Z` (or `SIGTSTP`) interrupts a program that may be running, waits for its stop, and
+//! then asks the loop to suspend ([`Flow::suspend`]).
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
 //! status bar, body, message and hints lines).
@@ -23,7 +29,9 @@
 mod model;
 mod render;
 
-use crossterm::event::{Event, KeyEvent};
+use std::time::{Duration, Instant};
+
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Size;
 
 pub use self::model::{Model, RunState};
@@ -37,10 +45,20 @@ use super::panes::output::OutputPane;
 use super::panes::source::SourcePane;
 use super::panes::stack::StackPane;
 use super::panes::variables::Variables;
+use super::signals::Signal;
 use super::theme::{Role, Theme};
 
 /// The hint `Ctrl-C` shows while the program is stopped: it never ends ferros.
 pub const QUIT_HINT: &str = "press q to quit";
+
+/// What a second `Ctrl-C` within [`DOUBLE_CTRL_C`] at a stop asks.
+pub const QUIT_PROMPT: &str = "quit ferros? y quits, any other key stays";
+
+/// How close two `Ctrl-C` presses at a stop must be to ask [`QUIT_PROMPT`].
+pub const DOUBLE_CTRL_C: Duration = Duration::from_secs(1);
+
+/// What the message line says while a `Ctrl-Z` waits for the running program to stop.
+pub const SUSPEND_WAIT: &str = "interrupting the program before suspending";
 
 /// A line for the message line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +95,10 @@ impl Message
 
 /// What the event loop does after a batch of updates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent requests of one batch; the loop acts on each that is set"
+)]
 pub struct Flow
 {
     /// Something visible changed: redraw.
@@ -85,6 +107,10 @@ pub struct Flow
     pub clear: bool,
     /// Leave the loop and release the process.
     pub quit: bool,
+    /// Interrupt the program through the driver's interrupter (it may be running).
+    pub interrupt: bool,
+    /// Give the terminal back and stop ferros until `fg` (`Ctrl-Z`, `SIGTSTP`).
+    pub suspend: bool,
 }
 
 /// Everything the UI thread shows, and the rules for changing it.
@@ -109,6 +135,12 @@ pub struct AppState
     pub started: String,
     /// A failure that ends the loop with an error (the terminal could not be read).
     pub failed: Option<String>,
+    /// When `Ctrl-C` last showed [`QUIT_HINT`] at a stop.
+    pub last_ctrl_c: Option<Instant>,
+    /// [`QUIT_PROMPT`] is open: `y` quits, any other key closes it.
+    pub confirm_quit: bool,
+    /// A `Ctrl-Z` waits for the program's stop before suspending.
+    pub suspend_pending: bool,
     flow: Flow,
 }
 
@@ -133,6 +165,9 @@ impl AppState
             message: None,
             started: started.into(),
             failed: None,
+            last_ctrl_c: None,
+            confirm_quit: false,
+            suspend_pending: false,
             flow: Flow::default(),
         }
     }
@@ -197,11 +232,41 @@ impl AppState
                 self.flow.quit = true;
                 Vec::new()
             }
+            Msg::Signal(signal) => self.signal(signal),
             Msg::Engine(update) => {
+                let stop = matches!(update, Update::Stopped(_) | Update::Exited(_) | Update::Failed(_));
                 self.engine(update);
+                if stop && std::mem::take(&mut self.suspend_pending) {
+                    // The interrupt a `Ctrl-Z` sent has stopped the program: suspend now.
+                    self.message = None;
+                    self.flow.suspend = true;
+                }
                 Vec::new()
             }
         }
+    }
+
+    /// Act on a process signal.
+    fn signal(&mut self, signal: Signal) -> Vec<Cmd>
+    {
+        match signal {
+            // A normal quit, so the terminal is restored before the process is released.
+            Signal::Terminate | Signal::Hangup => self.action(Action::Quit),
+            Signal::Suspend => self.action(Action::Suspend),
+            // Continued after a stop ferros did not ask for: the screen may be stale.
+            Signal::Continue => {
+                self.flow.clear = true;
+                self.flow.redraw = true;
+                Vec::new()
+            }
+        }
+    }
+
+    /// Whether the program may be running: a resume succeeded, or the startup lines may have
+    /// resumed it before the first stop.
+    fn may_run(&self) -> bool
+    {
+        matches!(self.model.run, RunState::Running | RunState::Starting)
     }
 
     /// What the loop does now; resets it.
@@ -213,10 +278,17 @@ impl AppState
     /// Route a key to a global action or the focused pane.
     fn key(&mut self, key: KeyEvent) -> Vec<Cmd>
     {
+        if std::mem::take(&mut self.confirm_quit) {
+            self.flow.redraw = true;
+            self.message = None;
+            let yes = matches!(key.code, KeyCode::Char('y' | 'Y')) && !key.modifiers.contains(KeyModifiers::CONTROL);
+            return if yes { self.action(Action::Quit) } else { Vec::new() };
+        }
         if self.layout.class() == SizeClass::TooSmall {
-            // Nothing is drawn but the too-small screen: only quitting and redrawing act.
+            // Nothing is drawn but the too-small screen: only quitting, redrawing and
+            // suspending act.
             return match keymap::global(key) {
-                Some(action @ (Action::Quit | Action::Interrupt | Action::Redraw)) => self.action(action),
+                Some(action @ (Action::Quit | Action::Interrupt | Action::Redraw | Action::Suspend)) => self.action(action),
                 _ => Vec::new(),
             };
         }
@@ -252,9 +324,14 @@ impl AppState
             Action::Back if self.layout.zoomed => self.layout.zoomed = false,
             Action::Back => self.message = None,
             Action::Redraw => self.flow.clear = true,
-            // Interrupting a running program is the run-control task's; at a stop, or
-            // until then, Ctrl-C only says how to quit.
-            Action::Interrupt => self.message = Some(Message::info(QUIT_HINT)),
+            Action::Interrupt => self.ctrl_c(Instant::now()),
+            Action::Suspend if self.may_run() => {
+                // Stop the program first, so it does not run on while ferros is suspended.
+                self.flow.interrupt = true;
+                self.suspend_pending = true;
+                self.message = Some(Message::info(SUSPEND_WAIT));
+            }
+            Action::Suspend => self.flow.suspend = true,
             Action::Quit => {
                 self.flow.quit = true;
                 return vec![Cmd::Quit];
@@ -264,6 +341,28 @@ impl AppState
             Action::Callee => return self.shift_frame(-1),
         }
         Vec::new()
+    }
+
+    /// `Ctrl-C` at `now`: interrupt a program that may run; at a stop, say how to quit, and
+    /// ask [`QUIT_PROMPT`] when the last one was within [`DOUBLE_CTRL_C`].
+    fn ctrl_c(&mut self, now: Instant)
+    {
+        if self.may_run() {
+            self.flow.interrupt = true;
+            self.last_ctrl_c = None;
+            return;
+        }
+        let double = self
+            .last_ctrl_c
+            .is_some_and(|last| now.saturating_duration_since(last) <= DOUBLE_CTRL_C);
+        if double {
+            self.last_ctrl_c = None;
+            self.confirm_quit = true;
+            self.message = Some(Message::info(QUIT_PROMPT));
+        } else {
+            self.last_ctrl_c = Some(now);
+            self.message = Some(Message::info(QUIT_HINT));
+        }
     }
 
     /// `P`: turn catch panic the other way. Before the first stop and after the program

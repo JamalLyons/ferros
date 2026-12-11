@@ -8,6 +8,9 @@
 //! grid ([`TuiScreen::dump`]). Tests assert on regions (a row, a match), never on whole
 //! screens, and never on pids, thread ids, addresses or times.
 //!
+//! [`TuiScreen::attach`] starts `ferros attach --tui <pid>` instead, and
+//! [`TuiScreen::launch_env`] sets environment variables for `ferros`.
+//!
 //! `ferros` runs under a small `/bin/sh` script on the same pty. When `ferros` exits the
 //! script prints its status and then runs `stty -a` on the terminal `ferros` left behind,
 //! which [`TuiScreen::terminal_modes`] returns. Opening the pty's slave again after the
@@ -35,6 +38,8 @@
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -136,6 +141,8 @@ pub struct TuiScreen
     output: Arc<(Mutex<Output>, Condvar)>,
     /// Kept open: the slave stays usable while the test reads it.
     _master: Box<dyn MasterPty + Send>,
+    /// The slave's device path, for `stty -f` while `ferros` is stopped.
+    tty: Option<PathBuf>,
     status: Option<ExitStatus>,
 }
 
@@ -186,7 +193,46 @@ impl TuiScreen
         Self::start(tag, fixture, Stdout::Terminal, commands, &Look::default())
     }
 
+    /// [`TuiScreen::launch`] with the environment variables in `env` set for `ferros`
+    /// (`&[("FERROS_TUI_TEST_PANIC", "1")]`).
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn launch_env(tag: &Tag, fixture: &Fixture, env: &[(&str, &str)]) -> Self
+    {
+        let look = env.iter().fold(Look::default(), |look, (name, value)| look.env(name, value));
+        Self::start(tag, fixture, Stdout::Terminal, &[], &look)
+    }
+
+    /// Start `ferros attach --tui <pid>` on a new pty. The attached process is the caller's
+    /// to clean up; `tag` removes the log file.
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn attach(tag: &Tag, pid: u32) -> Self
+    {
+        let args = vec!["attach".to_owned(), "--tui".to_owned(), pid.to_string()];
+        Self::spawn(tag, &args, Stdout::Terminal, &[])
+    }
+
     fn start(tag: &Tag, fixture: &Fixture, stdout: Stdout, commands: &[&str], appearance: &Look) -> Self
+    {
+        let mut args = vec!["launch".to_owned(), "--tui".to_owned()];
+        for line in commands {
+            args.extend(["-c".to_owned(), (*line).to_owned()]);
+        }
+        args.extend(appearance.args.iter().cloned());
+        args.push(fixture.path().display().to_string());
+        args.extend(["--".to_owned(), tag.as_str().to_owned()]);
+        Self::spawn(tag, &args, stdout, &appearance.env)
+    }
+
+    /// Run `ferros <args>` under the wrapper on a new 120×34 pty.
+    fn spawn(tag: &Tag, args: &[String], stdout: Stdout, env: &[(String, String)]) -> Self
     {
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -202,19 +248,13 @@ impl TuiScreen
         let mut command = CommandBuilder::new("/bin/sh");
         command.args(["-c", WRAPPER, "ferros-tui"]);
         command.arg(transcript::ferros_bin());
-        command.args(["launch", "--tui"]);
-        for line in commands {
-            command.args(["-c", line]);
-        }
-        command.args(&appearance.args);
-        command.arg(fixture.path());
-        command.args(["--", tag.as_str()]);
+        command.args(args);
         command.env("TERM", "xterm-256color");
-        // The test's own environment never picks the look; `appearance.env` does.
+        // The test's own environment never picks the look; `env` does.
         for name in LOOK_VARIABLES {
             command.env_remove(name);
         }
-        for (name, value) in &appearance.env {
+        for (name, value) in env {
             command.env(name, value);
         }
         command.env("FERROS_LOG_FILE", &log_path);
@@ -255,12 +295,14 @@ impl TuiScreen
                 ready.notify_all();
             }
         });
+        let tty = pair.master.tty_name();
         let writer = pair.master.take_writer().expect("pty writer");
         Self {
             child,
             writer,
             output,
             _master: pair.master,
+            tty,
             status: None,
         }
     }
@@ -412,6 +454,71 @@ impl TuiScreen
         drop(state);
         self.status = Some(status.clone());
         status
+    }
+
+    /// The wrapper's pid: the pty's session leader, and the leader of the process group
+    /// `ferros` runs in (`kill -CONT -<pid>` stands in for the shell's `fg`).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the wrapper has no pid (it already exited).
+    #[must_use]
+    pub fn wrapper_pid(&self) -> u32
+    {
+        self.child.process_id().expect("the wrapper's pid")
+    }
+
+    /// The pid of `ferros`: the wrapper's only child.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `ps` cannot run or the wrapper has no child.
+    #[must_use]
+    pub fn ferros_pid(&self) -> u32
+    {
+        let wrapper = self.wrapper_pid();
+        let output = Command::new("/bin/ps")
+            .args(["-ax", "-o", "pid=,ppid="])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .expect("run /bin/ps");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find_map(|line| {
+                let mut fields = line.split_whitespace().map(str::parse::<u32>);
+                let (Some(Ok(pid)), Some(Ok(parent))) = (fields.next(), fields.next()) else {
+                    return None;
+                };
+                (parent == wrapper).then_some(pid)
+            })
+            .unwrap_or_else(|| panic!("the wrapper {wrapper} has no child\n{}", self.dump()))
+    }
+
+    /// `stty -a` of the pty now, read from its device while `ferros` still runs or is stopped
+    /// (after `ferros` exits, use [`TuiScreen::terminal_modes`]).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the pty has no device name or `stty` fails.
+    #[must_use]
+    pub fn terminal_modes_now(&self) -> TerminalModes
+    {
+        let tty = self.tty.as_ref().expect("the pty's device path");
+        let output = Command::new("/bin/stty")
+            .arg("-a")
+            .arg("-f")
+            .arg(tty)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run /bin/stty");
+        assert!(
+            output.status.success(),
+            "stty -a -f {} failed: {}",
+            tty.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        TerminalModes(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
     /// Everything `ferros` and the wrapper wrote, escape sequences included.

@@ -1,0 +1,28 @@
+---
+source: crates/ferros/src/tui/state/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242   ■ STOPPED  panic   thread 1   #2 dx_demo::explode
+┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ dx_demo::explode                                                             ┃
+┃ at 0x0000000000001020                                                        ┃
+┃                                                                              ┃
+┃ no source for this frame (cannot read src/main.rs)                           ┃
+┃ :frame / u to a frame with source                                            ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ panicked ────────────────────────────────────────────────────────────────────┐
+│ dx-demo panic: --panic                                                       │
+│ at src/main.rs:166 · thread 1 · c lets the panic unwind                      │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ 2 Variables ─────────────────────────┐┌ [3 Stack] 4 Thr• 5 Bp• 6 Out 7 Con ──┐
+│  reason  "--panic"                   ││▶ 2  dx_demo::explode      main.rs:166│
+│                                      ││  3  dx_demo::main         main.rs:236│
+│                                      ││  ┄  2 runtime frames (Enter)         │
+│                                      ││                                      │
+│                                      ││                                      │
+│&str                                  ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+ ■ stopped: panic (catch panic is on; P turns it off)
+ j/k move  . back to stop  b/F9 breakpoint  : command  / search  ? help  q quit

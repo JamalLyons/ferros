@@ -1,12 +1,13 @@
 //! Drawing an [`AppState`]: status bar, body, message line, hints line and the help overlay.
 //!
-//! The status bar and message line are plain components here; the status bar task replaces
+//! A `catch panic` stop adds the panic strip to the body ([`panic_strip`]). The status bar and
+//! message line are plain components here; the status bar task replaces
 //! their contents. The hints line and the overlay come from [`super::super::help`]. The body is split by [`super::super::layout`] for
 //! the frame's size; under the minimum the whole screen is the too-small notice.
 
 use std::fmt::Write as _;
 
-use ferros_controller::{StopEvent, ThreadId};
+use ferros_controller::StopEvent;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -16,8 +17,8 @@ use ratatui::widgets::{Paragraph, Widget as _};
 use super::super::help::{Content, Hints};
 use super::super::layout::{SizeClass, screen, too_small_lines};
 use super::super::pane::{self, View};
-use super::super::search;
 use super::super::theme::Role;
+use super::super::{panic_strip, search};
 use super::{AppState, RunState};
 
 impl AppState
@@ -60,7 +61,11 @@ impl AppState
     /// Every slot of `class` in `area`: each draws the pane it shows in its frame.
     fn render_body(&self, class: SizeClass, area: Rect, buf: &mut Buffer)
     {
-        for slot in self.layout.slots(class, area, self.focus) {
+        let (slots, strip) = self.layout.body(class, area, self.focus);
+        if let Some(strip) = strip {
+            panic_strip::render(&self.model, self.theme, self.glyphs, strip, buf);
+        }
+        for slot in slots {
             let view = View {
                 model: &self.model,
                 theme: self.theme,
@@ -113,7 +118,7 @@ impl AppState
         }
         if model.run == RunState::Stopped {
             if let Some(thread) = model.selected_thread {
-                spans.push(Span::raw(format!("   thread {}", thread_index(&model.threads, thread))));
+                spans.push(Span::raw(format!("   thread {}", model.thread_number(thread))));
             }
             if let Some(frame) = model.frame() {
                 let name = frame.symbol.as_ref().map_or("??", |symbol| symbol.display_name());
@@ -197,14 +202,4 @@ fn reason(event: &StopEvent, model: &super::Model) -> String
         StopEvent::Other { reason, .. } => reason.clone(),
         _ => "stopped".to_owned(),
     }
-}
-
-/// The thread's 1-based position in `threads` (the REPL's thread number), or its id when it
-/// is not listed. Ids change from run to run; positions do not.
-fn thread_index(threads: &[ThreadId], thread: ThreadId) -> String
-{
-    threads
-        .iter()
-        .position(|known| *known == thread)
-        .map_or_else(|| thread.to_string(), |index| (index + 1).to_string())
 }

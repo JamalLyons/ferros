@@ -263,3 +263,40 @@ fn question_mark_types_into_an_open_command_line_instead_of_opening_help()
         Some("?")
     );
 }
+
+/// `docs/guide/tui.mdx` names every key and `:` command the help overlay lists, so the user
+/// guide cannot fall behind the bindings. The overlay writes `S-` for `Shift-` and joins
+/// alternates with `/`; the guide writes each alternate in its own code span.
+#[test]
+fn the_user_guide_names_every_key_and_command_in_the_help_overlay()
+{
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/tui.mdx");
+    let guide = std::fs::read_to_string(&path)
+        .expect("read docs/guide/tui.mdx")
+        .replace("\\|", "|");
+    let mut keys: Vec<&str> = keymap::SECTIONS
+        .iter()
+        .flat_map(|section| section.actions.iter().map(|&action| keymap::help(action).keys))
+        .collect();
+    for pane in PaneId::ALL {
+        let state = stopped();
+        keys.extend(state.panes.get(pane).help().iter().map(|help| help.keys));
+    }
+    for keys in keys {
+        for key in keys.split('/').filter(|key| !key.is_empty()) {
+            let key = key
+                .strip_prefix("S-")
+                .map_or_else(|| key.to_owned(), |rest| format!("Shift-{rest}"));
+            assert!(
+                guide.contains(&format!("`{key}`")),
+                "docs/guide/tui.mdx does not name the key `{key}`"
+            );
+        }
+    }
+    for Help { keys, .. } in commands::OVERLAY {
+        assert!(
+            guide.contains(&format!("`{keys}`")),
+            "docs/guide/tui.mdx does not name `{keys}`"
+        );
+    }
+}

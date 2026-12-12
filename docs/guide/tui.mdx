@@ -1,0 +1,267 @@
+---
+title: Terminal UI
+description: Debug in a full-screen terminal UI with source, variables, stack, threads, breakpoints, output and console panes, driven by single keys or the mouse.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ferros launch --tui` and `ferros attach --tui` open a full-screen terminal UI instead of the `(ferros)` prompt. It shows the source around the stop, the variables, the stack, the threads, the breakpoints, the program's output and a console in one screen, and it runs the program with single keys. Every command of the [line REPL](/docs/cli/) still works after `:`.
+
+## Start it
+
+```sh
+ferros launch --tui target/debug/my_app
+ferros launch --tui target/debug/my_app -- --some-arg
+ferros attach --tui 71927
+```
+
+The program starts stopped at its entry, as with the REPL. Press `c` to run it to the first breakpoint, or `:break my_app::main` first. Commands given with `--command` (`-c`) run before the first stop is shown, and the session stays open:
+
+```sh
+ferros launch --tui -c 'break my_app::main' -c continue target/debug/my_app
+```
+
+`--tui` needs a terminal on both stdin and stdout; otherwise ferros exits with `--tui needs a terminal: stdin and stdout must both be a terminal`. It cannot be combined with `--terminal` (see [Program output and stdin](#program-output-and-stdin)).
+
+| Flag | Effect |
+| --- | --- |
+| `--color <never\|auto\|always>` | When to use color. `auto` (the default) uses color unless `NO_COLOR` is set and non-empty. |
+| `--ascii` | ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing. `FERROS_ASCII=1` does the same. |
+| `--no-mouse` | Start with mouse capture off, so the terminal selects text as usual. |
+| `--stdin <FILE>` | Feed FILE to the launched program's stdin (otherwise `/dev/null`). |
+
+The full flag list is in the [command reference](/docs/cli/#subcommand-options).
+
+## The screen
+
+A medium-size terminal (120×34), stopped at a breakpoint:
+
+```text
+ ferros  dx-demo · pid 4242 · launched   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
+┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ 2 Variables ─────────────────────────────────┐
+┃·  204      let maybe = Some(vec![1, 2]);                             ┃│  maybe_len  2                                │
+┃·  205      let weight = 40;                                          ┃│  weight     40                               │
+┃●▶ 206      let maybe_len = maybe.as_ref().map_or(0, Vec::len);       ┃│                                              │
+┃·  207      println!("{maybe_len} {weight}");                         ┃│usize                                         │
+┃                                                                      ┃└──────────────────────────────────────────────┘
+┃                                                                      ┃┌ [3 Stack] 4 Threads• ────────────────────────┐
+┃                                                                      ┃│▶ 0  dx_demo::main                 main.rs:206│
+┃                                                                      ┃│  ┄ 6 runtime frames                          │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────┘
+┌ 5 Breakpoints 6 Output 7 Console ────────────────────────────────────────────────────────────────────────────────────┐
+│    id  location     condition / message                                                                          hits│
+│▶ ●  1  main.rs:206                                                                                                  1│
+│  catch panic: off                                                                                                    │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+ c/F5 continue  n/F10 next  s/F11 step  f/S-F11 finish  j/k move  . back to stop  b/F9 breakpoint  ? help  q quit
+```
+
+- The **status bar** (top line) names the program, its pid, whether it was `launched` or `attached`, the state (`■ STOPPED`, `▶ RUNNING 0:04` with the elapsed time, `□ EXITED code 0`), the stop reason in words (`breakpoint 3`, `step`, `signal SIGSEGV`, `panic`, `interrupted`, `attached`, `at entry`), the selected thread and frame, and `catch panic: on` when it is. A spinner appears at the right when a request has taken longer than 150 ms.
+- The **message line** (second from the bottom) shows confirmations, questions and errors, and becomes the `:` command line or the `/` search line.
+- The **hints line** (bottom) lists the keys that act in the current state; `? help` and `q quit` always stay.
+
+### Panes
+
+| # | Pane | Shows |
+| --- | --- | --- |
+| 1 | Source | The selected frame's file: line numbers, breakpoint marks, `▶` on the current line, `›` on the cursor line, Rust token coloring. The title names the file relative to the program's directory (`std/…` for the standard library); the bottom border shows `line/lines`, and `source is newer than the binary` when the file changed after the build. |
+| 2 | Variables | The selected frame's arguments and locals as a tree. Children load a page at a time as they come on screen. Open values stay open by path across steps. Long standard-library type names are shortened (`Vec<u64>`, `HashMap<&str, u32>`); the last line shows the selected row's full type. |
+| 3 | Stack | The selected thread's frames, `[inlined]` frames marked. Runtime frames after your `main` and thread start-up frames fold into one `┄ N runtime frames` row. |
+| 4 | Threads | Every thread and where it is. |
+| 5 | Breakpoints | Each breakpoint's mark, id, location, condition or log message (or `pending:` and the reason), hit count, and a `catch panic: on\|off` row. |
+| 6 | Output | The program's stdout, stderr (marked `!`), logpoint messages (marked `◆`), and `… 12.4 KB dropped` rows. Follows the tail (`follow` on the border) until you scroll up. |
+| 7 | Console | The `:` commands you ran and the REPL text they printed. Follows the tail. |
+
+The focused pane has a heavy border and its number in brackets (`[1 Source]`), so focus never depends on color. While the program runs, Variables and Stack show a one-line placeholder instead of stale data and Source dims the last file under the title `program running`. After it exits, the last stop's data stays, dimmed.
+
+### Breakpoint marks
+
+| Mark | ASCII | Meaning |
+| --- | --- | --- |
+| `●` | `*` | breakpoint |
+| `◐` | `?` | conditional breakpoint |
+| `◆` | `@` | logpoint |
+| `◌` | `o` | pending: not resolved yet (the Breakpoints pane says why) |
+| `○` | `-` | disabled |
+| `·` | `.` | a line that can take a breakpoint (Source only, dim) |
+
+### Layout by terminal size
+
+| Class | Size | Arrangement |
+| --- | --- | --- |
+| Wide | at least 160×40 | All seven panes visible. |
+| Medium | at least 100×30 | Source on the left (60%); Variables over a Stack/Threads tab group on the right; a Breakpoints/Output/Console tab group along the bottom. |
+| Compact | at least 80×24 | Source on top; Variables bottom-left; one tab group of Stack, Threads, Breakpoints, Output and Console bottom-right. |
+| Narrow | at least 60×16 | One pane at a time with a tab strip. |
+| Too small | under 60×16 | A centered `terminal too small (60×16 needed)` screen that still takes `q` and `Ctrl-C`. |
+
+A tab group shows the focused pane when it holds it, and otherwise the member focused last. `1-7` or `Tab` bring a hidden pane forward. A hidden pane whose content changed at a stop or with new output gets a `•` on its tab until you look at it. `z` zooms the focused pane to the whole body in any class; `z` or `Esc` restores the layout. `:layout` fixes a class whatever the terminal size.
+
+## Keys
+
+`?` opens the help overlay: the focused pane's keys first, then every global key, built from the same tables the key handling uses. `:help` opens it with the TUI's commands too. In the overlay, `↑↓`/`jk`, `PgUp`/`PgDn`, `g`/`G` and the wheel scroll it; `Esc`, `?` or `q` close it.
+
+A global key works in every pane. A pane that is taking text (the `:` line, the `/` line) gets every key except `Ctrl-C`, `Ctrl-L` and `Ctrl-Z`.
+
+### Run
+
+| Key | Alternate | Action | REPL equivalent |
+| --- | --- | --- | --- |
+| `c` | `F5` | Continue; from the entry stop, run. | `continue` / `run` |
+| `n` | `F10` | Step over one source line. | `next` |
+| `s` | `F11` | Step into one source line. | `step` |
+| `f` | `Shift-F11` | Step out to the caller. | `finish` |
+| `i` | | Execute one machine instruction. | `stepi` |
+| `Ctrl-C` | `F6` | Interrupt the running program. At a stop it shows `press q to quit`; a second `Ctrl-C` within a second asks `quit ferros?`. It never ends ferros on its own. | `interrupt` |
+| `r` | | Relaunch. At once after the program exited; while it lives, asks `relaunch?` first. An attached process cannot be relaunched. | `run` |
+
+F-keys are alternates because terminals and tmux often take them. Some terminals send `Shift-F11` as `F23`; both work. While a resume or relaunch is in flight, or the program is running, a run key does nothing but say why on the message line.
+
+### Navigate
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift-Tab` | Focus the next or previous pane. |
+| `1-7` | Focus a pane by number (and bring its tab forward). |
+| `z` | Zoom the focused pane; again to restore. |
+| `u` / `d` | Select the caller or callee frame. |
+
+### Breakpoints
+
+| Key | Action |
+| --- | --- |
+| `b` / `F9` | Toggle a breakpoint on the Source cursor line (on the selected frame's line when Source shows no file). |
+| `P` | Toggle catch panic. |
+
+`b` previews where the breakpoint lands before it adds one: a line without code slides to the next line with code in the same function, and the message line says so (`line 29 has no code: breakpoint 2 will be at line 30`). If that line already has a breakpoint, `b` removes it instead of adding a second one. A line the engine refuses (between functions, no symbols) is reported without a change. Breakpoint edits work while the program runs; during a step they are refused with `a step is running: Ctrl-C to stop it, then edit`.
+
+To add a condition, a hit count or a log message, use the REPL command: `:break src/main.rs:30 if count == 3`, `:break src/main.rs:30 log "count={count}"`. See [Breakpoints](/docs/breakpoints/).
+
+### Search
+
+| Key | Action |
+| --- | --- |
+| `/` | Open the search line for the focused pane; `Enter` searches. |
+| `]` | Next match. |
+| `[` | Previous match. |
+
+Search covers every row of the pane, not only those on screen, and starts from the cursor. It wraps at either end (`search wrapped`). The query is smart-case: all lowercase matches any case, any uppercase letter makes it exact. Matches are drawn in reverse video and underlined. `n` is step over, so the next match is `]`. `Esc` clears the search.
+
+### Other
+
+| Key | Action |
+| --- | --- |
+| `:` | Open the command line. |
+| `?` | Open the help overlay (or close it). |
+| `Esc` | Back out: close an overlay, cancel the `:` or `/` line, clear a search, leave zoom. |
+| `Ctrl-L` | Redraw the whole screen. |
+| `Ctrl-Z` | Suspend: restore the terminal and stop ferros until `fg`. A running program is interrupted first. |
+| `q` | Quit. Asks `quit and kill the program?` while a launched program is alive, and `detach and leave it running?` for an attached process. Quits at once after an exit. |
+
+Kill has no key: use `:kill`. Destructive actions never sit on a single letter next to the movement keys.
+
+### Pane keys
+
+Every pane moves with `j`/`k` or the arrows, `PgUp`/`PgDn` a screen, and `g`/`G` (or `Home`/`End`) to the first or last row.
+
+| Pane | Key | Action |
+| --- | --- | --- |
+| Source | `j`/`k` | Move the cursor (`▶` stays on the frame's line). |
+| Source | `.` | Put the cursor back on the stop line and center it. |
+| Source | `b`/`F9` | Toggle a breakpoint on the cursor line. |
+| Variables | `j`/`k` | Move. |
+| Variables | `l`/`h` | Expand / collapse. `l` on an open value moves to its first child; `h` on a closed one moves to its parent. `→`/`←` work too. |
+| Variables | `Enter` | Toggle the value open or closed. |
+| Stack | `j`/`k` | Move. |
+| Stack | `Enter` | Select the frame (Source and Variables follow); on a `┄ N runtime frames` row, unfold it. A `… more` row reads more frames. |
+| Stack | `h`/`l` | Fold / unfold the runtime frames. |
+| Threads | `j`/`k` | Move. |
+| Threads | `Enter` | Select the thread (Stack, Source and Variables follow). |
+| Breakpoints | `j`/`k` | Move. |
+| Breakpoints | `Space` | Enable / disable the selected breakpoint. |
+| Breakpoints | `x` | Delete it (`Delete` too). |
+| Breakpoints | `Enter` | Show its line in Source. |
+| Breakpoints | `P` | Toggle catch panic. |
+| Output | `↑↓`/`jk` | Scroll. |
+| Output | `g`/`G` | Top / follow the tail. |
+| Console | `↑↓`/`jk` | Scroll. |
+| Console | `g`/`G` | Top / follow the tail. |
+
+A stop selects the stopped thread and frame and moves Source to the stop line, but never moves focus away from the pane you are in.
+
+## Commands
+
+`:` opens a one-line editor on the message line. `Enter` runs the line through the same command registry as the REPL, and its text goes to the Console pane, so every REPL command and alias works with the same syntax and errors: `:break`, `:print inventory.owner`, `:frame 2`, `:thread 3`, `:step-filter deps`, `:kill`, `:detach`. Resuming commands (`:c`, `:next`) behave like their keys. `:help <command>` shows a command's help in the Console.
+
+The TUI adds these:
+
+| Command | Action |
+| --- | --- |
+| `:mouse on\|off` | Turn mouse capture on or off. Without an argument, say which. |
+| `:layout wide\|medium\|compact\|narrow\|auto` | Arrange the panes as that size class whatever the terminal size (while it is at least 60×16). `auto`, the default, follows the size again. Without an argument, say which is in use. |
+| `:expand <path>` | Open every value on the way to `<path>` in Variables, open the value, select it and focus Variables. A path is what `print` takes: `inventory.owner`, `numbers[3]`, `(*boxed).0`. The program must be stopped. |
+| `:help` | Open the help overlay with this list. |
+
+Editing keys on the `:` line follow the REPL's emacs-style editor:
+
+| Key | Action |
+| --- | --- |
+| `Left`/`Right` (`Ctrl-B`/`Ctrl-F`) | One character. |
+| `Alt-B`/`Alt-F`, `Ctrl-Left`/`Ctrl-Right` | One word. |
+| `Home`/`End` (`Ctrl-A`/`Ctrl-E`) | Start or end of the line. |
+| `Backspace`, `Delete` (`Ctrl-D`) | Delete a character. `Backspace` on an empty line closes it. |
+| `Ctrl-W`, `Alt-Backspace` / `Alt-D` | Delete the word before / after the cursor. |
+| `Ctrl-U` / `Ctrl-K` | Delete everything before / after the cursor. |
+| `Up`/`Down` (`Ctrl-P`/`Ctrl-N`) | Walk the history. |
+| `Tab` | Complete the command name; several matches extend to their common prefix. |
+| `Enter` / `Esc` | Run / cancel. |
+
+The history is the REPL's own file (`~/.ferros_history`, or `$FERROS_HISTORY`), so a line typed in either front end is in the other's history.
+
+## Mouse
+
+The mouse is on by default. Every mouse action also has a key.
+
+- A click on a tab focuses its pane.
+- A click in a pane focuses it and selects the row under the pointer.
+- A click in the Source gutter (the mark, pointer and line-number columns) toggles a breakpoint on that line; a click on the text moves the cursor there.
+- A click on `▸` or `▾` in Variables expands or collapses the value.
+- The wheel scrolls the pane under the pointer without moving focus.
+
+Mouse capture blocks the terminal's own text selection. Most terminals still select with `Shift`-drag. To select normally, start with `--no-mouse` or type `:mouse off`.
+
+## Colors and ASCII
+
+The TUI uses only the 16 named ANSI colors your terminal theme defines, plus bold, dim, reverse and underline. There are no RGB colors and no background fills except reverse video for the selection, so light, dark and high-contrast themes all work.
+
+Color is never the only signal: the current line has `▶`, breakpoints have their marks, stderr has `!`, errors start with `error:`, and focus has a heavy border and a bracketed number. Source coloring (comments, strings, keywords, numbers, lifetimes) is the one use of color that carries no other meaning.
+
+- `NO_COLOR` set and non-empty turns color off; bold, reverse and glyphs remain. `--color always` overrides it; `--color never` turns color off without it.
+- `--ascii` or `FERROS_ASCII=1` draws `●◐◆◌○▶▾▸┄` as `* ? @ o - > v > :` and borders with `+-|`, for fonts and terminals without those symbols.
+
+## Program output and stdin
+
+On launch the TUI always captures the program's stdout and stderr, so nothing the program writes can draw over the screen. Output goes to the Output pane, which keeps the last 10,000 lines. ANSI escape sequences and control characters are stripped. A carriage return restarts the line, so progress output such as `50%\r60%\r` shows `60%`. If the program writes faster than ferros can read, the dropped amount is shown as a `… N KB dropped` row. An attached process keeps writing wherever its output already went.
+
+The launched program's stdin is `/dev/null`, or the file given with `--stdin FILE`. It cannot read the terminal while the TUI owns it, and `--terminal` is rejected with `--tui` for that reason.
+
+## Errors, exits and suspend
+
+- A command that fails shows `error: <message>` on the message line until the next key (or five seconds); the full text is in the Console.
+- When the program exits, the status bar shows `□ EXITED code N` (or the signal that killed it) and the hints offer `r relaunch` and `q quit`.
+- If the debugger loses the program (waiting for it fails), a box says `the debugger lost the program: <error>` and offers `r relaunch` (launched programs only) and `q quit`. It takes every key until you choose; `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` still work.
+- The terminal is restored on every way out: `q`, a panic in ferros, `SIGTERM`, `SIGHUP`, and `Ctrl-Z` (redrawn on `fg`). After quitting, ferros prints one line on the normal screen, such as `killed process 11350` or `detached from process 71927`.
+
+## Known limits
+
+- **No interactive stdin.** A program that reads the terminal gets `/dev/null` or `--stdin FILE` only. Typing into the Output pane is planned ([#870](https://github.com/JamalLyons/ferros/issues/870)).
+- **Program colors are stripped** from Output ([#859](https://github.com/JamalLyons/ferros/issues/859)).
+- **`s` does not enter your closures passed to skipped calls.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` runs the whole standard-library call, closure included, and stops on the next line. Set a breakpoint inside the closure, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
+- **No watchpoints, watch expressions, registers, memory or disassembly panes yet.** Use `:registers` and `:memory` in the Console. These are planned for later releases ([#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864)).
+- **No configuration file.** Keys, colors and the default layout are fixed ([#857](https://github.com/JamalLyons/ferros/issues/857)).
+- **Thread names** are not shown in Threads yet ([#849](https://github.com/JamalLyons/ferros/issues/849)).
+
+<Aside>
+The design behind the TUI, with its mockups and decisions, is in [`docs/design/tui.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/tui.md).
+</Aside>

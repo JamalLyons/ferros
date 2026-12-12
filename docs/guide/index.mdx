@@ -9,7 +9,7 @@ Ferros is a debugger for Rust programs, written in Rust. It runs on macOS on App
 
 It does not wrap LLDB or GDB. Ferros does the low-level work itself: it receives the kernel's notifications when a program stops, reads the program's executable and debug information (parsing DWARF with [gimli](https://docs.rs/gimli/)), unwinds the stack, and writes its own breakpoint instructions into the program's memory.
 
-You use it through the `ferros` command. It has an interactive prompt, and it can also speak JSON (`--json`), JSON-RPC 2.0 (`ferros rpc`) for scripts and AI agents, and the Debug Adapter Protocol (`ferros dap`) for editors.
+You use it through the `ferros` command. It has an interactive prompt and a full-screen [terminal UI](/docs/tui/) (`--tui`), and it can also speak JSON (`--json`), JSON-RPC 2.0 (`ferros rpc`) for scripts and AI agents, and the Debug Adapter Protocol (`ferros dap`) for editors.
 
 These pages track the `trunk` branch. Ferros has no tagged release yet, so there is one set of docs.
 
@@ -26,6 +26,7 @@ Everything below is covered by automated tests, most of which debug real process
 - **Stepping.** By source line (`next` over calls, `step` into them, `finish` out of the current function) and by machine instruction (`stepi`).
 - **Backtraces.** Symbolicated call stacks with demangled names, source lines, and inlined frames, from compact unwind and DWARF call frame information.
 - **Values.** Frame selection (`frame`, `up`, `down`), `locals`, `print <path>` into fields, elements, map values, and pointees, and `globals` for statics. Standard library types such as `Vec`, `HashMap`, `Rc`, and `Option` are pretty-printed.
+- **Terminal UI.** `--tui` shows source, variables, stack, threads, breakpoints, output and a console in one screen, with single-key stepping, mouse support, search, and layouts from 60×16 up. See [Terminal UI](/docs/tui/).
 - **Machine and editor interfaces.** `--json` (batch or interactive JSON-lines), `ferros rpc` (JSON-RPC 2.0 on stdio), and `ferros dap` (Debug Adapter Protocol for [VS Code, Zed, and Neovim](/docs/editors/)).
 
 ## What it does not do yet
@@ -35,7 +36,6 @@ Everything below is covered by automated tests, most of which debug real process
 - No support for Intel Macs, Linux, or Windows.
 - No understanding of ownership, lifetimes, or the compiler's MIR. Those are long-term goals.
 - No async-aware debugging. That is Phase 4 on the [roadmap](/docs/roadmap/).
-- No terminal UI. One is planned in `crates/ferros/src/tui/`.
 
 ## How Ferros differs from other debuggers
 

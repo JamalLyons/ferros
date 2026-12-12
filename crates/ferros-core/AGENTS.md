@@ -15,6 +15,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `conditions.rs`: judging a breakpoint hit: hit conditions, value conditions and logpoints (`LogpointMessage`).
 - `stepping.rs`: step-over of software breakpoints.
 - `line_stepping.rs`: source-line step over, into, and out.
+- `inline_exit.rs`: `step_out` of an inlined frame: the frame it leaves and when it has left.
 - `location.rs`: `BreakpointLocation` to sites in the main executable and loaded libraries with debug info.
 - `stack.rs`: `Session::stack_trace_with_registers`.
 - `frames.rs`: selected frame (`Session::select_frame`, `Session::select_frame_at`).

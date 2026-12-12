@@ -19,6 +19,7 @@
 use std::ops::Range;
 
 use super::exits::{ExitHooks, ExitStep, SiteOwner};
+use super::inline_exit::FrameKey;
 use super::stepping::Refusal;
 use super::{Session, SessionState, SourcePosition};
 use crate::backend::{ResumeRequest, StopEvent, ThreadAction};
@@ -56,6 +57,9 @@ pub(super) struct LinePlan
     /// physical function) first. A step that reaches a pc with an inlined frame past these
     /// has entered an inlined call (issue #923).
     inline_chain: Vec<String>,
+    /// For a `step_out` of an inlined frame: that frame and its callers, outermost first.
+    /// The step runs over calls until the frame is no longer at the pc (issue #935).
+    inline_exit: Option<Vec<FrameKey>>,
     /// Whether other threads stay suspended while the thread runs to a return trap
     /// ([`Session::set_scheduler_locking`]), fixed when the step starts.
     lock_peers: bool,
@@ -201,8 +205,16 @@ impl Session
     }
 
     /// Run the selected thread to its caller, using the caller's SP to distinguish
-    /// recursive invocations of the same return address. Inside an inlined frame this
-    /// returns to the physical caller, past the inlined function's own caller.
+    /// recursive invocations of the same return address.
+    ///
+    /// When the [selected frame](Self::selected_frame) is an inlined frame at the pc, the
+    /// step instead leaves that inlined call: it steps the thread, running over calls as
+    /// [`step_over`](Self::step_over) does, until that frame is no longer among the
+    /// logical frames at the pc, and stops there, in its (possibly inlined) caller, on the
+    /// rest of the call's line or after it (issue #935). When that caller is itself
+    /// inlined, [`inline_step_position`](Self::inline_step_position) names it. Known limit:
+    /// an inlined frame is recognised by its function and its callers' call sites, so two
+    /// inlined calls of the same function from one source line run as one.
     ///
     /// Other threads run meanwhile, as while [`step_over`](Self::step_over) runs over a
     /// call, unless [`set_scheduler_locking`](Self::set_scheduler_locking) is on.
@@ -288,11 +300,20 @@ impl Session
             } else {
                 Vec::new()
             },
+            inline_exit: None,
             lock_peers: self.scheduler_locking,
             exits: None,
             cleanup_pending: false,
         };
-        let result = if mode == Mode::Out {
+        let result = if mode == Mode::Out
+            && let Some(exit) = self.selected_inline_exit(thread, registers.pc)
+        {
+            tracing::debug!(depth = exit.len(), function = %exit[exit.len() - 1].function, "step out of an inlined frame");
+            plan.mode = Mode::Over;
+            plan.ranges.clear();
+            plan.inline_exit = Some(exit);
+            self.advance_line(&mut plan)
+        } else if mode == Mode::Out {
             let frames = self.stack_trace_for(thread, 32)?;
             let mut physical = frames.iter().filter(|frame| !frame.is_inlined());
             let current = physical.next();
@@ -345,7 +366,7 @@ impl Session
             .collect()
     }
 
-    fn inline_frames_at(&mut self, pc: Address) -> Vec<crate::symbols::SymbolFrame>
+    pub(super) fn inline_frames_at(&mut self, pc: Address) -> Vec<crate::symbols::SymbolFrame>
     {
         match self.symbolicate(pc) {
             Ok(Some(symbolication)) => symbolication.frames,
@@ -400,7 +421,7 @@ impl Session
     #[tracing::instrument(level = "trace", skip_all)]
     fn advance_line(&mut self, plan: &mut LinePlan) -> Result<()>
     {
-        if plan.position.line.is_none() {
+        if plan.position.line.is_none() && plan.inline_exit.is_none() {
             return self.step_instruction(plan.thread);
         }
         let registers = self.backend.read_registers(plan.thread)?;
@@ -848,6 +869,15 @@ impl Session
                 self.run_line_to(plan, return_pc, sp)?;
                 return Ok(None);
             }
+        }
+        if let Some(exit) = plan.inline_exit.take() {
+            if self.in_inline_frame(&exit, registers.pc) || self.in_caller_without_line(&exit, registers.pc) {
+                plan.inline_exit = Some(exit);
+                self.advance_line(plan)?;
+                return Ok(None);
+            }
+            self.left_inline_frame(plan.thread, &exit, registers.pc);
+            return Ok(Some(StopEvent::SingleStep { thread: plan.thread }));
         }
         if plan.mode == Mode::Into
             && plan.prologue_end.is_none()

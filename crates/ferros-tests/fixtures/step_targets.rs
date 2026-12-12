@@ -23,6 +23,11 @@
 //! `demangle` calls `rustc_demangle::demangle`, a dependency's function with line
 //! information under Cargo's registry checkout (marker `call_dependency`, next line
 //! `after_dependency`): `step` enters it unless the step filter is `deps` (issue #807).
+//!
+//! `boost` calls the `#[inline(always)]` `scale` (marker `call_scale`, line in the inlined
+//! callee `in_scale`, next line `after_scale`). Its overflow-checked arithmetic leaves, in
+//! a debug build, code without a source line in `boost` right after the inlined body:
+//! `finish` from `scale` steps on to a line of `boost` (issue #935).
 
 trait Bump
 {
@@ -104,6 +109,21 @@ fn demangle(symbol: &str) -> usize
     std::hint::black_box(name.to_string().len()) // BREAK: after_dependency
 }
 
+#[expect(clippy::inline_always, reason = "the fixture needs an inlined frame in a debug build")]
+#[inline(always)]
+fn scale(value: u64, factor: u64) -> u64
+{
+    let scaled = value * factor; // BREAK: in_scale
+    scaled + 1
+}
+
+#[inline(never)]
+fn boost(value: u64) -> u64
+{
+    let boosted = scale(std::hint::black_box(value), 3); // BREAK: call_scale
+    std::hint::black_box(boosted) // BREAK: after_scale
+}
+
 fn main()
 {
     let mut open = Gate::<'<'>(1);
@@ -112,6 +132,7 @@ fn main()
     println!("step targets: {a} {b}");
     with_owner();
     describe("ferros");
+    boost(4);
     #[cfg(target_os = "macos")]
     demangle("_ZN6ferros4stepE");
 }

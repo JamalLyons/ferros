@@ -277,6 +277,127 @@ fn finish_returns_to_the_caller()
     });
 }
 
+/// Issue #935: `finish` stopped in the inlined `scaled` (frame 0 at its breakpoint, which
+/// selects it) stops back in `caller`, on the call's line or the next, instead of running
+/// on past `caller`'s return into `main`.
+#[test]
+fn finish_from_an_inlined_frame_stops_in_its_caller()
+{
+    harness::run(|t| {
+        let fixture = fixture!("inlined_calls");
+        let mut d = t.launch(&fixture);
+        let id = at(&mut d, &fixture, "in_scaled");
+        let site = d.breakpoint_hit().expect("logical hit").site.position;
+        d.select_frame_at(&site).expect("select the stop's frame");
+        let selected = d.selected_stack_frame().expect("selected frame");
+        assert!(selected.is_inlined(), "{selected:?}");
+        assert!(
+            selected
+                .symbol
+                .as_ref()
+                .is_some_and(|symbol| symbol.display_name().ends_with("::scaled")),
+            "{selected:?}"
+        );
+        d.delete_breakpoint(id).expect("remove starting breakpoint");
+
+        let thread = thread_before_step(&d);
+        d.step_out().expect("finish");
+        stepped(&mut d, thread);
+        let pc = d.read_registers().expect("registers").pc;
+        let position = d.source_position(pc).expect("position");
+        assert!(
+            position
+                .function
+                .as_ref()
+                .is_some_and(|function| function.ends_with("::caller")),
+            "{position:?}"
+        );
+        let lines = [fixture.marker_line("call_scaled"), fixture.marker_line("after_call")];
+        assert!(
+            position.line.is_some_and(|line| lines.contains(&line)),
+            "{position:?} not on {lines:?}"
+        );
+        let logical = d.stack_trace(8).expect("trace");
+        assert!(
+            !logical.iter().take_while(|frame| frame.is_inlined()).any(|frame| frame
+                .symbol
+                .as_ref()
+                .is_some_and(|symbol| symbol.display_name().ends_with("::scaled"))),
+            "still in scaled: {logical:?}"
+        );
+        assert!(d.address_traps().is_empty(), "private return breakpoint leaked");
+    });
+}
+
+/// Issue #935: after `step` enters the inline-only `always_inlined` (its frame selected,
+/// with `wrapping_add` possibly inlined in front of it), `finish` comes back to `main` on
+/// the call's line or the next call's, not past `main`'s return.
+#[test]
+fn finish_after_stepping_into_an_inlined_call_returns_to_main()
+{
+    harness::run(|t| {
+        let fixture = fixture!("symbols");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_inlined_first");
+        let thread = thread_before_step(&d);
+        d.step_into().expect("step into always_inlined");
+        stepped(&mut d, thread);
+        let position = d.inline_step_position(thread).expect("the step entered an inlined call");
+        d.select_frame_at(&position).expect("select the stop's frame");
+
+        d.step_out().expect("finish");
+        stepped(&mut d, thread);
+        assert!(d.inline_step_position(thread).is_none(), "main is the physical caller");
+        let pc = d.read_registers().expect("registers").pc;
+        let back = d.source_position(pc).expect("position");
+        assert!(
+            back.function.as_ref().is_some_and(|function| function.ends_with("::main")),
+            "{back:?}"
+        );
+        let lines = [
+            fixture.marker_line("call_inlined_first"),
+            fixture.marker_line("call_inlined_second"),
+        ];
+        assert!(
+            back.line.is_some_and(|line| lines.contains(&line)),
+            "{back:?} not on {lines:?}"
+        );
+    });
+}
+
+/// Issue #935: in a debug build the code right after the inlined `scale` in `boost` has no
+/// source line (its overflow checks). `finish` from `scale` goes on to a line of `boost`
+/// instead of stopping where no line can be shown, or past `boost`'s return.
+#[test]
+fn finish_from_an_inlined_frame_stops_on_a_line_of_its_caller()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_scale");
+        let thread = thread_before_step(&d);
+        d.step_into().expect("step into scale");
+        stepped(&mut d, thread);
+        let position = d.inline_step_position(thread).expect("the step entered an inlined call");
+        assert_eq!(position.line, Some(fixture.marker_line("in_scale")), "{position:?}");
+        d.select_frame_at(&position).expect("select the stop's frame");
+
+        d.step_out().expect("finish");
+        stepped(&mut d, thread);
+        let pc = d.read_registers().expect("registers").pc;
+        let back = d.source_position(pc).expect("position");
+        assert!(
+            back.function.as_ref().is_some_and(|function| function.ends_with("::boost")),
+            "{back:?}"
+        );
+        let lines = [fixture.marker_line("call_scale"), fixture.marker_line("after_scale")];
+        assert!(
+            back.line.is_some_and(|line| lines.contains(&line)),
+            "{back:?} not on {lines:?}"
+        );
+    });
+}
+
 /// A call line has a line-table statement before the call and another after it returns
 /// (issue #580); its breakpoint has one site, at the first (issue #766). After `step` into
 /// the callee and `finish` back, `next` reaches the following line.

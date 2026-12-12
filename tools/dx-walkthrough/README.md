@@ -63,7 +63,7 @@ The target is `--app <bundle-id>`, else `$DX_APP`, else `dev.zed.Zed`. `key`, `t
 
 ## Walking the TUI
 
-Section 10 of the checklist runs workflows U1-U8 from [docs/guide/tui.mdx](../../docs/guide/tui.mdx) in one terminal, then checks M1-M11 in each terminal of the matrix: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, Alacritty, the VS Code integrated terminal, and tmux 3.x inside two of them. Install the ones missing with Homebrew (`brew install --cask iterm2 ghostty kitty wezterm alacritty`, `brew install tmux`). Type the keys by hand: the matrix tests what each terminal sends for a real keystroke (F-keys, `Shift-F11`, `Ctrl-Z`), so a synthetic event is no evidence. `dx-drive shot` still captures a terminal window for the results, by bundle id:
+Section 10 of the checklist runs workflows U1-U8 from [docs/guide/tui.mdx](../../docs/guide/tui.mdx) in one terminal, then checks M1-M11 in each terminal of the matrix: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, Alacritty, the VS Code integrated terminal, and tmux 3.x inside two of them. Install the ones missing with Homebrew (`brew install --cask iterm2 ghostty kitty wezterm`, `brew install tmux`). The Alacritty cask is disabled (it fails Gatekeeper, `brew info --cask alacritty`): install it from [alacritty.org](https://alacritty.org) or mark its column `n/a` with that reason. Type the keys by hand: the matrix tests what each terminal sends for a real keystroke (F-keys, `Shift-F11`, `Ctrl-Z`), so a synthetic event is no evidence. `dx-drive shot` still captures a terminal window for the results, by bundle id:
 
 | Terminal | Bundle id |
 |---|---|

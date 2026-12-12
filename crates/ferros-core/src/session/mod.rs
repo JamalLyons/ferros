@@ -82,6 +82,7 @@ mod exits;
 mod frames;
 mod image_loads;
 mod images;
+mod inline_exit;
 mod lifecycle;
 mod line_stepping;
 mod location;
@@ -123,7 +124,8 @@ pub enum SessionState
     Exited,
 }
 
-/// The inlined call a `step_into` stopped in: the stop it was reported by and the
+/// The inlined frame a source step stopped in (a `step_into` entering an inlined call, or
+/// a `step_out` of one back to an inlined caller): the stop it was reported by and the
 /// inlined frame's position.
 struct InlineStep
 {

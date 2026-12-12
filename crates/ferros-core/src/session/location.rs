@@ -306,7 +306,9 @@ impl Session
 
     /// The position of the inlined call that the source step reported by the current stop
     /// entered: [`step_into`](Self::step_into) on `thread` stopped at the first instruction
-    /// of an inlined frame, and this is that frame's function and line (issue #923).
+    /// of an inlined frame, and this is that frame's function and line (issue #923). A
+    /// [`step_out`](Self::step_out) of an inlined frame whose caller is inlined too names
+    /// that caller the same way (issue #935).
     /// [`source_position`](Self::source_position) of the same pc names the function the
     /// code is inlined into. `None` for any other stop, or once another stop or a resume
     /// has come since.

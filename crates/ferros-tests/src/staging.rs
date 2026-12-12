@@ -475,6 +475,7 @@ impl Staging
         }
     }
 
+    #[allow(clippy::mem_forget, reason = "disarming skips the cleanup `Drop` would run")]
     fn disarm(self)
     {
         std::mem::forget(self);

@@ -26,9 +26,11 @@
 //! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `keymap.rs` (global keys), `actions/run.rs` (run control: `c n s f i r q`), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `modal.rs` (the lost-program modal), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
 //! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).
 
-// Derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip
-// this lint (a known false positive; `ferros-protocol` allows it crate-wide for the same reason).
-#![allow(clippy::large_stack_arrays)]
+#![allow(
+    clippy::large_stack_arrays,
+    reason = "derived `Debug` and `PartialEq` on structs of many fields, and small arrays of `&str`, trip it (a known \
+              false positive)"
+)]
 
 mod actions;
 mod cmdline;

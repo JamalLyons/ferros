@@ -938,7 +938,7 @@ fn ids_belong_to_the_stop_their_read_saw()
         server.handle_frame(&serde_json::to_vec(&request).unwrap()).expect("serve");
     }
     assert!(server.debuggee.as_ref().unwrap().controller.status().unwrap().running);
-    let release = mock.clone();
+    let release = mock;
     server.after_status = Some(Box::new(move |controller| {
         release.hold_scripted_stops(0);
         let deadline = Instant::now() + Duration::from_secs(10);

@@ -193,8 +193,11 @@
 //! - [macOS Debugging Entitlements](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.debugger)
 
 #![cfg(target_os = "macos")]
-#![allow(unsafe_code)] // Required for raw Mach FFI
+#![allow(unsafe_code, reason = "required for raw Mach FFI")]
 #![warn(missing_docs)]
+// A debugger must not take its target down with it: return errors instead. Tests may
+// still unwrap and panic, since a failed test is the point.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::panic))]
 
 mod birth;
 pub(crate) mod constants;

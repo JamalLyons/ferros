@@ -246,7 +246,7 @@ fn mid_run_rebuild_retries_until_executable_and_dsym_match()
         let replacement_dsym = scratch.0.join("replacement.dSYM");
         copy_tree(&hello.dsym_path(), &replacement_dsym);
         let stale_dsym = scratch.0.join("stale.dSYM");
-        let dsym_for_thread = dsym.clone();
+        let dsym_for_thread = dsym;
 
         let updater = thread::spawn(move || {
             thread::sleep(Duration::from_millis(60));

@@ -198,7 +198,7 @@ impl OutputRing
             } else {
                 continue;
             }
-            let next = (!ended_with_newline).then(|| open.unwrap_or(self.next_seq_inner() - 1));
+            let next = (!ended_with_newline).then(|| open.unwrap_or_else(|| self.next_seq_inner() - 1));
             *self.open_mut(stream) = next;
         }
     }

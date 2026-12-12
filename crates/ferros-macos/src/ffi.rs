@@ -28,8 +28,10 @@
 //! - [Apple Mach Kernel Programming](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/KernelProgramming/Mach/Mach.html)
 //! - [Mach System Calls](https://developer.apple.com/documentation/kernel)
 
-// Allow doc comments in extern blocks - they're useful for developers even if rustdoc doesn't generate docs
-#![allow(unused_doc_comments)]
+#![allow(
+    unused_doc_comments,
+    reason = "doc comments in extern blocks help readers even though rustdoc skips them"
+)]
 
 use libc::{
     c_int, kern_return_t, mach_msg_type_number_t, mach_port_t, natural_t, thread_act_t, vm_address_t, vm_map_t, vm_offset_t,

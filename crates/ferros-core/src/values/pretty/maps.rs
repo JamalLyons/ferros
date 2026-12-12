@@ -723,7 +723,10 @@ impl Tree
         self.walk_entries(node, height, skip, limit, MAX_TREE_NODES, formatter, visitor)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "recursive walk threads its depth, bounds, and sinks through each call"
+    )]
     fn walk_entries(
         &self,
         node: Address,

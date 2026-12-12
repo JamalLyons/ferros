@@ -262,7 +262,7 @@ fn common_prefix<'a>(names: &[&'a str]) -> Option<&'a str>
             .char_indices()
             .zip(name.chars())
             .find(|((_, a), b)| a != b)
-            .map_or(len.min(name.len()), |((at, _), _)| at)
+            .map_or_else(|| len.min(name.len()), |((at, _), _)| at)
     });
     Some(&first[..len])
 }

@@ -1,6 +1,5 @@
 //! Task suspends, port release, and the ptrace attach/detach handshakes.
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl MacOSBackend

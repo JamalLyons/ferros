@@ -54,6 +54,16 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
 cargo = { level = "warn", priority = -2 }
 nursery = { level = "allow", priority = -1 }
 multiple_crate_versions = { level = "allow", priority = -1 }
+# Leftover debugging and stubs.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Every `#[allow]` names its reason.
+allow_attributes_without_reason = "warn"
+# Cheap correctness and allocation lints outside `pedantic`.
+mem_forget = "warn"
+or_fun_call = "warn"
+redundant_clone = "warn"
 
 # Cargo lints (Rust 1.100+): fail on dependencies no target uses.
 [lints.cargo]

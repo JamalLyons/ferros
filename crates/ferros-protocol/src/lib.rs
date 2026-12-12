@@ -64,10 +64,14 @@
 //! ```
 
 #![warn(missing_docs)]
+// A debugger must not take its target down with it: return errors instead. Tests may
+// still unwrap and panic, since a failed test is the point.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::panic))]
 #![forbid(unsafe_code)]
-// serde's `Deserialize` derive emits a `FIELDS: &[&str]` table per struct; a struct of
-// four or more fields trips this lint inside the macro expansion, not in code here.
-#![allow(clippy::large_stack_arrays)]
+#![allow(
+    clippy::large_stack_arrays,
+    reason = "serde's `Deserialize` derive emits a `FIELDS: &[&str]` table per struct, inside the macro expansion"
+)]
 
 pub mod breakpoint;
 pub mod dap;

@@ -1,6 +1,5 @@
 //! State checks, event delivery, and memory writes shared by the Backend impl.
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl MacOSBackend

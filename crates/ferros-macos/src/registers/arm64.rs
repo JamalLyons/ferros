@@ -137,7 +137,7 @@ fn fetch_arm64_gpr_state(thread: thread_act_t) -> BackendResult<ArmGprState64>
     let mut count: mach_msg_type_number_t = constants::ARM_THREAD_STATE64_COUNT;
     // SAFETY: `state` has length `ARM_THREAD_STATE64_COUNT` (`count` `natural_t` words)
     // and outlives the call; `thread_get_state` validates `thread` and returns a `kern_return_t`.
-    let result = unsafe { ffi::thread_get_state(thread, constants::ARM_THREAD_STATE64, state.as_mut_ptr(), &mut count) };
+    let result = unsafe { ffi::thread_get_state(thread, constants::ARM_THREAD_STATE64, state.as_mut_ptr(), &raw mut count) };
     if result != KERN_SUCCESS {
         return Err(mach_failure("thread_get_state(ARM_THREAD_STATE64)", result));
     }
@@ -314,8 +314,8 @@ fn fetch_arm64_neon_state(thread: thread_act_t) -> Result<Option<ArmNeonState64>
         ffi::thread_get_state(
             thread,
             constants::ARM_NEON_STATE64,
-            &mut state as *mut _ as *mut natural_t,
-            &mut count,
+            (&raw mut state).cast::<natural_t>(),
+            &raw mut count,
         )
     };
 

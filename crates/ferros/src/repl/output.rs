@@ -111,7 +111,7 @@ impl Text<'_>
     }
 
     /// `status: <state>`, then the last stop indented.
-    #[allow(clippy::unused_self)]
+    #[allow(clippy::unused_self, reason = "a method like its siblings in the renderer")]
     fn status(&self, text: &mut String, status: &Status)
     {
         let (head, detail) = match status.state {
@@ -843,7 +843,7 @@ mod tests
         let mut empty_message = Stop::new(StopReason::Panic);
         empty_message.thread_id = Some(9);
         empty_message.detail = Some(String::new());
-        empty_message.location = with_all.location.clone();
+        empty_message.location = with_all.location;
         assert_eq!(describe_stop(&empty_message), "stopped: panic at /w/panics.rs:14 (thread 9)");
 
         let mut bare = Stop::new(StopReason::Panic);

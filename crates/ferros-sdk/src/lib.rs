@@ -49,6 +49,9 @@
 //! shows how.
 
 #![warn(missing_docs)]
+// A debugger must not take its target down with it: return errors instead. Tests may
+// still unwrap and panic, since a failed test is the point.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::panic))]
 #![forbid(unsafe_code)]
 
 use std::io;

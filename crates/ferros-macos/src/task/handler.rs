@@ -1,6 +1,5 @@
 //! Taking the task port and installing or removing the exception handler.
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl MacOSBackend
@@ -39,7 +38,7 @@ impl MacOSBackend
             let result = if std::mem::take(&mut self.fail_task_for_pid) {
                 libc::KERN_FAILURE
             } else {
-                ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task)
+                ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &raw mut task)
             };
             #[cfg(not(any(test, feature = "test-util")))]
             let result = ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task);
@@ -77,7 +76,7 @@ impl MacOSBackend
             let mut thread_list: *mut thread_act_t = std::ptr::null_mut();
             let mut thread_count: mach_msg_type_number_t = 0;
 
-            let result = task_threads(task, &mut thread_list, &mut thread_count);
+            let result = task_threads(task, &raw mut thread_list, &raw mut thread_count);
             if result != KERN_SUCCESS || thread_count == 0 {
                 threads::ThreadManager::deallocate_threads_array(thread_list, thread_count);
                 let _ = ffi::mach_port_deallocate(mach_task_self(), task);
@@ -158,7 +157,7 @@ impl MacOSBackend
         unsafe {
             let self_task = mach_task_self();
             let mut port: mach_port_t = MACH_PORT_NULL;
-            let mut kr = mach_port_allocate(self_task, MACH_PORT_RIGHT_RECEIVE, &mut port);
+            let mut kr = mach_port_allocate(self_task, MACH_PORT_RIGHT_RECEIVE, &raw mut port);
             if kr != KERN_SUCCESS {
                 return Err(mach_error(kr, "mach_port_allocate").into());
             }

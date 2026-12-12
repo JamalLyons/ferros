@@ -1,6 +1,5 @@
 //! Mapping a Mach exception to a portable stop event.
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// Get the thread state flavor for the given architecture.
@@ -104,7 +103,6 @@ pub(crate) const EXC_ARM_BREAKPOINT: i64 = 1;
 #[cfg(test)]
 mod tests
 {
-    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     const THREAD: u64 = 0x1403;

@@ -20,10 +20,9 @@ fn stop(session: &mut Session) -> StopEvent
 fn function(session: &mut Session) -> String
 {
     let frames = session.stack_trace(64).expect("trace");
-    frames[0]
-        .symbol
-        .as_ref()
-        .map_or_else(String::new, |symbol| symbol.demangled().unwrap_or(symbol.raw()).to_owned())
+    frames[0].symbol.as_ref().map_or_else(String::new, |symbol| {
+        symbol.demangled().unwrap_or_else(|| symbol.raw()).to_owned()
+    })
 }
 
 /// After the step, the thread is in `main` and the program finishes from there.

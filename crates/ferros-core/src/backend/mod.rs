@@ -115,6 +115,7 @@
 
 mod capture;
 #[cfg(any(test, feature = "test-util"))]
+#[allow(clippy::panic, reason = "a malformed test script is a test bug, so the mock panics")]
 pub mod mock;
 #[cfg(feature = "record")]
 pub mod record;

@@ -1,6 +1,5 @@
 //! Per-thread resume actions and the newborn-thread (birth) policy.
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl MacOSBackend

@@ -615,7 +615,9 @@ impl Interactive
             // The first prompt follows the banner; nothing was echoed.
             return reply;
         }
-        reply.split_once('\n').map_or(reply.clone(), |(_, rest)| rest.to_owned())
+        reply
+            .split_once('\n')
+            .map_or_else(|| reply.clone(), |(_, rest)| rest.to_owned())
     }
 
     /// Wait up to `timeout` for `needle` to appear on stdout after the last prompt.

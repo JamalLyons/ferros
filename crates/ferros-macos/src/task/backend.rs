@@ -1,6 +1,5 @@
 //! The [`Backend`] implementation and teardown on drop.
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl Backend for MacOSBackend
@@ -616,7 +615,7 @@ impl Backend for MacOSBackend
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         self.require_stopped("read_registers")?;
-        #[allow(unused_mut)]
+        #[allow(unused_mut, reason = "only the `test-util` fault injection reassigns it")]
         let mut port = self.thread_port(thread)?;
         #[cfg(any(test, feature = "test-util"))]
         if self.fail_register_read.swap(false, Ordering::Relaxed) {

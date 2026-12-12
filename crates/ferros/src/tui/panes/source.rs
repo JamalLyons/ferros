@@ -421,7 +421,7 @@ impl Pane for SourcePane
         let lines = self
             .cache
             .get(&Self::resolve(model, &place.file))
-            .map_or(self.cursor.get().max(1), |file| file.len().max(1));
+            .map_or_else(|| self.cursor.get().max(1), |file| file.len().max(1));
         let page = u32::from(self.height.get().saturating_sub(1).max(1));
         let cursor = self.cursor.get().clamp(1, lines);
         let moved = match key.code {

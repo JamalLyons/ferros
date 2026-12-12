@@ -182,7 +182,7 @@ fn pending_line_breakpoint_resolves_in_the_main_executable_listed_after_a_librar
         .with_region(EXECUTABLE, "r-x", executable)
         .with_image(listed_image(&library_path, LIBRARY, ImageRole::Library))
         .with_image(listed_image(&executable_path, EXECUTABLE, ImageRole::MainExecutable));
-    let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let mut session = Session::new(Box::new(mock), MockObjectFormat::shared());
 
     let id = session
         .set_breakpoint(BreakpointLocation::Line {
@@ -233,7 +233,7 @@ fn two_images_marked_main_executable_are_reported()
         .with_region(SECOND, "r-x", second)
         .with_image(listed_image(&first_path, FIRST, ImageRole::MainExecutable))
         .with_image(listed_image(&second_path, SECOND, ImageRole::MainExecutable));
-    let mut session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let mut session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let location = BreakpointLocation::Line {
         file: "main.rs".into(),
         line: 3,

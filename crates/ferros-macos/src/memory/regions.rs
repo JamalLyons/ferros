@@ -65,11 +65,11 @@ pub fn get_memory_regions(task: mach_port_t) -> Result<Vec<MemoryRegion>>
 
             let result = mach_vm_region_recurse(
                 task as vm_map_t,
-                &mut address,
-                &mut size,
-                &mut depth,
-                &mut info as *mut _ as vm_region_recurse_info_t,
-                &mut info_count,
+                &raw mut address,
+                &raw mut size,
+                &raw mut depth,
+                &raw mut info as vm_region_recurse_info_t,
+                &raw mut info_count,
             );
 
             if result == libc::KERN_INVALID_ADDRESS {
@@ -207,11 +207,11 @@ pub(super) fn region_for_address(task: mach_port_t, addr: Address) -> Result<Opt
 
             let result = mach_vm_region_recurse(
                 task as vm_map_t,
-                &mut target,
-                &mut size,
-                &mut depth,
-                &mut info as *mut _ as vm_region_recurse_info_t,
-                &mut info_count,
+                &raw mut target,
+                &raw mut size,
+                &raw mut depth,
+                &raw mut info as vm_region_recurse_info_t,
+                &raw mut info_count,
             );
 
             if result == libc::KERN_INVALID_ADDRESS {

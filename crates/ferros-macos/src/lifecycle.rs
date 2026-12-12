@@ -28,7 +28,7 @@ pub(crate) fn task_is_dead(task: mach_port_t) -> bool
 {
     let mut kind = 0;
     // SAFETY: `kind` is writable and `task` belongs to this process's IPC space.
-    let kr = unsafe { crate::ffi::mach_port_type(mach2::traps::mach_task_self(), task, &mut kind) };
+    let kr = unsafe { crate::ffi::mach_port_type(mach2::traps::mach_task_self(), task, &raw mut kind) };
     kr != mach2::kern_return::KERN_SUCCESS || kind & (1 << (mach2::port::MACH_PORT_RIGHT_DEAD_NAME + 16)) != 0
 }
 
@@ -53,7 +53,7 @@ pub(crate) fn job_control_stop_has_taken_effect(pid: pid_t, task: mach_port_t) -
     let mut basic = mach_task_basic_info::default();
     let mut count = MACH_TASK_BASIC_INFO_COUNT;
     // SAFETY: `task` is the backend's retained task right; `basic` has `count` words.
-    let kr = unsafe { task_info(task, MACH_TASK_BASIC_INFO, (&raw mut basic).cast(), &mut count) };
+    let kr = unsafe { task_info(task, MACH_TASK_BASIC_INFO, (&raw mut basic).cast(), &raw mut count) };
     kr == mach2::kern_return::KERN_SUCCESS && basic.suspend_count > 0
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn caught_signals(pid: pid_t) -> Option<u32>
             mib.as_mut_ptr(),
             4,
             buffer.as_mut_ptr().cast(),
-            &mut size,
+            &raw mut size,
             std::ptr::null_mut(),
             0,
         )
@@ -137,7 +137,7 @@ impl ExitWatcher
             udata: std::ptr::null_mut(),
         };
         // SAFETY: `change` is one initialized event; no output is requested.
-        if unsafe { libc::kevent(fd, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
+        if unsafe { libc::kevent(fd, &raw const change, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
             return Err(os_error("register process exit"));
         }
         let (cancel, cancellation) = mpsc::channel();
@@ -205,7 +205,7 @@ fn watch(
             tv_nsec: 20_000_000,
         };
         // SAFETY: one writable event and a valid timeout outlive the call.
-        let count = unsafe { libc::kevent(queue.as_raw_fd(), std::ptr::null(), 0, &mut event, 1, &timeout) };
+        let count = unsafe { libc::kevent(queue.as_raw_fd(), std::ptr::null(), 0, &raw mut event, 1, &raw const timeout) };
         if count < 0 {
             if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
                 continue;
@@ -238,7 +238,7 @@ fn watch(
         loop {
             let mut status = 0;
             // SAFETY: pid is our child/tracee; status is writable. WNOHANG never blocks.
-            let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+            let result = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
             if result == pid && (libc::WIFEXITED(status) || libc::WIFSIGNALED(status)) {
                 let stop = if libc::WIFEXITED(status) {
                     StopEvent::Exited {

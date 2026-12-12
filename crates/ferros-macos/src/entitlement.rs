@@ -83,7 +83,7 @@ fn has_debugger_entitlement() -> bool
             return false;
         }
         let mut error: CFErrorRef = std::ptr::null_mut();
-        let value = SecTaskCopyValueForEntitlement(task, key, &mut error);
+        let value = SecTaskCopyValueForEntitlement(task, key, &raw mut error);
         let granted = !value.is_null() && CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue(value) != 0;
         if !value.is_null() {
             CFRelease(value);

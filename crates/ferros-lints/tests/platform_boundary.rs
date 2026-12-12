@@ -1873,7 +1873,7 @@ fn core_names(text: &str) -> BTreeSet<String>
         if let Some(name) = segments
             .iter()
             .find(|segment| segment.chars().next().is_some_and(char::is_uppercase))
-            .or(segments.last())
+            .or_else(|| segments.last())
         {
             names.insert((*name).to_owned());
         }

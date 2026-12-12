@@ -171,7 +171,7 @@ fn read_overwrite(task: mach_port_t, cursor: u64, dst: &mut [u8]) -> (libc::kern
             cursor,
             dst.len() as mach_vm_size_t,
             dst.as_mut_ptr() as mach_vm_address_t,
-            &mut actual,
+            &raw mut actual,
         )
     };
     (result, actual)

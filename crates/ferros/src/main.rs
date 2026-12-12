@@ -175,9 +175,10 @@ struct Streams
 }
 
 /// Commands to run instead of reading them interactively.
-// The derived `Args` code builds arrays of `&str` that trip this lint (a known false positive;
-// `tui/mod.rs` and `ferros-protocol` allow it for the same reason).
-#[allow(clippy::large_stack_arrays)]
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "the derived `Args` code builds arrays of `&str` (a known false positive)"
+)]
 #[expect(clippy::struct_excessive_bools, reason = "independent command-line flags, one field each")]
 #[derive(Args, Debug)]
 struct Script

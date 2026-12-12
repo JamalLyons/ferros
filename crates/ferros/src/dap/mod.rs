@@ -454,7 +454,7 @@ impl Server
         }
         match StoppedEventBody::from_stop(stop) {
             Some(mut body) => {
-                body.thread_id = body.thread_id.or(self.focus_thread.map(thread_id));
+                body.thread_id = body.thread_id.or_else(|| self.focus_thread.map(thread_id));
                 body.hit_breakpoint_ids = hit.map(|id| vec![id]);
                 body.description = description;
                 self.send_event("stopped", Some(body))

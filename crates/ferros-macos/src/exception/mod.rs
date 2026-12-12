@@ -281,13 +281,10 @@ pub(crate) use fault_injector_noop::ReplyFaultInjector;
 pub(crate) use messages::SavedExceptionPorts;
 #[cfg(any(test, feature = "test-util"))]
 pub(crate) use messages::get_exception_ports;
-#[allow(clippy::wildcard_imports)]
 use messages::*;
 pub(crate) use messages::{ExceptionLoopCommand, HeldException, RequeuedSignal, wake_loop};
 #[cfg(target_os = "macos")]
 pub(crate) use run::{answer_held_exceptions, release_held_exceptions, run_exception_loop};
-#[allow(clippy::wildcard_imports)]
 use stops::*;
 pub use suspend::SUSPEND_RETRY_BUDGET;
-#[allow(clippy::wildcard_imports)]
 use suspend::*;

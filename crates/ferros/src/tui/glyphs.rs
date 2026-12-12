@@ -5,6 +5,7 @@
 //! `* ? @ o - > v > :` and box drawing to `+-|`. [`Glyphs::choose`] picks the set from
 //! `--ascii` and `FERROS_ASCII`.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 
 use ratatui::symbols::border;
@@ -53,6 +54,10 @@ pub struct Glyphs
     pub exited: &'static str,
     /// Between a width and a height (`60×16`).
     pub times: &'static str,
+    /// The up arrow key in key labels (`↑↓/jk`), and rows above in the help overlay footer.
+    pub up: &'static str,
+    /// The down arrow key in key labels, and rows below in the help overlay footer.
+    pub down: &'static str,
     /// The status bar's spinner frames, shown in turn while a request is slow.
     pub spinner: &'static [&'static str],
     /// The border of an unfocused pane.
@@ -83,6 +88,8 @@ pub const UNICODE: Glyphs = Glyphs {
     running: "▶",
     exited: "□",
     times: "×",
+    up: "↑",
+    down: "↓",
     spinner: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
     border: border::PLAIN,
     focused_border: border::THICK,
@@ -111,6 +118,8 @@ pub const ASCII: Glyphs = Glyphs {
     running: ">",
     exited: "-",
     times: "x",
+    up: "^",
+    down: "v",
     spinner: &["|", "/", "-", "\\"],
     border: ASCII_BORDER,
     focused_border: border::Set {
@@ -147,6 +156,17 @@ impl Glyphs
     {
         let from_env = env.is_some_and(|value| !value.is_empty() && value != "0");
         Self::select(flag || from_env)
+    }
+
+    /// A key label (`↑↓/jk`) in this set: the arrow keys as [`Glyphs::up`] and
+    /// [`Glyphs::down`]. Key tables are written with the Unicode arrows.
+    #[must_use]
+    pub fn keys(&self, label: &'static str) -> Cow<'static, str>
+    {
+        if *self == UNICODE || label.is_ascii() {
+            return Cow::Borrowed(label);
+        }
+        Cow::Owned(label.replace(UNICODE.up, self.up).replace(UNICODE.down, self.down))
     }
 
     /// [`Glyphs::choose`] with this process's `FERROS_ASCII`.
@@ -186,6 +206,8 @@ mod tests
             glyphs.running,
             glyphs.exited,
             glyphs.times,
+            glyphs.up,
+            glyphs.down,
         ];
         let borders = [glyphs.border, glyphs.focused_border].into_iter().flat_map(|set| {
             [
@@ -265,6 +287,14 @@ mod tests
         assert_eq!(ascii.concat(), "*?@o->v>:");
         assert_eq!(Glyphs::select(true), &ASCII);
         assert_eq!(Glyphs::select(false), &UNICODE);
+    }
+
+    #[test]
+    fn key_labels_use_the_sets_arrows()
+    {
+        assert_eq!(UNICODE.keys("↑↓/jk"), "↑↓/jk");
+        assert_eq!(ASCII.keys("↑↓/jk"), "^v/jk");
+        assert_eq!(ASCII.keys("g/G"), "g/G");
     }
 
     #[test]

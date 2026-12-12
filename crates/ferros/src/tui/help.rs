@@ -142,11 +142,11 @@ impl HelpOverlay
         let theme = help.theme;
         let mut footer = String::from(" ");
         if scroll > 0 {
-            let _ = write!(footer, "↑{scroll} ");
+            let _ = write!(footer, "{}{scroll} ", help.glyphs.up);
         }
         let below = max_scroll - scroll;
         if below > 0 {
-            let _ = write!(footer, "↓{below} ");
+            let _ = write!(footer, "{}{below} ", help.glyphs.down);
         }
         footer.push_str("Esc closes ");
         let block = Block::bordered()
@@ -188,7 +188,7 @@ struct Section
 
 impl Section
 {
-    fn new(title: &str, entries: impl IntoIterator<Item = Help>, theme: Theme) -> Option<Self>
+    fn new(title: &str, entries: impl IntoIterator<Item = Help>, theme: Theme, glyphs: &Glyphs) -> Option<Self>
     {
         let entries: Vec<Help> = entries.into_iter().collect();
         if entries.is_empty() {
@@ -205,7 +205,7 @@ impl Section
             rows.push((
                 vec![
                     Span::raw(" "),
-                    Span::styled(keys, theme.style(Role::Focus)),
+                    Span::styled(glyphs.keys(keys), theme.style(Role::Focus)),
                     Span::raw(format!("{pad}  ")),
                     Span::raw(action),
                 ],
@@ -243,18 +243,19 @@ impl Content<'_>
 
     fn sections(&self) -> Vec<Section>
     {
-        let theme = self.theme;
-        let pane = Section::new(self.pane.title(), self.pane_help.iter().copied(), theme);
+        let (theme, glyphs) = (self.theme, self.glyphs);
+        let pane = Section::new(self.pane.title(), self.pane_help.iter().copied(), theme, glyphs);
         let globals = keymap::SECTIONS.iter().filter_map(|section| {
             Section::new(
                 section.title,
                 section.actions.iter().map(|&action| keymap::help(action)),
                 theme,
+                glyphs,
             )
         });
         let commands = self
             .commands
-            .then(|| Section::new("Commands", commands::OVERLAY.iter().copied(), theme))
+            .then(|| Section::new("Commands", commands::OVERLAY.iter().copied(), theme, glyphs))
             .flatten();
         pane.into_iter().chain(globals).chain(commands).collect()
     }
@@ -365,6 +366,8 @@ pub struct Hints<'a>
     pub pane_help: &'a [Help],
     /// Role to style.
     pub theme: Theme,
+    /// The glyph set: key labels draw the arrow keys with it.
+    pub glyphs: &'static Glyphs,
 }
 
 /// How much a hint is worth keeping when the line is cut: lower stays longer.
@@ -457,7 +460,7 @@ impl Hints<'_>
         let mut spans = Vec::new();
         for ((Help { keys, action }, _), _) in items.iter().zip(kept).filter(|(_, kept)| *kept) {
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(*keys, self.theme.style(Role::Focus)));
+            spans.push(Span::styled(self.glyphs.keys(keys), self.theme.style(Role::Focus)));
             spans.push(Span::styled(format!(" {action} "), self.theme.style(Role::Dim)));
         }
         Line::from(spans)

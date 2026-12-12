@@ -116,6 +116,41 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
         </div>
       </section>
 
+      <section class="demo" aria-labelledby="demo-h">
+        <div class="head">
+          <h2 id="demo-h">A full-screen debugger in your terminal</h2>
+          <p>
+            <code>ferros launch --tui</code> puts source, variables, the stack, threads, breakpoints and the
+            program's output on one screen. Here it debugs a multithreaded program from entry to the panic.{' '}
+            <a href="/docs/tui/">Terminal UI guide</a>
+          </p>
+        </div>
+        <figure class="term demo-video">
+          <video
+            src="/demo.webm"
+            poster="/demo-poster.jpg"
+            width="1266"
+            height="706"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            preload="metadata"
+            aria-label="The Ferros terminal UI debugging a multithreaded Rust program: it stops at entry, sets a line breakpoint, a logpoint and a pending breakpoint in a library that loads later, steps into an inlined function and back out, stops in a rayon worker on a conditional breakpoint, expands order.items[2].qty to -3 in the variables tree, and catches the panic that bad quantity causes."
+          ></video>
+          <figcaption>Recorded with <code>just demo</code> from a VHS tape in the repository.</figcaption>
+        </figure>
+        <script is:inline>
+          // Autoplay ignores prefers-reduced-motion; stop it here and leave the controls.
+          if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            const v = document.querySelector('.demo-video video');
+            v.removeAttribute('autoplay');
+            v.pause();
+          }
+        </script>
+      </section>
+
       <section class="stack" aria-labelledby="stack-h">
         <h2 id="stack-h">The whole stack, in one repo</h2>
         <ol class="layers">

@@ -60,4 +60,12 @@ just demo bless    # after a deliberate TUI or tape change: rewrite demo.golden.
 
 The tape waits on the screen (`Wait+Screen /STOPPED +breakpoint 3 /`), never on time; its `Sleep`s only pace the video. The order of the logpoint lines in Output depends on rayon's scheduling, so the tape ends on a screen without them.
 
-What it shows: a `file:line` breakpoint on the parallel batch, a logpoint on every order total, a pending breakpoint in the `dlopen`'ed plugin; `n` over `par_iter().sum()` with the logpoints streaming into Output; the plugin breakpoint resolving and stopping; a conditional breakpoint (`if order.id == 1042`) in a rayon worker; `:expand order.items[2].qty` through `order: &Order`; catch panic; and a clean quit. The design storyboard's step into the `#[inline(always)]` `apply_discount` is left out until the engine stops there (#923).
+What it shows: a `file:line` breakpoint on the parallel batch, a logpoint on every order total, a pending breakpoint in the `dlopen`'ed plugin; a step into the `#[inline(always)]` `apply_discount` on one order and a finish back out; the logpoints streaming into Output; the plugin breakpoint resolving and stopping; a conditional breakpoint (`if order.id == 1042`) in a rayon worker; `:expand order.items[2].qty` through `order: &Order`; catch panic; and a clean quit.
+
+The published copies are `assets/demo.gif` (the root README) and `website/public/demo.webm` with its poster `website/public/demo-poster.jpg` (the website landing page). After a re-render, copy them over:
+
+```sh
+cp target/demo/demo.gif assets/demo.gif
+cp target/demo/demo.webm website/public/demo.webm
+ffmpeg -y -sseof -6 -i target/demo/demo.webm -frames:v 1 -q:v 3 website/public/demo-poster.jpg
+```

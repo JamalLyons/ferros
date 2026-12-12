@@ -683,6 +683,46 @@ fn line_in_an_inlined_function_names_that_function()
     });
 }
 
+/// Issue #923: `break always_inlined` names a function that exists only as inlined copies
+/// (two calls in `main`). It resolves to the start of each copy instead of staying
+/// pending, every site names `always_inlined`, and the program stops at both calls in
+/// order, on `always_inlined`'s line.
+#[test]
+fn function_breakpoint_on_an_inline_only_function_stops_at_every_call()
+{
+    harness::run(|t| {
+        let fixture = fixture!("symbols");
+        let mut d = t.launch(&fixture);
+        let id = set(&mut d, function("always_inlined"));
+        let breakpoint = d.breakpoints().iter().find(|bp| bp.id == id).expect("breakpoint").clone();
+        assert!(breakpoint.pending.is_none(), "{breakpoint:?}");
+        let sites = sites(&d, id);
+        assert_eq!(sites.len(), 2, "one site per inlined call: {sites:?}");
+        let expected = qualified(&fixture, "always_inlined");
+        let line = fixture.marker_line("in_inlined");
+        for site in &sites {
+            assert_eq!(site.position.function.as_deref(), Some(expected.as_str()), "{site:?}");
+            assert_eq!(site.position.line, Some(line), "{site:?}");
+        }
+        for site in &sites {
+            let hit = continue_to_hit(&mut d);
+            assert_eq!(hit.id, id);
+            assert_eq!(&hit.site, site, "the calls run in address order");
+            d.select_frame_at(&hit.site.position).expect("select the hit's frame");
+            let frame = d.selected_stack_frame().expect("selected frame");
+            assert!(frame.is_inlined(), "{frame:?}");
+            assert_eq!(
+                frame.symbol.as_ref().map(ferros_core::SymbolName::display_name),
+                Some(expected.as_str())
+            );
+        }
+        d.delete_breakpoint(id).expect("delete");
+        d.resume().expect("resume to exit");
+        let end = d.wait(Some(STOP_TIMEOUT)).expect("wait").expect("exit");
+        assert!(matches!(end, StopEvent::Exited { code: 0 }), "{end:?}");
+    });
+}
+
 /// Iterations for a `loop_counter` that must outlive the test (10 ms each).
 const LONG_LOOP: &str = "100000";
 

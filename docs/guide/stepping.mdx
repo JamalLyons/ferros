@@ -22,6 +22,8 @@ Ferros has four stepping commands. Three work in source lines and one works in m
 
 `step` enters a call when the callee has line information, and stops after the callee's prologue, at its first line. A call into code without line information, such as a system library, is stepped over.
 
+A call the compiler inlined (an `#[inline(always)]` function, or any call an optimized build inlines) is entered too: `step` stops at the first instruction of the inlined body, and the stop line, `backtrace` and the TUI's Stack pane name the inlined function, marked `[inlined]`. `finish` from there returns past the inlined function's caller to the physical caller. `next` runs over an inlined call as over any other.
+
 Calls into the Rust standard library (`std`, `core` and `alloc`, including the helpers a `format!` or `Option::as_ref` expands to) are stepped over too, although the standard library ships line information. The step filter decides this; see below.
 
 ### The step filter: `step-filter`

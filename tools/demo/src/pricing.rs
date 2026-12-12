@@ -58,7 +58,7 @@ pub fn price_order(order: &Order, prices: &HashMap<String, Money>) -> Money
 
     let note = order.notes.as_deref().unwrap_or("-");
     let label = format!("order #{} ({} items, {note})", order.id, order.items.len());
-    let total = apply_discount(subtotal, &order.customer);
+    let total = apply_discount(subtotal, &order.customer); // apply discount
     black_box(&label);
     black_box(total); // order total
     total

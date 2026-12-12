@@ -52,6 +52,10 @@ pub(super) struct LinePlan
     call: Option<(Address, Address)>,
     prologue_end: Option<Address>,
     run_to: Option<RunTo>,
+    /// For `step_into`: the names of the logical frames at the starting pc, outermost (the
+    /// physical function) first. A step that reaches a pc with an inlined frame past these
+    /// has entered an inlined call (issue #923).
+    inline_chain: Vec<String>,
     /// Whether other threads stay suspended while the thread runs to a return trap
     /// ([`Session::set_scheduler_locking`]), fixed when the step starts.
     lock_peers: bool,
@@ -127,7 +131,8 @@ impl Session
     ///   outer `catch_unwind`) or by `longjmp`/`_longjmp`/`siglongjmp`, is caught where
     ///   that exit lands: a landing in the stepping frame or an outer one ends the step
     ///   there (reported as `SingleStep`, possibly at code without a source line).
-    /// - Inlined callees are stepped over, never entered.
+    /// - Inlined callees are stepped over, never entered ([`step_into`](Self::step_into)
+    ///   enters them).
     ///
     /// The selected thread's held signal is discarded once the step starts it; a
     /// deferred or failed start keeps it held. Peers keep their held signals.
@@ -163,7 +168,10 @@ impl Session
     /// Advance the selected thread into a call that has source information.
     ///
     /// Stops after the callee's prologue, found from the function whose code holds the
-    /// callee's first instruction (so trait methods and closures are entered too). Calls
+    /// callee's first instruction (so trait methods and closures are entered too). An
+    /// inlined call is entered too: the step stops at the first instruction of a frame
+    /// inlined past those of the starting pc, unless the step filter skips it, and
+    /// [`inline_step_position`](Self::inline_step_position) names that frame. Calls
     /// without line information, and calls the [`step_filter`](Self::step_filter) skips
     /// (the standard library's by default), are run to their return address. Other threads run
     /// only while a call is run to its return, with the same thread, stop reporting and
@@ -275,6 +283,11 @@ impl Session
             call: None,
             prologue_end: None,
             run_to: None,
+            inline_chain: if mode == Mode::Into {
+                self.inline_chain_at(registers.pc)
+            } else {
+                Vec::new()
+            },
             lock_peers: self.scheduler_locking,
             exits: None,
             cleanup_pending: false,
@@ -320,6 +333,60 @@ impl Session
     {
         self.step_filter
             .skips(FrameOrigin::classify(Some(&function.name), position.file.as_deref()))
+    }
+
+    /// The names of the logical frames at `pc`, outermost (the physical function) first.
+    fn inline_chain_at(&mut self, pc: Address) -> Vec<String>
+    {
+        self.inline_frames_at(pc)
+            .iter()
+            .rev()
+            .map(|frame| frame.symbol.display_name().to_owned())
+            .collect()
+    }
+
+    fn inline_frames_at(&mut self, pc: Address) -> Vec<crate::symbols::SymbolFrame>
+    {
+        match self.symbolicate(pc) {
+            Ok(Some(symbolication)) => symbolication.frames,
+            Ok(None) => Vec::new(),
+            Err(error) => {
+                tracing::debug!("no logical frames at {pc}: {error}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// The position of the inlined call a `step_into` at `pc` has entered: the outermost
+    /// frame at `pc` past the frames the step started in, when it has a source line and the
+    /// step filter does not skip it. `None` when the step is still in the starting frames
+    /// (or has left them for an outer one).
+    fn entered_inline_frame(&self, plan: &LinePlan, pc: Address) -> Option<SourcePosition>
+    {
+        if plan.inline_chain.is_empty() {
+            return None;
+        }
+        // The step is in the starting function's image, already loaded by `start_line_step`.
+        let frames = self.symbols.symbolicate(pc).map(|found| found.frames).unwrap_or_default();
+        let outermost_first: Vec<&crate::symbols::SymbolFrame> = frames.iter().rev().collect();
+        // The step must still be in the function it started in.
+        if outermost_first.first()?.symbol.display_name() != plan.inline_chain[0] {
+            return None;
+        }
+        let shared = outermost_first
+            .iter()
+            .zip(&plan.inline_chain)
+            .take_while(|(frame, name)| frame.symbol.display_name() == name.as_str())
+            .count();
+        // Back in the starting frame chain, or in an outer frame of it.
+        if shared == outermost_first.len() {
+            return None;
+        }
+        let entered = outermost_first[shared];
+        let position = super::location::frame_position(entered);
+        position.line?;
+        let origin = FrameOrigin::classify(Some(entered.symbol.display_name()), position.file.as_deref());
+        (!self.step_filter.skips(origin)).then_some(position)
     }
 
     fn line_ranges(&self, pc: Address) -> Vec<Range<Address>>
@@ -781,6 +848,18 @@ impl Session
                 self.run_line_to(plan, return_pc, sp)?;
                 return Ok(None);
             }
+        }
+        if plan.mode == Mode::Into
+            && plan.prologue_end.is_none()
+            && let Some(position) = self.entered_inline_frame(plan, registers.pc)
+        {
+            tracing::debug!(pc = %registers.pc, function = ?position.function, "entered an inlined call");
+            self.inline_step = Some(super::InlineStep {
+                generation: self.stop_generation,
+                thread: plan.thread,
+                position,
+            });
+            return Ok(Some(StopEvent::SingleStep { thread: plan.thread }));
         }
         if let Some(end) = plan.prologue_end {
             if registers.pc >= end {

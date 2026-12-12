@@ -193,6 +193,67 @@ fn step_enters_standard_library_callees_when_asked()
     });
 }
 
+/// Issue #923: `step` on a call of the inline-only `always_inlined` stops in the inlined
+/// frame, on its body's line, instead of running on to `main`'s next line. The stop names
+/// `always_inlined` (`inline_step_position`), which selects that inlined frame, and `next`
+/// from there comes back to `main`.
+#[test]
+fn step_enters_an_inlined_call()
+{
+    harness::run(|t| {
+        let fixture = fixture!("symbols");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_inlined_first");
+        let thread = thread_before_step(&d);
+        d.step_into().expect("step into always_inlined");
+        stepped(&mut d, thread);
+        let expected = "ferros_fixture_symbols::always_inlined";
+        let position = d.inline_step_position(thread).expect("the step entered an inlined call");
+        assert_eq!(position.function.as_deref(), Some(expected), "{position:?}");
+        assert_eq!(position.line, Some(fixture.marker_line("in_inlined")), "{position:?}");
+        // `wrapping_add`, inlined into `always_inlined`, can be frame 0 at the same pc; the
+        // stop's position selects `always_inlined`'s inlined frame.
+        let index = d.select_frame_at(&position).expect("select the stop's frame");
+        let frame = d.selected_stack_frame().expect("selected frame");
+        assert!(frame.is_inlined(), "{frame:?}");
+        assert_eq!(
+            frame.symbol.as_ref().map(ferros_core::SymbolName::display_name),
+            Some(expected),
+            "frame {index}"
+        );
+        assert_eq!(frame.location.and_then(|location| location.line), position.line);
+
+        d.step_over().expect("next");
+        stepped(&mut d, thread);
+        assert!(
+            d.inline_step_position(thread).is_none(),
+            "a step over reports no inlined entry"
+        );
+        let pc = d.read_registers().expect("registers").pc;
+        let back = d.source_position(pc).expect("position");
+        assert!(
+            back.function.as_ref().is_some_and(|function| function.ends_with("::main")),
+            "{back:?}"
+        );
+    });
+}
+
+/// Issue #923: `next` on the same call still runs over the inlined call.
+#[test]
+fn next_runs_over_an_inlined_call()
+{
+    harness::run(|t| {
+        let fixture = fixture!("symbols");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_inlined_first");
+        let thread = thread_before_step(&d);
+        d.step_over().expect("next");
+        stepped(&mut d, thread);
+        assert!(d.inline_step_position(thread).is_none());
+        assert_eq!(line(&mut d), fixture.marker_line("call_inlined_second"));
+    });
+}
+
 #[test]
 fn finish_returns_to_the_caller()
 {

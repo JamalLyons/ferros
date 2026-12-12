@@ -49,6 +49,8 @@ The address is a runtime address, written as `0x`-prefixed hex or decimal. It in
 
 A function or line can compile to more than one address: a generic function has one copy per instantiation, and inlined code is copied into each caller. One breakpoint covers all of them. It stops at each location and is listed, disabled, and deleted as one.
 
+A function that exists only as inlined copies (`#[inline(always)]`, with no out-of-line body) still takes a breakpoint by name: it stops at the start of each inlined call, in the inlined frame.
+
 `break` prints either a single location or a count followed by one line per location:
 
 ```text

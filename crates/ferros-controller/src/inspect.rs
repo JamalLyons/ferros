@@ -405,7 +405,11 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
             Ok(registers) => StopDetails {
                 breakpoint: None,
                 pc: Some(registers.pc),
-                position: session.source_position(registers.pc).unwrap_or_default(),
+                // A step into an inlined call names the inlined function (#923).
+                position: match session.inline_step_position(*thread) {
+                    Some(position) => position,
+                    None => session.source_position(registers.pc).unwrap_or_default(),
+                },
             },
             Err(_) => StopDetails::default(),
         },

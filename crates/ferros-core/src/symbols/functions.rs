@@ -2,10 +2,16 @@
 //!
 //! The index is built once per [`BinaryImage`], on the first lookup, from the concrete
 //! `DW_TAG_subprogram` DIEs of every compilation unit: those with code (`DW_AT_low_pc` and
-//! `DW_AT_high_pc`, or `DW_AT_ranges`) that are not declarations. Abstract-only DIEs
-//! (functions that exist only as inlined copies) have no code and are not indexed. A
-//! concrete DIE's name comes from its own attributes or, through
-//! `DW_AT_specification` / `DW_AT_abstract_origin`, from the DIE it refers to.
+//! `DW_AT_high_pc`, or `DW_AT_ranges`) that are not declarations. A concrete DIE's name
+//! comes from its own attributes or, through `DW_AT_specification` /
+//! `DW_AT_abstract_origin`, from the DIE it refers to.
+//!
+//! Abstract-only DIEs (functions that exist only as inlined copies) have no code of their
+//! own. Each of their inlined copies (`DW_TAG_inlined_subroutine` with code) is kept apart,
+//! named through its `DW_AT_abstract_origin`, and a name lookup falls back to these copies
+//! only when no concrete function matches (issue #923): `break` on an `#[inline(always)]`
+//! function then stops at the start of every inlined call. Copies never count as entries
+//! (`starts`), fragments or containing functions.
 //!
 //! # Names and paths
 //!
@@ -59,8 +65,8 @@
 //! # Map of this file
 //!
 //! - `---- FunctionAddress ----`: a lookup result.
-//! - `---- FunctionIndex ----`: built by `FunctionIndex::build` from `index_die`, `resolve_name`,
-//!   `function_code`, `entry_base`, and `after_prologue`.
+//! - `---- FunctionIndex ----`: built by `FunctionIndex::build` from `by_last_segment`, `index_die`,
+//!   `resolve_name`, `function_code`, `entry_base`, and `after_prologue`.
 //! - `---- Name normalization ----`: `normalized_path`, `normalize`, `normalize_type`, `split_top`, `strip_generics`.
 //! - `---- impl BinaryImage ----`: `function_name_at`, `function_index`, `function_addresses`, `function_containing`.
 //! - `---- Tests ----`: tests in `mod tests`.
@@ -103,6 +109,10 @@ pub struct FunctionAddress
     /// Runtime end (exclusive) of the address range that contains `entry` (for a split
     /// function, the end of the part that holds the entry only).
     pub end: Address,
+    /// Whether this is an inlined copy (`DW_TAG_inlined_subroutine`) of a function that no
+    /// concrete function of the query matched: `entry` and `after_prologue` are then both
+    /// the start of the copy's first range, and a stop there is in an inlined frame.
+    pub inlined: bool,
 }
 
 // ---- FunctionIndex ----
@@ -138,6 +148,10 @@ pub(crate) struct FunctionIndex
     /// Entry addresses shared by functions with distinct display names, before path deduplication.
     ambiguous_entries: BTreeSet<u64>,
     by_last: HashMap<String, Vec<usize>>,
+    /// Inlined copies with a path, by start, and their positions by last segment: searched
+    /// only when no concrete function matches a query.
+    inlined: Vec<FunctionEntry>,
+    inlined_by_last: HashMap<String, Vec<usize>>,
     /// Sorted, distinct entry addresses of every indexed function.
     starts: Vec<u64>,
     /// Every non-empty range of every concrete function, sorted and distinct.
@@ -166,6 +180,8 @@ impl FunctionIndex
         let mut names = HashMap::<usize, DieName>::new();
         // (own DIE offset, code) of every concrete subprogram.
         let mut concrete = Vec::<(usize, FunctionCode)>::new();
+        // (abstract origin offset, code) of every inlined copy with code.
+        let mut inlined_copies = Vec::<(usize, FunctionCode)>::new();
         let mut skipped = Vec::new();
         let mut units = dwarf.units();
         loop {
@@ -207,7 +223,16 @@ impl FunctionIndex
                 depth += delta;
                 scopes.truncate(usize::try_from(depth).unwrap_or(0));
                 let die_offset = base + entry.offset().0;
-                let scope_name = match index_die(dwarf, &unit, entry, base, &scopes, &mut names, &mut concrete) {
+                let scope_name = match index_die(
+                    dwarf,
+                    &unit,
+                    entry,
+                    base,
+                    &scopes,
+                    &mut names,
+                    &mut concrete,
+                    &mut inlined_copies,
+                ) {
                     Ok(scope_name) => scope_name,
                     Err(error) => {
                         // Only this entry is lost; its children still get a scope slot.
@@ -254,19 +279,32 @@ impl FunctionIndex
             .collect();
         functions.sort_by(|a, b| (a.entry, &a.path, &a.name).cmp(&(b.entry, &b.path, &b.name)));
         functions.dedup_by(|a, b| a.entry == b.entry && a.path == b.path);
-        let mut by_last = HashMap::<String, Vec<usize>>::new();
-        for (at, function) in functions.iter().enumerate() {
-            if let Some(last) = function.path.last() {
-                by_last.entry(last.clone()).or_default().push(at);
-            }
-        }
+        let by_last = by_last_segment(&functions);
         let mut starts: Vec<u64> = functions.iter().map(|function| function.entry).collect();
         starts.dedup();
+        let mut inlined: Vec<FunctionEntry> = inlined_copies
+            .into_iter()
+            .filter_map(|(origin, code)| {
+                let name = resolve_name(&names, origin)?;
+                let path = normalize(&name)?;
+                Some(FunctionEntry {
+                    name,
+                    path,
+                    entry: code.entry,
+                    end: code.end,
+                })
+            })
+            .collect();
+        inlined.sort_by(|a, b| (a.entry, &a.path, &a.name).cmp(&(b.entry, &b.path, &b.name)));
+        inlined.dedup_by(|a, b| a.entry == b.entry && a.path == b.path);
+        let inlined_by_last = by_last_segment(&inlined);
         Self {
             functions,
             by_address,
             ambiguous_entries,
             by_last,
+            inlined,
+            inlined_by_last,
             starts,
             fragments,
             skipped,
@@ -312,17 +350,38 @@ impl FunctionIndex
     }
 
     /// Every function matching `query` (see the module documentation), sorted by entry.
+    #[cfg(test)]
     fn lookup(&self, query: &str) -> Result<Vec<&FunctionEntry>, SourceLookupError>
+    {
+        self.lookup_inlined(query).map(|(matches, _)| matches)
+    }
+
+    /// As [`lookup`](Self::lookup), with whether the matches are inlined copies: the
+    /// concrete functions when any matches `query`, else the inlined copies.
+    fn lookup_inlined(&self, query: &str) -> Result<(Vec<&FunctionEntry>, bool), SourceLookupError>
+    {
+        match Self::lookup_in(&self.functions, &self.by_last, query) {
+            Err(SourceLookupError::UnknownFunction { .. }) if !self.inlined.is_empty() => {
+                Self::lookup_in(&self.inlined, &self.inlined_by_last, query).map(|matches| (matches, true))
+            }
+            found => found.map(|matches| (matches, false)),
+        }
+    }
+
+    fn lookup_in<'a>(
+        functions: &'a [FunctionEntry],
+        by_last: &HashMap<String, Vec<usize>>,
+        query: &str,
+    ) -> Result<Vec<&'a FunctionEntry>, SourceLookupError>
     {
         let invalid = || SourceLookupError::InvalidFunctionName { query: query.to_owned() };
         let wanted = normalize(query).ok_or_else(invalid)?;
         let last = wanted.last().ok_or_else(invalid)?;
-        let mut matches: Vec<&FunctionEntry> = self
-            .by_last
+        let mut matches: Vec<&FunctionEntry> = by_last
             .get(last)
             .into_iter()
             .flatten()
-            .map(|&at| &self.functions[at])
+            .map(|&at| &functions[at])
             .filter(|function| function.path.ends_with(&wanted))
             .collect();
         let paths: BTreeSet<&[String]> = matches.iter().map(|function| function.path.as_slice()).collect();
@@ -341,6 +400,18 @@ impl FunctionIndex
         matches.sort_by_key(|function| function.entry);
         Ok(matches)
     }
+}
+
+/// Positions in `functions` by the last segment of each path.
+fn by_last_segment(functions: &[FunctionEntry]) -> HashMap<String, Vec<usize>>
+{
+    let mut by_last = HashMap::<String, Vec<usize>>::new();
+    for (at, function) in functions.iter().enumerate() {
+        if let Some(last) = function.path.last() {
+            by_last.entry(last.clone()).or_default().push(at);
+        }
+    }
+    by_last
 }
 
 /// Load a unit as `gimli::Dwarf::unit` does, but without its line program (and without the
@@ -399,8 +470,10 @@ pub(super) fn unit_without_lines(dwarf: &OwnedDwarf, header: UnitHeader<OwnedRea
 }
 
 /// Record one DIE: a subprogram's names in `names` and, when it has code and is not a
-/// declaration, its offset and code in `concrete`. Returns the name the DIE gives to the
-/// scope of its children (`Some` for a namespace or a named type).
+/// declaration, its offset and code in `concrete`; an inlined subroutine with code, its
+/// abstract origin and code in `inlined`. Returns the name the DIE gives to the scope of
+/// its children (`Some` for a namespace or a named type).
+#[expect(clippy::too_many_arguments, reason = "one DIE's inputs and the three tables it adds to")]
 fn index_die(
     dwarf: &OwnedDwarf,
     unit: &Unit<OwnedReader>,
@@ -409,9 +482,18 @@ fn index_die(
     scopes: &[Option<String>],
     names: &mut HashMap<usize, DieName>,
     concrete: &mut Vec<(usize, FunctionCode)>,
+    inlined: &mut Vec<(usize, FunctionCode)>,
 ) -> gimli::Result<Option<String>>
 {
     let tag = entry.tag();
+    if tag == constants::DW_TAG_inlined_subroutine {
+        if let Some(origin) = reference(entry, constants::DW_AT_abstract_origin, base)?
+            && let Some(code) = function_code(dwarf, unit, entry)?
+        {
+            inlined.push((origin, code));
+        }
+        return Ok(None);
+    }
     let own_name = match entry.attr_value(constants::DW_AT_name)? {
         Some(value) => Some(attr_string(dwarf, unit, value)?),
         None => None,
@@ -802,9 +884,10 @@ impl BinaryImage
     /// matches the inherent method `<my_crate::Counter>::bump`. Generic arguments are
     /// ignored, so a generic function returns one entry per instantiation. A trait-impl
     /// method matches through its self type (`Counter::fmt` for
-    /// `<my_crate::Counter as core::fmt::Display>::fmt`). Functions that were only ever
-    /// inlined have no entry and are not found. See the module documentation for the
-    /// full rules.
+    /// `<my_crate::Counter as core::fmt::Display>::fmt`). When no function with code of its
+    /// own matches, the inlined copies of functions that were only ever inlined are
+    /// searched instead, one result per copy at its start
+    /// ([`FunctionAddress::inlined`]). See the module documentation for the full rules.
     ///
     /// # Errors
     ///
@@ -817,11 +900,17 @@ impl BinaryImage
     /// [`BinaryImage::skipped_debug_info`]).
     pub fn function_addresses(&self, name: &str) -> Result<Vec<FunctionAddress>, SourceLookupError>
     {
-        let matches = self.function_index()?.lookup(name)?;
+        let (matches, inlined) = self.function_index()?.lookup_inlined(name)?;
         let lines = self.line_index()?;
         Ok(matches
             .into_iter()
-            .filter_map(|function| self.function_address(lines, function))
+            .filter_map(|function| {
+                if inlined {
+                    self.inlined_address(function)
+                } else {
+                    self.function_address(lines, function)
+                }
+            })
             .collect())
     }
 
@@ -856,6 +945,21 @@ impl BinaryImage
             entry: self.runtime_address(function.entry)?,
             after_prologue: self.runtime_address(after_prologue(lines, function.entry, function.end))?,
             end: self.runtime_address(function.end - 1)? + 1,
+            inlined: false,
+        })
+    }
+
+    /// An inlined copy as a [`FunctionAddress`]: no prologue, so `after_prologue` is its start.
+    fn inlined_address(&self, function: &FunctionEntry) -> Option<FunctionAddress>
+    {
+        let entry = self.runtime_address(function.entry)?;
+        Some(FunctionAddress {
+            name: function.name.clone(),
+            path: function.path.join("::"),
+            entry,
+            after_prologue: entry,
+            end: self.runtime_address(function.end - 1)? + 1,
+            inlined: true,
         })
     }
 }
@@ -1262,6 +1366,8 @@ mod tests
             by_address: Vec::new(),
             ambiguous_entries: BTreeSet::new(),
             by_last,
+            inlined: Vec::new(),
+            inlined_by_last: HashMap::new(),
             starts: Vec::new(),
             fragments: Vec::new(),
             skipped: Vec::new(),

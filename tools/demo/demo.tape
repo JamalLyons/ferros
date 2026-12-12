@@ -56,21 +56,36 @@ Type "c"
 Wait+Screen /STOPPED +breakpoint 1 /
 Sleep 1.5s
 
-# Step over rayon's par_iter().sum(): it returns, and the logpoints stream into Output.
+# Step into the `#[inline(always)]` apply_discount on one order: Stack marks the inlined
+# frame. The breakpoint goes first, so other workers on that line do not stop the step.
+# Finish back out to the rayon closure.
+Type ":b pricing.rs:{{LINE:src/pricing.rs:apply discount}} if order.id == 1003"
+Enter
+Sleep 400ms
+Type "c"
+Wait+Screen /STOPPED +breakpoint 4 /
+Sleep 1.5s
+Type ":d 4"
+Enter
+Sleep 300ms
+Type "s"
+Wait+Screen /STOPPED +step .*apply_discount/
+Sleep 2.5s
+Type "f"
+Wait+Screen /STOPPED +step .*price_all/
+Sleep 1.5s
+
+# Continue: the batch finishes with the logpoints streaming into Output, the plugin loads,
+# its breakpoint resolves, and the stop is inside it.
 Type "6"
 Sleep 500ms
-Type "n"
-Wait+Screen /STOPPED +step /
-Sleep 2.5s
-
-# Continue: the plugin loads, its breakpoint resolves, and the stop is inside it.
-Type "5"
-Sleep 300ms
 Type "c"
 Wait+Screen /STOPPED +breakpoint 3 /
 Sleep 2.5s
 
 # A conditional breakpoint in a rayon worker on the bad order; the logpoint goes.
+Type "5"
+Sleep 300ms
 Type ":d 2"
 Enter
 Sleep 300ms
@@ -78,7 +93,7 @@ Type ":b price_order if order.id == 1042"
 Enter
 Sleep 400ms
 Type "c"
-Wait+Screen /STOPPED +breakpoint 4 /
+Wait+Screen /STOPPED +breakpoint 5 /
 Sleep 1s
 Type "4"
 Sleep 1.5s

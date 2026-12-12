@@ -123,6 +123,15 @@ pub enum SessionState
     Exited,
 }
 
+/// The inlined call a `step_into` stopped in: the stop it was reported by and the
+/// inlined frame's position.
+struct InlineStep
+{
+    generation: u64,
+    thread: ThreadId,
+    position: SourcePosition,
+}
+
 /// Portable debugging engine driving one [`Backend`].
 ///
 /// See the [module documentation](self) for the state machine and the division of
@@ -152,6 +161,8 @@ pub struct Session
     deferred: Option<StopEvent>,
     step_plan: Option<stepping::StepPlan>,
     line_plan: Option<line_stepping::LinePlan>,
+    /// The inlined call the last source step entered (see `Session::inline_step_position`).
+    inline_step: Option<InlineStep>,
     handler_return: Option<stepping::HandlerReturn>,
     /// Non-local exit traps armed while a continue runs a stopped handler on (see
     /// `HandlerReturn`), so a handler that leaves by `siglongjmp` gives up its rendezvous.
@@ -381,6 +392,7 @@ impl Session
             deferred: None,
             step_plan: None,
             line_plan: None,
+            inline_step: None,
             handler_return: None,
             handler_exits: None,
             exit_images: Vec::new(),

@@ -679,11 +679,27 @@ fn methods_module_functions_and_trailing_paths_resolve()
     let gap = one_function(&image, "with_gap");
     check_function(&fixture, &image, &gap, "with_gap", "before_gap");
 
-    // Only ever inlined: no out-of-line copy, so no entry address.
-    let inlined = image.function_addresses("always_inlined");
+    // Only ever inlined: no out-of-line copy, so each inlined copy is found at its start,
+    // one per call site (issue #923).
+    let inlined = image.function_addresses("always_inlined").expect("inlined copies");
+    assert_eq!(inlined.len(), 2, "one per call site: {inlined:#?}");
+    for copy in &inlined {
+        assert!(copy.inlined, "{copy:?}");
+        assert_eq!(copy.path, "ferros_fixture_symbols::always_inlined", "{copy:?}");
+        assert_eq!(copy.entry, copy.after_prologue, "an inlined copy has no prologue: {copy:?}");
+        let frames = image.symbolicate(copy.entry).expect("symbolicated").frames;
+        assert!(
+            frames.iter().any(|frame| frame.symbol.display_name() == copy.name),
+            "{copy:?} is not in an inlined frame of its function: {frames:#?}"
+        );
+    }
+    // A concrete function wins: `generic_identity` has out-of-line copies only.
     assert!(
-        matches!(inlined, Err(SourceLookupError::UnknownFunction { .. })),
-        "{inlined:?}"
+        image
+            .function_addresses("generic_identity")
+            .expect("generic_identity")
+            .iter()
+            .all(|function| !function.inlined)
     );
 
     let fixture = fixture!("nested_calls");

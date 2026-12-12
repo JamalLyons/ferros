@@ -10,7 +10,9 @@
 //!   has code ([`BinaryImage::line_addresses`]). The line used is reported, so a line with
 //!   no code shows where the breakpoint really is.
 //! - A function name takes the post-prologue address of every matching function
-//!   ([`BinaryImage::function_addresses`]), one per generic instantiation.
+//!   ([`BinaryImage::function_addresses`]), one per generic instantiation. A function that
+//!   exists only as inlined copies takes the start of every copy, and each site names the
+//!   inlined function (issue #923).
 //! - An address is used as is.
 //!
 //! Matches in several images are one result, by the rules of a single image: a query that
@@ -213,10 +215,16 @@ impl Session
                 addresses.dedup();
                 addresses
                     .into_iter()
-                    .map(|(address, library)| BreakpointSite {
-                        address,
-                        position: self.position_in_request(address, None),
-                        image: library,
+                    .map(|(address, library, inlined)| {
+                        let mut position = self.position_in_request(address, None);
+                        if let Some(name) = inlined {
+                            position = self.inlined_position_in_request(address, &name).unwrap_or(position);
+                        }
+                        BreakpointSite {
+                            address,
+                            position,
+                            image: library,
+                        }
                     })
                     .collect()
             }
@@ -296,6 +304,26 @@ impl Session
         Ok(self.position_at(address, None))
     }
 
+    /// The position of the inlined call that the source step reported by the current stop
+    /// entered: [`step_into`](Self::step_into) on `thread` stopped at the first instruction
+    /// of an inlined frame, and this is that frame's function and line (issue #923).
+    /// [`source_position`](Self::source_position) of the same pc names the function the
+    /// code is inlined into. `None` for any other stop, or once another stop or a resume
+    /// has come since.
+    #[must_use]
+    pub fn inline_step_position(&self, thread: crate::types::ThreadId) -> Option<SourcePosition>
+    {
+        let step = self.inline_step.as_ref()?;
+        (self.state == super::SessionState::Stopped
+            && step.generation == self.stop_generation
+            && step.thread == thread
+            && self
+                .last_stop
+                .as_ref()
+                .is_some_and(|stop| *stop == crate::backend::StopEvent::SingleStep { thread }))
+        .then(|| step.position.clone())
+    }
+
     /// Function and source line of `address`, best effort.
     ///
     /// Without `prefer`, the frame is the one of the function that owns the address (the
@@ -332,6 +360,10 @@ impl Session
             })
     }
 }
+
+/// The function addresses one image search found: the address, the library holding it, and
+/// for an inlined copy (issue #923), the inlined function's name.
+type FoundFunction = (Address, Option<PathBuf>, Option<String>);
 
 /// Every statement address of `file:line` in `images` (the main executable first), per
 /// image with its library path, as [`BinaryImage::line_addresses`] finds them in one.
@@ -403,14 +435,15 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
 
 /// The post-prologue address of every function matching `name` in `images` (the main
 /// executable first), with the library path of each, as
-/// [`BinaryImage::function_addresses`] finds them in one.
+/// [`BinaryImage::function_addresses`] finds them in one, and the name of each inlined copy.
+/// Inlined copies are found only in an image where no concrete function matches.
 ///
 /// The images are one search: matches with more than one distinct path across them are
 /// [`SourceLookupError::AmbiguousFunction`] unless one of the paths is the whole of `name`,
 /// which is then kept alone, as in one image. The path's sites are the main executable's
 /// when it has the path, else those of every library that has it. An image where
 /// nothing matches is skipped, and so is a library whose debug info cannot be read.
-fn function_addresses(images: &[SearchedImage], name: &str) -> Result<Vec<(Address, Option<PathBuf>)>>
+fn function_addresses(images: &[SearchedImage], name: &str) -> Result<Vec<FoundFunction>>
 {
     let mut found = Vec::new();
     let mut paths = BTreeSet::new();
@@ -445,8 +478,32 @@ fn function_addresses(images: &[SearchedImage], name: &str) -> Result<Vec<(Addre
     prefer_main_executable(&mut found, |(_, library)| library.is_none());
     Ok(found
         .into_iter()
-        .map(|(function, library)| (function.after_prologue, library))
+        .map(|(function, library)| {
+            let inlined = function.inlined.then_some(function.name);
+            (function.after_prologue, library, inlined)
+        })
         .collect())
+}
+
+impl Session
+{
+    /// The position of an inlined copy's start: that of the innermost frame at `address`
+    /// that is the inlined function `name` (not the function it is inlined into), so the
+    /// site and its stop name the function the breakpoint asked for. `None` when no frame
+    /// at `address` is `name`.
+    fn inlined_position_in_request(&mut self, address: Address, name: &str) -> Option<SourcePosition>
+    {
+        if let Err(error) = self.load_symbols_for_address(address) {
+            tracing::debug!("no source position for {address}: {error}");
+            return None;
+        }
+        let symbolication = self.symbols.symbolicate(address)?;
+        symbolication
+            .frames
+            .iter()
+            .find(|frame| frame.symbol.display_name() == name)
+            .map(frame_position)
+    }
 }
 
 /// Keep only the main executable's matches when there are any (see the module
@@ -507,7 +564,7 @@ fn site_position(frames: &[SymbolFrame], file: &str, line: u32) -> SourcePositio
 }
 
 /// The position a symbol frame reports.
-fn frame_position(frame: &SymbolFrame) -> SourcePosition
+pub(super) fn frame_position(frame: &SymbolFrame) -> SourcePosition
 {
     SourcePosition {
         function: Some(frame.symbol.display_name().to_owned()),

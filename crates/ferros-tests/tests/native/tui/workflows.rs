@@ -174,9 +174,10 @@ fn u4_logpoint_streams_while_a_conditional_breakpoint_waits()
         let mut tui = TuiScreen::launch(&tag, &fixture);
         tui.wait_for(r"STOPPED +at entry", TIMEOUT);
 
-        // About five seconds of 10 ms iterations before the condition holds.
-        tui.send_keys(format!(":break loop_counter.rs:{tick} if counter == 500\r").as_bytes());
-        tui.wait_for(&format!(r"◐ +1  loop_counter\.rs:{tick} +if counter == 500"), TIMEOUT);
+        // About three seconds of 10 ms iterations before the condition holds. With both
+        // breakpoints trapping every iteration, a CI runner takes about 75 ms an iteration.
+        tui.send_keys(format!(":break loop_counter.rs:{tick} if counter == 300\r").as_bytes());
+        tui.wait_for(&format!(r"◐ +1  loop_counter\.rs:{tick} +if counter == 300"), TIMEOUT);
         tui.send_keys(b"6c");
         tui.wait_for(r"\[6 Output\]", TIMEOUT);
         tui.wait_for(r"▶ RUNNING", TIMEOUT);
@@ -195,15 +196,15 @@ fn u4_logpoint_streams_while_a_conditional_breakpoint_waits()
             tui.dump()
         );
 
-        tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
-        tui.wait_for(r"◆ log 2: c=500\b", TIMEOUT);
+        tui.wait_for(r"STOPPED +breakpoint 1", Duration::from_secs(60));
+        tui.wait_for(r"◆ log 2: c=300\b", TIMEOUT);
         assert!(
-            tui.find("c=501").is_none(),
+            tui.find("c=301").is_none(),
             "the program ran past the conditional breakpoint\n{}",
             tui.dump()
         );
         tui.send_keys(b"7:print counter\r");
-        tui.wait_for(r"counter: u64 = 500", TIMEOUT);
+        tui.wait_for(r"counter: u64 = 300", TIMEOUT);
 
         tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());

@@ -521,6 +521,24 @@ fn every_size_uses_only_named_colors_and_monochrome_uses_none()
 }
 
 #[test]
+fn the_ascii_set_draws_arrow_key_labels_in_ascii()
+{
+    // Output and Console list `↑↓/jk` in the hints line; the overlay's own hint and its
+    // footer name the arrows too.
+    for keys in [&['6'][..], &['7'], &['7', '?']] {
+        let mut state = stopped().styled(Theme::monochrome(), &ASCII);
+        for &key_char in keys {
+            state.update(key(KeyCode::Char(key_char)));
+        }
+        for (width, height) in SIZES {
+            let screen = text(&render(&state, width, height));
+            assert!(screen.is_ascii(), "{keys:?} at {width}x{height}:\n{screen}");
+        }
+        assert!(text(&render(&state, 200, 50)).contains("^v"), "{keys:?}: the arrows as ^v");
+    }
+}
+
+#[test]
 fn snapshot_starting()
 {
     snapshot_sizes!("starting", &mut AppState::new("launched process 4242"));

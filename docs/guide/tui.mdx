@@ -60,6 +60,7 @@ A medium-size terminal (120×34), stopped at a breakpoint:
 - The **status bar** (top line) names the program, its pid, whether it was `launched` or `attached`, the state (`■ STOPPED`, `▶ RUNNING 0:04` with the elapsed time, `□ EXITED code 0`), the stop reason in words (`breakpoint 3`, `step`, `signal SIGSEGV`, `panic`, `interrupted`, `attached`, `at entry`), the selected thread and frame, and `catch panic: on` when it is. A spinner appears at the right when a request has taken longer than 150 ms.
 - The **message line** (second from the bottom) shows confirmations, questions and errors, and becomes the `:` command line or the `/` search line.
 - The **hints line** (bottom) lists the keys that act in the current state; `? help` and `q quit` always stay.
+- At a `catch panic` stop, a **`panicked` strip** between Source and the panes below it shows the panic message, where your code panicked, the thread, and `c lets the panic unwind`. Stack starts at your panicking frame; the panic machinery above it folds into one row (`k` or `g` shows it).
 
 ### Panes
 
@@ -238,7 +239,7 @@ The TUI uses only the 16 named ANSI colors your terminal theme defines, plus bol
 Color is never the only signal: the current line has `▶`, breakpoints have their marks, stderr has `!`, errors start with `error:`, and focus has a heavy border and a bracketed number. Source coloring (comments, strings, keywords, numbers, lifetimes) is the one use of color that carries no other meaning.
 
 - `NO_COLOR` set and non-empty turns color off; bold, reverse and glyphs remain. `--color always` overrides it; `--color never` turns color off without it.
-- `--ascii` or `FERROS_ASCII=1` draws `●◐◆◌○▶▾▸┄` as `* ? @ o - > v > :` and borders with `+-|`, for fonts and terminals without those symbols.
+- `--ascii` or `FERROS_ASCII=1` draws `●◐◆◌○▶▾▸┄` as `* ? @ o - > v > :` and borders with `+-|`, for fonts and terminals without those symbols. Key hints write the arrow keys `↑↓` as `^v`.
 
 ## Program output and stdin
 

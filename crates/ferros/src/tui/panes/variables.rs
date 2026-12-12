@@ -214,18 +214,29 @@ impl Variables
     }
 
     /// Open each value on the way to `target` that is loaded, ask for the next page needed,
-    /// and select `target` once it is reached.
+    /// and select `target` once it is reached. A path that goes on past a pointer walks
+    /// through its pointee, as `print` does: `order.items` under `order: &Order` is
+    /// `(*order).items`.
     fn walk(&mut self, target: &str, model: &Model) -> Result<Walk, String>
     {
+        let mut target = target.to_owned();
         let root = model
             .nodes
             .iter()
-            .filter(|node| tree::holds(&node.name, target))
+            .filter(|node| tree::holds(&node.name, &target))
             .max_by_key(|node| node.name.len())
             .ok_or_else(|| format!("no variable '{target}' in this frame"))?;
         let (mut path, mut node) = (root.name.clone(), root.clone());
         loop {
             let children = node.children.filter(|children| children.count > 0);
+            if let Some(children) = children
+                && children.kind == ChildKind::Pointee
+                && let Some(rest) = target.strip_prefix(path.as_str())
+                && rest.starts_with(['.', '['])
+            {
+                target = format!("(*{path}){rest}");
+            }
+            let target = target.as_str();
             if path == target {
                 if children.is_some() {
                     self.tree.expand(&path);

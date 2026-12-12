@@ -1,0 +1,34 @@
+ ferros  shipyard · pid #####   ■ STOPPED  panic   thread ##   #5 shipyard::pricing::price_order   catch panic: on
+┌ 1 Source src/pricing.rs ─────────────────────────────────────────────┐┌ 2 Variables ─────────────────────────────────┐
+│·  41  }                                                              ││▸ prices    &HashMap<String, i64>  0x########│
+│   42                                                                 ││  subtotal  800                               │
+│   43  /// Price a single order, validating item quantities and apply…││▸ iter      Iter<shipyard::pricing::Item>  cor│
+│   44  #[inline(never)]                                               ││▸ item      &shipyard::pricing::Item  0x########│
+│·  45  pub fn price_order(order: &Order, prices: &HashMap<String, Mon…││                                              │
+│   46  {                                                              ││                                              │
+│◐  47      let mut subtotal: Money = 0;                               ││                                              │
+│·  48      for item in &order.items {                                 ││&shipyard::pricing::Item                      │
+│·▶ 49          assert!(                                               │└──────────────────────────────────────────────┘
+│·  50              item.qty > 0,                                      │┏ [3 Stack] 4 Threads ━━━━━━━━━━━━━━━━━━━━━━━━━┓
+│   51              "order {}: quantity must be positive, got {}",     │┃▶ 5   shipyard::pricing::price…  pricing.rs:49┃
+│   52              order.id,                                          │┃  6   shipyard::pricing::price…  pricing.rs:40┃
+│   53              item.qty                                           │┃  ┄   6 runtime frames (Enter)                ┃
+│   54          );                                                     │┃  13  <rayon::iter::sum::SumFolder…  sum.rs:99┃
+│·  55          let unit = prices.get(&item.sku).copied().unwrap_or(it…│┃  14  <rayon::iter::map::MapFolde…  map.rs:244┃
+│·  56          subtotal += i64::from(item.qty) * unit;                │┃  15  <rayon::slice::IterProducer…  mod.rs:107┃
+│   57      }                                                          │┃  16  rayon::iter::plumbing::brid…  mod.rs:432┃
+└─────────────────────────────────────────────────────────────── 49/79 ┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ panicked ────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ order 1042: quantity must be positive, got -3                                                                        │
+│ at src/pricing.rs:49 · thread ## · c lets the panic unwind                                                            │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ [5 Breakpoints] 6 Output• 7 Console• ────────────────────────────────────────────────────────────────────────────────┐
+│    id  location                condition / message                                                               hits│
+│▶ ●  1  main.rs:122                                                                                                  1│
+│  ●  3  shipyard_tax::rate_for                                                                                       1│
+│  ◐  4  price_order             if order.id == 1042                                                                  2│
+│                                                                                                                      │
+│  catch panic: on                                                                                                     │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ quit and kill the program? y quits, any other key stays
+ c/F5 continue  n/F10 next  s/F11 step  f/S-F11 finish  j/k move  Enter select  h/l fold / unfold  ? help  q quit

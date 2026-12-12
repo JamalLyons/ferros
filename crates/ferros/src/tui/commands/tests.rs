@@ -338,6 +338,34 @@ fn expand_of_an_open_path_selects_at_once_and_a_missing_one_is_an_error()
     );
 }
 
+/// `:expand order.owner` with `order: &Order` walks through the pointee, as `print` does:
+/// `order`, then `(*order)`, then `(*order).owner` is selected.
+#[test]
+fn expand_walks_through_a_reference_like_print()
+{
+    let mut order = struct_node("order", "&shop::Order", "0x1000", 1);
+    if let Some(children) = order.children.as_mut() {
+        children.kind = ferros_controller::ChildKind::Pointee;
+    }
+    let mut state = AppState::new("launched process 4242");
+    state.update(Msg::Input(crossterm::event::Event::Resize(80, 24)));
+    state.update(stop_with(1, vec![order]));
+    state.take_flow();
+
+    assert_eq!(type_line(&mut state, "expand order.owner"), [page("order")]);
+    assert_eq!(
+        state.update(children(1, "order", vec![struct_node("*", "shop::Order", "Order { .. }", 2)])),
+        [page("(*order)")]
+    );
+    assert_eq!(
+        state.update(children(1, "(*order)", inventory_fields())),
+        [page("(*order).owner")]
+    );
+    assert_eq!(state.message, None);
+    let row = selected_row(&state);
+    assert!(row.contains("owner"), "owner is selected, not {row:?}");
+}
+
 #[test]
 fn expand_while_running_is_an_error_and_a_resume_drops_a_waiting_walk()
 {

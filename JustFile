@@ -574,6 +574,7 @@ test-scripts:
     @sh scripts/tests/score-pr.sh
     @sh scripts/tests/dwarfdump.sh
     @sh scripts/tests/mutants-cargo.sh
+    @sh scripts/tests/demo.sh
 
 # Run the pre-commit checks from AGENTS.md (changes no tracked file; step logs
 # go to target/check-logs/; use `just fmt` to format). test-tools (Swift) runs on macOS only.
@@ -785,3 +786,55 @@ build-sign:
     @echo "Building and signing debugger..."
     @just build
     @just sign-debugger target/debug/ferros
+
+# Render the TUI demo (tools/demo/demo.tape, VHS 2: `brew install vhs`) into target/demo/:
+# demo.gif (README), demo.webm (website), demo.txt (every screen). Builds shipyard, signs
+# ferros, fills the tape's line markers, renders, checks the final TUI screen against
+# tools/demo/demo.golden.txt, and fails if a shipyard process is left. `just demo bless`
+# rewrites the golden after a deliberate change to the TUI or the tape.
+demo MODE="check":
+    #!/usr/bin/env sh
+    set -eu
+    case {{quote(MODE)}} in check|bless) ;; *) echo "usage: just demo [check|bless]" >&2; exit 2;; esac
+    command -v vhs >/dev/null || { echo "vhs not found: brew install vhs" >&2; exit 1; }
+    root=$PWD
+    out=target/demo
+    shipyard="$root/tools/demo/target/debug/shipyard"
+    if pgrep -f "^$shipyard" >/dev/null; then
+        echo "a shipyard from this worktree is already running; stop it first:" >&2
+        pgrep -fl "^$shipyard" >&2
+        exit 1
+    fi
+    cargo build -q -p ferros
+    just sign-debugger target/debug/ferros >/dev/null
+    cargo build -q --manifest-path tools/demo/Cargo.toml
+    mkdir -p "$out"
+    rm -f "$out/demo.gif" "$out/demo.webm" "$out/demo.txt" "$out/history"
+    sh tools/demo/scripts/fill-lines.sh tools/demo/demo.tape tools/demo > "$out/demo.tape"
+    status=0
+    PATH="$root/target/debug:$PATH" vhs "$out/demo.tape" > "$out/vhs.log" 2>&1 || status=$?
+    # A failed tape leaves its ferros and shipyard behind: stop this worktree's.
+    leaked=$(pgrep -f "^$shipyard" || true)
+    for pid in $leaked; do
+        parent=$(ps -o ppid= -p "$pid" | tr -d ' ')
+        case $(ps -o command= -p "$parent" 2>/dev/null) in ferros\ *) kill -9 "$parent" 2>/dev/null || true;; esac
+        kill -9 "$pid" 2>/dev/null || true
+    done
+    if [ "$status" -ne 0 ]; then
+        echo "vhs failed (exit $status); last lines of $out/vhs.log:" >&2
+        grep -v '^[┃│┏┗┌└ ]' "$out/vhs.log" | tail -n 15 >&2
+        exit "$status"
+    fi
+    if [ -n "$leaked" ]; then
+        echo "shipyard was still running after the tape (killed: $leaked)" >&2
+        exit 1
+    fi
+    sh tools/demo/scripts/final-screen.sh "$out/demo.txt" > "$out/final-screen.txt"
+    if [ {{quote(MODE)}} = bless ]; then
+        cp "$out/final-screen.txt" tools/demo/demo.golden.txt
+        echo "blessed tools/demo/demo.golden.txt"
+    elif ! diff -u tools/demo/demo.golden.txt "$out/final-screen.txt"; then
+        echo "the final screen differs from tools/demo/demo.golden.txt (just demo bless if deliberate)" >&2
+        exit 1
+    fi
+    echo "wrote $out/demo.gif, $out/demo.webm, $out/demo.txt"

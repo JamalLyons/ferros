@@ -6,7 +6,7 @@ Conventions used below:
 
 - `DEMO=tools/dx-walkthrough/demo` and `BIN=$DEMO/target/debug/dx-demo`, after `cargo build --manifest-path $DEMO/Cargo.toml`. Markers are `// BP-<NAME>` comments ([demo/README.md](demo/README.md#markers)); find the line with `rg -n 'BP-<NAME>' $DEMO`. `<L:NAME>` below means that line number.
 - `ferros` is the binary from `just install` (`~/.cargo/bin/ferros`). Where a doc says `cargo run -p ferros --`, follow the doc.
-- Doc paths are under `docs/guide/` unless they start with `crates/` or `tools/`. Epic criteria: C1 install and CLI docs, C2 Phase 3.5 features (REPL and at least one editor), C3 machine interfaces, C4 editors, C5 ferros-sdk.
+- Doc paths are under `docs/guide/` unless they start with `crates/` or `tools/`. Epic criteria: C1 install and CLI docs, C2 Phase 3.5 features (REPL and at least one editor), C3 machine interfaces, C4 editors, C5 ferros-sdk. Section 10 (TUI) uses epic [#803](https://github.com/JamalLyons/ferros/issues/803)'s own criteria, named `#803 C<n>`.
 - After **every** session (CLI or editor): `pgrep -fl dx-demo` must print nothing (exit 1). If a run was interrupted, `just kill-fixtures` for this worktree's test fixtures. Never `pkill -f ferros-fixture-`: it kills other worktrees' fixtures. Kill a leftover dx-demo by its own pid.
 
 ## 1. Install (C1)
@@ -254,6 +254,63 @@ Build an out-of-tree program (a fresh `cargo new` outside the repository, depend
 | S8 | Controller drop cleans up | AGENTS.md "Key interfaces" (`Controller` drop kills a launch) | drop the controller mid-session | `pgrep -fl dx-demo` prints nothing afterwards | | |
 | S9 | Leftover processes | AGENTS.md | after S1-S8 | `pgrep -fl dx-demo` prints nothing | | |
 
+## 10. Terminal UI (epic #803 C4, C12)
+
+Follow only [tui.mdx](../../docs/guide/tui.mdx) (`docs/guide/tui.mdx`) and the CLI reference it links; a key or behaviour that page does not describe is a finding. Run every U check first in one terminal (Ghostty or Terminal.app), then the matrix in the rest. Epic [#803](https://github.com/JamalLyons/ferros/issues/803) criteria: C4 workflows U1-U8 end to end, C12 this walkthrough on the terminal matrix plus owner sign-off, which unblocks the Homebrew tap (#756). The workflows are U1-U8 of [docs/design/tui.md](../../docs/design/tui.md) section 2.
+
+`T` below is `ferros launch --tui $BIN`; an argument after `--` goes to dx-demo. Program output never draws over the screen: it lands in Output (6).
+
+### Workflows
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| U1 | Launch, break, step, inspect, continue | tui.mdx "Start it", "The screen", "Keys" ("Run", "Pane keys"), "Commands" (`:expand`) | `T`; `:break main.rs:<L:VALUES>`, `c`; in Variables (`2`) open `inventory` and `numbers` with `l`/`Enter`; `:expand numbers[3]`; `n` to `BP-STEP-CALL`, `s`, `f`, `n`; `c` to the end | Entry stop with status bar `■ STOPPED` `at entry`; `breakpoint 1` stop with `▶` on `BP-VALUES`; `inventory` shows 4 fields, `numbers` 16 children paged in as they scroll on screen, `numbers[3]` = `4` selected and Variables focused; `s` stops at `BP-STEP-IN` in `describe`, `f` returns to `main`, `n` moves one line and opened values stay open; `□ EXITED code 0`, hints offer `r relaunch` and `q quit` | | |
+| U2 | Attach to a running process | tui.mdx "Start it" (`ferros attach --tui`), "Keys" "Other" (`q` on attach), "Errors, exits and suspend" | `$BIN --loop 120 &`; `ferros attach --tui <pid>`; `c`; `:break main.rs:<L:TICK>` while running; inspect `tick`, `history`; `q` | Status bar `attached`, stop reason `attached`; `▶ RUNNING 0:NN` while running; breakpoint edit accepted while running, stop at `BP-TICK`; `q` asks `detach and leave it running?`; after yes the shell shows `detached from process <pid>` and dx-demo keeps ticking. Kill it by pid | | |
+| U3 | Find out why it panics | tui.mdx "Keys" "Breakpoints" (`P`), "Navigate" (`u`/`d`), "The screen" (stop reason `panic`) | `T -- --panic`; `P`, `c`; `u` until `dx_demo::explode`, then `dx_demo::main` | Breakpoints shows `catch panic: on`, status bar says `catch panic: on`; stop reason `panic` with the message `dx-demo panic: --panic`; Stack folds runtime frames into `┄ N runtime frames`; `u` reaches `explode` at `BP-PANIC` with `reason` = `"--panic"` in Variables | | |
+| U4 | Watch a loop without stopping | tui.mdx "Keys" "Breakpoints" (REPL `:break ... if` / `log`), "Panes" (Output `◆`), "Breakpoint marks" | `T`; `:break main.rs:<L:LOG> log "step={step} running={*running}"`; `:break dx_demo::accumulate if step == 7`; `c` | Source gutter shows `◆` and `◐`; 7 `◆` lines (`step=0`..`step=6`) stream into Output before one stop with `step` = 7; `c` adds the last three and runs to exit 0 | | |
+| U5 | Debug threaded code | tui.mdx "Panes" (Threads, Stack), "Pane keys" (Threads `Enter`), "Keys" "Run" (`n`) | `T`; `:break main.rs:<L:WORKER>`, `c`; Threads (`4`), `j`, `Enter`; `:delete 1`; `:break main.rs:<L:SCOPE-CALL>`, `r`, `c`, `n` | Stop on a worker; Threads lists main and the scope workers with their top frames; `Enter` switches Stack, Source and Variables to that thread; `n` at `BP-SCOPE-CALL` stops at `BP-AFTER-SCOPE` without hanging | | |
+| U6 | Break in a library that loads later | tui.mdx "Breakpoint marks" (`◌` pending, `●`), "Panes" (Breakpoints `pending:`) | `T`; `:break plugin.rs:<L:PLUGIN>`; `c` | Breakpoints row shows `◌` and `pending:` with a reason; after `c` the row turns `●` and the stop is in `dx_plugin_transform` with `value` = 14 | | |
+| U7 | Stay in the session across runs | tui.mdx "Keys" "Run" (`r`), "Errors, exits and suspend" | after U1's exit, `r`, `c`; then at the stop `r` again | `r` relaunches at once after the exit (no question) and the U1 breakpoint is listed and hit again; `r` on a live program asks `relaunch?` first | | |
+| U8 | Drop to commands | tui.mdx "Commands" (`:` line, editing keys, history) | at `BP-VALUES`: `:memory`, `:registers`, `:globals dx_demo`, `:images`, `:print numbers[3]`, `:help print`, `:nope`; `Up` on an empty `:` line; `Tab` after `:bre` | Each prints the REPL's text in Console (7); `:print numbers[3]` = `4`; `:nope` shows `error: ...` on the message line and the full text in Console; `Up` recalls the last line (shared `~/.ferros_history`); `Tab` completes `break` | | |
+| U9 | Start-up refusals | tui.mdx "Start it" | `ferros launch --tui $BIN < /dev/null`; `ferros launch --tui --terminal $BIN`; `ferros launch --tui --json $BIN` | First exits with `--tui needs a terminal: stdin and stdout must both be a terminal`; the others are refused by argument parsing; no dx-demo left | | |
+| U10 | Leftover processes | AGENTS.md "Leaked processes" | after U1-U9 | `pgrep -fl dx-demo` prints nothing | | |
+
+### Terminal matrix
+
+Run the M checks in each column: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, Alacritty, the VS Code integrated terminal, and tmux 3.x inside two of them (record which, e.g. Ghostty and Terminal.app; `tmux -V` for the version). Fill the grid below with `pass`, `fail`, `confusing` or `n/a` per cell and file one issue per distinct failure; note the terminal version (`$TERM_PROGRAM $TERM_PROGRAM_VERSION`) in the run file. Default terminal settings, except as a check says; macOS Terminal and iTerm2 bind some F-keys to the system (Mission Control, Show Desktop): record that as the result, then retry with the system shortcut off.
+
+| # | Check | Follows | Target | Expected |
+|---|---|---|---|---|
+| M1 | F-keys | tui.mdx "Keys" "Run" (`F5`, `F10`, `F11`, `F6`), "Breakpoints" (`F9`) | `T` with `-c 'break dx_demo::describe'`: `F5`, `F10`, `F11`, `F9` on a Source line; `T -- --loop 30`: `F5`, `F6` | Each acts as its letter key; `F6` interrupts with stop reason `interrupted` |
+| M2 | `Shift-F11` | tui.mdx "Keys" "Run" (`F23` note) | stopped in `describe`: `Shift-F11` | Finishes to `main` (some terminals send `F23`; both must work) |
+| M3 | Mouse | tui.mdx "Mouse" | click a tab, a pane row, the Source gutter, `▸` in Variables; wheel over an unfocused pane; `Shift`-drag | Tab click focuses; gutter click toggles a breakpoint; `▸` expands; wheel scrolls without moving focus; `Shift`-drag selects text (or record the terminal's own modifier) |
+| M4 | `--no-mouse` and `:mouse` | tui.mdx "Start it" flags, "Commands" (`:mouse`) | `T --no-mouse`, drag to select; `:mouse on`, `:mouse` | Plain drag selects text; after `:mouse on` clicks work again; `:mouse` names the state |
+| M5 | Unicode glyph widths | tui.mdx "Breakpoint marks", "The screen" | breakpoints of every kind (`●◐◆◌○`), Stack with `┄`, Variables with `▸▾` | Every border is straight and every column lines up: no glyph drawn double-width, no shifted right border |
+| M6 | `--ascii` | tui.mdx "Colors and ASCII" | `T --ascii`, then `FERROS_ASCII=1 ferros launch --tui $BIN` | Marks `* ? @ o - > v > :` and `+-\|` borders; no Unicode symbol left on screen |
+| M7 | Light and dark themes | tui.mdx "Colors and ASCII" | the terminal's default light and dark profiles | Every text readable in both: no invisible dim text, selection visible in reverse video, focus still shown by the heavy border and bracketed number |
+| M8 | Monochrome | tui.mdx "Colors and ASCII" (`NO_COLOR`, `--color`) | `NO_COLOR=1 ferros launch --tui $BIN`; `--color always` with it; `--color never` | No color with `NO_COLOR` and `never`, color with `always`; usable: `▶`, marks, `!`, `error:` still there |
+| M9 | Resize | tui.mdx "Layout by terminal size" | drag the window through 160×40, 120×34, 80×24, 60×16, 50×12 and back (`stty size` or the title bar for the size); `z`, `:layout compact` | Wide, medium, compact, narrow and `terminal too small (60×16 needed)` in turn, no artifacts left behind; `q` still works when too small; `Ctrl-L` redraws |
+| M10 | `Ctrl-Z` / `fg` | tui.mdx "Keys" "Other" (`Ctrl-Z`), "Errors, exits and suspend" | stopped: `Ctrl-Z`, `jobs`, `fg`; running (`T -- --loop 30`, `c`): `Ctrl-Z`, `fg` | Shell prompt on a normal screen (no raw mode, no mouse codes when clicking); `fg` redraws the full screen; when running, the program is interrupted first (`interrupted`) |
+| M11 | `Ctrl-C` and quit restore | tui.mdx "Keys" "Run" (`Ctrl-C`), "Errors, exits and suspend" | stopped: `Ctrl-C`, `Ctrl-C`; then `q`, yes; also `kill -TERM <ferros pid>` from another tab | `press q to quit`, then `quit ferros?`; after quit the shell prints `killed process <pid>` and echoes typed text; after `SIGTERM` the terminal is restored too; `pgrep -fl dx-demo` prints nothing |
+
+| Terminal | M1 | M2 | M3 | M4 | M5 | M6 | M7 | M8 | M9 | M10 | M11 | Issue |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Terminal.app | | | | | | | | | | | | |
+| iTerm2 | | | | | | | | | | | | |
+| Ghostty | | | | | | | | | | | | |
+| kitty | | | | | | | | | | | | |
+| WezTerm | | | | | | | | | | | | |
+| Alacritty | | | | | | | | | | | | |
+| VS Code terminal | | | | | | | | | | | | |
+| tmux 3.x in ______ | | | | | | | | | | | | |
+| tmux 3.x in ______ | | | | | | | | | | | | |
+
+### Sign-off
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| T1 | Owner sign-off | epic #803 C12 | the filled run file `results/<date>-tui.md` posted on #803 | Owner signs off on the epic; every failure has an issue; unblocks #756 | | |
+
 ## Coverage map
 
 Every epic criterion and Phase 3.5 feature, and the checks that cover it.
@@ -279,4 +336,6 @@ Every epic criterion and Phase 3.5 feature, and the checks that cover it.
 | C3 `ferros rpc` | P1-P12 |
 | C4 Zed / VS Code / nvim-dap smoke (17 tools/zed-e2e checks each) | Z1-Z17, V1-V17, N1-N17; Status lines Z33, V33, N33 |
 | C5 ferros-sdk | S1-S9 |
-| Leftover processes after each session | I12, R34, J9, L10, P12, Z34, V34, N34, S9 |
+| Leftover processes after each session | I12, R34, J9, L10, P12, Z34, V34, N34, S9, U10, M11 |
+| #803 C4 TUI workflows U1-U8 | U1-U8 (U9 start-up refusals) |
+| #803 C12 TUI terminal matrix and sign-off | M1-M11 per terminal, T1 |

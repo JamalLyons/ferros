@@ -1,6 +1,6 @@
 # dx-walkthrough
 
-A reusable kit for walking through ferros as a user would, before a release or after a batch of engine and front-end changes: install, REPL, `--json`, JSON-lines, `ferros rpc`, `ferros dap` in Zed, VS Code and nvim-dap, and the `ferros-sdk` embedder path. First used by epic [#758](https://github.com/JamalLyons/ferros/issues/758) (Phase 3.6). It is a manual tool like [`tools/zed-e2e`](../zed-e2e/README.md), not a CI gate: the editor parts take over the keyboard and need a logged-in GUI session.
+A reusable kit for walking through ferros as a user would, before a release or after a batch of engine and front-end changes: install, REPL, `--json`, JSON-lines, `ferros rpc`, `ferros dap` in Zed, VS Code and nvim-dap, the `ferros-sdk` embedder path, and the terminal UI (`--tui`) across a terminal matrix. First used by epic [#758](https://github.com/JamalLyons/ferros/issues/758) (Phase 3.6); the TUI section serves epic [#803](https://github.com/JamalLyons/ferros/issues/803) (criteria C4 and C12). It is a manual tool like [`tools/zed-e2e`](../zed-e2e/README.md), not a CI gate: the editor parts take over the keyboard and need a logged-in GUI session.
 
 The walker follows only the published docs. A failure, a confusing step, or a shipped feature the docs do not cover becomes an issue with a reproduction.
 
@@ -8,7 +8,7 @@ The walker follows only the published docs. A failure, a confusing step, or a sh
 
 | File | What it is |
 |---|---|
-| [`CHECKLIST.md`](CHECKLIST.md) | Numbered checks per surface, each naming the doc it follows, the demo marker it uses and the expected result, with empty Result and Issue columns. Ends with a coverage map of the epic criteria and Phase 3.5 features. |
+| [`CHECKLIST.md`](CHECKLIST.md) | Numbered checks per surface, each naming the doc it follows, the demo marker it uses and the expected result, with empty Result and Issue columns. Section 10 covers the TUI: workflows U1-U8 and a terminal matrix. Ends with a coverage map of the epic criteria and Phase 3.5 features. |
 | [`demo/`](demo/README.md) | Standalone Cargo project to debug (own `[workspace]`, no dependencies, no ferros crates): a panic path behind `--panic`, a linked shared library, a library loaded with `dlopen`, an `#[inline(always)]` helper, `std::thread::scope` workers, a struct, `Vec` and `HashMap`, a static, and a `--loop SECS` mode for attach. `// BP-<NAME>` comments mark the lines to break on. |
 | `drive.swift` | GUI driver for any app by bundle id: `activate`, `key <combo>`, `type <text>`, `click <x> <y>`, `shot <png>`, `wid`, `running`. Generalizes `tools/zed-e2e/zedctl.swift`. AppKit and CoreGraphics only. |
 | `results/` | Per-run output: `results/<YYYY-MM-DD>-<surface>.md` summaries are tracked; screenshots, DAP logs and traces under it are git-ignored. |
@@ -60,6 +60,22 @@ The target is `--app <bundle-id>`, else `$DX_APP`, else `dev.zed.Zed`. `key`, `t
 | Zed | `dev.zed.Zed` | Keys and quirks in [tools/zed-e2e/README.md](../zed-e2e/README.md#driving-zed). Drops synthetic unicode keys, hence `type` pastes. `dx-drive` has no `palette`: use `key cmd+shift+p`, `type <command>`, `key enter`. |
 | VS Code | `com.microsoft.VSCode` | Installed for #762 (W3). Default debug keys: F5 continue/start, F9 toggle breakpoint, F10 over, F11 into, Shift+F11 out, F6 pause, Shift+F5 stop, Cmd+Shift+D Run and Debug view, Cmd+Shift+Y Debug Console. |
 | Neovim (nvim-dap) | n/a | Runs in a terminal: drive it with `:lua require("dap")...` commands, not `dx-drive`. |
+
+## Walking the TUI
+
+Section 10 of the checklist runs workflows U1-U8 from [docs/guide/tui.mdx](../../docs/guide/tui.mdx) in one terminal, then checks M1-M11 in each terminal of the matrix: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, Alacritty, the VS Code integrated terminal, and tmux 3.x inside two of them. Install the ones missing with Homebrew (`brew install --cask iterm2 ghostty kitty wezterm alacritty`, `brew install tmux`). Type the keys by hand: the matrix tests what each terminal sends for a real keystroke (F-keys, `Shift-F11`, `Ctrl-Z`), so a synthetic event is no evidence. `dx-drive shot` still captures a terminal window for the results, by bundle id:
+
+| Terminal | Bundle id |
+|---|---|
+| Terminal.app | `com.apple.Terminal` |
+| iTerm2 | `com.googlecode.iterm2` |
+| Ghostty | `com.mitchellh.ghostty` |
+| kitty | `net.kovidgoyal.kitty` |
+| WezTerm | `com.github.wez.wezterm` |
+| Alacritty | `org.alacritty` |
+| VS Code terminal | `com.microsoft.VSCode` |
+
+Record the result per terminal in the matrix grid of the run file (`results/<YYYY-MM-DD>-tui.md`), with each terminal's version, and post it on #803 for the owner's sign-off (check T1).
 
 **Rules.** Don't use the Mac while the driver runs: synthetic input goes to whatever has focus, and a keystroke from you lands in the editor. Never run two GUI-driving tasks at once (no parallel agents driving editors); keep them serial. Check every step with a `shot` before the next key.
 

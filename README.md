@@ -18,6 +18,10 @@ Ferros (from *ferrum*, Latin for iron) is a standalone debugger for Rust program
 
 You can use it from the terminal (a line prompt or a full-screen terminal UI), from scripts and AI agents through a JSON interface, or from VS Code, Zed and Neovim through the Debug Adapter Protocol.
 
+<p align="center">
+  <img src="./assets/demo.gif" width="900" alt="The Ferros terminal UI debugging a multithreaded Rust program: it stops at entry, sets a line breakpoint, a logpoint and a pending breakpoint in a library that loads later, steps into an inlined function and back out, stops in a rayon worker on a conditional breakpoint, expands order.items[2].qty to -3 in the variables tree, and catches the panic that bad quantity causes.">
+</p>
+
 The longer-term goal is a debugger that understands Rust itself: ownership, lifetimes and the compiler's mid-level IR (MIR), on Linux and Windows as well as macOS. None of that exists yet. Today Ferros is a working source-level debugger for one platform.
 
 ## What a session looks like

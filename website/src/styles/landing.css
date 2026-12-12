@@ -1056,3 +1056,21 @@ h2 {
   outline-offset: -2px;
   border-radius: inherit;
 }
+
+/* TUI demo video: the terminal frame without a title bar, scaled to the column. */
+.demo-video {
+  margin-top: clamp(2rem, 4vw, 3rem);
+}
+
+.demo-video video {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #1e1e2e;
+}
+
+.demo .head code,
+.demo-video figcaption code {
+  font-size: 0.85em;
+  color: var(--ink);
+}

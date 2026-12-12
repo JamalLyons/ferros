@@ -294,7 +294,7 @@ fn handler_exit_drops_a_stale_trap_stop_reported_with_it()
         handler_at_long_jump(&registers).expect_resume(ResumeRequest::continue_all()),
         peer,
     ]);
-    let mut landed = registers.clone();
+    let mut landed = registers;
     landed.pc = INTERRUPTED + 40;
     landed.sp = Address::new(0x7F00);
     mock.script(
@@ -367,7 +367,7 @@ fn handler_exit_step_drops_a_stale_trap_stop_that_refuses_it()
     let peer = handler_peer_stop(&mut session, PeerTrap::Stale);
     mock.script(handler_at_long_jump(&registers).expect_resume(ResumeRequest::continue_all()));
     mock.stop_before_nth_resume(2, std::iter::once(peer));
-    let mut landed = registers.clone();
+    let mut landed = registers;
     landed.pc = INTERRUPTED + 40;
     landed.sp = Address::new(0x7F00);
     mock.script(
@@ -612,7 +612,7 @@ fn handler_exit_step_consumes_a_fresh_step_of_the_previously_stepped_thread()
     // abandoned; the followed exit steps the handler out of `EXIT_ENTRY` to a landing
     // inside its own frame, and the continue is reissued.
     mock.script(handler_at_long_jump(&registers).expect_resume(ResumeRequest::step(HANDLER)));
-    let mut landed = registers.clone();
+    let mut landed = registers;
     landed.pc = INTERRUPTED + 40;
     landed.sp = Address::new(0x7F00);
     mock.script(

@@ -1,6 +1,5 @@
 //! Mach messages on the exception port, saved exception ports, and replies.
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// MIG id of `mach_exception_raise`, the request the kernel sends for
@@ -45,7 +44,7 @@ pub(crate) fn wake_loop(exception_port: mach_port_t) -> bool
     // `MACH_MSG_TYPE_COPY_SEND` leaves that right with it.
     let kr = unsafe {
         mach_msg(
-            &mut wake,
+            &raw mut wake,
             MACH_SEND_MSG | MACH_SEND_TIMEOUT,
             wake.msgh_size,
             0,
@@ -68,7 +67,7 @@ pub(crate) fn wake_loop(exception_port: mach_port_t) -> bool
 #[cfg(target_os = "macos")]
 #[repr(C, packed(4))]
 #[derive(Clone, Copy)]
-#[allow(non_snake_case)]
+#[allow(non_snake_case, reason = "field names match the C `mach_exc` message layout")]
 pub(super) struct MachExceptionRaiseRequest
 {
     pub(super) Head: mach_msg_header_t,
@@ -230,7 +229,7 @@ pub(crate) fn get_exception_ports(
             task,
             mask,
             arrays.masks.as_mut_ptr(),
-            &mut arrays.count,
+            &raw mut arrays.count,
             arrays.handlers.as_mut_ptr(),
             arrays.behaviors.as_mut_ptr(),
             arrays.flavors.as_mut_ptr(),
@@ -273,7 +272,7 @@ impl SavedExceptionPorts
                 behavior,
                 flavor,
                 arrays.masks.as_mut_ptr(),
-                &mut arrays.count,
+                &raw mut arrays.count,
                 arrays.handlers.as_mut_ptr(),
                 arrays.behaviors.as_mut_ptr(),
                 arrays.flavors.as_mut_ptr(),
@@ -504,7 +503,7 @@ pub(super) fn send_exception_reply(request: &mach_msg_header_t) -> std::result::
     // SAFETY: `reply` is a complete, correctly sized message that outlives the call.
     let kr = unsafe {
         mach_msg(
-            &mut reply.Head,
+            &raw mut reply.Head,
             MACH_SEND_MSG,
             reply.Head.msgh_size,
             0,
@@ -518,7 +517,7 @@ pub(super) fn send_exception_reply(request: &mach_msg_header_t) -> std::result::
         if kr == MACH_SEND_INVALID_DEST {
             // SAFETY: the send did not consume the message, so it still owns its reply
             // right; destroying it releases that right once.
-            unsafe { mach_msg_destroy(&mut reply.Head) };
+            unsafe { mach_msg_destroy(&raw mut reply.Head) };
         }
         return Err(kr);
     }
@@ -529,7 +528,6 @@ pub(super) fn send_exception_reply(request: &mach_msg_header_t) -> std::result::
 #[cfg(test)]
 mod tests
 {
-    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     #[test]
@@ -576,9 +574,12 @@ mod tests
         // SAFETY: `task` is our own task port; out-pointers `receive`, `reply`, and `kind`
         // are valid, writable locals for the duration of these Mach port calls.
         unsafe {
-            assert_eq!(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &mut receive), KERN_SUCCESS);
             assert_eq!(
-                mach_port_extract_right(task, receive, MACH_MSG_TYPE_MAKE_SEND_ONCE, &mut reply, &mut kind),
+                mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &raw mut receive),
+                KERN_SUCCESS
+            );
+            assert_eq!(
+                mach_port_extract_right(task, receive, MACH_MSG_TYPE_MAKE_SEND_ONCE, &raw mut reply, &raw mut kind),
                 KERN_SUCCESS
             );
             assert_eq!(mach_port_destroy(task, receive), KERN_SUCCESS);
@@ -586,7 +587,7 @@ mod tests
         let mut port_type = 0;
         assert_eq!(
             // SAFETY: `task` is our own task port and `port_type` is a valid out-pointer.
-            unsafe { crate::ffi::mach_port_type(task, reply, &mut port_type) },
+            unsafe { crate::ffi::mach_port_type(task, reply, &raw mut port_type) },
             KERN_SUCCESS
         );
         let request = mach_msg_header_t {
@@ -600,7 +601,7 @@ mod tests
         assert_eq!(send_exception_reply(&request), Err(MACH_SEND_INVALID_DEST));
         assert_ne!(
             // SAFETY: `task` is our own task port and `port_type` is a valid out-pointer.
-            unsafe { crate::ffi::mach_port_type(task, reply, &mut port_type) },
+            unsafe { crate::ffi::mach_port_type(task, reply, &raw mut port_type) },
             KERN_SUCCESS,
             "failed send leaked the reply's dead-name reference"
         );
@@ -620,7 +621,7 @@ mod tests
         let mut port = MACH_PORT_NULL;
         // SAFETY: `task` is our own task port and `port` is a valid out-pointer.
         unsafe {
-            assert_eq!(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &mut port), KERN_SUCCESS);
+            assert_eq!(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &raw mut port), KERN_SUCCESS);
             assert_eq!(
                 mach_port_insert_right(task, port, port, MACH_MSG_TYPE_MAKE_SEND),
                 KERN_SUCCESS

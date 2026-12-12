@@ -200,7 +200,7 @@ fn start_and_relaunch_publish_no_event_for_the_stop_at_entry()
     mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
     let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = std::sync::Arc::clone(&wakes);
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn(
         session,
         ControllerOptions::new()
@@ -781,7 +781,7 @@ fn an_attached_process_is_not_captured()
         }
     }
     let mock = mock();
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(session, ControllerOptions::default(), Box::new(Refuse)).expect("spawn");
     controller.start(Target::Attach(ProcessId::new(4242))).expect("attach");
 }
@@ -845,7 +845,7 @@ fn a_detached_launch_neither_delays_the_next_nor_publishes_its_output()
     let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
     let (_stderr_tx, stderr_rx) = std::sync::mpsc::channel::<Vec<u8>>();
     let mock = mock();
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
         ControllerOptions::default(),
@@ -897,7 +897,7 @@ fn output_of_a_stream_left_open_stops_at_the_next_launch()
     let (_stderr_tx, stderr_rx) = std::sync::mpsc::channel::<Vec<u8>>();
     let mock = mock();
     mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
         ControllerOptions::new()
@@ -947,7 +947,7 @@ fn a_maximal_wait_slice_and_drain_timeout_do_not_panic_the_worker()
     mock.script(MockStop::new(StopEvent::Interrupted { thread: None }));
     mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
     let (stdout, stderr) = (ProbedPipe::default(), ProbedPipe::default());
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
         ControllerOptions::new()
@@ -1323,7 +1323,7 @@ fn bounded_output_keeps_newest_tail_and_valid_utf8_across_stops()
 
     let stdout = ProbedPipe::default();
     let stderr = ProbedPipe::default();
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
         ControllerOptions::new()
@@ -1381,7 +1381,7 @@ fn bounded_output_trims_inside_multibyte_char_to_valid_utf8()
 
     let stdout = ProbedPipe::default();
     let stderr = ProbedPipe::default();
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
         ControllerOptions::new()
@@ -1425,7 +1425,7 @@ fn bounded_output_coalesces_many_small_writes_on_same_stream()
 {
     let mock = mock();
     let exit_event = StopEvent::Exited { code: 0 };
-    mock.script(MockStop::new(exit_event.clone()));
+    mock.script(MockStop::new(exit_event));
 
     let (controller, stdout, stderr) = spawn_piped(&mock, ferros_controller::OUTPUT_DRAIN_TIMEOUT);
     controller.start(launch()).expect("launch");
@@ -1470,7 +1470,7 @@ fn bounded_output_places_drop_marker_before_affected_stop()
 
     let stdout = ProbedPipe::default();
     let stderr = ProbedPipe::default();
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
         ControllerOptions::new()
@@ -1522,12 +1522,12 @@ fn bounded_output_alternating_tiny_chunks_stay_within_memory_bound()
 {
     let mock = mock();
     let exit_stop = StopEvent::Exited { code: 0 };
-    mock.script(MockStop::new(exit_stop.clone()));
+    mock.script(MockStop::new(exit_stop));
 
     let cap = 512;
     let stdout = ProbedPipe::default();
     let stderr = ProbedPipe::default();
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
         ControllerOptions::new()
@@ -1583,7 +1583,7 @@ fn bounded_output_merges_adjacent_drop_markers()
     let cap = 512;
     let stdout = ProbedPipe::default();
     let stderr = ProbedPipe::default();
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing(
         session,
         ControllerOptions::new()
@@ -1696,7 +1696,7 @@ fn held_step_edit_is_applied_before_an_edit_sent_after_a_mid_step_interrupt()
 
     let site = Address::new(0x1_0000_0020);
     let mock = mock().with_region(Address::new(0x1_0000_0000), "r-x", vec![0; 0x80]);
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller =
         Controller::spawn(session, ControllerOptions::new().wait_slice(Duration::from_secs(30))).expect("spawn");
     controller.start(launch()).expect("launch");
@@ -1754,7 +1754,7 @@ fn held_step_edit_precedes_queued_edit_behind_mid_step_interrupt()
 
     let site = Address::new(0x1_0000_0020);
     let mock = mock().with_region(Address::new(0x1_0000_0000), "r-x", vec![0; 0x80]);
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller =
         Controller::spawn(session, ControllerOptions::new().wait_slice(Duration::from_secs(30))).expect("spawn");
     controller.start(launch()).expect("launch");
@@ -1866,7 +1866,7 @@ fn first_stdio_reader_spawn_failure_keeps_both_pipes_open_until_exit()
     let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
     let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
     let mock = mock();
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn_capturing_failing_reader(
         session,
         ControllerOptions::default(),
@@ -2202,7 +2202,7 @@ fn step_filter_option_is_set_on_the_session()
     use ferros_controller::{Response, StepFilter};
 
     let mock = mock();
-    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let session = Session::new(Box::new(mock), MockObjectFormat::shared());
     let controller = Controller::spawn(session, ControllerOptions::new().step_filter(StepFilter::Deps)).expect("spawn");
     assert_eq!(
         controller.with_session(|session| session.step_filter()).expect("task"),

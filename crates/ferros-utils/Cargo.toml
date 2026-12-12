@@ -29,6 +29,16 @@ unsafe_code = "forbid"
 # Allow multiple crate versions (needed for tracing-appender which uses thiserror 1.0)
 # Use priority 0 to override the default deny from -D warnings
 multiple_crate_versions = { level = "allow", priority = 0 }
+# Leftover debugging and stubs.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Every `#[allow]` names its reason.
+allow_attributes_without_reason = "warn"
+# Cheap correctness and allocation lints outside `pedantic`.
+mem_forget = "warn"
+or_fun_call = "warn"
+redundant_clone = "warn"
 
 # Cargo lints (Rust 1.100+): fail on dependencies no target uses.
 [lints.cargo]

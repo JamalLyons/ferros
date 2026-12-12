@@ -63,7 +63,7 @@ fn failed_symbol_table_reads_are_retried_by_a_later_trace()
     let frames = session.stack_trace(4).expect("stack trace");
     assert_eq!(symbol(&frames[0]), None);
 
-    let _ = mock.clone().with_region(Address::new(IMAGE + 0x5000), "r--", names);
+    let _ = mock.with_region(Address::new(IMAGE + 0x5000), "r--", names);
     let frames = session.stack_trace(4).expect("stack trace");
     assert_eq!(symbol(&frames[0]), Some(("foo", SymbolSource::SymbolTable)));
 }

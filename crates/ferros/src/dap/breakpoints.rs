@@ -516,7 +516,10 @@ fn resolved(id: i64, key: &Key, logical: &LogicalBreakpoint) -> Breakpoint
     let verified = logical.pending.is_none() && site.is_some();
     let line = site.and_then(|position| position.line).map(i64::from);
     let (source, line) = match key {
-        Key::Line { path, line: asked } => (Some(Source::from_path(path.clone())), line.or(Some(i64::from(*asked)))),
+        Key::Line { path, line: asked } => (
+            Some(Source::from_path(path.clone())),
+            line.or_else(|| Some(i64::from(*asked))),
+        ),
         Key::Function(_) => (site.and_then(|position| position.file.clone()).map(Source::from_path), line),
     };
     Breakpoint {

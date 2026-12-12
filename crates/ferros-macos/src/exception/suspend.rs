@@ -1,6 +1,5 @@
 //! Batches held behind a failed `task_suspend` (#191, #198).
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// How long the loop receives before it retries a failed `task_suspend` the first
@@ -135,7 +134,10 @@ pub(super) fn end_unsuspended_hold(state: &mut ExceptionSharedState, events: &mp
 /// or for a handshake) passes 0 and reports nothing. A dead task's
 /// exceptions are answered at once: the exit watcher reports the terminal event.
 #[cfg(target_os = "macos")]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the hold loop needs the exception loop's ports and state"
+)]
 pub(super) fn hold_unsuspended_stops(
     stops: Vec<(HeldException, StopEvent)>,
     kr: kern_return_t,

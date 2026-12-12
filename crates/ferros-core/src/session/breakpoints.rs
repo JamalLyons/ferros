@@ -426,7 +426,9 @@ impl Session
     pub(crate) fn address_breakpoint_info(&self, id: BreakpointId) -> Result<BreakpointInfo>
     {
         self.require_process()?;
-        self.breakpoints.info(id).ok_or(DebuggerError::BreakpointIdNotFound(id.raw()))
+        self.breakpoints
+            .info(id)
+            .ok_or_else(|| DebuggerError::BreakpointIdNotFound(id.raw()))
     }
 
     /// Every entry in the internal address-trap table, ordered by id. Empty when there is
@@ -446,7 +448,9 @@ impl Session
 
     fn entry(&self, id: BreakpointId) -> Result<&BreakpointEntry>
     {
-        self.breakpoints.get(id).ok_or(DebuggerError::BreakpointIdNotFound(id.raw()))
+        self.breakpoints
+            .get(id)
+            .ok_or_else(|| DebuggerError::BreakpointIdNotFound(id.raw()))
     }
 
     pub(super) fn mark_disabled(&mut self, id: BreakpointId)
@@ -903,7 +907,7 @@ impl Session
         self.logical
             .iter()
             .position(|breakpoint| breakpoint.id == id)
-            .ok_or(DebuggerError::BreakpointIdNotFound(id.raw()))
+            .ok_or_else(|| DebuggerError::BreakpointIdNotFound(id.raw()))
     }
 
     fn site_addresses(&self, index: usize) -> Vec<Address>

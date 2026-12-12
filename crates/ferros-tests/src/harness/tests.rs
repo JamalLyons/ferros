@@ -150,7 +150,7 @@ fn disarmed_watchdog_stays_quiet()
     let mut child = spawn_tagged(&tag);
     let (stalled_tx, stalled_rx) = mpsc::channel();
 
-    let watchdog = LaunchWatchdog::arm(tag.clone(), Duration::from_millis(300), move || {
+    let watchdog = LaunchWatchdog::arm(tag, Duration::from_millis(300), move || {
         let _ = stalled_tx.send(());
     });
     assert!(!watchdog.disarm(), "disarm() before the deadline must not report a stall");

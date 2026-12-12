@@ -337,7 +337,7 @@ fn five_hundred_threads_draw_within_a_frame_and_read_only_visible_rows()
     let Update::Stopped(mut snapshot) = breakpoint_stop(1, threads[0]) else {
         unreachable!()
     };
-    snapshot.threads = threads.clone();
+    snapshot.threads = threads;
     let mut state = AppState::new("launched process 4242");
     state.update(Msg::Engine(Update::Stopped(snapshot)));
     state.update(key(KeyCode::Char('4')));

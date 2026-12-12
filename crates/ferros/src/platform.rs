@@ -33,7 +33,7 @@ pub fn warn_if_missing_debugger_entitlement()
 /// Environment variable that, when set to a non-empty path, wraps the platform backend in
 /// [`ferros_core::backend::record::RecordingBackend`] and writes every backend call and
 /// stop event as JSONL to that file. Only macOS records; elsewhere there is no backend to wrap.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only macOS records"))]
 pub const RECORD_TRACE_ENV: &str = "FERROS_RECORD_TRACE";
 
 /// Create a [`Session`] for the current operating system: its backend and the object

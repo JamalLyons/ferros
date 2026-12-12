@@ -1,6 +1,5 @@
 //! Turning received exceptions into stop records: births, handshakes, replies.
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// Release threads suspended so they could not pass a disarmed birth site.
@@ -483,7 +482,6 @@ pub(super) fn reply_to_held(exception: &mut HeldException, faults: &ReplyFaultIn
 #[cfg(test)]
 mod tests
 {
-    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     #[test]

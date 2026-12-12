@@ -883,7 +883,7 @@ fn resolve_location_previews_the_site_without_setting_a_breakpoint()
 
         let preview = controller.resolve_location(location.clone()).expect("resolve");
         let set = controller.set_breakpoint(location).expect("set");
-        assert_eq!(preview, ResolvedLocation::Sites(set.sites.clone()));
+        assert_eq!(preview, ResolvedLocation::Sites(set.sites));
         let before = controller.breakpoints().expect("breakpoints");
         controller
             .resolve_location(function("Counter::bump"))

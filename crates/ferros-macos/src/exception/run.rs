@@ -1,6 +1,5 @@
 //! The exception loop and the release of held exceptions.
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// Release stop records for threads outside `keep`, answering any remaining replies.
@@ -72,7 +71,10 @@ pub(crate) fn release_held_exceptions(state: &mut ExceptionSharedState)
 /// - [mach_msg(3) man page](https://developer.apple.com/documentation/kernel/1402149-mach_msg/)
 /// - [Mach Exception Handling](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/KernelProgramming/Mach/Mach.html)
 #[cfg(target_os = "macos")]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the loop owns every port and channel the exception thread needs"
+)]
 pub(crate) fn run_exception_loop(
     exception_port: mach_port_t,
     task: mach_port_t,

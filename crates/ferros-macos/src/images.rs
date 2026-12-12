@@ -128,7 +128,7 @@ fn read_target(task: mach_port_t, address: Address, size: usize) -> Result<Vec<u
     // SAFETY: bytes is writable for size bytes; address is an integer in the target
     // task. Mach copies into our allocation and checks the target mappings itself.
     let result =
-        unsafe { mach_vm_read_overwrite(task, address.value(), size as u64, bytes.as_mut_ptr() as u64, &mut actual) };
+        unsafe { mach_vm_read_overwrite(task, address.value(), size as u64, bytes.as_mut_ptr() as u64, &raw mut actual) };
     if result != KERN_SUCCESS || actual != size as u64 {
         return Err(DebuggerError::Backend(BackendError::Os {
             code: i64::from(result),
@@ -192,7 +192,16 @@ fn exec_path(pid: ProcessId) -> Option<PathBuf>
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid.raw() as libc::c_int];
     let mut size: libc::size_t = 0;
     // SAFETY: mib holds three valid ints; a null buffer asks the kernel only for the size.
-    let result = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) };
+    let result = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            std::ptr::null_mut(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
     if result != 0 || size == 0 {
         return None;
     }
@@ -204,7 +213,7 @@ fn exec_path(pid: ProcessId) -> Option<PathBuf>
             mib.as_mut_ptr(),
             3,
             buffer.as_mut_ptr().cast(),
-            &mut size,
+            &raw mut size,
             std::ptr::null_mut(),
             0,
         )
@@ -386,7 +395,10 @@ fn image_uuids(task: mach_port_t, infos: &[u8]) -> HashMap<u64, [u8; 16]>
 // ---- Mapped-UUID cache ----
 /// How `images()` obtains a UUID the dyld array does not already have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(any(test, feature = "test-util")), allow(dead_code))] // `Always`/`Never` are built only by the test hooks.
+#[cfg_attr(
+    not(any(test, feature = "test-util")),
+    allow(dead_code, reason = "`Always`/`Never` are built only by the test hooks")
+)]
 pub(crate) enum UuidLookup
 {
     /// Read the mapped header and remember a successful parse (#182).
@@ -721,7 +733,7 @@ pub(crate) fn loaded_images_with(
     let mut count = TASK_DYLD_INFO_COUNT;
     // SAFETY: info is initialized and writable for TASK_DYLD_INFO_COUNT natural_t
     // words. The kernel fills it; it contains integer target addresses, not local pointers.
-    let result = unsafe { task_info(task, TASK_DYLD_INFO, (&raw mut info).cast(), &mut count) };
+    let result = unsafe { task_info(task, TASK_DYLD_INFO, (&raw mut info).cast(), &raw mut count) };
     if result != KERN_SUCCESS {
         return Err(DebuggerError::Backend(BackendError::Os {
             code: i64::from(result),
@@ -843,7 +855,7 @@ pub(crate) fn image_load_notifier(task: mach_port_t, pid: ProcessId) -> Result<O
     let mut count = TASK_DYLD_INFO_COUNT;
     // SAFETY: info is initialized and writable for TASK_DYLD_INFO_COUNT natural_t
     // words. The kernel fills it; it contains integer target addresses, not local pointers.
-    let result = unsafe { task_info(task, TASK_DYLD_INFO, (&raw mut info).cast(), &mut count) };
+    let result = unsafe { task_info(task, TASK_DYLD_INFO, (&raw mut info).cast(), &raw mut count) };
     if result != KERN_SUCCESS {
         return Err(DebuggerError::Backend(BackendError::Os {
             code: i64::from(result),

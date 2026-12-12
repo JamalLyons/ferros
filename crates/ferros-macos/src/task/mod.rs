@@ -581,7 +581,7 @@ impl MacOSBackend
     {
         let mut task: mach_port_t = MACH_PORT_NULL;
         // SAFETY: `getpid` cannot fail; `task` is valid for writes.
-        let result = unsafe { ffi::task_for_pid(mach_task_self(), libc::getpid(), &mut task) };
+        let result = unsafe { ffi::task_for_pid(mach_task_self(), libc::getpid(), &raw mut task) };
 
         match result {
             KERN_SUCCESS => {

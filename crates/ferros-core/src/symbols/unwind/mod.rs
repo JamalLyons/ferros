@@ -525,7 +525,10 @@ fn general_bit(register: Register) -> Option<u32>
 /// `symbolication.frames` is ordered innermost first: the inlined callees,
 /// then the function that owns the code. Each inlined function is its own logical frame
 /// (kind [`FrameKind::Inlined`]) before the physical frame.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one frame needs the walk state, the unit, and the symbolication together"
+)]
 fn append_logical_frames(
     frames: &mut Vec<StackFrame>,
     max_frames: usize,

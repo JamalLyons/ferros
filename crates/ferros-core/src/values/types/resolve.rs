@@ -105,8 +105,13 @@ impl TypeTable
     }
 
     /// Whether no type has been resolved yet.
-    // Reachable outside the crate only with `test-util` (through `BinaryImage::types`).
-    #[cfg_attr(not(any(test, feature = "test-util")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(test, feature = "test-util")),
+        allow(
+            dead_code,
+            reason = "reachable outside the crate only with `test-util` (through `BinaryImage::types`)"
+        )
+    )]
     #[must_use]
     pub fn is_empty(&self) -> bool
     {
@@ -379,7 +384,7 @@ impl TypeTable
                 })
             }
             constants::DW_TAG_pointer_type | constants::DW_TAG_reference_type | constants::DW_TAG_rvalue_reference_type => {
-                size = size.or(Some(u64::from(unit.unit.header.address_size())));
+                size = size.or_else(|| Some(u64::from(unit.unit.header.address_size())));
                 TypeKind::Pointer(PointerType {
                     kind: pointer_kind(tag, name.as_deref()),
                     pointee: target,
@@ -596,7 +601,7 @@ impl TypeTable
             let Ok(entry) = unit.unit.entry(UnitOffset(offset - unit.start)) else {
                 break;
             };
-            size = size.or(udata(&entry, constants::DW_AT_byte_size).ok().flatten());
+            size = size.or_else(|| udata(&entry, constants::DW_AT_byte_size).ok().flatten());
             if entry.tag() == constants::DW_TAG_base_type {
                 let signed = matches!(base_encoding(&entry), Ok(BaseEncoding::Signed | BaseEncoding::SignedChar));
                 return (size, signed);

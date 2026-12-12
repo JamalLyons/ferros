@@ -556,7 +556,7 @@ pub(super) mod tests
         let memory = signal_stack();
         let elsewhere = Cursor {
             regs: regs(0x4000_0044, 0x10f0, 0x1100, 0),
-            ..trampoline.clone()
+            ..trampoline
         };
         assert!(
             StackUnwinder::new(&ARCH, &symbols, &memory)

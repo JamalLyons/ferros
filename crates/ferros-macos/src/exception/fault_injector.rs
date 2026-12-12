@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// How long a paused stop publication waits for release unless a test sets a deadline.
@@ -286,6 +285,7 @@ impl ReplyFaultInjector
     /// `true` means the probed `task_resume` is not holding it. Panics when the backend
     /// never bound the mutex. Tests only (#366).
     #[must_use]
+    #[allow(clippy::panic, reason = "a test-only probe; an unbound mutex is a test bug")]
     pub fn exception_lock_is_available(&self) -> bool
     {
         let shared = self.shared_state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -848,7 +848,7 @@ pub(super) fn queued_messages(port: mach_port_t) -> std::result::Result<u32, ker
             port,
             MACH_PORT_RECEIVE_STATUS,
             status.as_mut_ptr(),
-            &mut count,
+            &raw mut count,
         )
     };
     if kr != KERN_SUCCESS {

@@ -101,7 +101,7 @@ impl ThreadManager
         unsafe {
             let mut threads: *mut thread_act_t = std::ptr::null_mut();
             let mut thread_count: mach_msg_type_number_t = 0;
-            let result = task_threads(task, &mut threads, &mut thread_count);
+            let result = task_threads(task, &raw mut threads, &raw mut thread_count);
             if result != KERN_SUCCESS {
                 return Err(crate::error::mach_failure("task_threads", result).into());
             }

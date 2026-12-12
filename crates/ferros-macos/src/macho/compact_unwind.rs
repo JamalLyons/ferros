@@ -406,7 +406,7 @@ pub(crate) mod tests
         assert_eq!(boundary(&s, 0x2000), Boundary::Start, "regular page");
         assert_eq!(boundary(&s, 0x2004), Boundary::Interior, "regular page");
         assert_eq!(boundary(&s, 0x10), Boundary::Uncovered);
-        let mut empty = s.clone();
+        let mut empty = s;
         let regular_encoding = empty.len() - 4;
         empty[regular_encoding..].copy_from_slice(&0_u32.to_le_bytes());
         assert_eq!(

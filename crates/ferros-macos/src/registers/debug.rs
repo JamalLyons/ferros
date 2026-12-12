@@ -82,7 +82,7 @@ pub fn set_single_step(thread: thread_act_t, enabled: bool) -> Result<()>
                 thread,
                 constants::ARM_DEBUG_STATE64,
                 (&raw mut state).cast::<natural_t>(),
-                &mut count,
+                &raw mut count,
             );
             if kr != KERN_SUCCESS {
                 return Err(mach_failure("thread_get_state", kr).into());
@@ -121,7 +121,7 @@ pub(crate) fn single_step_enabled(thread: thread_act_t) -> Result<bool>
             thread,
             constants::ARM_DEBUG_STATE64,
             (&raw mut state).cast::<natural_t>(),
-            &mut count,
+            &raw mut count,
         )
     };
     if kr != KERN_SUCCESS {

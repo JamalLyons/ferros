@@ -35,7 +35,15 @@ fn own_port_names() -> Result<Vec<(mach_port_t, u32)>>
     let mut types_count: mach_msg_type_number_t = 0;
     // SAFETY: all four out-pointers are valid for writes; on success the kernel stores
     // two arrays in our address space, freed below.
-    let kr = unsafe { ffi::mach_port_names(mach_task_self(), &mut names, &mut names_count, &mut types, &mut types_count) };
+    let kr = unsafe {
+        ffi::mach_port_names(
+            mach_task_self(),
+            &raw mut names,
+            &raw mut names_count,
+            &raw mut types,
+            &raw mut types_count,
+        )
+    };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -100,7 +108,7 @@ pub fn send_right_references() -> Result<u64>
         }
         let mut refs = 0_u32;
         // SAFETY: `refs` is valid for writes; a stale name only yields an error.
-        let kr = unsafe { ffi::mach_port_get_refs(mach_task_self(), name, MACH_PORT_RIGHT_SEND, &mut refs) };
+        let kr = unsafe { ffi::mach_port_get_refs(mach_task_self(), name, MACH_PORT_RIGHT_SEND, &raw mut refs) };
         match kr {
             KERN_SUCCESS => total += u64::from(refs),
             KERN_INVALID_NAME | KERN_INVALID_RIGHT => {}
@@ -120,7 +128,7 @@ pub fn send_right_count(name: u32) -> Result<u32>
 {
     let mut refs = 0_u32;
     // SAFETY: `refs` is valid for writes; a stale name only yields an error.
-    let kr = unsafe { ffi::mach_port_get_refs(mach_task_self(), name, MACH_PORT_RIGHT_SEND, &mut refs) };
+    let kr = unsafe { ffi::mach_port_get_refs(mach_task_self(), name, MACH_PORT_RIGHT_SEND, &raw mut refs) };
     match kr {
         KERN_SUCCESS => Ok(refs),
         KERN_INVALID_NAME | KERN_INVALID_RIGHT => Ok(0),
@@ -189,7 +197,7 @@ fn with_task<T>(pid: ProcessId, operation: impl FnOnce(mach_port_t) -> Result<T>
 {
     let mut task: mach_port_t = MACH_PORT_NULL;
     // SAFETY: `task` is valid for writes.
-    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task) };
+    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &raw mut task) };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -601,7 +609,7 @@ pub fn send_sigusr1_to_thread(pid: ProcessId, index: usize) -> Result<usize>
 {
     let mut task = MACH_PORT_NULL;
     // SAFETY: `task` is writable; the acquired send right is released below.
-    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task) };
+    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &raw mut task) };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -731,7 +739,14 @@ fn thread_basic_state(thread: ferros_core::ThreadId) -> Result<ThreadBasicState>
     let mut info = [0_i32; THREAD_BASIC_INFO_COUNT as usize];
     let mut count = THREAD_BASIC_INFO_COUNT;
     // SAFETY: `info` holds exactly THREAD_BASIC_INFO_COUNT integer_t words.
-    let kr = unsafe { ffi::thread_info(thread.raw() as mach_port_t, THREAD_BASIC_INFO, info.as_mut_ptr(), &mut count) };
+    let kr = unsafe {
+        ffi::thread_info(
+            thread.raw() as mach_port_t,
+            THREAD_BASIC_INFO,
+            info.as_mut_ptr(),
+            &raw mut count,
+        )
+    };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -775,7 +790,7 @@ pub fn process_suspend_counts(pid: ProcessId) -> Result<ProcessSuspendCounts>
 
     let mut task = MACH_PORT_NULL;
     // SAFETY: `task` is writable; the acquired send right is released below.
-    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task) };
+    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &raw mut task) };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -783,7 +798,7 @@ pub fn process_suspend_counts(pid: ProcessId) -> Result<ProcessSuspendCounts>
         let mut info = mach_task_basic_info::default();
         let mut count = MACH_TASK_BASIC_INFO_COUNT;
         // SAFETY: `info` holds MACH_TASK_BASIC_INFO_COUNT words and outlives the call.
-        let kr = unsafe { task_info(task, MACH_TASK_BASIC_INFO, (&raw mut info).cast(), &mut count) };
+        let kr = unsafe { task_info(task, MACH_TASK_BASIC_INFO, (&raw mut info).cast(), &raw mut count) };
         let task_count = if kr == KERN_SUCCESS {
             Ok(info.suspend_count)
         } else {
@@ -839,7 +854,7 @@ pub fn thread_suspend_states(pid: ProcessId) -> Result<Vec<ThreadSuspendState>>
 {
     let mut task = MACH_PORT_NULL;
     // SAFETY: `task` is writable; the acquired send right is released below.
-    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &mut task) };
+    let kr = unsafe { ffi::task_for_pid(mach_task_self(), pid.raw() as c_int, &raw mut task) };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -878,7 +893,7 @@ pub fn current_thread_unique_id() -> u64
 {
     let mut id = 0_u64;
     // SAFETY: pthread_self names the calling thread; `id` is valid for writes.
-    let rc = unsafe { libc::pthread_threadid_np(libc::pthread_self(), &mut id) };
+    let rc = unsafe { libc::pthread_threadid_np(libc::pthread_self(), &raw mut id) };
     assert_eq!(rc, 0, "pthread_threadid_np failed");
     id
 }
@@ -904,7 +919,7 @@ pub fn thread_unique_id(thread: ferros_core::ThreadId) -> Result<u64>
             thread.raw() as mach_port_t,
             THREAD_IDENTIFIER_INFO,
             info.as_mut_ptr().cast::<c_int>(),
-            &mut count,
+            &raw mut count,
         )
     };
     if kr != KERN_SUCCESS {

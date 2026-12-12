@@ -19,8 +19,10 @@
 //! and the cfg `fixture_rustc_at_least = "1.N"` for every release from 1.85 (the first with
 //! edition 2024) up to that one. See "Debuggee toolchains" in `README.md`.
 
-// Argument lists and panic messages here are a few dozen bytes on a build script's stack.
-#![allow(clippy::large_stack_arrays)]
+#![allow(
+    clippy::large_stack_arrays,
+    reason = "argument lists and panic messages here are a few dozen bytes on a build script's stack"
+)]
 
 #[path = "src/toolchain_dir.rs"]
 mod toolchain_dir;

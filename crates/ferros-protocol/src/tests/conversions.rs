@@ -162,7 +162,7 @@ fn stop_with_details_and_policy()
     );
 
     // Issue #594: a breakpoint whose condition could not be evaluated says why in `detail`.
-    let mut unevaluable = details.clone();
+    let mut unevaluable = details;
     if let Some(hit) = &mut unevaluable.breakpoint {
         hit.condition_error = Some("could not evaluate condition `i == 7`: `i`: optimized out".into());
     }
@@ -389,7 +389,7 @@ fn breakpoint_from_logical_breakpoint()
         r#"{"id":2,"location":{"kind":"function","function":"demo::compute"},"enabled":true,"hit_count":1,"condition":"i == 7","log_message":"i={i}","pending":null,"sites":[{"address":"0x100003e10","function":"demo::compute","file":"/src/main.rs","line":42}]}"#,
     );
     // Issue #593: hit_condition is omitted when None and serialized when Some.
-    let mut conditional = logical.clone();
+    let mut conditional = logical;
     conditional.hit_condition = Some(ferros_core::HitCondition::Equal(5));
     golden(
         &Breakpoint::from(&conditional),
@@ -572,7 +572,7 @@ fn variables_from_rendered_values()
     let missing_node = ferros_controller::ValueNode {
         summary: "<unavailable: optimized out>".into(),
         unavailable: Some("optimized out".into()),
-        ..child_node.clone()
+        ..child_node
     };
     golden(
         &Variable::from_node(&missing_node, None),

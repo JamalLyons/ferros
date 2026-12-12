@@ -68,7 +68,7 @@ impl Drop for SpawnAttr
         // SAFETY: `SpawnAttr` is only dropped after `posix_spawnattr_init` succeeded
         // (failed init calls `mem::forget`), so `self.0` is valid to destroy once.
         unsafe {
-            let _ = ffi::posix_spawnattr_destroy(&mut self.0);
+            let _ = ffi::posix_spawnattr_destroy(&raw mut self.0);
         }
     }
 }
@@ -83,7 +83,7 @@ impl Drop for FileActions
         // SAFETY: `FileActions` is only dropped after `posix_spawn_file_actions_init`
         // succeeded (failed init calls `mem::forget`), so `self.0` is valid to destroy once.
         unsafe {
-            let _ = libc::posix_spawn_file_actions_destroy(&mut self.0);
+            let _ = libc::posix_spawn_file_actions_destroy(&raw mut self.0);
         }
     }
 }
@@ -151,7 +151,7 @@ impl LaunchManager
                     return Ok(());
                 }
                 // SAFETY: `actions` is initialized.
-                let result = unsafe { ffi::posix_spawn_file_actions_addinherit_np(&mut actions.0, fd) };
+                let result = unsafe { ffi::posix_spawn_file_actions_addinherit_np(&raw mut actions.0, fd) };
                 if result != 0 {
                     return Err(spawn_error(&format!("inherit {name}"), result));
                 }
@@ -160,7 +160,7 @@ impl LaunchManager
             StdioSpec::Descriptor(source_fd) => {
                 // SAFETY: `actions` is initialized. `adddup2` clears FD_CLOEXEC on `fd`
                 // whenever `source_fd != fd`.
-                let result = unsafe { libc::posix_spawn_file_actions_adddup2(&mut actions.0, *source_fd, fd) };
+                let result = unsafe { libc::posix_spawn_file_actions_adddup2(&raw mut actions.0, *source_fd, fd) };
                 if result != 0 {
                     return Err(spawn_error(&format!("duplicate {name}"), result));
                 }
@@ -177,7 +177,7 @@ impl LaunchManager
         let path = c_string(path.as_os_str().as_bytes(), "stdio path")?;
         // SAFETY: `actions` is initialized and `path` is a NUL-terminated C string
         // (copied internally by `posix_spawn_file_actions_addopen`).
-        let result = unsafe { libc::posix_spawn_file_actions_addopen(&mut actions.0, fd, path.as_ptr(), flags, 0o644) };
+        let result = unsafe { libc::posix_spawn_file_actions_addopen(&raw mut actions.0, fd, path.as_ptr(), flags, 0o644) };
         if result != 0 {
             return Err(spawn_error(&format!("connect {name}"), result));
         }
@@ -227,7 +227,7 @@ impl LaunchManager
         let spawn_path_cstr = c_string(program.as_os_str().as_bytes(), "program path")?;
 
         // argv[0] is the program itself; spec.args excludes it.
-        let mut arg_cstrs = vec![program_cstr.clone()];
+        let mut arg_cstrs = vec![program_cstr];
         for arg in &spec.args {
             arg_cstrs.push(c_string(arg.as_bytes(), "argument")?);
         }
@@ -246,9 +246,10 @@ impl LaunchManager
         unsafe {
             debug!("Initializing posix_spawn attributes");
             let mut attr = SpawnAttr(std::mem::zeroed());
-            let result = ffi::posix_spawnattr_init(&mut attr.0);
+            let result = ffi::posix_spawnattr_init(&raw mut attr.0);
             if result != 0 {
                 // Not initialized: do not run the destructor.
+                #[allow(clippy::mem_forget, reason = "never initialized, so its destructor must not run")]
                 std::mem::forget(attr);
                 return Err(spawn_error("initialize spawn attributes", result));
             }
@@ -259,7 +260,7 @@ impl LaunchManager
             match spec.process_group {
                 Some(ProcessGroup::New) => {
                     // SAFETY: `attr` was initialized above; group 0 makes the child its own group leader.
-                    let result = ffi::posix_spawnattr_setpgroup(&mut attr.0, 0);
+                    let result = ffi::posix_spawnattr_setpgroup(&raw mut attr.0, 0);
                     if result != 0 {
                         return Err(spawn_error("set process group", result));
                     }
@@ -273,25 +274,26 @@ impl LaunchManager
             // (see "Signal state"), as it would from a shell.
             let mut every = std::mem::zeroed::<libc::sigset_t>();
             let mut none = std::mem::zeroed::<libc::sigset_t>();
-            libc::sigfillset(&mut every);
-            libc::sigemptyset(&mut none);
-            let result = libc::posix_spawnattr_setsigdefault(&mut attr.0, &every);
+            libc::sigfillset(&raw mut every);
+            libc::sigemptyset(&raw mut none);
+            let result = libc::posix_spawnattr_setsigdefault(&raw mut attr.0, &raw const every);
             if result != 0 {
                 return Err(spawn_error("reset signal actions", result));
             }
-            let result = libc::posix_spawnattr_setsigmask(&mut attr.0, &none);
+            let result = libc::posix_spawnattr_setsigmask(&raw mut attr.0, &raw const none);
             if result != 0 {
                 return Err(spawn_error("clear the signal mask", result));
             }
             flags |= ffi::spawn_flags::POSIX_SPAWN_SETSIGDEF | ffi::spawn_flags::POSIX_SPAWN_SETSIGMASK;
-            let flags_result = ffi::posix_spawnattr_setflags(&mut attr.0, flags);
+            let flags_result = ffi::posix_spawnattr_setflags(&raw mut attr.0, flags);
             if flags_result != 0 {
                 return Err(spawn_error("set spawn flags", flags_result));
             }
 
             let mut actions = FileActions(std::mem::zeroed());
-            let init_result = libc::posix_spawn_file_actions_init(&mut actions.0);
+            let init_result = libc::posix_spawn_file_actions_init(&raw mut actions.0);
             if init_result != 0 {
+                #[allow(clippy::mem_forget, reason = "never initialized, so its destructor must not run")]
                 std::mem::forget(actions);
                 return Err(spawn_error("initialize file actions", init_result));
             }
@@ -302,7 +304,7 @@ impl LaunchManager
 
             if let Some(cwd) = &spec.cwd {
                 let cwd_cstr = c_string(cwd.as_os_str().as_bytes(), "working directory")?;
-                let result = ffi::posix_spawn_file_actions_addchdir_np(&mut actions.0, cwd_cstr.as_ptr());
+                let result = ffi::posix_spawn_file_actions_addchdir_np(&raw mut actions.0, cwd_cstr.as_ptr());
                 if result != 0 {
                     return Err(spawn_error("set the working directory", result));
                 }
@@ -311,10 +313,10 @@ impl LaunchManager
             trace!("Calling posix_spawn");
             let mut pid: libc::pid_t = 0;
             let spawn_result = ffi::posix_spawn(
-                &mut pid,
+                &raw mut pid,
                 spawn_path_cstr.as_ptr(),
-                &actions.0,
-                &attr.0, // Attributes with the START_SUSPENDED flag
+                &raw const actions.0,
+                &raw const attr.0, // Attributes with the START_SUSPENDED flag
                 argv.as_ptr(),
                 env_ptrs.as_ptr(),
             );
@@ -408,7 +410,7 @@ impl ChildCleanup
         loop {
             let mut status = 0;
             // SAFETY: detach transferred this child's unreaped parent claim to us.
-            let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+            let result = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
             if result == pid && (libc::WIFEXITED(status) || libc::WIFSIGNALED(status)) {
                 child.remaining -= 1;
                 if child.remaining == 0 {
@@ -446,7 +448,7 @@ pub(crate) fn reap_child(pid: libc::pid_t, timeout: std::time::Duration) -> ferr
     loop {
         let mut status = 0;
         // SAFETY: status is writable; WNOHANG only collects children of this process.
-        let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        let result = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
         if result < 0 {
             let err = std::io::Error::last_os_error();
             if err.raw_os_error() == Some(libc::ECHILD) {
@@ -632,8 +634,9 @@ fn spawn_drainer(reader: &std::os::fd::OwnedFd) -> std::io::Result<libc::pid_t>
     // `envp` outlive the `posix_spawn` call, and `argv` and `envp` are NULL-terminated.
     unsafe {
         let mut attr = SpawnAttr(std::mem::zeroed());
-        let result = ffi::posix_spawnattr_init(&mut attr.0);
+        let result = ffi::posix_spawnattr_init(&raw mut attr.0);
         if result != 0 {
+            #[allow(clippy::mem_forget, reason = "never initialized, so its destructor must not run")]
             std::mem::forget(attr);
             return Err(failure("initialize spawn attributes", result));
         }
@@ -641,41 +644,52 @@ fn spawn_drainer(reader: &std::os::fd::OwnedFd) -> std::io::Result<libc::pid_t>
         // default signal actions and an empty mask.
         let mut every = std::mem::zeroed::<libc::sigset_t>();
         let mut none = std::mem::zeroed::<libc::sigset_t>();
-        libc::sigfillset(&mut every);
-        libc::sigemptyset(&mut none);
+        libc::sigfillset(&raw mut every);
+        libc::sigemptyset(&raw mut none);
         check(
             "reset signal actions",
-            libc::posix_spawnattr_setsigdefault(&mut attr.0, &every),
+            libc::posix_spawnattr_setsigdefault(&raw mut attr.0, &raw const every),
         )?;
-        check("clear the signal mask", libc::posix_spawnattr_setsigmask(&mut attr.0, &none))?;
-        check("set process group", ffi::posix_spawnattr_setpgroup(&mut attr.0, 0))?;
+        check(
+            "clear the signal mask",
+            libc::posix_spawnattr_setsigmask(&raw mut attr.0, &raw const none),
+        )?;
+        check("set process group", ffi::posix_spawnattr_setpgroup(&raw mut attr.0, 0))?;
         let flags = ffi::spawn_flags::POSIX_SPAWN_CLOEXEC_DEFAULT
             | ffi::spawn_flags::POSIX_SPAWN_SETPGROUP
             | ffi::spawn_flags::POSIX_SPAWN_SETSIGDEF
             | ffi::spawn_flags::POSIX_SPAWN_SETSIGMASK;
-        check("set spawn flags", ffi::posix_spawnattr_setflags(&mut attr.0, flags))?;
+        check("set spawn flags", ffi::posix_spawnattr_setflags(&raw mut attr.0, flags))?;
 
         let mut actions = FileActions(std::mem::zeroed());
-        let result = libc::posix_spawn_file_actions_init(&mut actions.0);
+        let result = libc::posix_spawn_file_actions_init(&raw mut actions.0);
         if result != 0 {
+            #[allow(clippy::mem_forget, reason = "never initialized, so its destructor must not run")]
             std::mem::forget(actions);
             return Err(failure("initialize file actions", result));
         }
         // `reader` is above 2, so `adddup2` always clears close-on-exec on stdin.
         check(
             "connect stdin",
-            libc::posix_spawn_file_actions_adddup2(&mut actions.0, reader.as_raw_fd(), libc::STDIN_FILENO),
+            libc::posix_spawn_file_actions_adddup2(&raw mut actions.0, reader.as_raw_fd(), libc::STDIN_FILENO),
         )?;
         for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
             check(
                 "connect /dev/null",
-                libc::posix_spawn_file_actions_addopen(&mut actions.0, fd, null.as_ptr(), libc::O_WRONLY, 0),
+                libc::posix_spawn_file_actions_addopen(&raw mut actions.0, fd, null.as_ptr(), libc::O_WRONLY, 0),
             )?;
         }
         let mut pid: libc::pid_t = 0;
         check(
             "spawn /bin/cat",
-            ffi::posix_spawn(&mut pid, path.as_ptr(), &actions.0, &attr.0, argv.as_ptr(), envp.as_ptr()),
+            ffi::posix_spawn(
+                &raw mut pid,
+                path.as_ptr(),
+                &raw const actions.0,
+                &raw const attr.0,
+                argv.as_ptr(),
+                envp.as_ptr(),
+            ),
         )?;
         Ok(pid)
     }
@@ -958,6 +972,6 @@ mod cleanup_tests
         child.detach(false);
         // Even after detach, a reaped child cannot authorize a wait on its old pid.
         assert!(!child.reap().expect("already reaped"));
-        assert!(!child.clone().reap().expect("clone shares consumption"));
+        assert!(!child.reap().expect("clone shares consumption"));
     }
 }

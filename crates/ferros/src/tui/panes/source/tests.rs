@@ -350,7 +350,7 @@ fn lines_with_code_get_a_dim_dot_asked_for_once_per_stop()
 
     let code = line + 1;
     app.update(Msg::Engine(Update::CodeLines {
-        file: file.clone(),
+        file,
         start: *start,
         end: *end,
         lines: (*start..=*end).map(|at| (at, at == code || at == line)).collect(),

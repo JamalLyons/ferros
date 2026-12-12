@@ -428,7 +428,7 @@ fn describe_type(unit: Unit<'_>, offset: UnitOffset<usize>, depth: usize) -> Dwa
         _ => None,
     };
     if pointer.is_some() {
-        byte_size = byte_size.or(Some(u64::from(unit.encoding().address_size)));
+        byte_size = byte_size.or_else(|| Some(u64::from(unit.encoding().address_size)));
     }
     if depth < MAX_REFERENCE_DEPTH && (pointer.is_some() || qualifier.is_some() || entry.tag() == gimli::DW_TAG_typedef) {
         let target = entry.attr_value(gimli::DW_AT_type)?;

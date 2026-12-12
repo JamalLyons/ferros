@@ -142,6 +142,7 @@ impl AppState
             lost: self.lost.as_ref(),
             pane_help: self.panes.get(self.focus).help(),
             theme: self.theme,
+            glyphs: self.glyphs,
         }
         .line(width)
     }

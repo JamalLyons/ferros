@@ -43,3 +43,21 @@ Function breakpoints in the recording tape use function names (`price_order`, `a
 
 - the copy next to the `shipyard` executable (`target/debug/libshipyard_tax.dylib`, built by `cargo build`)
 - the copy `build.rs` compiles into `OUT_DIR`, which a binary copied or run from elsewhere still finds
+
+## Recording the demo
+
+`demo.tape` is the README GIF and website video as a [VHS](https://github.com/charmbracelet/vhs) 2 tape (`brew install vhs`; it needs only `ffmpeg`). Render it from the workspace root:
+
+```sh
+just demo          # target/demo/demo.gif, demo.webm and demo.txt
+just demo bless    # after a deliberate TUI or tape change: rewrite demo.golden.txt
+```
+
+`just demo` builds `ferros` and shipyard, signs `ferros`, fills the tape's `{{LINE:<file>:<marker>}}` placeholders from the comment markers above (`scripts/fill-lines.sh`), renders at 120×34, and then:
+
+- compares the final TUI screen (`scripts/final-screen.sh`, with the pid, addresses and thread numbers masked) with `demo.golden.txt`, so a re-run that would look different fails;
+- fails, after killing them, if any shipyard process of this worktree is still running.
+
+The tape waits on the screen (`Wait+Screen /STOPPED +breakpoint 3 /`), never on time; its `Sleep`s only pace the video. The order of the logpoint lines in Output depends on rayon's scheduling, so the tape ends on a screen without them.
+
+What it shows: a `file:line` breakpoint on the parallel batch, a logpoint on every order total, a pending breakpoint in the `dlopen`'ed plugin; `n` over `par_iter().sum()` with the logpoints streaming into Output; the plugin breakpoint resolving and stopping; a conditional breakpoint (`if order.id == 1042`) in a rayon worker; `:expand order.items[2].qty` through `order: &Order`; catch panic; and a clean quit. The design storyboard's step into the `#[inline(always)]` `apply_discount` is left out until the engine stops there (#923).

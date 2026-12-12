@@ -15,7 +15,8 @@ Work is planned in phases. Each phase is a GitHub epic, and [#41](https://github
 | 1.5 ([#210](https://github.com/JamalLyons/ferros/issues/210)) | Reliability: 46 fixes so that breakpoints, stepping, backtraces and symbols give correct results on real programs before building on them | Done, 2026-11-26 |
 | 2 ([#380](https://github.com/JamalLyons/ferros/issues/380)) | Inspecting values: `frame`, `up`, `down`, `locals`, `print <path>`, `globals`, the DWARF type layer, and pretty-printers for standard library types | Done |
 | 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)) | Front ends: the shared session `Controller`, JSON output (`--json`), JSON-RPC (`ferros rpc`), the Debug Adapter Protocol server (`ferros dap`), and conditional and panic breakpoints. Smoke-tested in Zed, VS Code and nvim-dap | Done |
-| 3.6 ([#758](https://github.com/JamalLyons/ferros/issues/758)) | A second real-use walkthrough on real projects, to find and fix rough edges before the TUI | In progress |
+| 3.6 ([#758](https://github.com/JamalLyons/ferros/issues/758)) | A second real-use walkthrough on real projects, to find and fix rough edges before the TUI | Done |
+| TUI ([#803](https://github.com/JamalLyons/ferros/issues/803)) | The [terminal UI](/docs/tui/) (`--tui`): seven panes, single-key run control, mouse, search, size classes, `NO_COLOR` and ASCII. Later releases: [#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864) | First release in progress |
 | 4 | Async debugging | Planned |
 
 The first owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is done. The design behind Phase 3 is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
@@ -34,6 +35,7 @@ Every area below is covered by tests in `crates/ferros-tests`, most of which deb
 | Unwinding: compact unwind, DWARF CFI, prologue and epilogue analysis, signal frames, inlined frames | `tests/native/backtrace.rs`, `tests/unwind_eh_frame.rs` |
 | Symbols, DWARF, dSYM loading, loader-reported images, universal slices | `tests/native/symbols.rs`, `tests/native/debuginfo.rs`, `tests/native/universal_images.rs`, `tests/images.rs` |
 | REPL and machine front ends: interactive, piped, batch, `--json`, `ferros rpc`, `ferros dap` | `tests/native/cli.rs`, `tests/native/cli_json.rs`, `tests/native/cli_rpc.rs`, `tests/native/dap*.rs`, `tests/native/repl_pty.rs`, `crates/ferros/src/repl/tests.rs` |
+| Terminal UI: panes, run keys, breakpoints from the gutter, mouse, terminal restore, workflows over a pty | `tests/native/tui/`, `crates/ferros/src/tui/` (unit and snapshot tests) |
 | Frames, locals, `print` paths, statics, types, pretty-printers, the release window | `tests/native/frames.rs`, `tests/native/values*.rs`, `tests/native/types.rs` |
 | Platform boundary and core layering | `scripts/check-boundary.sh`, `crates/ferros-lints/tests/platform_boundary.rs`, `crates/ferros-lints/tests/core_layers.rs` |
 
@@ -69,21 +71,21 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 
 ### Terminal UI
 
-A terminal UI is planned in `crates/ferros/src/tui/`, inside the `ferros` binary.
+`ferros launch --tui` and `attach --tui` ([guide](/docs/tui/)), in `crates/ferros/src/tui/`. Real-process tests in `tests/native/tui/`.
 
-- [ ] **Command palette / mini-console**
-- [ ] **Source + breakpoint view**
-- [ ] **Call stack + frame locals**
-- [ ] **Thread/task explorer**
-- [ ] **Rust value pretty-printing**
-- [ ] **Breakpoint/watchpoint editors**
-- [ ] **Timeline/log panel**
-- [ ] **Responsive layouts**
+- [ ] **Command palette / mini-console:** `:` runs every REPL command with history and completion, and its text goes to the Console pane (`tests/native/tui/console.rs`). No fuzzy palette.
+- [x] **Source + breakpoint view:** Source pane with breakpoint marks, `b`/`F9` and gutter clicks, Rust token coloring (`tests/native/tui/source.rs`, `gutter.rs`, `breakpoints.rs`).
+- [x] **Call stack + frame locals:** Stack with folded runtime frames; Variables as a lazy tree kept open by path across stops (`tests/native/tui/stack.rs`, `variables.rs`).
+- [ ] **Thread/task explorer:** Threads pane selects a thread (`tests/native/tui/threads.rs`). No thread names ([#849](https://github.com/JamalLyons/ferros/issues/849)) or async tasks.
+- [x] **Rust value pretty-printing:** The engine's pretty-printers, with shortened standard-library type names in the tree.
+- [ ] **Breakpoint/watchpoint editors:** Breakpoints pane enables, disables, deletes and jumps to source. No watchpoints ([#874](https://github.com/JamalLyons/ferros/issues/874)).
+- [ ] **Timeline/log panel:** Output pane with stdout, stderr, logpoints and dropped markers (`tests/native/tui/output.rs`). No stop history ([#852](https://github.com/JamalLyons/ferros/issues/852)).
+- [x] **Responsive layouts:** Wide, medium, compact and narrow classes, tab groups, zoom and `:layout` (`crates/ferros/src/tui/layout/tests.rs` snapshots at five sizes).
 
 ### Cross-cutting initiatives
 
 - [ ] **MIR integration:** Ingest MIR from `ferros-mir` to correlate machine state with high-level Rust constructs (drops, pattern matches, async state machines). Today `ferros-mir` is empty and the engine does not track borrows.
-- [x] **Unified protocol:** `ferros-protocol` defines JSON contract v1 (`--json`, `ferros rpc`) and hand-written DAP types (`ferros dap`) over the shared `Controller` (see [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md)); TUI integration and remote TCP/socket transport remain future work.
+- [x] **Unified protocol:** `ferros-protocol` defines JSON contract v1 (`--json`, `ferros rpc`) and hand-written DAP types (`ferros dap`) over the shared `Controller` (see [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md)); the TUI drives the same `Controller` and REPL command layer; remote TCP/socket transport remains future work.
 - [ ] **Documentation & tutorials:** A [walkthrough](/docs/walkthrough/) and [editor configurations](/docs/editors/) exist, and all three editor setups (Zed, VS Code, nvim-dap) are smoke-tested. There is no async-debugging guide.
 - [ ] **CI & QA:** Linux CI builds the workspace and tests `ferros-core`. macOS CI runs format, clippy, unit tests, and the arm64 integration suite (`.github/workflows/rust.yml`). Attach/launch is not run on Linux or Windows, and there are no nightly stress tests.
 - [ ] **Telemetry & crash reporting:** Opt-in crash dumps/hangs reporting.

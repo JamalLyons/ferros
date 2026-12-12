@@ -16,7 +16,7 @@
 
 Ferros (from *ferrum*, Latin for iron) is a standalone debugger for Rust programs on macOS (Apple Silicon). It does not wrap LLDB or GDB. It talks to the macOS kernel directly, reads the debug information Rust emits, unwinds the stack itself, and formats Rust values such as `Vec`, `HashMap`, `Option` and `Rc` with built-in pretty-printers instead of external scripts.
 
-You can use it from the terminal, from scripts and AI agents through a JSON interface, or from VS Code, Zed and Neovim through the Debug Adapter Protocol.
+You can use it from the terminal (a line prompt or a full-screen terminal UI), from scripts and AI agents through a JSON interface, or from VS Code, Zed and Neovim through the Debug Adapter Protocol.
 
 The longer-term goal is a debugger that understands Rust itself: ownership, lifetimes and the compiler's mid-level IR (MIR), on Linux and Windows as well as macOS. None of that exists yet. Today Ferros is a working source-level debugger for one platform.
 
@@ -71,6 +71,16 @@ just install    # builds a release binary and installs it to ~/.cargo/bin/ferros
 
 macOS only lets a program debug another one if it is signed with a debugger entitlement. `cargo run` and `just install` take care of that for you. If you run `target/debug/ferros` directly, sign it first with `just sign-debugger target/debug/ferros`; [Signing and permissions](./docs/guide/signing.md) explains why.
 
+## Terminal UI
+
+`--tui` opens a full-screen debugger in the terminal: source with breakpoint marks, variables as a tree, the stack, threads, breakpoints, the program's output and a console, laid out to fit the terminal from 60×16 up.
+
+```bash
+cargo run -p ferros -- launch --tui target/debug/ferros-fixture-nested_calls
+```
+
+`c` continues, `n` `s` `f` step over, into and out, `b` toggles a breakpoint on the cursor line, `?` lists every key, and `:` runs any prompt command (`:break level_a`, `:print x`). The mouse works too; `NO_COLOR`, `--color` and `--ascii` adapt it to your terminal. The [Terminal UI guide](./docs/guide/tui.mdx) covers every key and command.
+
 ## Using Ferros from editors and scripts
 
 **Editors.** `ferros dap` speaks the Debug Adapter Protocol. Point your editor at the absolute path of the installed binary (editors do not expand `~`) with the argument `dap`. There are tested setups for [VS Code, Zed and nvim-dap](./docs/guide/editors/index.md).
@@ -94,9 +104,9 @@ Ferros is early and under active development. Everything listed as working below
 - Stepping by source line (`next`, `step`, `finish`) and by instruction (`stepi`).
 - Backtraces with demangled names, source lines and inlined frames.
 - Reading values: `locals`, `print` with paths like `point.x`, `numbers[1]` or `ages["ada"]`, and `globals` for statics.
-- An interactive prompt, batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
+- An interactive prompt, a terminal UI (`--tui`), batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
 
-**Not yet:** watchpoints, hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows. A terminal UI is planned in `crates/ferros/src/tui/`.
+**Not yet:** watchpoints, hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows.
 
 **Milestones:**
 
@@ -106,7 +116,8 @@ Ferros is early and under active development. Everything listed as working below
 | 1.5 | Reliability fixes across the engine before value inspection | Done (Nov 2026) |
 | 2 | Inspecting values: frames, locals, `print`, statics, pretty-printers | Done |
 | 3 | A shared session controller, JSON and JSON-RPC output, the DAP server, conditional and panic breakpoints | Done |
-| 3.6 | A second round of real-world use to find rough edges before the TUI | In progress ([#758](https://github.com/JamalLyons/ferros/issues/758)) |
+| 3.6 | A second round of real-world use to find rough edges before the TUI | Done ([#758](https://github.com/JamalLyons/ferros/issues/758)) |
+| TUI | The terminal UI (`--tui`) | First release in progress ([#803](https://github.com/JamalLyons/ferros/issues/803)) |
 | 4 | Async debugging | Planned |
 
 Progress across all phases is tracked in [#41](https://github.com/JamalLyons/ferros/issues/41).
@@ -117,7 +128,7 @@ Ferros is a Cargo workspace. The engine, `ferros-core`, holds breakpoints, stepp
 
 ```
 crates/
-├── ferros/             command-line interface: the prompt, --json, rpc, dap; terminal UI planned in src/tui/
+├── ferros/             command-line interface: the prompt, the terminal UI, --json, rpc, dap
 ├── ferros-controller/  runs a debugging session on a worker thread for front ends
 ├── ferros-core/        portable debugging engine (no OS code, no unsafe)
 ├── ferros-macos/       macOS backend: Mach APIs and the Mach-O file format

@@ -68,6 +68,7 @@ export default defineConfig({
             { label: 'Stepping', slug: 'docs/stepping' },
             { label: 'Inspecting values', slug: 'docs/values' },
             { label: 'Processes and sessions', slug: 'docs/processes' },
+            { label: 'Terminal UI', slug: 'docs/tui' },
           ],
         },
         {

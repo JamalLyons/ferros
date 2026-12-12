@@ -19,6 +19,7 @@ mod stack;
 mod statusbar;
 mod threads;
 mod variables;
+mod workflows;
 
 use ferros_tests::harness::{self, TestContext};
 use ferros_tests::tui_screen::{ROWS, Stdout, TIMEOUT, TuiScreen};

@@ -117,7 +117,7 @@ A global key works in every pane. A pane that is taking text (the `:` line, the 
 | `Ctrl-C` | `F6` | Interrupt the running program. At a stop it shows `press q to quit`; a second `Ctrl-C` within a second asks `quit ferros?`. It never ends ferros on its own. | `interrupt` |
 | `r` | | Relaunch. At once after the program exited; while it lives, asks `relaunch?` first. An attached process cannot be relaunched. | `run` |
 
-F-keys are alternates because terminals and tmux often take them. Some terminals send `Shift-F11` as `F23`; both work. While a resume or relaunch is in flight, or the program is running, a run key does nothing but say why on the message line.
+F-keys are alternates because terminals and tmux often take them. Some terminals send `Shift-F11` as `F23` (VS Code) or `F19` (Terminal.app); all of them work. VS Code keeps `F5` and `F6` for its own debugger: use `c` and `Ctrl-C` there. Inside tmux in Terminal.app, `Shift-F11` reaches ferros as `Shift-F9`, which does nothing: use `f`. macOS binds `F11` to Show Desktop by default (System Settings → Keyboard → Keyboard Shortcuts → Mission Control); turn that off to use `F11`. While a resume or relaunch is in flight, or the program is running, a run key does nothing but say why on the message line.
 
 ### Navigate
 
@@ -230,7 +230,7 @@ The mouse is on by default. Every mouse action also has a key.
 - A click on `▸` or `▾` in Variables expands or collapses the value.
 - The wheel scrolls the pane under the pointer without moving focus.
 
-Mouse capture blocks the terminal's own text selection. Most terminals still select with `Shift`-drag. To select normally, start with `--no-mouse` or type `:mouse off`.
+Mouse capture blocks the terminal's own text selection. Ghostty, kitty, WezTerm and tmux still select with `Shift`-drag, iTerm2 with `Option`-drag and Terminal.app with `Fn`-drag; the VS Code terminal has no such modifier unless `terminal.integrated.macOptionClickForcesSelection` is on. To select normally anywhere, start with `--no-mouse` or type `:mouse off`.
 
 ## Colors and ASCII
 

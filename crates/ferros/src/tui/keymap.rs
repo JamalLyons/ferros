@@ -182,14 +182,16 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('l') if ctrl => Some(Action::Redraw),
         KeyCode::Char('c') if ctrl => Some(Action::Interrupt),
         KeyCode::Char('z') if ctrl => Some(Action::Suspend),
-        KeyCode::F(9) if !ctrl && !alt => Some(Action::ToggleBreakpoint),
+        // Not Shift-F9: tmux re-encodes the F19 Terminal.app sends for Shift-F11 as
+        // Shift-F9, which must not toggle a breakpoint.
+        KeyCode::F(9) if !ctrl && !alt && !key.modifiers.contains(KeyModifiers::SHIFT) => Some(Action::ToggleBreakpoint),
         KeyCode::F(5) if !ctrl && !alt => Some(Action::Continue),
         KeyCode::F(6) if !ctrl && !alt => Some(Action::Interrupt),
         KeyCode::F(10) if !ctrl && !alt => Some(Action::StepOver),
         KeyCode::F(11) if !ctrl && !alt && key.modifiers.contains(KeyModifiers::SHIFT) => Some(Action::StepOut),
         KeyCode::F(11) if !ctrl && !alt => Some(Action::StepInto),
-        // Some terminals send Shift-F11 as F23.
-        KeyCode::F(23) if !ctrl && !alt => Some(Action::StepOut),
+        // Some terminals send Shift-F11 as F23 (xterm, kitty, VS Code) or F19 (Terminal.app).
+        KeyCode::F(19 | 23) if !ctrl && !alt => Some(Action::StepOut),
         _ if ctrl || alt => None,
         KeyCode::Char('c') => Some(Action::Continue),
         KeyCode::Char('n') => Some(Action::StepOver),
@@ -290,6 +292,9 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('f'), none)), Some(Action::StepOut));
         assert_eq!(global(key(KeyCode::F(11), KeyModifiers::SHIFT)), Some(Action::StepOut));
         assert_eq!(global(key(KeyCode::F(23), none)), Some(Action::StepOut));
+        // Terminal.app sends Shift-F11 as F19; tmux passes that on as Shift-F9.
+        assert_eq!(global(key(KeyCode::F(19), none)), Some(Action::StepOut));
+        assert_eq!(global(key(KeyCode::F(9), KeyModifiers::SHIFT)), None);
         assert_eq!(global(key(KeyCode::Char('i'), none)), Some(Action::StepInstruction));
         assert_eq!(global(key(KeyCode::Char('r'), none)), Some(Action::Relaunch));
         assert_eq!(global(key(KeyCode::F(6), none)), Some(Action::Interrupt));

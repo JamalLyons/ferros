@@ -10,7 +10,7 @@ The walker follows only the published docs. A failure, a confusing step, or a sh
 |---|---|
 | [`CHECKLIST.md`](CHECKLIST.md) | Numbered checks per surface, each naming the doc it follows, the demo marker it uses and the expected result, with empty Result and Issue columns. Section 10 covers the TUI: workflows U1-U8 and a terminal matrix. Ends with a coverage map of the epic criteria and Phase 3.5 features. |
 | [`demo/`](demo/README.md) | Standalone Cargo project to debug (own `[workspace]`, no dependencies, no ferros crates): a panic path behind `--panic`, a linked shared library, a library loaded with `dlopen`, an `#[inline(always)]` helper, `std::thread::scope` workers, a struct, `Vec` and `HashMap`, a static, and a `--loop SECS` mode for attach. `// BP-<NAME>` comments mark the lines to break on. |
-| `drive.swift` | GUI driver for any app by bundle id: `activate`, `key <combo>`, `type <text>`, `click <x> <y>`, `shot <png>`, `wid`, `running`. Generalizes `tools/zed-e2e/zedctl.swift`. AppKit and CoreGraphics only. |
+| `drive.swift` | GUI driver for any app by bundle id: `activate`, `key <combo>`, `type <text>` (paste), `text <text>` (typed keys), `click <x> <y> [mods]`, `drag <x1> <y1> <x2> <y2> [mods]`, `scroll <x> <y> <lines>`, `resize <w> <h>`, `shot <png>`, `wid`, `running`. Generalizes `tools/zed-e2e/zedctl.swift`. AppKit and CoreGraphics only. |
 | `results/` | Per-run output: `results/<YYYY-MM-DD>-<surface>.md` summaries are tracked; screenshots, DAP logs and traces under it are git-ignored. |
 
 DAP logging reuses [`tools/zed-e2e/ferros-logged`](../zed-e2e/ferros-logged) by path; this kit has no copy.
@@ -45,7 +45,7 @@ DAP logging reuses [`tools/zed-e2e/ferros-logged`](../zed-e2e/ferros-logged) by 
 ```sh
 D=target/dx-drive
 $D --app dev.zed.Zed running          # pid, or "not running" (exit 1); never launches the app
-$D --app dev.zed.Zed wid              # the app's largest on-screen window id, or "none" (exit 1)
+$D --app dev.zed.Zed wid              # the app's frontmost on-screen window id, or "none" (exit 1)
 mkdir -p tools/dx-walkthrough/results/shots
 $D --app dev.zed.Zed shot tools/dx-walkthrough/results/shots/zed-launch.png
 DX_APP=com.microsoft.VSCode $D key f5
@@ -63,7 +63,7 @@ The target is `--app <bundle-id>`, else `$DX_APP`, else `dev.zed.Zed`. `key`, `t
 
 ## Walking the TUI
 
-Section 10 of the checklist runs workflows U1-U8 from [docs/guide/tui.mdx](../../docs/guide/tui.mdx) in one terminal, then checks M1-M11 in each terminal of the matrix: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, Alacritty, the VS Code integrated terminal, and tmux 3.x inside two of them. Install the ones missing with Homebrew (`brew install --cask iterm2 ghostty kitty wezterm`, `brew install tmux`). The Alacritty cask is disabled (it fails Gatekeeper, `brew info --cask alacritty`): install it from [alacritty.org](https://alacritty.org) or mark its column `n/a` with that reason. Type the keys by hand: the matrix tests what each terminal sends for a real keystroke (F-keys, `Shift-F11`, `Ctrl-Z`), so a synthetic event is no evidence. `dx-drive shot` still captures a terminal window for the results, by bundle id:
+Section 10 of the checklist runs workflows U1-U8 from [docs/guide/tui.mdx](../../docs/guide/tui.mdx) in one terminal, then checks M1-M11 in each terminal of the matrix: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, Alacritty, the VS Code integrated terminal, and tmux 3.x inside two of them. Install the ones missing with Homebrew (`brew install --cask iterm2 ghostty kitty wezterm`, `brew install tmux`). The Alacritty cask is disabled (it fails Gatekeeper, `brew info --cask alacritty`): install it from [alacritty.org](https://alacritty.org) or mark its column `n/a` with that reason. Type the keys by hand, or drive them with `dx-drive key`/`text`, which post HID-level events that the terminal encodes as it does a real keystroke (the #933 run did this; check the sequences with `cat -v` first). Never use `tmux send-keys` for M1, M2 or M10: it skips the terminal's own encoding. Set `DX_WID` to the terminal window's id (`dx-drive wid`): every event then checks that window is still in front and stops otherwise, so a closed window or a stray keypress cannot send typed text to another app. macOS binds `F11` to Show Desktop; record that, then turn it off (System Settings → Keyboard → Keyboard Shortcuts → Mission Control) for the run. `dx-drive shot` still captures a terminal window for the results, by bundle id:
 
 | Terminal | Bundle id |
 |---|---|

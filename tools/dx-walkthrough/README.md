@@ -53,7 +53,7 @@ $D type "Ferros: Launch"              # pasted through the clipboard, which is t
 $D click 120 340                      # window points: screenshot pixels / display scale
 ```
 
-The target is `--app <bundle-id>`, else `$DX_APP`, else `dev.zed.Zed`. `key`, `type` and `click` activate the app first; `activate` never launches it, so open the app with the right project yourself. Exit status: 0 success, 1 runtime failure (app not running, no window, capture failed), 2 usage.
+The target is `--app <bundle-id>`, else `$DX_APP`, else `dev.zed.Zed`. When several instances of one app run (a second Ghostty from `open -na Ghostty.app` beside one you must not type into), `DX_PID=<pid>` picks that process. `key` takes a key name, not a character: `key H` sends `h`, so send `shift+h` for `H`, and `text ":"` for `:`. `key`, `type` and `click` activate the app first; `activate` never launches it, so open the app with the right project yourself. Exit status: 0 success, 1 runtime failure (app not running, no window, capture failed), 2 usage.
 
 | Editor | Bundle id | Notes |
 |---|---|---|

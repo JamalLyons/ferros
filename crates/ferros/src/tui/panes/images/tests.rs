@@ -146,6 +146,9 @@ fn an_image_loaded_since_the_last_stop_is_marked_for_that_stop()
     ascii.resized(ratatui::layout::Size::new(120, 34));
     let screen = text(&render(&ascii, 120, 34));
     assert!(row_of(&screen, "libplugin.dylib").contains("* dbg"), "{screen}");
+    // The footer's separator too: nothing outside ASCII is drawn.
+    assert!(screen.contains("images - 2 dbg"), "{screen}");
+    assert!(screen.is_ascii(), "{screen}");
 
     // At the next stop it is no longer new.
     ascii.update(stop(3, with_plugin()));

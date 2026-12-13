@@ -651,6 +651,41 @@ fn a_startup_line_that_ends_the_process_shows_the_exit()
     drop(driver);
 }
 
+/// Output the program writes while the startup lines run it (`--tui -c continue`) reaches
+/// the Output pane ahead of the stop or exit they leave it in.
+// Known broken: the REPL writes it to the startup lines' sink. Fixed by #958.
+#[test]
+#[ignore = "startup lines drop program output; fixed by #958"]
+fn output_written_during_the_startup_lines_is_shown()
+{
+    let mock = mock();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let (debugger, _) = Debugger::start(
+        session(&mock),
+        Target::Launch(LaunchSpec::new("/bin/prog")),
+        TEST_TERMINAL_SIGNALS,
+        Some(Box::new(MemoryCapture)),
+    )
+    .expect("start");
+    let (tx, rx) = mpsc::channel();
+    let driver = Driver::spawn_with(debugger, tx, vec!["continue".to_owned()]).expect("spawn the driver");
+    let updates = until(&rx, |update| matches!(update, Update::Exited(_)));
+    let mut stdout = String::new();
+    for update in &updates {
+        if let Update::Output(chunks) = update {
+            stdout.extend(
+                chunks
+                    .iter()
+                    .filter(|chunk| chunk.stream == OutputStream::Stdout)
+                    .map(|chunk| chunk.text.as_str()),
+            );
+        }
+    }
+    let labels: Vec<&str> = updates.iter().map(label).collect();
+    assert_eq!(stdout, "one\ntwo\n", "{labels:?}");
+    drop(driver);
+}
+
 /// `quit`, `q`, `exit` and `detach` are refused before they run: the process stays
 /// launched and stopped, and the lines after them are skipped.
 #[test]

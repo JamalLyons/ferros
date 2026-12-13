@@ -16,6 +16,7 @@
 
 use std::cell::Cell;
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -277,14 +278,15 @@ impl Pane for ImagesPane
             return None;
         }
         let count = model.images.len();
+        let sep = view.glyphs.separator;
         let mut footer = match self.with_debug_info(model) {
-            Some(Ok(images)) => format!("{count} images · {} {DEBUG_INFO}", images.len()),
-            Some(Err(error)) => format!("{count} images · {DEBUG_INFO}: {error}"),
-            None if model.run == RunState::Stopped => format!("{count} images · reading {DEBUG_INFO}"),
+            Some(Ok(images)) => format!("{count} images {sep} {} {DEBUG_INFO}", images.len()),
+            Some(Err(error)) => format!("{count} images {sep} {DEBUG_INFO}: {error}"),
+            None if model.run == RunState::Stopped => format!("{count} images {sep} reading {DEBUG_INFO}"),
             None => format!("{count} images"),
         };
         if self.uuids {
-            footer.push_str(" · uuid");
+            let _ = write!(footer, " {sep} uuid");
         }
         Some(footer)
     }

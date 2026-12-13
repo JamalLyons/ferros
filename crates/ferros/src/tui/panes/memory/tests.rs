@@ -263,3 +263,22 @@ fn scrolling_stays_inside_the_address_space()
     assert!(memory.first_row() <= u64::MAX - 15, "{:#x}", memory.first_row());
     assert!(memory.rows_on_screen().all(|address| address % ROW == 0));
 }
+
+/// With 8-byte rows and the view starting mid-[`ROW`] (`:memory 0x8`), the reads still cover
+/// the last row on screen: found by #861, where the bottom row kept its address and no bytes.
+#[test]
+fn a_narrow_view_that_starts_mid_row_reads_every_row_on_screen()
+{
+    let mut memory = MemoryPane::new();
+    let model = Model::default();
+    memory.engine(&Update::MemoryAddress { path: None, address: 8 });
+    // Six bordered lines inside: four rows of eight bytes, 0x8 to 0x27.
+    draw(&memory, &model, 60, 6);
+    assert_eq!((memory.width.get(), memory.height.get()), (8, 4));
+    let reads: Vec<u64> = memory.rows_on_screen().collect();
+    assert_eq!(
+        reads,
+        [0x0, 0x10, 0x20],
+        "rows 0x8..0x28 need 16-byte reads at 0x0, 0x10 and 0x20"
+    );
+}

@@ -161,8 +161,11 @@ impl MemoryPane
     /// The addresses of the [`ROW`]s on screen: from the first shown byte for the page height.
     fn rows_on_screen(&self) -> impl Iterator<Item = u64>
     {
-        let first = self.first_row() - self.first_row() % ROW;
-        let bytes = self.row_width().saturating_mul(self.page_height() as u64);
+        let shown = self.first_row();
+        let first = shown - shown % ROW;
+        // From the aligned read start to the end of the last shown row: a view that starts
+        // mid-ROW (8-byte rows at 0x8) needs one more read at the end.
+        let bytes = (shown - first).saturating_add(self.row_width().saturating_mul(self.page_height() as u64));
         let count = bytes.div_ceil(ROW);
         (0..count).map_while(move |i| first.checked_add(i * ROW))
     }

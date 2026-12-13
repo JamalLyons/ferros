@@ -15,6 +15,7 @@
 // click, drag and scroll take points relative to the app's frontmost window's top-left
 // corner; mods is modifiers joined by '+', e.g. shift. scroll lines > 0 scrolls up.
 // resize sets the focused window's size in points (needs Accessibility).
+// With $DX_PID set, the app is that process (one of several instances of the bundle id).
 // With $DX_WID set (a window id from `wid`), every event first checks that this window is
 // still the app's front window and the app is frontmost, and stops otherwise.
 // combo: modifiers joined by '+', e.g. cmd+shift+p, f5, shift+f11, escape, enter.
@@ -52,7 +53,11 @@ guard let cmd = rest.first else { fail(usage, code: 2) }
 let args = Array(rest.dropFirst())
 
 func targetApp() -> NSRunningApplication? {
-  NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == bundleID }
+  // $DX_PID picks one instance when several run (e.g. `open -na Ghostty` beside the owner's).
+  if let raw = ProcessInfo.processInfo.environment["DX_PID"], let pid = pid_t(raw) {
+    return NSRunningApplication(processIdentifier: pid)
+  }
+  return NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == bundleID }
 }
 
 func activate() {

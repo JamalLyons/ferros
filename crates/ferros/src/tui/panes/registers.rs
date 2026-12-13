@@ -328,7 +328,7 @@ impl Pane for RegistersPane
         let base = if self.hex { "hex" } else { "dec" };
         match view.model.selected_frame {
             0 => Some(base.to_owned()),
-            frame => Some(format!("frame {frame} · {base}")),
+            frame => Some(format!("frame {frame} {} {base}", view.glyphs.separator)),
         }
     }
 

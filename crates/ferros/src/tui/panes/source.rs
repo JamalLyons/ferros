@@ -36,6 +36,7 @@
 //!   column, asked for the lines on screen at a stop ([`Pane::wants`]) and cached per file.
 
 use std::cell::{Cell, RefCell};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -189,12 +190,16 @@ impl SourcePane
     }
 
     /// The title detail: the short path, then `program running` or `program exited`.
-    fn title_detail(model: &Model, place: &Place) -> String
+    fn title_detail(model: &Model, place: &Place, separator: &str) -> String
     {
         let mut detail = display_path(&place.file, &roots(model));
         match model.run {
-            RunState::Running => detail.push_str(" · program running"),
-            RunState::Exited => detail.push_str(" · program exited"),
+            RunState::Running => {
+                let _ = write!(detail, " {separator} program running");
+            }
+            RunState::Exited => {
+                let _ = write!(detail, " {separator} program exited");
+            }
             RunState::Starting | RunState::Stopped => {}
         }
         detail
@@ -353,7 +358,7 @@ impl Pane for SourcePane
     fn detail(&self, view: &View<'_>) -> Option<String>
     {
         let place = self.place(view.model)?;
-        Some(Self::title_detail(view.model, &place))
+        Some(Self::title_detail(view.model, &place, view.glyphs.separator))
     }
 
     fn footer(&self, view: &View<'_>) -> Option<String>
@@ -365,7 +370,10 @@ impl Pane for SourcePane
         let shown = if file.len() == 0 { 0 } else { cursor.clamp(1, file.len()) };
         let position = format!("{shown}/{}", file.len());
         if Self::stale(view.model, &place, &file) {
-            Some(format!("source is newer than the binary · {position}"))
+            Some(format!(
+                "source is newer than the binary {} {position}",
+                view.glyphs.separator
+            ))
         } else {
             Some(position)
         }

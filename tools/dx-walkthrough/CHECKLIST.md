@@ -254,7 +254,7 @@ Build an out-of-tree program (a fresh `cargo new` outside the repository, depend
 | S8 | Controller drop cleans up | AGENTS.md "Key interfaces" (`Controller` drop kills a launch) | drop the controller mid-session | `pgrep -fl dx-demo` prints nothing afterwards | | |
 | S9 | Leftover processes | AGENTS.md | after S1-S8 | `pgrep -fl dx-demo` prints nothing | | |
 
-## 10. Terminal UI (epic #803 C4, C12)
+## 10. Terminal UI (epic #803 C4, C12; epic #845 C1-C7, C9)
 
 Follow only [tui.mdx](../../docs/guide/tui.mdx) (`docs/guide/tui.mdx`) and the CLI reference it links; a key or behaviour that page does not describe is a finding. Run every U check first in one terminal (Ghostty or Terminal.app), then the matrix in the rest. Epic [#803](https://github.com/JamalLyons/ferros/issues/803) criteria: C4 workflows U1-U8 end to end, C12 this walkthrough on the terminal matrix plus owner sign-off, which unblocks the Homebrew tap (#756). The workflows are U1-U8 of [docs/design/tui.md](../../docs/design/tui.md) section 1.
 
@@ -275,6 +275,23 @@ Follow only [tui.mdx](../../docs/guide/tui.mdx) (`docs/guide/tui.mdx`) and the C
 | U9 | Start-up refusals | tui.mdx "Start it" | `ferros launch --tui $BIN < /dev/null`; `ferros launch --tui --terminal $BIN`; `ferros launch --tui --json $BIN` | First exits with `--tui needs a terminal: stdin and stdout must both be a terminal`; the others are refused by argument parsing; no dx-demo left | | |
 | U10 | Leftover processes | AGENTS.md "Leaked processes" | after U1-U9 | `pgrep -fl dx-demo` prints nothing | | |
 
+#### Second release (epic [#845](https://github.com/JamalLyons/ferros/issues/845))
+
+U11-U20 cover the second release's features (epic #845 C1-C7). `C` is a config file written for the check under a throwaway `XDG_CONFIG_HOME` (e.g. `/tmp/dxw/xdg/ferros/tui.toml`), so the run never touches `~/.config/ferros`.
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| U11 | Watch expressions (#845 C1) | tui.mdx "Commands" (`:watch`, `:unwatch`), "Pane keys" (Variables `w`) | `T`, `:break main.rs:<L:VALUES>`, `c`; `:watch inventory.slots`, `w` on `inventory`, `:watch nope.x`; `n`; `:watch`; `:unwatch 3`; `r`, `y`, `c` | A Watch section above Locals: `inventory.slots 12`, `inventory` opens like a local, `nope.x` shows its error dimmed; kept across `n` and the relaunch; `:watch` numbers them in Console | | |
+| U12 | Statics (#845 C2) | tui.mdx "Panes" (Variables `Statics`) | at `BP-VALUES`, `G`, `l` on `Statics` | `Statics  1 static` opens to `dx_demo::BANNER  "dx-demo"`, type line `&str` | | |
+| U13 | Registers pane (#845 C2) | tui.mdx "Panes" (8 Registers), "Pane keys" (Registers `x`) | at `BP-VALUES`: `8`; `n`; `x`; `u` | `pc`, `sp`, `fp`, `lr`, `cpsr`, `x0`.. in hex; after `n` the changed ones carry `•`; `x` switches to decimal (`dec` on the border); `u` shows the caller's recovered registers with `frame 1` on the border | | |
+| U14 | Memory pane (#845 C2) | tui.mdx "Panes" (9 Memory), "Pane keys" (Memory, Variables `m`), "Commands" (`:memory`) | at `BP-VALUES`: `m` on `numbers`, on `inventory.owner`, on `Statics` → `BANNER`; `:memory <sp>`; `j`, `Home`, `g`; `:memory 0x8`; `z` | `m` shows what a pointer, reference, slice or `&str` points at and says why not otherwise; `:memory` focuses Memory at the address with that byte selected, 16 (8 when narrow) bytes a row; `Home` goes back, `g` opens `:memory `; unmapped rows `??`; the title names the address | | |
+| U15 | Images pane (#845 C2) | tui.mdx "Panes" (0 Images), "Pane keys" (Images `U`) | `T`, `0`; `:break plugin.rs:<L:PLUGIN>`, `c`, `0`, `G`; `U` | Load address, `dbg` on dx-demo and `libdx_shared.dylib`, footer `N images · 2 dbg`; after the plugin stop `libdx_plugin.dylib` is marked `•` with `dbg`, footer `3 dbg`; `U` shows each UUID and `uuid` on the footer | | |
+| U16 | Stop history (#845 C3) | tui.mdx "Keys" "Other" (`H`) | after a few stops and a relaunch: `H`, `k`, `Enter`, `Esc` | Every stop, oldest first, with number, time, reason, thread, function and `file:line`; `Enter` shows that stop's line in Source | | |
+| U17 | Thread names and stop marks (#845 C4) | tui.mdx "Panes" (4 Threads) | `T -c 'break main.rs:<L:WORKER>' -c continue`; `4` | `main` and `dx-worker-0`.. by name; every worker stopped at the breakpoint carries `● bp 1` | | |
+| U18 | Config file (#845 C5) | tui.mdx "Config file", "Commands" (`:config`) | `C` with `layout = "compact"`, `mouse = false`, `[keys] step_over = ["N", "F10"]`, `continue = "Ctrl-G"`, `[theme] error = "light_red"`, `current_line = "blue"`; `XDG_CONFIG_HOME=… T`; `Ctrl-G`, `N`, `n`; `:config path`; a conflicting `C` (`step_over = "j"`) then `:config reload`; a fixed `C` and `:config reload`; a broken `C` (`bogus = 1`) at start; a relative `XDG_CONFIG_HOME` | Compact layout, mouse off, `Ctrl-G` continues, `N` steps, `n` does nothing; hints show the rebound keys; current line blue, errors light red; `:config path` names the file; the conflict is an error naming both and changes nothing; the fixed file applies; a broken file at start leaves the defaults, keeps the first error on the message line and prints every error to stderr after quitting; a relative `XDG_CONFIG_HOME` is ignored (`~/.config/ferros/tui.toml`) | | |
+| U19 | Open file / go to function (#845 C6) | tui.mdx "Keys" "Breakpoints" (`o`) | `T`; at the entry stop `o`, type `describe`, `Enter`, `b`, `c` | `dx_demo::describe  src/main.rs:79` first; `Enter` shows it in Source with the cursor on it; `b` adds `breakpoint 1 at line 79`; `c` stops in `describe` | | |
+| U20 | Program output colors (#845 C7) | tui.mdx "Program output and stdin", "Commands" (`:output colors`) | `T -- --ansi`, `c`, `6`, `z`; `:output colors off`; `NO_COLOR=1 T -- --ansi` | `red green blue bright-magenta` in their colors, `bold dim italic underline` styled; RGB, 256-color, background and blink dropped; clear, title, link and bell stripped (no screen change); `10%\r50%\r100%` shows `100%`; stderr marked `!`; `off` shows it plain; `NO_COLOR` keeps the styles only | | |
+
 ### Terminal matrix
 
 Run the M checks in each column: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, Alacritty, the VS Code integrated terminal, and tmux 3.x inside two of them (record which, e.g. Ghostty and Terminal.app; `tmux -V` for the version). Fill the grid below with `pass`, `fail`, `confusing` or `n/a` per cell and file one issue per distinct failure; note the terminal version (`$TERM_PROGRAM $TERM_PROGRAM_VERSION`) in the run file. Default terminal settings, except as a check says; macOS Terminal and iTerm2 bind some F-keys to the system (Mission Control, Show Desktop): record that as the result, then retry with the system shortcut off.
@@ -292,24 +309,28 @@ Run the M checks in each column: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, 
 | M9 | Resize | tui.mdx "Layout by terminal size" | drag the window through 160×40, 120×34, 80×24, 60×16, 50×12 and back (`stty size` or the title bar for the size); `z`, `:layout compact` | Wide, medium, compact, narrow and `terminal too small (60×16 needed)` in turn, no artifacts left behind; `q` still works when too small; `Ctrl-L` redraws |
 | M10 | `Ctrl-Z` / `fg` | tui.mdx "Keys" "Other" (`Ctrl-Z`), "Errors, exits and suspend" | stopped: `Ctrl-Z`, `jobs`, `fg`; running (`T -- --loop 30`, `c`): `Ctrl-Z`, `fg` | Shell prompt on a normal screen (no raw mode, no mouse codes when clicking); `fg` redraws the full screen; when running, the program is interrupted first (`interrupted`) |
 | M11 | `Ctrl-C` and quit restore | tui.mdx "Keys" "Run" (`Ctrl-C`), "Errors, exits and suspend" | stopped: `Ctrl-C`, `Ctrl-C`; then `q`, yes; also `kill -TERM <ferros pid>` from another tab | `press q to quit`, then `quit ferros?`; after quit the shell prints `killed process <pid>` and echoes typed text; after `SIGTERM` the terminal is restored too; `pgrep -fl dx-demo` prints nothing |
+| M12 | Second-release panes (#845 C2, C3, C6) | tui.mdx "Panes" (8, 9, 0), "Keys" "Other" (`H`), "Breakpoints" (`o`) | at 160×40: `T -c 'break plugin.rs:<L:PLUGIN>'`, `c`, `:watch value`, `:memory 0x8`, `8`, `0`, `n`; `H`; `o` | Registers, Memory and Images join their tab groups; `•`, `›`, `◌` and borders single width, every border straight; Memory rows all filled; history and picker overlays drawn inside the screen |
+| M13 | Program colors and themes (#845 C7) | tui.mdx "Program output and stdin", "Colors and ASCII" | `T -- --ansi`, `c`, `6`, `z` in the terminal's default dark and light profiles; the M12 screen in light | Program colors and styles shown as the terminal's own palette; every TUI role, the dimmed watch error and the changed-register mark readable in both |
+| M14 | Rebound keys and mouse on new panes (#845 C5) | tui.mdx "Config file", "Mouse" | `C` with `[keys] continue = ["c", "F5", "Ctrl-G"]`; `Ctrl-G` at entry; click the `8 Registers` tab | `Ctrl-G` reaches ferros (not the terminal or editor) and continues; the tab click focuses Registers |
 
-| Terminal | M1 | M2 | M3 | M4 | M5 | M6 | M7 | M8 | M9 | M10 | M11 | Issue |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Terminal.app | | | | | | | | | | | | |
-| iTerm2 | | | | | | | | | | | | |
-| Ghostty | | | | | | | | | | | | |
-| kitty | | | | | | | | | | | | |
-| WezTerm | | | | | | | | | | | | |
-| Alacritty | | | | | | | | | | | | |
-| VS Code terminal | | | | | | | | | | | | |
-| tmux 3.x in ______ | | | | | | | | | | | | |
-| tmux 3.x in ______ | | | | | | | | | | | | |
+| Terminal | M1 | M2 | M3 | M4 | M5 | M6 | M7 | M8 | M9 | M10 | M11 | M12 | M13 | M14 | Issue |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Terminal.app | | | | | | | | | | | | | | | |
+| iTerm2 | | | | | | | | | | | | | | | |
+| Ghostty | | | | | | | | | | | | | | | |
+| kitty | | | | | | | | | | | | | | | |
+| WezTerm | | | | | | | | | | | | | | | |
+| Alacritty | | | | | | | | | | | | | | | |
+| VS Code terminal | | | | | | | | | | | | | | | |
+| tmux 3.x in ______ | | | | | | | | | | | | | | | |
+| tmux 3.x in ______ | | | | | | | | | | | | | | | |
 
 ### Sign-off
 
 | # | Check | Follows | Target | Expected | Result | Issue |
 |---|---|---|---|---|---|---|
 | T1 | Owner sign-off | epic #803 C12 | the filled run file `results/<date>-tui.md` posted on #803 | Owner signs off on the epic; every failure has an issue; unblocks #756 | | |
+| T2 | Owner sign-off of the second release | epic #845 C9 | the filled run file posted on #845 | Owner signs off on #863; every failure has an issue blocking it | | |
 
 ## Coverage map
 
@@ -339,3 +360,11 @@ Every epic criterion and Phase 3.5 feature, and the checks that cover it.
 | Leftover processes after each session | I12, R34, J9, L10, P12, Z34, V34, N34, S9, U10, M11 |
 | #803 C4 TUI workflows U1-U8 | U1-U8 (U9 start-up refusals) |
 | #803 C12 TUI terminal matrix and sign-off | M1-M11 per terminal, T1 |
+| #845 C1 watch expressions | U11 |
+| #845 C2 registers, memory, statics and images | U12-U15, M12 |
+| #845 C3 stop history | U16, M12 |
+| #845 C4 thread names and per-thread stop reasons | U17 |
+| #845 C5 config file | U18, M14 |
+| #845 C6 open file / go to function | U19, M12 |
+| #845 C7 program output colors | U20, M13 |
+| #845 C9 walkthrough of the second release | U1-U20, M1-M14 per terminal, T2 |

@@ -27,6 +27,7 @@ Both libraries live in `out/libs/` under the build script output directory (`fin
 | `dx-demo --panic` | every path, then `panic!` in `explode` (uncaught) | `101` (Rust's panic exit) |
 | `dx-demo --caught-panic` | every path, then a panic inside `catch_unwind`, then `done` | `0` |
 | `dx-demo --loop <SECS>` | prints `[dx-demo] pid=<pid>`, then one stdout and one stderr line per second for SECS seconds; skips the other paths | `0` (or the signal's status if killed) |
+| `dx-demo --ansi` | prints colored and styled lines, escapes the TUI's Output pane must strip (RGB, 256-color, background, blink, clear screen, window title, link, bell), a `10%\r50%\r100%` progress line and one yellow stderr line; skips the other paths | `0` |
 | anything else | usage on stderr | `2` |
 | plugin not found or `dlopen`/`dlsym` fails | message on stderr | `3` |
 
@@ -61,7 +62,7 @@ Find a line with `rg -n 'BP-<NAME>' tools/dx-walkthrough/demo`; never hard-code 
 | `BP-LOG` | `src/main.rs` | the next line of `accumulate`, for a logpoint (`snapshot` not yet assigned there); `*running` reads 0, 2, 6, 12, … 90 |
 | `BP-SCOPE-CALL` | `src/main.rs` | call to `parallel_sum`, which joins four `std::thread::scope` workers |
 | `BP-SCOPE-ENTER` | `src/main.rs` | first line of `parallel_sum` (`finish` from here returns over the joins) |
-| `BP-WORKER` | `src/main.rs` | inside each scoped worker thread (four hits, four threads) |
+| `BP-WORKER` | `src/main.rs` | inside each scoped worker thread (four hits, four threads); the workers are named `dx-worker-0`..`dx-worker-3` |
 | `BP-AFTER-SCOPE` | `src/main.rs` | the line after `parallel_sum` returns (`total` = 136) |
 | `BP-SHARED-CALL` | `src/main.rs` | call into the linked library |
 | `BP-SHARED` | `libs/shared.rs` | loop body of `dx_shared_checksum` in `libdx_shared.dylib` |
@@ -69,5 +70,6 @@ Find a line with `rg -n 'BP-<NAME>' tools/dx-walkthrough/demo`; never hard-code 
 | `BP-PLUGIN-CALL` | `src/main.rs` | call through the `dlsym` pointer: plugin breakpoints have resolved |
 | `BP-PLUGIN` | `libs/plugin.rs` | inside `dx_plugin_transform` in the dlopen'ed `libdx_plugin.dylib` (`value` = 14) |
 | `BP-PANIC` | `src/main.rs` | the `panic!` in `explode` (`--panic`, `--caught-panic`) |
+| `BP-ANSI` | `src/main.rs` | the last line `--ansi` prints (`[dx-demo] ansi done`) |
 | `BP-TICK` | `src/main.rs` | loop body of `--loop` mode (`tick`, `history`) |
 | `BP-END` | `src/main.rs` | last line of `main` |

@@ -38,6 +38,7 @@ enum Mode
     Panic,
     CaughtPanic,
     Loop(u64),
+    Ansi,
 }
 
 /// A static for `globals` and `print BANNER`.
@@ -48,7 +49,7 @@ const EXIT_PLUGIN: i32 = 3;
 
 fn usage() -> !
 {
-    eprintln!("usage: dx-demo [--panic | --caught-panic | --loop <SECS>]");
+    eprintln!("usage: dx-demo [--panic | --caught-panic | --loop <SECS> | --ansi]");
     std::process::exit(EXIT_USAGE);
 }
 
@@ -60,6 +61,7 @@ fn parse_args() -> Mode
         ["--panic"] => Mode::Panic,
         ["--caught-panic"] => Mode::CaughtPanic,
         ["--loop", secs] => Mode::Loop(secs.parse().unwrap_or_else(|_| usage())),
+        ["--ansi"] => Mode::Ansi,
         _ => usage(),
     }
 }
@@ -91,11 +93,14 @@ fn parallel_sum(numbers: &[u64]) -> u64
             .chunks(chunk)
             .enumerate()
             .map(|(worker, part)| {
-                scope.spawn(move || {
-                    let partial: u64 = part.iter().sum(); // BP-WORKER: runs on each scoped worker thread
-                    std::thread::sleep(Duration::from_millis(20 * worker as u64));
-                    partial
-                })
+                std::thread::Builder::new()
+                    .name(format!("dx-worker-{worker}"))
+                    .spawn_scoped(scope, move || {
+                        let partial: u64 = part.iter().sum(); // BP-WORKER: runs on each scoped worker thread
+                        std::thread::sleep(Duration::from_millis(20 * worker as u64));
+                        partial
+                    })
+                    .expect("spawn worker")
             })
             .collect();
         handles
@@ -181,12 +186,28 @@ fn run_loop(secs: u64)
     println!("[dx-demo] path: loop done");
 }
 
+/// `--ansi`: colored and styled output, plus escapes the Output pane must strip.
+fn run_ansi()
+{
+    println!("[dx-demo] ansi \x1b[31mred\x1b[0m \x1b[32mgreen\x1b[0m \x1b[34mblue\x1b[0m \x1b[95mbright-magenta\x1b[0m");
+    println!("[dx-demo] ansi \x1b[1mbold\x1b[0m \x1b[2mdim\x1b[0m \x1b[3mitalic\x1b[0m \x1b[4munderline\x1b[0m");
+    println!("[dx-demo] ansi dropped \x1b[38;2;255;0;0mrgb\x1b[0m \x1b[38;5;208m256\x1b[0m \x1b[41mbackground\x1b[0m \x1b[5mblink\x1b[0m");
+    println!("[dx-demo] ansi stripped \x1b[2J\x1b[Hclear \x1b]0;title\x07title \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ bell\x07");
+    eprintln!("[dx-demo] ansi \x1b[33mstderr yellow\x1b[0m");
+    println!("[dx-demo] ansi progress 10%\r50%\r100%");
+    println!("[dx-demo] ansi done"); // BP-ANSI: every ansi line is in Output
+}
+
 fn main()
 {
     let mode = parse_args(); // BP-MAIN: first statement of main, where `break dx_demo::main` stops
     println!("[{BANNER}] start mode={mode:?}");
     if let Mode::Loop(secs) = mode {
         run_loop(secs);
+        return;
+    }
+    if mode == Mode::Ansi {
+        run_ansi();
         return;
     }
 
@@ -238,7 +259,7 @@ fn main()
             let caught = std::panic::catch_unwind(|| explode("--caught-panic"));
             println!("[dx-demo] path: caught panic ok={}", caught.is_err());
         }
-        Mode::Default | Mode::Loop(_) => {}
+        Mode::Default | Mode::Loop(_) | Mode::Ansi => {}
     }
     println!("[dx-demo] done stock={} numbers={}", stock.len(), numbers.len()); // BP-END
 }

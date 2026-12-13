@@ -23,6 +23,7 @@ use ferros_controller::{
 };
 use ferros_protocol::payloads::Quit;
 
+use super::panes::registers::Register;
 use super::signals::Signal;
 use super::watch::WatchValue;
 
@@ -125,6 +126,16 @@ pub enum Cmd
     /// The watch list changed: keep these expressions, evaluate them at every stop, and,
     /// at a stop, answer with their values ([`Update::Watches`]).
     SetWatches(Vec<String>),
+    /// Read the registers of frame `frame` of `thread` (the Registers pane): the thread's
+    /// registers for frame 0, the unwind's recovered registers for a caller. Answered with
+    /// [`Update::Registers`].
+    Registers
+    {
+        /// The thread.
+        thread: ThreadId,
+        /// The frame's index (0 is innermost).
+        frame: usize,
+    },
     /// Release the process (kill a launch, detach an attach) and end the driver.
     Quit,
 }
@@ -248,6 +259,19 @@ pub enum Update
         total: Option<usize>,
         /// The children read.
         nodes: Vec<ValueNode>,
+    },
+    /// The answer to [`Cmd::Registers`]: the frame's registers, named, or why they could
+    /// not be read.
+    Registers
+    {
+        /// The stop the read belongs to.
+        stop_generation: u64,
+        /// The thread asked for.
+        thread: ThreadId,
+        /// The frame asked for.
+        frame: usize,
+        /// The registers, in display order, or the read's error.
+        registers: Result<Vec<Register>, String>,
     },
     /// Text for the Console transcript: a [`Cmd::RunCommand`] line and what it printed, or
     /// the stop a command line resumed into.

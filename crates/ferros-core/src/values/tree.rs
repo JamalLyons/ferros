@@ -35,7 +35,7 @@
 use super::format::{ValueFormatter, ValueView, unsigned};
 use super::location::value_size;
 use super::path::{Place, Storage};
-use super::pretty::{List, MapKind, Ring, map_entries};
+use super::pretty::{List, MapKind, Ring, is_text, map_entries, text_data};
 use super::types::{Member, PointerKind, TypeId, TypeKind, TypeTable};
 use crate::types::Address;
 
@@ -55,6 +55,11 @@ pub struct ValueNode
     /// gives it; `summary` is then `<unavailable: reason>`. `None` when the value rendered,
     /// even with unreadable fields or elements inside it.
     pub unavailable: Option<String>,
+    /// Where the data the value refers to starts in target memory: the target of a
+    /// reference, a raw pointer to a sized type, a `Box`, `Rc` or `Arc`, the elements of a
+    /// slice or `Vec`, or the bytes of a `String`, `&str` or `Box<str>`. `None` for any
+    /// other value, and for a null pointer or an empty container, which point at nothing.
+    pub data_address: Option<Address>,
     /// The value's children, or `None` for a leaf.
     pub children: Option<ValueChildren>,
 }
@@ -229,6 +234,29 @@ impl Children
         }
     }
 
+    /// Where the data of `place`, which expands to these children, starts: a pointee's
+    /// address, or the first element of a slice or `Vec` (not of an array, which holds its
+    /// elements rather than pointing at them).
+    fn data_address(&self, place: &Place, types: &TypeTable) -> Option<Address>
+    {
+        match &self.inner {
+            Inner::Pointee(Place {
+                storage: Storage::Memory(address),
+                ..
+            }) => Some(*address),
+            Inner::Elements {
+                layout: Elements::Contiguous { data, .. },
+                ..
+            } => {
+                let array = types
+                    .get(types.strip_aliases(place.ty))
+                    .is_some_and(|ty| matches!(ty.kind, TypeKind::Array(_)));
+                (!array).then_some(*data)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn count(&self) -> u64
     {
         match &self.inner {
@@ -247,24 +275,40 @@ pub(crate) struct Described
     pub(crate) summary: String,
     /// Why the value as a whole could not be read.
     pub(crate) unavailable: Option<String>,
+    /// Where the data the value refers to starts: [`ValueNode::data_address`].
+    pub(crate) data_address: Option<Address>,
     /// The value to expand, what it expands to and how many children it has.
     pub(crate) children: Option<(Place, ChildKind, u64)>,
 }
 
-/// Read `place` for a node named `name`: its type name, summary, why it is unavailable
-/// and what it expands to.
+/// Read `place` for a node named `name`: its type name, summary, why it is unavailable,
+/// where the data it refers to starts and what it expands to.
 pub(crate) fn describe(name: String, place: Place, formatter: &mut ValueFormatter<'_>) -> Described
 {
     let type_name = formatter.types().get(place.ty).and_then(|ty| ty.name.clone());
     let summary = summary(&place, formatter);
     // Taken before listing children, which may render other values.
     let unavailable = formatter.whole_unavailable();
-    let children = children(&place, formatter).map(|children| (children.kind(), children.count()));
+    let children = children(&place, formatter);
+    let data_address = match &children {
+        Some(children) => children.data_address(&place, formatter.types()),
+        None if !is_text(place.ty, formatter.types()) => None,
+        None => load(&place, formatter).and_then(|bytes| {
+            let view = ValueView {
+                ty: place.ty,
+                bytes: &bytes,
+                address: address(&place),
+            };
+            text_data(view, formatter.types(), formatter.endian())
+        }),
+    };
+    let children = children.map(|children| (children.kind(), children.count()));
     Described {
         name,
         type_name,
         summary,
         unavailable,
+        data_address,
         children: children.map(|(kind, count)| (place, kind, count)),
     }
 }

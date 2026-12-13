@@ -71,6 +71,33 @@ impl PrettyPrinter for StringPrinter
     }
 }
 
+/// Whether `ty` is a `String`, `&str`, `&mut str` or `Box<str>`.
+pub(in crate::values) fn is_text(ty: TypeId, types: &TypeTable) -> bool
+{
+    types
+        .get(types.strip_aliases(ty))
+        .is_some_and(|ty| StringPrinter.matches(&ty, types))
+}
+
+/// Where the bytes of a `String`, `&str`, `&mut str` or `Box<str>` start: the `String`'s
+/// buffer or the reference's data pointer. `None` for an empty string, a null pointer, or
+/// any other type or layout.
+pub(in crate::values) fn text_data(value: ValueView<'_>, types: &TypeTable, endian: RunTimeEndian) -> Option<Address>
+{
+    let ty = types.get(types.strip_aliases(value.ty))?;
+    if !is_text(value.ty, types) {
+        return None;
+    }
+    let (address, len) = if ty.name.as_deref() == Some(STRING_NAME) {
+        let vec = vec::layout(field(value, "vec", types)?, types, endian)?;
+        (vec.address, vec.len)
+    } else {
+        let (address, len, _) = fat_pointer(value, types, endian)?;
+        (address, len)
+    };
+    (len > 0 && address != Address::ZERO).then_some(address)
+}
+
 /// Decode the UTF-8 text of a `String`, `Vec<u8>`, `&str`, `Option<String>`, or
 /// `Option<&str>` value from `bytes` using its DWARF type `ty`.
 ///

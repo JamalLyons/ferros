@@ -93,8 +93,8 @@ pub enum Cmd
         len: usize,
     },
     /// Find the address the value at `path` in the selected frame points at (`m` on a
-    /// Variables row, `:memory <path>`): a pointer's or a reference's target, or a slice's or
-    /// `&str`'s data. Answered with [`Update::MemoryAddress`], or an [`Update::Message`] for
+    /// Variables row, `:memory <path>`): a pointer's, a reference's or a `Box`'s target, a
+    /// slice's or a `Vec`'s elements, or a `String`'s or `&str`'s bytes. Answered with [`Update::MemoryAddress`], or an [`Update::Message`] for
     /// a value with no address to show.
     MemoryOf(String),
     /// Add a breakpoint at a source line, or remove the one there (`b`/`F9`). A line without

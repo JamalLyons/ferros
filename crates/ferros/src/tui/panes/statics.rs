@@ -25,6 +25,33 @@ pub const HEADER: &str = "Statics";
 /// What the header's children are: entries named by qualified name.
 pub const KIND: ChildKind = ChildKind::Entries;
 
+/// The path `print` takes for the section's row at `path`: the static's qualified name in
+/// place of `Statics[<qualified name>]` (`Statics[app::ORIGIN].x` is `app::ORIGIN.x`), which
+/// the driver looks up as a static when no local has that name. `None` for the header.
+#[must_use]
+pub fn printable(path: &str) -> Option<String>
+{
+    let prefix = format!("{HEADER}[");
+    let start = path.find(&prefix)?;
+    let name_start = start + prefix.len();
+    // The name's closing `]`: its own brackets (`<[u8; 4]>`) are balanced.
+    let mut depth = 0usize;
+    let end = path[name_start..].char_indices().find_map(|(i, c)| match c {
+        '[' => {
+            depth += 1;
+            None
+        }
+        ']' if depth == 0 => Some(name_start + i),
+        ']' => {
+            depth -= 1;
+            None
+        }
+        _ => None,
+    })?;
+    let name = &path[name_start..end];
+    (!name.is_empty()).then(|| format!("{}{name}{}", &path[..start], &path[end + 1..]))
+}
+
 /// The Statics section.
 #[derive(Debug)]
 pub struct Statics
@@ -150,6 +177,20 @@ mod tests
     use super::*;
     use crate::tui::test_util::leaf;
     use crate::tui::tree::{Entry, PAGE};
+
+    #[test]
+    fn a_static_row_prints_by_its_qualified_name_and_the_header_by_none()
+    {
+        assert_eq!(printable("Statics"), None);
+        assert_eq!(printable("Statics[]"), None);
+        assert_eq!(printable("Statics[dx_demo::BANNER]").as_deref(), Some("dx_demo::BANNER"));
+        assert_eq!(printable("Statics[app::ORIGIN].x").as_deref(), Some("app::ORIGIN.x"));
+        assert_eq!(printable("(*Statics[app::P]).0").as_deref(), Some("(*app::P).0"));
+        assert_eq!(
+            printable("Statics[app::T<[u8; 4]>][2]").as_deref(),
+            Some("app::T<[u8; 4]>[2]")
+        );
+    }
 
     fn names(statics: &Statics) -> Vec<String>
     {

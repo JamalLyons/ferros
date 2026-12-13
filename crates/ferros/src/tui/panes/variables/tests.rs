@@ -430,6 +430,61 @@ fn a_frame_without_values_still_shows_the_statics_section()
     assert_eq!(state.update(key(KeyCode::Right)), [expand_static("Statics")]);
 }
 
+/// `m` and `w` on a static take the path `print` takes, its qualified name: found by #861,
+/// where `m` on `dx_demo::BANNER` did nothing and said nothing (#961).
+#[test]
+fn m_and_w_on_a_static_take_its_qualified_name()
+{
+    let mut state = focused();
+    state.update(key(KeyCode::Char('G')));
+    state.update(key(KeyCode::Right));
+    let mut nodes = static_nodes();
+    nodes.push(leaf("dx_demo::BANNER", "&str", "\"dx-demo\""));
+    state.update(statics_page(1, "Statics", Some(3), nodes));
+    state.update(key(KeyCode::Char('G')));
+    assert_eq!(
+        state.update(key(KeyCode::Char('m'))),
+        [Cmd::MemoryOf("dx_demo::BANNER".to_owned())]
+    );
+
+    // A static's field: the field of the static's name.
+    state.update(key(KeyCode::Up));
+    state.update(key(KeyCode::Up));
+    state.update(key(KeyCode::Right));
+    state.update(statics_page(1, "Statics[app::ORIGIN]", None, point_fields("3", "4")));
+    state.update(key(KeyCode::Down));
+    assert_eq!(
+        state.update(key(KeyCode::Char('m'))),
+        [Cmd::MemoryOf("app::ORIGIN.x".to_owned())]
+    );
+    assert_eq!(
+        state.update(key(KeyCode::Char('w'))),
+        [Cmd::SetWatches(vec!["app::ORIGIN.x".to_owned()])]
+    );
+}
+
+/// `m` or `w` on a row with no value, such as the `Statics` header, says why on the
+/// message line instead of doing nothing (#961).
+#[test]
+fn m_and_w_on_the_statics_header_say_why_not()
+{
+    let mut state = focused();
+    state.update(key(KeyCode::Char('G')));
+    state.message = None;
+    assert_eq!(state.update(key(KeyCode::Char('m'))), []);
+    let message = state.message.as_ref().map(|message| message.text.clone());
+    assert!(
+        message.as_deref().is_some_and(|text| text.contains("m shows the memory")),
+        "{message:?}"
+    );
+    assert_eq!(state.update(key(KeyCode::Char('w'))), []);
+    let message = state.message.as_ref().map(|message| message.text.clone());
+    assert!(
+        message.as_deref().is_some_and(|text| text.contains("w watches a value")),
+        "{message:?}"
+    );
+}
+
 #[test]
 fn a_long_qualified_name_keeps_its_tail()
 {

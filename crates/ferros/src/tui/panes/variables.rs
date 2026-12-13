@@ -11,7 +11,9 @@
 //! to the first or last row, `→`/`l` opens a node (on an open one, moves to its first child),
 //! `←`/`h` closes one (on a closed one or a leaf, moves to its parent), `Enter` toggles, and
 //! `m` shows the memory a pointer, reference, slice or `&str` row points at in the Memory pane
-//! ([`KeyOutcome::Memory`]).
+//! ([`KeyOutcome::Memory`]). On a static's row both take the path `print` takes
+//! ([`statics::printable`]); on a row with no value (the `Statics` header, a loading row)
+//! they say so on the message line.
 //!
 //! `:expand <path>` ([`Pane::expand_path`]) opens each value on the way to `path`, asking for
 //! the pages it needs one at a time, then selects the value; a path that names nothing
@@ -104,7 +106,8 @@ pub struct Variables
     height: Cell<usize>,
     /// The path `:expand` is walking to while pages it needs load.
     target: Option<String>,
-    /// Why the last `:expand` stopped short, until [`Pane::take_error`] takes it.
+    /// Why the last `:expand` stopped short, or why `w` or `m` found no value, until
+    /// [`Pane::take_error`] takes it.
     error: Option<String>,
 }
 
@@ -604,21 +607,31 @@ impl Pane for Variables
             KeyCode::Left | KeyCode::Char('h') => self.collapse(model),
             KeyCode::Enter => self.toggle(model),
             KeyCode::Char(key @ ('w' | 'm')) => {
-                // A frame value or a watch; a static's path is not one `print` takes.
-                let printable = self.locate(model, self.selected).0 == Part::Frame;
-                return match self.selected_row(model) {
+                // A frame value or a watch as it is; a static by the path `print` takes.
+                let part = self.locate(model, self.selected).0;
+                let path = match self.selected_row(model) {
                     Some(Row {
                         path,
                         entry: Entry::Value { .. },
                         ..
-                    }) if printable && !path.is_empty() => {
-                        if key == 'w' {
-                            KeyOutcome::Watch(path.to_owned())
-                        } else {
-                            KeyOutcome::Memory(path.to_owned())
-                        }
+                    }) if !path.is_empty() => match part {
+                        Part::Frame => Some(path.to_owned()),
+                        Part::Statics => statics::printable(path),
+                    },
+                    _ => None,
+                };
+                return match (path, key) {
+                    (Some(path), 'w') => KeyOutcome::Watch(path),
+                    (Some(path), _) => KeyOutcome::Memory(path),
+                    // Never nothing: say why the row has no value to take.
+                    (None, 'w') => {
+                        self.error = Some("w watches a value: select a variable or a static".to_owned());
+                        KeyOutcome::Handled(Vec::new())
                     }
-                    _ => KeyOutcome::Handled(Vec::new()),
+                    (None, _) => {
+                        self.error = Some("m shows the memory a value points at: select a variable or a static".to_owned());
+                        KeyOutcome::Handled(Vec::new())
+                    }
                 };
             }
             _ => return KeyOutcome::Ignored,

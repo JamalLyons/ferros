@@ -10,6 +10,35 @@ use super::{AppState, DOUBLE_CTRL_C, Message, QUIT_HINT, QUIT_PROMPT, RunState};
 
 impl AppState
 {
+    /// `P`: turn catch panic the other way. Before the first stop and after the program
+    /// ended there is nothing to change.
+    pub(super) fn catch_panic(&self) -> Vec<Cmd>
+    {
+        if matches!(self.model.run, RunState::Starting | RunState::Exited) {
+            return Vec::new();
+        }
+        vec![Cmd::SetBreakOnPanic(!self.model.break_on_panic)]
+    }
+
+    /// `u` (caller, `+1`) or `d` (callee, `-1`): select that frame of the stopped thread.
+    ///
+    /// The index changes when the driver's [`Update::Frame`]
+    /// arrives, so Source and Variables move with the stack. A step's stop selects the
+    /// engine's frame again ([`Model::stopped`](super::Model::stopped)).
+    pub(super) fn shift_frame(&self, delta: isize) -> Vec<Cmd>
+    {
+        if self.model.run != RunState::Stopped {
+            return Vec::new();
+        }
+        let Some(next) = self.model.selected_frame.checked_add_signed(delta) else {
+            return Vec::new();
+        };
+        if next >= self.model.frames.len() {
+            return Vec::new();
+        }
+        vec![Cmd::SelectFrame(next)]
+    }
+
     /// Apply what a run key decided.
     pub(super) fn run_outcome(&mut self, outcome: Outcome) -> Vec<Cmd>
     {

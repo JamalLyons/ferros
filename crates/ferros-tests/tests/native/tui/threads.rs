@@ -24,9 +24,9 @@ fn selecting_the_stopped_worker_moves_source_to_its_line()
         tui.wait_for(r"\[4 Threads\] \d+", TIMEOUT);
         // The main thread's row: selected, its system top frame, then its first frame with
         // source.
-        tui.wait_for(r"▶ 0  tid \d+ +\S+  ‹ \S+ .*\.rs:\d+", TIMEOUT);
+        tui.wait_for(r"▶ 0  tid \d+ +(?:\S+  +)?\S+  ‹ \S+ .*\.rs:\d+", TIMEOUT);
         let (_, worker) = tui.wait_for(
-            &format!(r"(\d+)  tid \d+ +worker_body .*● bp 1 .*threads\.rs:{line}"),
+            &format!(r"(\d+)  tid \d+ +(?:\S+  +)?worker_body .*● bp 1 .*threads\.rs:{line}"),
             TIMEOUT,
         );
         let index: usize = worker
@@ -48,7 +48,7 @@ fn selecting_the_stopped_worker_moves_source_to_its_line()
             .chain(*b"\r")
             .collect();
         tui.send_keys(&keys);
-        tui.wait_for(&format!(r"▶ {index}  tid \d+ +worker_body"), TIMEOUT);
+        tui.wait_for(&format!(r"▶ {index}  tid \d+ +(?:\S+  +)?worker_body"), TIMEOUT);
         // Back from zoom: Source shows the worker's stop line.
         tui.send_keys(b"z");
         tui.wait_for(&format!(r"STOPPED .* thread {} ", index + 1), TIMEOUT);

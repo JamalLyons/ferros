@@ -18,6 +18,7 @@ mod source;
 mod stack;
 mod statusbar;
 mod threads;
+mod threads_names;
 mod variables;
 mod workflows;
 

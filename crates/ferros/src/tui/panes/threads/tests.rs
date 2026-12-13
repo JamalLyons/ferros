@@ -306,3 +306,140 @@ fn with_500_threads_the_driver_reads_only_the_visible_rows()
     assert!(state.wants().is_empty(), "nothing more to read until the rows scroll");
     drop(driver);
 }
+
+/// Names have a column, cut to `NAME_WIDTH`; an unnamed thread leaves it blank. Every
+/// thread with its own stop carries its mark (two workers at one breakpoint both do); a
+/// thread that is only suspended carries none, and after the exit no thread is marked.
+#[test]
+fn names_have_a_column_and_every_thread_that_stopped_is_marked()
+{
+    use ferros_controller::{Address, StopEvent};
+
+    use super::NAME_WIDTH;
+    use crate::tui::msg::ThreadStop;
+    use crate::tui::search::Searchable as _;
+
+    let third = ThreadId::new(0x1003);
+    let Update::Stopped(mut snapshot) = breakpoint_stop(1, WORKER_THREAD) else {
+        unreachable!("breakpoint_stop is a stop")
+    };
+    let id = snapshot.breakpoints[0].id;
+    snapshot.threads = vec![MAIN_THREAD, WORKER_THREAD, third];
+    snapshot.thread_names = vec![
+        None,
+        Some("fixture-worker-1".to_owned()),
+        Some("a-very-long-thread-name".to_owned()),
+    ];
+    let hit = |thread| ThreadStop {
+        event: StopEvent::Breakpoint {
+            thread,
+            pc: Address::from(0x1000),
+        },
+        breakpoint: Some(id),
+    };
+    snapshot.thread_stops = vec![None, Some(hit(WORKER_THREAD)), Some(hit(third))];
+    let mut state = AppState::new("launched process 4242");
+    state.update(Msg::Engine(Update::Stopped(snapshot)));
+    state.focus = PaneId::Threads;
+    state.take_flow();
+
+    let shown = screen(&state);
+    let main = row(&shown, &format!("tid {MAIN_THREAD}"));
+    let blank = " ".repeat(NAME_WIDTH);
+    assert!(main.contains(&format!("tid {MAIN_THREAD}  {blank}  ")), "{main:?}");
+    assert!(!main.contains("bp"), "a suspended thread is not marked: {main:?}");
+    let worker = row(&shown, &format!("tid {WORKER_THREAD}"));
+    assert!(
+        worker.contains(&format!("tid {WORKER_THREAD}  fixture-worker-1  ")),
+        "{worker:?}"
+    );
+    assert!(worker.contains("● bp 1"), "{worker:?}");
+    let long = row(&shown, &format!("tid {third}"));
+    assert!(long.contains("a-very-long-thr…  "), "the name is cut to its column: {long:?}");
+    assert!(long.contains("● bp 1"), "the queued worker is marked too: {long:?}");
+
+    // Search finds a thread by its name.
+    let rows = super::ThreadsPane::new().search_rows(&state.model);
+    assert!(rows[1].contains("fixture-worker-1"), "{rows:?}");
+
+    state.model.exited(StopEvent::Exited { code: 0 });
+    let shown = screen(&state);
+    assert!(!shown.contains("bp 1 "), "no thread is marked after the exit:\n{shown}");
+}
+
+/// The driver's snapshot carries the backend's names and each thread's stop: two threads
+/// stopped together at one breakpoint, the second still queued, are both marked.
+#[test]
+fn the_drivers_snapshot_names_threads_and_marks_both_threads_of_a_simultaneous_stop()
+{
+    use ferros_controller::{BreakpointLocation, ResumeMode, StopEvent};
+    use ferros_core::backend::mock::MockStop;
+
+    let site = Address::new(0x1_0000_0020);
+    let (main, one, two) = (ThreadId::new(100), ThreadId::new(101), ThreadId::new(102));
+    let mut mock =
+        MockBackend::new()
+            .with_pid(ProcessId::new(42))
+            .with_region(Address::new(0x1_0000_0000), "r-x", vec![0; 0x80]);
+    for thread in [main, one, two] {
+        let mut registers = arm64_registers();
+        registers.pc = Address::new(0x1_0000);
+        mock = mock.with_thread(thread, registers);
+    }
+    let mock = mock
+        .with_thread_name(one, "fixture-worker-1")
+        .with_thread_name(two, "fixture-worker-2");
+    let session = Session::new(Box::new(mock.clone()), MockObjectFormat::shared());
+    let (debugger, _) = Debugger::start(
+        session,
+        Target::Launch(LaunchSpec::new("/bin/prog")),
+        TEST_TERMINAL_SIGNALS,
+        None,
+    )
+    .expect("start");
+    debugger
+        .controller
+        .set_breakpoint(BreakpointLocation::Address(site))
+        .expect("breakpoint");
+    let hit = |thread| StopEvent::Breakpoint { thread, pc: site };
+    mock.script_simultaneous(vec![MockStop::new(hit(one)), MockStop::new(hit(two))]);
+    let (tx, rx) = mpsc::channel();
+    let driver = Driver::spawn(debugger, tx).expect("spawn the driver");
+    let next_stop = || {
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)).expect("an update") {
+                Msg::Engine(Update::Stopped(snapshot)) => return snapshot,
+                Msg::Engine(_) => {}
+                other => panic!("expected an update, got {other:?}"),
+            }
+        }
+    };
+    let entry = next_stop();
+    assert!(entry.thread_stops.iter().all(Option::is_none), "{:?}", entry.thread_stops);
+
+    driver.send(Cmd::Resume(ResumeMode::Continue));
+    let snapshot = next_stop();
+    assert_eq!(snapshot.threads, vec![main, one, two]);
+    assert_eq!(
+        snapshot.thread_names,
+        vec![None, Some("fixture-worker-1".to_owned()), Some("fixture-worker-2".to_owned())]
+    );
+    let marked: Vec<ThreadId> = snapshot
+        .thread_stops
+        .iter()
+        .flatten()
+        .map(|stop| stop.event.thread().expect("a thread stop"))
+        .collect();
+    assert_eq!(marked, vec![one, two]);
+
+    let mut state = AppState::new("launched process 42");
+    state.update(Msg::Engine(Update::Stopped(snapshot)));
+    state.focus = PaneId::Threads;
+    let shown = screen(&state);
+    for (thread, name) in [(one, "fixture-worker-1"), (two, "fixture-worker-2")] {
+        let line = row(&shown, &format!("tid {thread}"));
+        assert!(line.contains(name) && line.contains("● bp 1"), "{line:?}");
+    }
+    assert!(!row(&shown, &format!("tid {main}")).contains("bp"), "{shown}");
+    drop(driver);
+}

@@ -86,7 +86,7 @@ Later, not first release: registers and memory panes, disassembly, watch express
 | 1 | **Source** | File of the selected frame, line numbers, breakpoint gutter, current line `▶`, cursor line `›` | `StopDetails.position`, `StackFrame.location`, file read from disk |
 | 2 | **Variables** | Arguments and locals of the selected frame as a lazy tree; later a Watch section | `FrameNodes` (stamped), `ExpandValue` pages |
 | 3 | **Stack** | Frames of the selected thread; inlined frames marked; runtime frames folded | `StackTrace { thread, limit }` |
-| 4 | **Threads** | Every thread, index, id, top user frame, why it stopped | `Threads`, `StackTrace { limit: 8 }` per visible row |
+| 4 | **Threads** | Every thread, index, id, name, top user frame, why each one stopped | `Threads`, `StackTrace { limit: 8 }` per visible row |
 | 5 | **Breakpoints** | id, glyph, location, condition or log message, hits, pending reason; catch panic state | `Breakpoints`, `BreakOnPanic`, `BreakpointChanged` |
 | 6 | **Output** | Captured stdout, stderr (marked), logpoint lines (marked), dropped-output markers | `Output`, `Log`, `OutputDropped` events |
 | 7 | **Console** | Transcript of `:` commands and their REPL text output | REPL command layer |

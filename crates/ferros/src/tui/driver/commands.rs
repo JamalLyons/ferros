@@ -35,7 +35,7 @@ use crate::repl::{self, Ctx, OutputFormat};
 use crate::tui::msg::{ConsoleText, Update};
 
 /// What running a command line did.
-enum Ran
+pub(super) enum Ran
 {
     /// It answered with this payload.
     Answered(Box<ResponseData>),
@@ -95,7 +95,7 @@ impl Serve
     /// Run `command` with `args` as `ferros rpc` does: resume without waiting for a command
     /// that lets the program run, interrupt a running program for `interrupt`, otherwise run
     /// it as the REPL does.
-    fn dispatch(&mut self, command: &dyn ReplCommand, args: &str) -> Result<Ran, CommandError>
+    pub(super) fn dispatch(&mut self, command: &dyn ReplCommand, args: &str) -> Result<Ran, CommandError>
     {
         let interrupt = AtomicBool::new(false);
         let mut jobs = NoJobControl;

@@ -84,3 +84,30 @@ fn stdio_burst_keeps_ui_responsive_within_one_second()
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
+
+/// Output and logpoint lines written while the `-c` startup lines run the program
+/// (#958) are in the Output pane, in order, when the first stop shows.
+#[test]
+fn output_written_during_startup_lines_is_shown_before_the_first_stop()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("stdio_streams");
+        let before = fixture.marker_line("before_first_lines");
+        let after = fixture.marker_line("after_first_lines");
+        let logpoint = format!("break stdio_streams.rs:{before} log \"about to write\"");
+        let breakpoint = format!("break stdio_streams.rs:{after}");
+        let mut tui = TuiScreen::launch_running(&tag, &fixture, &[&logpoint, &breakpoint, "continue"]);
+        tui.wait_for(r"STOPPED +breakpoint 2", TIMEOUT);
+
+        tui.send_keys(b"6");
+        tui.wait_for(r"\[6 Output\]", TIMEOUT);
+        let (log, _) = tui.wait_for(r"◆ log 1: about to write", TIMEOUT);
+        let (out, _) = tui.wait_for(r"  out: first line", TIMEOUT);
+        let (err, _) = tui.wait_for(r"! err: first line", TIMEOUT);
+        assert!(log < out && out < err, "Output lines out of order\n{}", tui.dump());
+
+        tui.send_keys(b"qy");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}

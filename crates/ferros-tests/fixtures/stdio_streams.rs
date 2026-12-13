@@ -10,6 +10,7 @@
 //! - `main`
 //!
 //! Markers:
+//! - `before_first_lines`
 //! - `after_first_lines`
 
 use std::io::Write;
@@ -21,7 +22,7 @@ fn main()
 {
     let mut out = std::io::stdout().lock();
     let mut err = std::io::stderr().lock();
-    out.write_all(b"out: first line\n").expect("stdout");
+    out.write_all(b"out: first line\n").expect("stdout"); // BREAK: before_first_lines
     out.flush().expect("flush stdout");
     err.write_all(b"err: first line\n").expect("stderr");
     let tail = vec![b'x'; TAIL_BYTES]; // BREAK: after_first_lines

@@ -154,6 +154,7 @@ soft_faults unmapped_code skip: the function never runs; no debugger can stop at
 stdio_burst after_burst
 
 stdio_streams after_first_lines
+stdio_streams before_first_lines
 
 # past_header is never called: main only takes its address, so a test can scan for its code.
 step_races past_header skip: never executed (main only takes the address of past_header)

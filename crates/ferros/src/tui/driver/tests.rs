@@ -653,9 +653,7 @@ fn a_startup_line_that_ends_the_process_shows_the_exit()
 
 /// Output the program writes while the startup lines run it (`--tui -c continue`) reaches
 /// the Output pane ahead of the stop or exit they leave it in.
-// Known broken: the REPL writes it to the startup lines' sink. Fixed by #958.
 #[test]
-#[ignore = "startup lines drop program output; fixed by #958"]
 fn output_written_during_the_startup_lines_is_shown()
 {
     let mock = mock();

@@ -360,6 +360,8 @@ pub struct Hints<'a>
     pub run: RunState,
     /// The help overlay is open.
     pub overlay: bool,
+    /// The stop history overlay is open.
+    pub history: bool,
     /// The lost-program modal is open: only its keys act.
     pub lost: Option<&'a LostModal>,
     /// The focused pane's keys.
@@ -394,6 +396,17 @@ impl Hints<'_>
                 action: "scroll",
             };
             return vec![(scroll, 1), global(Action::Back, 0), (tail[1].0, 1)];
+        }
+        if self.history {
+            let select = Help {
+                keys: "↑↓",
+                action: "select",
+            };
+            let show = Help {
+                keys: "Enter",
+                action: "show line",
+            };
+            return vec![(select, 1), (show, 0), global(Action::Back, 0)];
         }
         let mut items = Vec::new();
         match self.run {

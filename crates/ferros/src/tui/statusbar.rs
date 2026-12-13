@@ -280,39 +280,46 @@ impl StatusBar<'_>
     /// The stop reason, or how the program ended, in words.
     fn reason(&self) -> Option<String>
     {
-        let model = self.model;
-        match (&model.event, model.run) {
-            (Some(event), RunState::Stopped | RunState::Exited) => Some(self.event_reason(event)),
-            // The stop a launch or attach starts in publishes no event (#781).
-            (None, RunState::Stopped) if model.attached() => Some("attached".to_owned()),
-            (None, RunState::Stopped) => Some("at entry".to_owned()),
-            _ => None,
-        }
+        reason(self.model, self.signals)
     }
+}
 
-    fn event_reason(&self, event: &StopEvent) -> String
-    {
-        match event {
-            StopEvent::Breakpoint { .. } => match &self.model.details.breakpoint {
-                Some(hit) => format!("breakpoint {}", hit.id),
-                None => "trap".to_owned(),
-            },
-            StopEvent::Panic { .. } => "panic".to_owned(),
-            StopEvent::SingleStep { .. } => "step".to_owned(),
-            StopEvent::Signal { signal, .. } => match (self.signals)(*signal) {
-                Some(name) => format!("signal {name}"),
-                None => format!("signal {signal}"),
-            },
-            StopEvent::Fault { detail, .. } => format!("fault: {detail}"),
-            StopEvent::Interrupted { .. } => "interrupted".to_owned(),
-            StopEvent::Exited { code } => format!("code {code}"),
-            StopEvent::Killed { signal } => match (self.signals)(*signal) {
-                Some(name) => format!("killed by {name}"),
-                None => format!("killed by signal {signal}"),
-            },
-            StopEvent::Other { reason, .. } => reason.clone(),
-            _ => "stopped".to_owned(),
-        }
+/// The model's stop reason, or how the program ended, in words (`breakpoint 3`, `step`,
+/// `signal SIGSEGV`, `at entry`); `None` while it starts or runs. The stop history keeps it.
+#[must_use]
+pub fn reason(model: &Model, signals: SignalNames) -> Option<String>
+{
+    match (&model.event, model.run) {
+        (Some(event), RunState::Stopped | RunState::Exited) => Some(event_reason(model, signals, event)),
+        // The stop a launch or attach starts in publishes no event (#781).
+        (None, RunState::Stopped) if model.attached() => Some("attached".to_owned()),
+        (None, RunState::Stopped) => Some("at entry".to_owned()),
+        _ => None,
+    }
+}
+
+fn event_reason(model: &Model, signals: SignalNames, event: &StopEvent) -> String
+{
+    match event {
+        StopEvent::Breakpoint { .. } => match &model.details.breakpoint {
+            Some(hit) => format!("breakpoint {}", hit.id),
+            None => "trap".to_owned(),
+        },
+        StopEvent::Panic { .. } => "panic".to_owned(),
+        StopEvent::SingleStep { .. } => "step".to_owned(),
+        StopEvent::Signal { signal, .. } => match signals(*signal) {
+            Some(name) => format!("signal {name}"),
+            None => format!("signal {signal}"),
+        },
+        StopEvent::Fault { detail, .. } => format!("fault: {detail}"),
+        StopEvent::Interrupted { .. } => "interrupted".to_owned(),
+        StopEvent::Exited { code } => format!("code {code}"),
+        StopEvent::Killed { signal } => match signals(*signal) {
+            Some(name) => format!("killed by {name}"),
+            None => format!("killed by signal {signal}"),
+        },
+        StopEvent::Other { reason, .. } => reason.clone(),
+        _ => "stopped".to_owned(),
     }
 }
 
@@ -333,7 +340,7 @@ fn program(model: &Model) -> Option<String>
 }
 
 /// `0:04`, `12:30`, or `1:02:03` past an hour.
-fn elapsed_text(elapsed: Duration) -> String
+pub(super) fn elapsed_text(elapsed: Duration) -> String
 {
     let secs = elapsed.as_secs();
     let (hours, minutes, seconds) = (secs / 3600, secs / 60 % 60, secs % 60);
@@ -345,7 +352,7 @@ fn elapsed_text(elapsed: Duration) -> String
 }
 
 /// `text` cut to `width` cells, its end replaced by `ellipsis`.
-fn cut(text: &str, width: usize, ellipsis: &str) -> String
+pub(super) fn cut(text: &str, width: usize, ellipsis: &str) -> String
 {
     let room = width.saturating_sub(ellipsis.width());
     let mut out = String::new();

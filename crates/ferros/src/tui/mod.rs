@@ -39,6 +39,7 @@ mod driver;
 mod glyphs;
 mod gutter;
 mod help;
+mod history;
 mod input;
 mod keymap;
 mod layout;

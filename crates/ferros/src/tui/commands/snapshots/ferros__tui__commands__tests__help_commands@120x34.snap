@@ -12,27 +12,27 @@ expression: screen
 ┃           ┃                        Other                                                                ┃            │
 ┃           ┃Run                      :       command                                                     ┃            │
 ┃           ┃ c/F5       continue     ?       help                                                        ┃            │
-┃           ┃ n/F10      next         Esc     back out                                                    ┃            │
-┃           ┃ s/F11      step         Ctrl-L  redraw                                                      ┃────────────┘
-┃           ┃ f/S-F11    finish       Ctrl-Z  suspend                                                     ┃────────────┐
-┃           ┃ i          stepi        q       quit                                                        ┃ main.rs:206│
-┃           ┃ Ctrl-C/F6  interrupt                                                                        ┃ction.rs:250│
-┃           ┃ r          relaunch    Search                                                               ┃            │
-┃           ┃                         /  search                                                           ┃            │
-┃           ┃Navigate                 ]  next match                                                       ┃            │
-┃           ┃ Tab    next pane        [  previous match                                                   ┃            │
-┃           ┃ S-Tab  previous pane                                                                        ┃            │
-┃           ┃ 1-7    jump to pane    Commands                                                             ┃            │
-┃           ┃ z      zoom pane        :mouse on|off                            mouse capture              ┃            │
-┗━━━━━━━━━━━┃ u      caller frame     :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────────┘
-┌ [5 Breakpo┃ d      callee frame     :expand <path>                           open a value in Variables  ┃────────────┐
-│    id  loc┃                         :watch <path>                            watch a value at every stop┃        hits│
-│▶ ●  1  mai┃                         :unwatch <n>                             remove a watch             ┃           1│
-│           ┃                                                                                             ┃            │
-│  catch pan┃Every REPL command works after ':' (:help <command>)                                         ┃            │
+┃           ┃ n/F10      next         H       stop history                                                ┃            │
+┃           ┃ s/F11      step         Esc     back out                                                    ┃────────────┘
+┃           ┃ f/S-F11    finish       Ctrl-L  redraw                                                      ┃────────────┐
+┃           ┃ i          stepi        Ctrl-Z  suspend                                                     ┃ main.rs:206│
+┃           ┃ Ctrl-C/F6  interrupt    q       quit                                                        ┃ction.rs:250│
+┃           ┃ r          relaunch                                                                         ┃            │
+┃           ┃                        Search                                                               ┃            │
+┃           ┃Navigate                 /  search                                                           ┃            │
+┃           ┃ Tab    next pane        ]  next match                                                       ┃            │
+┃           ┃ S-Tab  previous pane    [  previous match                                                   ┃            │
+┃           ┃ 1-7    jump to pane                                                                         ┃            │
+┃           ┃ z      zoom pane       Commands                                                             ┃            │
+┗━━━━━━━━━━━┃ u      caller frame     :mouse on|off                            mouse capture              ┃────────────┘
+┌ [5 Breakpo┃ d      callee frame     :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────────┐
+│    id  loc┃                         :expand <path>                           open a value in Variables  ┃        hits│
+│▶ ●  1  mai┃                         :watch <path>                            watch a value at every stop┃           1│
+│           ┃                         :unwatch <n>                             remove a watch             ┃            │
+│  catch pan┃                                                                                             ┃            │
+│           ┃Every REPL command works after ':' (:help <command>)                                         ┃            │
 │           ┃Shift-drag selects text while the mouse is on                                                ┃            │
 │           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛            │
-│                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ↑↓ scroll  Esc back out  q quit

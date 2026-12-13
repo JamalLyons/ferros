@@ -1127,3 +1127,96 @@ fn snapshot_lost_program()
 {
     snapshot_sizes!("lost", &mut lost());
 }
+
+// ---- T1: stop history (#852) ----
+
+/// A single-step stop on the main thread at `line` of `src/main.rs`.
+fn step_stop(stop_generation: u64, line: u32) -> Update
+{
+    let Update::Stopped(mut snapshot) = breakpoint_stop(stop_generation, MAIN_THREAD) else {
+        unreachable!()
+    };
+    snapshot.event = Some(StopEvent::SingleStep { thread: MAIN_THREAD });
+    snapshot.details.breakpoint = None;
+    snapshot.details.position.line = Some(line);
+    Update::Stopped(snapshot)
+}
+
+/// Stopped at breakpoint 1, then five steps to lines 207-211.
+fn stepped_five_times() -> AppState
+{
+    let mut state = stopped();
+    for (generation, line) in (2..).zip(207..=211) {
+        state.update(Msg::Engine(Update::Running { thread: None }));
+        state.update(Msg::Engine(step_stop(generation, line)));
+    }
+    state.take_flow();
+    state
+}
+
+#[test]
+fn after_five_steps_the_history_lists_five_stops_in_order()
+{
+    let mut state = stepped_five_times();
+    let steps: Vec<String> = state
+        .stops
+        .stops()
+        .filter(|record| record.reason == "step")
+        .map(|record| format!("{} {}", record.number, record.row()))
+        .collect();
+    let expected: Vec<String> = (2..=6_u64)
+        .zip(207..=211)
+        .map(|(number, line)| format!("{number} {number:>4}     0:00  step  thread 1  dx_demo::main  src/main.rs:{line}"))
+        .collect();
+    assert_eq!(steps, expected);
+    assert_eq!(state.stops.stops().len(), 6, "the breakpoint stop and the five steps");
+
+    // `H` lists them, oldest first.
+    state.update(key_with(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    assert!(state.stops.is_open());
+    let screen = text(&render(&state, 120, 34));
+    let rows: Vec<usize> = (207..=211)
+        .map(|line| {
+            screen
+                .find(&format!("step  thread 1  dx_demo::main  src/main.rs:{line}"))
+                .unwrap_or_else(|| panic!("line {line} listed:\n{screen}"))
+        })
+        .collect();
+    assert!(rows.is_sorted(), "in order:\n{screen}");
+}
+
+#[test]
+fn enter_in_the_history_shows_that_stops_line_in_source_and_esc_closes_it()
+{
+    let mut state = stepped_five_times();
+    state.update(key(KeyCode::Char('3')));
+    state.update(key_with(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    // Other keys are the overlay's: `c` does not continue.
+    assert_eq!(state.update(key(KeyCode::Char('c'))), []);
+    assert!(state.stops.is_open());
+    state.update(key(KeyCode::Up));
+    state.update(key(KeyCode::Up));
+    assert_eq!(state.update(key(KeyCode::Enter)), []);
+    assert!(!state.stops.is_open());
+    assert_eq!(state.focus, PaneId::Source, "Enter shows the line in Source");
+    assert_eq!(
+        state.panes.get(PaneId::Source).breakpoint_line(&state.model),
+        Some(("src/main.rs".to_owned(), 209))
+    );
+    assert_eq!(state.model.stop_generation, 6, "read-only: the current stop stays");
+
+    state.update(key_with(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    state.update(key(KeyCode::Esc));
+    assert!(!state.stops.is_open());
+    state.update(key_with(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    state.update(key_with(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    assert!(!state.stops.is_open(), "H closes it too");
+}
+
+#[test]
+fn render_stop_history()
+{
+    let mut state = stepped_five_times();
+    state.update(key_with(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    snapshot_sizes!("stop_history", &mut state);
+}

@@ -14,7 +14,7 @@ expression: screen
 ┃     ┃ c/F5       continue     d      callee frame ┃      ┃
 ┃     ┃ n/F10      next                             ┃      ┃
 ┃     ┃ s/F11      step        Breakpoints          ┃      ┃
-┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓17 Esc closes ┛      ┃
+┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓18 Esc closes ┛      ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  ↑↓ scroll  Esc back out  q quit

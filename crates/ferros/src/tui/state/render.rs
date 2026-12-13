@@ -130,6 +130,7 @@ impl AppState
             commands: self.help.as_ref().is_some_and(|help| help.commands),
             theme: self.theme,
             glyphs: self.glyphs,
+            keymap: &self.keymap,
         }
     }
 
@@ -143,6 +144,7 @@ impl AppState
             pane_help: self.panes.get(self.focus).help(),
             theme: self.theme,
             glyphs: self.glyphs,
+            keymap: &self.keymap,
         }
         .line(width)
     }

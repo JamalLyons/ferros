@@ -29,16 +29,16 @@ expression: screen
 ┃        ┃                                                                       :expand <path>                           open a value in Variables  ┃         │
 ┃        ┃                                                                       :watch <path>                            watch a value at every stop┃         │
 ┗━━━━━━━━┃                                                                       :unwatch <n>                             remove a watch             ┃─────────┘
-┌ 5 Break┃                                                                                                                                           ┃─────────┐
-│    id  ┃Every REPL command works after ':' (:help <command>)                                                                                       ┃guments a│
-│▶ ●  1  ┃Shift-drag selects text while the mouse is on                                                                                              ┃ field, e│
-│        ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛ handle  │
-│  catch panic: off                                 ││                                                    ││globals       list the main executable's statics an│
-│                                                   ││                                                    ││mouse         turn mouse capture on or off         │
+┌ 5 Break┃                                                                       :config path|reload                      the config file            ┃─────────┐
+│    id  ┃                                                                                                                                           ┃ field, e│
+│▶ ●  1  ┃Every REPL command works after ':' (:help <command>)                                                                                       ┃ handle  │
+│        ┃Shift-drag selects text while the mouse is on                                                                                              ┃tatics an│
+│  catch ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛         │
 │                                                   ││                                                    ││layout        fix the layout class, or follow the t│
 │                                                   ││                                                    ││expand        open a value in Variables by path and│
 │                                                   ││                                                    ││watch         watch a value at every stop, at the t│
 │                                                   ││                                                    ││unwatch       remove a watch by its number         │
+│                                                   ││                                                    ││config        show where the config file is, or rea│
 └───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
 
  ↑↓ scroll  Esc back out  q quit

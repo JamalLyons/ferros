@@ -3,21 +3,20 @@
 //! longer knows where the program is. A box over the panes says
 //! `the debugger lost the program: <error>` and offers `r relaunch` and `q quit`.
 //!
-//! While it is open it takes every key ([`LostModal::key`]): `r` relaunches (an attached process
+//! While it is open it takes every key ([`LostModal::action`]): `r` relaunches (an attached process
 //! cannot be relaunched, so only `q` is offered), `q` quits at once, and `Ctrl-C`, `Ctrl-L`
 //! and `Ctrl-Z` act as always, so the terminal is never left unusable. Every other key and
 //! every click is dropped. The next stop (the relaunch's entry stop) closes it.
 //!
 //! [`Update::Lost`]: super::msg::Update::Lost
 
-use crossterm::event::KeyEvent;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph, Widget as _, Wrap};
 
 use super::glyphs::Glyphs;
-use super::keymap::{self, Action};
+use super::keymap::Action;
 use super::theme::{Role, Theme};
 
 /// The modal's first words.
@@ -66,11 +65,19 @@ impl LostModal
         }
     }
 
-    /// What `key` does.
+    /// What `key` does with the default keymap.
+    #[cfg(test)]
     #[must_use]
-    pub fn key(&self, key: KeyEvent) -> ModalKey
+    pub fn key(&self, key: crossterm::event::KeyEvent) -> ModalKey
     {
-        match keymap::global(key) {
+        self.action(super::keymap::global(key))
+    }
+
+    /// What a key whose global action is `action` does.
+    #[must_use]
+    pub const fn action(&self, action: Option<Action>) -> ModalKey
+    {
+        match action {
             Some(Action::Relaunch) if !self.attached => ModalKey::Relaunch,
             Some(Action::Quit) => ModalKey::Quit,
             Some(action @ (Action::Interrupt | Action::Redraw | Action::Suspend)) => ModalKey::Global(action),
@@ -125,7 +132,7 @@ impl LostModal
 #[cfg(test)]
 mod tests
 {
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
 

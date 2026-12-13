@@ -26,6 +26,7 @@ ctrlc = "3.4"
 ratatui = "0.30.2"
 unicode-width = "0.2.3"
 crossterm = "0.29.0"
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 ferros-macos = { path = "../ferros-macos" }

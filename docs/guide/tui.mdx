@@ -205,6 +205,7 @@ The TUI adds these:
 | `:expand <path>` | Open every value on the way to `<path>` in Variables, open the value, select it and focus Variables. A path is what `print` takes: `inventory.owner`, `numbers[3]`, `(*boxed).0`. The program must be stopped. |
 | `:watch <path>` | Add `<path>` to the Watch section at the top of Variables. Watches are evaluated in the selected frame at every stop, kept across stops and relaunches, and open like locals. A watch that cannot be evaluated shows its error, dimmed, and the rest of the stop reads as usual. `:watch` alone lists the watches with their numbers. |
 | `:unwatch <n>` | Remove the `n`th watch, as `:watch` numbers them. |
+| `:config path\|reload` | `path` (the default) shows where the [config file](#config-file) is; `reload` reads it again and applies it. A file with an error changes nothing. |
 | `:help` | Open the help overlay with this list. |
 
 Editing keys on the `:` line follow the REPL's emacs-style editor:
@@ -243,6 +244,33 @@ Color is never the only signal: the current line has `▶`, breakpoints have the
 
 - `NO_COLOR` set and non-empty turns color off; bold, reverse and glyphs remain. `--color always` overrides it; `--color never` turns color off without it.
 - `--ascii` or `FERROS_ASCII=1` draws `●◐◆◌○▶▾▸┄` as `* ? @ o - > v > :` and borders with `+-|`, for fonts and terminals without those symbols. Key hints write the arrow keys `↑↓` as `^v`.
+
+## Config file
+
+The TUI reads `~/.config/ferros/tui.toml` (`$XDG_CONFIG_HOME/ferros/tui.toml` when that variable is an absolute path) at start, and again on `:config reload`. Every key is optional; a missing file means the defaults.
+
+```toml
+default_ui = "tui"   # "tui" or "repl": which interface launch and attach start (not used yet)
+layout = "auto"      # auto, wide, medium, compact or narrow, as :layout
+mouse = true         # --no-mouse still turns it off
+
+[keys]
+# action = key, or a list of keys. The list replaces all of the action's default keys.
+step_over = ["N", "F10"]
+continue = "Ctrl-G"
+
+[theme]
+# role = one of the 16 named colors, or "default" (the terminal's own color)
+error = "light_red"
+current_line = "blue"
+```
+
+- **Actions** in `[keys]`: `continue`, `step_over`, `step_into`, `step_out`, `step_instruction`, `relaunch`, `focus_next`, `focus_previous`, `zoom`, `caller`, `callee`, `toggle_breakpoint`, `catch_panic`, `command_line`, `help`, `quit`, `search`, `next_match`, `previous_match`. `Esc`, `Ctrl-C`, `F6`, `Ctrl-L`, `Ctrl-Z` and `1-7` always work and cannot be rebound.
+- **Keys** are one character (`j`, `N`, `?`), `F1`-`F24`, or a named key (`Tab`, `Enter`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PgUp`, `PgDn`, `Up`, `Down`, `Left`, `Right`), with an optional `Ctrl-`, `Alt-` or `S-` (Shift) in front: `Ctrl-G`, `S-F11`, `S-Tab`.
+- **Conflicts.** A key may do one thing. A rebound key that is already another global key, or a key a pane uses (`j`, `k`, `g`, `Enter`, ...), is an error naming both: `keys: j is bound to both step_over and 'move' in Source, Variables, ...`. Rebind the other action too to free its key.
+- **Theme roles**: `normal`, `current_line`, `breakpoint`, `pending`, `disabled`, `error`, `warning`, `stderr`, `logpoint`, `focus`, `dim`, `selection`, `match`, `comment`, `string`, `keyword`, `number`, `lifetime`. **Colors**: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `dark_gray`, `light_red`, `light_green`, `light_yellow`, `light_blue`, `light_magenta`, `light_cyan`, `white`, `default`. A role keeps its bold, dim, reverse or underline; `NO_COLOR` and `--color never` still turn every color off.
+
+A file with any error (not TOML, an unknown key, a bad value, a conflict) is not used at all: the TUI starts with the defaults, the first error stays on the message line, and every error is printed to stderr, where it is still visible after quitting. The help overlay and the hints line show the keys in use.
 
 ## Program output and stdin
 

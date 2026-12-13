@@ -20,6 +20,7 @@ pub use ferros_controller::FrameId
 pub use ferros_controller::FrameKind
 pub use ferros_controller::FrameOrigin
 pub use ferros_controller::FrameRegisters
+pub use ferros_controller::FunctionSymbol
 pub use ferros_controller::HitCondition
 pub use ferros_controller::ImageRole
 pub use ferros_controller::LaunchSpec
@@ -43,6 +44,7 @@ pub use ferros_controller::ResolvedLocation
 pub use ferros_controller::Result
 pub use ferros_controller::Session
 pub use ferros_controller::SessionState
+pub use ferros_controller::SourceFile
 pub use ferros_controller::SourcePosition
 pub use ferros_controller::StackFrame
 pub use ferros_controller::StackTrace

@@ -100,6 +100,7 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::CodeLines { .. } => "code lines",
         Update::Registers { .. } => "registers",
         Update::DebugInfoImages { .. } => "debug-info images",
+        Update::Listing { .. } => "listing",
         Update::Memory { .. } => "memory",
         Update::MemoryAddress { .. } => "memory-address",
     }
@@ -756,5 +757,30 @@ fn debug_info_images_is_answered_stamped_with_the_stop()
     };
     assert_eq!(stop_generation, start.stop_generation);
     assert!(images.is_ok(), "{images:?}");
+    driver.quit().expect("release");
+}
+
+#[test]
+fn listing_reads_the_files_and_functions_stamped_with_the_stop()
+{
+    let (session, _mock, _image) = dwarf_session();
+    let (driver, _tx, rx) = drive(session, None);
+    let Update::Stopped(start) = next(&rx) else {
+        panic!("start stop")
+    };
+
+    assert!(driver.send(Cmd::Listing));
+    let Update::Listing {
+        stop_generation,
+        listing,
+    } = next(&rx)
+    else {
+        panic!("expected the listing")
+    };
+    assert_eq!(stop_generation, start.stop_generation);
+    // The mock image has no line table, so nothing has a line to list; the pty test
+    // `tui::open_file` reads a real program's.
+    let listing = listing.expect("the listing");
+    assert_eq!(listing.total, listing.files.len() + listing.functions.len());
     driver.quit().expect("release");
 }

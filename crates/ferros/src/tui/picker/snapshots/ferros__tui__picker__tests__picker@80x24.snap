@@ -1,0 +1,28 @@
+---
+source: crates/ferros/src/tui/picker/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo…
+┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ ┏ Open file or function ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┃
+┃ ┃ > lev                                                                    ┃ ┃
+┃ ┃ fn    dx_demo::level_c  src/main.rs:24                                   ┃ ┃
+┃ ┃ fn    dx_demo::level_b  src/main.rs:31                                   ┃ ┃
+┃ ┃ fn    dx_demo::helper_level_c_twin  src/main.rs:70                       ┃ ┃
+┃ ┃                                                                          ┃ ┃
+┃ ┃                                                                          ┃ ┃
+┃ ┃                                                                          ┃ ┃
+┃ ┃                                                                          ┃ ┃
+┃ ┃                                                                          ┃ ┃
+┗━┃                                                                          ┃━┛
+┌ ┃                                                                          ┃─┐
+│ ┃                                                                          ┃6│
+│ ┃                                                                          ┃0│
+│▸┃                                                                          ┃ │
+│ ┃                                                                          ┃ │
+│ ┃                                                                          ┃ │
+│ ┃                                                                          ┃ │
+│u┗━━━━━━━━━━━━━━━━━━━ 3 of 9 (3 more not listed) · Enter shows · Esc closes ┛ │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+
+ ↑↓ select  Enter show  Esc close

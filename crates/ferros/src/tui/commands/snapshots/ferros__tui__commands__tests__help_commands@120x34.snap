@@ -27,7 +27,7 @@ expression: screen
 ┗━━━━━━━━━━━┃ z      zoom pane        :mouse on|off                            mouse capture              ┃────────────┘
 ┌ [5 Breakpo┃ u      caller frame     :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────────┐
 │    id  loc┃ d      callee frame     :expand <path>                           open a value in Variables  ┃        hits│
-│▶ ●  1  mai┃                         :watch <path>                            watch a value at every stop┃           1│
+│▶ ●  1  mai┃ o      open file/fn     :watch <path>                            watch a value at every stop┃           1│
 │           ┃                         :unwatch <n>                             remove a watch             ┃            │
 │  catch pan┃                         :memory <address>                        show memory in pane 9      ┃            │
 │           ┃                         :config path|reload                      the config file            ┃            │

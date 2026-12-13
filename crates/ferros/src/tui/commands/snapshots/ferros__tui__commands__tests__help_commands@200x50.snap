@@ -26,7 +26,7 @@ expression: screen
 ┃      ┃                       i          stepi        z      zoom pane                             Ctrl-L  redraw         Commands                                                             ┃      │
 ┃      ┃                       Ctrl-C/F6  interrupt    u      caller frame                          Ctrl-Z  suspend         :mouse on|off                            mouse capture              ┃      │
 ┃      ┃                       r          relaunch     d      callee frame                          q       quit            :layout wide|medium|compact|narrow|auto  arrange the panes          ┃      │
-┃      ┃                                                                                                                    :expand <path>                           open a value in Variables  ┃      │
+┃      ┃                                               o      open file/fn                                                  :expand <path>                           open a value in Variables  ┃      │
 ┃      ┃                                                                                                                    :watch <path>                            watch a value at every stop┃──────┘
 ┃      ┃                                                                                                                    :unwatch <n>                             remove a watch             ┃──────┐
 ┃      ┃                                                                                                                    :memory <address>                        show memory in pane 9      ┃rs:206│

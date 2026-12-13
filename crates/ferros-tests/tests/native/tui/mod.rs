@@ -12,6 +12,7 @@ mod images;
 mod look;
 mod memory;
 mod mouse;
+mod open_file;
 mod output;
 mod panics;
 mod registers;

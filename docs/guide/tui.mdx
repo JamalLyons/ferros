@@ -140,8 +140,11 @@ F-keys are alternates because terminals and tmux often take them. Some terminals
 | --- | --- |
 | `b` / `F9` | Toggle a breakpoint on the Source cursor line (on the selected frame's line when Source shows no file). |
 | `P` | Toggle catch panic. |
+| `o` | Open file / go to function: a fuzzy picker over the program's source files and functions; `Enter` shows the choice in Source. |
 
 `b` previews where the breakpoint lands before it adds one: a line without code slides to the next line with code in the same function, and the message line says so (`line 29 has no code: breakpoint 2 will be at line 30`). If that line already has a breakpoint, `b` removes it instead of adding a second one. A line the engine refuses (between functions, no symbols) is reported without a change. Breakpoint edits work while the program runs; during a step they are refused with `a step is running: Ctrl-C to stop it, then edit`.
+
+To break in a function before the program runs, press `o` at the entry stop: the picker lists every source file and function with line information in the program and its loaded libraries with debug info. Type part of a name (the characters in order, any case; an exact function name or file name comes first, then the program's own code), move with `↑↓` (or `Ctrl-P`/`Ctrl-N`, `PgUp`/`PgDn`), and `Enter` shows the file or the function's line in Source. Then `b` puts a breakpoint there and `c` runs to it. The list is read at each stop where `o` is pressed (a library loaded since may add to it); while the program runs, `o` opens the last stop's list. `Esc` closes the picker.
 
 To add a condition, a hit count or a log message, use the REPL command: `:break src/main.rs:30 if count == 3`, `:break src/main.rs:30 log "count={count}"`. See [Breakpoints](/docs/breakpoints/).
 
@@ -277,7 +280,7 @@ error = "light_red"
 current_line = "blue"
 ```
 
-- **Actions** in `[keys]`: `continue`, `step_over`, `step_into`, `step_out`, `step_instruction`, `relaunch`, `focus_next`, `focus_previous`, `zoom`, `caller`, `callee`, `toggle_breakpoint`, `catch_panic`, `command_line`, `help`, `history`, `quit`, `search`, `next_match`, `previous_match`. `Esc`, `Ctrl-C`, `F6`, `Ctrl-L`, `Ctrl-Z` and the pane numbers (`1-7`, `8/9/0`) always work and cannot be rebound.
+- **Actions** in `[keys]`: `continue`, `step_over`, `step_into`, `step_out`, `step_instruction`, `relaunch`, `focus_next`, `focus_previous`, `zoom`, `caller`, `callee`, `toggle_breakpoint`, `catch_panic`, `command_line`, `help`, `history`, `open_file`, `quit`, `search`, `next_match`, `previous_match`. `Esc`, `Ctrl-C`, `F6`, `Ctrl-L`, `Ctrl-Z` and the pane numbers (`1-7`, `8/9/0`) always work and cannot be rebound.
 - **Shift-F11.** Some terminals send it as `F23` or `F19`; the default `step_out` keys include both, so a rebind that should work there lists them too: `step_out = ["f", "S-F11", "F19", "F23"]`.
 - **Keys** are one character (`j`, `N`, `?`), `F1`-`F24`, or a named key (`Tab`, `Enter`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PgUp`, `PgDn`, `Up`, `Down`, `Left`, `Right`), with an optional `Ctrl-`, `Alt-` or `S-` (Shift) in front: `Ctrl-G`, `S-F11`, `S-Tab`.
 - **Conflicts.** A key may do one thing. A rebound key that is already another global key, or a key a pane uses (`j`, `k`, `g`, `Enter`, the arrows, `PgUp`/`PgDn`, `Home`/`End`, `Delete`, ...), is an error naming both: `keys: j is bound to both step_over and 'move' in Source, Variables, ...`. Rebind the other action too to free its key.

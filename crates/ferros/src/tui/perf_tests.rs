@@ -15,11 +15,12 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use crossterm::event::KeyCode;
-use ferros_controller::{LaunchSpec, ResumeMode, StopEvent, ValueNode};
+use ferros_controller::{FrameOrigin, LaunchSpec, ResumeMode, StopEvent, ValueNode};
 
 use super::driver::Driver;
 use super::msg::{Cmd, Msg, Update};
 use super::pane::PaneId;
+use super::picker::{Entry, Kind};
 use super::state::{AppState, RunState};
 use super::test_util::{
     MAIN_THREAD, MockStop, VALUES_THREAD, breakpoint_stop, key, leaf, render, text, value_nodes, values_session,
@@ -164,6 +165,63 @@ fn a_local_action_is_applied_and_drawn_within_one_frame()
                 },
             );
             assert_within(&format!("{what} at {size:?}"), took, FRAME_BUDGET);
+        }
+    }
+}
+
+/// The open-file picker over 50,000 files and functions: each key typed (the first letter
+/// scans every entry, a longer query narrows), a backspace back to the whole list, and a
+/// page move are applied and drawn within one frame.
+#[test]
+fn the_picker_filters_fifty_thousand_entries_within_one_frame()
+{
+    const ENTRIES: usize = 50_000;
+    let entries = || -> Vec<Entry> {
+        (0..ENTRIES)
+            .map(|n| {
+                let name = format!("crate_{}::module_{}::function_{n}", n % 50, n % 97);
+                let file = format!("src/module_{}.rs", n % 97);
+                Entry::new(
+                    Kind::Function,
+                    name,
+                    format!("{file}:{}", n % 400 + 1),
+                    file,
+                    1,
+                    FrameOrigin::User,
+                )
+            })
+            .collect()
+    };
+    let open = |size: (u16, u16), typed: &str| {
+        let mut state = stopped(PaneId::Source, size);
+        assert!(state.update(key(KeyCode::Char('o'))).contains(&Cmd::Listing));
+        state.picker.loaded(1, entries(), ENTRIES);
+        for c in typed.chars() {
+            state.update(key(KeyCode::Char(c)));
+        }
+        let _ = render(&state, size.0, size.1);
+        state.take_flow();
+        state
+    };
+    let steps: [(&str, &str, KeyCode); 5] = [
+        ("type the first letter", "", KeyCode::Char('f')),
+        ("type a letter matching every entry", "function_", KeyCode::Char('1')),
+        ("type a letter matching none", "function_1", KeyCode::Char('z')),
+        ("backspace to the whole list", "f", KeyCode::Backspace),
+        ("page down", "mod", KeyCode::PageDown),
+    ];
+    for size in DRAW_SIZES {
+        for (what, typed, code) in steps {
+            let took = fastest(
+                3,
+                || open(size, typed),
+                |state| {
+                    state.update(key(code));
+                    assert!(state.take_flow().redraw, "{what} changes the screen");
+                    let _ = render(state, size.0, size.1);
+                },
+            );
+            assert_within(&format!("picker: {what} at {size:?}"), took, FRAME_BUDGET);
         }
     }
 }

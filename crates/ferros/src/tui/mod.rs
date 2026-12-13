@@ -52,6 +52,7 @@ mod panes;
 mod panic_strip;
 #[cfg(test)]
 mod perf_tests;
+mod picker;
 mod ring;
 mod search;
 pub mod signals;

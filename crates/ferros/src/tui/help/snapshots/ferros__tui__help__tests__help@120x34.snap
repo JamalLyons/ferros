@@ -19,7 +19,7 @@ expression: screen
 ┃  ┃                       i          stepi        z      zoom pane                             Ctrl-L  redraw      ┃50│
 ┃  ┃                       Ctrl-C/F6  interrupt    u      caller frame                          Ctrl-Z  suspend     ┃  │
 ┃  ┃                       r          relaunch     d      callee frame                          q       quit        ┃  │
-┃  ┃                                                                                                                ┃  │
+┃  ┃                                               o      open file/fn                                              ┃  │
 ┃  ┃                                                                                           Search               ┃  │
 ┃  ┃                                                                                            /  search           ┃  │
 ┃  ┃                                                                                            ]  next match       ┃  │

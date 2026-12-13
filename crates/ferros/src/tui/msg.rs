@@ -18,8 +18,8 @@ use std::path::PathBuf;
 
 use crossterm::event::Event;
 use ferros_controller::{
-    LoadedImage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, Output, ResumeMode, StackFrame, Status,
-    StopDetails, StopEvent, ThreadId, ValueNode,
+    FunctionSymbol, LoadedImage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, Output, ResumeMode, SourceFile,
+    StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode,
 };
 use ferros_protocol::payloads::Quit;
 
@@ -153,6 +153,10 @@ pub enum Cmd
     /// Find which loaded images have source debug information (the Images pane).
     /// Answered with [`Update::DebugInfoImages`].
     DebugInfoImages,
+    /// Read every source file and function with line information (`o`'s picker,
+    /// [`super::picker`]). Answered with [`Update::Listing`], or an [`Update::Message`] when
+    /// the program is not stopped.
+    Listing,
     /// Release the process (kill a launch, detach an attach) and end the driver.
     Quit,
 }
@@ -299,6 +303,16 @@ pub enum Update
         /// The load addresses, or the error.
         images: Result<Vec<u64>, String>,
     },
+    /// The answer to [`Cmd::Listing`]: the files and functions, or why they could not be
+    /// read.
+    Listing
+    {
+        /// The stop the list was read at.
+        stop_generation: u64,
+        /// The files and functions (at most [`LIMIT`](super::picker::LIMIT) of each) and
+        /// how many of both the controller has, or the error.
+        listing: Result<Listing, String>,
+    },
     /// The answer to [`Cmd::ReadMemory`]: the bytes of each [`ROW`](super::panes::memory::ROW)
     /// asked for, `None` for a row that could not be read.
     Memory
@@ -335,6 +349,18 @@ pub enum Update
     Lost(String),
     /// The process was released; the driver has ended.
     Released(Quit),
+}
+
+/// The files and functions [`Cmd::Listing`] read.
+#[derive(Debug, Default)]
+pub struct Listing
+{
+    /// Source files, in path order.
+    pub files: Vec<SourceFile>,
+    /// Functions, in name order.
+    pub functions: Vec<FunctionSymbol>,
+    /// How many files and functions the controller has, those past the limit included.
+    pub total: usize,
 }
 
 /// One entry of the Console transcript, as the REPL prints it.

@@ -74,7 +74,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 `ferros launch --tui` and `attach --tui` ([guide](/docs/tui/)), in `crates/ferros/src/tui/`. Real-process tests in `tests/native/tui/`.
 
 - [ ] **Command palette / mini-console:** `:` runs every REPL command with history and completion, and its text goes to the Console pane (`tests/native/tui/console.rs`). No fuzzy palette.
-- [x] **Source + breakpoint view:** Source pane with breakpoint marks, `b`/`F9` and gutter clicks, Rust token coloring (`tests/native/tui/source.rs`, `gutter.rs`, `breakpoints.rs`).
+- [x] **Source + breakpoint view:** Source pane with breakpoint marks, `b`/`F9` and gutter clicks, Rust token coloring, and `o` to find a file or function by fuzzy search before running (`tests/native/tui/source.rs`, `gutter.rs`, `breakpoints.rs`, `open_file.rs`).
 - [x] **Call stack + frame locals:** Stack with folded runtime frames; Variables as a lazy tree kept open by path across stops (`tests/native/tui/stack.rs`, `variables.rs`).
 - [ ] **Thread/task explorer:** Threads pane selects a thread (`tests/native/tui/threads.rs`). No thread names ([#849](https://github.com/JamalLyons/ferros/issues/849)) or async tasks.
 - [x] **Rust value pretty-printing:** The engine's pretty-printers, with shortened standard-library type names in the tree.

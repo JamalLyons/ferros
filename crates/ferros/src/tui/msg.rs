@@ -267,6 +267,17 @@ pub struct ConsoleText
     pub error: Option<String>,
 }
 
+/// Why one thread is stopped, as the Threads pane marks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadStop
+{
+    /// Its stop event.
+    pub event: StopEvent,
+    /// For a breakpoint stop, the logical breakpoint it is at; `None` for other stops and
+    /// for a trap no breakpoint owns.
+    pub breakpoint: Option<LogicalBreakpointId>,
+}
+
 /// What the panes show after a stop, read with stamped reads of one stop.
 #[derive(Debug)]
 pub struct StopSnapshot
@@ -292,6 +303,13 @@ pub struct StopSnapshot
     pub break_on_panic: bool,
     /// Every thread, in the backend's order.
     pub threads: Vec<ThreadId>,
+    /// Each thread's name, by index into `threads`; `None` for an unnamed thread. Shorter
+    /// than `threads` (empty in tests) when the names were not read.
+    pub thread_names: Vec<Option<String>>,
+    /// Why each thread stopped, by index into `threads`: with several threads stopped
+    /// together (two workers at one breakpoint) each carries its own. `None` for a thread
+    /// that is only suspended; shorter than `threads` when the reasons were not read.
+    pub thread_stops: Vec<Option<ThreadStop>>,
     /// The selected thread.
     pub selected_thread: Option<ThreadId>,
     /// The main executable and the loaded libraries; empty when the backend cannot list

@@ -17,7 +17,7 @@
 //! - a stop becomes one [`Update::Stopped`] with a [`StopSnapshot`] read with stamped reads
 //!   right after it (status, stop details, the selected thread's stack up to
 //!   [`STACK_LIMIT`] frames, the selected frame's top-level nodes, breakpoints, catch
-//!   panic, threads).
+//!   panic, threads with their names and stop reasons).
 //!   [`Cmd::MoreFrames`] reads another [`STACK_LIMIT`] frames and answers with
 //!   [`Update::Stack`]. [`Cmd::ThreadFrames`] reads the top [`THREAD_FRAME_LIMIT`] frames of
 //!   the threads the Threads pane shows and answers with [`Update::ThreadFrames`].
@@ -57,7 +57,7 @@ use ferros_controller::{
 use ferros_protocol::payloads::Quit;
 use ferros_utils::debug;
 
-use super::msg::{Cmd, Msg, StopSnapshot, Update};
+use super::msg::{Cmd, Msg, StopSnapshot, ThreadStop, Update};
 use super::panes::statics;
 use super::{gutter, tree};
 use crate::repl::jobs::NoJobControl;
@@ -399,7 +399,18 @@ impl Serve
         }
         let breakpoints = controller.breakpoints()?;
         let break_on_panic = controller.break_on_panic()?;
-        let (threads, _) = controller.threads().unwrap_or_default();
+        let (infos, _) = controller.thread_infos().unwrap_or_default();
+        let threads = infos.iter().map(|info| info.thread).collect();
+        let thread_names = infos.iter().map(|info| info.name.clone()).collect();
+        let thread_stops = infos
+            .into_iter()
+            .map(|info| {
+                info.stop_reason.map(|reason| ThreadStop {
+                    event: reason.event,
+                    breakpoint: reason.breakpoint,
+                })
+            })
+            .collect();
         let images = controller.images().unwrap_or_default();
         self.thread = thread;
         self.frame = selected_frame;
@@ -414,6 +425,8 @@ impl Serve
             breakpoints,
             break_on_panic,
             threads,
+            thread_names,
+            thread_stops,
             selected_thread: thread,
             images,
         })

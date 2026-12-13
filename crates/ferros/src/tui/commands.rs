@@ -1,6 +1,6 @@
 //! The commands the TUI adds to the REPL's (`docs/design/tui.md`, "Command line and
 //! Console"): `:mouse on|off`, `:layout wide|medium|compact|narrow|auto`, `:expand <path>`,
-//! `:watch <path>`, `:unwatch <n>`, and `:help` with no argument, which opens the help overlay with the command list.
+//! `:watch <path>`, `:unwatch <n>`, `:config path|reload`, and `:help` with no argument, which opens the help overlay with the command list.
 //!
 //! A `:` line is looked up here first ([`parse`]); only a line this table does not own goes
 //! to the driver and the REPL's registry. `:help <name>` of a command here shows its
@@ -65,6 +65,14 @@ pub const COMMANDS: &[TuiCommand] = &[
         summary: "remove a watch by its number",
         help: "unwatch <n>\n\nRemove the nth watch, as watch with no argument numbers them (the first is 1).",
     },
+    TuiCommand {
+        name: "config",
+        summary: "show where the config file is, or read it again",
+        help: "config [path|reload]\n\npath (the default) shows where the config file is: \
+               $XDG_CONFIG_HOME/ferros/tui.toml, or ~/.config/ferros/tui.toml. reload reads it again and uses its keys, \
+               theme colors, layout and mouse setting; what it leaves out goes back to the default. A file with an error \
+               changes nothing, and the error says what is wrong.",
+    },
 ];
 
 /// The help overlay's line for each command, in [`COMMANDS`] order: shorter than the
@@ -90,6 +98,10 @@ pub const OVERLAY: &[Help] = &[
         keys: ":unwatch <n>",
         action: "remove a watch",
     },
+    Help {
+        keys: ":config path|reload",
+        action: "the config file",
+    },
 ];
 
 /// The overlay's note under the command list.
@@ -109,6 +121,10 @@ pub enum TuiLine
     Watch(Option<String>),
     /// `:unwatch <n>`, 1-based.
     Unwatch(usize),
+    /// `:config` or `:config path`: where the config file is.
+    ConfigPath,
+    /// `:config reload`: read the config file again.
+    ConfigReload,
     /// `:help` with no argument: the overlay with the command list.
     HelpOverlay,
     /// `:help <name>` of a command in [`COMMANDS`].
@@ -158,6 +174,9 @@ pub fn parse(name: &str, args: &str) -> Option<Result<TuiLine, String>>
             .filter(|&n| n > 0)
             .map(TuiLine::Unwatch)
             .ok_or_else(|| "usage: unwatch <n> (watch lists the numbers)".to_owned()),
+        ("config", "" | "path") => Ok(TuiLine::ConfigPath),
+        ("config", "reload") => Ok(TuiLine::ConfigReload),
+        ("config", _) => Err("usage: config path|reload".to_owned()),
         _ => unreachable!("every command in COMMANDS is parsed"),
     })
 }

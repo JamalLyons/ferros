@@ -8,6 +8,7 @@ mod breakpoints;
 mod console;
 mod exit;
 mod gutter;
+mod images;
 mod look;
 mod memory;
 mod mouse;

@@ -1,0 +1,28 @@
+---
+source: crates/ferros/src/tui/panes/images/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo…
+┌ 1 Source src/main.rs ────────────────────────────────────────────────────────┐
+│ dx_demo::main                                                                │
+│ at 0x0000000000001000                                                        │
+│                                                                              │
+│ no source for this frame (cannot read src/main.rs)                           │
+│ :frame / u to a frame with source                                            │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ 2 Variables ─────────────────────────┐┏ 3 4• 5• 6 7 [0 Img] ━━━━━━━━━━━━━━━━━┓
+│  maybe_len  2                        │┃  dbg 0x000100000000 …et/debug/dx-demo┃
+│  weight     40                       │┃      0x000180000000 …ibSystem.B.dylib┃
+│▸ Statics                             │┃• dbg 0x000100400000 …/libplugin.dylib┃
+│                                      │┃                                      ┃
+│                                      │┃                                      ┃
+│                                      │┃                                      ┃
+│usize                                 │┃                                      ┃
+└──────────────────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━ 3 images · 2 dbg ┛
+
+ c/F5 continue  n/F10 next  j/k scroll  U show / hide UUIDs  ? help  q quit

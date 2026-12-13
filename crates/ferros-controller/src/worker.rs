@@ -453,6 +453,7 @@ impl Worker
             | Request::Symbolicate(_)
             | Request::SourcePosition(_)) => self.serve_target(request),
             Request::Images => self.session.images().map(Response::Images),
+            Request::ImagesWithDebugInfo => self.session.images_with_debug_info().map(Response::ImagesWithDebugInfo),
             Request::SourceFiles { filter, start, count } => self.source_files(filter.as_deref(), start, count),
             Request::Functions { filter, start, count } => self.functions(filter.as_deref(), start, count),
             Request::Locals => inspect::locals(&mut self.session, format).map(Response::Values),

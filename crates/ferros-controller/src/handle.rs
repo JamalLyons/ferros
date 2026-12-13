@@ -1075,6 +1075,21 @@ impl Requester
         }
     }
 
+    /// The load addresses of the loaded images with source debug information
+    /// ([`Request::ImagesWithDebugInfo`]): the main executable when it has, then each
+    /// library a source breakpoint searches.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn images_with_debug_info(&self) -> Result<Vec<Address>>
+    {
+        match self.request(Request::ImagesWithDebugInfo)? {
+            Response::ImagesWithDebugInfo(addresses) => Ok(addresses),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// How many source files with line information have a path containing `filter`
     /// (ignoring ASCII case), and files `start..start + count` of them in path order
     /// ([`Request::SourceFiles`]). Works at the launch stop, before the program runs.

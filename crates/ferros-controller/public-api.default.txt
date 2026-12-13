@@ -143,6 +143,7 @@ pub ferros_controller::Request::Functions::filter: core::option::Option<alloc::s
 pub ferros_controller::Request::Functions::start: usize
 pub ferros_controller::Request::Globals(core::option::Option<alloc::string::String>)
 pub ferros_controller::Request::Images
+pub ferros_controller::Request::ImagesWithDebugInfo
 pub ferros_controller::Request::Interrupt
 pub ferros_controller::Request::Kill
 pub ferros_controller::Request::Locals
@@ -225,6 +226,7 @@ pub ferros_controller::Response::Functions
 pub ferros_controller::Response::Functions::functions: alloc::vec::Vec<ferros_core::symbols::listing::FunctionSymbol>
 pub ferros_controller::Response::Functions::total: usize
 pub ferros_controller::Response::Images(alloc::vec::Vec<ferros_core::backend::types::LoadedImage>)
+pub ferros_controller::Response::ImagesWithDebugInfo(alloc::vec::Vec<ferros_core::types::address::Address>)
 pub ferros_controller::Response::Killed(ferros_core::backend::types::StopEvent)
 pub ferros_controller::Response::Memory(alloc::vec::Vec<u8>)
 pub ferros_controller::Response::MemoryRegions(alloc::vec::Vec<ferros_core::types::process::MemoryRegion>)
@@ -376,6 +378,7 @@ pub fn ferros_controller::Requester::frame_registers_stamped(&self, ferros_core:
 pub fn ferros_controller::Requester::functions(&self, core::option::Option<alloc::string::String>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::symbols::listing::FunctionSymbol>)>
 pub fn ferros_controller::Requester::globals(&self, core::option::Option<alloc::string::String>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::RenderedValue>>
 pub fn ferros_controller::Requester::images(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::backend::types::LoadedImage>>
+pub fn ferros_controller::Requester::images_with_debug_info(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::types::address::Address>>
 pub fn ferros_controller::Requester::interrupt(&self) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::interrupter(&self) -> ferros_controller::Interrupter
 pub fn ferros_controller::Requester::kill(&self) -> ferros_core::error::Result<ferros_core::backend::types::StopEvent>

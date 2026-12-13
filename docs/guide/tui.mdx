@@ -15,7 +15,7 @@ ferros launch --tui target/debug/my_app -- --some-arg
 ferros attach --tui 71927
 ```
 
-The program starts stopped at its entry, as with the REPL. Press `c` to run it to the first breakpoint, or `:break my_app::main` first. Commands given with `--command` (`-c`) run before the first stop is shown, and the session stays open. What the program writes while they run it, and their logpoint lines, are in the Output pane:
+The program starts stopped at its entry, as with the REPL. Press `c` to run it to the first breakpoint, or `:break my_app::main` first. Commands given with `--command` (`-c`) run before the first stop is shown, and the session stays open. What the program writes while they run it, and their logpoint lines, are in the Output pane. If they run the program to its end, the status bar still names it, with its pid, and Breakpoints lists the breakpoints they set:
 
 ```sh
 ferros launch --tui -c 'break my_app::main' -c continue target/debug/my_app

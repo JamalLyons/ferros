@@ -38,7 +38,10 @@
 //! is not shown; the program output, logpoint messages and breakpoint changes they wait
 //! through reach the panes in order, before the first snapshot. The first line that fails
 //! becomes an [`Update::Message`] and the rest are skipped. The first snapshot then
-//! carries the stop they left the program in.
+//! carries the stop they left the program in. When they ran the program to its end there
+//! is no stop to read: [`Update::Program`] (the program and pid as read before the lines
+//! ran, the breakpoints, `catch panic`, the images) comes before [`Update::Exited`]. They run in
+//! `startup.rs`.
 //!
 //! The Memory pane's reads ([`Cmd::ReadMemory`], [`Cmd::MemoryOf`]) are in `memory.rs`; the
 //! picker's list ([`Cmd::Listing`]) is in `listing.rs`.
@@ -54,6 +57,7 @@
 mod commands;
 mod listing;
 mod memory;
+mod startup;
 
 use std::collections::HashMap;
 use std::io;
@@ -74,8 +78,7 @@ use super::msg::{Cmd, Msg, StopSnapshot, ThreadStop, Update};
 use super::panes::{registers, statics};
 use super::watch::WatchValue;
 use super::{gutter, tree};
-use crate::repl::jobs::NoJobControl;
-use crate::repl::{self, Debugger};
+use crate::repl::Debugger;
 
 /// The message for a breakpoint edit refused while a step runs (`docs/design/tui.md`, R5).
 pub const STEP_EDIT_REFUSED: &str = "a step is running: Ctrl-C to stop it, then edit";
@@ -264,9 +267,20 @@ impl Serve
     /// then release the process.
     fn run(mut self, startup: &[String], wakes: &Receiver<Wake>) -> ferros_core::Result<Quit>
     {
+        // The exit clears the pid and ownership: read them before the lines run.
+        let before = (!startup.is_empty()).then(|| {
+            let controller = &self.debugger.controller;
+            (controller.status().ok(), controller.images().unwrap_or_default())
+        });
         match self.startup(startup) {
-            // A startup line ended the process: there is no stop to read.
-            Some(event) if event.is_terminal() => self.send(Update::Exited(event)),
+            // A startup line ended the process: there is no stop to read, only what
+            // outlives it.
+            Some(event) if event.is_terminal() => {
+                if let Some((Some(status), images)) = before {
+                    self.send_program(status, images);
+                }
+                self.send(Update::Exited(event));
+            }
             event => self.stopped(event),
         }
         self.in_flight.fetch_sub(1, Ordering::AcqRel);
@@ -286,70 +300,6 @@ impl Serve
                 }
             }
         }
-    }
-
-    /// Run the startup command lines in order, stopping at the first that fails (it
-    /// becomes an [`Update::Message`]). Returns the stop they left the program in, or
-    /// `None` when no line ran (the launch or attach stop publishes no event).
-    ///
-    /// A line runs as a `:` line does ([`dispatch`](Self::dispatch)), so it leaves the
-    /// controller's events queued; a line that lets the program run then waits for its
-    /// stop here. The program output, logpoint messages and breakpoint changes published
-    /// on the way are sent as they would be at any other time, in order, before the stop
-    /// or exit the lines end in.
-    fn startup(&mut self, lines: &[String]) -> Option<StopEvent>
-    {
-        if lines.is_empty() {
-            return None;
-        }
-        for line in lines {
-            let Some((verb, args)) = repl::split_line(line) else {
-                continue;
-            };
-            // These end the session or give the process up; reject them before they run.
-            if matches!(verb, "quit" | "q" | "exit" | "detach") {
-                self.send(Update::Message(format!(
-                    "startup command `{line}` failed: `{verb}` is not a startup command"
-                )));
-                break;
-            }
-            let failed = match repl::commands::find(verb) {
-                None => Some(format!("unknown command '{verb}' (try 'help')")),
-                Some(command) => match self.dispatch(command, args) {
-                    Ok(commands::Ran::Resumed) => self.wait_through_startup().err(),
-                    Ok(commands::Ran::Answered(_)) => None,
-                    Err(error) => Some(error.to_string()),
-                },
-            };
-            // A startup line has no Console entry waiting for its stop.
-            self.console_stop = false;
-            self.forward_quiet_events();
-            if let Some(error) = failed {
-                self.send(Update::Message(format!("startup command `{line}` failed: {error}")));
-                break;
-            }
-        }
-        self.debugger.controller.status().ok().and_then(|status| status.last_stop)
-    }
-
-    /// Wait for the stop or exit a startup line resumed into, sending the events published
-    /// before it as they come. The stop itself is not sent: the first snapshot carries it.
-    fn wait_through_startup(&mut self) -> Result<(), String>
-    {
-        let interrupt = AtomicBool::new(false);
-        let ui = &self.ui;
-        repl::interrupt::wait_for_stop_with_events(&self.debugger.controller, &interrupt, &NoJobControl, &mut |event| {
-            send_quiet(ui, vec![event]);
-        })
-        .map(drop)
-        .map_err(|error| error.to_string())
-    }
-
-    /// Send the queued events a startup line left behind, except a resume or stop: the
-    /// first snapshot is the only stop the startup lines show.
-    fn forward_quiet_events(&mut self)
-    {
-        send_quiet(&self.ui, self.debugger.controller.drain_events());
     }
 
     fn send(&self, update: Update)
@@ -920,21 +870,6 @@ pub fn edit_refused(error: DebuggerError, what: &str) -> String
     match error {
         DebuggerError::EditDuringStep => STEP_EDIT_REFUSED.to_owned(),
         error => format!("{what}: {error}"),
-    }
-}
-
-/// Send `events` to the UI thread as updates, skipping resumes and stops (the startup
-/// lines show only the stop they end in).
-fn send_quiet(ui: &Sender<Msg>, events: Vec<ControllerEvent>)
-{
-    for next in coalesce(events) {
-        if let Next::Send(
-            update @ (Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) | Update::BreakpointChanged(_)),
-        ) = next
-        {
-            // The UI thread may be gone (the terminal failed).
-            let _ = ui.send(Msg::Engine(update));
-        }
     }
 }
 

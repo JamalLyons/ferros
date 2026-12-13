@@ -86,7 +86,7 @@ fn stdio_burst_keeps_ui_responsive_within_one_second()
 }
 
 /// Output and logpoint lines written while the `-c` startup lines run the program
-/// (#958) are in the Output pane, in order, when the first stop shows.
+/// (#958) are in the Output pane, the logpoint line first, when the first stop shows.
 #[test]
 fn output_written_during_startup_lines_is_shown_before_the_first_stop()
 {
@@ -105,7 +105,9 @@ fn output_written_during_startup_lines_is_shown_before_the_first_stop()
         let (log, _) = tui.wait_for(r"◆ log 1: about to write", TIMEOUT);
         let (out, _) = tui.wait_for(r"  out: first line", TIMEOUT);
         let (err, _) = tui.wait_for(r"! err: first line", TIMEOUT);
-        assert!(log < out && out < err, "Output lines out of order\n{}", tui.dump());
+        // stdout and stderr are separate pipes read by separate threads, so the order
+        // between them is not fixed; the logpoint runs before either write.
+        assert!(log < out && log < err, "Output lines out of order\n{}", tui.dump());
 
         tui.send_keys(b"qy");
         assert!(tui.wait_exit().success(), "{}", tui.dump());

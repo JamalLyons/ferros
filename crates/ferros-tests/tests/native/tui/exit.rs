@@ -65,3 +65,27 @@ fn source_says_program_exited_after_an_exit_at_a_breakpoint_line()
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
+
+/// A startup line that runs the program to its end (#959) still shows the program, its
+/// pid and `launched` with the exit, and Breakpoints lists the breakpoint the lines set.
+#[test]
+fn startup_lines_that_end_the_program_show_it_and_its_breakpoints()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("exit_code");
+        let line = fixture.marker_line("before_exit");
+        let break_at = format!("break exit_code.rs:{line}");
+        let mut tui = TuiScreen::launch_running(&tag, &fixture, &[&break_at, "continue", "continue"]);
+        let (row, _) = tui.wait_for(r"□ EXITED  code 7", TIMEOUT);
+        assert_eq!(row, 0, "the exit is in the status bar\n{}", tui.dump());
+        tui.wait_for(r"exit_code · pid \d+ · launched", TIMEOUT);
+
+        tui.send_keys(b"5");
+        tui.wait_for(r"\[5 Breakpoints", TIMEOUT);
+        tui.wait_for(&format!(r"1  exit_code\.rs:{line}\b"), TIMEOUT);
+
+        tui.send_keys(b"q");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}

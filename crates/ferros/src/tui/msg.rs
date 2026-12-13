@@ -176,6 +176,10 @@ pub enum Update
     Stopped(Box<StopSnapshot>),
     /// The program ended.
     Exited(StopEvent),
+    /// What the panes can show of a program the startup lines ran to its end, sent just
+    /// before its [`Update::Exited`] in place of the first stop (`--tui -c continue`). It
+    /// records no stop.
+    Program(Box<ProgramSnapshot>),
     /// Captured program output, coalesced from consecutive output events.
     Output(Vec<Output>),
     /// The controller dropped this many bytes of output at this position.
@@ -385,6 +389,22 @@ pub struct ThreadStop
     /// For a breakpoint stop, the logical breakpoint it is at; `None` for other stops and
     /// for a trap no breakpoint owns.
     pub breakpoint: Option<LogicalBreakpointId>,
+}
+
+/// The parts of a [`StopSnapshot`] that outlive the process: who it was, its breakpoints,
+/// `catch panic` and its images ([`Update::Program`]).
+#[derive(Debug)]
+pub struct ProgramSnapshot
+{
+    /// The session's status before the startup lines ran: the program, its pid and
+    /// whether it was launched or attached, which the exit clears.
+    pub status: Status,
+    /// Every breakpoint, in id order.
+    pub breakpoints: Vec<LogicalBreakpoint>,
+    /// Whether a panic stops the program (`catch panic`).
+    pub break_on_panic: bool,
+    /// The images loaded before the startup lines ran; empty when they could not be read.
+    pub images: Vec<LoadedImage>,
 }
 
 /// What the panes show after a stop, read with stamped reads of one stop.

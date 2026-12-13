@@ -140,6 +140,7 @@ pub fn ferros_macos::task::MacOSBackend::interrupt(&mut self) -> ferros_core::er
 pub fn ferros_macos::task::MacOSBackend::kill(&mut self) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::task::MacOSBackend::launch(&mut self, &ferros_core::backend::types::LaunchSpec) -> ferros_core::error::backend::BackendResult<ferros_core::types::process::ProcessId>
 pub fn ferros_macos::task::MacOSBackend::memory_regions(&mut self) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<ferros_core::types::process::MemoryRegion>>
+pub fn ferros_macos::task::MacOSBackend::pending_stops(&mut self) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<ferros_core::backend::types::StopEvent>>
 pub fn ferros_macos::task::MacOSBackend::read_memory(&mut self, ferros_core::types::address::Address, usize) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_macos::task::MacOSBackend::read_registers(&mut self, ferros_core::types::process::ThreadId) -> ferros_core::error::backend::BackendResult<ferros_core::types::registers::Registers>
 pub fn ferros_macos::task::MacOSBackend::resume(&mut self, &ferros_core::backend::types::ResumeRequest) -> ferros_core::error::backend::BackendResult<()>
@@ -189,6 +190,7 @@ pub fn ferros_macos::task::MacOSBackend::interrupt(&mut self) -> ferros_core::er
 pub fn ferros_macos::task::MacOSBackend::kill(&mut self) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::task::MacOSBackend::launch(&mut self, &ferros_core::backend::types::LaunchSpec) -> ferros_core::error::backend::BackendResult<ferros_core::types::process::ProcessId>
 pub fn ferros_macos::task::MacOSBackend::memory_regions(&mut self) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<ferros_core::types::process::MemoryRegion>>
+pub fn ferros_macos::task::MacOSBackend::pending_stops(&mut self) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<ferros_core::backend::types::StopEvent>>
 pub fn ferros_macos::task::MacOSBackend::read_memory(&mut self, ferros_core::types::address::Address, usize) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_macos::task::MacOSBackend::read_registers(&mut self, ferros_core::types::process::ThreadId) -> ferros_core::error::backend::BackendResult<ferros_core::types::registers::Registers>
 pub fn ferros_macos::task::MacOSBackend::resume(&mut self, &ferros_core::backend::types::ResumeRequest) -> ferros_core::error::backend::BackendResult<()>

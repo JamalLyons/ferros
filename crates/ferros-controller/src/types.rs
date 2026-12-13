@@ -12,8 +12,8 @@
 //! - `---- Constants ----`: `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`.
 //! - `---- Spawn and status ----`: `Target`, `ControllerOptions`, `StepEditPolicy`, `ResumeMode`, `Released`,
 //!   `BreakpointSpec`, `BreakpointEdits`, `Status`, `SessionTask`.
-//! - `---- Requests, responses and events ----`: `Request`, `ReadRequest`, `Stamped`, `NamedThread`, `Response`,
-//!   `ControllerEvent`.
+//! - `---- Requests, responses and events ----`: `Request`, `ReadRequest`, `Stamped`, `NamedThread`, `ThreadInfo`,
+//!   `Response`, `ControllerEvent`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ use ferros_core::error::DebuggerError;
 use ferros_core::session::Session;
 use ferros_core::session::{
     BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, ProcessOwnership,
-    ResolvedLocation, SessionState, SourcePosition,
+    ResolvedLocation, SessionState, SourcePosition, ThreadStopReason,
 };
 use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
@@ -877,6 +877,20 @@ impl<T> Stamped<T>
 /// [`Requester::named_threads`] lists it.
 pub type NamedThread = (ThreadId, Option<String>);
 
+/// One thread as [`Requester::thread_infos`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ThreadInfo
+{
+    /// The thread.
+    pub thread: ThreadId,
+    /// The name the program gave it; `None` when unnamed or unreadable.
+    pub name: Option<String>,
+    /// Why it is stopped, when it stopped on its own in the current stop (see
+    /// [`Response::Threads`]); `None` for a thread that is only suspended.
+    pub stop_reason: Option<ThreadStopReason>,
+}
+
 /// The answer to a [`Request`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -911,6 +925,12 @@ pub enum Response
         /// Each thread's name, by index into `threads`; `None` for an unnamed thread,
         /// one whose name could not be read, or a backend that cannot read names.
         names: Vec<Option<String>>,
+        /// Why each thread is stopped, by index into `threads`
+        /// ([`Session::thread_stop_reasons`]):
+        /// with several threads stopped together, each one's own stop, including those
+        /// still queued. `None` for a thread that is only suspended, or when the reasons
+        /// could not be read.
+        stop_reasons: Vec<Option<ThreadStopReason>>,
         /// The selected thread.
         selected: Option<ThreadId>,
     },

@@ -580,6 +580,46 @@ pub struct ThreadEntry
     /// The name the program gave the thread; absent for an unnamed thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Why the thread is stopped, when it stopped on its own in the current stop;
+    /// absent for a thread that is only suspended. With several threads stopped
+    /// together, each carries its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<ThreadStop>,
+}
+
+/// Why one thread is stopped (`stop_reason` of a `threads[]` entry).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadStop
+{
+    /// The kind of stop.
+    pub reason: crate::stop::StopReason,
+    /// The pc of a breakpoint or panic stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pc: Option<HexAddress>,
+    /// The logical breakpoint a breakpoint stop is at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breakpoint_id: Option<u64>,
+    /// The signal number of a signal stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+    /// The stop is still queued: a later stop reports it without the program running,
+    /// and its breakpoint conditions are not judged yet.
+    pub queued: bool,
+}
+
+impl From<&ferros_core::ThreadStopReason> for ThreadStop
+{
+    fn from(reason: &ferros_core::ThreadStopReason) -> Self
+    {
+        let stop = Stop::from(&reason.event);
+        Self {
+            reason: stop.reason,
+            pc: stop.pc,
+            breakpoint_id: reason.breakpoint.map(LogicalBreakpointId::raw),
+            signal: stop.signal,
+            queued: reason.queued,
+        }
+    }
 }
 
 /// The threads of the process (`threads_list`).
@@ -616,6 +656,28 @@ impl ThreadsList
                     thread_id: thread.raw(),
                     selected: Some(*thread) == selected,
                     name: name.clone(),
+                    stop_reason: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// `threads` with their names and stop reasons in the backend's order, with
+    /// `selected` marked.
+    #[must_use]
+    pub fn with_infos(threads: &[controller::ThreadInfo], selected: Option<ThreadId>) -> Self
+    {
+        Self {
+            selected_thread: selected.map(ThreadId::raw),
+            threads: threads
+                .iter()
+                .enumerate()
+                .map(|(index, info)| ThreadEntry {
+                    index,
+                    thread_id: info.thread.raw(),
+                    selected: Some(info.thread) == selected,
+                    name: info.name.clone(),
+                    stop_reason: info.stop_reason.as_ref().map(ThreadStop::from),
                 })
                 .collect(),
         }

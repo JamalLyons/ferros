@@ -342,9 +342,9 @@ impl Worker
         self.serve_with(request, format)
     }
 
-    /// Serve one request, rendering any values with `format`.
-    /// [`Request::Threads`]: a name that cannot be read leaves that thread unnamed, not
-    /// the list unread.
+    /// [`Request::Threads`]: a name that cannot be read leaves that thread unnamed, and
+    /// stop reasons that cannot be read leave every thread without one, not the list
+    /// unread.
     fn threads(&mut self) -> Result<Response>
     {
         let threads = self.session.threads()?;
@@ -352,13 +352,20 @@ impl Worker
             .iter()
             .map(|&thread| self.session.thread_name(thread).ok().flatten())
             .collect();
+        let reasons = self.session.thread_stop_reasons().unwrap_or_default();
+        let stop_reasons = threads
+            .iter()
+            .map(|&thread| reasons.iter().find(|reason| reason.thread == thread).cloned())
+            .collect();
         Ok(Response::Threads {
             threads,
             names,
+            stop_reasons,
             selected: self.session.selected_thread(),
         })
     }
 
+    /// Serve one request, rendering any values with `format`.
     fn serve_with(&mut self, request: Request, format: FormatOptions) -> Result<Response>
     {
         match request {

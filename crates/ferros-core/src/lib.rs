@@ -163,7 +163,7 @@ pub use error::{DebuggerError, Result};
 pub use session::{
     BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, HitCondition, LogicalBreakpoint,
     LogicalBreakpointId, LogpointMessage, ProcessOwnership, ResolvedLocation, SIGKILL, Session, SessionState,
-    SourcePosition,
+    SourcePosition, ThreadStopReason,
 };
 pub use symbols::{SymbolCache, SymbolFrame, Symbolication};
 pub use types::{

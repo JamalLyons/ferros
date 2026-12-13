@@ -72,6 +72,7 @@
 //! - [Apple Mach Kernel Programming](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/KernelProgramming/Mach/Mach.html)
 //! - [XNU Kernel Source](https://github.com/apple-oss-distributions/xnu) (for `task_for_pid` and `task_threads` implementation)
 
+use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 #[cfg(any(test, feature = "test-util"))]
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -429,8 +430,10 @@ pub struct MacOSBackend
     events_tx: Option<mpsc::Sender<LoopEvent>>,
     /// Receiver side of the stop event channel, read by `wait`.
     events_rx: Option<mpsc::Receiver<LoopEvent>>,
-    /// An event taken off the channel by `resume` while checking for pending events.
-    peeked: Option<LoopEvent>,
+    /// Events taken off the channel but not yet returned by `wait`, oldest first: one
+    /// `resume` took while checking for pending events, or every queued one
+    /// `pending_stops` looked at.
+    peeked: VecDeque<LoopEvent>,
     /// Whether `interrupt` has already suspended the target and queued a stop for `wait`.
     pending_interrupt: bool,
     /// Cached memory pages for repeated reads; cleared whenever the target may run.
@@ -548,7 +551,7 @@ impl MacOSBackend
             target_cpu_type_override: None,
             events_tx: None,
             events_rx: None,
-            peeked: None,
+            peeked: VecDeque::new(),
             pending_interrupt: false,
             memory_cache: MemoryCache::new(),
             mapped_uuids: images::MappedUuidCache::default(),

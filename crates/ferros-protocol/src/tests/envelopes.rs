@@ -324,6 +324,7 @@ fn every_response_type()
                     thread_id: 5,
                     selected: true,
                     name: None,
+                    stop_reason: None,
                 }],
             }),
             "threads_list",

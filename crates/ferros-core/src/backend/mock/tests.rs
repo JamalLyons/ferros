@@ -802,3 +802,28 @@ fn thread_name_reports_configured_names_for_live_threads()
     assert_eq!(named, 3);
     assert_eq!(MockCall::ThreadName(T1).kind(), MockCallKind::ThreadName);
 }
+
+#[test]
+fn pending_stops_lists_queued_stops_without_taking_them()
+{
+    let t2 = ThreadId::new(2);
+    let mut mock = process().with_thread(t2, arm64_registers());
+    assert!(is_invalid_state(&mock.pending_stops()));
+    mock.launch(&spec()).expect("launch");
+    assert_eq!(mock.pending_stops(), Ok(Vec::new()));
+    let hit = |thread| StopEvent::Breakpoint {
+        thread,
+        pc: Address::new(BP),
+    };
+    mock.script_simultaneous([
+        MockStop::new(hit(T1)),
+        MockStop::new(hit(t2)),
+        MockStop::new(StopEvent::Exited { code: 0 }),
+    ]);
+    mock.resume(&ResumeRequest::continue_all()).expect("resume");
+    assert!(is_invalid_state(&mock.pending_stops()), "running");
+    assert_eq!(mock.wait(None), Ok(Some(hit(T1))));
+    assert_eq!(mock.pending_stops(), Ok(vec![hit(t2)]), "the terminal event is left out");
+    assert_eq!(mock.wait(None), Ok(Some(hit(t2))));
+    assert_eq!(MockCall::PendingStops.kind(), MockCallKind::PendingStops);
+}

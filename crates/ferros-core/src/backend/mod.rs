@@ -358,6 +358,26 @@ pub trait Backend: Send
         Ok(None)
     }
 
+    /// The stop events of the current stop that [`wait`](Self::wait) has not returned
+    /// yet, oldest first, without taking them: the threads that stopped together with
+    /// the one `wait` reported. The next `wait` calls return the same events in the same
+    /// order. Terminal events and queued errors are left out.
+    ///
+    /// The default returns no events (a backend that never queues stops, or cannot look
+    /// at its queue without taking from it).
+    ///
+    /// # Preconditions
+    ///
+    /// The target is *Stopped*.
+    ///
+    /// # Errors
+    ///
+    /// - [`BackendError::InvalidState`] with no process or while running.
+    fn pending_stops(&mut self) -> BackendResult<Vec<StopEvent>>
+    {
+        Ok(Vec::new())
+    }
+
     /// Read the general-purpose (and available vector/floating) registers of `thread`.
     ///
     /// # Preconditions

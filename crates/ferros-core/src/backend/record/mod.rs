@@ -309,6 +309,19 @@ impl<B: Backend> Backend for RecordingBackend<B>
         result
     }
 
+    fn pending_stops(&mut self) -> BackendResult<Vec<StopEvent>>
+    {
+        let result = self.inner.pending_stops();
+        let trace_result = match &result {
+            Ok(events) => TraceResult::Ok(BackendOutcome::PendingStops(
+                events.iter().map(TraceStopEvent::from).collect(),
+            )),
+            Err(err) => TraceResult::Err(err.into()),
+        };
+        self.record_call(BackendCall::PendingStops, trace_result);
+        result
+    }
+
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         let call = BackendCall::ReadRegisters { thread: thread.raw() };

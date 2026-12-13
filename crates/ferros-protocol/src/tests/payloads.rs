@@ -8,7 +8,7 @@ use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointEventReason, BreakpointToggled, BreakpointsList, BuildIdInfo,
     Continued, ExitReason, Exited, FrameSelected, Globals, Help, HelpEntry, Image, ImageRole, ImagesList, Locals, Memory,
     Ownership, Print, Quit, QuitAction, RegisterSet, RegisterValue, Started, State, StaticEntry, Status, ThreadEntry,
-    ThreadSelected, ThreadsList, ValueChildrenPage,
+    ThreadSelected, ThreadStop, ThreadsList, ValueChildrenPage,
 };
 use crate::stop::{Stop, StopReason};
 
@@ -203,16 +203,24 @@ fn threads()
                     thread_id: 5,
                     selected: true,
                     name: None,
+                    stop_reason: None,
                 },
                 ThreadEntry {
                     index: 1,
                     thread_id: 6,
                     selected: false,
                     name: Some("worker".into()),
+                    stop_reason: Some(ThreadStop {
+                        reason: StopReason::Breakpoint,
+                        pc: Some(HexAddress(0x1000)),
+                        breakpoint_id: Some(1),
+                        signal: None,
+                        queued: true,
+                    }),
                 },
             ],
         },
-        r#"{"selected_thread":5,"threads":[{"index":0,"thread_id":5,"selected":true},{"index":1,"thread_id":6,"selected":false,"name":"worker"}]}"#,
+        r#"{"selected_thread":5,"threads":[{"index":0,"thread_id":5,"selected":true},{"index":1,"thread_id":6,"selected":false,"name":"worker","stop_reason":{"reason":"breakpoint","pc":"0x1000","breakpoint_id":1,"queued":true}}]}"#,
     );
     golden(
         &ThreadSelected {

@@ -30,8 +30,8 @@ use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, Value
 
 use crate::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NamedThread, NodeEvaluation,
-    ReadRequest, Released, RenderedValue, Request, Response, ResumeMode, Stamped, Status, StopDetails, Target, events,
-    worker,
+    ReadRequest, Released, RenderedValue, Request, Response, ResumeMode, Stamped, Status, StopDetails, Target, ThreadInfo,
+    events, worker,
 };
 #[cfg(any(test, feature = "test-util"))]
 use crate::{OutputStream, SessionTask};
@@ -835,14 +835,40 @@ impl Requester
     /// The session's error for the request.
     pub fn named_threads(&self) -> Result<(Vec<NamedThread>, Option<ThreadId>)>
     {
+        self.thread_infos()
+            .map(|(threads, selected)| (threads.into_iter().map(|info| (info.thread, info.name)).collect(), selected))
+    }
+
+    /// The threads with their names and stop reasons, and the selected one
+    /// ([`Request::Threads`]). With several threads stopped together (two workers at one
+    /// breakpoint), each of them carries its own stop reason, including the stops still
+    /// queued for later `wait`s; a thread that is only suspended carries none.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn thread_infos(&self) -> Result<(Vec<ThreadInfo>, Option<ThreadId>)>
+    {
         match self.request(Request::Threads)? {
             Response::Threads {
                 threads,
                 names,
+                stop_reasons,
                 selected,
             } => {
                 let names = names.into_iter().chain(std::iter::repeat(None));
-                Ok((threads.into_iter().zip(names).collect(), selected))
+                let reasons = stop_reasons.into_iter().chain(std::iter::repeat(None));
+                let infos = threads
+                    .into_iter()
+                    .zip(names)
+                    .zip(reasons)
+                    .map(|((thread, name), stop_reason)| ThreadInfo {
+                        thread,
+                        name,
+                        stop_reason,
+                    })
+                    .collect();
+                Ok((infos, selected))
             }
             other => Err(unexpected(&other)),
         }

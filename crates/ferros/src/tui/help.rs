@@ -2,7 +2,7 @@
 //!
 //! Design: `docs/design/tui.md`, "80×24, help overlay" and "Keymap (normal mode)". Both are
 //! generated, never written by hand, so they cannot drift from the bindings: the global keys
-//! come from [`keymap::SECTIONS`] and [`keymap::help`], a pane's keys from [`Pane::help`].
+//! come from [`keymap::SECTIONS`] and [`Keymap::help`] (so a key the config file rebinds shows), a pane's keys from [`Pane::help`].
 //!
 //! - **Overlay.** `?` opens a `Keys` box over the body: the focused pane's keys first, then
 //!   the global sections, then a note that `Shift`-drag selects text while the mouse is on.
@@ -27,7 +27,7 @@ use unicode_width::UnicodeWidthStr as _;
 
 use super::commands;
 use super::glyphs::Glyphs;
-use super::keymap::{self, Action};
+use super::keymap::{self, Action, Keymap};
 use super::modal::LostModal;
 use super::pane::{Help, PaneId};
 use super::state::RunState;
@@ -177,6 +177,8 @@ pub struct Content<'a>
     pub theme: Theme,
     /// The glyph set.
     pub glyphs: &'static Glyphs,
+    /// The global keys.
+    pub keymap: &'a Keymap,
 }
 
 /// One section of the overlay: a title and its key lines, with their width.
@@ -231,7 +233,7 @@ impl Content<'_>
     {
         let globals = keymap::SECTIONS
             .iter()
-            .flat_map(|section| section.actions.iter().map(|&action| keymap::help(action)));
+            .flat_map(|section| section.actions.iter().map(|&action| self.keymap.help(action)));
         let commands = if self.commands { commands::OVERLAY } else { &[] };
         self.pane_help
             .iter()
@@ -248,7 +250,7 @@ impl Content<'_>
         let globals = keymap::SECTIONS.iter().filter_map(|section| {
             Section::new(
                 section.title,
-                section.actions.iter().map(|&action| keymap::help(action)),
+                section.actions.iter().map(|&action| self.keymap.help(action)),
                 theme,
                 glyphs,
             )
@@ -370,6 +372,8 @@ pub struct Hints<'a>
     pub theme: Theme,
     /// The glyph set: key labels draw the arrow keys with it.
     pub glyphs: &'static Glyphs,
+    /// The global keys.
+    pub keymap: &'a Keymap,
 }
 
 /// How much a hint is worth keeping when the line is cut: lower stays longer.
@@ -380,12 +384,12 @@ impl Hints<'_>
     /// The hints that act now, in display order, with their rank.
     fn items(&self) -> Vec<(Help, Rank)>
     {
-        let global = |action, rank| (keymap::help(action), rank);
+        let global = |action, rank| (self.keymap.help(action), rank);
         let tail = [global(Action::Help, 0), global(Action::Quit, 0)];
         if let Some(modal) = self.lost {
             let mut items = Vec::new();
             if !modal.attached {
-                items.push((keymap::help(Action::Relaunch), 0));
+                items.push((self.keymap.help(Action::Relaunch), 0));
             }
             items.push((tail[1].0, 0));
             return items;

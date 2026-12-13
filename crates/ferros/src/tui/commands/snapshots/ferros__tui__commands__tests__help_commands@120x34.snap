@@ -29,10 +29,10 @@ expression: screen
 │    id  loc┃ d      callee frame     :expand <path>                           open a value in Variables  ┃        hits│
 │▶ ●  1  mai┃                         :watch <path>                            watch a value at every stop┃           1│
 │           ┃                         :unwatch <n>                             remove a watch             ┃            │
-│  catch pan┃                                                                                             ┃            │
+│  catch pan┃                         :config path|reload                      the config file            ┃            │
+│           ┃                                                                                             ┃            │
 │           ┃Every REPL command works after ':' (:help <command>)                                         ┃            │
-│           ┃Shift-drag selects text while the mouse is on                                                ┃            │
-│           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛            │
+│           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓1 Esc closes ┛            │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ↑↓ scroll  Esc back out  q quit

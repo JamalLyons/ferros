@@ -11,6 +11,10 @@
 //! roles ([`Role::Comment`], [`Role::String`], [`Role::Keyword`], [`Role::Number`],
 //! [`Role::Lifetime`]) are color only, so monochrome leaves that source text plain.
 //! [`Theme::choose`] picks the theme from `--color` ([`ColorChoice`]) and `NO_COLOR`.
+//!
+//! The config file's `[theme]` table maps a role ([`Role::name`]) to another named color
+//! ([`named_color`]); [`Theme::with_colors`] applies it. The modifiers stay, and a
+//! monochrome theme still drops every color.
 
 use std::ffi::OsStr;
 
@@ -74,7 +78,6 @@ pub enum Role
 impl Role
 {
     /// Every role, in declaration order.
-    #[cfg(test)]
     pub const ALL: [Self; 18] = [
         Self::Normal,
         Self::CurrentLine,
@@ -95,6 +98,69 @@ impl Role
         Self::Number,
         Self::Lifetime,
     ];
+
+    /// The role's name in the config file's `[theme]` table.
+    #[must_use]
+    pub const fn name(self) -> &'static str
+    {
+        match self {
+            Self::Normal => "normal",
+            Self::CurrentLine => "current_line",
+            Self::Breakpoint => "breakpoint",
+            Self::Pending => "pending",
+            Self::Disabled => "disabled",
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Stderr => "stderr",
+            Self::Logpoint => "logpoint",
+            Self::Focus => "focus",
+            Self::Dim => "dim",
+            Self::Selection => "selection",
+            Self::Match => "match",
+            Self::Comment => "comment",
+            Self::String => "string",
+            Self::Keyword => "keyword",
+            Self::Number => "number",
+            Self::Lifetime => "lifetime",
+        }
+    }
+
+    /// The role named `name` in the `[theme]` table.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self>
+    {
+        Self::ALL.into_iter().find(|role| role.name() == name)
+    }
+}
+
+/// The color names the `[theme]` table takes: the 16 named ANSI colors and the terminal's
+/// default.
+pub const COLOR_NAMES: &[(&str, Color)] = &[
+    ("default", Color::Reset),
+    ("black", Color::Black),
+    ("red", Color::Red),
+    ("green", Color::Green),
+    ("yellow", Color::Yellow),
+    ("blue", Color::Blue),
+    ("magenta", Color::Magenta),
+    ("cyan", Color::Cyan),
+    ("gray", Color::Gray),
+    ("dark_gray", Color::DarkGray),
+    ("light_red", Color::LightRed),
+    ("light_green", Color::LightGreen),
+    ("light_yellow", Color::LightYellow),
+    ("light_blue", Color::LightBlue),
+    ("light_magenta", Color::LightMagenta),
+    ("light_cyan", Color::LightCyan),
+    ("white", Color::White),
+];
+
+/// The named color `name` (`red`, `light_blue`, `default`); `-` works for `_`.
+#[must_use]
+pub fn named_color(name: &str) -> Option<Color>
+{
+    let name = name.replace('-', "_");
+    COLOR_NAMES.iter().find(|(known, _)| *known == name).map(|(_, color)| *color)
 }
 
 /// The mapping from roles to styles.
@@ -102,6 +168,8 @@ impl Role
 pub struct Theme
 {
     color: bool,
+    /// The config file's color for each role, by [`Role`] index.
+    colors: [Option<Color>; Role::ALL.len()],
 }
 
 impl Theme
@@ -110,14 +178,32 @@ impl Theme
     #[must_use]
     pub const fn color() -> Self
     {
-        Self { color: true }
+        Self {
+            color: true,
+            colors: [None; Role::ALL.len()],
+        }
     }
 
     /// Modifiers only (`NO_COLOR`, `--color never`): bold, dim, reverse and underline stay.
     #[must_use]
     pub const fn monochrome() -> Self
     {
-        Self { color: false }
+        Self {
+            color: false,
+            colors: [None; Role::ALL.len()],
+        }
+    }
+
+    /// This theme with the config file's `colors` in place of the defaults of their roles
+    /// (and no earlier file's).
+    #[must_use]
+    pub fn with_colors(mut self, colors: &[(Role, Color)]) -> Self
+    {
+        self.colors = [None; Role::ALL.len()];
+        for &(role, color) in colors {
+            self.colors[role as usize] = Some(color);
+        }
+        self
     }
 
     /// Whether this theme uses color.
@@ -152,6 +238,7 @@ impl Theme
     pub fn style(self, role: Role) -> Style
     {
         let (color, modifier) = Self::parts(role);
+        let color = self.colors[role as usize].or(color);
         let style = Style::new().add_modifier(modifier);
         match color {
             Some(color) if self.color => style.fg(color),
@@ -276,6 +363,36 @@ mod tests
         assert!(Theme::choose(ColorChoice::Always, set).has_color());
         assert!(!Theme::choose(ColorChoice::Never, None).has_color());
         assert_eq!(ColorChoice::default(), ColorChoice::Auto);
+    }
+
+    #[test]
+    fn the_config_colors_replace_a_roles_color_and_keep_its_modifiers()
+    {
+        let theme = Theme::color().with_colors(&[(Role::Error, Color::LightBlue), (Role::Normal, Color::Green)]);
+        assert_eq!(theme.style(Role::Error).fg, Some(Color::LightBlue));
+        assert_eq!(theme.style(Role::Error).add_modifier, Modifier::BOLD);
+        assert_eq!(theme.style(Role::Normal).fg, Some(Color::Green));
+        assert_eq!(theme.style(Role::Focus), Theme::color().style(Role::Focus));
+        assert_eq!(theme.with_colors(&[]), Theme::color(), "a reload replaces the colors");
+        let mono = Theme::monochrome().with_colors(&[(Role::Error, Color::LightBlue)]);
+        assert_eq!(mono.style(Role::Error).fg, None, "monochrome drops the config's colors too");
+    }
+
+    #[test]
+    fn role_and_color_names_round_trip()
+    {
+        for role in Role::ALL {
+            assert_eq!(Role::from_name(role.name()), Some(role));
+        }
+        assert_eq!(Role::from_name("Error"), None);
+        assert_eq!(named_color("light_blue"), Some(Color::LightBlue));
+        assert_eq!(named_color("light-blue"), Some(Color::LightBlue));
+        assert_eq!(named_color("default"), Some(Color::Reset));
+        assert_eq!(named_color("#ff0000"), None, "no RGB");
+        assert_eq!(named_color("12"), None, "no indexed colors");
+        for (_, color) in COLOR_NAMES {
+            assert!(is_named(*color));
+        }
     }
 
     #[test]

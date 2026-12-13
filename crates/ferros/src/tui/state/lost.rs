@@ -36,7 +36,7 @@ impl AppState
         let Some(modal) = &self.lost else {
             return Vec::new();
         };
-        match modal.key(key) {
+        match modal.action(self.keymap.global(key)) {
             ModalKey::Relaunch if self.pending.is_none() => {
                 self.flow.redraw = true;
                 self.send_run(Cmd::Relaunch, Pending::Relaunch)

@@ -59,8 +59,10 @@
 //! A lost program ([`Update::Lost`]) opens a modal that takes every key (`lost.rs`).
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
-//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help and stop history overlays' keys and wheel).
+//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help and stop history overlays' keys and wheel), `config.rs` (reading and applying `tui.toml`).
 
+mod config;
+pub use self::config::ConfigSource;
 mod lost;
 mod model;
 mod overlays;
@@ -80,7 +82,7 @@ use super::commands::{self as tui_commands, TuiLine};
 use super::glyphs::Glyphs;
 use super::help::HelpOverlay;
 use super::history::StopHistory;
-use super::keymap::{self, Action, Route};
+use super::keymap::{Action, Keymap, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::modal::LostModal;
 use super::mouse::{self, Mouse};
@@ -204,6 +206,10 @@ pub struct AppState
     pub layout: LayoutState,
     /// Role to style.
     pub theme: Theme,
+    /// The global keys: the defaults with the config file's `[keys]`.
+    pub keymap: Keymap,
+    /// The config file `:config reload` reads, and `--no-mouse`.
+    pub config: ConfigSource,
     /// The glyph set.
     pub glyphs: &'static Glyphs,
     /// The message line, when it shows something.
@@ -269,6 +275,8 @@ impl AppState
             focus: PaneId::Source,
             layout: LayoutState::new(),
             theme: Theme::color(),
+            keymap: Keymap::default(),
+            config: ConfigSource::default(),
             glyphs: Glyphs::select(false),
             message: None,
             started: started.into(),
@@ -355,6 +363,7 @@ impl AppState
     }
 
     /// Start with the mouse on or off (`--no-mouse`).
+    #[cfg(test)]
     #[must_use]
     pub const fn with_mouse(mut self, on: bool) -> Self
     {
@@ -499,13 +508,13 @@ impl AppState
         if self.layout.class() == SizeClass::TooSmall {
             // Nothing is drawn but the too-small screen: only quitting, redrawing and
             // suspending act.
-            return match keymap::global(key) {
+            return match self.keymap.global(key) {
                 Some(action @ (Action::Quit | Action::Interrupt | Action::Redraw | Action::Suspend)) => self.action(action),
                 _ => Vec::new(),
             };
         }
         if self.command_line.is_some() {
-            return match keymap::route(key, true) {
+            return match self.keymap.route(key, true) {
                 Route::Global(action) => self.action(action),
                 Route::Pane => self.command_key(key),
             };
@@ -517,13 +526,13 @@ impl AppState
             return self.history_key(key);
         }
         if self.search_line.is_some() {
-            return match keymap::route(key, true) {
+            return match self.keymap.route(key, true) {
                 Route::Global(action) => self.action(action),
                 Route::Pane => self.search_key(key),
             };
         }
         let captures_text = self.panes.get(self.focus).captures_text();
-        match keymap::route(key, captures_text) {
+        match self.keymap.route(key, captures_text) {
             Route::Global(action) => self.action(action),
             Route::Pane => {
                 let outcome = self.panes.get_mut(self.focus).handle_key(key, &self.model);
@@ -801,6 +810,7 @@ impl AppState
                 console.output = tui_commands::command_list();
             }
             TuiLine::Help(command) => console.output = tui_commands::help_text(command),
+            line @ (TuiLine::ConfigPath | TuiLine::ConfigReload) => self.config_command(&line, console),
         }
         Vec::new()
     }

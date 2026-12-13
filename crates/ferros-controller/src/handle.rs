@@ -29,8 +29,9 @@ use ferros_core::types::{
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
 
 use crate::{
-    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NodeEvaluation, ReadRequest, Released,
-    RenderedValue, Request, Response, ResumeMode, Stamped, Status, StopDetails, Target, events, worker,
+    BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NamedThread, NodeEvaluation,
+    ReadRequest, Released, RenderedValue, Request, Response, ResumeMode, Stamped, Status, StopDetails, Target, events,
+    worker,
 };
 #[cfg(any(test, feature = "test-util"))]
 use crate::{OutputStream, SessionTask};
@@ -822,8 +823,27 @@ impl Requester
     /// The session's error for the request.
     pub fn threads(&self) -> Result<(Vec<ThreadId>, Option<ThreadId>)>
     {
+        self.named_threads()
+            .map(|(threads, selected)| (threads.into_iter().map(|(thread, _)| thread).collect(), selected))
+    }
+
+    /// The threads with their names, and the selected one ([`Request::Threads`]). A name
+    /// is `None` for an unnamed thread or a backend that cannot read names.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn named_threads(&self) -> Result<(Vec<NamedThread>, Option<ThreadId>)>
+    {
         match self.request(Request::Threads)? {
-            Response::Threads { threads, selected } => Ok((threads, selected)),
+            Response::Threads {
+                threads,
+                names,
+                selected,
+            } => {
+                let names = names.into_iter().chain(std::iter::repeat(None));
+                Ok((threads.into_iter().zip(names).collect(), selected))
+            }
             other => Err(unexpected(&other)),
         }
     }

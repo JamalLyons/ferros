@@ -609,6 +609,10 @@ fn payloads_from_core()
     assert_eq!(threads.selected_thread, Some(6));
     assert!(!threads.threads[0].selected && threads.threads[1].selected);
     assert_eq!(threads.threads[1].index, 1);
+    assert_eq!(threads.threads[1].name, None);
+    let named = ThreadsList::named(&[(ThreadId::new(5), Some("main".into())), (ThreadId::new(6), None)], None);
+    assert_eq!(named.threads[0].name.as_deref(), Some("main"));
+    assert_eq!(named.threads[1].name, None);
 
     let image = LoadedImage {
         path: PathBuf::from("/bin/demo"),

@@ -93,7 +93,7 @@ The stop that ended it is printed instead of a step stop.
 
 ## Choosing the thread
 
-`threads` lists the threads with an index, and `*` marks the selected one. `thread <index>` selects another. `stepi`, `registers`, and the source steps use the selected thread. Every stop selects the thread that stopped.
+`threads` lists the threads with an index, and `*` marks the selected one. A thread the program named (`std::thread::Builder::name`, or `main` once the Rust runtime starts) shows its name in quotes after its id: `* 1 thread 5123 "fixture-worker-1"`. `thread <index>` selects another. `stepi`, `registers`, and the source steps use the selected thread. Every stop selects the thread that stopped.
 
 <Aside type="tip">
 After each step, Ferros selects the frame of the function the stop names, which is normally frame 0. Use `frame`, `up`, or `down` to look at callers. See [Inspecting values](/docs/values/).

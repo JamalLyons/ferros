@@ -227,7 +227,7 @@ fn begin(server: &mut Server) -> Result<(), String>
     }
     // The threads now, before the program runs: `continued` names the focus thread and
     // `threads` answers from this list while the program runs.
-    let (threads, selected) = debuggee.controller.threads().map_err(|error| error.to_string())?;
+    let (threads, selected) = debuggee.controller.named_threads().map_err(|error| error.to_string())?;
     let stop_on_entry = debuggee.launched && debuggee.stop_on_entry;
     if !stop_on_entry {
         debuggee
@@ -250,12 +250,16 @@ fn begin(server: &mut Server) -> Result<(), String>
 fn threads(server: &mut Server, _request: &Request) -> Reply
 {
     if let Some(debuggee) = &server.debuggee
-        && let Ok((threads, _)) = debuggee.controller.threads()
+        && let Ok((threads, _)) = debuggee.controller.named_threads()
     {
         server.threads = threads;
     }
     let body = ThreadsResponseBody {
-        threads: server.threads.iter().copied().map(Thread::from).collect(),
+        threads: server
+            .threads
+            .iter()
+            .map(|(thread, name)| Thread::named(*thread, name.as_deref()))
+            .collect(),
     };
     Ok(Some(to_value(body)))
 }

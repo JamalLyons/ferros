@@ -607,7 +607,6 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
-    #[cfg(any(test, feature = "test-util"))]
     /// Read a Mach thread information flavor into a caller-owned integer buffer.
     pub fn thread_info(
         thread: thread_act_t,

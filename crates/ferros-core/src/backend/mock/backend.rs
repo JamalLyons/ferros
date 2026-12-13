@@ -233,6 +233,17 @@ impl Backend for MockBackend
         Ok(inner.threads.keys().copied().map(ThreadId::new).collect())
     }
 
+    fn thread_name(&mut self, thread: ThreadId) -> BackendResult<Option<String>>
+    {
+        let mut inner = self.lock();
+        inner.begin(MockCall::ThreadName(thread))?;
+        inner.require_stopped("thread_name")?;
+        if !inner.threads.contains_key(&thread.raw()) {
+            return Err(unknown_thread(thread));
+        }
+        Ok(inner.thread_names.get(&thread.raw()).cloned())
+    }
+
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         let mut inner = self.lock();

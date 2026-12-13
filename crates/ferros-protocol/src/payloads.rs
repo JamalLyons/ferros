@@ -568,7 +568,7 @@ impl Memory
 }
 
 /// One thread of the process (`threads[]` of `threads_list`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadEntry
 {
     /// 0-based index in the backend's order (what `thread <index>` selects).
@@ -577,6 +577,9 @@ pub struct ThreadEntry
     pub thread_id: u64,
     /// Whether it is selected.
     pub selected: bool,
+    /// The name the program gave the thread; absent for an unnamed thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// The threads of the process (`threads_list`).
@@ -591,19 +594,28 @@ pub struct ThreadsList
 
 impl ThreadsList
 {
-    /// `threads` in the backend's order, with `selected` marked.
+    /// `threads` in the backend's order, unnamed, with `selected` marked.
     #[must_use]
     pub fn new(threads: &[ThreadId], selected: Option<ThreadId>) -> Self
+    {
+        let threads: Vec<_> = threads.iter().map(|&thread| (thread, None)).collect();
+        Self::named(&threads, selected)
+    }
+
+    /// `threads` with their names in the backend's order, with `selected` marked.
+    #[must_use]
+    pub fn named(threads: &[(ThreadId, Option<String>)], selected: Option<ThreadId>) -> Self
     {
         Self {
             selected_thread: selected.map(ThreadId::raw),
             threads: threads
                 .iter()
                 .enumerate()
-                .map(|(index, thread)| ThreadEntry {
+                .map(|(index, (thread, name))| ThreadEntry {
                     index,
                     thread_id: thread.raw(),
                     selected: Some(*thread) == selected,
+                    name: name.clone(),
                 })
                 .collect(),
         }

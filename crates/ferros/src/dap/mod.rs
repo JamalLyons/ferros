@@ -161,8 +161,9 @@ pub struct Server
     /// The thread the client last saw stop, named by `continued` events of a
     /// whole-process resume.
     focus_thread: Option<ThreadId>,
-    /// The threads of the last stop, answered to `threads` while the program runs.
-    threads: Vec<ThreadId>,
+    /// The threads of the last stop with their names, answered to `threads` while the
+    /// program runs.
+    threads: Vec<(ThreadId, Option<String>)>,
     /// `terminated` was sent.
     terminated: bool,
     /// The client disconnected; the server stops after this response.
@@ -436,9 +437,12 @@ impl Server
         let mut hit = None;
         let mut description = None;
         if let Some(debuggee) = &self.debuggee {
-            if let Ok((threads, selected)) = debuggee.controller.threads() {
+            if let Ok((threads, selected)) = debuggee.controller.named_threads() {
                 // A focus thread that has exited gives way to the selected one.
-                self.focus_thread = self.focus_thread.filter(|thread| threads.contains(thread)).or(selected);
+                self.focus_thread = self
+                    .focus_thread
+                    .filter(|focus| threads.iter().any(|(thread, _)| thread == focus))
+                    .or(selected);
                 self.threads = threads;
             }
             if !stop.is_terminal()

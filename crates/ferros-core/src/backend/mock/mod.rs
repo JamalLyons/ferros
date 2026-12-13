@@ -150,6 +150,8 @@ struct Inner
     /// default for `architecture`.
     arch: Option<Arc<dyn Arch>>,
     threads: BTreeMap<u64, Registers>,
+    /// Names from [`MockBackend::with_thread_name`]; a thread without one is unnamed.
+    thread_names: BTreeMap<u64, String>,
     memory: BTreeMap<u64, Region>,
     images: Vec<LoadedImage>,
     /// Where the mock dynamic loader reports image loads, if configured.
@@ -272,6 +274,7 @@ impl MockBackend
                 architecture: Architecture::Arm64,
                 arch: None,
                 threads: BTreeMap::new(),
+                thread_names: BTreeMap::new(),
                 memory: BTreeMap::new(),
                 images: Vec::new(),
                 image_load_notifier: None,
@@ -337,6 +340,14 @@ impl MockBackend
     pub fn with_thread(self, thread: ThreadId, registers: Registers) -> Self
     {
         self.lock().threads.insert(thread.raw(), registers);
+        self
+    }
+
+    /// Name `thread`, as `thread_name` reports it while the thread exists (default: unnamed).
+    #[must_use]
+    pub fn with_thread_name(self, thread: ThreadId, name: impl Into<String>) -> Self
+    {
+        self.lock().thread_names.insert(thread.raw(), name.into());
         self
     }
 

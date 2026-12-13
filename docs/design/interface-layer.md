@@ -168,7 +168,7 @@ Every command in `COMMANDS`, its aliases, arguments, and JSON Contract v1 respon
 | `catch` | — | `[panic [on\|off]]` | `catch` | Shows or toggles stopping when the debuggee panics (`catch panic`, `catch panic off`). Returns `{ "panic": bool }`. |
 | `registers` | `regs` | *(none)* | `registers` | Selected thread's `architecture`, `pc`, `sp`, `fp`, `lr` (arm64), `status` (`cpsr`/`flags`), and general registers (`x0`..`x28` or `r0`..). |
 | `memory` | `x` | `<address> [len]` | `memory` | Reads `len` bytes (default 64, min 1, max 1 MiB = 1048576) at `address` with software traps hidden. |
-| `threads` | — | *(none)* | `threads_list` | Lists target threads with index, `thread_id`, and `selected` flag. |
+| `threads` | — | *(none)* | `threads_list` | Lists target threads with index, `thread_id`, `selected` flag, and optional `name`. |
 | `thread` | — | `[index]` | `thread_selected` | Without `index`, reports the currently selected thread; with `index`, selects that thread (resets selected frame to 0). |
 | `backtrace` | `bt` | `[n]` | `backtrace` | Selected thread's logical frames (innermost first, including `[inlined]`), up to `n` (default 256, min 1). |
 | `frame` | — | `[n]` | `frame_selected` | Without `n`, returns the currently selected `Frame`; with `n`, selects frame `n` and returns it. |
@@ -511,7 +511,7 @@ Every other `type` and `event` listed in the Command Set table uses these fields
 - **`step_filter`:** `{ "step_filter": "off" | "std" | "deps" }`.
 - **`registers`:** `{ "thread_id": u64, "architecture": "arm64" | "x86_64" | string, "pc": string, "sp": string, "fp": string, "lr": string | null, "status_name": "cpsr" | "flags", "status": string, "general": [{ "name": string, "value": string }] }`.
 - **`memory`:** `{ "address": string, "length": usize, "hex": string }` (lowercase hex byte string, trap bytes hidden).
-- **`threads_list`:** `{ "selected_thread": u64 | null, "threads": [{ "index": usize, "thread_id": u64, "selected": bool }] }`.
+- **`threads_list`:** `{ "selected_thread": u64 | null, "threads": [{ "index": usize, "thread_id": u64, "selected": bool, "name"?: string }] }`. `name` is absent for an unnamed thread.
 - **`thread_selected`:** `{ "index": usize | null, "thread_id": u64 | null }`.
 - **`backtrace`:** `{ "thread_id": u64, "frames": Frame[] }`.
 - **`frame_selected`:** `{ "frame": Frame }`.

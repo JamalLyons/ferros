@@ -33,6 +33,8 @@ pub enum MockCall
     Interrupt,
     /// [`Backend::threads`].
     Threads,
+    /// [`Backend::thread_name`].
+    ThreadName(ThreadId),
     /// [`Backend::read_registers`].
     ReadRegisters(ThreadId),
     /// [`Backend::write_registers`].
@@ -81,6 +83,7 @@ impl MockCall
             Self::Resume(_) => MockCallKind::Resume,
             Self::Interrupt => MockCallKind::Interrupt,
             Self::Threads => MockCallKind::Threads,
+            Self::ThreadName(_) => MockCallKind::ThreadName,
             Self::ReadRegisters(_) => MockCallKind::ReadRegisters,
             Self::WriteRegisters { .. } => MockCallKind::WriteRegisters,
             Self::ReadMemory { .. } => MockCallKind::ReadMemory,
@@ -113,6 +116,8 @@ pub enum MockCallKind
     Interrupt,
     /// [`Backend::threads`].
     Threads,
+    /// [`Backend::thread_name`].
+    ThreadName,
     /// [`Backend::read_registers`].
     ReadRegisters,
     /// [`Backend::write_registers`].

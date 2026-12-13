@@ -220,8 +220,11 @@ fn thread_ids_round_trip_every_u64()
     }
     golden(
         &ThreadsResponseBody {
-            threads: vec![Thread::from(ThreadId::new(259))],
+            threads: vec![
+                Thread::from(ThreadId::new(259)),
+                Thread::named(ThreadId::new(260), Some("worker")),
+            ],
         },
-        r#"{"threads":[{"id":259,"name":"thread 259"}]}"#,
+        r#"{"threads":[{"id":259,"name":"thread 259"},{"id":260,"name":"worker"}]}"#,
     );
 }

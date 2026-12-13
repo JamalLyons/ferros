@@ -612,6 +612,15 @@ impl Backend for MacOSBackend
         Ok(self.threads.iter().map(|&port| ThreadId::from(u64::from(port))).collect())
     }
 
+    /// The thread's `pthread` name, read from the OS on every call (a thread may rename
+    /// itself between stops).
+    fn thread_name(&mut self, thread: ThreadId) -> BackendResult<Option<String>>
+    {
+        self.require_stopped("thread_name")?;
+        let port = self.thread_port(thread)?;
+        threads::ThreadManager::thread_name(port).map_err(backend_error)
+    }
+
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         self.require_stopped("read_registers")?;

@@ -24,15 +24,15 @@ impl ReplCommand for Threads
 
     fn help(&self) -> &'static str
     {
-        "threads\n\nList the threads as '<marker> <index> thread <tid>', where the marker is '*' for the \
-         selected thread. 'thread <index>' or 'thread --id <tid>' selects one."
+        "threads\n\nList the threads as '<marker> <index> thread <tid> [\"<name>\"]', where the marker is \
+         '*' for the selected thread and the name is the one the program gave the thread. 'thread <index>' or 'thread --id <tid>' selects one."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("threads", args)?;
-        let (threads, selected) = ctx.controller().threads()?;
-        Ok(ResponseData::ThreadsList(ThreadsList::new(&threads, selected)))
+        let (threads, selected) = ctx.controller().named_threads()?;
+        Ok(ResponseData::ThreadsList(ThreadsList::named(&threads, selected)))
     }
 }
 

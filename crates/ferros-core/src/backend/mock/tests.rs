@@ -784,3 +784,21 @@ fn write_registers_keeps_arm64_x29_in_step_with_fp()
     assert_eq!(stored.fp, Address::new(0x7FF0));
     assert_eq!(stored.general[29], 0x7FF0);
 }
+
+#[test]
+fn thread_name_reports_configured_names_for_live_threads()
+{
+    let t2 = ThreadId::new(2);
+    let mut mock = process().with_thread_name(T1, "worker");
+    assert!(is_invalid_state(&mock.thread_name(T1)));
+    mock.launch(&spec()).expect("launch");
+    assert_eq!(mock.thread_name(T1), Ok(Some("worker".to_owned())));
+    assert!(matches!(mock.thread_name(t2), Err(BackendError::NotFound(_))));
+    let named = mock
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, MockCall::ThreadName(_)))
+        .count();
+    assert_eq!(named, 3);
+    assert_eq!(MockCall::ThreadName(T1).kind(), MockCallKind::ThreadName);
+}

@@ -128,7 +128,7 @@ fn every_setting_is_read()
     assert_eq!(config.mouse, Some(false));
     assert_eq!(
         config.colors,
-        vec![(Role::CurrentLine, Color::Reset), (Role::Error, Color::LightBlue)]
+        vec![(Role::Error, Color::LightBlue), (Role::CurrentLine, Color::Reset)]
     );
     let keymap = &config.keymap;
     assert_eq!(keymap.global(press('N')), Some(Action::StepOver));
@@ -172,7 +172,7 @@ fn a_key_bound_to_two_actions_reports_both()
     assert!(errors[0].contains("unknown key 'x2'"), "{errors:?}");
 
     let errors = parse_err("[keys]\nstep_over = 'C'\ncontinue = 'C'\n");
-    assert_eq!(errors, ["keys: C is bound to both step_over and continue"]);
+    assert_eq!(errors, ["keys: C is bound to both continue and step_over"]);
 
     // `c` is still continue's default key.
     let errors = parse_err("[keys]\nstep_over = 'c'\n");
@@ -180,6 +180,9 @@ fn a_key_bound_to_two_actions_reports_both()
     // Unless continue is rebound too.
     let config = parse_ok("[keys]\nstep_over = 'c'\ncontinue = 'C'\n");
     assert_eq!(config.keymap.global(press('c')), Some(Action::StepOver));
+
+    let errors = parse_err("[keys]\ncontinue = 'PgDn'\n");
+    assert_eq!(errors, ["keys: PgDn is bound to both continue and 'page down' in the panes"]);
 
     let errors = parse_err("[keys]\nzoom = '3'\n");
     assert_eq!(errors, ["keys: 3 is bound to both zoom and focus pane 3 (default key)"]);
@@ -228,6 +231,14 @@ fn bad_values_and_unknown_keys_are_each_reported()
     ] {
         assert!(all.contains(needle), "missing {needle:?} in:\n{all}");
     }
+}
+
+#[test]
+fn errors_come_in_file_order()
+{
+    let errors = parse_err("mouse = 1\nlayout = 'huge'\n");
+    assert!(errors[0].starts_with("mouse:"), "{errors:?}");
+    assert!(errors[1].starts_with("layout:"), "{errors:?}");
 }
 
 #[test]

@@ -498,6 +498,20 @@ pub struct Keymap
     rebound: Vec<Binding>,
 }
 
+/// Keys the panes take that their help lines do not list one by one (they say `j/k`,
+/// `g/G`), checked like the listed ones.
+const UNLISTED_PANE_KEYS: &[(KeyCode, &str)] = &[
+    (KeyCode::Up, "move"),
+    (KeyCode::Down, "move"),
+    (KeyCode::Left, "collapse"),
+    (KeyCode::Right, "expand"),
+    (KeyCode::PageUp, "page up"),
+    (KeyCode::PageDown, "page down"),
+    (KeyCode::Home, "first row"),
+    (KeyCode::End, "last row"),
+    (KeyCode::Delete, "delete"),
+];
+
 /// The keys each pane takes, for [`Keymap::new`] to check a rebound key against.
 pub type PaneKeys<'a> = &'a [(PaneId, &'static [Help])];
 
@@ -556,6 +570,13 @@ impl Keymap
                             None => in_panes.push((what, vec![pane.title()])),
                         }
                     }
+                }
+                if !panes.is_empty()
+                    && let Some((_, what)) = UNLISTED_PANE_KEYS
+                        .iter()
+                        .find(|(code, _)| key.event() == KeyEvent::from(*code))
+                {
+                    in_panes.push((what, vec!["the panes"]));
                 }
                 for (what, names) in in_panes {
                     taken.push(format!("'{what}' in {}", names.join(", ")));

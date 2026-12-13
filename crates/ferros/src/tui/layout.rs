@@ -9,13 +9,13 @@
 //! | Wide | at least 160×40 | every first-release pane in its own slot |
 //! | Medium | at least 100×30 | Source left (60%); Variables over a Stack/Threads group; a Breakpoints/Output/Console group along the bottom |
 //! | Compact | at least 80×24 | Source on top; Variables bottom-left; one group of the other five bottom-right |
-//! | Narrow | at least 60×16 | one group of all seven |
+//! | Narrow | at least 60×16 | one group of every pane |
 //! | Too small | under 60×16 | no panes: a centered "terminal too small" screen |
 //!
 //! The extra panes (Registers `8`, Memory `9`, Images `0`) have no slot of their own: each is
-//! a tab of an existing group, and it joins that group the first time it is focused (by its
-//! key, or `:` commands that open it), so the first-release layout is unchanged until then.
-//! An opened extra pane stays in its group for the session; `Tab` skips the ones not opened.
+//! a tab of an existing group, and it joins that group the first time it is focused, so the
+//! first-release layout is unchanged until then. An opened extra pane stays in its group for
+//! the session; `Tab` skips the ones not opened.
 //!
 //! | Class | Registers | Memory | Images |
 //! |---|---|---|---|

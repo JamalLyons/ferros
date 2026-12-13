@@ -405,3 +405,20 @@ fn run_line(state: &mut AppState, line: &str)
     }
     state.update(key(KeyCode::Enter));
 }
+
+#[test]
+fn the_history_overlay_closes_on_the_rebound_history_key()
+{
+    let file = File::new("history", "[keys]\nhistory = 'Y'\nquit = 'Q'\n");
+    let (mut state, error) = stopped(&file);
+    assert_eq!(error, None);
+    state.update(key(KeyCode::Char('Y')));
+    assert!(state.stops.is_open());
+    state.update(key(KeyCode::Char('q')));
+    assert!(state.stops.is_open(), "q is no longer quit");
+    state.update(key(KeyCode::Char('Y')));
+    assert!(!state.stops.is_open());
+    state.update(key(KeyCode::Char('Y')));
+    state.update(key(KeyCode::Char('Q')));
+    assert!(!state.stops.is_open());
+}

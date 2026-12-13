@@ -295,8 +295,7 @@ The launched program's stdin is `/dev/null`, or the file given with `--stdin FIL
 - **No interactive stdin.** A program that reads the terminal gets `/dev/null` or `--stdin FILE` only. Typing into the Output pane is planned ([#870](https://github.com/JamalLyons/ferros/issues/870)).
 - **Program colors are stripped** from Output ([#859](https://github.com/JamalLyons/ferros/issues/859)).
 - **`s` does not enter your closures passed to skipped calls.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` runs the whole standard-library call, closure included, and stops on the next line. Set a breakpoint inside the closure, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
-- **No watchpoints, registers, memory or disassembly panes yet.** Use `:registers` and `:memory` in the Console. These are planned for later releases ([#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864)).
-- **No configuration file.** Keys, colors and the default layout are fixed ([#857](https://github.com/JamalLyons/ferros/issues/857)).
+- **No watchpoints or disassembly pane yet.** These are planned for later releases ([#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864)).
 
 <Aside>
 The design behind the TUI, with its mockups and decisions, is in [`docs/design/tui.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/tui.md).

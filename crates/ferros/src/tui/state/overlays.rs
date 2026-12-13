@@ -36,8 +36,14 @@ impl AppState
     /// one of the keys that act everywhere.
     pub(super) fn history_key(&mut self, key: KeyEvent) -> Vec<Cmd>
     {
-        if let Some(action @ (Action::Interrupt | Action::Redraw | Action::Suspend)) = self.keymap.global(key) {
-            return self.action(action);
+        match self.keymap.global(key) {
+            Some(action @ (Action::Interrupt | Action::Redraw | Action::Suspend)) => return self.action(action),
+            Some(Action::Back | Action::History | Action::Quit) => {
+                self.stops.close();
+                self.flow.redraw = true;
+                return Vec::new();
+            }
+            _ => {}
         }
         match self.stops.key(key) {
             HistoryKey::Close => self.stops.close(),

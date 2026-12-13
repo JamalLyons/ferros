@@ -99,6 +99,9 @@ pub struct OutputRing
     /// open partial line instead of extending it.
     cr_stdout: bool,
     cr_stderr: bool,
+    /// SGR sequences written before the stream's next line had any text, for that line.
+    sgr_stdout: String,
+    sgr_stderr: String,
     /// Per-stream streaming ANSI strippers so escapes split across chunks are stripped cleanly.
     stdout_ansi: AnsiStripper,
     stderr_ansi: AnsiStripper,
@@ -135,6 +138,8 @@ impl OutputRing
             open_stderr: None,
             cr_stdout: false,
             cr_stderr: false,
+            sgr_stdout: String::new(),
+            sgr_stderr: String::new(),
             stdout_ansi: AnsiStripper::for_stream(),
             stderr_ansi: AnsiStripper::for_stream(),
         }
@@ -215,13 +220,27 @@ impl OutputRing
             let (replace, body, pending) = resolve_carriage_returns(part, *self.cr_mut(stream));
             *self.cr_mut(stream) = pending && !ended_with_newline;
             let open = self.open(stream).filter(|&seq| seq >= self.first_seq);
+            if open.is_none() && !ended_with_newline && is_blank(part) {
+                // Only SGR before the line's text (a separate `set_color` write): keep it for
+                // the text that follows.
+                let sgr = self.sgr_mut(stream);
+                if sgr.len() + part.len() <= MAX_PENDING_SGR {
+                    sgr.push_str(part);
+                }
+                continue;
+            }
             if let Some(seq) = open {
                 if replace {
                     self.clear_line(seq);
                 }
                 self.append_to(seq, body);
             } else if !is_blank(body) || ended_with_newline {
-                self.push_line(kind, body);
+                let sgr = std::mem::take(self.sgr_mut(stream));
+                if sgr.is_empty() {
+                    self.push_line(kind, body);
+                } else {
+                    self.push_line(kind, &format!("{sgr}{body}"));
+                }
             } else {
                 continue;
             }
@@ -243,6 +262,14 @@ impl OutputRing
         match stream {
             OutputStream::Stdout => &mut self.open_stdout,
             OutputStream::Stderr => &mut self.open_stderr,
+        }
+    }
+
+    const fn sgr_mut(&mut self, stream: OutputStream) -> &mut String
+    {
+        match stream {
+            OutputStream::Stdout => &mut self.sgr_stdout,
+            OutputStream::Stderr => &mut self.sgr_stderr,
         }
     }
 
@@ -399,6 +426,9 @@ pub fn strip_ansi(input: &str) -> String
 {
     AnsiStripper::default().strip(input)
 }
+
+/// Most SGR bytes held for a stream's next line before it has text; more are dropped.
+const MAX_PENDING_SGR: usize = 256;
 
 /// Longest SGR parameter list kept; a longer one is dropped like any other escape.
 const MAX_SGR_PARAMS: usize = 64;
@@ -749,6 +779,16 @@ mod tests
             ring.bytes(),
             "ok x".len() + line(0).styled.as_ref().map_or(0, String::len) + 5 + 3 + 8
         );
+
+        // SGR written alone (a separate `set_color` write) colors the text that follows.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stderr, "\x1b[1m");
+        ring.push_chunk(OutputStream::Stderr, "\x1b[32m");
+        ring.push_chunk(OutputStream::Stderr, "   Compiling\x1b[0m demo\n");
+        assert_eq!(ring.len(), 1);
+        let line = ring.get(0).expect("line");
+        assert_eq!(line.text, "   Compiling demo");
+        assert_eq!(line.styled.as_deref(), Some("\x1b[1m\x1b[32m   Compiling\x1b[0m demo"));
 
         // A line holding only SGR before a `\r` does not replace the progress text.
         let mut ring = OutputRing::new();

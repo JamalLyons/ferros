@@ -44,9 +44,10 @@ pub fn read(controller: &Controller, address: u64, len: usize) -> Option<Update>
     })
 }
 
-/// The address the value at `path` in frame `frame` of `thread` points at: the leading
-/// address of a pointer's or a reference's text (`0x16fdff0a0 -> 5`), or else the
-/// `data_ptr` of a slice or `&str`.
+/// The address the value at `path` in frame `frame` of `thread` points at: the node's
+/// [`data_address`](ferros_controller::ValueNode::data_address) (a reference's or `Box`'s
+/// target, a slice's, `Vec`'s or `String`'s data), or else the leading address of a
+/// pointer's text (`0x0`, a null pointer), or else the `data_ptr` of a slice or `&str`.
 pub fn address_of(controller: &Controller, thread: Option<ThreadId>, frame: usize, path: &str) -> Update
 {
     let fail = |error: &dyn std::fmt::Display| Update::Message(format!("cannot show memory of {path}: {error}"));
@@ -58,7 +59,10 @@ pub fn address_of(controller: &Controller, thread: Option<ThreadId>, frame: usiz
         match controller.evaluate_node(thread, frame, parsed) {
             Ok(NodeEvaluation::Value(node)) => match node.unavailable {
                 Some(reason) => Err(reason),
-                None => Ok(leading_address(&node.summary)),
+                None => Ok(node
+                    .data_address
+                    .map(Address::value)
+                    .or_else(|| leading_address(&node.summary))),
             },
             Ok(NodeEvaluation::NotFound) => Err("no such variable".to_owned()),
             Ok(NodeEvaluation::Invalid(error)) => Err(error.to_string()),
@@ -75,7 +79,7 @@ pub fn address_of(controller: &Controller, thread: Option<ThreadId>, frame: usiz
             path: Some(path.to_owned()),
             address,
         },
-        None => fail(&"it is not a pointer, a reference or a slice"),
+        None => fail(&"it is not a pointer, a reference, a slice, a Box, a Vec or a string, or it is empty"),
     }
 }
 

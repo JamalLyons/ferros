@@ -1,5 +1,6 @@
 //! Real-process pty tests for Pane 9 (Memory): `m` on a `&str` local shows its bytes in hex
-//! and ASCII, and an unreadable page shows `??` without an error.
+//! and ASCII, `m` on a `Vec`, `String` or `Box` shows the data it owns, and an unreadable
+//! page shows `??` without an error.
 
 use ferros_tests::fixture;
 use ferros_tests::harness::Tag;
@@ -39,6 +40,62 @@ fn shown_bytes(tui: &TuiScreen, row: u16) -> Vec<u8>
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// Stop `values_std` at its `inspect` marker, where `bytes` is a `Vec<u8>` of 1, 2, 3,
+/// `owned` the `String` `"naïve\n"` and `point` a `Box<Point>` of -7 and 12.
+fn at_std_inspect(tag: &Tag) -> TuiScreen
+{
+    let fixture = fixture!("values_std");
+    let line = fixture.marker_line("inspect");
+    let tui = TuiScreen::launch_running(tag, &fixture, &[&format!("break values_std.rs:{line}"), "continue"]);
+    tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
+    tui
+}
+
+/// Wait for the Memory pane to show `path`'s data and assert it starts with `expected`.
+fn assert_shows(tui: &TuiScreen, path: &str, expected: &[u8])
+{
+    let (_, message) = tui.wait_for(&format!(r"memory at {path}: 0x[0-9a-f]+"), TIMEOUT);
+    let address = message
+        .trim()
+        .rsplit("0x")
+        .next()
+        .map(|hex| u64::from_str_radix(hex.trim(), 16));
+    let Some(Ok(address)) = address else {
+        panic!("no address in {message:?}\n{}", tui.dump());
+    };
+    // Rows start at a multiple of 16: the data starts at the address's offset in the first.
+    let first = format!("{:012x}  ", address - address % 16);
+    let (row, _) = tui.wait_for(&format!("┃{first}[0-9a-f]{{2}}"), TIMEOUT);
+    let bytes = shown_bytes(tui, row);
+    let offset = usize::try_from(address % 16).expect("an offset in a row");
+    assert_eq!(
+        bytes.get(offset..offset + expected.len()),
+        Some(expected),
+        "the bytes of {path} from {address:#x}\n{}",
+        tui.dump()
+    );
+}
+
+#[test]
+fn m_on_a_vec_string_or_box_shows_the_data_it_owns()
+{
+    run(|t| {
+        let tag = t.tag();
+        let mut tui = at_std_inspect(&tag);
+        memory_of(&mut tui, "bytes");
+        assert_shows(&tui, "bytes", &[1, 2, 3]);
+        assert!(tui.find("cannot show memory").is_none(), "{}", tui.dump());
+
+        tui.send_keys(b":memory owned\r");
+        assert_shows(&tui, "owned", "naïve\n".as_bytes());
+
+        let mut point = (-7_i32).to_le_bytes().to_vec();
+        point.extend_from_slice(&12_i32.to_le_bytes());
+        tui.send_keys(b":memory point\r");
+        assert_shows(&tui, "point", &point);
+    });
 }
 
 #[test]

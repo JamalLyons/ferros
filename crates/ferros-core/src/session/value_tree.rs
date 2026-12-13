@@ -72,6 +72,7 @@ impl Session
                 type_name: formatted.type_name,
                 summary: formatted.text,
                 unavailable: formatted.unavailable,
+                data_address: None,
                 children: None,
             })
         };
@@ -142,6 +143,7 @@ impl Session
                 type_name: None,
                 summary: format_raw(Err(&Unavailable::SizeUnknown)),
                 unavailable: Some(Unavailable::SizeUnknown.to_string()),
+                data_address: None,
                 children: None,
             });
         Ok(self.node(&image, options, described))
@@ -253,6 +255,7 @@ impl Session
             type_name: described.type_name,
             summary: described.summary,
             unavailable: described.unavailable,
+            data_address: described.data_address,
             children,
         }
     }

@@ -154,6 +154,7 @@ pub fn leaf(name: &str, type_name: &str, summary: &str) -> ValueNode
         type_name: Some(type_name.to_owned()),
         summary: summary.to_owned(),
         unavailable: None,
+        data_address: None,
         children: None,
     }
 }

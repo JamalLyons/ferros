@@ -77,10 +77,10 @@ pub const COMMANDS: &[TuiCommand] = &[
         name: "memory",
         summary: "show memory at an address, or where a value points, in the Memory pane",
         help: "memory <address or path>\n\nShow memory in the Memory pane (9) and focus it: at <address> (decimal or 0x \
-               hex), or at what the value at <path> points to (a pointer's or a reference's target, a slice's or a &str's \
-               data). m on a Variables row does the same. In the pane, j/k scroll, g goes to another address and Home goes \
-               back. Rows that cannot be read show ??. memory <address> <len> prints a hexdump in the Console, as in the \
-               REPL.",
+               hex), or at what the value at <path> points to (a pointer's, a reference's or a Box's target, a slice's or \
+               a Vec's elements, a String's or a &str's bytes). m on a Variables row does the same. In the pane, j/k \
+               scroll, g goes to another address and Home goes back. Rows that cannot be read show ??. memory <address> \
+               <len> prints a hexdump in the Console, as in the REPL.",
     },
     TuiCommand {
         name: "config",

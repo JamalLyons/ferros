@@ -387,3 +387,63 @@ fn an_unreadable_local_node_carries_its_unavailable_reason()
         assert!(node.children.is_none());
     });
 }
+
+/// A node's `data_address` is where the data a pointer, `Box`, slice, `Vec` or string
+/// refers to starts (issue #960); a scalar or an empty container has none.
+#[test]
+fn a_node_gives_the_address_of_the_data_a_value_refers_to()
+{
+    harness::run(|t| {
+        let fixture = fixture!("values_std");
+        let mut d = t.launch(&fixture);
+        d.set_breakpoint(BreakpointLocation::Line {
+            file: "values_std.rs".to_owned(),
+            line: fixture.marker_line("inspect"),
+        })
+        .expect("break at the standard library values");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+        let variables = d.selected_frame_variables().expect("fixture locals");
+        let options = FormatOptions::default();
+
+        let mut point = Vec::new();
+        point.extend_from_slice(&(-7_i32).to_le_bytes());
+        point.extend_from_slice(&12_i32.to_le_bytes());
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("bytes", vec![1, 2, 3]),
+            ("owned", "naïve\n".as_bytes().to_vec()),
+            ("text", "café\n\"quoted\"".as_bytes().to_vec()),
+            ("point", point),
+            ("boxed_array", vec![3, 5]),
+            ("boxed_slice", vec![6, 7]),
+            ("boxed_str", b"boxed".to_vec()),
+        ];
+        for (name, expected) in cases {
+            let node = d.variable_node(variable(&variables, name), options).expect("node");
+            let address = node
+                .data_address
+                .unwrap_or_else(|| panic!("{name} has no data address: {node:?}"));
+            let bytes = d.read_memory(address, expected.len()).expect("read the data");
+            assert_eq!(bytes, expected, "the data of {name} at {address}");
+        }
+
+        // A path node: a `String` element of a `Vec`, read from target memory.
+        let strings = variable(&variables, "strings");
+        let node = d
+            .path_node(strings, &Path::parse("strings[1]").expect("path"), options)
+            .expect("element node");
+        let address = node.data_address.expect("a String element's data");
+        assert_eq!(d.read_memory(address, 3).expect("read the element"), b"two");
+
+        for name in ["empty", "empty_slice"] {
+            let node = d.variable_node(variable(&variables, name), options).expect("node");
+            assert_eq!(node.data_address, None, "{name} is empty: {node:?}");
+        }
+        let slice = variable(&variables, "slice");
+        let element = d
+            .path_node(slice, &Path::parse("slice[0]").expect("path"), options)
+            .expect("element node");
+        assert_eq!(element.data_address, None, "a scalar refers to nothing: {element:?}");
+    });
+}

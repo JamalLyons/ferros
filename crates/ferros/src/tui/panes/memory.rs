@@ -2,8 +2,9 @@
 //! (`docs/design/tui.md`, section 2, "Extra panes").
 //!
 //! It shows memory at an address `:memory <address>` names, or at what a value points to:
-//! `m` on a Variables row or `:memory <path>` ([`Cmd::MemoryOf`]) find a pointer's or a
-//! reference's target, or a slice's or `&str`'s data. Each row is an address, the bytes in
+//! `m` on a Variables row or `:memory <path>` ([`Cmd::MemoryOf`]) find a pointer's, a
+//! reference's or a `Box`'s target, a slice's or a `Vec`'s elements, or a `String`'s or
+//! `&str`'s bytes. Each row is an address, the bytes in
 //! hex and the same bytes as ASCII (`.` for a byte that is not printable). The row width is
 //! 16 bytes, or 8 or 4 when the pane is too narrow. The shown address's byte is selected.
 //!

@@ -471,6 +471,7 @@ fn frame_from_stack_frame()
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one golden per rendered-value and node shape")]
 fn variables_from_rendered_values()
 {
     let local = RenderedValue {
@@ -558,6 +559,7 @@ fn variables_from_rendered_values()
         type_name: Some("u32".into()),
         summary: "10".into(),
         unavailable: None,
+        data_address: None,
         children: None,
     };
     golden(

@@ -24,6 +24,7 @@ use ferros_controller::{
 use ferros_protocol::payloads::Quit;
 
 use super::signals::Signal;
+use super::watch::WatchValue;
 
 /// One message for the UI thread.
 #[derive(Debug)]
@@ -108,6 +109,9 @@ pub enum Cmd
     /// breakpoints resolved again (`r`), and answer with the new stop's
     /// [`Update::Stopped`] and an [`Update::Message`]; a refusal is an [`Update::Message`].
     Relaunch,
+    /// The watch list changed: keep these expressions, evaluate them at every stop, and,
+    /// at a stop, answer with their values ([`Update::Watches`]).
+    SetWatches(Vec<String>),
     /// Release the process (kill a launch, detach an attach) and end the driver.
     Quit,
 }
@@ -185,6 +189,15 @@ pub enum Update
         index: usize,
         /// The frame's arguments and locals, top level.
         nodes: Vec<ValueNode>,
+    },
+    /// The watches evaluated in the selected frame: the answer to [`Cmd::SetWatches`] at a
+    /// stop, and sent after [`Update::Frame`] when there are watches.
+    Watches
+    {
+        /// The stop the reads belong to.
+        stop_generation: u64,
+        /// Each watch's value or error, in list order.
+        values: Vec<WatchValue>,
     },
     /// The answer to a [`Cmd::Expand`] that failed: the page can be asked for again.
     ChildrenFailed
@@ -269,4 +282,6 @@ pub struct StopSnapshot
     /// The main executable and the loaded libraries; empty when the backend cannot list
     /// them. Source compares a file's mtime with the image that holds the frame.
     pub images: Vec<LoadedImage>,
+    /// The watches evaluated in the selected frame, in list order.
+    pub watches: Vec<WatchValue>,
 }

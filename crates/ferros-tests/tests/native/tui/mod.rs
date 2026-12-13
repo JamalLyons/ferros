@@ -19,6 +19,7 @@ mod stack;
 mod statusbar;
 mod threads;
 mod variables;
+mod watch;
 mod workflows;
 
 use ferros_tests::harness::{self, TestContext};

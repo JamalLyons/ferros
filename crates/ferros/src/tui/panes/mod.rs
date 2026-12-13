@@ -7,3 +7,4 @@ pub mod source;
 pub mod stack;
 pub mod threads;
 pub mod variables;
+pub mod watch;

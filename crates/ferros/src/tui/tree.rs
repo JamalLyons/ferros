@@ -12,6 +12,8 @@
 //!   stamped with the stop it was read in; a page of another stop is dropped. Only pages
 //!   that hold a row on screen are asked for, never one `MAX_PAGE` read, and a node keeps at
 //!   most [`MAX_PAGES`] pages, so memory follows what was looked at, not the value's size.
+//! - **Two root lists.** The roots are [`Roots`]: the watches, then the frame's values, read
+//!   as one list without copying either.
 //! - **Virtual rows.** A child that has no page yet is a loading row. The row count comes
 //!   from each open node's child count, so a `Vec` of a million elements is a million rows
 //!   that cost nothing until they are on screen ([`Tree::rows`] builds only a window).
@@ -80,6 +82,48 @@ impl Pages
     fn children(&self) -> impl Iterator<Item = &(String, ValueNode)>
     {
         self.pages.values().flatten()
+    }
+}
+
+/// The top-level values: `first` (the watches), then `then` (the frame's arguments and
+/// locals), as one list.
+#[derive(Debug, Clone, Copy)]
+pub struct Roots<'a>
+{
+    /// The roots shown first.
+    pub first: &'a [ValueNode],
+    /// The roots after them.
+    pub then: &'a [ValueNode],
+}
+
+impl<'a> Roots<'a>
+{
+    /// `first`, then `then`.
+    #[must_use]
+    pub const fn new(first: &'a [ValueNode], then: &'a [ValueNode]) -> Self
+    {
+        Self { first, then }
+    }
+
+    fn iter(self) -> impl Iterator<Item = &'a ValueNode>
+    {
+        self.first.iter().chain(self.then)
+    }
+}
+
+impl<'a> From<&'a [ValueNode]> for Roots<'a>
+{
+    fn from(roots: &'a [ValueNode]) -> Self
+    {
+        Self::new(&[], roots)
+    }
+}
+
+impl<'a> From<&'a Vec<ValueNode>> for Roots<'a>
+{
+    fn from(roots: &'a Vec<ValueNode>) -> Self
+    {
+        Self::new(&[], roots)
     }
 }
 
@@ -302,9 +346,10 @@ impl Tree
 
     /// Every row of the tree over `roots`, built or not.
     #[must_use]
-    pub fn total_rows(&self, roots: &[ValueNode]) -> usize
+    pub fn total_rows<'a>(&self, roots: impl Into<Roots<'a>>) -> usize
     {
         roots
+            .into()
             .iter()
             .map(|root| 1 + self.rows_below(root, &root.name))
             .fold(0, usize::saturating_add)
@@ -312,14 +357,14 @@ impl Tree
 
     /// The rows `first..first + len` over `roots`. Only these are built.
     #[must_use]
-    pub fn rows<'a>(&'a self, roots: &'a [ValueNode], first: usize, len: usize) -> Vec<Row<'a>>
+    pub fn rows<'a>(&'a self, roots: impl Into<Roots<'a>>, first: usize, len: usize) -> Vec<Row<'a>>
     {
         let mut walk = Walk {
             skip: first,
             want: len,
             rows: Vec::with_capacity(len.min(256)),
         };
-        for root in roots {
+        for root in roots.into().iter() {
             if walk.full() {
                 break;
             }
@@ -396,8 +441,9 @@ impl Tree
     /// The `Cmd::Expand`s for the pages that the loading rows among rows
     /// `first..first + len` wait for and that were neither asked for nor answered in this
     /// stop. Each asks for one page of [`PAGE`].
-    pub fn requests(&mut self, roots: &[ValueNode], first: usize, len: usize) -> Vec<Cmd>
+    pub fn requests<'a>(&mut self, roots: impl Into<Roots<'a>>, first: usize, len: usize) -> Vec<Cmd>
     {
+        let roots = roots.into();
         let mut wanted: Vec<(String, usize, ChildKind)> = Vec::new();
         for row in self.rows(roots, first, len) {
             let (Entry::Loading { index, kind }, path) = (row.entry, row.path) else {
@@ -428,11 +474,11 @@ impl Tree
     /// The row indices of the values that hold row `target`, outermost first: the last is
     /// its parent. Empty for a top-level row or a row past the end.
     #[must_use]
-    pub fn ancestors(&self, roots: &[ValueNode], target: usize) -> Vec<usize>
+    pub fn ancestors<'a>(&self, roots: impl Into<Roots<'a>>, target: usize) -> Vec<usize>
     {
         let mut chain = Vec::new();
         let mut at = 0;
-        for root in roots {
+        for root in roots.into().iter() {
             let size = 1 + self.rows_below(root, &root.name);
             if target < at + size {
                 self.descend(root, &root.name, at, target, &mut chain);
@@ -529,10 +575,10 @@ impl Tree
     /// The row of the value at `target`, when it and every node above it are open and
     /// loaded.
     #[must_use]
-    pub fn row_of(&self, roots: &[ValueNode], target: &str) -> Option<usize>
+    pub fn row_of<'a>(&self, roots: impl Into<Roots<'a>>, target: &str) -> Option<usize>
     {
         let mut at = 0;
-        for root in roots {
+        for root in roots.into().iter() {
             if let Some(row) = self.row_in(root, &root.name, at, target) {
                 return Some(row);
             }

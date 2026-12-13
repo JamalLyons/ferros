@@ -4,25 +4,25 @@ expression: screen
 ---
  ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo…
 ┏ [1 Source] src/main.rs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ dx_┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓     ┃
-┃ at ┃Source                                                             ┃     ┃
-┃    ┃ j/k   move                                                        ┃     ┃
-┃ no ┃ .     back to stop                                                ┃     ┃
-┃ :fr┃ b/F9  breakpoint                                                  ┃     ┃
-┃    ┃                                                                   ┃     ┃
-┃    ┃Run                                                                ┃     ┃
-┃    ┃ c/F5       continue                                               ┃     ┃
-┃    ┃ n/F10      next                                                   ┃     ┃
-┃    ┃ s/F11      step                                                   ┃     ┃
-┗━━━━┃ f/S-F11    finish                                                 ┃━━━━━┛
-┌ 2 V┃ i          stepi                                                  ┃ ────┐
-│  ma┃ Ctrl-C/F6  interrupt                                              ┃s:206│
-│  we┃ r          relaunch                                               ┃s:250│
-│    ┃                                                                   ┃     │
-│    ┃Navigate                                                           ┃     │
-│    ┃ Tab    next pane                                                  ┃     │
-│    ┃ S-Tab  previous pane                                              ┃     │
-│usiz┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓29 Esc closes ┛     │
+┃ dx┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓    ┃
+┃ at┃Source                                                               ┃    ┃
+┃   ┃ j/k   move                                                          ┃    ┃
+┃ no┃ .     back to stop                                                  ┃    ┃
+┃ :f┃ b/F9  breakpoint                                                    ┃    ┃
+┃   ┃                                                                     ┃    ┃
+┃   ┃Run                                                                  ┃    ┃
+┃   ┃ c/F5       continue                                                 ┃    ┃
+┃   ┃ n/F10      next                                                     ┃    ┃
+┃   ┃ s/F11      step                                                     ┃    ┃
+┗━━━┃ f/S-F11    finish                                                   ┃━━━━┛
+┌ 2 ┃ i          stepi                                                    ┃────┐
+│  m┃ Ctrl-C/F6  interrupt                                                ┃:206│
+│  w┃ r          relaunch                                                 ┃:250│
+│   ┃                                                                     ┃    │
+│   ┃Navigate                                                             ┃    │
+│   ┃ Tab    next pane                                                    ┃    │
+│   ┃ S-Tab  previous pane                                                ┃    │
+│usi┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓31 Esc closes ┛    │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
 
  ↑↓ scroll  Esc back out  q quit

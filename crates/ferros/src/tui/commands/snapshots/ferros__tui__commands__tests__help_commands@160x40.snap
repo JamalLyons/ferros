@@ -9,36 +9,36 @@ expression: screen
 ┃                                                                                              ┃│                                                              │
 ┃ no source for this frame (cannot read src/main.rs)                                           ┃│                                                              │
 ┃ :frame / u to a frame with source                                                            ┃│                                                              │
-┃                                                                                              ┃│                                                              │
-┃         ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓          │
-┃         ┃Source                Run                     Navigate                Other                                                              ┃          │
-┃         ┃ j/k   move            c/F5       continue     Tab    next pane        :       command                                                   ┃          │
-┃         ┃ .     back to stop    n/F10      next         S-Tab  previous pane    ?       help                                                      ┃          │
-┃         ┃ b/F9  breakpoint      s/F11      step         1-7    jump to pane     Esc     back out                                                  ┃          │
-┃         ┃                       f/S-F11    finish       z      zoom pane        Ctrl-L  redraw                                                    ┃──────────┘
-┃         ┃                       i          stepi        u      caller frame     Ctrl-Z  suspend                                                   ┃──────────┐
-┃         ┃                       Ctrl-C/F6  interrupt    d      callee frame     q       quit                                                      ┃ain.rs:206│
-┃         ┃                       r          relaunch                                                                                               ┃ion.rs:250│
-┃         ┃                                              Breakpoints             Search                                                             ┃          │
-┃         ┃                                               b/F9  breakpoint        /  search                                                         ┃          │
-┃         ┃                                               P     catch panic       ]  next match                                                     ┃          │
-┃         ┃                                                                       [  previous match                                                 ┃──────────┘
-┃         ┃                                                                                                                                         ┃──────────┐
-┃         ┃                                                                      Commands                                                           ┃ain.rs:206│
-┃         ┃                                                                       :mouse on|off                            mouse capture            ┃          │
-┃         ┃                                                                       :layout wide|medium|compact|narrow|auto  arrange the panes        ┃          │
-┃         ┃                                                                       :expand <path>                           open a value in Variables┃          │
-┗━━━━━━━━━┃                                                                                                                                         ┃──────────┘
-┌ 5 Breakp┃Every REPL command works after ':' (:help <command>)                                                                                     ┃──────────┐
-│    id  l┃Shift-drag selects text while the mouse is on                                                                                            ┃and librar│
-│▶ ●  1  m┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛one: help │
-│                                                   ││                                                    ││locals        show the selected frame's arguments a│
-│  catch panic: off                                 ││                                                    ││print         show a local or static, or a field, e│
-│                                                   ││                                                    ││expand_value  expand a value's children by handle  │
-│                                                   ││                                                    ││globals       list the main executable's statics an│
+┃        ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓         │
+┃        ┃Source                Run                     Navigate                Other                                                                ┃         │
+┃        ┃ j/k   move            c/F5       continue     Tab    next pane        :       command                                                     ┃         │
+┃        ┃ .     back to stop    n/F10      next         S-Tab  previous pane    ?       help                                                        ┃         │
+┃        ┃ b/F9  breakpoint      s/F11      step         1-7    jump to pane     Esc     back out                                                    ┃         │
+┃        ┃                       f/S-F11    finish       z      zoom pane        Ctrl-L  redraw                                                      ┃         │
+┃        ┃                       i          stepi        u      caller frame     Ctrl-Z  suspend                                                     ┃─────────┘
+┃        ┃                       Ctrl-C/F6  interrupt    d      callee frame     q       quit                                                        ┃─────────┐
+┃        ┃                       r          relaunch                                                                                                 ┃in.rs:206│
+┃        ┃                                              Breakpoints             Search                                                               ┃on.rs:250│
+┃        ┃                                               b/F9  breakpoint        /  search                                                           ┃         │
+┃        ┃                                               P     catch panic       ]  next match                                                       ┃         │
+┃        ┃                                                                       [  previous match                                                   ┃         │
+┃        ┃                                                                                                                                           ┃─────────┘
+┃        ┃                                                                      Commands                                                             ┃─────────┐
+┃        ┃                                                                       :mouse on|off                            mouse capture              ┃in.rs:206│
+┃        ┃                                                                       :layout wide|medium|compact|narrow|auto  arrange the panes          ┃         │
+┃        ┃                                                                       :expand <path>                           open a value in Variables  ┃         │
+┃        ┃                                                                       :watch <path>                            watch a value at every stop┃         │
+┗━━━━━━━━┃                                                                       :unwatch <n>                             remove a watch             ┃─────────┘
+┌ 5 Break┃                                                                                                                                           ┃─────────┐
+│    id  ┃Every REPL command works after ':' (:help <command>)                                                                                       ┃guments a│
+│▶ ●  1  ┃Shift-drag selects text while the mouse is on                                                                                              ┃ field, e│
+│        ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛ handle  │
+│  catch panic: off                                 ││                                                    ││globals       list the main executable's statics an│
 │                                                   ││                                                    ││mouse         turn mouse capture on or off         │
 │                                                   ││                                                    ││layout        fix the layout class, or follow the t│
 │                                                   ││                                                    ││expand        open a value in Variables by path and│
+│                                                   ││                                                    ││watch         watch a value at every stop, at the t│
+│                                                   ││                                                    ││unwatch       remove a watch by its number         │
 └───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
 
  ↑↓ scroll  Esc back out  q quit

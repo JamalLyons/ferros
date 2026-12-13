@@ -84,7 +84,7 @@ Later, not first release: registers and memory panes, disassembly, watch express
 | # | Pane | Shows | Source of data |
 |---|---|---|---|
 | 1 | **Source** | File of the selected frame, line numbers, breakpoint gutter, current line `▶`, cursor line `›` | `StopDetails.position`, `StackFrame.location`, file read from disk |
-| 2 | **Variables** | Arguments and locals of the selected frame as a lazy tree; later a Watch section | `FrameNodes` (stamped), `ExpandValue` pages |
+| 2 | **Variables** | Arguments and locals of the selected frame as a lazy tree, under a Watch section (#850) | `FrameNodes` (stamped), `ExpandValue` pages |
 | 3 | **Stack** | Frames of the selected thread; inlined frames marked; runtime frames folded | `StackTrace { thread, limit }` |
 | 4 | **Threads** | Every thread, index, id, top user frame, why it stopped | `Threads`, `StackTrace { limit: 8 }` per visible row |
 | 5 | **Breakpoints** | id, glyph, location, condition or log message, hits, pending reason; catch panic state | `Breakpoints`, `BreakOnPanic`, `BreakpointChanged` |
@@ -363,7 +363,7 @@ On by default (`--no-mouse` and a config key turn it off). Click focuses a pane 
 - Every REPL command and alias works, with the same syntax, errors and help text (`:help break` shows the same page). Nothing in the REPL is lost, and nothing has to be documented twice.
 - Resuming commands typed at `:` (`:c`, `:next`) behave exactly like their keys: they return at once and the stop arrives as an event (the `resume_mode` path `ferros rpc` uses).
 - Commands the TUI owns get TUI-native behavior: `:quit`, `:detach`, `:frame N`, `:thread N` update the panes; `:help` with no argument opens the help overlay plus the command list.
-- New TUI-only commands are few and listed in `:help`: `:mouse on|off`, `:layout wide|compact|narrow|auto`, `:expand <path>` (#779), later `:watch <path>`.
+- New TUI-only commands are few and listed in `:help`: `:mouse on|off`, `:layout wide|compact|narrow|auto`, `:expand <path>` (#779), `:watch <path>` and `:unwatch <n>` (#850).
 
 A command palette (`Ctrl-P`, fuzzy over commands and actions) is not in the first release; `:` with completion covers the same need with less surface.
 
@@ -585,7 +585,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 
 | Feature | Readiness |
 |---|---|
-| Watch expressions (a Watch section in Variables, `:watch <path>`, kept across stops) | ready (`EvaluateNode`) |
+| Watch expressions (a Watch section in Variables, `:watch <path>`, kept across stops) | done (#850) |
 | Registers pane (frame registers for caller frames) | ready (`ThreadRegisters`, `FrameRegisters`) |
 | Memory pane (hex view at an address or a value's pointer) | ready (`read_memory`) |
 | Statics/globals section | ready (`StaticNodes`) |

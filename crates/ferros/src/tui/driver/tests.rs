@@ -85,6 +85,7 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::Breakpoints(_) => "breakpoints",
         Update::BreakOnPanic(_) => "break-on-panic",
         Update::Frame { .. } => "frame",
+        Update::Watches { .. } => "watches",
         Update::Stack { .. } => "stack",
         Update::ThreadFrames { .. } => "thread-frames",
         Update::Children { .. } => "children",

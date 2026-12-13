@@ -27,7 +27,7 @@
 //! history and completion: [`super::cmdline`]): it takes every key but `Ctrl-C`, `Ctrl-L` and
 //! `Ctrl-Z`; `Enter` sends the line to the driver as [`Cmd::RunCommand`], whose text the
 //! Console pane shows, and `Esc` cancels it. `:quit` quits at once, without `q`'s question. The commands the TUI
-//! adds (`:mouse`, `:layout`, `:expand`, and `:help` with no argument or of one of those) run
+//! adds (`:mouse`, `:layout`, `:expand`, `:watch`, `:unwatch`, and `:help` with no argument or of one of those) run
 //! here instead ([`super::commands`]); their text and errors go to the Console as a driver's
 //! would. A failed command's
 //! error is also shown on the message line, for [`ERROR_SHOWN`] or until the next key
@@ -57,12 +57,13 @@
 //! A lost program ([`Update::Lost`]) opens a modal that takes every key (`lost.rs`).
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
-//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `lost.rs` (the exited and lost-program states).
+//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `lost.rs` (the exited and lost-program states).
 
 mod lost;
 mod model;
 mod render;
 mod run_keys;
+mod values;
 
 use std::time::{Duration, Instant};
 
@@ -593,6 +594,7 @@ impl AppState
                 }
                 Vec::new()
             }
+            KeyOutcome::Watch(path) => self.watch(&path),
         }
     }
 
@@ -789,6 +791,9 @@ impl AppState
             }
             TuiLine::Layout(None) => console.output = format!("layout: {}\n", self.layout_text()),
             TuiLine::Expand(path) => return self.expand(&path, console),
+            TuiLine::Watch(None) => console.output = self.model.watches.listing(),
+            TuiLine::Watch(Some(path)) => return self.watch(&path),
+            TuiLine::Unwatch(n) => return self.unwatch(n, console),
             TuiLine::HelpOverlay => {
                 self.help = Some(HelpOverlay::with_commands(self.focus));
                 console.output = tui_commands::command_list();
@@ -805,20 +810,6 @@ impl AppState
             LayoutChoice::Auto => format!("auto ({})", self.layout.class().name()),
             LayoutChoice::Fixed(class) => class.name().to_owned(),
         }
-    }
-
-    /// `:expand <path>`: Variables opens the values on the way and selects it, focused.
-    fn expand(&mut self, path: &str, console: &mut ConsoleText) -> Vec<Cmd>
-    {
-        if self.model.run != RunState::Stopped {
-            console.error = Some("the program is not stopped: values are read at a stop".to_owned());
-            return Vec::new();
-        }
-        self.panes.get_mut(PaneId::Variables).expand_path(path);
-        self.focus = PaneId::Variables;
-        // The walk starts at once with the pages already loaded; `update` asks for the rest
-        // (`wants`).
-        Vec::new()
     }
 
     /// `P`: turn catch panic the other way. Before the first stop and after the program
@@ -875,7 +866,7 @@ impl AppState
             Update::Stopped(_) => &[Source, Variables, Stack, Threads, Breakpoints],
             // A read of another frame also moves the Source and Stack selection.
             Update::Frame { index, .. } if *index != self.model.selected_frame => &[Source, Variables, Stack],
-            Update::Frame { .. } | Update::Children { .. } => &[Variables],
+            Update::Frame { .. } | Update::Children { .. } | Update::Watches { .. } => &[Variables],
             Update::Stack { .. } => &[Stack],
             Update::ThreadFrames { .. } => &[Threads],
             Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
@@ -942,6 +933,7 @@ impl AppState
                 index,
                 nodes,
             } => self.model.frame_read(stop_generation, index, nodes),
+            Update::Watches { stop_generation, values } => self.model.watches_read(stop_generation, values),
             Update::Stack {
                 stop_generation, frames, ..
             } => self.model.frames_read(stop_generation, frames),

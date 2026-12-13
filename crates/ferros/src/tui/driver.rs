@@ -17,13 +17,18 @@
 //! - a stop becomes one [`Update::Stopped`] with a [`StopSnapshot`] read with stamped reads
 //!   right after it (status, stop details, the selected thread's stack up to
 //!   [`STACK_LIMIT`] frames, the selected frame's top-level nodes, breakpoints, catch
-//!   panic, threads).
+//!   panic, threads, and the watch expressions evaluated in the selected frame).
 //!   [`Cmd::MoreFrames`] reads another [`STACK_LIMIT`] frames and answers with
 //!   [`Update::Stack`]. [`Cmd::ThreadFrames`] reads the top [`THREAD_FRAME_LIMIT`] frames of
 //!   the threads the Threads pane shows and answers with [`Update::ThreadFrames`].
 //!
+//! The driver keeps the watch list [`Cmd::SetWatches`] last sent (`super::watch`). A watch
+//! that cannot be evaluated is a value with its error, never a failed snapshot. Selecting
+//! another frame sends [`Update::Watches`] after [`Update::Frame`] when there are watches, and
+//! a new list sent at a stop is answered with its values.
+//!
 //! Every per-stop read ([`Update::Stopped`], [`Update::Stack`], [`Update::ThreadFrames`],
-//! [`Update::Frame`], [`Update::Children`]) carries
+//! [`Update::Frame`], [`Update::Watches`], [`Update::Children`]) carries
 //! the `stop_generation` it was read in, so the UI drops one that belongs to an earlier stop.
 //!
 //! Startup commands (`ferros launch --tui -c <line>`) run on the driver thread, as the
@@ -58,6 +63,7 @@ use ferros_utils::debug;
 
 use super::gutter;
 use super::msg::{Cmd, Msg, StopSnapshot, Update};
+use super::watch::WatchValue;
 use crate::repl::jobs::NoJobControl;
 use crate::repl::{self, Ctx, Debugger, OutputFormat, Ran};
 
@@ -141,6 +147,7 @@ impl Driver
             stack_limit: STACK_LIMIT,
             console_stop: false,
             released: None,
+            watches: Vec::new(),
         };
         let handle = thread::Builder::new()
             .name("ferros-tui-driver".to_owned())
@@ -229,6 +236,8 @@ struct Serve
     console_stop: bool,
     /// A `:detach` released the process; [`release`](Self::release) reports it.
     released: Option<Quit>,
+    /// The watch expressions, as [`Cmd::SetWatches`] last sent them.
+    watches: Vec<String>,
 }
 
 impl Serve
@@ -393,6 +402,7 @@ impl Serve
         let images = controller.images().unwrap_or_default();
         self.thread = thread;
         self.frame = selected_frame;
+        let watches = self.watch_values(stop_generation);
         Ok(StopSnapshot {
             stop_generation,
             status,
@@ -406,6 +416,57 @@ impl Serve
             threads,
             selected_thread: thread,
             images,
+            watches,
+        })
+    }
+
+    /// Evaluate every watch in the selected thread and frame for stop `stop_generation`. A
+    /// watch that does not parse, names nothing, cannot be read, or was read in another stop
+    /// gets its error; the others are read as usual.
+    fn watch_values(&self, stop_generation: u64) -> Vec<WatchValue>
+    {
+        let controller = &self.debugger.controller;
+        self.watches
+            .iter()
+            .map(|expr| {
+                let value = match (self.thread, Path::parse(expr)) {
+                    (None, _) => Err("no thread is selected".to_owned()),
+                    (_, Err(error)) => Err(error.to_string()),
+                    (Some(thread), Ok(path)) => match controller.evaluate_node_stamped(thread, self.frame, path) {
+                        Ok(read) if read.stop_generation != stop_generation => {
+                            Err("read in another stop: the program moved on".to_owned())
+                        }
+                        Ok(read) => match read.value {
+                            NodeEvaluation::Value(node) => Ok(node),
+                            NodeEvaluation::NotFound => Err(format!("no variable '{expr}' in this frame")),
+                            NodeEvaluation::Invalid(error) => Err(error.to_string()),
+                        },
+                        Err(error) => Err(error.to_string()),
+                    },
+                };
+                WatchValue {
+                    expr: expr.clone(),
+                    value,
+                }
+            })
+            .collect()
+    }
+
+    /// The watches' values in the selected frame as an update, when there are watches and
+    /// the program is stopped.
+    fn watches_update(&self) -> Option<Update>
+    {
+        if self.watches.is_empty() {
+            return None;
+        }
+        let status = self.debugger.controller.status().ok()?;
+        if status.state != SessionState::Stopped || status.running {
+            return None;
+        }
+        let values = self.watch_values(status.stop_generation);
+        Some(Update::Watches {
+            stop_generation: status.stop_generation,
+            values,
         })
     }
 
@@ -421,6 +482,11 @@ impl Serve
             Cmd::CodeLines { file, start, end } => vec![gutter::code_lines(controller, &file, start, end)],
             Cmd::RunCommand(line) => self.run_command(&line),
             Cmd::Relaunch => self.relaunch(),
+            Cmd::SelectFrame(index) => self.select_frame(index),
+            Cmd::SetWatches(watches) => {
+                self.watches = watches;
+                self.watches_update().into_iter().collect()
+            }
             cmd => self.serve_one(cmd).into_iter().collect(),
         }
     }
@@ -444,7 +510,6 @@ impl Serve
                     .err()
                     .map(|error| Update::Message(format!("cannot interrupt: {error}")))
             }
-            Cmd::SelectFrame(index) => Some(self.select_frame(index)),
             Cmd::MoreFrames => Some(self.more_frames()),
             Cmd::SelectThread(thread) => match self.debugger.controller.select_thread(thread) {
                 // A new thread has its own stack and locals: send them as one snapshot of
@@ -483,7 +548,13 @@ impl Serve
                 )
             }
             // `Quit` ends the loop; the gutter's commands and `:` lines are served by `serve`.
-            Cmd::Quit | Cmd::Relaunch | Cmd::ToggleBreakpoint { .. } | Cmd::CodeLines { .. } | Cmd::RunCommand(_) => None,
+            Cmd::Quit
+            | Cmd::Relaunch
+            | Cmd::SelectFrame(_)
+            | Cmd::SetWatches(_)
+            | Cmd::ToggleBreakpoint { .. }
+            | Cmd::CodeLines { .. }
+            | Cmd::RunCommand(_) => None,
         }
     }
 
@@ -568,10 +639,12 @@ impl Serve
         Update::ThreadFrames { stop_generation, frames }
     }
 
-    fn select_frame(&mut self, index: usize) -> Update
+    /// Select frame `index` of the selected thread and read its values; the watches follow
+    /// the frame ([`Update::Watches`] after [`Update::Frame`], when there are watches).
+    fn select_frame(&mut self, index: usize) -> Vec<Update>
     {
         let Some(thread) = self.thread else {
-            return Update::Message("no thread is selected".to_owned());
+            return vec![Update::Message("no thread is selected".to_owned())];
         };
         let controller = &self.debugger.controller;
         let read = controller
@@ -580,13 +653,14 @@ impl Serve
         match read {
             Ok(read) => {
                 self.frame = index;
-                Update::Frame {
+                let frame = Update::Frame {
                     stop_generation: read.stop_generation,
                     index,
                     nodes: read.value,
-                }
+                };
+                std::iter::once(frame).chain(self.watches_update()).collect()
             }
-            Err(error) => Update::Message(format!("cannot select frame {index}: {error}")),
+            Err(error) => vec![Update::Message(format!("cannot select frame {index}: {error}"))],
         }
     }
 

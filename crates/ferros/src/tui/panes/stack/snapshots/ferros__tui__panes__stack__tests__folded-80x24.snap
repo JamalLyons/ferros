@@ -18,7 +18,7 @@ expression: shown
 ┌ 2 Variables ─────────────────────────┐┌ [3 Stack] 4 Thr• 5 Bp• 6 Out 7 Con ──┐
 │  maybe_len  2                        ││▶ 0  dx_demo::main         main.rs:206│
 │  weight     40                       ││  ┄  6 runtime frames (Enter)         │
-│                                      ││  7  _pthread_start                   │
+│▸ Statics                             ││  7  _pthread_start                   │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │

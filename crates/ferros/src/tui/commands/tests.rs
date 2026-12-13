@@ -67,6 +67,9 @@ fn no_tui_command_shadows_a_repl_command_and_each_is_listed()
         parse("memory", "text"),
         Some(Ok(TuiLine::Memory(MemoryTarget::Path("text".to_owned()))))
     );
+    // `x`, the REPL's alias, opens the pane too, as `:help` says.
+    assert_eq!(parse("x", "0x1000 32"), None);
+    assert_eq!(parse("x", "0x1000"), Some(Ok(TuiLine::Memory(MemoryTarget::Address(0x1000)))));
     assert_eq!(OVERLAY.len(), COMMANDS.len());
     for (help, command) in OVERLAY.iter().zip(COMMANDS) {
         assert!(help.keys.starts_with(&format!(":{} ", command.name)), "{help:?}");

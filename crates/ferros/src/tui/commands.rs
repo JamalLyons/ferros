@@ -140,10 +140,12 @@ pub enum MemoryTarget
     Path(String),
 }
 
-/// The command named `name`, if the TUI owns it.
+/// The command named `name`, if the TUI owns it. `x`, the REPL's alias of `memory`, names
+/// the TUI's `memory` too.
 #[must_use]
 pub fn find(name: &str) -> Option<&'static TuiCommand>
 {
+    let name = if name == "x" { "memory" } else { name };
     COMMANDS.iter().find(|command| command.name == name)
 }
 

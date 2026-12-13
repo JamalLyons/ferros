@@ -55,20 +55,15 @@ pub const COMMANDS: &[TuiCommand] = &[
     TuiCommand {
         name: "watch",
         summary: "watch a value at every stop, at the top of Variables",
-        help: "watch [<path>]
-
-Add <path> to the Watch section at the top of the Variables pane. Every watch is                evaluated in the selected \
-               frame at each stop and kept across stops and relaunches; it opens like a                local. A path is \
-               what print takes: counter, order.items[0], (*boxed).0. A watch that cannot be                evaluated \
-               shows why. w on a Variables row watches it. Without an argument, list the watches with their                \
-               numbers.",
+        help: "watch [<path>]\n\nAdd <path> to the Watch section at the top of the Variables pane. Every watch is \
+               evaluated in the selected frame at each stop and kept across stops and relaunches; it opens like a local. A \
+               path is what print takes: counter, order.items[0], (*boxed).0. A watch that cannot be evaluated shows why. \
+               w on a Variables row watches it. Without an argument, list the watches with their numbers.",
     },
     TuiCommand {
         name: "unwatch",
         summary: "remove a watch by its number",
-        help: "unwatch <n>
-
-Remove the nth watch, as watch with no argument numbers them (the first is 1).",
+        help: "unwatch <n>\n\nRemove the nth watch, as watch with no argument numbers them (the first is 1).",
     },
 ];
 

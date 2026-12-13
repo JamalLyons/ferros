@@ -77,13 +77,13 @@ macOS only lets a program debug another one if it is signed with a debugger enti
 
 ## Terminal UI
 
-`--tui` opens a full-screen debugger in the terminal: source with breakpoint marks, variables as a tree, the stack, threads, breakpoints, the program's output and a console, laid out to fit the terminal from 60×16 up.
+`--tui` opens a full-screen debugger in the terminal: source with breakpoint marks, variables as a tree with watch expressions and statics, the stack, named threads, breakpoints, the program's output in its own colors and a console, laid out to fit the terminal from 60×16 up. Registers, memory and loaded images are one key away (`8`, `9`, `0`).
 
 ```bash
 cargo run -p ferros -- launch --tui target/debug/ferros-fixture-nested_calls
 ```
 
-`c` continues, `n` `s` `f` step over, into and out, `b` toggles a breakpoint on the cursor line, `?` lists every key, and `:` runs any prompt command (`:break level_a`, `:print x`). The mouse works too; `NO_COLOR`, `--color` and `--ascii` adapt it to your terminal. The [Terminal UI guide](./docs/guide/tui.mdx) covers every key and command.
+`c` continues, `n` `s` `f` step over, into and out, `b` toggles a breakpoint on the cursor line, `o` finds a file or function, `H` lists past stops, `?` lists every key, and `:` runs any prompt command (`:break level_a`, `:print x`). The mouse works too; `NO_COLOR`, `--color` and `--ascii` adapt it to your terminal, and `~/.config/ferros/tui.toml` rebinds keys and recolors it. The [Terminal UI guide](./docs/guide/tui.mdx) covers every key and command.
 
 ## Using Ferros from editors and scripts
 
@@ -121,7 +121,7 @@ Ferros is early and under active development. Everything listed as working below
 | 2 | Inspecting values: frames, locals, `print`, statics, pretty-printers | Done |
 | 3 | A shared session controller, JSON and JSON-RPC output, the DAP server, conditional and panic breakpoints | Done |
 | 3.6 | A second round of real-world use to find rough edges before the TUI | Done ([#758](https://github.com/JamalLyons/ferros/issues/758)) |
-| TUI | The terminal UI (`--tui`) | First release in progress ([#803](https://github.com/JamalLyons/ferros/issues/803)) |
+| TUI | The terminal UI (`--tui`) | First release done ([#803](https://github.com/JamalLyons/ferros/issues/803)); second release in progress ([#845](https://github.com/JamalLyons/ferros/issues/845)) |
 | 4 | Async debugging | Planned |
 
 Progress across all phases is tracked in [#41](https://github.com/JamalLyons/ferros/issues/41).

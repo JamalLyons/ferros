@@ -1,6 +1,6 @@
 //! The commands the TUI adds to the REPL's (`docs/design/tui.md`, "Command line and
 //! Console"): `:mouse on|off`, `:layout wide|medium|compact|narrow|auto`, `:expand <path>`,
-//! `:watch <path>`, `:unwatch <n>`, `:config path|reload`, and `:help` with no argument, which opens the help overlay with the command list.
+//! `:watch <path>`, `:unwatch <n>`, `:memory <address or path>`, `:config path|reload`, and `:help` with no argument, which opens the help overlay with the command list.
 //!
 //! A `:` line is looked up here first ([`parse`]); only a line this table does not own goes
 //! to the driver and the REPL's registry. `:help <name>` of a command here shows its
@@ -66,6 +66,15 @@ pub const COMMANDS: &[TuiCommand] = &[
         help: "unwatch <n>\n\nRemove the nth watch, as watch with no argument numbers them (the first is 1).",
     },
     TuiCommand {
+        name: "memory",
+        summary: "show memory at an address, or where a value points, in the Memory pane",
+        help: "memory <address or path>\n\nShow memory in the Memory pane (9) and focus it: at <address> (decimal or 0x \
+               hex), or at what the value at <path> points to (a pointer's or a reference's target, a slice's or a &str's \
+               data). m on a Variables row does the same. In the pane, j/k scroll, g goes to another address and Home goes \
+               back. Rows that cannot be read show ??. memory <address> <len> prints a hexdump in the Console, as in the \
+               REPL.",
+    },
+    TuiCommand {
         name: "config",
         summary: "show where the config file is, or read it again",
         help: "config [path|reload]\n\npath (the default) shows where the config file is: \
@@ -99,6 +108,10 @@ pub const OVERLAY: &[Help] = &[
         action: "remove a watch",
     },
     Help {
+        keys: ":memory <address>",
+        action: "show memory in pane 9",
+    },
+    Help {
         keys: ":config path|reload",
         action: "the config file",
     },
@@ -121,6 +134,8 @@ pub enum TuiLine
     Watch(Option<String>),
     /// `:unwatch <n>`, 1-based.
     Unwatch(usize),
+    /// `:memory <address or path>`.
+    Memory(MemoryTarget),
     /// `:config` or `:config path`: where the config file is.
     ConfigPath,
     /// `:config reload`: read the config file again.
@@ -131,10 +146,22 @@ pub enum TuiLine
     Help(&'static TuiCommand),
 }
 
-/// The command named `name`, if the TUI owns it.
+/// Where `:memory` shows memory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryTarget
+{
+    /// An address typed in.
+    Address(u64),
+    /// What the value at this path points to.
+    Path(String),
+}
+
+/// The command named `name`, if the TUI owns it. `x`, the REPL's alias of `memory`, names
+/// the TUI's `memory` too.
 #[must_use]
 pub fn find(name: &str) -> Option<&'static TuiCommand>
 {
+    let name = if name == "x" { "memory" } else { name };
     COMMANDS.iter().find(|command| command.name == name)
 }
 
@@ -155,6 +182,10 @@ pub fn parse(name: &str, args: &str) -> Option<Result<TuiLine, String>>
         };
     }
     let command = find(name)?;
+    if command.name == "memory" && is_hexdump(args) {
+        // `memory <address> <len>`: the REPL's hexdump, in the Console.
+        return None;
+    }
     Some(match (command.name, args) {
         ("mouse", "") => Ok(TuiLine::Mouse(None)),
         ("mouse", "on") => Ok(TuiLine::Mouse(Some(true))),
@@ -174,6 +205,11 @@ pub fn parse(name: &str, args: &str) -> Option<Result<TuiLine, String>>
             .filter(|&n| n > 0)
             .map(TuiLine::Unwatch)
             .ok_or_else(|| "usage: unwatch <n> (watch lists the numbers)".to_owned()),
+        ("memory", "") => Err("usage: memory <address or path>".to_owned()),
+        ("memory", target) => Ok(TuiLine::Memory(match repl::commands::parse_address(target) {
+            Ok(address) => MemoryTarget::Address(address.raw()),
+            Err(_) => MemoryTarget::Path(target.to_owned()),
+        })),
         ("config", "" | "path") => Ok(TuiLine::ConfigPath),
         ("config", "reload") => Ok(TuiLine::ConfigReload),
         ("config", _) => Err("usage: config path|reload".to_owned()),
@@ -181,12 +217,25 @@ pub fn parse(name: &str, args: &str) -> Option<Result<TuiLine, String>>
     })
 }
 
-/// [`COMMANDS`] as entries of the REPL's `help` list.
+/// Whether `args` are the REPL `memory`'s `<address> <len>`: two numbers.
+fn is_hexdump(args: &str) -> bool
+{
+    let words: Vec<&str> = args.split_whitespace().collect();
+    matches!(words.as_slice(), [address, len]
+        if repl::commands::parse_address(address).is_ok() && repl::commands::parse_number(len).is_ok())
+}
+
+/// The commands of [`COMMANDS`] that take a REPL command's name: `memory` opens the Memory
+/// pane, and only `memory <address> <len>` still reaches the REPL's hexdump.
+pub const SHADOWED: &[&str] = &["memory"];
+
+/// [`COMMANDS`] the REPL does not have, as entries of the REPL's `help` list.
 #[must_use]
 pub fn help_entries() -> Vec<HelpEntry>
 {
     COMMANDS
         .iter()
+        .filter(|command| !SHADOWED.contains(&command.name))
         .map(|command| HelpEntry {
             name: command.name.to_owned(),
             aliases: Vec::new(),
@@ -197,7 +246,8 @@ pub fn help_entries() -> Vec<HelpEntry>
 }
 
 /// The Console text of `:help` with no argument: the REPL's command list with these
-/// commands after it, as the REPL prints it.
+/// commands after it, as the REPL prints it. A [`SHADOWED`] command keeps the REPL's place and
+/// aliases with the TUI's summary.
 #[must_use]
 pub fn command_list() -> String
 {
@@ -208,7 +258,7 @@ pub fn command_list() -> String
             HelpEntry {
                 name: names[0].to_owned(),
                 aliases: names[1..].iter().map(|&alias| alias.to_owned()).collect(),
-                summary: command.summary().to_owned(),
+                summary: find(names[0]).map_or_else(|| command.summary(), |tui| tui.summary).to_owned(),
                 help: None,
             }
         })

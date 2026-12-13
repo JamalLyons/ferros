@@ -67,6 +67,18 @@ impl CommandLine
         Self::default()
     }
 
+    /// A line that starts with `text`, the cursor at its end (`g` in Memory opens
+    /// `:memory `).
+    #[must_use]
+    pub fn with_text(text: &str) -> Self
+    {
+        Self {
+            text: text.to_owned(),
+            cursor: text.len(),
+            ..Self::default()
+        }
+    }
+
     /// The text typed so far.
     #[must_use]
     pub fn text(&self) -> &str
@@ -241,14 +253,20 @@ impl CommandLine
 }
 
 /// Every command name and alias of the REPL registry, then every command the TUI adds
-/// ([`super::commands::COMMANDS`]), that starts with `prefix`, in `help` order.
+/// ([`super::commands::COMMANDS`]) but the [`SHADOWED`](super::commands::SHADOWED) ones, that
+/// starts with `prefix`, in `help` order.
 #[must_use]
 pub fn command_names(prefix: &str) -> Vec<&'static str>
 {
     commands::COMMANDS
         .iter()
         .flat_map(|command| command.names().iter().copied())
-        .chain(super::commands::COMMANDS.iter().map(|command| command.name))
+        .chain(
+            super::commands::COMMANDS
+                .iter()
+                .map(|command| command.name)
+                .filter(|name| !super::commands::SHADOWED.contains(name)),
+        )
         .filter(|name| name.starts_with(prefix))
         .collect()
 }

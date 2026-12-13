@@ -29,7 +29,7 @@
 //! history and completion: [`super::cmdline`]): it takes every key but `Ctrl-C`, `Ctrl-L` and
 //! `Ctrl-Z`; `Enter` sends the line to the driver as [`Cmd::RunCommand`], whose text the
 //! Console pane shows, and `Esc` cancels it. `:quit` quits at once, without `q`'s question. The commands the TUI
-//! adds (`:mouse`, `:layout`, `:expand`, `:watch`, `:unwatch`, and `:help` with no argument or of one of those) run
+//! adds (`:mouse`, `:layout`, `:expand`, `:watch`, `:unwatch`, `:memory <address or path>`, and `:help` with no argument or of one of those) run
 //! here instead ([`super::commands`]); their text and errors go to the Console as a driver's
 //! would. A failed command's
 //! error is also shown on the message line, for [`ERROR_SHOWN`] or until the next key
@@ -59,15 +59,17 @@
 //! A lost program ([`Update::Lost`]) opens a modal that takes every key (`lost.rs`).
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
-//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help and stop history overlays' keys and wheel), `config.rs` (reading and applying `tui.toml`).
+//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `memory.rs` (`:memory`, `m`), `search_keys.rs` (the `/` line, `]` and `[`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help and stop history overlays' keys and wheel), `config.rs` (reading and applying `tui.toml`).
 
 mod config;
 pub use self::config::ConfigSource;
 mod lost;
+mod memory;
 mod model;
 mod overlays;
 mod render;
 mod run_keys;
+mod search_keys;
 mod values;
 
 use std::time::{Duration, Instant};
@@ -90,13 +92,14 @@ use super::msg::{Cmd, ConsoleText, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::breakpoints::BreakpointsPane;
 use super::panes::console::ConsolePane;
+use super::panes::memory::MemoryPane;
 use super::panes::output::OutputPane;
 use super::panes::source::SourcePane;
 use super::panes::stack::StackPane;
 use super::panes::threads::ThreadsPane;
 use super::panes::variables::Variables;
 use super::panic_strip;
-use super::search::{self, Direction, Query};
+use super::search::{Direction, Query};
 use super::signals::Signal;
 use super::statusbar::{Activity, SignalNames, no_signal_names};
 use super::theme::{Role, Theme};
@@ -265,6 +268,7 @@ impl AppState
             panes: Panes::placeholders()
                 .with(Box::new(BreakpointsPane::new()))
                 .with(Box::new(ConsolePane::new()))
+                .with(Box::new(MemoryPane::new()))
                 .with(Box::new(OutputPane::new()))
                 .with(Box::new(SourcePane::new()))
                 .with(Box::new(StackPane::new()))
@@ -597,6 +601,12 @@ impl AppState
                 Vec::new()
             }
             KeyOutcome::Watch(path) => self.watch(&path),
+            KeyOutcome::Memory(path) => self.memory_of(path),
+            KeyOutcome::Prompt(text) => {
+                self.flow.redraw = true;
+                self.command_line = Some(CommandLine::with_text(text));
+                Vec::new()
+            }
         }
     }
 
@@ -669,85 +679,6 @@ impl AppState
         Vec::new()
     }
 
-    /// A key while the `/` line is open: edit it, search (`Enter`) or close it (`Esc`).
-    fn search_key(&mut self, key: KeyEvent) -> Vec<Cmd>
-    {
-        self.flow.redraw = true;
-        let Some(line) = self.search_line.as_mut() else {
-            return Vec::new();
-        };
-        match key.code {
-            KeyCode::Esc => self.search_line = None,
-            KeyCode::Backspace if line.is_empty() => self.search_line = None,
-            KeyCode::Backspace => {
-                line.pop();
-            }
-            KeyCode::Enter => {
-                let line = self.search_line.take().unwrap_or_default();
-                let query = Query::new(&line);
-                if query.is_empty() {
-                    return Vec::new();
-                }
-                self.search = Some(Search {
-                    pane: self.focus,
-                    query,
-                    last: None,
-                });
-                return self.next_match(Direction::Forward);
-            }
-            KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => line.push(c),
-            _ => {}
-        }
-        Vec::new()
-    }
-
-    /// `]` or `[` (and `Enter` on the `/` line): move the focused pane to the next or previous
-    /// match of the search, wrapping around its rows, and say where it is.
-    fn next_match(&mut self, direction: Direction) -> Vec<Cmd>
-    {
-        let Some(search) = self.search.as_mut() else {
-            self.message = Some(Message::info(NO_SEARCH));
-            return Vec::new();
-        };
-        if search.pane != self.focus {
-            // The search follows focus: `]` searches the pane now focused.
-            search.pane = self.focus;
-            search.last = None;
-        }
-        let Some(pane) = self.panes.get(self.focus).searchable() else {
-            self.message = Some(Message::info(format!("nothing to search in {}", self.focus.title())));
-            return Vec::new();
-        };
-        let rows = pane.search_rows(&self.model);
-        let from = search.last.or_else(|| pane.search_origin(&self.model));
-        let Some(found) = search::find(&rows, &search.query, from, direction) else {
-            self.message = Some(Message::info(format!("no match for /{}", search.query.text())));
-            return Vec::new();
-        };
-        search.last = Some(found.row);
-        let position = format!("{}/{}", found.index, found.total);
-        self.message = Some(if found.wrapped {
-            Message {
-                text: format!("{SEARCH_WRAPPED}  {position}"),
-                role: Role::Warning,
-            }
-        } else {
-            Message::info(format!("/{}  {position}", search.query.text()))
-        });
-        if let Some(pane) = self.panes.get_mut(self.focus).searchable_mut() {
-            pane.reveal(found.row, &self.model);
-        }
-        Vec::new()
-    }
-
-    /// The user moved pane `id`: the next `]` or `[` there starts from where it now is.
-    fn moved(&mut self, id: PaneId)
-    {
-        if let Some(search) = self.search.as_mut().filter(|search| search.pane == id) {
-            search.last = None;
-        }
-    }
-
     /// Run a `:` line: `quit` (and its aliases) quits at once, a blank line does
     /// nothing, a command the TUI adds runs here ([`tui_commands::parse`]), and every other
     /// line goes to the driver.
@@ -797,6 +728,7 @@ impl AppState
             TuiLine::Watch(None) => console.output = self.model.watches.listing(),
             TuiLine::Watch(Some(path)) => return self.watch(&path),
             TuiLine::Unwatch(n) => return self.unwatch(n, console),
+            TuiLine::Memory(target) => return self.memory_line(target, console),
             TuiLine::HelpOverlay => {
                 self.help = Some(HelpOverlay::with_commands(self.focus));
                 console.output = tui_commands::command_list();
@@ -864,7 +796,7 @@ impl AppState
     /// Apply a driver report.
     fn engine(&mut self, update: Update)
     {
-        use PaneId::{Breakpoints, Console, Output, Source, Stack, Threads, Variables};
+        use PaneId::{Breakpoints, Console, Memory, Output, Source, Stack, Threads, Variables};
         self.answer_pending(&update);
         let panes: &[PaneId] = match &update {
             Update::Stopped(_) => &[Source, Variables, Stack, Threads, Breakpoints],
@@ -878,6 +810,7 @@ impl AppState
             Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
             Update::Console(_) => &[Console],
+            Update::Memory { .. } | Update::MemoryAddress { .. } => &[Memory],
             _ => &[],
         };
         let mut changed = false;
@@ -969,6 +902,10 @@ impl AppState
                 self.flow.quit = true;
                 false
             }
+            Update::MemoryAddress { path, address } => {
+                self.memory_shown(path, address);
+                true
+            }
             Update::Output(chunks) => {
                 self.model.output.push_output(&chunks);
                 true
@@ -986,7 +923,8 @@ impl AppState
             Update::Children { .. }
             | Update::StaticChildren { .. }
             | Update::ThreadFrames { .. }
-            | Update::CodeLines { .. } => false,
+            | Update::CodeLines { .. }
+            | Update::Memory { .. } => false,
         }
     }
 }

@@ -19,8 +19,8 @@ expression: screen
 ┃       ┃ b/F9  breakpoint        1-7    jump to pane     H       stop history    :expand <path>                           open a value in Variables  ┃────────┐
 ┃       ┃                         8/9/0  extra panes      Esc     back out        :watch <path>                            watch a value at every stop┃n.rs:206│
 ┃       ┃Run                      z      zoom pane        Ctrl-L  redraw          :unwatch <n>                             remove a watch             ┃n.rs:250│
-┃       ┃ c/F5       continue     u      caller frame     Ctrl-Z  suspend         :config path|reload                      the config file            ┃        │
-┃       ┃ n/F10      next         d      callee frame     q       quit                                                                                ┃        │
+┃       ┃ c/F5       continue     u      caller frame     Ctrl-Z  suspend         :memory <address>                        show memory in pane 9      ┃        │
+┃       ┃ n/F10      next         d      callee frame     q       quit            :config path|reload                      the config file            ┃        │
 ┃       ┃ s/F11      step                                                                                                                             ┃        │
 ┃       ┃ f/S-F11    finish      Breakpoints             Search                                                                                       ┃────────┘
 ┃       ┃ i          stepi        b/F9  breakpoint        /  search                                                                                   ┃────────┐

@@ -258,5 +258,5 @@ pub use self::types::SessionTask;
 pub use self::types::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, DEFAULT_MAX_QUEUED_OUTPUT_BYTES,
     DEFAULT_WAIT_SLICE, NamedThread, ReadRequest, Released, Request, Response, ResumeMode, Stamped, Status, StepEditPolicy,
-    Target,
+    Target, ThreadInfo,
 };

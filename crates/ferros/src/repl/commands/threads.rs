@@ -31,8 +31,8 @@ impl ReplCommand for Threads
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("threads", args)?;
-        let (threads, selected) = ctx.controller().named_threads()?;
-        Ok(ResponseData::ThreadsList(ThreadsList::named(&threads, selected)))
+        let (threads, selected) = ctx.controller().thread_infos()?;
+        Ok(ResponseData::ThreadsList(ThreadsList::with_infos(&threads, selected)))
     }
 }
 

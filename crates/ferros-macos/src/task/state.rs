@@ -103,13 +103,13 @@ impl MacOSBackend
             }
         }
         exception::wake_loop(self.exception_port);
-        if self.peeked.is_none()
+        if self.peeked.is_empty()
             && let Some(event) = self
                 .events_rx
                 .as_ref()
                 .and_then(|rx| rx.recv_timeout(EXCEPTION_REPLY_TIMEOUT).ok())
         {
-            self.peeked = Some(event);
+            self.peeked.push_back(event);
         }
         BackendError::StopPending
     }
@@ -118,7 +118,7 @@ impl MacOSBackend
     pub(super) fn try_next_event(&mut self) -> Option<LoopEvent>
     {
         self.peeked
-            .take()
+            .pop_front()
             .or_else(|| self.events_rx.as_ref().and_then(|rx| rx.try_recv().ok()))
     }
 

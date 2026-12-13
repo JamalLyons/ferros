@@ -92,6 +92,7 @@ mod statics;
 mod stepping;
 #[cfg(test)]
 mod tests;
+mod thread_stops;
 mod value_tree;
 mod variables;
 
@@ -102,6 +103,7 @@ use std::time::{Duration, Instant};
 pub use self::breakpoints::{BreakpointHit, HitCondition, LogicalBreakpoint, LogicalBreakpointId};
 pub use self::conditions::LogpointMessage;
 pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
+pub use self::thread_stops::ThreadStopReason;
 use crate::backend::{Backend, StopEvent};
 use crate::breakpoints::BreakpointStore;
 use crate::error::{DebuggerError, Result};

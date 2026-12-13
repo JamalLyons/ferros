@@ -50,6 +50,7 @@ mod stdio_capture;
 mod stepping;
 mod symbols;
 mod threads_names;
+mod threads_stops;
 mod tui;
 mod types;
 mod universal_images;

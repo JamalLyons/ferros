@@ -116,6 +116,9 @@ pub enum BackendCall
         /// Thread identifier.
         thread: u64,
     },
+    /// [`Backend::pending_stops`](crate::backend::Backend::pending_stops). Traces
+    /// recorded before this call existed have none; replay then answers no events.
+    PendingStops,
     /// [`Backend::read_registers`](crate::backend::Backend::read_registers).
     ReadRegisters
     {
@@ -184,6 +187,8 @@ pub enum BackendOutcome
     Threads(Vec<u64>),
     /// Optional thread name returned by `thread_name`.
     ThreadName(Option<String>),
+    /// Queued stop events returned by `pending_stops`.
+    PendingStops(Vec<TraceStopEvent>),
     /// Register set returned by `read_registers`.
     Registers(TraceRegisters),
     /// Lowercase hex-encoded bytes returned by `read_memory`.

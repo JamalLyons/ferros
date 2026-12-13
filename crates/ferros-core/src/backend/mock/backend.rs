@@ -244,6 +244,14 @@ impl Backend for MockBackend
         Ok(inner.thread_names.get(&thread.raw()).cloned())
     }
 
+    fn pending_stops(&mut self) -> BackendResult<Vec<StopEvent>>
+    {
+        let mut inner = self.lock();
+        inner.begin(MockCall::PendingStops)?;
+        inner.require_stopped("pending_stops")?;
+        Ok(inner.pending.iter().filter(|event| !event.is_terminal()).cloned().collect())
+    }
+
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         let mut inner = self.lock();

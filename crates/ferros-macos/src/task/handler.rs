@@ -97,7 +97,7 @@ impl MacOSBackend
         *lock_shared(&self.exception_state) = ExceptionSharedState::new();
         self.memory_cache.clear();
         self.mapped_uuids.clear();
-        self.peeked = None;
+        self.peeked.clear();
 
         if let Err(err) = self.start_exception_handler() {
             let _ = self.stop_exception_handler(true);
@@ -271,7 +271,7 @@ impl MacOSBackend
 
         self.events_tx = None;
         self.events_rx = None;
-        self.peeked = None;
+        self.peeked.clear();
         // The loop answers what it holds before it exits; this only catches exceptions
         // left behind by a loop that never ran.
         exception::release_held_exceptions(&mut lock_shared(&self.exception_state));

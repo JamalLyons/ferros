@@ -2245,3 +2245,97 @@ fn threads_carry_backend_names()
     let (threads, _) = controller.named_threads().expect("named threads after a failed name");
     assert_eq!(threads, vec![(THREAD, None), (worker, Some("fixture-worker-1".to_owned()))]);
 }
+
+/// Issue #847: with two threads stopped together at one breakpoint, `Request::Threads`
+/// gives both that breakpoint as their stop reason, the queued one marked queued, and a
+/// thread that is only suspended none. Looking does not take the queued stop. Reasons
+/// that cannot be read leave every thread without one instead of failing the list.
+#[test]
+fn threads_carry_each_threads_stop_reason()
+{
+    use ferros_core::BreakpointLocation;
+    use ferros_core::types::{Address, ThreadId};
+
+    let site = Address::new(0x1_0000_0020);
+    let worker = ThreadId::new(THREAD.raw() + 1);
+    let idle = ThreadId::new(THREAD.raw() + 2);
+    let mock = mock()
+        .with_thread(worker, ferros_core::backend::mock::arm64_registers())
+        .with_thread(idle, ferros_core::backend::mock::arm64_registers())
+        .with_region(Address::new(0x1_0000_0000), "r-x", vec![0; 0x80]);
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+    let breakpoint = controller
+        .set_breakpoint(BreakpointLocation::Address(site))
+        .expect("breakpoint");
+    let (infos, _) = controller.thread_infos().expect("infos at launch");
+    assert!(infos.iter().all(|info| info.stop_reason.is_none()), "{infos:?}");
+
+    let hit = |thread| StopEvent::Breakpoint { thread, pc: site };
+    mock.script_simultaneous(vec![MockStop::new(hit(worker)), MockStop::new(hit(THREAD))]);
+    controller.resume(ResumeMode::Continue).expect("continue");
+    loop {
+        match next(&controller) {
+            ControllerEvent::Stopped(event) => {
+                assert_eq!(event, hit(worker));
+                break;
+            }
+            ControllerEvent::Continued { .. } => {}
+            other => panic!("expected a stop, got {other:?}"),
+        }
+    }
+
+    let (infos, selected) = controller.thread_infos().expect("infos at the stop");
+    assert_eq!(selected, Some(worker));
+    let reason = |thread| {
+        infos
+            .iter()
+            .find(|info| info.thread == thread)
+            .and_then(|info| info.stop_reason.clone())
+    };
+    let reported = reason(worker).expect("the reported thread");
+    assert_eq!(
+        (reported.event, reported.breakpoint, reported.queued),
+        (hit(worker), Some(breakpoint.id), false)
+    );
+    let queued = reason(THREAD).expect("the queued thread");
+    assert_eq!(
+        (queued.event, queued.breakpoint, queued.queued),
+        (hit(THREAD), Some(breakpoint.id), true)
+    );
+    assert_eq!(reason(idle), None);
+    assert_eq!(mock.pending_len(), 1, "looking did not take the queued stop");
+
+    // JSON `threads_list` entries carry the same reasons as an optional `stop_reason`.
+    let json = serde_json::to_value(ferros_protocol::payloads::ThreadsList::with_infos(&infos, selected)).expect("json");
+    let entry = |thread: ThreadId| {
+        json["threads"]
+            .as_array()
+            .expect("threads")
+            .iter()
+            .find(|entry| entry["thread_id"] == thread.raw())
+            .cloned()
+            .expect("entry")
+    };
+    let id = breakpoint.id.raw();
+    assert_eq!(
+        entry(worker)["stop_reason"],
+        serde_json::json!({"reason": "breakpoint", "pc": "0x100000020", "breakpoint_id": id, "queued": false})
+    );
+    assert_eq!(
+        entry(THREAD)["stop_reason"],
+        serde_json::json!({"reason": "breakpoint", "pc": "0x100000020", "breakpoint_id": id, "queued": true})
+    );
+    assert!(entry(idle).get("stop_reason").is_none(), "{json}");
+
+    mock.fail_next(
+        MockCallKind::PendingStops,
+        ferros_core::backend::BackendError::Os {
+            code: 1,
+            message: "unreadable".into(),
+        },
+    );
+    let (infos, _) = controller.thread_infos().expect("infos after a failed read");
+    assert!(infos.iter().all(|info| info.stop_reason.is_none()), "{infos:?}");
+    assert_eq!(infos.len(), 3);
+}

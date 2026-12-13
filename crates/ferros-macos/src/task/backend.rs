@@ -330,7 +330,7 @@ impl Backend for MacOSBackend
         let (count, pending, held, signal_threads) = {
             let mut shared = lock_shared(&shared_state);
             if let Some(event) = self.try_next_event() {
-                self.peeked = Some(event);
+                self.peeked.push_front(event);
                 return Err(BackendError::StopPending);
             }
             if shared.held_unsuspended || shared.interrupt_suspend {
@@ -417,7 +417,7 @@ impl Backend for MacOSBackend
             // the new stop's records while the loop waits for its Continue command.
             let mut shared = lock_shared(&shared_state);
             if let Some(event) = self.try_next_event() {
-                self.peeked = Some(event);
+                self.peeked.push_front(event);
                 drop(shared);
                 restore(self);
                 return Err(BackendError::StopPending);
@@ -619,6 +619,24 @@ impl Backend for MacOSBackend
         self.require_stopped("thread_name")?;
         let port = self.thread_port(thread)?;
         threads::ThreadManager::thread_name(port).map_err(backend_error)
+    }
+
+    /// Moves every event the exception loop has published off the channel into the
+    /// backend's own queue, which `wait` takes from first, and reports the stops among
+    /// them. Threads that stop together are published as one batch.
+    fn pending_stops(&mut self) -> BackendResult<Vec<StopEvent>>
+    {
+        self.require_stopped("pending_stops")?;
+        if let Some(rx) = self.events_rx.as_ref() {
+            self.peeked.extend(rx.try_iter());
+        }
+        Ok(self
+            .peeked
+            .iter()
+            .filter_map(|event| event.as_ref().ok())
+            .filter(|event| !event.is_terminal())
+            .cloned()
+            .collect())
     }
 
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>

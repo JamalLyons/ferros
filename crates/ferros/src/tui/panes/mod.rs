@@ -3,6 +3,7 @@
 
 pub mod breakpoints;
 pub mod console;
+pub mod memory;
 pub mod output;
 pub mod registers;
 pub mod source;

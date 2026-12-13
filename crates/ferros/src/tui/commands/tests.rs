@@ -50,25 +50,43 @@ fn help_without_an_argument_or_of_a_tui_command_is_the_tuis_and_the_rest_the_rep
 fn no_tui_command_shadows_a_repl_command_and_each_is_listed()
 {
     for command in COMMANDS {
-        assert!(
-            crate::repl::commands::find(command.name).is_none(),
-            "{} is a REPL command",
+        assert_eq!(
+            crate::repl::commands::find(command.name).is_some(),
+            SHADOWED.contains(&command.name),
+            "{} is a REPL command not in SHADOWED, or SHADOWED names a command the REPL lacks",
             command.name
         );
     }
+    // The REPL's `memory <address> <len>` still reaches it.
+    assert_eq!(parse("memory", "0x1000 32"), None);
+    assert_eq!(
+        parse("memory", "0x1000"),
+        Some(Ok(TuiLine::Memory(MemoryTarget::Address(0x1000))))
+    );
+    assert_eq!(
+        parse("memory", "text"),
+        Some(Ok(TuiLine::Memory(MemoryTarget::Path("text".to_owned()))))
+    );
+    // `x`, the REPL's alias, opens the pane too, as `:help` says.
+    assert_eq!(parse("x", "0x1000 32"), None);
+    assert_eq!(parse("x", "0x1000"), Some(Ok(TuiLine::Memory(MemoryTarget::Address(0x1000)))));
     assert_eq!(OVERLAY.len(), COMMANDS.len());
     for (help, command) in OVERLAY.iter().zip(COMMANDS) {
         assert!(help.keys.starts_with(&format!(":{} ", command.name)), "{help:?}");
     }
-    assert_eq!(help_entries().len(), COMMANDS.len());
+    assert_eq!(help_entries().len(), COMMANDS.len() - SHADOWED.len());
     let list = command_list();
     assert!(list.lines().any(|line| line.starts_with("break ")), "{list}");
     for command in COMMANDS {
-        assert!(
-            list.lines().any(|line| line.starts_with(&format!("{} ", command.name))),
+        assert_eq!(
+            list.lines()
+                .filter(|line| line.starts_with(&format!("{} ", command.name)))
+                .count(),
+            1,
             "{list}"
         );
     }
+    assert_eq!(crate::tui::cmdline::command_names("memo"), ["memory"]);
     assert_eq!(
         crate::tui::cmdline::command_names("exp"),
         ["expand_value", "expand"],

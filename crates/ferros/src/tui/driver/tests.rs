@@ -99,6 +99,8 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::Released(_) => "released",
         Update::CodeLines { .. } => "code lines",
         Update::Registers { .. } => "registers",
+        Update::Memory { .. } => "memory",
+        Update::MemoryAddress { .. } => "memory-address",
     }
 }
 

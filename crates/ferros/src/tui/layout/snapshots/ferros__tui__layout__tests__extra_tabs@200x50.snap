@@ -37,9 +37,9 @@ expression: screen
 ┃                                                                                                                      ┃│                                                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────┘
 ┌ 5 Breakpoints ──────────────────────────────────────────────────┐┌ 6 Output [9 Memory] ───────────────────────────────────────────┐┌ 7 Console ──────────────────────────────────────────────────────┐
-│(no breakpoints: :break <file:line | function>)                  ││nothing to show yet                                             ││(press : to run a command)                                       │
-│                                                                 ││                                                                ││                                                                 │
-│  catch panic: off                                               ││                                                                ││                                                                 │
+│(no breakpoints: :break <file:line | function>)                  ││no address yet                                                  ││(press : to run a command)                                       │
+│                                                                 ││:memory <address or path>                                       ││                                                                 │
+│  catch panic: off                                               ││or m on a pointer in Variables                                  ││                                                                 │
 │                                                                 ││                                                                ││                                                                 │
 │                                                                 ││                                                                ││                                                                 │
 │                                                                 ││                                                                ││                                                                 │

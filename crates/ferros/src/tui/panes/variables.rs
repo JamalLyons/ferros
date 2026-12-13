@@ -9,7 +9,9 @@
 //!
 //! Keys: `↑`/`k` and `↓`/`j` move, `PgUp`/`PgDn` move a screen, `g`/`G` (or `Home`/`End`) go
 //! to the first or last row, `→`/`l` opens a node (on an open one, moves to its first child),
-//! `←`/`h` closes one (on a closed one or a leaf, moves to its parent), `Enter` toggles.
+//! `←`/`h` closes one (on a closed one or a leaf, moves to its parent), `Enter` toggles, and
+//! `m` shows the memory a pointer, reference, slice or `&str` row points at in the Memory pane
+//! ([`KeyOutcome::Memory`]).
 //!
 //! `:expand <path>` ([`Pane::expand_path`]) opens each value on the way to `path`, asking for
 //! the pages it needs one at a time, then selects the value; a path that names nothing
@@ -77,6 +79,10 @@ const HELP: &[Help] = &[
     Help {
         keys: "w",
         action: "watch",
+    },
+    Help {
+        keys: "m",
+        action: "memory",
     },
 ];
 
@@ -596,15 +602,21 @@ impl Pane for Variables
             KeyCode::Right | KeyCode::Char('l') => self.expand(model),
             KeyCode::Left | KeyCode::Char('h') => self.collapse(model),
             KeyCode::Enter => self.toggle(model),
-            KeyCode::Char('w') => {
+            KeyCode::Char(key @ ('w' | 'm')) => {
                 // A frame value or a watch; a static's path is not one `print` takes.
-                let watchable = self.locate(model, self.selected).0 == Part::Frame;
+                let printable = self.locate(model, self.selected).0 == Part::Frame;
                 return match self.selected_row(model) {
                     Some(Row {
                         path,
                         entry: Entry::Value { .. },
                         ..
-                    }) if watchable && !path.is_empty() => KeyOutcome::Watch(path.to_owned()),
+                    }) if printable && !path.is_empty() => {
+                        if key == 'w' {
+                            KeyOutcome::Watch(path.to_owned())
+                        } else {
+                            KeyOutcome::Memory(path.to_owned())
+                        }
+                    }
                     _ => KeyOutcome::Handled(Vec::new()),
                 };
             }

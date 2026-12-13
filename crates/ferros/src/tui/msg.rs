@@ -83,6 +83,20 @@ pub enum Cmd
         /// How many children to read at most.
         count: usize,
     },
+    /// Read `len` bytes at `address` (the Memory pane's rows on screen). Answered with
+    /// [`Update::Memory`]; nothing when the program is not stopped.
+    ReadMemory
+    {
+        /// The first byte, a multiple of [`ROW`](super::panes::memory::ROW).
+        address: u64,
+        /// How many bytes, a multiple of [`ROW`](super::panes::memory::ROW).
+        len: usize,
+    },
+    /// Find the address the value at `path` in the selected frame points at (`m` on a
+    /// Variables row, `:memory <path>`): a pointer's or a reference's target, or a slice's or
+    /// `&str`'s data. Answered with [`Update::MemoryAddress`], or an [`Update::Message`] for
+    /// a value with no address to show.
+    MemoryOf(String),
     /// Add a breakpoint at a source line, or remove the one there (`b`/`F9`). A line without
     /// code slides to the line the breakpoint would land on first. Answered with
     /// [`Update::Breakpoints`] and an [`Update::Message`] confirming the edit.
@@ -272,6 +286,26 @@ pub enum Update
         frame: usize,
         /// The registers, in display order, or the read's error.
         registers: Result<Vec<Register>, String>,
+    },
+    /// The answer to [`Cmd::ReadMemory`]: the bytes of each [`ROW`](super::panes::memory::ROW)
+    /// asked for, `None` for a row that could not be read.
+    Memory
+    {
+        /// The stop the read belongs to.
+        stop_generation: u64,
+        /// The first row's address.
+        address: u64,
+        /// Each row's bytes, in address order.
+        rows: Vec<Option<Vec<u8>>>,
+    },
+    /// Show memory at `address` in the Memory pane and focus it: the answer to
+    /// [`Cmd::MemoryOf`], and what `:memory <address>` applies.
+    MemoryAddress
+    {
+        /// The value it was found from; `None` for an address typed in.
+        path: Option<String>,
+        /// The address.
+        address: u64,
     },
     /// Text for the Console transcript: a [`Cmd::RunCommand`] line and what it printed, or
     /// the stop a command line resumed into.

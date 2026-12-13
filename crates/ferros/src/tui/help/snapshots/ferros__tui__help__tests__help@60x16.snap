@@ -14,7 +14,7 @@ expression: screen
 ┃     ┃ c/F5       continue     u      caller frame ┃      ┃
 ┃     ┃ n/F10      next         d      callee frame ┃      ┃
 ┃     ┃ s/F11      step                             ┃      ┃
-┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓18 Esc closes ┛      ┃
+┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓19 Esc closes ┛      ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  ↑↓ scroll  Esc back out  q quit

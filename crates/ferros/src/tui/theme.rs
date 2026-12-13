@@ -4,7 +4,9 @@
 //! for a color. A role maps to one of the 16 named ANSI colors (which the user's terminal
 //! theme defines) plus bold, dim, reverse or underline. There are no RGB or indexed colors and
 //! no background fills other than reverse video for the selection, so light, dark and
-//! high-contrast themes all work. Color is redundant for the structural roles: each of those
+//! high-contrast themes all work. No role uses yellow or white, which default light palettes
+//! (Terminal.app, iTerm2, kitty, `WezTerm`, VS Code) leave nearly invisible, and none uses black
+//! or light gray, which dark palettes hide (dark gray, for comments, reads on both). Color is redundant for the structural roles: each of those
 //! also has a glyph or a word, and [`Theme::monochrome`] keeps only the modifiers. The syntax
 //! roles ([`Role::Comment`], [`Role::String`], [`Role::Keyword`], [`Role::Number`],
 //! [`Role::Lifetime`]) are color only, so monochrome leaves that source text plain.
@@ -162,17 +164,15 @@ impl Theme
     {
         match role {
             Role::Normal => (None, Modifier::empty()),
-            Role::CurrentLine => (Some(Color::Yellow), Modifier::BOLD),
+            Role::CurrentLine => (Some(Color::Magenta), Modifier::BOLD),
             Role::Breakpoint => (Some(Color::Red), Modifier::empty()),
-            Role::Pending => (Some(Color::Yellow), Modifier::DIM),
             Role::Disabled | Role::Dim => (None, Modifier::DIM),
             Role::Error => (Some(Color::Red), Modifier::BOLD),
-            Role::Warning => (Some(Color::Yellow), Modifier::empty()),
             Role::Stderr => (Some(Color::LightRed), Modifier::empty()),
-            Role::Logpoint => (Some(Color::Magenta), Modifier::empty()),
+            Role::Pending | Role::Warning | Role::Logpoint => (Some(Color::Magenta), Modifier::empty()),
             Role::Focus => (Some(Color::Cyan), Modifier::BOLD),
             Role::Selection => (None, Modifier::REVERSED),
-            Role::Match => (Some(Color::Yellow), Modifier::REVERSED.union(Modifier::UNDERLINED)),
+            Role::Match => (Some(Color::Magenta), Modifier::REVERSED.union(Modifier::UNDERLINED)),
             Role::Comment => (Some(Color::DarkGray), Modifier::empty()),
             Role::String => (Some(Color::Green), Modifier::empty()),
             Role::Keyword => (Some(Color::Blue), Modifier::empty()),
@@ -231,6 +231,21 @@ mod tests
                 assert!(is_named(fg), "{role:?} uses {fg:?}");
             }
             assert_eq!(style.bg, None, "{role:?} fills the background");
+        }
+    }
+
+    #[test]
+    fn no_role_uses_a_color_that_light_or_dark_backgrounds_hide()
+    {
+        for role in Role::ALL {
+            let fg = Theme::color().style(role).fg;
+            assert!(
+                !matches!(
+                    fg,
+                    Some(Color::Yellow | Color::LightYellow | Color::White | Color::Gray | Color::Black)
+                ),
+                "{role:?} uses {fg:?}, unreadable on a light or a dark background"
+            );
         }
     }
 

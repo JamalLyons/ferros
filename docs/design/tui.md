@@ -590,7 +590,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 | Memory pane (hex view at an address or a value's pointer) | ready (`read_memory`) |
 | Statics/globals section | ready (#851: a `Statics` section in Variables over `StaticNodes`) |
 | Images pane | ready (`Images`) |
-| Stop history (a list of past stops with location and reason; read-only) | ready (front-end memory) |
+| Stop history (a list of past stops with location and reason; read-only) | done (#852: `H` overlay, front-end memory of at most 1,000 stops) |
 | Thread names | ready (#846: `Requester::named_threads`) |
 | Per-thread stop reasons when several threads stop together | ready (#847) |
 | Config file `~/.config/ferros/tui.toml`: keymap, theme roles, default layout, TUI as default | ready |

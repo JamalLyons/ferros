@@ -60,6 +60,8 @@ pub enum Action
     ToggleBreakpoint,
     /// Open or close the help overlay (`?`).
     Help,
+    /// Open or close the stop history (`H`).
+    History,
     /// Open the command line (`:`).
     CommandLine,
     /// Open the search line for the focused pane (`/`).
@@ -124,6 +126,7 @@ pub const SECTIONS: &[Section] = &[
         actions: &[
             Action::CommandLine,
             Action::Help,
+            Action::History,
             Action::Back,
             Action::Redraw,
             Action::Suspend,
@@ -161,6 +164,7 @@ pub const fn help(action: Action) -> Help
         Action::CatchPanic => ("P", "catch panic"),
         Action::ToggleBreakpoint => ("b/F9", "breakpoint"),
         Action::Help => ("?", "help"),
+        Action::History => ("H", "stop history"),
         Action::CommandLine => (":", "command"),
         Action::Search => ("/", "search"),
         Action::NextMatch => ("]", "next match"),
@@ -206,6 +210,7 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('P') => Some(Action::CatchPanic),
         KeyCode::Char('b') => Some(Action::ToggleBreakpoint),
         KeyCode::Char('?') => Some(Action::Help),
+        KeyCode::Char('H') => Some(Action::History),
         KeyCode::Char(':') => Some(Action::CommandLine),
         KeyCode::Char('/') => Some(Action::Search),
         KeyCode::Char(']') => Some(Action::NextMatch),
@@ -260,6 +265,7 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('b'), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::F(9), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::Char('?'), KeyModifiers::SHIFT)), Some(Action::Help));
+        assert_eq!(global(key(KeyCode::Char('H'), KeyModifiers::SHIFT)), Some(Action::History));
         assert_eq!(global(key(KeyCode::Char(':'), none)), Some(Action::CommandLine));
         assert_eq!(global(key(KeyCode::Char('/'), none)), Some(Action::Search));
         assert_eq!(global(key(KeyCode::Char(']'), none)), Some(Action::NextMatch));

@@ -67,7 +67,7 @@ A medium-size terminal (120×34), stopped at a breakpoint:
 | # | Pane | Shows |
 | --- | --- | --- |
 | 1 | Source | The selected frame's file: line numbers, breakpoint marks, `▶` on the current line, `›` on the cursor line, Rust token coloring. The title names the file relative to the program's directory (`std/…` for the standard library); the bottom border shows `line/lines`, and `source is newer than the binary` when the file changed after the build. |
-| 2 | Variables | The selected frame's arguments and locals as a tree. Children load a page at a time as they come on screen. Open values stay open by path across steps. Long standard-library type names are shortened (`Vec<u64>`, `HashMap<&str, u32>`); the last line shows the selected row's full type. After the frame's values, a closed `Statics` row opens to the main executable's statics (what `:globals` lists), read a page at a time; each opens like a local, and a long qualified name keeps its tail (`…config::LIMIT`). |
+| 2 | Variables | The selected frame's arguments and locals as a tree. Children load a page at a time as they come on screen. Open values stay open by path across steps. Long standard-library type names are shortened (`Vec<u64>`, `HashMap<&str, u32>`); the last line shows the selected row's full type. After the frame's values, a closed `Statics` row opens to the main executable's statics (what `:globals` lists), read a page at a time; each opens like a local, and a long qualified name keeps its tail (`…config::LIMIT`). Watch expressions (`:watch <path>`) sit in a Watch section above the frame's values. |
 | 3 | Stack | The selected thread's frames, `[inlined]` frames marked. Runtime frames after your `main` and thread start-up frames fold into one `┄ N runtime frames` row. |
 | 4 | Threads | Every thread, its name and where it is; each thread that stopped carries its stop's mark (`● bp 4`), so two workers at one breakpoint are both marked. |
 | 5 | Breakpoints | Each breakpoint's mark, id, location, condition or log message (or `pending:` and the reason), hit count, and a `catch panic: on\|off` row. |
@@ -174,6 +174,7 @@ Every pane moves with `j`/`k` or the arrows, `PgUp`/`PgDn` a screen, and `g`/`G`
 | Variables | `j`/`k` | Move. |
 | Variables | `l`/`h` | Expand / collapse. `l` on an open value moves to its first child; `h` on a closed one moves to its parent. `→`/`←` work too. |
 | Variables | `Enter` | Toggle the value open or closed. |
+| Variables | `w` | Watch the selected value: add its path to the Watch section. |
 | Stack | `j`/`k` | Move. |
 | Stack | `Enter` | Select the frame (Source and Variables follow); on a `┄ N runtime frames` row, unfold it. A `… more` row reads more frames. |
 | Stack | `h`/`l` | Fold / unfold the runtime frames. |
@@ -202,6 +203,8 @@ The TUI adds these:
 | `:mouse on\|off` | Turn mouse capture on or off. Without an argument, say which. |
 | `:layout wide\|medium\|compact\|narrow\|auto` | Arrange the panes as that size class whatever the terminal size (while it is at least 60×16). `auto`, the default, follows the size again. Without an argument, say which is in use. |
 | `:expand <path>` | Open every value on the way to `<path>` in Variables, open the value, select it and focus Variables. A path is what `print` takes: `inventory.owner`, `numbers[3]`, `(*boxed).0`. The program must be stopped. |
+| `:watch <path>` | Add `<path>` to the Watch section at the top of Variables. Watches are evaluated in the selected frame at every stop, kept across stops and relaunches, and open like locals. A watch that cannot be evaluated shows its error, dimmed, and the rest of the stop reads as usual. `:watch` alone lists the watches with their numbers. |
+| `:unwatch <n>` | Remove the `n`th watch, as `:watch` numbers them. |
 | `:help` | Open the help overlay with this list. |
 
 Editing keys on the `:` line follow the REPL's emacs-style editor:
@@ -259,7 +262,7 @@ The launched program's stdin is `/dev/null`, or the file given with `--stdin FIL
 - **No interactive stdin.** A program that reads the terminal gets `/dev/null` or `--stdin FILE` only. Typing into the Output pane is planned ([#870](https://github.com/JamalLyons/ferros/issues/870)).
 - **Program colors are stripped** from Output ([#859](https://github.com/JamalLyons/ferros/issues/859)).
 - **`s` does not enter your closures passed to skipped calls.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` runs the whole standard-library call, closure included, and stops on the next line. Set a breakpoint inside the closure, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
-- **No watchpoints, watch expressions, registers, memory or disassembly panes yet.** Use `:registers` and `:memory` in the Console. These are planned for later releases ([#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864)).
+- **No watchpoints, registers, memory or disassembly panes yet.** Use `:registers` and `:memory` in the Console. These are planned for later releases ([#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864)).
 - **No configuration file.** Keys, colors and the default layout are fixed ([#857](https://github.com/JamalLyons/ferros/issues/857)).
 
 <Aside>

@@ -1,6 +1,6 @@
 //! The commands the TUI adds to the REPL's (`docs/design/tui.md`, "Command line and
 //! Console"): `:mouse on|off`, `:layout wide|medium|compact|narrow|auto`, `:expand <path>`,
-//! and `:help` with no argument, which opens the help overlay with the command list.
+//! `:watch <path>`, `:unwatch <n>`, and `:help` with no argument, which opens the help overlay with the command list.
 //!
 //! A `:` line is looked up here first ([`parse`]); only a line this table does not own goes
 //! to the driver and the REPL's registry. `:help <name>` of a command here shows its
@@ -52,6 +52,19 @@ pub const COMMANDS: &[TuiCommand] = &[
                it and focus Variables. A path is what print takes: inventory.owner, numbers[3], (*boxed).0. The program \
                must be stopped.",
     },
+    TuiCommand {
+        name: "watch",
+        summary: "watch a value at every stop, at the top of Variables",
+        help: "watch [<path>]\n\nAdd <path> to the Watch section at the top of the Variables pane. Every watch is \
+               evaluated in the selected frame at each stop and kept across stops and relaunches; it opens like a local. A \
+               path is what print takes: counter, order.items[0], (*boxed).0. A watch that cannot be evaluated shows why. \
+               w on a Variables row watches it. Without an argument, list the watches with their numbers.",
+    },
+    TuiCommand {
+        name: "unwatch",
+        summary: "remove a watch by its number",
+        help: "unwatch <n>\n\nRemove the nth watch, as watch with no argument numbers them (the first is 1).",
+    },
 ];
 
 /// The help overlay's line for each command, in [`COMMANDS`] order: shorter than the
@@ -69,6 +82,14 @@ pub const OVERLAY: &[Help] = &[
         keys: ":expand <path>",
         action: "open a value in Variables",
     },
+    Help {
+        keys: ":watch <path>",
+        action: "watch a value at every stop",
+    },
+    Help {
+        keys: ":unwatch <n>",
+        action: "remove a watch",
+    },
 ];
 
 /// The overlay's note under the command list.
@@ -84,6 +105,10 @@ pub enum TuiLine
     Layout(Option<LayoutChoice>),
     /// `:expand <path>`.
     Expand(String),
+    /// `:watch <path>`; `None` lists the watches.
+    Watch(Option<String>),
+    /// `:unwatch <n>`, 1-based.
+    Unwatch(usize),
     /// `:help` with no argument: the overlay with the command list.
     HelpOverlay,
     /// `:help <name>` of a command in [`COMMANDS`].
@@ -125,6 +150,14 @@ pub fn parse(name: &str, args: &str) -> Option<Result<TuiLine, String>>
             .ok_or_else(|| format!("unknown layout '{word}': use {}", LayoutChoice::WORDS)),
         ("expand", "") => Err("usage: expand <path>".to_owned()),
         ("expand", path) => Ok(TuiLine::Expand(path.to_owned())),
+        ("watch", "") => Ok(TuiLine::Watch(None)),
+        ("watch", path) => Ok(TuiLine::Watch(Some(path.to_owned()))),
+        ("unwatch", n) => n
+            .parse()
+            .ok()
+            .filter(|&n| n > 0)
+            .map(TuiLine::Unwatch)
+            .ok_or_else(|| "usage: unwatch <n> (watch lists the numbers)".to_owned()),
         _ => unreachable!("every command in COMMANDS is parsed"),
     })
 }

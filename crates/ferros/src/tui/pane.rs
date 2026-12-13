@@ -139,6 +139,8 @@ pub enum KeyOutcome
         /// The 1-based line.
         line: u32,
     },
+    /// Add this path to the watch list (`w` on a Variables row).
+    Watch(String),
 }
 
 /// What a pane is drawn with.

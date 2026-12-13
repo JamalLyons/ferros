@@ -11,6 +11,7 @@ use ferros_controller::{
 
 use super::super::msg::{StopSnapshot, ThreadStop};
 use super::super::ring::OutputRing;
+use super::super::watch::{WatchValue, Watches};
 
 /// Where the program is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -69,6 +70,8 @@ pub struct Model
     pub images: Vec<LoadedImage>,
     /// Captured program output, logpoint lines and dropped markers.
     pub output: OutputRing,
+    /// The watch list, kept across stops and relaunches, with the last values read.
+    pub watches: Watches,
 }
 
 impl Model
@@ -128,6 +131,7 @@ impl Model
             thread_stops,
             selected_thread,
             images,
+            watches,
         } = snapshot;
         self.run = RunState::Stopped;
         self.stop_generation = stop_generation;
@@ -145,6 +149,14 @@ impl Model
         self.thread_names = thread_names;
         self.thread_stops = thread_stops;
         self.images = images;
+        self.watches.read(watches);
+    }
+
+    /// The watches evaluated for `stop_generation`. Returns `false` (and changes nothing)
+    /// for a read of another stop.
+    pub fn watches_read(&mut self, stop_generation: u64, values: Vec<WatchValue>) -> bool
+    {
+        stop_generation == self.stop_generation && self.watches.read(values)
     }
 
     /// Replace the breakpoint with `breakpoint`'s id, or add it in id order. Returns the

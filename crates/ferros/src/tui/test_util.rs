@@ -219,6 +219,7 @@ pub fn breakpoint_stop(stop_generation: u64, thread: ThreadId) -> Update
         thread_stops: Vec::new(),
         selected_thread: Some(thread),
         images: Vec::new(),
+        watches: Vec::new(),
     }))
 }
 
@@ -266,6 +267,7 @@ pub fn panic_stop(stop_generation: u64, thread: ThreadId) -> Update
         thread_stops: Vec::new(),
         selected_thread: Some(thread),
         images: Vec::new(),
+        watches: Vec::new(),
     }))
 }
 

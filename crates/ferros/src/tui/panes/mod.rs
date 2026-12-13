@@ -9,3 +9,4 @@ pub mod stack;
 pub mod statics;
 pub mod threads;
 pub mod variables;
+pub mod watch;

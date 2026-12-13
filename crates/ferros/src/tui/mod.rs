@@ -63,6 +63,7 @@ mod test_util;
 mod theme;
 mod tree;
 mod typename;
+mod watch;
 
 use std::io::{self, Write as _};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};

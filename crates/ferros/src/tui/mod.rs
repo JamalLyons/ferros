@@ -23,7 +23,7 @@
 //! test panic),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
-//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `keymap.rs` (global keys), `actions/run.rs` (run control: `c n s f i r q`), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `modal.rs` (the lost-program modal), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
+//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `config.rs` (the `tui.toml` config file), `keymap.rs` (global keys), `actions/run.rs` (run control: `c n s f i r q`), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `modal.rs` (the lost-program modal), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
 //! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).
 
 #![allow(
@@ -35,6 +35,7 @@
 mod actions;
 mod cmdline;
 mod commands;
+mod config;
 mod driver;
 mod glyphs;
 mod gutter;
@@ -126,11 +127,14 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, look: Look) 
             return false;
         }
     };
-    let app = AppState::new(started)
+    let mut app = AppState::new(started)
         .styled(theme, glyphs)
-        .with_mouse(!look.no_mouse)
         .with_history(History::from_env())
         .with_signal_names(platform::signal_name);
+    if let Some(error) = app.load_config(config::path_from_env(), look.no_mouse) {
+        // Printed before the screen opens, so it is still there after the TUI closes.
+        eprintln!("{error}");
+    }
     let mut ok = match ui(tx, &rx, &driver, app) {
         Ok(()) => true,
         Err(error) => {

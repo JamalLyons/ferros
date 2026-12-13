@@ -4,7 +4,7 @@
 use crossterm::event::{KeyEvent, MouseEvent, MouseEventKind};
 
 use super::super::history::HistoryKey;
-use super::super::keymap::{self, Action};
+use super::super::keymap::Action;
 use super::super::mouse;
 use super::super::msg::Cmd;
 use super::super::pane::PaneId;
@@ -16,7 +16,7 @@ impl AppState
     /// act everywhere.
     pub(super) fn help_key(&mut self, key: KeyEvent) -> Vec<Cmd>
     {
-        match keymap::global(key) {
+        match self.keymap.global(key) {
             Some(Action::Back | Action::Help | Action::Quit) => {
                 self.help = None;
                 self.flow.redraw = true;
@@ -36,8 +36,14 @@ impl AppState
     /// one of the keys that act everywhere.
     pub(super) fn history_key(&mut self, key: KeyEvent) -> Vec<Cmd>
     {
-        if let Some(action @ (Action::Interrupt | Action::Redraw | Action::Suspend)) = keymap::global(key) {
-            return self.action(action);
+        match self.keymap.global(key) {
+            Some(action @ (Action::Interrupt | Action::Redraw | Action::Suspend)) => return self.action(action),
+            Some(Action::Back | Action::History | Action::Quit) => {
+                self.stops.close();
+                self.flow.redraw = true;
+                return Vec::new();
+            }
+            _ => {}
         }
         match self.stops.key(key) {
             HistoryKey::Close => self.stops.close(),

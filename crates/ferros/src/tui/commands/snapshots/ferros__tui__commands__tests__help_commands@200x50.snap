@@ -17,31 +17,30 @@ expression: screen
 ┃                                                                                                                      ┃│                                                                              │
 ┃                                                                                                                      ┃│                                                                              │
 ┃                                                                                                                      ┃│                                                                              │
-┃                                                                                                                      ┃│                                                                              │
 ┃      ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓      │
-┃      ┃Source                Run                     Navigate                Breakpoints          Other                   Search                                                               ┃──────┘
-┃      ┃ j/k   move            c/F5       continue     Tab    next pane        b/F9  breakpoint     :       command         /  search                                                           ┃──────┐
-┃      ┃ .     back to stop    n/F10      next         S-Tab  previous pane    P     catch panic    ?       help            ]  next match                                                       ┃rs:206│
-┃      ┃ b/F9  breakpoint      s/F11      step         1-7    jump to pane                          H       stop history    [  previous match                                                   ┃rs:250│
-┃      ┃                       f/S-F11    finish       8/9/0  extra panes                           Esc     back out                                                                            ┃      │
+┃      ┃Source                Run                     Navigate                Breakpoints          Other                   Search                                                               ┃      │
+┃      ┃ j/k   move            c/F5       continue     Tab    next pane        b/F9  breakpoint     :       command         /  search                                                           ┃──────┘
+┃      ┃ .     back to stop    n/F10      next         S-Tab  previous pane    P     catch panic    ?       help            ]  next match                                                       ┃──────┐
+┃      ┃ b/F9  breakpoint      s/F11      step         1-7    jump to pane                          H       stop history    [  previous match                                                   ┃rs:206│
+┃      ┃                       f/S-F11    finish       8/9/0  extra panes                           Esc     back out                                                                            ┃rs:250│
 ┃      ┃                       i          stepi        z      zoom pane                             Ctrl-L  redraw         Commands                                                             ┃      │
 ┃      ┃                       Ctrl-C/F6  interrupt    u      caller frame                          Ctrl-Z  suspend         :mouse on|off                            mouse capture              ┃      │
 ┃      ┃                       r          relaunch     d      callee frame                          q       quit            :layout wide|medium|compact|narrow|auto  arrange the panes          ┃      │
-┃      ┃                                                                                                                    :expand <path>                           open a value in Variables  ┃──────┘
-┃      ┃                                                                                                                    :watch <path>                            watch a value at every stop┃──────┐
-┃      ┃                                                                                                                    :unwatch <n>                             remove a watch             ┃rs:206│
-┃      ┃                                                                                                                    :memory <address>                        show memory in pane 9      ┃      │
+┃      ┃                                                                                                                    :expand <path>                           open a value in Variables  ┃      │
+┃      ┃                                                                                                                    :watch <path>                            watch a value at every stop┃──────┘
+┃      ┃                                                                                                                    :unwatch <n>                             remove a watch             ┃──────┐
+┃      ┃                                                                                                                    :memory <address>                        show memory in pane 9      ┃rs:206│
+┃      ┃                                                                                                                    :config path|reload                      the config file            ┃      │
 ┃      ┃                                                                                                                                                                                        ┃      │
 ┃      ┃Every REPL command works after ':' (:help <command>)                                                                                                                                    ┃      │
 ┃      ┃Shift-drag selects text while the mouse is on                                                                                                                                           ┃      │
 ┃      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛      │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────┘
 ┌ 5 Breakpoints 1 ────────────────────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────────────────┐┌ 7 Console ──────────────────────────────────────────────────────┐
-│    id  location     condition / message                     hits││(no output yet)                                                 ││down          select a newer frame: down [n]                     │
-│▶ ●  1  main.rs:206                                             1││                                                                ││images        list the loaded executable and libraries with their│
-│                                                                 ││                                                                ││help          list the commands, or show one: help <command>     │
-│  catch panic: off                                               ││                                                                ││locals        show the selected frame's arguments and locals     │
-│                                                                 ││                                                                ││print         show a local or static, or a field, element or poin│
+│    id  location     condition / message                     hits││(no output yet)                                                 ││images        list the loaded executable and libraries with their│
+│▶ ●  1  main.rs:206                                             1││                                                                ││help          list the commands, or show one: help <command>     │
+│                                                                 ││                                                                ││locals        show the selected frame's arguments and locals     │
+│  catch panic: off                                               ││                                                                ││print         show a local or static, or a field, element or poin│
 │                                                                 ││                                                                ││expand_value  expand a value's children by handle                │
 │                                                                 ││                                                                ││globals       list the main executable's statics and their values│
 │                                                                 ││                                                                ││mouse         turn mouse capture on or off                       │
@@ -49,6 +48,7 @@ expression: screen
 │                                                                 ││                                                                ││expand        open a value in Variables by path and select it    │
 │                                                                 ││                                                                ││watch         watch a value at every stop, at the top of Variable│
 │                                                                 ││                                                                ││unwatch       remove a watch by its number                       │
+│                                                                 ││                                                                ││config        show where the config file is, or read it again    │
 └─────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────── follow ┘└───────────────────────────────────────────────────────── follow ┘
 
  ↑↓ scroll  Esc back out  q quit

@@ -195,7 +195,8 @@ impl StopHistory
         }
     }
 
-    /// What `key` does while the overlay is open.
+    /// What `key` does while the overlay is open. `Esc` closes it; the keymap's history
+    /// and quit keys close it too (`state/overlays.rs`).
     pub fn key(&mut self, key: KeyEvent) -> HistoryKey
     {
         if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
@@ -203,7 +204,7 @@ impl StopHistory
         }
         let page = isize::try_from(self.page.get().max(1)).unwrap_or(1);
         match key.code {
-            KeyCode::Esc | KeyCode::Char('H' | 'q') => return HistoryKey::Close,
+            KeyCode::Esc => return HistoryKey::Close,
             KeyCode::Enter => {
                 return match self.selected() {
                     Some(StopRecord {

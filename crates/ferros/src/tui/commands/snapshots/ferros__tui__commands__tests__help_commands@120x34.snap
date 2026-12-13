@@ -30,9 +30,9 @@ expression: screen
 │▶ ●  1  mai┃                         :watch <path>                            watch a value at every stop┃           1│
 │           ┃                         :unwatch <n>                             remove a watch             ┃            │
 │  catch pan┃                         :memory <address>                        show memory in pane 9      ┃            │
+│           ┃                         :config path|reload                      the config file            ┃            │
 │           ┃                                                                                             ┃            │
-│           ┃Every REPL command works after ':' (:help <command>)                                         ┃            │
-│           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓1 Esc closes ┛            │
+│           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓2 Esc closes ┛            │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ↑↓ scroll  Esc back out  q quit

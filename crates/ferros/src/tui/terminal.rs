@@ -112,31 +112,31 @@ impl Tui
     /// # Errors
     ///
     /// The terminal could not be restored or taken over again, or `suspend` failed (the
-    /// terminal is taken over again first).
-    pub fn suspend(&mut self, suspend: impl FnOnce() -> io::Result<()>) -> io::Result<()>
+    /// terminal is taken over again first). A step a signal interrupted (`EINTR`, as a resize
+    /// during `fg` can cause) is tried again, not reported.
+    pub fn suspend(&mut self, suspend: impl FnMut() -> io::Result<()>) -> io::Result<()>
     {
-        self.restore()?;
-        let stopped = suspend();
-        self.resume()?;
-        stopped
+        suspend_steps(self, Self::restore, suspend, Self::resume)
     }
 
     /// Take the terminal over again after [`restore`](Self::restore), with the same settings
     /// [`enter`](Self::enter) made, and clear it.
     fn resume(&mut self) -> io::Result<()>
     {
-        crossterm::terminal::enable_raw_mode()?;
+        retry_interrupted(crossterm::terminal::enable_raw_mode)?;
         self.active = true;
-        execute!(
-            io::stdout(),
-            crossterm::terminal::EnterAlternateScreen,
-            EnableBracketedPaste,
-            crossterm::cursor::Hide,
-        )?;
+        retry_interrupted(|| {
+            execute!(
+                io::stdout(),
+                crossterm::terminal::EnterAlternateScreen,
+                EnableBracketedPaste,
+                crossterm::cursor::Hide,
+            )
+        })?;
         if self.mouse {
-            execute!(io::stdout(), EnableMouseCapture)?;
+            retry_interrupted(|| execute!(io::stdout(), EnableMouseCapture))?;
         }
-        self.clear()
+        retry_interrupted(|| self.clear())
     }
 
     /// Give the terminal back: mouse capture and bracketed paste off, normal screen, raw mode
@@ -151,13 +151,15 @@ impl Tui
             return Ok(());
         }
         // Capture was never turned on with `--no-mouse`: nothing of it is written.
+        // Each step is retried on its own: `active` is already off, so a second `restore`
+        // would do nothing.
         let extras = if self.mouse {
-            disable_extras()
+            retry_interrupted(disable_extras)
         } else {
-            execute!(io::stdout(), DisableBracketedPaste)
+            retry_interrupted(|| execute!(io::stdout(), DisableBracketedPaste))
         };
-        let screen = ratatui::try_restore();
-        let cursor = self.terminal.show_cursor();
+        let screen = retry_interrupted(ratatui::try_restore);
+        let cursor = retry_interrupted(|| self.terminal.show_cursor());
         let _ = io::stdout().flush();
         extras.and(screen).and(cursor)
     }
@@ -168,6 +170,32 @@ impl Drop for Tui
     fn drop(&mut self)
     {
         let _ = self.restore();
+    }
+}
+
+/// The suspend sequence of [`Tui::suspend`] over `tui`: `restore`, `suspend`, `resume`, each
+/// retried while a signal interrupts it. `resume` runs even when `suspend` failed.
+fn suspend_steps<T>(
+    tui: &mut T,
+    mut restore: impl FnMut(&mut T) -> io::Result<()>,
+    mut suspend: impl FnMut() -> io::Result<()>,
+    mut resume: impl FnMut(&mut T) -> io::Result<()>,
+) -> io::Result<()>
+{
+    retry_interrupted(|| restore(tui))?;
+    let stopped = retry_interrupted(&mut suspend);
+    retry_interrupted(|| resume(tui))?;
+    stopped
+}
+
+/// Call `call` until it returns anything but [`io::ErrorKind::Interrupted`].
+fn retry_interrupted<T>(mut call: impl FnMut() -> io::Result<T>) -> io::Result<T>
+{
+    loop {
+        match call() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            result => return result,
+        }
     }
 }
 
@@ -193,6 +221,61 @@ mod tests
     use std::sync::{Arc, Mutex, PoisonError};
 
     use super::*;
+
+    /// `EINTR` once, then `then`.
+    fn interrupted_once(then: io::Result<()>) -> impl FnMut() -> io::Result<()>
+    {
+        let mut results = vec![then, Err(io::Error::from(io::ErrorKind::Interrupted))];
+        move || results.pop().expect("called again after a result other than EINTR")
+    }
+
+    #[test]
+    fn an_interrupted_suspend_is_retried_not_reported()
+    {
+        let mut calls = Vec::new();
+        let suspend = interrupted_once(Ok(()));
+        let result = suspend_steps(
+            &mut calls,
+            |calls| {
+                calls.push("restore");
+                Ok(())
+            },
+            suspend,
+            |calls| {
+                calls.push("resume");
+                Ok(())
+            },
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(calls, ["restore", "resume"]);
+    }
+
+    #[test]
+    fn an_interrupted_restore_or_resume_is_retried_not_reported()
+    {
+        let mut restore = interrupted_once(Ok(()));
+        let mut resume = interrupted_once(Ok(()));
+        let result = suspend_steps(&mut (), |()| restore(), || Ok(()), |()| resume());
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn a_failed_suspend_is_reported_after_the_terminal_is_taken_back()
+    {
+        let mut resumed = false;
+        let suspend = interrupted_once(Err(io::Error::from(io::ErrorKind::PermissionDenied)));
+        let result = suspend_steps(
+            &mut resumed,
+            |_| Ok(()),
+            suspend,
+            |resumed| {
+                *resumed = true;
+                Ok(())
+            },
+        );
+        assert_eq!(result.map_err(|e| e.kind()), Err(io::ErrorKind::PermissionDenied));
+        assert!(resumed);
+    }
 
     /// A later hook runs before the earlier one, so the terminal is restored before the
     /// panic message is printed. Nextest runs each test in its own process, so replacing

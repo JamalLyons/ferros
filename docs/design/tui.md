@@ -588,7 +588,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 | Watch expressions (a Watch section in Variables, `:watch <path>`, kept across stops) | ready (`EvaluateNode`) |
 | Registers pane (frame registers for caller frames) | ready (`ThreadRegisters`, `FrameRegisters`) |
 | Memory pane (hex view at an address or a value's pointer) | ready (`read_memory`) |
-| Statics/globals section | ready (`StaticNodes`) |
+| Statics/globals section | ready (#851: a `Statics` section in Variables over `StaticNodes`) |
 | Images pane | ready (`Images`) |
 | Stop history (a list of past stops with location and reason; read-only) | ready (front-end memory) |
 | Thread names | ready (#846: `Requester::named_threads`) |

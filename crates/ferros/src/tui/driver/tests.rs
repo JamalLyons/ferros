@@ -88,6 +88,7 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::Stack { .. } => "stack",
         Update::ThreadFrames { .. } => "thread-frames",
         Update::Children { .. } => "children",
+        Update::StaticChildren { .. } => "static-children",
         Update::ChildrenFailed { .. } => "children-failed",
         Update::Console(_) => "console",
         Update::Message(_) => "message",

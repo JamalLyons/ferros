@@ -68,6 +68,19 @@ pub enum Cmd
         /// How many children to read at most.
         count: usize,
     },
+    /// Read a page of the Statics section's tree: the main executable's statics when
+    /// `path` is the section's header ([`HEADER`](super::panes::statics::HEADER)), otherwise
+    /// the children of the value at `path` under it. Answered with
+    /// [`Update::StaticChildren`] or [`Update::ChildrenFailed`].
+    ExpandStatic
+    {
+        /// The header, or a value's path under it.
+        path: String,
+        /// The first child to read.
+        start: usize,
+        /// How many children to read at most.
+        count: usize,
+    },
     /// Add a breakpoint at a source line, or remove the one there (`b`/`F9`). A line without
     /// code slides to the line the breakpoint would land on first. Answered with
     /// [`Update::Breakpoints`] and an [`Update::Message`] confirming the edit.
@@ -186,7 +199,8 @@ pub enum Update
         /// The frame's arguments and locals, top level.
         nodes: Vec<ValueNode>,
     },
-    /// The answer to a [`Cmd::Expand`] that failed: the page can be asked for again.
+    /// The answer to a [`Cmd::Expand`] or [`Cmd::ExpandStatic`] that failed: the page can be
+    /// asked for again.
     ChildrenFailed
     {
         /// The expanded value's path.
@@ -205,6 +219,20 @@ pub enum Update
         path: String,
         /// The first child's index.
         start: usize,
+        /// The children read.
+        nodes: Vec<ValueNode>,
+    },
+    /// The answer to [`Cmd::ExpandStatic`]: one page of the Statics section's tree.
+    StaticChildren
+    {
+        /// The stop the read belongs to.
+        stop_generation: u64,
+        /// The header, or the expanded value's path under it.
+        path: String,
+        /// The first child's index.
+        start: usize,
+        /// How many statics the main executable has, for a page of the header.
+        total: Option<usize>,
         /// The children read.
         nodes: Vec<ValueNode>,
     },

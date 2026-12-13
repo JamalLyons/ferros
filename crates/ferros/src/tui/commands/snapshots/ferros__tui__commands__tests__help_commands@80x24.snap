@@ -18,7 +18,7 @@ expression: screen
 ┌ 2 V┃ i          stepi                                                  ┃ ────┐
 │  ma┃ Ctrl-C/F6  interrupt                                              ┃s:206│
 │  we┃ r          relaunch                                               ┃s:250│
-│    ┃                                                                   ┃     │
+│▸ St┃                                                                   ┃     │
 │    ┃Navigate                                                           ┃     │
 │    ┃ Tab    next pane                                                  ┃     │
 │    ┃ S-Tab  previous pane                                              ┃     │

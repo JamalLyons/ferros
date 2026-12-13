@@ -99,6 +99,7 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::Released(_) => "released",
         Update::CodeLines { .. } => "code lines",
         Update::Registers { .. } => "registers",
+        Update::DebugInfoImages { .. } => "debug-info images",
         Update::Memory { .. } => "memory",
         Update::MemoryAddress { .. } => "memory-address",
     }
@@ -737,5 +738,23 @@ fn registers_reads_the_thread_registers_for_frame_0_stamped_with_the_stop()
         panic!("expected registers")
     };
     assert!(registers.is_err(), "{registers:?}");
+    driver.quit().expect("release");
+}
+
+#[test]
+fn debug_info_images_is_answered_stamped_with_the_stop()
+{
+    let mock = mock();
+    let (driver, _tx, rx) = drive(session(&mock), None);
+    let Update::Stopped(start) = next(&rx) else {
+        panic!("start stop")
+    };
+
+    assert!(driver.send(Cmd::DebugInfoImages));
+    let Update::DebugInfoImages { stop_generation, images } = next(&rx) else {
+        panic!("expected debug-info images")
+    };
+    assert_eq!(stop_generation, start.stop_generation);
+    assert!(images.is_ok(), "{images:?}");
     driver.quit().expect("release");
 }

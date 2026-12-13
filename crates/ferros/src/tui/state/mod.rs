@@ -92,6 +92,7 @@ use super::msg::{Cmd, ConsoleText, Msg, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::breakpoints::BreakpointsPane;
 use super::panes::console::ConsolePane;
+use super::panes::images::ImagesPane;
 use super::panes::memory::MemoryPane;
 use super::panes::output::OutputPane;
 use super::panes::registers::RegistersPane;
@@ -269,6 +270,7 @@ impl AppState
             panes: Panes::placeholders()
                 .with(Box::new(BreakpointsPane::new()))
                 .with(Box::new(ConsolePane::new()))
+                .with(Box::new(ImagesPane::new()))
                 .with(Box::new(MemoryPane::new()))
                 .with(Box::new(OutputPane::new()))
                 .with(Box::new(RegistersPane::new()))
@@ -790,6 +792,7 @@ impl AppState
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
             Update::Console(_) => &[Console],
             Update::Registers { .. } => &[PaneId::Registers],
+            Update::DebugInfoImages { .. } => &[PaneId::Images],
             Update::Memory { .. } | Update::MemoryAddress { .. } => &[Memory],
             _ => &[],
         };
@@ -904,6 +907,7 @@ impl AppState
             | Update::StaticChildren { .. }
             | Update::ThreadFrames { .. }
             | Update::Registers { .. }
+            | Update::DebugInfoImages { .. }
             | Update::CodeLines { .. }
             | Update::Memory { .. } => false,
         }

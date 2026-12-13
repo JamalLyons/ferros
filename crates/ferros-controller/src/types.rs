@@ -677,6 +677,10 @@ pub enum Request
     SourcePosition(Address),
     /// The loaded images ([`Session::images`]). Answered with [`Response::Images`].
     Images,
+    /// The load addresses of the loaded images with source debug information
+    /// ([`Session::images_with_debug_info`]). Answered with
+    /// [`Response::ImagesWithDebugInfo`].
+    ImagesWithDebugInfo,
     /// Source files with line information across the main executable and every loaded
     /// library with debug info, whose path contains `filter`, paged
     /// ([`Session::source_files`]). Works at the launch stop, before the program runs.
@@ -986,6 +990,8 @@ pub enum Response
     SourcePosition(SourcePosition),
     /// The loaded images.
     Images(Vec<LoadedImage>),
+    /// The load addresses of the loaded images with source debug information.
+    ImagesWithDebugInfo(Vec<Address>),
     /// How many source files match a [`Request::SourceFiles`], and the page asked for.
     SourceFiles
     {

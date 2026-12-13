@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use super::Session;
 use crate::error::Result;
 use crate::symbols::{FunctionSymbol, SourceFile};
+use crate::types::Address;
 
 impl Session
 {
@@ -86,6 +87,30 @@ impl Session
         let total = functions.len();
         let page = functions.into_iter().skip(start).take(count).collect();
         Ok((total, page))
+    }
+
+    /// The load addresses of the loaded images that have source debug information: the
+    /// main executable when it has, then each library a `file:line` or function breakpoint
+    /// searches, in list order. An image whose file cannot be read, or that the loader maps
+    /// from a shared region the session does not read, is left out without an error. Each
+    /// image is read at most once while the same build stays mapped.
+    ///
+    /// # Errors
+    ///
+    /// A state error unless stopped, as for [`Self::images`], or the backend's error
+    /// listing the images.
+    pub fn images_with_debug_info(&mut self) -> Result<Vec<Address>>
+    {
+        self.require_stopped()?;
+        self.load_images()?;
+        self.begin_symbol_request();
+        let mut images: Vec<_> = self.main_image_path().into_iter().collect();
+        images.extend(self.library_images());
+        Ok(images
+            .into_iter()
+            .filter(|(load_address, path)| self.library_debug_info(*load_address, path).is_some())
+            .map(|(load_address, _)| load_address)
+            .collect())
     }
 }
 

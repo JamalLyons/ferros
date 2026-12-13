@@ -61,8 +61,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use ferros_controller::{
-    ControllerEvent, DebuggerError, Interrupter, NodeEvaluation, Output, Path, SessionState, StopDetails, StopEvent,
-    ThreadId, ValueChildren,
+    Address, ControllerEvent, DebuggerError, Interrupter, NodeEvaluation, Output, Path, SessionState, StopDetails,
+    StopEvent, ThreadId, ValueChildren,
 };
 use ferros_protocol::payloads::Quit;
 use ferros_utils::debug;
@@ -552,6 +552,7 @@ impl Serve
             Cmd::Expand { path, start, count } => Some(self.expand(path, start, count)),
             Cmd::ExpandStatic { path, start, count } => Some(self.expand_static(path, start, count)),
             Cmd::Registers { thread, frame } => Some(self.registers(thread, frame)),
+            Cmd::DebugInfoImages => self.debug_info_images(),
             Cmd::ReadMemory { address, len } => memory::read(&self.debugger.controller, address, len),
             Cmd::MemoryOf(path) => Some(memory::address_of(&self.debugger.controller, self.thread, self.frame, &path)),
             Cmd::SetBreakpointEnabled { id, enabled } => {
@@ -824,6 +825,20 @@ impl Serve
             frame,
             registers,
         }
+    }
+
+    /// The load addresses of the images with source debug information, stamped with the
+    /// stop they were found at; nothing once the program runs again.
+    fn debug_info_images(&self) -> Option<Update>
+    {
+        let controller = &self.debugger.controller;
+        let stop_generation = controller.status().ok()?.stop_generation;
+        let images = match controller.images_with_debug_info() {
+            Ok(images) => Ok(images.into_iter().map(Address::value).collect()),
+            Err(DebuggerError::NotStopped) => return None,
+            Err(error) => Err(error.to_string()),
+        };
+        Some(Update::DebugInfoImages { stop_generation, images })
     }
 
     /// The answer to a one-breakpoint edit: every breakpoint, or why the edit failed.

@@ -544,3 +544,57 @@ fn post_launch_function_breakpoint_stays_pending_and_resolves_for_linked_shared_
         assert!(matches!(exit, StopEvent::Exited { code: 0 }), "got {exit:?}");
     });
 }
+
+/// The images with source debug information (the TUI Images pane's `dbg` marker): at launch
+/// the main executable and not the library, which is not loaded yet; once `dlopen` has
+/// loaded it, the library too. A system library is never listed.
+#[test]
+fn images_with_debug_info_lists_a_dlopened_library_once_it_loads()
+{
+    harness::run(|t: &TestContext| {
+        let tag = t.tag();
+        let fixture = fixture!("dlopen_lib");
+        let in_loaded = marker("lib.rs", "in_loaded");
+        let mut session = ferros_macos::new_session().expect("session");
+        session.launch(&launch_spec(&fixture, tag.as_str())).expect("launch");
+
+        let address_of = |images: &[ferros_core::backend::LoadedImage], name: &str| {
+            images
+                .iter()
+                .find(|image| image.path.file_name().is_some_and(|file| file == name))
+                .map(|image| image.load_address)
+        };
+        let images = session.images().expect("images at launch");
+        let main = images
+            .iter()
+            .find(|image| image.role == ferros_core::backend::ImageRole::MainExecutable)
+            .expect("main executable")
+            .load_address;
+        assert!(
+            address_of(&images, LIBRARY_FILE).is_none(),
+            "the library is not loaded at launch"
+        );
+        let with_debug_info = session.images_with_debug_info().expect("debug info at launch");
+        assert_eq!(with_debug_info, [main], "only the main executable at launch");
+
+        session
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "dlopen_lib/lib.rs".into(),
+                line: in_loaded,
+            })
+            .expect("pending line breakpoint");
+        session.resume().expect("resume");
+        let (stop, _) = wait_for_stop(&mut session);
+        assert!(matches!(stop, StopEvent::Breakpoint { .. }), "got {stop:?}");
+
+        let images = session.images().expect("images after dlopen");
+        let library = address_of(&images, LIBRARY_FILE).expect("the library is loaded");
+        let system = address_of(&images, "libSystem.B.dylib").expect("libSystem is loaded");
+        let with_debug_info = session.images_with_debug_info().expect("debug info after dlopen");
+        assert!(with_debug_info.contains(&main), "{with_debug_info:?}");
+        assert!(with_debug_info.contains(&library), "{with_debug_info:?}");
+        assert!(!with_debug_info.contains(&system), "{with_debug_info:?}");
+
+        session.kill().expect("kill");
+    });
+}

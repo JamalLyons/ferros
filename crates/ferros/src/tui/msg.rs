@@ -150,6 +150,9 @@ pub enum Cmd
         /// The frame's index (0 is innermost).
         frame: usize,
     },
+    /// Find which loaded images have source debug information (the Images pane).
+    /// Answered with [`Update::DebugInfoImages`].
+    DebugInfoImages,
     /// Release the process (kill a launch, detach an attach) and end the driver.
     Quit,
 }
@@ -286,6 +289,15 @@ pub enum Update
         frame: usize,
         /// The registers, in display order, or the read's error.
         registers: Result<Vec<Register>, String>,
+    },
+    /// The answer to [`Cmd::DebugInfoImages`]: the load addresses of the images with
+    /// source debug information, or why they could not be found.
+    DebugInfoImages
+    {
+        /// The stop the answer belongs to.
+        stop_generation: u64,
+        /// The load addresses, or the error.
+        images: Result<Vec<u64>, String>,
     },
     /// The answer to [`Cmd::ReadMemory`]: the bytes of each [`ROW`](super::panes::memory::ROW)
     /// asked for, `None` for a row that could not be read.

@@ -294,6 +294,16 @@ impl Session
         }
     }
 
+    /// The main executable's load address and loader path, after
+    /// [`load_images`](Self::load_images); `None` when no mapped image is marked as it.
+    pub(super) fn main_image_path(&self) -> Option<(Address, PathBuf)>
+    {
+        self.loaded_images
+            .iter()
+            .find(|image| image.role == ImageRole::MainExecutable && image.mapping.is_ok())
+            .map(|image| (Address::new(image.descriptor.load_address), image.descriptor.path.clone()))
+    }
+
     /// Load addresses and loader-reported paths of the libraries a source location is
     /// searched in besides the main executable, in list order, after
     /// [`load_images`](Self::load_images): every image not marked as the main executable

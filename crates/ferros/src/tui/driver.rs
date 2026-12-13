@@ -68,7 +68,7 @@ use ferros_protocol::payloads::Quit;
 use ferros_utils::debug;
 
 use super::msg::{Cmd, Msg, StopSnapshot, ThreadStop, Update};
-use super::panes::statics;
+use super::panes::{registers, statics};
 use super::watch::WatchValue;
 use super::{gutter, tree};
 use crate::repl::jobs::NoJobControl;
@@ -551,6 +551,7 @@ impl Serve
             Cmd::ThreadFrames(threads) => Some(self.thread_frames(threads)),
             Cmd::Expand { path, start, count } => Some(self.expand(path, start, count)),
             Cmd::ExpandStatic { path, start, count } => Some(self.expand_static(path, start, count)),
+            Cmd::Registers { thread, frame } => Some(self.registers(thread, frame)),
             Cmd::ReadMemory { address, len } => memory::read(&self.debugger.controller, address, len),
             Cmd::MemoryOf(path) => Some(memory::address_of(&self.debugger.controller, self.thread, self.frame, &path)),
             Cmd::SetBreakpointEnabled { id, enabled } => {
@@ -787,6 +788,41 @@ impl Serve
             start,
             total,
             nodes,
+        }
+    }
+
+    /// Read the registers of frame `frame` of `thread`: the thread's own for frame 0, the
+    /// unwind's recovered registers for a caller (named for the thread's architecture). A
+    /// failed read is answered with its error, stamped with the stop the status names.
+    fn registers(&self, thread: ThreadId, frame: usize) -> Update
+    {
+        let controller = &self.debugger.controller;
+        let read = controller.thread_registers_stamped(thread).and_then(|own| {
+            if frame == 0 {
+                return Ok((own.stop_generation, registers::thread_registers(thread, &own.value)));
+            }
+            let recovered = controller.frame_registers_stamped(thread, frame)?;
+            let named = recovered
+                .value
+                .map(|recovered| registers::frame_registers(own.value.architecture(), &recovered));
+            Ok((
+                recovered.stop_generation,
+                named
+                    .ok_or_else(|| DebuggerError::InvalidArgument(format!("no frame {frame} on thread {}", thread.raw())))?,
+            ))
+        });
+        let (stop_generation, registers) = match read {
+            Ok((stop_generation, named)) => (stop_generation, Ok(named)),
+            Err(error) => (
+                controller.status().map_or(0, |status| status.stop_generation),
+                Err(error.to_string()),
+            ),
+        };
+        Update::Registers {
+            stop_generation,
+            thread,
+            frame,
+            registers,
         }
     }
 

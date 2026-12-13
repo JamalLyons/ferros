@@ -98,6 +98,7 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::Lost(_) => "lost",
         Update::Released(_) => "released",
         Update::CodeLines { .. } => "code lines",
+        Update::Registers { .. } => "registers",
         Update::Memory { .. } => "memory",
         Update::MemoryAddress { .. } => "memory-address",
     }
@@ -697,5 +698,44 @@ fn more_frames_rereads_the_stack_for_this_stop()
     assert_eq!(stop_generation, start.stop_generation);
     assert!(!frames.is_empty(), "the stack is read");
     assert!(!truncated, "the fixture's stack is shorter than two pages");
+    driver.quit().expect("release");
+}
+
+#[test]
+fn registers_reads_the_thread_registers_for_frame_0_stamped_with_the_stop()
+{
+    let mock = mock();
+    let (driver, _tx, rx) = drive(session(&mock), None);
+    let Update::Stopped(start) = next(&rx) else {
+        panic!("start stop")
+    };
+
+    assert!(driver.send(Cmd::Registers {
+        thread: THREAD,
+        frame: 0
+    }));
+    let Update::Registers {
+        stop_generation,
+        thread,
+        frame,
+        registers,
+    } = next(&rx)
+    else {
+        panic!("expected registers")
+    };
+    assert_eq!((stop_generation, thread, frame), (start.stop_generation, THREAD, 0));
+    let registers = registers.expect("frame 0's registers are read");
+    assert_eq!(registers[0].name, "pc");
+    assert_eq!(registers[0].value, 0x1_0000);
+
+    // A frame the stack does not have is an error, not a panic.
+    assert!(driver.send(Cmd::Registers {
+        thread: THREAD,
+        frame: 999
+    }));
+    let Update::Registers { registers, .. } = next(&rx) else {
+        panic!("expected registers")
+    };
+    assert!(registers.is_err(), "{registers:?}");
     driver.quit().expect("release");
 }

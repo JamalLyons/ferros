@@ -15,7 +15,7 @@ expression: screen
 ┃                                                                      ┃│                                              │
 ┃                                                                      ┃└──────────────────────────────────────────────┘
 ┃                                                                      ┃┌ 3 Stack 4 Threads [8 Registers] ─────────────┐
-┃                                                                      ┃│nothing to show yet                           │
+┃                                                                      ┃│(registers are shown at the first stop)       │
 ┃                                                                      ┃│                                              │
 ┃                                                                      ┃│                                              │
 ┃                                                                      ┃│                                              │

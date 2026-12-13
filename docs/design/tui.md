@@ -588,7 +588,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 | Feature | Readiness |
 |---|---|
 | Watch expressions (a Watch section in Variables, `:watch <path>`, kept across stops) | done (#850) |
-| Registers pane (frame registers for caller frames) | ready (`ThreadRegisters`, `FrameRegisters`) |
+| Registers pane (frame registers for caller frames) | done (#854: pane `8` over `ThreadRegisters`/`FrameRegisters`, changed values marked `•`, `x` hex/decimal) |
 | Memory pane (hex view at an address or a value's pointer) | done (#855: pane `9`, `:memory <address or path>`, `m` in Variables, reads of the rows on screen, `??` for unreadable rows) |
 | Statics/globals section | ready (#851: a `Statics` section in Variables over `StaticNodes`) |
 | Images pane | ready (`Images`) |

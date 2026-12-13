@@ -94,6 +94,7 @@ use super::panes::breakpoints::BreakpointsPane;
 use super::panes::console::ConsolePane;
 use super::panes::memory::MemoryPane;
 use super::panes::output::OutputPane;
+use super::panes::registers::RegistersPane;
 use super::panes::source::SourcePane;
 use super::panes::stack::StackPane;
 use super::panes::threads::ThreadsPane;
@@ -270,6 +271,7 @@ impl AppState
                 .with(Box::new(ConsolePane::new()))
                 .with(Box::new(MemoryPane::new()))
                 .with(Box::new(OutputPane::new()))
+                .with(Box::new(RegistersPane::new()))
                 .with(Box::new(SourcePane::new()))
                 .with(Box::new(StackPane::new()))
                 .with(Box::new(ThreadsPane::new()))
@@ -404,7 +406,13 @@ impl AppState
     pub fn wants(&mut self) -> Vec<Cmd>
     {
         let model = &self.model;
-        self.panes.iter_mut().flat_map(|pane| pane.wants(model)).collect()
+        let layout = &self.layout;
+        // An extra pane not opened yet is not shown, so it reads nothing.
+        self.panes
+            .iter_mut()
+            .filter(|pane| !pane.id().is_extra() || layout.is_open(pane.id()))
+            .flat_map(|pane| pane.wants(model))
+            .collect()
     }
 
     /// The terminal is `size`: lay the panes out again. Focus and selection stay.
@@ -748,16 +756,6 @@ impl AppState
         }
     }
 
-    /// `P`: turn catch panic the other way. Before the first stop and after the program
-    /// ended there is nothing to change.
-    fn catch_panic(&self) -> Vec<Cmd>
-    {
-        if matches!(self.model.run, RunState::Starting | RunState::Exited) {
-            return Vec::new();
-        }
-        vec![Cmd::SetBreakOnPanic(!self.model.break_on_panic)]
-    }
-
     /// `b`/`F9`: toggle a breakpoint on the Source cursor line (the selected frame's line
     /// until the cursor moves), from any pane. Before the first stop and after the program
     /// ended there is no process to edit; while it runs the edit is applied under an
@@ -772,25 +770,6 @@ impl AppState
             return Vec::new();
         };
         vec![Cmd::ToggleBreakpoint { file: file.into(), line }]
-    }
-
-    /// `u` (caller, `+1`) or `d` (callee, `-1`): select that frame of the stopped thread.
-    ///
-    /// The index changes when the driver's [`Update::Frame`]
-    /// arrives, so Source and Variables move with the stack. A step's stop selects the
-    /// engine's frame again ([`Model::stopped`]).
-    fn shift_frame(&self, delta: isize) -> Vec<Cmd>
-    {
-        if self.model.run != RunState::Stopped {
-            return Vec::new();
-        }
-        let Some(next) = self.model.selected_frame.checked_add_signed(delta) else {
-            return Vec::new();
-        };
-        if next >= self.model.frames.len() {
-            return Vec::new();
-        }
-        vec![Cmd::SelectFrame(next)]
     }
 
     /// Apply a driver report.
@@ -810,6 +789,7 @@ impl AppState
             Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
             Update::Console(_) => &[Console],
+            Update::Registers { .. } => &[PaneId::Registers],
             Update::Memory { .. } | Update::MemoryAddress { .. } => &[Memory],
             _ => &[],
         };
@@ -923,6 +903,7 @@ impl AppState
             Update::Children { .. }
             | Update::StaticChildren { .. }
             | Update::ThreadFrames { .. }
+            | Update::Registers { .. }
             | Update::CodeLines { .. }
             | Update::Memory { .. } => false,
         }

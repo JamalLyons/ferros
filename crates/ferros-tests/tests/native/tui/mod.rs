@@ -13,6 +13,7 @@ mod memory;
 mod mouse;
 mod output;
 mod panics;
+mod registers;
 mod restore;
 mod run_control;
 mod source;

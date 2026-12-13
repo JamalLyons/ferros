@@ -113,6 +113,7 @@ fn every_setting_is_read()
         default_ui = "tui"
         layout = "narrow"
         mouse = false
+        output_colors = false
 
         [keys]
         step_over = ["N", "F10"]
@@ -126,6 +127,7 @@ fn every_setting_is_read()
     assert_eq!(config.default_ui, Some(DefaultUi::Tui));
     assert_eq!(config.layout, Some(LayoutChoice::Fixed(SizeClass::Narrow)));
     assert_eq!(config.mouse, Some(false));
+    assert_eq!(config.output_colors, Some(false));
     assert_eq!(
         config.colors,
         vec![(Role::Error, Color::LightBlue), (Role::CurrentLine, Color::Reset)]
@@ -325,6 +327,22 @@ fn a_valid_file_rebinds_keys_and_sets_the_layout_mouse_and_colors()
         cmds.iter()
             .any(|cmd| matches!(cmd, Cmd::Resume(ResumeMode::StepOver | ResumeMode::StepOverThread(_)))),
         "{cmds:?}"
+    );
+}
+
+#[test]
+fn output_colors_false_starts_with_plain_output_and_reload_restores_the_default()
+{
+    let file = File::new("output-colors", "output_colors = false\n");
+    let (mut state, error) = stopped(&file);
+    assert_eq!(error, None);
+    assert!(state.model.plain_output);
+    file.write("");
+    run_line(&mut state, "config reload");
+    assert!(!state.model.plain_output);
+    assert_eq!(
+        parse("output_colors = 'yes'", &[]),
+        Err(vec!["output_colors: expected true or false, found string".to_owned()])
     );
 }
 

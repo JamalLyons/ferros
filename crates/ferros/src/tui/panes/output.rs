@@ -6,21 +6,28 @@
 //! - Stderr lines render in [`Role::Stderr`] with `glyphs.stderr` (`! `).
 //! - Logpoint lines render in [`Role::Logpoint`] with `glyphs.logpoint` (`◆ ` / `@ `).
 //! - Dropped markers render in [`Role::Dim`] with `glyphs.ellipsis` (`  … 12.4 KB dropped`).
+//! - Program output's SGR color and style sequences render through `ansi-to-tui` over the
+//!   line's role while program-output colors are on (`:output colors on|off`, config
+//!   `output_colors`; on by default). Only the 16 named colors and bold, dim, italic and
+//!   underline are used; the ring buffer has already dropped every other escape, so cursor
+//!   movement, clearing and OSC titles or links are never interpreted.
 //! - Follow mode tracks the tail and shows `follow` on the bottom-right border; scrolling up
 //!   pauses follow, and scrolling back to the bottom (or pressing `G` / `End`) resumes it.
 
 use std::borrow::Cow;
 use std::cell::Cell;
 
+use ansi_to_tui::IntoText as _;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
-use super::super::ring::{OutputKind, OutputRing};
+use super::super::ring::{OutputKind, OutputLine, OutputRing};
 use super::super::search::Searchable;
 use super::super::state::Model;
 use super::super::theme::Role;
@@ -140,8 +147,9 @@ impl Pane for OutputPane
             };
             let style = view.style(role);
             let avail = width.saturating_sub(prefix_width);
-            let body = truncate_cells(&entry.text, avail, view.glyphs.ellipsis);
-            let line = Line::from(vec![Span::styled(prefix, style), Span::styled(body, style)]);
+            let mut spans = vec![Span::styled(prefix, style)];
+            spans.extend(body_spans(entry, style, view, avail));
+            let line = Line::from(spans);
             let y = area.y + u16::try_from(row).unwrap_or(0);
             line.render(Rect::new(area.x, y, area.width, 1), buf);
         }
@@ -220,6 +228,97 @@ impl Pane for OutputPane
     }
 }
 
+/// The spans of `entry`'s text in at most `width` columns, over the role style `base`: its
+/// program colors when it has any and colors are on, otherwise plain.
+fn body_spans<'a>(entry: &'a OutputLine, base: Style, view: &View<'_>, width: usize) -> Vec<Span<'a>>
+{
+    let ellipsis = view.glyphs.ellipsis;
+    let body = truncate_cells(&entry.text, width, ellipsis);
+    let styled = entry.styled.as_deref().filter(|_| !view.model.plain_output);
+    let spans = styled
+        .and_then(|styled| program_spans(styled, base, view.theme.has_color()))
+        .filter(|spans| spans.iter().flat_map(|span| span.content.chars()).eq(entry.text.chars()));
+    let Some(spans) = spans else {
+        return vec![Span::styled(body, base)];
+    };
+    // A parse that does not give back the stored plain text was refused above.
+    let Cow::Owned(cut) = body else {
+        return spans;
+    };
+    // Keep the spans' first `kept` bytes (their text is `entry.text`), then the ellipsis.
+    let mut kept = cut.len() - ellipsis.len();
+    let mut out = Vec::with_capacity(spans.len() + 1);
+    for span in spans {
+        if kept == 0 {
+            break;
+        }
+        let take = kept.min(span.content.len());
+        kept -= take;
+        out.push(Span::styled(span.content[..take].to_owned(), span.style));
+    }
+    out.push(Span::styled(ellipsis, base));
+    out
+}
+
+/// The SGR sequences of `styled` (no other escape) as spans over `base`, through
+/// `ansi-to-tui`. Colors outside the 16 named ones, backgrounds and modifiers other than bold,
+/// dim, italic and underline are dropped; with `color` off only those modifiers stay. `None`
+/// when the text does not parse.
+fn program_spans(styled: &str, base: Style, color: bool) -> Option<Vec<Span<'static>>>
+{
+    let text = styled.as_bytes().into_text().ok()?;
+    let line = text.lines.into_iter().next()?;
+    Some(
+        line.spans
+            .into_iter()
+            .map(|span| {
+                let mut style = base.add_modifier(span.style.add_modifier & PROGRAM_MODIFIERS);
+                if let Some(fg) = span.style.fg.and_then(named).filter(|_| color) {
+                    style = style.fg(fg);
+                }
+                Span::styled(span.content, style)
+            })
+            .collect(),
+    )
+}
+
+/// The modifiers program output may set.
+const PROGRAM_MODIFIERS: Modifier = Modifier::BOLD
+    .union(Modifier::DIM)
+    .union(Modifier::ITALIC)
+    .union(Modifier::UNDERLINED);
+
+/// `color` as one of the 16 named colors (an indexed color below 16 becomes its name);
+/// `None` for the terminal default, an RGB color or a 256-color index.
+const fn named(color: Color) -> Option<Color>
+{
+    use Color::{
+        Black, Blue, Cyan, DarkGray, Gray, Green, Indexed, LightBlue, LightCyan, LightGreen, LightMagenta, LightRed,
+        LightYellow, Magenta, Red, White, Yellow,
+    };
+    Some(match color {
+        Indexed(0) => Black,
+        Indexed(1) => Red,
+        Indexed(2) => Green,
+        Indexed(3) => Yellow,
+        Indexed(4) => Blue,
+        Indexed(5) => Magenta,
+        Indexed(6) => Cyan,
+        Indexed(7) => Gray,
+        Indexed(8) => DarkGray,
+        Indexed(9) => LightRed,
+        Indexed(10) => LightGreen,
+        Indexed(11) => LightYellow,
+        Indexed(12) => LightBlue,
+        Indexed(13) => LightMagenta,
+        Indexed(14) => LightCyan,
+        Indexed(15) => White,
+        Black | Red | Green | Yellow | Blue | Magenta | Cyan | Gray | DarkGray | LightRed | LightGreen | LightYellow
+        | LightBlue | LightMagenta | LightCyan | White => color,
+        _ => return None,
+    })
+}
+
 /// Truncate `text` to at most `width` display columns, ending with `ellipsis` when it is longer.
 /// Reads at most `width + 1` characters past the cut, so a huge line costs O(`width`).
 fn truncate_cells<'a>(text: &'a str, width: usize, ellipsis: &str) -> Cow<'a, str>
@@ -289,8 +388,7 @@ mod tests
     use crossterm::event::{KeyCode, KeyEvent};
     use ferros_controller::{LogicalBreakpointId, LogpointMessage, Output, OutputStream, ThreadId};
     use ratatui::buffer::Buffer;
-    use ratatui::layout::Rect;
-    use ratatui::style::Color;
+    use ratatui::layout::{Position, Rect};
 
     use super::*;
     use crate::tui::glyphs::{ASCII, UNICODE};
@@ -373,24 +471,118 @@ mod tests
         let mut model = Model::default();
         model.output.push_output(&[Output {
             stream: OutputStream::Stdout,
-            text: "\x1b[31;1mplain text\x1b[0m\n\x1b]0;injected title\x07safe\n\x1b[2J\x1b[Hstill here\n".to_owned(),
+            text: "\x1b[31;1mplain text\x1b[0m\n\x1b]0;injected title\x07safe\n\x1b[2J\x1b[Hstill here\n\x1b[5;1Hmoved\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\n".to_owned(),
         }]);
+
+        for plain in [false, true] {
+            model.plain_output = plain;
+            let pane = OutputPane::new();
+            let buf = render_pane(&pane, &model, Theme::color(), &UNICODE, 40, 7);
+            let screen = text(&buf);
+            assert!(screen.contains("  plain text"), "{screen}");
+            assert!(screen.contains("  safe"), "{screen}");
+            assert!(screen.contains("  still here"), "{screen}");
+            assert!(screen.contains("  movedlink"), "{screen}");
+            assert!(!screen.contains("injected"), "{screen}");
+            assert!(!screen.contains('\x1b'), "no raw escape in buffer:\n{screen}");
+            assert_named_colors(&buf);
+
+            // Cursor movement and OSC sequences change no cell's style.
+            for word in ["safe", "still here", "movedlink"] {
+                let at = find(&buf, word).expect(word);
+                for x in at.x..at.x + u16::try_from(word.len()).expect("short") {
+                    assert_eq!(buf[(x, at.y)].fg, Color::Reset, "{word} styled at ({x}, {})", at.y);
+                    assert!(buf[(x, at.y)].modifier.is_empty(), "{word} styled at ({x}, {})", at.y);
+                }
+            }
+
+            // With output colors off the SGR is not interpreted either.
+            let at = find(&buf, "plain text").expect("plain text");
+            let (fg, bold) = if plain {
+                (Color::Reset, Modifier::empty())
+            } else {
+                (Color::Red, Modifier::BOLD)
+            };
+            for x in at.x..at.x + 10 {
+                assert_eq!(buf[(x, at.y)].fg, fg, "plain={plain} at ({x}, {})", at.y);
+                assert_eq!(buf[(x, at.y)].modifier, bold, "plain={plain} at ({x}, {})", at.y);
+            }
+        }
+    }
+
+    #[test]
+    fn cargo_style_colored_output_renders_its_colors()
+    {
+        let mut model = Model::default();
+        model.output.push_output(&[
+            Output {
+                stream: OutputStream::Stderr,
+                text: "\x1b[1m\x1b[32m   Compiling\x1b[0m demo v0.1.0\n".to_owned(),
+            },
+            Output {
+                stream: OutputStream::Stderr,
+                text: "\x1b[0m\x1b[1m\x1b[33mwarning\x1b[0m\x1b[0m\x1b[1m: unused\x1b[0m\n".to_owned(),
+            },
+            Output {
+                stream: OutputStream::Stdout,
+                text: "\x1b[38;2;255;0;0mtrue\x1b[0m \x1b[38;5;9mindexed\x1b[0m \x1b[41;5;8mbg\x1b[0m\n".to_owned(),
+            },
+        ]);
 
         let pane = OutputPane::new();
         let buf = render_pane(&pane, &model, Theme::color(), &UNICODE, 40, 7);
         let screen = text(&buf);
-        assert!(screen.contains("  plain text"), "{screen}");
-        assert!(screen.contains("  safe"), "{screen}");
-        assert!(screen.contains("  still here"), "{screen}");
-        assert!(!screen.contains('\x1b'), "no raw escape in buffer:\n{screen}");
+        assert!(screen.contains("!    Compiling demo v0.1.0"), "{screen}");
+        assert!(screen.contains("! warning: unused"), "{screen}");
+        assert!(screen.contains("  true indexed bg"), "{screen}");
+        assert_named_colors(&buf);
 
-        // Must have Role::Normal (no red fg, no bold modifier from `\x1b[31;1m`).
-        let at = find(&buf, "plain text").expect("plain text");
-        for x in at.x..at.x + 10 {
-            let cell = &buf[(x, at.y)];
-            assert_eq!(cell.fg, Color::Reset, "ANSI color was interpreted at ({x}, {})", at.y);
-            assert!(cell.modifier.is_empty(), "ANSI modifier was interpreted at ({x}, {})", at.y);
+        let stderr = Theme::color().style(Role::Stderr);
+        let at = find(&buf, "Compiling").expect("Compiling");
+        assert_style(&buf, at, 9, Style::new().fg(Color::Green).add_modifier(Modifier::BOLD));
+        let at = find(&buf, "demo").expect("demo");
+        assert_style(&buf, at, 4, stderr);
+        let at = find(&buf, "warning").expect("warning");
+        assert_style(&buf, at, 7, Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD));
+        let at = find(&buf, ": unused").expect(": unused");
+        assert_style(&buf, at, 8, stderr.add_modifier(Modifier::BOLD));
+
+        // RGB colors, backgrounds and blink are dropped; a 16-color index is its name.
+        let at = find(&buf, "true indexed bg").expect("styled row");
+        assert_style(&buf, at, 4, Style::new().fg(Color::Reset));
+        assert_style(&buf, Position::new(at.x + 5, at.y), 7, Style::new().fg(Color::LightRed));
+        assert_style(&buf, Position::new(at.x + 13, at.y), 2, Style::new().fg(Color::Reset));
+        for x in at.x..at.x + 15 {
+            assert_eq!(buf[(x, at.y)].bg, Color::Reset, "background at ({x}, {})", at.y);
+            assert!(buf[(x, at.y)].modifier.is_empty(), "modifier at ({x}, {})", at.y);
         }
+
+        // Monochrome keeps the modifiers and drops every color.
+        let mono = render_pane(&pane, &model, Theme::monochrome(), &ASCII, 40, 7);
+        assert_no_color(&mono);
+        let at = find(&mono, "Compiling").expect("Compiling");
+        assert_style(&mono, at, 9, Style::new().add_modifier(Modifier::BOLD));
+    }
+
+    #[test]
+    fn a_long_colored_line_is_truncated_with_its_colors()
+    {
+        let mut model = Model::default();
+        let long = format!("\x1b[32m{}\x1b[0m{}\n", "g".repeat(10), "n".repeat(200));
+        model.output.push_chunk(OutputStream::Stdout, &long);
+
+        let pane = OutputPane::new();
+        let buf = render_pane(&pane, &model, Theme::color(), &UNICODE, 20, 4);
+        let screen = text(&buf);
+        // Inner width 18, prefix 2: 10 green, 5 plain, then the ellipsis.
+        assert!(
+            screen.contains(&format!("  {}{}…", "g".repeat(10), "n".repeat(5))),
+            "{screen}"
+        );
+        let at = find(&buf, "gggggggggg").expect("green");
+        assert_style(&buf, at, 10, Style::new().fg(Color::Green));
+        let at = find(&buf, "nnnnn…").expect("plain");
+        assert_style(&buf, at, 6, Style::new().fg(Color::Reset));
     }
 
     #[test]

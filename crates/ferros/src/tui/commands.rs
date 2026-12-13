@@ -1,5 +1,5 @@
 //! The commands the TUI adds to the REPL's (`docs/design/tui.md`, "Command line and
-//! Console"): `:mouse on|off`, `:layout wide|medium|compact|narrow|auto`, `:expand <path>`,
+//! Console"): `:mouse on|off`, `:output colors on|off`, `:layout wide|medium|compact|narrow|auto`, `:expand <path>`,
 //! `:watch <path>`, `:unwatch <n>`, `:memory <address or path>`, `:config path|reload`, and `:help` with no argument, which opens the help overlay with the command list.
 //!
 //! A `:` line is looked up here first ([`parse`]); only a line this table does not own goes
@@ -37,6 +37,14 @@ pub const COMMANDS: &[TuiCommand] = &[
                and the wheel scrolls the pane under the pointer; Shift-drag selects text in most terminals. With it off \
                the terminal selects text as usual. Without an argument, say whether it is on. --no-mouse starts with it \
                off.",
+    },
+    TuiCommand {
+        name: "output",
+        summary: "show or hide program output's colors in the Output pane",
+        help: "output colors [on|off]\n\nShow program output's ANSI colors and styles (bold, dim, italic, underline) in \
+               the Output pane, or show it plain. Only color and style sequences are used; every other escape (cursor \
+               movement, clearing, titles, links) is dropped. Colors outside the 16 named ones are dropped too. On by \
+               default; output_colors = false in the config file starts with it off. Without on or off, say which it is.",
     },
     TuiCommand {
         name: "layout",
@@ -92,6 +100,10 @@ pub const OVERLAY: &[Help] = &[
         action: "mouse capture",
     },
     Help {
+        keys: ":output colors on|off",
+        action: "program output colors",
+    },
+    Help {
         keys: ":layout wide|medium|compact|narrow|auto",
         action: "arrange the panes",
     },
@@ -126,6 +138,8 @@ pub enum TuiLine
 {
     /// `:mouse on|off`; `None` asks which it is.
     Mouse(Option<bool>),
+    /// `:output colors on|off`; `None` asks which it is.
+    OutputColors(Option<bool>),
     /// `:layout <class>`; `None` asks which is in use.
     Layout(Option<LayoutChoice>),
     /// `:expand <path>`.
@@ -191,6 +205,12 @@ pub fn parse(name: &str, args: &str) -> Option<Result<TuiLine, String>>
         ("mouse", "on") => Ok(TuiLine::Mouse(Some(true))),
         ("mouse", "off") => Ok(TuiLine::Mouse(Some(false))),
         ("mouse", _) => Err("usage: mouse on|off".to_owned()),
+        ("output", args) => match args.split_whitespace().collect::<Vec<_>>().as_slice() {
+            ["colors"] => Ok(TuiLine::OutputColors(None)),
+            ["colors", "on"] => Ok(TuiLine::OutputColors(Some(true))),
+            ["colors", "off"] => Ok(TuiLine::OutputColors(Some(false))),
+            _ => Err("usage: output colors on|off".to_owned()),
+        },
         ("layout", "") => Ok(TuiLine::Layout(None)),
         ("layout", word) => LayoutChoice::parse(word)
             .map(|choice| TuiLine::Layout(Some(choice)))

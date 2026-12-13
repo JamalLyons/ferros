@@ -57,7 +57,7 @@ impl AppState
         config::load(path, panes)
     }
 
-    /// Use `config`: keys, theme colors, layout and mouse; what it leaves out is the default.
+    /// Use `config`: keys, theme colors, layout, mouse and output colors; what it leaves out is the default.
     pub(super) fn apply_config(&mut self, config: &Config)
     {
         self.keymap = config.keymap.clone();
@@ -65,6 +65,7 @@ impl AppState
         self.layout.choice = config.layout.unwrap_or(LayoutChoice::Auto);
         self.layout.settle(self.focus);
         self.mouse = config.mouse.unwrap_or(true) && !self.config.no_mouse;
+        self.model.plain_output = !config.output_colors.unwrap_or(true);
         self.flow.redraw = true;
     }
 

@@ -25,14 +25,14 @@ expression: screen
 ┃           ┃ 1-7    jump to pane                                                                         ┃            │
 ┃           ┃ 8/9/0  extra panes     Commands                                                             ┃            │
 ┗━━━━━━━━━━━┃ z      zoom pane        :mouse on|off                            mouse capture              ┃────────────┘
-┌ [5 Breakpo┃ u      caller frame     :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────────┐
-│    id  loc┃ d      callee frame     :expand <path>                           open a value in Variables  ┃        hits│
-│▶ ●  1  mai┃ o      open file/fn     :watch <path>                            watch a value at every stop┃           1│
-│           ┃                         :unwatch <n>                             remove a watch             ┃            │
-│  catch pan┃                         :memory <address>                        show memory in pane 9      ┃            │
+┌ [5 Breakpo┃ u      caller frame     :output colors on|off                    program output colors      ┃────────────┐
+│    id  loc┃ d      callee frame     :layout wide|medium|compact|narrow|auto  arrange the panes          ┃        hits│
+│▶ ●  1  mai┃ o      open file/fn     :expand <path>                           open a value in Variables  ┃           1│
+│           ┃                         :watch <path>                            watch a value at every stop┃            │
+│  catch pan┃                         :unwatch <n>                             remove a watch             ┃            │
+│           ┃                         :memory <address>                        show memory in pane 9      ┃            │
 │           ┃                         :config path|reload                      the config file            ┃            │
-│           ┃                                                                                             ┃            │
-│           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓2 Esc closes ┛            │
+│           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓3 Esc closes ┛            │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ↑↓ scroll  Esc back out  q quit

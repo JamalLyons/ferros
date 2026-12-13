@@ -3,7 +3,9 @@
 //! Design: `docs/design/tui.md`, section 4 ("Program output"). Holds at most [`DEFAULT_MAX_LINES`]
 //! lines and [`DEFAULT_MAX_BYTES`] bytes of text. Partial lines from consecutive chunks of the
 //! same stream are joined; ANSI escape sequences and control characters are stripped so program
-//! output can never inject terminal escapes into the TUI. A carriage return (`\r`) restarts that
+//! output can never inject terminal escapes into the TUI. Only SGR (color and style) sequences
+//! of program output survive, in a line's [`OutputLine::styled`] copy, for the Output pane to
+//! render as styles when program-output colors are on (issue #859). A carriage return (`\r`) restarts that
 //! stream's open partial line: the next text on it replaces the line, so progress output such as
 //! `50%\r60%\r` shows `60%`, while `\r\n` keeps the line.
 
@@ -53,6 +55,30 @@ pub struct OutputLine
     pub kind: OutputKind,
     /// Sanitized plain text (no trailing newline, no ANSI escapes or control characters).
     pub text: String,
+    /// `text` with the program's SGR (color and style) sequences kept, when it had any: no
+    /// other escape and no control character. `None` for a line without SGR.
+    pub styled: Option<String>,
+}
+
+impl OutputLine
+{
+    /// Bytes this line stores: its text and its styled copy.
+    fn cost(&self) -> usize
+    {
+        self.text.len() + self.styled.as_ref().map_or(0, String::len)
+    }
+
+    /// Set the line to `body`, which may hold SGR sequences.
+    fn set(&mut self, body: &str)
+    {
+        if body.contains('\x1b') {
+            self.text = strip_sgr(body);
+            self.styled = Some(body.to_owned());
+        } else {
+            body.clone_into(&mut self.text);
+            self.styled = None;
+        }
+    }
 }
 
 /// Bounded ring buffer of [`OutputLine`]s with partial-line joining and streaming ANSI stripping.
@@ -73,6 +99,9 @@ pub struct OutputRing
     /// open partial line instead of extending it.
     cr_stdout: bool,
     cr_stderr: bool,
+    /// SGR sequences written before the stream's next line had any text, for that line.
+    sgr_stdout: String,
+    sgr_stderr: String,
     /// Per-stream streaming ANSI strippers so escapes split across chunks are stripped cleanly.
     stdout_ansi: AnsiStripper,
     stderr_ansi: AnsiStripper,
@@ -109,8 +138,10 @@ impl OutputRing
             open_stderr: None,
             cr_stdout: false,
             cr_stderr: false,
-            stdout_ansi: AnsiStripper::keeping_cr(),
-            stderr_ansi: AnsiStripper::keeping_cr(),
+            sgr_stdout: String::new(),
+            sgr_stderr: String::new(),
+            stdout_ansi: AnsiStripper::for_stream(),
+            stderr_ansi: AnsiStripper::for_stream(),
         }
     }
 
@@ -166,7 +197,8 @@ impl OutputRing
         }
     }
 
-    /// Append one captured output chunk from `stream`, stripping ANSI escapes and joining
+    /// Append one captured output chunk from `stream`, stripping ANSI escapes (all but SGR,
+    /// which go to [`OutputLine::styled`]) and joining
     /// partial lines when the previous line is an open partial from the same stream. A `\r`
     /// makes the next text on that line replace it.
     pub fn push_chunk(&mut self, stream: OutputStream, text: &str)
@@ -188,13 +220,27 @@ impl OutputRing
             let (replace, body, pending) = resolve_carriage_returns(part, *self.cr_mut(stream));
             *self.cr_mut(stream) = pending && !ended_with_newline;
             let open = self.open(stream).filter(|&seq| seq >= self.first_seq);
+            if open.is_none() && !ended_with_newline && is_blank(part) {
+                // Only SGR before the line's text (a separate `set_color` write): keep it for
+                // the text that follows.
+                let sgr = self.sgr_mut(stream);
+                if sgr.len() + part.len() <= MAX_PENDING_SGR {
+                    sgr.push_str(part);
+                }
+                continue;
+            }
             if let Some(seq) = open {
                 if replace {
                     self.clear_line(seq);
                 }
                 self.append_to(seq, body);
-            } else if !body.is_empty() || ended_with_newline {
-                self.push_line(kind, body);
+            } else if !is_blank(body) || ended_with_newline {
+                let sgr = std::mem::take(self.sgr_mut(stream));
+                if sgr.is_empty() {
+                    self.push_line(kind, body);
+                } else {
+                    self.push_line(kind, &format!("{sgr}{body}"));
+                }
             } else {
                 continue;
             }
@@ -216,6 +262,14 @@ impl OutputRing
         match stream {
             OutputStream::Stdout => &mut self.open_stdout,
             OutputStream::Stderr => &mut self.open_stderr,
+        }
+    }
+
+    const fn sgr_mut(&mut self, stream: OutputStream) -> &mut String
+    {
+        match stream {
+            OutputStream::Stdout => &mut self.sgr_stdout,
+            OutputStream::Stderr => &mut self.sgr_stderr,
         }
     }
 
@@ -270,12 +324,12 @@ impl OutputRing
         let Some(last) = usize::try_from(seq - self.first_seq).ok().and_then(|i| self.lines.get_mut(i)) else {
             return;
         };
-        let room = self.max_bytes.saturating_sub(last.text.len());
-        if room > 0 {
-            let slice = truncate_utf8(part, room);
-            last.text.push_str(slice);
-            self.bytes += slice.len();
-        }
+        let old = last.cost();
+        let mut body = last.styled.take().unwrap_or_else(|| std::mem::take(&mut last.text));
+        let room = self.max_bytes.saturating_sub(body.len());
+        body.push_str(truncate_styled(part, room));
+        last.set(&body);
+        self.bytes = self.bytes.saturating_sub(old) + last.cost();
         self.enforce_bounds();
     }
 
@@ -283,20 +337,23 @@ impl OutputRing
     fn clear_line(&mut self, seq: u64)
     {
         if let Some(line) = usize::try_from(seq - self.first_seq).ok().and_then(|i| self.lines.get_mut(i)) {
-            self.bytes = self.bytes.saturating_sub(line.text.len());
+            self.bytes = self.bytes.saturating_sub(line.cost());
             line.text.clear();
+            line.styled = None;
         }
     }
 
     /// Push a new line, capping its length at `max_bytes`, and evict older lines past the bounds.
     fn push_line(&mut self, kind: OutputKind, text: &str)
     {
-        let slice = truncate_utf8(text, self.max_bytes);
-        self.bytes += slice.len();
-        self.lines.push_back(OutputLine {
+        let mut line = OutputLine {
             kind,
-            text: slice.to_owned(),
-        });
+            text: String::new(),
+            styled: None,
+        };
+        line.set(truncate_styled(text, self.max_bytes));
+        self.bytes += line.cost();
+        self.lines.push_back(line);
         self.enforce_bounds();
     }
 
@@ -305,7 +362,7 @@ impl OutputRing
     {
         while self.lines.len() > self.max_lines || (self.bytes > self.max_bytes && self.lines.len() > 1) {
             if let Some(evicted) = self.lines.pop_front() {
-                self.bytes = self.bytes.saturating_sub(evicted.text.len());
+                self.bytes = self.bytes.saturating_sub(evicted.cost());
                 self.first_seq += 1;
             }
         }
@@ -327,7 +384,7 @@ fn resolve_carriage_returns(part: &str, pending: bool) -> (bool, &str, bool)
         if i > 0 {
             pending = true;
         }
-        if piece.is_empty() {
+        if is_blank(piece) {
             continue;
         }
         if pending {
@@ -370,13 +427,26 @@ pub fn strip_ansi(input: &str) -> String
     AnsiStripper::default().strip(input)
 }
 
-/// Streaming ANSI escape sequence and control-character stripper (O(1) state).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// Most SGR bytes held for a stream's next line before it has text; more are dropped.
+const MAX_PENDING_SGR: usize = 256;
+
+/// Longest SGR parameter list kept; a longer one is dropped like any other escape.
+const MAX_SGR_PARAMS: usize = 64;
+
+/// Streaming ANSI escape sequence and control-character stripper (bounded state).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct AnsiStripper
 {
     state: AnsiState,
     /// Pass `\r` through (for [`OutputRing`]'s line restart) instead of dropping it.
     keep_cr: bool,
+    /// Pass SGR sequences (`ESC [ <digits ; :> m`) through as `ESC [ ... m`; every other
+    /// escape is still dropped.
+    keep_sgr: bool,
+    /// The current CSI sequence's parameters while they could still be an SGR's.
+    sgr: String,
+    /// Whether the current CSI sequence can still be a kept SGR.
+    sgr_ok: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -403,13 +473,24 @@ enum AnsiState
 
 impl AnsiStripper
 {
-    /// A stripper that passes `\r` through in plain text.
-    const fn keeping_cr() -> Self
+    /// A program stream's stripper: passes `\r` and SGR sequences through.
+    const fn for_stream() -> Self
     {
         Self {
             state: AnsiState::Normal,
             keep_cr: true,
+            keep_sgr: true,
+            sgr: String::new(),
+            sgr_ok: false,
         }
+    }
+
+    /// Start a CSI sequence.
+    fn csi(&mut self)
+    {
+        self.state = AnsiState::Csi;
+        self.sgr.clear();
+        self.sgr_ok = self.keep_sgr;
     }
 
     /// Strip ANSI escapes and control characters from `input`, carrying parser state across chunks.
@@ -427,7 +508,7 @@ impl AnsiStripper
         match self.state {
             AnsiState::Normal => match ch {
                 '\x1b' => self.state = AnsiState::Esc,
-                '\u{9b}' => self.state = AnsiState::Csi,
+                '\u{9b}' => self.csi(),
                 '\u{9d}' => self.state = AnsiState::Osc,
                 '\u{90}' | '\u{98}' | '\u{9e}' | '\u{9f}' => self.state = AnsiState::StringTerm,
                 '\n' => out.push('\n'),
@@ -441,7 +522,7 @@ impl AnsiStripper
                 c => out.push(c),
             },
             AnsiState::Esc => match ch {
-                '[' => self.state = AnsiState::Csi,
+                '[' => self.csi(),
                 ']' => self.state = AnsiState::Osc,
                 'P' | 'X' | '^' | '_' => self.state = AnsiState::StringTerm,
                 ' '..='/' => self.state = AnsiState::EscIntermediate,
@@ -464,7 +545,14 @@ impl AnsiStripper
                 _ => self.state = AnsiState::Normal,
             },
             AnsiState::Csi => match ch {
-                ' '..='?' => {}
+                '0'..='9' | ';' | ':' if self.sgr_ok && self.sgr.len() < MAX_SGR_PARAMS => self.sgr.push(ch),
+                ' '..='?' => self.sgr_ok = false,
+                'm' if self.sgr_ok => {
+                    self.state = AnsiState::Normal;
+                    out.push_str("\x1b[");
+                    out.push_str(&self.sgr);
+                    out.push('m');
+                }
                 '\x1b' => self.state = AnsiState::Esc,
                 '\n' => {
                     self.state = AnsiState::Normal;
@@ -514,6 +602,40 @@ impl AnsiStripper
     }
 }
 
+/// `text` without its SGR sequences (`ESC [ ... m`, the only escape a stored line has).
+fn strip_sgr(text: &str) -> String
+{
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\x1b') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        rest = rest.find('m').map_or("", |end| &rest[end + 1..]);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether `text` has no character outside its SGR sequences.
+fn is_blank(text: &str) -> bool
+{
+    text.is_empty() || (text.starts_with('\x1b') && strip_sgr(text).is_empty())
+}
+
+/// The longest prefix of `text` of at most `max_bytes` bytes that does not end inside an SGR
+/// sequence.
+fn truncate_styled(text: &str, max_bytes: usize) -> &str
+{
+    let cut = truncate_utf8(text, max_bytes);
+    if cut.len() == text.len() {
+        return cut;
+    }
+    match cut.rfind('\x1b') {
+        Some(at) if !cut[at..].contains('m') => &cut[..at],
+        _ => cut,
+    }
+}
+
 /// The longest prefix of `text` whose UTF-8 byte length is at most `max_bytes`.
 fn truncate_utf8(text: &str, max_bytes: usize) -> &str
 {
@@ -556,14 +678,16 @@ mod tests
             ring.get(0),
             Some(&OutputLine {
                 kind: OutputKind::Stdout,
-                text: "hello world".to_owned()
+                text: "hello world".to_owned(),
+                styled: None
             })
         );
         assert_eq!(
             ring.get(1),
             Some(&OutputLine {
                 kind: OutputKind::Stdout,
-                text: "second".to_owned()
+                text: "second".to_owned(),
+                styled: None
             })
         );
 
@@ -573,7 +697,8 @@ mod tests
             ring.get(1),
             Some(&OutputLine {
                 kind: OutputKind::Stdout,
-                text: "second line".to_owned()
+                text: "second line".to_owned(),
+                styled: None
             })
         );
     }
@@ -633,6 +758,51 @@ mod tests
     }
 
     #[test]
+    fn program_sgr_is_kept_in_the_styled_copy_and_every_other_escape_is_dropped()
+    {
+        let mut ring = OutputRing::new();
+        ring.push_chunk(
+            OutputStream::Stdout,
+            "\x1b[1;32mok\x1b[0m \x1b]0;title\x07\x1b[2J\x1b[?25l\x1b[3;4H\u{9b}31mx\x1b[m\n",
+        );
+        ring.push_chunk(OutputStream::Stdout, "plain\n");
+        // An SGR split across chunks, and a non-SGR CSI ending in `m` with a private marker.
+        ring.push_chunk(OutputStream::Stderr, "a\x1b[3");
+        ring.push_chunk(OutputStream::Stderr, "3mb\x1b[>4;2mc\n");
+        let line = |i| ring.get(i).expect("line");
+        assert_eq!(line(0).text, "ok x");
+        assert_eq!(line(0).styled.as_deref(), Some("\x1b[1;32mok\x1b[0m \x1b[31mx\x1b[m"));
+        assert_eq!(line(1).styled, None);
+        assert_eq!(line(2).text, "abc");
+        assert_eq!(line(2).styled.as_deref(), Some("a\x1b[33mbc"));
+        assert_eq!(
+            ring.bytes(),
+            "ok x".len() + line(0).styled.as_ref().map_or(0, String::len) + 5 + 3 + 8
+        );
+
+        // SGR written alone (a separate `set_color` write) colors the text that follows.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stderr, "\x1b[1m");
+        ring.push_chunk(OutputStream::Stderr, "\x1b[32m");
+        ring.push_chunk(OutputStream::Stderr, "   Compiling\x1b[0m demo\n");
+        assert_eq!(ring.len(), 1);
+        let line = ring.get(0).expect("line");
+        assert_eq!(line.text, "   Compiling demo");
+        assert_eq!(line.styled.as_deref(), Some("\x1b[1m\x1b[32m   Compiling\x1b[0m demo"));
+
+        // A line holding only SGR before a `\r` does not replace the progress text.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "\x1b[32m50%\r\x1b[0m\n");
+        assert_eq!(ring.get(0).expect("line").text, "50%");
+        // Truncation never ends inside an SGR sequence.
+        let mut ring = OutputRing::with_limits(10, 8);
+        ring.push_chunk(OutputStream::Stdout, "abcd\x1b[31mef\n");
+        let line = ring.get(0).expect("line");
+        assert_eq!(line.styled, None);
+        assert_eq!(line.text, "abcd");
+    }
+
+    #[test]
     fn carriage_return_restarts_the_open_partial_line()
     {
         let texts = |ring: &OutputRing| -> Vec<String> {
@@ -679,14 +849,16 @@ mod tests
             ring.get(0),
             Some(&OutputLine {
                 kind: OutputKind::Dropped,
-                text: "5 log messages dropped".to_owned()
+                text: "5 log messages dropped".to_owned(),
+                styled: None
             })
         );
         assert_eq!(
             ring.get(1),
             Some(&OutputLine {
                 kind: OutputKind::Log,
-                text: "log 3: step=0 running=0".to_owned()
+                text: "log 3: step=0 running=0".to_owned(),
+                styled: None
             })
         );
     }

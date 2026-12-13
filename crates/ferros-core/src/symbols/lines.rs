@@ -322,6 +322,16 @@ impl LineIndex
         &self.skipped
     }
 
+    /// The files that have at least one statement line, in `files` order.
+    pub(crate) fn files_with_lines(&self) -> impl Iterator<Item = &str>
+    {
+        self.files
+            .iter()
+            .zip(&self.lines)
+            .filter(|(_, lines)| !lines.is_empty())
+            .map(|(file, _)| file.as_str())
+    }
+
     /// An empty index that splits sequences at the starts and ends of `fragments`.
     fn with_fragments(fragments: &[Range<u64>]) -> Self
     {

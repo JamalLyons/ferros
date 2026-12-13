@@ -365,6 +365,20 @@ impl Worker
         })
     }
 
+    /// [`Request::SourceFiles`].
+    fn source_files(&mut self, filter: Option<&str>, start: usize, count: usize) -> Result<Response>
+    {
+        let (total, files) = self.session.source_files(filter, start, count)?;
+        Ok(Response::SourceFiles { total, files })
+    }
+
+    /// [`Request::Functions`].
+    fn functions(&mut self, filter: Option<&str>, start: usize, count: usize) -> Result<Response>
+    {
+        let (total, functions) = self.session.functions(filter, start, count)?;
+        Ok(Response::Functions { total, functions })
+    }
+
     /// Serve one request, rendering any values with `format`.
     fn serve_with(&mut self, request: Request, format: FormatOptions) -> Result<Response>
     {
@@ -439,6 +453,8 @@ impl Worker
             | Request::Symbolicate(_)
             | Request::SourcePosition(_)) => self.serve_target(request),
             Request::Images => self.session.images().map(Response::Images),
+            Request::SourceFiles { filter, start, count } => self.source_files(filter.as_deref(), start, count),
+            Request::Functions { filter, start, count } => self.functions(filter.as_deref(), start, count),
             Request::Locals => inspect::locals(&mut self.session, format).map(Response::Values),
             Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref(), format).map(Response::Values),
             Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path, format).map(Response::Evaluation),

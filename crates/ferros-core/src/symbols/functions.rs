@@ -317,6 +317,15 @@ impl FunctionIndex
         &self.skipped
     }
 
+    /// Display name, normalized path (segments joined with `::`) and entry (file virtual
+    /// address) of every concrete function whose name normalizes to a path, by entry.
+    pub(crate) fn named(&self) -> impl Iterator<Item = (&str, String, u64)>
+    {
+        self.functions
+            .iter()
+            .map(|function| (function.name.as_str(), function.path.join("::"), function.entry))
+    }
+
     /// Sorted, distinct entry addresses (file virtual addresses) of every indexed function.
     pub(crate) fn starts(&self) -> &[u64]
     {

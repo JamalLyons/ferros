@@ -591,10 +591,10 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 | Statics/globals section | ready (`StaticNodes`) |
 | Images pane | ready (`Images`) |
 | Stop history (a list of past stops with location and reason; read-only) | ready (front-end memory) |
-| Thread names | **engine (E5)** |
-| Per-thread stop reasons when several threads stop together | **engine (E6)** |
+| Thread names | ready (#846: `Requester::named_threads`) |
+| Per-thread stop reasons when several threads stop together | ready (#847) |
 | Config file `~/.config/ferros/tui.toml`: keymap, theme roles, default layout, TUI as default | ready |
-| Open file / go to function (`o`, fuzzy) to set breakpoints before running | **engine**: list of source files and functions with line info (new request) |
+| Open file / go to function (`o`, fuzzy) to set breakpoints before running | ready (#848: `Request::SourceFiles`, `Request::Functions`) |
 | Program output ANSI colors | ready (`ansi-to-tui`) |
 | TUI as the default for an interactive terminal (`--no-tui` to opt out) | decision (decision 2) |
 

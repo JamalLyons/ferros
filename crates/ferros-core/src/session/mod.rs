@@ -85,6 +85,7 @@ mod images;
 mod inline_exit;
 mod lifecycle;
 mod line_stepping;
+mod listing;
 mod location;
 mod panics;
 mod stack;

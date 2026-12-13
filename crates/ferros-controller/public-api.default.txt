@@ -137,6 +137,10 @@ pub ferros_controller::Request::FrameNodes::thread: ferros_core::types::process:
 pub ferros_controller::Request::FrameRegisters
 pub ferros_controller::Request::FrameRegisters::index: usize
 pub ferros_controller::Request::FrameRegisters::thread: ferros_core::types::process::ThreadId
+pub ferros_controller::Request::Functions
+pub ferros_controller::Request::Functions::count: usize
+pub ferros_controller::Request::Functions::filter: core::option::Option<alloc::string::String>
+pub ferros_controller::Request::Functions::start: usize
 pub ferros_controller::Request::Globals(core::option::Option<alloc::string::String>)
 pub ferros_controller::Request::Images
 pub ferros_controller::Request::Interrupt
@@ -176,6 +180,10 @@ pub ferros_controller::Request::SetBreakpointWithConditions::location: ferros_co
 pub ferros_controller::Request::SetBreakpointWithConditions::log_message: core::option::Option<ferros_core::values::condition::LogMessage>
 pub ferros_controller::Request::SetSchedulerLocking(bool)
 pub ferros_controller::Request::SetStepFilter(ferros_core::types::origin::StepFilter)
+pub ferros_controller::Request::SourceFiles
+pub ferros_controller::Request::SourceFiles::count: usize
+pub ferros_controller::Request::SourceFiles::filter: core::option::Option<alloc::string::String>
+pub ferros_controller::Request::SourceFiles::start: usize
 pub ferros_controller::Request::SourcePosition(ferros_core::types::address::Address)
 pub ferros_controller::Request::StackTrace
 pub ferros_controller::Request::StackTrace::limit: usize
@@ -213,6 +221,9 @@ pub ferros_controller::Response::Done
 pub ferros_controller::Response::Evaluation(ferros_controller::Evaluation)
 pub ferros_controller::Response::Frame(ferros_core::types::stack::StackFrame)
 pub ferros_controller::Response::FrameRegisters(core::option::Option<ferros_core::types::stack::FrameRegisters>)
+pub ferros_controller::Response::Functions
+pub ferros_controller::Response::Functions::functions: alloc::vec::Vec<ferros_core::symbols::listing::FunctionSymbol>
+pub ferros_controller::Response::Functions::total: usize
 pub ferros_controller::Response::Images(alloc::vec::Vec<ferros_core::backend::types::LoadedImage>)
 pub ferros_controller::Response::Killed(ferros_core::backend::types::StopEvent)
 pub ferros_controller::Response::Memory(alloc::vec::Vec<u8>)
@@ -223,6 +234,9 @@ pub ferros_controller::Response::Released(core::option::Option<ferros_controller
 pub ferros_controller::Response::ResolvedLocation(ferros_core::session::location::ResolvedLocation)
 pub ferros_controller::Response::Resumed
 pub ferros_controller::Response::SchedulerLocking(bool)
+pub ferros_controller::Response::SourceFiles
+pub ferros_controller::Response::SourceFiles::files: alloc::vec::Vec<ferros_core::symbols::listing::SourceFile>
+pub ferros_controller::Response::SourceFiles::total: usize
 pub ferros_controller::Response::SourcePosition(ferros_core::session::location::SourcePosition)
 pub ferros_controller::Response::StackTrace(ferros_core::types::stack::StackTrace)
 pub ferros_controller::Response::Stamped(ferros_controller::Stamped<alloc::boxed::Box<ferros_controller::Response>>)
@@ -359,6 +373,7 @@ pub fn ferros_controller::Requester::frame_nodes(&self, ferros_core::types::proc
 pub fn ferros_controller::Requester::frame_nodes_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<alloc::vec::Vec<ferros_core::values::tree::ValueNode>>>
 pub fn ferros_controller::Requester::frame_registers(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<core::option::Option<ferros_core::types::stack::FrameRegisters>>
 pub fn ferros_controller::Requester::frame_registers_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<core::option::Option<ferros_core::types::stack::FrameRegisters>>>
+pub fn ferros_controller::Requester::functions(&self, core::option::Option<alloc::string::String>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::symbols::listing::FunctionSymbol>)>
 pub fn ferros_controller::Requester::globals(&self, core::option::Option<alloc::string::String>) -> ferros_core::error::Result<alloc::vec::Vec<ferros_controller::RenderedValue>>
 pub fn ferros_controller::Requester::images(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::backend::types::LoadedImage>>
 pub fn ferros_controller::Requester::interrupt(&self) -> ferros_core::error::Result<()>
@@ -387,6 +402,7 @@ pub fn ferros_controller::Requester::set_breakpoint_with_condition(&self, ferros
 pub fn ferros_controller::Requester::set_conditional_breakpoint(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>, core::option::Option<ferros_core::values::condition::ValueCondition>, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_scheduler_locking(&self, bool) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::set_step_filter(&self, ferros_core::types::origin::StepFilter) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::source_files(&self, core::option::Option<alloc::string::String>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::symbols::listing::SourceFile>)>
 pub fn ferros_controller::Requester::source_position(&self, ferros_core::types::address::Address) -> ferros_core::error::Result<ferros_core::session::location::SourcePosition>
 pub fn ferros_controller::Requester::stack_trace_for(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackTrace>
 pub fn ferros_controller::Requester::stack_trace_stamped(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::types::stack::StackTrace>>

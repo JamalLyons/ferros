@@ -16,6 +16,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `stepping.rs`: step-over of software breakpoints.
 - `line_stepping.rs`: source-line step over, into, and out.
 - `inline_exit.rs`: `step_out` of an inlined frame: the frame it leaves and when it has left.
+- `listing.rs`: `Session::source_files` and `Session::functions`: paged, filtered listing across searched images.
 - `location.rs`: `BreakpointLocation` to sites in the main executable and loaded libraries with debug info.
 - `stack.rs`: `Session::stack_trace_with_registers`.
 - `frames.rs`: selected frame (`Session::select_frame`, `Session::select_frame_at`).
@@ -100,6 +101,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `cache.rs`: per-session symbol cache and address symbolication.
 - `lines.rs`: line tables (`file:line` to addresses and back).
 - `functions.rs`: function name to entry and post-prologue address.
+- `listing.rs`: `SourceFile` and `FunctionSymbol`: one image's source files and functions with line information.
 - `frames.rs`: compilation unit and logical frames for a lookup.
 - `unwind/mod.rs`: stack unwinder (`StackUnwinder`, outer walk, and register helpers).
 - `unwind/cfi.rs`: DWARF CFI (`.eh_frame`, `.debug_frame`) evaluation.

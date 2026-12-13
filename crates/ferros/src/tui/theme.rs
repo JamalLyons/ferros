@@ -6,7 +6,7 @@
 //! no background fills other than reverse video for the selection, so light, dark and
 //! high-contrast themes all work. No role uses yellow or white, which default light palettes
 //! (Terminal.app, iTerm2, kitty, `WezTerm`, VS Code) leave nearly invisible, and none uses black
-//! or gray, which dark palettes hide. Color is redundant for the structural roles: each of those
+//! or light gray, which dark palettes hide (dark gray, for comments, reads on both). Color is redundant for the structural roles: each of those
 //! also has a glyph or a word, and [`Theme::monochrome`] keeps only the modifiers. The syntax
 //! roles ([`Role::Comment`], [`Role::String`], [`Role::Keyword`], [`Role::Number`],
 //! [`Role::Lifetime`]) are color only, so monochrome leaves that source text plain.

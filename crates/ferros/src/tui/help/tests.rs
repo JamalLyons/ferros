@@ -73,8 +73,9 @@ fn every_bound_global_key_has_a_help_line_in_a_section()
     let bound = bound_actions();
     assert!(bound.len() > 20, "the probe found the bindings: {bound:?}");
     for (key, action) in bound {
-        // Every pane number shares the `1-7` line.
+        // The first-release pane numbers share the `1-7` line, the extra panes `8/9/0`.
         let action = match action {
+            Action::Focus(id) if id.is_extra() => Action::Focus(PaneId::Registers),
             Action::Focus(_) => Action::Focus(PaneId::Source),
             other => other,
         };

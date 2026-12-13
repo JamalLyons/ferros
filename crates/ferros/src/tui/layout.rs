@@ -1,4 +1,4 @@
-//! Where the seven panes go: size classes, tab groups, zoom and the too-small screen.
+//! Where the panes go: size classes, tab groups, zoom and the too-small screen.
 //!
 //! Design: `docs/design/tui.md`, section 2 ("Size classes"). The body between the status bar
 //! and the message and hints lines is split into **slots**. A slot holds one pane, or a **tab
@@ -6,11 +6,23 @@
 //!
 //! | Class | Size | Slots |
 //! |---|---|---|
-//! | Wide | at least 160×40 | every pane in its own slot |
+//! | Wide | at least 160×40 | every first-release pane in its own slot |
 //! | Medium | at least 100×30 | Source left (60%); Variables over a Stack/Threads group; a Breakpoints/Output/Console group along the bottom |
 //! | Compact | at least 80×24 | Source on top; Variables bottom-left; one group of the other five bottom-right |
 //! | Narrow | at least 60×16 | one group of all seven |
 //! | Too small | under 60×16 | no panes: a centered "terminal too small" screen |
+//!
+//! The extra panes (Registers `8`, Memory `9`, Images `0`) have no slot of their own: each is
+//! a tab of an existing group, and it joins that group the first time it is focused (by its
+//! key, or `:` commands that open it), so the first-release layout is unchanged until then.
+//! An opened extra pane stays in its group for the session; `Tab` skips the ones not opened.
+//!
+//! | Class | Registers | Memory | Images |
+//! |---|---|---|---|
+//! | Wide | with Stack | with Output | with Threads |
+//! | Medium | Stack/Threads group | bottom group | bottom group |
+//! | Compact | the group of five | the group of five | the group of five |
+//! | Narrow | the one group | the one group | the one group |
 //!
 //! A group shows the focused pane when it holds it, and otherwise the member focused most
 //! recently, so a resize or a focus change elsewhere never flips a group's tab. `z` zooms the
@@ -87,23 +99,33 @@ impl SizeClass
         }
     }
 
-    /// The slots of this class, in drawing order: each is the panes it can show.
+    /// The slots of this class, in drawing order: each is the panes it can show, extra panes
+    /// included (a slot shows only the extra panes that were opened).
     #[must_use]
     pub const fn groups(self) -> &'static [&'static [PaneId]]
     {
-        use PaneId::{Breakpoints, Console, Output, Source, Stack, Threads, Variables};
+        use PaneId::{Breakpoints, Console, Images, Memory, Output, Registers, Source, Stack, Threads, Variables};
         match self {
             Self::Wide => &[
                 &[Source],
                 &[Variables],
-                &[Stack],
-                &[Threads],
+                &[Stack, Registers],
+                &[Threads, Images],
                 &[Breakpoints],
-                &[Output],
+                &[Output, Memory],
                 &[Console],
             ],
-            Self::Medium => &[&[Source], &[Variables], &[Stack, Threads], &[Breakpoints, Output, Console]],
-            Self::Compact => &[&[Source], &[Variables], &[Stack, Threads, Breakpoints, Output, Console]],
+            Self::Medium => &[
+                &[Source],
+                &[Variables],
+                &[Stack, Threads, Registers],
+                &[Breakpoints, Output, Console, Memory, Images],
+            ],
+            Self::Compact => &[
+                &[Source],
+                &[Variables],
+                &[Stack, Threads, Breakpoints, Output, Console, Registers, Memory, Images],
+            ],
             Self::Narrow => &[&PaneId::ALL],
             Self::TooSmall => &[],
         }
@@ -217,7 +239,7 @@ impl LayoutChoice
 }
 
 /// The layout's display state: the terminal size, the chosen class, zoom, which member each
-/// tab group shows, and which hidden panes changed.
+/// tab group shows, which extra panes were opened, and which hidden panes changed.
 #[derive(Debug, Clone)]
 pub struct LayoutState
 {
@@ -230,9 +252,12 @@ pub struct LayoutState
     /// Whether the body holds the panic strip (a `catch panic` stop is shown).
     pub panic_strip: bool,
     /// Every pane, most recently focused first: a group not holding focus shows its first.
-    recent: [PaneId; 7],
+    recent: [PaneId; PaneId::COUNT],
     /// Per pane: changed while hidden, not shown since.
-    changed: [bool; 7],
+    changed: [bool; PaneId::COUNT],
+    /// Per pane: in the layout. The first-release panes always are; an extra pane is from
+    /// the first time it is focused.
+    open: [bool; PaneId::COUNT],
 }
 
 impl Default for LayoutState
@@ -255,7 +280,8 @@ impl LayoutState
             zoomed: false,
             panic_strip: false,
             recent: PaneId::ALL,
-            changed: [false; 7],
+            changed: [false; PaneId::COUNT],
+            open: [true, true, true, true, true, true, true, false, false, false],
         }
     }
 
@@ -276,12 +302,49 @@ impl LayoutState
         }
     }
 
-    /// `focus` was focused: groups holding it remember it.
+    /// `focus` was focused: an extra pane joins its group, and groups holding it remember it.
     pub fn focused(&mut self, focus: PaneId)
     {
+        self.open[focus as usize] = true;
         if let Some(at) = self.recent.iter().position(|&id| id == focus) {
             self.recent[..=at].rotate_right(1);
         }
+    }
+
+    /// Whether `id` is in the layout: a first-release pane, or an extra pane opened before.
+    #[must_use]
+    pub const fn is_open(&self, id: PaneId) -> bool
+    {
+        self.open[id as usize]
+    }
+
+    /// The panes of `group` that are in the layout, in key order.
+    #[must_use]
+    pub fn members(&self, group: &[PaneId]) -> Vec<PaneId>
+    {
+        group.iter().copied().filter(|&id| self.is_open(id)).collect()
+    }
+
+    /// The pane `Tab` focuses after `focus`: the next one in the layout, in key order.
+    #[must_use]
+    pub fn next(&self, focus: PaneId) -> PaneId
+    {
+        let mut id = focus.next();
+        while !self.is_open(id) {
+            id = id.next();
+        }
+        id
+    }
+
+    /// The pane `Shift-Tab` focuses before `focus`: the previous one in the layout.
+    #[must_use]
+    pub fn previous(&self, focus: PaneId) -> PaneId
+    {
+        let mut id = focus.previous();
+        while !self.is_open(id) {
+            id = id.previous();
+        }
+        id
     }
 
     /// The member of `group` it shows while `focus` has focus.
@@ -314,7 +377,7 @@ impl LayoutState
         if self.zoomed {
             let slot = Slot {
                 area: body,
-                panes: &[],
+                panes: Vec::new(),
                 shown: focus,
             };
             return (vec![slot], None);
@@ -328,10 +391,10 @@ impl LayoutState
             .groups()
             .iter()
             .zip(areas)
-            .map(|(&panes, area)| Slot {
-                area,
-                panes,
-                shown: self.shown(panes, focus),
+            .map(|(&group, area)| {
+                let panes = self.members(group);
+                let shown = self.shown(&panes, focus);
+                Slot { area, panes, shown }
             })
             .collect();
         (slots, strip)
@@ -339,29 +402,30 @@ impl LayoutState
 
     /// Which panes are on screen at the current size while `focus` has focus.
     #[must_use]
-    pub fn visible(&self, focus: PaneId) -> [bool; 7]
+    pub fn visible(&self, focus: PaneId) -> [bool; PaneId::COUNT]
     {
-        let mut visible = [false; 7];
+        let mut visible = [false; PaneId::COUNT];
         match self.class() {
             SizeClass::TooSmall => {}
             _ if self.zoomed => visible[focus as usize] = true,
             class => {
                 for group in class.groups() {
-                    visible[self.shown(group, focus) as usize] = true;
+                    visible[self.shown(&self.members(group), focus) as usize] = true;
                 }
             }
         }
         visible
     }
 
-    /// The content of `panes` changed: mark the hidden ones. Returns whether a mark was added.
+    /// The content of `panes` changed: mark the hidden ones that are in the layout (an extra
+    /// pane not opened has no tab to mark). Returns whether a mark was added.
     pub fn changed(&mut self, panes: &[PaneId], focus: PaneId) -> bool
     {
         let visible = self.visible(focus);
         let mut added = false;
         for &id in panes {
             let slot = id as usize;
-            if !visible[slot] && !self.changed[slot] {
+            if self.open[slot] && !visible[slot] && !self.changed[slot] {
                 self.changed[slot] = true;
                 added = true;
             }
@@ -387,13 +451,14 @@ impl LayoutState
 }
 
 /// One part of the body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot
 {
     /// Where it is drawn, frame included.
     pub area: Rect,
-    /// The panes its tab strip names; one pane (or none, zoomed) draws a plain title.
-    pub panes: &'static [PaneId],
+    /// The panes its tab strip names, in key order; one pane (or none, zoomed) draws a plain
+    /// title.
+    pub panes: Vec<PaneId>,
     /// The pane it shows.
     pub shown: PaneId,
 }
@@ -478,11 +543,16 @@ impl Slot
         let fits = |spans: &[(Option<PaneId>, Span<'_>)]| spans.iter().map(|(_, span)| span.width()).sum::<usize>() <= room;
         let mut spans = tabs(self, focus, layout, theme, glyphs, Labels::Full);
         // The narrow strip names every pane; it shortens them all at once, as the mockup does.
-        if !fits(&spans) && self.panes.len() < PaneId::ALL.len() {
+        let every = PaneId::ALL.iter().filter(|&&id| layout.is_open(id)).count();
+        if !fits(&spans) && self.panes.len() < every {
             spans = tabs(self, focus, layout, theme, glyphs, Labels::ShownFull);
         }
         if !fits(&spans) {
             spans = tabs(self, focus, layout, theme, glyphs, Labels::Short);
+        }
+        // Extra panes can crowd even short titles out: the others keep only their digits.
+        if !fits(&spans) {
+            spans = tabs(self, focus, layout, theme, glyphs, Labels::Digits);
         }
         spans
     }
@@ -498,6 +568,8 @@ enum Labels
     ShownFull,
     /// Every title short.
     Short,
+    /// The shown tab's title short, the others their digit alone.
+    Digits,
 }
 
 /// The tab strip of `slot`, each span with the tab it belongs to.
@@ -519,7 +591,7 @@ fn tabs(
         let title = match labels {
             Labels::Full => id.title(),
             Labels::ShownFull if shown => id.title(),
-            Labels::ShownFull | Labels::Short => id.short_title(),
+            Labels::ShownFull | Labels::Short | Labels::Digits => id.short_title(),
         };
         if shown {
             let role = if id == focus { Role::Focus } else { Role::Normal };
@@ -528,10 +600,12 @@ fn tabs(
                 Span::styled(format!("[{} {title}]", id.number()), theme.style(role)),
             ));
         } else {
-            spans.push((
-                Some(id),
-                Span::styled(format!("{} {title}", id.number()), theme.style(Role::Dim)),
-            ));
+            let label = if labels == Labels::Digits {
+                id.number().to_string()
+            } else {
+                format!("{} {title}", id.number())
+            };
+            spans.push((Some(id), Span::styled(label, theme.style(Role::Dim))));
             if layout.is_marked(id) {
                 spans.push((Some(id), Span::styled(glyphs.changed, theme.style(Role::Warning))));
             }

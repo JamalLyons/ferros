@@ -201,7 +201,7 @@ mod tests
             );
             // The bottom-right corner of the body is the last slot's frame.
             let [_, body, _, _] = layout::screen(area);
-            let last = *layout.slots(layout.class(), body, PaneId::Source).last().expect("a slot");
+            let last = layout.slots(layout.class(), body, PaneId::Source).pop().expect("a slot");
             assert_eq!(
                 hit(&layout, area, PaneId::Source, &UNICODE, body.right() - 1, body.bottom() - 1),
                 Some(Hit::Frame(last.shown)),
@@ -234,14 +234,20 @@ mod tests
     }
 
     /// The digit and the title of every tab label, as drawn, hit that tab, with either glyph
-    /// set and with changed marks on the hidden tabs; the space before the strip is the
+    /// set, with changed marks on the hidden tabs, and with the extra panes opened or not
+    /// (their tabs crowd a strip down to bare digits); the space before the strip is the
     /// frame. A lone pane's title has no tabs.
     #[test]
     fn each_drawn_tab_label_hits_its_tab_at_every_size_class()
     {
-        for glyphs in [&UNICODE, &ASCII] {
+        for (glyphs, extras) in [(&UNICODE, false), (&ASCII, false), (&UNICODE, true), (&ASCII, true)] {
             for (width, height) in SIZES {
                 let mut layout = layout(width, height);
+                if extras {
+                    for id in [PaneId::Registers, PaneId::Memory, PaneId::Images, PaneId::Source] {
+                        layout.focused(id);
+                    }
+                }
                 layout.changed(&PaneId::ALL, PaneId::Source);
                 let area = screen(width, height);
                 let [_, body, _, _] = layout::screen(area);
@@ -259,16 +265,20 @@ mod tests
                         .map(|(_, symbol)| symbol)
                         .collect();
                     let mut seen = Vec::new();
-                    // `[1 Source]` or `2 Var`: a digit, a space, then the title.
+                    // `[1 Source]` or `2 Var`: a digit, a space, then the title; or a bare
+                    // digit, followed by a space or the changed mark.
                     for (i, pair) in title.windows(2).enumerate() {
-                        let Some(number) = pair[0].parse::<u8>().ok().filter(|_| pair[1] == " ") else {
+                        let after = pair[1] == " " || pair[1] == glyphs.changed;
+                        let Some(number) = pair[0].parse::<u8>().ok().filter(|_| after) else {
                             continue;
                         };
                         let id = PaneId::from_number(number).expect("1-7");
                         let x = slot.area.x + u16::try_from(i).expect("narrow");
                         let text = format!("{width}x{height}: {:?} at {i}", title.concat());
                         assert_eq!(at(x), Some(Hit::Tab(id)), "{text}");
-                        assert_eq!(at(x + 2), Some(Hit::Tab(id)), "{text}: the title");
+                        if pair[1] == " " && title.get(i + 2).is_some_and(|next| next != " ") {
+                            assert_eq!(at(x + 2), Some(Hit::Tab(id)), "{text}: the title");
+                        }
                         seen.push(id);
                     }
                     assert_eq!(seen, slot.panes, "{width}x{height}: every tab is drawn");

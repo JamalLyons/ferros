@@ -23,10 +23,10 @@ expression: screen
 ┃        ┃ j/k   move            c/F5       continue     Tab    next pane        b/F9  breakpoint     :       command     /  search                                                           ┃────────┐
 ┃        ┃ .     back to stop    n/F10      next         S-Tab  previous pane    P     catch panic    ?       help        ]  next match                                                       ┃n.rs:206│
 ┃        ┃ b/F9  breakpoint      s/F11      step         1-7    jump to pane                          Esc     back out    [  previous match                                                   ┃n.rs:250│
-┃        ┃                       f/S-F11    finish       z      zoom pane                             Ctrl-L  redraw                                                                          ┃        │
-┃        ┃                       i          stepi        u      caller frame                          Ctrl-Z  suspend    Commands                                                             ┃        │
-┃        ┃                       Ctrl-C/F6  interrupt    d      callee frame                          q       quit        :mouse on|off                            mouse capture              ┃        │
-┃        ┃                       r          relaunch                                                                      :layout wide|medium|compact|narrow|auto  arrange the panes          ┃        │
+┃        ┃                       f/S-F11    finish       8/9/0  extra panes                           Ctrl-L  redraw                                                                          ┃        │
+┃        ┃                       i          stepi        z      zoom pane                             Ctrl-Z  suspend    Commands                                                             ┃        │
+┃        ┃                       Ctrl-C/F6  interrupt    u      caller frame                          q       quit        :mouse on|off                            mouse capture              ┃        │
+┃        ┃                       r          relaunch     d      callee frame                                              :layout wide|medium|compact|narrow|auto  arrange the panes          ┃        │
 ┃        ┃                                                                                                                :expand <path>                           open a value in Variables  ┃────────┘
 ┃        ┃                                                                                                                :watch <path>                            watch a value at every stop┃────────┐
 ┃        ┃                                                                                                                :unwatch <n>                             remove a watch             ┃n.rs:206│

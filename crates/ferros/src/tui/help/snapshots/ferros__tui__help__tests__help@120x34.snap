@@ -15,10 +15,10 @@ expression: screen
 ┃   ┃ j/k   move            c/F5       continue     Tab    next pane        b/F9  breakpoint     :       command  ┃    │
 ┃   ┃ .     back to stop    n/F10      next         S-Tab  previous pane    P     catch panic    ?       help     ┃────┘
 ┃   ┃ b/F9  breakpoint      s/F11      step         1-7    jump to pane                          Esc     back out ┃────┐
-┃   ┃                       f/S-F11    finish       z      zoom pane                             Ctrl-L  redraw   ┃:206│
-┃   ┃                       i          stepi        u      caller frame                          Ctrl-Z  suspend  ┃:250│
-┃   ┃                       Ctrl-C/F6  interrupt    d      callee frame                          q       quit     ┃    │
-┃   ┃                       r          relaunch                                                                   ┃    │
+┃   ┃                       f/S-F11    finish       8/9/0  extra panes                           Ctrl-L  redraw   ┃:206│
+┃   ┃                       i          stepi        z      zoom pane                             Ctrl-Z  suspend  ┃:250│
+┃   ┃                       Ctrl-C/F6  interrupt    u      caller frame                          q       quit     ┃    │
+┃   ┃                       r          relaunch     d      callee frame                                           ┃    │
 ┃   ┃                                                                                           Search            ┃    │
 ┃   ┃                                                                                            /  search        ┃    │
 ┃   ┃                                                                                            ]  next match    ┃    │

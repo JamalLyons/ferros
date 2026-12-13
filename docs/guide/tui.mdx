@@ -97,7 +97,9 @@ The focused pane has a heavy border and its number in brackets (`[1 Source]`), s
 | Narrow | at least 60×16 | One pane at a time with a tab strip. |
 | Too small | under 60×16 | A centered `terminal too small (60×16 needed)` screen that still takes `q` and `Ctrl-C`. |
 
-A tab group shows the focused pane when it holds it, and otherwise the member focused last. `1-7` or `Tab` bring a hidden pane forward. A hidden pane whose content changed at a stop or with new output gets a `•` on its tab until you look at it. `z` zooms the focused pane to the whole body in any class; `z` or `Esc` restores the layout. `:layout` fixes a class whatever the terminal size.
+A tab group shows the focused pane when it holds it, and otherwise the member focused last. `1-7` or `Tab` bring a hidden pane forward.
+
+The extra panes, Registers (`8`), Memory (`9`) and Images (`0`), have no slot of their own and stay out of the layout until you first focus one; it then joins a tab group for the rest of the session, and `Tab` cycles through it too. Wide puts Registers with Stack, Images with Threads and Memory with Output; Medium puts Registers in the Stack/Threads group and the other two in the bottom group; Compact and Narrow add all three to their one tab group. A hidden pane whose content changed at a stop or with new output gets a `•` on its tab until you look at it. `z` zooms the focused pane to the whole body in any class; `z` or `Esc` restores the layout. `:layout` fixes a class whatever the terminal size.
 
 ## Keys
 
@@ -125,6 +127,7 @@ F-keys are alternates because terminals and tmux often take them. Some terminals
 | --- | --- |
 | `Tab` / `Shift-Tab` | Focus the next or previous pane. |
 | `1-7` | Focus a pane by number (and bring its tab forward). |
+| `8` / `9` / `0` | Focus the Registers, Memory or Images pane, adding its tab the first time. |
 | `z` | Zoom the focused pane; again to restore. |
 | `u` / `d` | Select the caller or callee frame. |
 

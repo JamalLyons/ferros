@@ -1,0 +1,38 @@
+---
+source: crates/ferros/src/tui/layout/tests.rs
+expression: screen
+---
+ ferros    ■ STARTING
+┏ [1 Source] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ 2 Variables ─────────────────────────────────┐
+┃ waiting for the program to stop                                      ┃│(values are shown at the first stop)          │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃└──────────────────────────────────────────────┘
+┃                                                                      ┃┌ 3 Stack 4 Threads [8 Registers] ─────────────┐
+┃                                                                      ┃│nothing to show yet                           │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┃                                                                      ┃│                                              │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────┘
+┌ 5 Breakpoints 6 Output 7 Console 9 Memory [0 Images] ────────────────────────────────────────────────────────────────┐
+│nothing to show yet                                                                                                   │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ launched process 4242
+ Ctrl-C/F6 interrupt  b/F9 breakpoint  : command  j/k move  . back to stop  ? help  q quit

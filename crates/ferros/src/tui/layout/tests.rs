@@ -302,3 +302,138 @@ fn snapshot_layout_zoomed_and_too_small()
     insta::assert_snapshot!("too_small@59x15", text(&render(&small, 59, 15)));
     assert_monochrome_carries(&mut small);
 }
+
+// ---- T1: extra panes ----
+
+/// A state at `width`×`height` with Registers, Memory and Images opened (`8`, `9`, `0`)
+/// and focus back on Source.
+fn with_extras(width: u16, height: u16) -> AppState
+{
+    let mut state = sized(width, height);
+    for digit in ['8', '9', '0', '1'] {
+        state.update(key(KeyCode::Char(digit)));
+    }
+    state.take_flow();
+    state
+}
+
+#[test]
+fn an_extra_pane_joins_its_group_the_first_time_it_is_focused_and_stays()
+{
+    for (width, height) in crate::tui::test_util::SIZES {
+        let mut state = sized(width, height);
+        let before = text(&render(&state, width, height));
+        for id in [PaneId::Registers, PaneId::Memory, PaneId::Images] {
+            assert!(!state.layout.is_open(id), "{id:?} starts out of the layout");
+            assert!(!before.contains(id.title()), "{width}x{height}: no {id:?} tab\n{before}");
+        }
+
+        state.update(key(KeyCode::Char('8')));
+        assert_eq!(state.focus, PaneId::Registers);
+        assert!(state.layout.is_open(PaneId::Registers));
+        assert!(!state.layout.is_open(PaneId::Memory));
+        let screen = text(&render(&state, width, height));
+        assert!(screen.contains("[8 Reg"), "{width}x{height}: the focused tab\n{screen}");
+
+        // Focus elsewhere: the tab stays, behind its group's other member.
+        state.update(key(KeyCode::Char('3')));
+        let screen = text(&render(&state, width, height));
+        assert!(screen.contains("8 Reg"), "{width}x{height}: the tab stays\n{screen}");
+    }
+}
+
+#[test]
+fn tab_skips_the_extra_panes_until_they_are_opened()
+{
+    let mut state = sized(200, 50);
+    state.update(key(KeyCode::Char('7')));
+    state.update(key(KeyCode::Tab));
+    assert_eq!(state.focus, PaneId::Source, "Console wraps to Source");
+    state.update(key_with(KeyCode::BackTab, KeyModifiers::SHIFT));
+    assert_eq!(state.focus, PaneId::Console, "Source wraps back to Console");
+
+    state.update(key(KeyCode::Char('9')));
+    state.update(key(KeyCode::Char('7')));
+    state.update(key(KeyCode::Tab));
+    assert_eq!(state.focus, PaneId::Memory, "Registers is still not opened");
+    state.update(key(KeyCode::Tab));
+    assert_eq!(state.focus, PaneId::Source);
+    state.update(key_with(KeyCode::BackTab, KeyModifiers::SHIFT));
+    assert_eq!(state.focus, PaneId::Memory);
+}
+
+#[test]
+fn a_change_marks_an_opened_extra_tab_but_not_one_never_opened()
+{
+    let mut state = sized(80, 24);
+    // Images, then Stack: the compact group shows Stack and hides Images.
+    for digit in ['0', '3', '1'] {
+        state.update(key(KeyCode::Char(digit)));
+    }
+    let mut layout = state.layout.clone();
+    assert!(layout.changed(&PaneId::ALL, PaneId::Source));
+    assert!(layout.is_marked(PaneId::Images), "opened and hidden");
+    assert!(!layout.is_marked(PaneId::Registers), "never opened: no tab to mark");
+    assert!(!layout.is_marked(PaneId::Memory));
+}
+
+#[test]
+fn each_class_puts_the_extra_panes_in_their_documented_groups()
+{
+    use PaneId::{Breakpoints, Console, Images, Memory, Output, Registers, Source, Stack, Threads, Variables};
+    let state = with_extras(200, 50);
+    let body = Rect::new(0, 1, 200, 47);
+    let groups = |class| -> Vec<Vec<PaneId>> {
+        state
+            .layout
+            .slots(class, body, PaneId::Source)
+            .into_iter()
+            .map(|slot| slot.panes)
+            .collect()
+    };
+    assert_eq!(
+        groups(SizeClass::Wide),
+        [
+            vec![Source],
+            vec![Variables],
+            vec![Stack, Registers],
+            vec![Threads, Images],
+            vec![Breakpoints],
+            vec![Output, Memory],
+            vec![Console],
+        ]
+    );
+    assert_eq!(
+        groups(SizeClass::Medium),
+        [
+            vec![Source],
+            vec![Variables],
+            vec![Stack, Threads, Registers],
+            vec![Breakpoints, Output, Console, Memory, Images],
+        ]
+    );
+    assert_eq!(
+        groups(SizeClass::Compact),
+        [
+            vec![Source],
+            vec![Variables],
+            vec![Stack, Threads, Breakpoints, Output, Console, Registers, Memory, Images],
+        ]
+    );
+    assert_eq!(groups(SizeClass::Narrow), [PaneId::ALL.to_vec()]);
+    // Without the extras, every slot is the first-release one.
+    let first = sized(200, 50);
+    let slots = first.layout.slots(SizeClass::Wide, body, PaneId::Source);
+    assert!(slots.iter().all(|slot| slot.panes.len() == 1), "{slots:?}");
+}
+
+#[test]
+fn snapshot_layout_extra_tabs()
+{
+    for (width, height) in crate::tui::test_util::SIZES {
+        let mut state = with_extras(width, height);
+        let screen = text(&render(&state, width, height));
+        insta::assert_snapshot!(format!("extra_tabs@{width}x{height}"), screen);
+        assert_monochrome_carries(&mut state);
+    }
+}

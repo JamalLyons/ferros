@@ -9,6 +9,7 @@ mod console;
 mod exit;
 mod gutter;
 mod look;
+mod memory;
 mod mouse;
 mod output;
 mod panics;

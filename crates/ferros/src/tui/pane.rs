@@ -173,6 +173,10 @@ pub enum KeyOutcome
     },
     /// Add this path to the watch list (`w` on a Variables row).
     Watch(String),
+    /// Show the memory the value at this path points at (`m` on a Variables row).
+    Memory(String),
+    /// Open the `:` line with this text typed (`g` in Memory: `memory `).
+    Prompt(&'static str),
 }
 
 /// What a pane is drawn with.

@@ -589,7 +589,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 |---|---|
 | Watch expressions (a Watch section in Variables, `:watch <path>`, kept across stops) | done (#850) |
 | Registers pane (frame registers for caller frames) | ready (`ThreadRegisters`, `FrameRegisters`) |
-| Memory pane (hex view at an address or a value's pointer) | ready (`read_memory`) |
+| Memory pane (hex view at an address or a value's pointer) | done (#855: pane `9`, `:memory <address or path>`, `m` in Variables, reads of the rows on screen, `??` for unreadable rows) |
 | Statics/globals section | ready (#851: a `Statics` section in Variables over `StaticNodes`) |
 | Images pane | ready (`Images`) |
 | Stop history (a list of past stops with location and reason; read-only) | done (#852: `H` overlay, front-end memory of at most 1,000 stops) |

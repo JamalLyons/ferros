@@ -39,6 +39,8 @@
 //! becomes an [`Update::Message`] and the rest are skipped. The first snapshot then
 //! carries the stop they left the program in.
 //!
+//! The Memory pane's reads ([`Cmd::ReadMemory`], [`Cmd::MemoryOf`]) are in `memory.rs`.
+//!
 //! `:` lines ([`Cmd::RunCommand`]) run through the REPL's command registry here
 //! (`commands.rs`); their text becomes [`Update::Console`].
 //!
@@ -48,6 +50,7 @@
 //! may not stop.
 
 mod commands;
+mod memory;
 
 use std::collections::HashMap;
 use std::io;
@@ -548,6 +551,8 @@ impl Serve
             Cmd::ThreadFrames(threads) => Some(self.thread_frames(threads)),
             Cmd::Expand { path, start, count } => Some(self.expand(path, start, count)),
             Cmd::ExpandStatic { path, start, count } => Some(self.expand_static(path, start, count)),
+            Cmd::ReadMemory { address, len } => memory::read(&self.debugger.controller, address, len),
+            Cmd::MemoryOf(path) => Some(memory::address_of(&self.debugger.controller, self.thread, self.frame, &path)),
             Cmd::SetBreakpointEnabled { id, enabled } => {
                 let controller = &self.debugger.controller;
                 let edited = if enabled {

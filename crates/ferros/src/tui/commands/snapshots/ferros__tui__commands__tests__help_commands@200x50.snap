@@ -30,11 +30,11 @@ expression: screen
 ┃      ┃                                                                                                                    :expand <path>                           open a value in Variables  ┃──────┘
 ┃      ┃                                                                                                                    :watch <path>                            watch a value at every stop┃──────┐
 ┃      ┃                                                                                                                    :unwatch <n>                             remove a watch             ┃rs:206│
+┃      ┃                                                                                                                    :memory <address>                        show memory in pane 9      ┃      │
 ┃      ┃                                                                                                                                                                                        ┃      │
 ┃      ┃Every REPL command works after ':' (:help <command>)                                                                                                                                    ┃      │
 ┃      ┃Shift-drag selects text while the mouse is on                                                                                                                                           ┃      │
 ┃      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛      │
-┃                                                                                                                      ┃│                                                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────┘
 ┌ 5 Breakpoints 1 ────────────────────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────────────────┐┌ 7 Console ──────────────────────────────────────────────────────┐
 │    id  location     condition / message                     hits││(no output yet)                                                 ││down          select a newer frame: down [n]                     │

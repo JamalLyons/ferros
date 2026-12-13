@@ -73,6 +73,7 @@ A medium-size terminal (120×34), stopped at a breakpoint:
 | 5 | Breakpoints | Each breakpoint's mark, id, location, condition or log message (or `pending:` and the reason), hit count, and a `catch panic: on\|off` row. |
 | 6 | Output | The program's stdout, stderr (marked `!`), logpoint messages (marked `◆`), and `… 12.4 KB dropped` rows. Follows the tail (`follow` on the border) until you scroll up. |
 | 7 | Console | The `:` commands you ran and the REPL text they printed. Follows the tail. |
+| 9 | Memory | Memory in hex and ASCII, 16 bytes a row (8 or 4 when the pane is narrow), at an address from `:memory <address or path>` or `m` on a Variables row; the shown address's byte is selected and the title names it. Only the rows on screen are read, again at each stop. A row that cannot be read (an unmapped page) shows `??`. While the program runs, the last stop's bytes stay, dimmed. |
 
 The focused pane has a heavy border and its number in brackets (`[1 Source]`), so focus never depends on color. While the program runs, Variables and Stack show a one-line placeholder instead of stale data and Source dims the last file under the title `program running`. After it exits, the last stop's data stays, dimmed.
 
@@ -179,6 +180,7 @@ Every pane moves with `j`/`k` or the arrows, `PgUp`/`PgDn` a screen, and `g`/`G`
 | Variables | `l`/`h` | Expand / collapse. `l` on an open value moves to its first child; `h` on a closed one moves to its parent. `→`/`←` work too. |
 | Variables | `Enter` | Toggle the value open or closed. |
 | Variables | `w` | Watch the selected value: add its path to the Watch section. |
+| Variables | `m` | Show the memory the selected value points at in Memory (a pointer's or a reference's target, a slice's or a `&str`'s data) and focus it. |
 | Stack | `j`/`k` | Move. |
 | Stack | `Enter` | Select the frame (Source and Variables follow); on a `┄ N runtime frames` row, unfold it. A `… more` row reads more frames. |
 | Stack | `h`/`l` | Fold / unfold the runtime frames. |
@@ -193,6 +195,9 @@ Every pane moves with `j`/`k` or the arrows, `PgUp`/`PgDn` a screen, and `g`/`G`
 | Output | `g`/`G` | Top / follow the tail. |
 | Console | `↑↓`/`jk` | Scroll. |
 | Console | `g`/`G` | Top / follow the tail. |
+| Memory | `j`/`k` | Scroll a row (`PgUp`/`PgDn` a screen). |
+| Memory | `g` | Go to another address: opens the `:` line with `memory ` typed. |
+| Memory | `Home` | Back to the shown address. |
 
 A stop selects the stopped thread and frame and moves Source to the stop line, but never moves focus away from the pane you are in.
 
@@ -209,6 +214,7 @@ The TUI adds these:
 | `:expand <path>` | Open every value on the way to `<path>` in Variables, open the value, select it and focus Variables. A path is what `print` takes: `inventory.owner`, `numbers[3]`, `(*boxed).0`. The program must be stopped. |
 | `:watch <path>` | Add `<path>` to the Watch section at the top of Variables. Watches are evaluated in the selected frame at every stop, kept across stops and relaunches, and open like locals. A watch that cannot be evaluated shows its error, dimmed, and the rest of the stop reads as usual. `:watch` alone lists the watches with their numbers. |
 | `:unwatch <n>` | Remove the `n`th watch, as `:watch` numbers them. |
+| `:memory <address>` | Show memory at `<address>` (decimal or `0x` hex) in the Memory pane and focus it. `:memory <path>` shows what the value at `<path>` points to, as `m` in Variables does. `:memory <address> <len>` is still the REPL's hexdump, printed in the Console. |
 | `:help` | Open the help overlay with this list. |
 
 Editing keys on the `:` line follow the REPL's emacs-style editor:
@@ -266,7 +272,7 @@ The launched program's stdin is `/dev/null`, or the file given with `--stdin FIL
 - **No interactive stdin.** A program that reads the terminal gets `/dev/null` or `--stdin FILE` only. Typing into the Output pane is planned ([#870](https://github.com/JamalLyons/ferros/issues/870)).
 - **Program colors are stripped** from Output ([#859](https://github.com/JamalLyons/ferros/issues/859)).
 - **`s` does not enter your closures passed to skipped calls.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` runs the whole standard-library call, closure included, and stops on the next line. Set a breakpoint inside the closure, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
-- **No watchpoints, registers, memory or disassembly panes yet.** Use `:registers` and `:memory` in the Console. These are planned for later releases ([#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864)).
+- **No watchpoints, registers or disassembly panes yet.** Use `:registers` in the Console. These are planned for later releases ([#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864)).
 - **No configuration file.** Keys, colors and the default layout are fixed ([#857](https://github.com/JamalLyons/ferros/issues/857)).
 
 <Aside>

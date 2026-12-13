@@ -17,6 +17,8 @@
 //! - **Virtual rows.** A child that has no page yet is a loading row. The row count comes
 //!   from each open node's child count, so a `Vec` of a million elements is a million rows
 //!   that cost nothing until they are on screen ([`Tree::rows`] builds only a window).
+//! - **Listed children.** A node whose value has no children can be given some by path
+//!   ([`Tree::set_children`]): the Statics section's header row lists the statics this way.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -46,6 +48,16 @@ pub struct Tree
     /// Pages whose read failed in this stop, by (path, start). Not asked for again until
     /// the next stop or until that node is closed and opened again.
     failed: HashSet<(String, usize)>,
+    /// Children given by path to nodes whose value names none ([`Tree::set_children`]).
+    listed: HashMap<String, Kids>,
+}
+
+/// What an openable node's children are and how many.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Kids
+{
+    kind: ChildKind,
+    count: u64,
 }
 
 /// The loaded pages of one node: each page's start and its children with their paths.
@@ -119,6 +131,14 @@ impl<'a> From<&'a [ValueNode]> for Roots<'a>
     }
 }
 
+impl<'a, const N: usize> From<&'a [ValueNode; N]> for Roots<'a>
+{
+    fn from(roots: &'a [ValueNode; N]) -> Self
+    {
+        Self::new(&[], roots)
+    }
+}
+
 impl<'a> From<&'a Vec<ValueNode>> for Roots<'a>
 {
     fn from(roots: &'a Vec<ValueNode>) -> Self
@@ -138,6 +158,8 @@ pub enum Entry<'a>
         node: &'a ValueNode,
         /// Whether it is open.
         expanded: bool,
+        /// Whether it has children to open.
+        openable: bool,
     },
     /// A child whose page has not arrived: the `index`th child of the node at the row's path.
     Loading
@@ -223,12 +245,6 @@ pub enum PageState
     Loaded,
     /// Its read failed.
     Failed,
-}
-
-/// The children of `node`, when it has any.
-fn openable(node: &ValueNode) -> Option<ValueChildren>
-{
-    node.children.filter(|children| children.count > 0)
 }
 
 /// A child count as a row count.
@@ -322,10 +338,26 @@ impl Tree
         self.expanded.remove(path)
     }
 
-    /// The children of `node` at `path` when it is open and has any.
-    fn open(&self, node: &ValueNode, path: &str) -> Option<ValueChildren>
+    /// Give the node at `path` `count` children of `kind` although its value names none.
+    /// Kept across stops.
+    pub fn set_children(&mut self, path: &str, kind: ChildKind, count: u64)
     {
-        openable(node).filter(|_| self.expanded.contains(path))
+        self.listed.insert(path.to_owned(), Kids { kind, count });
+    }
+
+    /// The children of `node` at `path`, when it has any.
+    fn openable(&self, node: &ValueNode, path: &str) -> Option<Kids>
+    {
+        node.children
+            .map(|ValueChildren { kind, count, .. }| Kids { kind, count })
+            .or_else(|| self.listed.get(path).copied())
+            .filter(|kids| kids.count > 0)
+    }
+
+    /// The children of `node` at `path` when it is open and has any.
+    fn open(&self, node: &ValueNode, path: &str) -> Option<Kids>
+    {
+        self.openable(node, path).filter(|_| self.expanded.contains(path))
     }
 
     /// The rows below `node` at `path`: its child count when open, plus the rows below
@@ -391,6 +423,7 @@ impl Tree
                 entry: Entry::Value {
                     node,
                     expanded: self.open(node, path).is_some(),
+                    openable: self.openable(node, path).is_some(),
                 },
             });
         }
@@ -401,7 +434,7 @@ impl Tree
 
     /// Add the children of the open node at `path` to `walk`: loaded ones as values, the
     /// rest as loading rows, skipped in runs.
-    fn visit_children<'a>(&'a self, path: &'a str, children: ValueChildren, depth: usize, walk: &mut Walk<'a>)
+    fn visit_children<'a>(&'a self, path: &'a str, children: Kids, depth: usize, walk: &mut Walk<'a>)
     {
         let count = rows_of(children.count);
         let pages = self.loaded.get(path);

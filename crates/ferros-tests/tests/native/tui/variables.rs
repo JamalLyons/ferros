@@ -1,6 +1,7 @@
 //! Real-process pty tests for Pane 2 (Variables): expanding a struct reads its fields from
-//! the program, `:expand <path>` opens and selects a nested field, and an open struct stays
-//! open across a step (`docs/design/tui.md`, T4).
+//! the program, `:expand <path>` opens and selects a nested field, an open struct stays
+//! open across a step, and the Statics section lists the program's statics and opens one
+//! (`docs/design/tui.md`, T4).
 
 use ferros_tests::fixture;
 use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
@@ -86,5 +87,37 @@ fn an_open_struct_stays_open_after_a_step()
         tui.wait_for(r"STOPPED +step", TIMEOUT);
         tui.wait_for(r"▾ nested", TIMEOUT);
         tui.wait_for(r"ready +true", TIMEOUT);
+    });
+}
+
+/// `values_statics` at its `inspect` marker: the Statics row after the frame's values opens
+/// to the twelve statics, read from the program, and `TABLE` opens to its elements.
+#[test]
+fn the_statics_section_lists_the_programs_statics_and_one_opens()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("values_statics");
+        let line = fixture.marker_line("inspect");
+        let mut tui = TuiScreen::launch_running(&tag, &fixture, &[&format!("break values_statics.rs:{line}"), "continue"]);
+        tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
+        tui.send_keys(b"2");
+        tui.wait_for(r"\[2 Variables\]", TIMEOUT);
+        tui.wait_for(r"▸ Statics", TIMEOUT);
+
+        // Zoomed, the header is the last row: `G` selects it, `l` opens it and reads the
+        // statics. A qualified name too long for the name column keeps its tail.
+        tui.send_keys(b"zGl");
+        tui.wait_for(r"▾ Statics +12 statics", TIMEOUT);
+        tui.wait_for(r"…[a-z_]*::config::LIMIT +512", TIMEOUT);
+        tui.wait_for(r"…[a-z_]*::stack::depth +-1", TIMEOUT);
+        let (table_row, _) = tui.wait_for(r"▸ …[a-z_]*::TABLE +\[u32; 4\] +\[1, 2, 3, 4\]", TIMEOUT);
+
+        // Search selects `TABLE`; `l` reads its elements from the program, one level deeper.
+        tui.send_keys(b"/TABLE\r");
+        tui.send_keys(b"l");
+        tui.wait_for(r"▾ …[a-z_]*::TABLE", TIMEOUT);
+        let (element_row, _) = tui.wait_for(r"  \[2\] +3", TIMEOUT);
+        assert_eq!(element_row, table_row + 3, "the elements are under `TABLE`\n{}", tui.dump());
     });
 }

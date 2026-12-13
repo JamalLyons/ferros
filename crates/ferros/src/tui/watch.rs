@@ -62,13 +62,6 @@ impl Watches
         &self.nodes
     }
 
-    /// Whether there are no watches.
-    #[must_use]
-    pub fn is_empty(&self) -> bool
-    {
-        self.nodes.is_empty()
-    }
-
     /// The expressions, in order.
     #[must_use]
     pub fn exprs(&self) -> Vec<String>

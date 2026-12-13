@@ -16,8 +16,13 @@
 //! leaves an error for the message line ([`Pane::take_error`]).
 //!
 //! Watch expressions (`:watch <path>`, `w` on a row) form a Watch section above the frame's
-//! values (`super::watch`): each watch is a top-level row named by its expression, opened
-//! like a local, and a watch that cannot be evaluated shows its error in the dim role.
+//! values (`super::watch`), under `Watch` and `Locals` titles: each watch is a top-level row
+//! named by its expression, opened like a local, and a watch that cannot be evaluated shows
+//! its error in the dim role. The titles are screen lines, not rows ([`Sections`]).
+//!
+//! After the frame's values comes the Statics section ([`statics`]): one
+//! closed `Statics` row that opens to the main executable's statics, each opening like a
+//! local. It is shown in a frame with no values too, after the line saying so.
 //!
 //! While the program runs, or before the first stop, the pane shows one line instead of
 //! values from an earlier stop. An unavailable value shows its reason in the dim role.
@@ -25,19 +30,20 @@
 use std::cell::Cell;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ferros_controller::ChildKind;
+use ferros_controller::{ChildKind, ValueNode};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _, Wrap};
 
-use super::watch::{self, Line as SectionLine, Sections};
+use super::statics::{self, Statics};
+use super::watch::{Line as SectionLine, Sections};
 use crate::tui::msg::{Cmd, Update};
 use crate::tui::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use crate::tui::search::Searchable;
 use crate::tui::state::{Model, RunState};
 use crate::tui::theme::Role;
-use crate::tui::tree::{self, Entry, MAX_PAGES, PAGE, PageState, Row, Tree};
+use crate::tui::tree::{self, Entry, MAX_PAGES, PAGE, PageState, Roots, Row, Tree};
 use crate::tui::typename;
 
 /// The line shown while the program runs.
@@ -78,7 +84,12 @@ const HELP: &[Help] = &[
 #[derive(Debug)]
 pub struct Variables
 {
+    /// The frame's values.
     tree: Tree,
+    /// The Statics section, after the frame's values.
+    statics: Statics,
+    /// The one row shown for a frame with no values: [`EMPTY`], dim.
+    empty: [ValueNode; 1],
     /// The selected row.
     selected: usize,
     /// The first row on screen, kept so the selection is visible.
@@ -89,6 +100,16 @@ pub struct Variables
     target: Option<String>,
     /// Why the last `:expand` stopped short, until [`Pane::take_error`] takes it.
     error: Option<String>,
+}
+
+/// Which part of the pane a row is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part
+{
+    /// The frame's values.
+    Frame,
+    /// The Statics section.
+    Statics,
 }
 
 /// Where an `:expand` walk got to.
@@ -106,6 +127,14 @@ impl Default for Variables
     {
         Self {
             tree: Tree::default(),
+            statics: Statics::default(),
+            empty: [ValueNode {
+                name: String::new(),
+                type_name: None,
+                summary: EMPTY.to_owned(),
+                unavailable: Some(EMPTY.to_owned()),
+                children: None,
+            }],
             selected: 0,
             top: Cell::new(0),
             height: Cell::new(DEFAULT_HEIGHT),
@@ -133,6 +162,72 @@ impl Variables
         top
     }
 
+    /// The watches and the frame's top-level rows: its values, or the one line saying it
+    /// has none.
+    fn frame_roots<'a>(&'a self, model: &'a Model) -> Roots<'a>
+    {
+        let values = if model.nodes.is_empty() {
+            &self.empty[..]
+        } else {
+            &model.nodes[..]
+        };
+        Roots::new(model.watches.nodes(), values)
+    }
+
+    /// Where the Watch and Locals titles fall.
+    fn sections(&self, model: &Model) -> Sections
+    {
+        Sections::of(&self.tree, model)
+    }
+
+    /// How many rows the frame's values take; the Statics section starts after them.
+    fn frame_rows(&self, model: &Model) -> usize
+    {
+        self.tree.total_rows(self.frame_roots(model))
+    }
+
+    /// Every row of the pane.
+    fn total_rows(&self, model: &Model) -> usize
+    {
+        self.frame_rows(model).saturating_add(self.statics.total_rows())
+    }
+
+    /// The pane's rows `first..first + len`: the frame's, then the Statics section's.
+    fn rows<'a>(&'a self, model: &'a Model, first: usize, len: usize) -> Vec<Row<'a>>
+    {
+        let frame = self.frame_rows(model);
+        let mut rows = if first < frame {
+            self.tree.rows(self.frame_roots(model), first, len.min(frame - first))
+        } else {
+            Vec::new()
+        };
+        let more = len - rows.len();
+        if more > 0 {
+            rows.extend(self.statics.rows(first.saturating_sub(frame), more));
+        }
+        rows
+    }
+
+    /// The part row `row` is in, and its index there.
+    fn locate(&self, model: &Model, row: usize) -> (Part, usize)
+    {
+        let frame = self.frame_rows(model);
+        if row < frame {
+            (Part::Frame, row)
+        } else {
+            (Part::Statics, row - frame)
+        }
+    }
+
+    /// The tree of `part`.
+    fn tree_mut(&mut self, part: Part) -> &mut Tree
+    {
+        match part {
+            Part::Frame => &mut self.tree,
+            Part::Statics => self.statics.tree_mut(),
+        }
+    }
+
     /// The pages the rows on screen wait for.
     fn requests(&mut self, model: &Model) -> Vec<Cmd>
     {
@@ -140,37 +235,60 @@ impl Variables
             return Vec::new();
         }
         let height = self.height.get();
-        let sections = Sections::of(&self.tree, model);
-        let first = sections.first_row_from(self.top_for(sections, height));
-        self.tree.requests(watch::roots(model), first, height)
+        let sections = self.sections(model);
+        let top = sections.first_row_from(self.top_for(sections, height));
+        let end = top + height;
+        let frame = self.frame_rows(model);
+        let mut cmds = if top < frame {
+            // The roots borrow `self.empty`, not the tree the requests are kept in.
+            let values = if model.nodes.is_empty() {
+                &self.empty[..]
+            } else {
+                &model.nodes[..]
+            };
+            self.tree
+                .requests(Roots::new(model.watches.nodes(), values), top, end.min(frame) - top)
+        } else {
+            Vec::new()
+        };
+        let statics_len = end.saturating_sub(top.max(frame));
+        if statics_len > 0 {
+            cmds.extend(self.statics.requests(top.saturating_sub(frame), statics_len));
+        }
+        cmds
     }
 
     /// Keep the selection on a row.
     fn clamp(&mut self, model: &Model)
     {
-        let total = self.tree.total_rows(watch::roots(model));
+        let total = self.total_rows(model);
         self.selected = self.selected.min(total.saturating_sub(1));
     }
 
     /// The selected row.
     fn selected_row<'a>(&'a self, model: &'a Model) -> Option<Row<'a>>
     {
-        self.tree.rows(watch::roots(model), self.selected, 1).into_iter().next()
+        self.rows(model, self.selected, 1).into_iter().next()
     }
 
     /// `→`: open the selected node, or move to its first child when it is open.
     fn expand(&mut self, model: &Model)
     {
         let Some(row) = self.selected_row(model) else { return };
-        let Entry::Value { node, expanded } = row.entry else { return };
-        if node.children.is_none_or(|children| children.count == 0) {
+        let Entry::Value {
+            expanded,
+            openable: true,
+            ..
+        } = row.entry
+        else {
             return;
-        }
+        };
         if expanded {
             self.selected += 1;
         } else {
             let path = row.path.to_owned();
-            self.tree.expand(&path);
+            let (part, _) = self.locate(model, self.selected);
+            self.tree_mut(part).expand(&path);
         }
     }
 
@@ -178,13 +296,21 @@ impl Variables
     fn collapse(&mut self, model: &Model)
     {
         let Some(row) = self.selected_row(model) else { return };
+        let (part, local) = self.locate(model, self.selected);
         if let Entry::Value { expanded: true, .. } = row.entry {
             let path = row.path.to_owned();
-            self.tree.collapse(&path);
+            self.tree_mut(part).collapse(&path);
             return;
         }
-        if let Some(&parent) = self.tree.ancestors(watch::roots(model), self.selected).last() {
-            self.selected = parent;
+        let (parent, offset) = match part {
+            Part::Frame => (self.tree.ancestors(self.frame_roots(model), local).last().copied(), 0),
+            Part::Statics => (
+                self.statics.tree().ancestors(self.statics.roots(), local).last().copied(),
+                self.frame_rows(model),
+            ),
+        };
+        if let Some(parent) = parent {
+            self.selected = parent + offset;
         }
     }
 
@@ -192,12 +318,15 @@ impl Variables
     fn toggle(&mut self, model: &Model)
     {
         let Some(row) = self.selected_row(model) else { return };
-        let Entry::Value { node, expanded } = row.entry else { return };
+        let Entry::Value { expanded, openable, .. } = row.entry else {
+            return;
+        };
         let path = row.path.to_owned();
+        let (part, _) = self.locate(model, self.selected);
         if expanded {
-            self.tree.collapse(&path);
-        } else if node.children.is_some_and(|children| children.count > 0) {
-            self.tree.expand(&path);
+            self.tree_mut(part).collapse(&path);
+        } else if openable {
+            self.tree_mut(part).expand(&path);
         }
     }
 
@@ -257,7 +386,7 @@ impl Variables
                     .tree
                     .row_of(&model.nodes, &path)
                     .ok_or_else(|| format!("cannot show '{target}'"))?;
-                self.selected = Sections::of(&self.tree, model).watch_rows() + row;
+                self.selected = self.sections(model).watch_rows() + row;
                 return Ok(Walk::Done);
             }
             let children = children.ok_or_else(|| format!("'{path}' has nothing under it: no '{target}'"))?;
@@ -298,16 +427,20 @@ impl Variables
         let indent = "  ".repeat(row.depth);
         let mut spans = vec![Span::raw(indent)];
         match row.entry {
-            Entry::Value { node, expanded } => {
-                let glyph = match node.children {
-                    Some(children) if children.count > 0 && expanded => view.glyphs.expanded,
-                    Some(children) if children.count > 0 => view.glyphs.collapsed,
-                    _ => " ",
+            Entry::Value {
+                node,
+                expanded,
+                openable,
+            } => {
+                let glyph = match (openable, expanded) {
+                    (true, true) => view.glyphs.expanded,
+                    (true, false) => view.glyphs.collapsed,
+                    (false, _) => " ",
                 };
                 spans.push(Span::raw(format!("{glyph} ")));
                 spans.push(Span::raw(fit(&node.name, name_width)));
                 spans.push(Span::raw("  "));
-                if node.children.is_some_and(|children| children.count > 0)
+                if openable
                     && let Some(ty) = node.type_name.as_deref().map(typename::short)
                     && !names_its_type(&node.summary, &ty)
                 {
@@ -353,11 +486,17 @@ fn names_its_type(summary: &str, short_type: &str) -> bool
     !last.is_empty() && (summary.starts_with(bare) || summary.starts_with(last))
 }
 
-/// `text` cut to `width` characters with an ellipsis, or padded to it.
+/// `text` cut to `width` characters with an ellipsis, or padded to it. A qualified name
+/// (a static's `app::config::LIMIT`) loses its head instead, so its own name stays.
 fn fit(text: &str, width: usize) -> String
 {
     let count = text.chars().count();
-    if count > width {
+    if count > width && text.contains("::") {
+        let keep = width.saturating_sub(1);
+        let mut cut = String::from('…');
+        cut.extend(text.chars().skip(count - keep));
+        cut
+    } else if count > width {
         let mut cut: String = text.chars().take(width.saturating_sub(1)).collect();
         cut.push('…');
         cut
@@ -379,7 +518,6 @@ impl Pane for Variables
         let placeholder = match model.run {
             RunState::Starting => Some(STARTING),
             RunState::Running => Some(RUNNING),
-            RunState::Stopped | RunState::Exited if model.nodes.is_empty() && model.watches.is_empty() => Some(EMPTY),
             RunState::Stopped | RunState::Exited => None,
         };
         if let Some(text) = placeholder {
@@ -391,13 +529,18 @@ impl Pane for Variables
         // The last line is the selected row's full type name.
         let height = usize::from(area.height.saturating_sub(1)).max(1);
         self.height.set(height);
-        let sections = Sections::of(&self.tree, model);
+        let sections = self.sections(model);
         let top = self.top_for(sections, height);
         let first = sections.first_row_from(top);
-        let rows = self.tree.rows(watch::roots(model), first, height);
+        let rows = self.rows(model, first, height);
+        // The Statics header is a section title: it keeps its whole name and does not
+        // widen the values' name column.
+        let header = self.frame_rows(model);
         let name_width = rows
             .iter()
-            .filter_map(|row| row.node().map(|node| node.name.chars().count() + 2 * row.depth))
+            .enumerate()
+            .filter(|&(i, _)| first + i != header)
+            .filter_map(|(_, row)| row.node().map(|node| node.name.chars().count() + 2 * row.depth))
             .max()
             .unwrap_or(0)
             .min(NAME_WIDTH);
@@ -408,7 +551,11 @@ impl Pane for Variables
                     view.style(Role::Dim).add_modifier(ratatui::style::Modifier::BOLD),
                 )),
                 SectionLine::Row(index) => rows.get(index.checked_sub(first)?).map(|row| {
-                    let width = name_width.saturating_sub(2 * row.depth).max(1);
+                    let width = if index == header {
+                        statics::HEADER.len()
+                    } else {
+                        name_width.saturating_sub(2 * row.depth).max(1)
+                    };
                     Self::line(view, row, width, index == self.selected)
                 }),
             })
@@ -436,7 +583,7 @@ impl Pane for Variables
         if model.run != RunState::Stopped || key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
             return KeyOutcome::Ignored;
         }
-        let total = self.tree.total_rows(watch::roots(model));
+        let total = self.total_rows(model);
         let last = total.saturating_sub(1);
         let page = self.height.get().max(1);
         match key.code {
@@ -450,12 +597,14 @@ impl Pane for Variables
             KeyCode::Left | KeyCode::Char('h') => self.collapse(model),
             KeyCode::Enter => self.toggle(model),
             KeyCode::Char('w') => {
+                // A frame value or a watch; a static's path is not one `print` takes.
+                let watchable = self.locate(model, self.selected).0 == Part::Frame;
                 return match self.selected_row(model) {
                     Some(Row {
                         path,
                         entry: Entry::Value { .. },
                         ..
-                    }) => KeyOutcome::Watch(path.to_owned()),
+                    }) if watchable && !path.is_empty() => KeyOutcome::Watch(path.to_owned()),
                     _ => KeyOutcome::Handled(Vec::new()),
                 };
             }
@@ -472,12 +621,11 @@ impl Pane for Variables
         if model.run != RunState::Stopped || usize::from(at.y) >= self.height.get() {
             return KeyOutcome::Handled(Vec::new());
         }
-        let sections = Sections::of(&self.tree, model);
-        let SectionLine::Row(row) = sections.at(self.top.get() + usize::from(at.y)) else {
+        let SectionLine::Row(row) = self.sections(model).at(self.top.get() + usize::from(at.y)) else {
             // A section's title.
             return KeyOutcome::Handled(Vec::new());
         };
-        if row >= self.tree.total_rows(watch::roots(model)) {
+        if row >= self.total_rows(model) {
             return KeyOutcome::Handled(Vec::new());
         }
         self.selected = row;
@@ -497,6 +645,7 @@ impl Pane for Variables
         match update {
             Update::Stopped(snapshot) => {
                 self.tree.stopped(snapshot.stop_generation);
+                self.statics.stopped(snapshot.stop_generation);
                 true
             }
             Update::Running { .. } => {
@@ -505,7 +654,14 @@ impl Pane for Variables
                 false
             }
             Update::Frame { stop_generation, .. } => self.tree.frame(*stop_generation),
-            Update::ChildrenFailed { path, start, .. } => self.tree.failed(path, *start),
+            Update::ChildrenFailed { path, start, .. } => self.tree.failed(path, *start) | self.statics.failed(path, *start),
+            Update::StaticChildren {
+                stop_generation,
+                path,
+                start,
+                total,
+                nodes,
+            } => self.statics.page(*stop_generation, path, *start, *total, nodes.clone()),
             Update::Children {
                 stop_generation,
                 path,
@@ -519,7 +675,7 @@ impl Pane for Variables
     #[cfg(test)]
     fn footprint(&self) -> usize
     {
-        self.tree.footprint()
+        self.tree.footprint() + self.statics.footprint()
     }
 
     fn wants(&mut self, model: &Model) -> Vec<Cmd>
@@ -566,10 +722,8 @@ impl Searchable for Variables
         if !matches!(model.run, RunState::Stopped | RunState::Exited) {
             return Vec::new();
         }
-        let roots = watch::roots(model);
-        let total = self.tree.total_rows(roots);
-        self.tree
-            .rows(roots, 0, total)
+        let total = self.total_rows(model);
+        self.rows(model, 0, total)
             .iter()
             .map(|row| {
                 row.node()

@@ -866,7 +866,9 @@ impl AppState
             Update::Stopped(_) => &[Source, Variables, Stack, Threads, Breakpoints],
             // A read of another frame also moves the Source and Stack selection.
             Update::Frame { index, .. } if *index != self.model.selected_frame => &[Source, Variables, Stack],
-            Update::Frame { .. } | Update::Children { .. } | Update::Watches { .. } => &[Variables],
+            Update::Frame { .. } | Update::Children { .. } | Update::StaticChildren { .. } | Update::Watches { .. } => {
+                &[Variables]
+            }
             Update::Stack { .. } => &[Stack],
             Update::ThreadFrames { .. } => &[Threads],
             Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
@@ -976,7 +978,10 @@ impl AppState
             }
             // The Variables and Threads panes keep their reads themselves, Source its code
             // lines (`Pane::engine`).
-            Update::Children { .. } | Update::ThreadFrames { .. } | Update::CodeLines { .. } => false,
+            Update::Children { .. }
+            | Update::StaticChildren { .. }
+            | Update::ThreadFrames { .. }
+            | Update::CodeLines { .. } => false,
         }
     }
 }

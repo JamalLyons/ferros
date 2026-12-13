@@ -17,7 +17,8 @@
 //! - a stop becomes one [`Update::Stopped`] with a [`StopSnapshot`] read with stamped reads
 //!   right after it (status, stop details, the selected thread's stack up to
 //!   [`STACK_LIMIT`] frames, the selected frame's top-level nodes, breakpoints, catch
-//!   panic, threads, and the watch expressions evaluated in the selected frame).
+//!   panic, threads with their names and stop reasons, and the watch expressions evaluated
+//!   in the selected frame).
 //!   [`Cmd::MoreFrames`] reads another [`STACK_LIMIT`] frames and answers with
 //!   [`Update::Stack`]. [`Cmd::ThreadFrames`] reads the top [`THREAD_FRAME_LIMIT`] frames of
 //!   the threads the Threads pane shows and answers with [`Update::ThreadFrames`].
@@ -28,7 +29,8 @@
 //! a new list sent at a stop is answered with its values.
 //!
 //! Every per-stop read ([`Update::Stopped`], [`Update::Stack`], [`Update::ThreadFrames`],
-//! [`Update::Frame`], [`Update::Watches`], [`Update::Children`]) carries
+//! [`Update::Frame`], [`Update::Watches`], [`Update::Children`], [`Update::StaticChildren`])
+//! carries
 //! the `stop_generation` it was read in, so the UI drops one that belongs to an earlier stop.
 //!
 //! Startup commands (`ferros launch --tui -c <line>`) run on the driver thread, as the
@@ -47,6 +49,7 @@
 
 mod commands;
 
+use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -56,14 +59,15 @@ use std::time::Instant;
 
 use ferros_controller::{
     ControllerEvent, DebuggerError, Interrupter, NodeEvaluation, Output, Path, SessionState, StopDetails, StopEvent,
-    ThreadId,
+    ThreadId, ValueChildren,
 };
 use ferros_protocol::payloads::Quit;
 use ferros_utils::debug;
 
-use super::gutter;
-use super::msg::{Cmd, Msg, StopSnapshot, Update};
+use super::msg::{Cmd, Msg, StopSnapshot, ThreadStop, Update};
+use super::panes::statics;
 use super::watch::WatchValue;
+use super::{gutter, tree};
 use crate::repl::jobs::NoJobControl;
 use crate::repl::{self, Ctx, Debugger, OutputFormat, Ran};
 
@@ -144,6 +148,8 @@ impl Driver
             in_flight: Arc::clone(&in_flight),
             thread: None,
             frame: 0,
+            static_handles: HashMap::new(),
+            statics_generation: 0,
             stack_limit: STACK_LIMIT,
             console_stop: false,
             released: None,
@@ -236,6 +242,12 @@ struct Serve
     console_stop: bool,
     /// A `:detach` released the process; [`release`](Self::release) reports it.
     released: Option<Quit>,
+    /// The handles of the Statics section's values read in stop
+    /// [`statics_generation`](Self::statics_generation), by path ([`Cmd::ExpandStatic`]).
+    /// They never leave the driver.
+    static_handles: HashMap<String, ValueChildren>,
+    /// The stop [`static_handles`](Self::static_handles) were read in.
+    statics_generation: u64,
     /// The watch expressions, as [`Cmd::SetWatches`] last sent them.
     watches: Vec<String>,
 }
@@ -398,7 +410,18 @@ impl Serve
         }
         let breakpoints = controller.breakpoints()?;
         let break_on_panic = controller.break_on_panic()?;
-        let (threads, _) = controller.threads().unwrap_or_default();
+        let (infos, _) = controller.thread_infos().unwrap_or_default();
+        let threads = infos.iter().map(|info| info.thread).collect();
+        let thread_names = infos.iter().map(|info| info.name.clone()).collect();
+        let thread_stops = infos
+            .into_iter()
+            .map(|info| {
+                info.stop_reason.map(|reason| ThreadStop {
+                    event: reason.event,
+                    breakpoint: reason.breakpoint,
+                })
+            })
+            .collect();
         let images = controller.images().unwrap_or_default();
         self.thread = thread;
         self.frame = selected_frame;
@@ -414,6 +437,8 @@ impl Serve
             breakpoints,
             break_on_panic,
             threads,
+            thread_names,
+            thread_stops,
             selected_thread: thread,
             images,
             watches,
@@ -522,6 +547,7 @@ impl Serve
             },
             Cmd::ThreadFrames(threads) => Some(self.thread_frames(threads)),
             Cmd::Expand { path, start, count } => Some(self.expand(path, start, count)),
+            Cmd::ExpandStatic { path, start, count } => Some(self.expand_static(path, start, count)),
             Cmd::SetBreakpointEnabled { id, enabled } => {
                 let controller = &self.debugger.controller;
                 let edited = if enabled {
@@ -708,6 +734,54 @@ impl Serve
                 nodes: page.value,
             },
             Err(error) => fail(&error),
+        }
+    }
+
+    /// Read a page of the Statics section: statics `start..start + count` for its header,
+    /// or the children of the static value at `path`. A value is found by the handle its
+    /// parent's page left in this stop, so its parent's page is read first; the Variables
+    /// pane asks for pages top-down, as their rows appear.
+    fn expand_static(&mut self, path: String, start: usize, count: usize) -> Update
+    {
+        let fail = |error: &dyn std::fmt::Display| Update::ChildrenFailed {
+            path: path.clone(),
+            start,
+            message: format!("cannot expand {path}: {error}"),
+        };
+        let controller = &self.debugger.controller;
+        let (stop_generation, total, kind, nodes) = if path == statics::HEADER {
+            match controller.static_nodes_stamped(start, count) {
+                Ok(read) => {
+                    let (total, nodes) = read.value;
+                    (read.stop_generation, Some(total), statics::KIND, nodes)
+                }
+                Err(error) => return fail(&error),
+            }
+        } else {
+            let Some(children) = self.static_handles.get(&path).copied() else {
+                return fail(&"its parent was not read in this stop");
+            };
+            match controller.expand_value_stamped(children.handle, start as u64, count) {
+                Ok(page) => (page.stop_generation, None, children.kind, page.value),
+                Err(error) => return fail(&error),
+            }
+        };
+        if stop_generation != self.statics_generation {
+            self.static_handles.clear();
+            self.statics_generation = stop_generation;
+        }
+        for node in &nodes {
+            if let Some(children) = node.children {
+                self.static_handles
+                    .insert(tree::child_path(&path, kind, &node.name), children);
+            }
+        }
+        Update::StaticChildren {
+            stop_generation,
+            path,
+            start,
+            total,
+            nodes,
         }
     }
 

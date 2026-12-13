@@ -9,7 +9,7 @@ use ferros_controller::{
     LoadedImage, LogicalBreakpoint, ProcessOwnership, StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode,
 };
 
-use super::super::msg::StopSnapshot;
+use super::super::msg::{StopSnapshot, ThreadStop};
 use super::super::ring::OutputRing;
 use super::super::watch::{WatchValue, Watches};
 
@@ -61,6 +61,11 @@ pub struct Model
     pub break_on_panic: bool,
     /// Every thread.
     pub threads: Vec<ThreadId>,
+    /// Each thread's name, by index into [`threads`](Self::threads); may be shorter.
+    pub thread_names: Vec<Option<String>>,
+    /// Why each thread stopped at the last stop, by index into [`threads`](Self::threads);
+    /// may be shorter.
+    pub thread_stops: Vec<Option<ThreadStop>>,
     /// The loaded images at the last stop.
     pub images: Vec<LoadedImage>,
     /// Captured program output, logpoint lines and dropped markers.
@@ -122,6 +127,8 @@ impl Model
             breakpoints,
             break_on_panic,
             threads,
+            thread_names,
+            thread_stops,
             selected_thread,
             images,
             watches,
@@ -139,6 +146,8 @@ impl Model
         self.breakpoints = breakpoints;
         self.break_on_panic = break_on_panic;
         self.threads = threads;
+        self.thread_names = thread_names;
+        self.thread_stops = thread_stops;
         self.images = images;
         self.watches.read(watches);
     }
@@ -188,6 +197,21 @@ impl Model
             .iter()
             .position(|known| *known == thread)
             .map_or_else(|| thread.to_string(), |index| (index + 1).to_string())
+    }
+
+    /// The name of the thread at `index` in [`threads`](Self::threads), if it has one.
+    #[must_use]
+    pub fn thread_name(&self, index: usize) -> Option<&str>
+    {
+        self.thread_names.get(index).and_then(Option::as_deref)
+    }
+
+    /// Why the thread at `index` in [`threads`](Self::threads) stopped at the last stop, if
+    /// it stopped on its own.
+    #[must_use]
+    pub fn thread_stop(&self, index: usize) -> Option<&ThreadStop>
+    {
+        self.thread_stops.get(index).and_then(Option::as_ref)
     }
 
     /// Whether the last stop is a `catch panic` stop the program has not left.

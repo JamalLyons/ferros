@@ -3,14 +3,16 @@
 //! Design: `docs/design/tui.md`, sections 2, 3 and 5. A row is
 //!
 //! ```text
-//! ▶ 1  tid 4867   {closure#0}  ● bp 4                main.rs:95
-//!   0  tid 3843   __ulock_wait  ‹ JoinInner<u64>::join  lifecycle.rs:224
+//! ▶ 1  tid 4867  fixture-worke…  {closure#0}  ● bp 4                main.rs:95
+//!   0  tid 3843  main            __ulock_wait  ‹ JoinInner<u64>::join  lifecycle.rs:224
 //! ```
 //!
-//! the thread's index (as `thread <index>` takes it), its id, the top frame's function, and,
-//! when the top frame has no source line, `‹` and the first frame that has one. The thread
-//! that stopped carries the stop's mark (`● bp 4`, `panic`, `signal 30`). `▶` marks the
-//! selected thread.
+//! the thread's index (as `thread <index>` takes it), its id, its name (cut to
+//! [`NAME_WIDTH`]; the column is left out when no thread has a name), the top frame's
+//! function, and, when the top frame has no source line, `‹` and the first frame that has
+//! one. Every thread that stopped on its own carries its stop's mark (`● bp 4`, `panic`,
+//! `signal 30`): with two workers at one breakpoint, both do, the one whose stop is still
+//! queued included. `▶` marks the selected thread.
 //!
 //! Frames are read only for the rows on screen: after each draw the pane asks the driver for
 //! the top [`THREAD_FRAME_LIMIT`] frames of each visible thread it has not read at this stop
@@ -29,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ferros_controller::{StackFrame, StopEvent, ThreadId};
+use ferros_controller::{LogicalBreakpointId, StackFrame, StopEvent, ThreadId};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
@@ -50,6 +52,9 @@ pub const STARTING: &str = "(threads are shown at the first stop)";
 
 /// The line shown when the process has no threads.
 pub const EMPTY: &str = "(no threads)";
+
+/// The widest a thread name is shown; a longer one is cut with an ellipsis.
+pub const NAME_WIDTH: usize = 16;
 
 /// What a row shows when its thread's stack could not be read.
 const NO_FRAMES: &str = "(no frames)";
@@ -206,7 +211,12 @@ impl Pane for ThreadsPane
         let frames = self.frames.borrow();
         let index_width = model.threads.len().saturating_sub(1).to_string().len();
         let tid_width = model.threads.iter().map(|thread| thread.to_string().len()).max().unwrap_or(1);
-        let stopped = model.event.as_ref().and_then(StopEvent::thread);
+        let name_width = (0..model.threads.len())
+            .filter_map(|index| model.thread_name(index))
+            .map(|name| name.chars().count())
+            .max()
+            .unwrap_or(0)
+            .min(NAME_WIDTH);
         let mut lines: Vec<Line<'static>> = model
             .threads
             .iter()
@@ -219,8 +229,10 @@ impl Pane for ThreadsPane
                     index_width,
                     thread: *thread,
                     tid_width,
+                    name: model.thread_name(index),
+                    name_width,
                     frames: frames.get(thread).map(Vec::as_slice),
-                    mark: (stopped == Some(*thread)).then(|| stop_mark(view, model)).flatten(),
+                    mark: thread_mark(view, model, index, *thread),
                 };
                 row_line(view, model, &row, width, index == cursor)
             })
@@ -356,6 +368,10 @@ struct RowText<'a>
     thread: ThreadId,
     /// Columns the widest thread id needs.
     tid_width: usize,
+    /// The thread's name, if it has one.
+    name: Option<&'a str>,
+    /// Columns the name column takes; `0` leaves it out.
+    name_width: usize,
     /// The thread's top frames; `None` while they are not read yet.
     frames: Option<&'a [StackFrame]>,
     /// The stop's mark, on the thread that stopped.
@@ -389,7 +405,8 @@ fn row_line(view: &View<'_>, model: &Model, row: &RowText<'_>, width: usize, cur
     line
 }
 
-/// `▶ 1  tid 4867   main  ● bp 1      main.rs:10`, the location on the right when it fits.
+/// `▶ 1  tid 4867  fixture-worker-1  main  ● bp 1      main.rs:10`, the location on the
+/// right when it fits.
 fn row_text(view: &View<'_>, row: &RowText<'_>, pointer: &str, width: usize) -> String
 {
     let ellipsis = view.glyphs.ellipsis;
@@ -400,6 +417,12 @@ fn row_text(view: &View<'_>, row: &RowText<'_>, pointer: &str, width: usize) -> 
         index_width = row.index_width,
         tid_width = row.tid_width,
     );
+    let prefix = if row.name_width == 0 {
+        prefix
+    } else {
+        let name = cut(row.name.unwrap_or_default(), row.name_width, ellipsis);
+        format!("{prefix}{name:<name_width$}  ", name_width = row.name_width)
+    };
     let mark = row.mark.as_ref().map_or_default(|mark| format!("  {mark}"));
     let Some(frames) = row.frames else {
         return cut(&format!("{prefix}{ellipsis}{mark}"), width, ellipsis);
@@ -429,13 +452,29 @@ fn row_text(view: &View<'_>, row: &RowText<'_>, pointer: &str, width: usize) -> 
     cut(&format!("{left}{}{location}", " ".repeat(gap)), width, ellipsis)
 }
 
-/// The stop's mark for the thread that stopped: `● bp 4` for a breakpoint, the reason in a
-/// word otherwise. The stop a launch or attach starts in has none.
-fn stop_mark(view: &View<'_>, model: &Model) -> Option<String>
+/// The mark of the thread at `index`: its own stop's when it stopped on its own (several
+/// threads can, at one stop), else the reported stop's when it is that stop's thread. Only
+/// while stopped: after the exit no thread is marked.
+fn thread_mark(view: &View<'_>, model: &Model, index: usize, thread: ThreadId) -> Option<String>
 {
-    let mark = match model.event.as_ref()? {
-        StopEvent::Breakpoint { .. } => match &model.details.breakpoint {
-            Some(hit) => format!("{} bp {}", view.glyphs.breakpoint, hit.id),
+    if model.run != RunState::Stopped {
+        return None;
+    }
+    if let Some(stop) = model.thread_stop(index) {
+        return stop_mark(view, &stop.event, stop.breakpoint);
+    }
+    let event = model.event.as_ref().filter(|event| event.thread() == Some(thread))?;
+    let breakpoint = model.details.breakpoint.as_ref().map(|hit| hit.id);
+    stop_mark(view, event, breakpoint)
+}
+
+/// A stop's mark: `● bp 4` for a breakpoint, the reason in a word otherwise. The stop a
+/// launch or attach starts in has none.
+fn stop_mark(view: &View<'_>, event: &StopEvent, breakpoint: Option<LogicalBreakpointId>) -> Option<String>
+{
+    let mark = match event {
+        StopEvent::Breakpoint { .. } => match breakpoint {
+            Some(id) => format!("{} bp {id}", view.glyphs.breakpoint),
             None => "trap".to_owned(),
         },
         StopEvent::Panic { .. } => "panic".to_owned(),
@@ -527,7 +566,7 @@ fn cut(text: &str, width: usize, ellipsis: &str) -> String
 
 impl Searchable for ThreadsPane
 {
-    /// Each thread's index, id, top function and source location, once read.
+    /// Each thread's index, id, name, top function and source location, once read.
     fn search_rows(&self, model: &Model) -> Vec<String>
     {
         if placeholder(model).is_some() {
@@ -540,6 +579,10 @@ impl Searchable for ThreadsPane
             .enumerate()
             .map(|(index, thread)| {
                 let mut text = format!("{index}  tid {thread}");
+                if let Some(name) = model.thread_name(index) {
+                    text.push_str("  ");
+                    text.push_str(name);
+                }
                 if let Some(frames) = frames.get(thread) {
                     if let Some(top) = frames.first() {
                         text.push_str("  ");

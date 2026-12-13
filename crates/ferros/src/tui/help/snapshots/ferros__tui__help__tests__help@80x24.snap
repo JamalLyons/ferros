@@ -18,7 +18,7 @@ expression: screen
 ┌ 2 Va┃ f/S-F11    finish       b/F9  breakpoint        /  search        ┃on ──┐
 │  may┃ i          stepi        P     catch panic       ]  next match    ┃s:206│
 │  wei┃ Ctrl-C/F6  interrupt                            [  previous match┃s:250│
-│     ┃ r          relaunch                                              ┃     │
+│▸ Sta┃ r          relaunch                                              ┃     │
 │     ┃                                                                  ┃     │
 │     ┃Shift-drag selects text while the mouse is on                     ┃     │
 │     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛     │

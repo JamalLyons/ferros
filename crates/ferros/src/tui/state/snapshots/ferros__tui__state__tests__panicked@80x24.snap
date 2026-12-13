@@ -18,7 +18,7 @@ expression: screen
 └──────────────────────────────────────────────────────────────────────────────┘
 ┌ 2 Variables ─────────────────────────┐┌ [3 Stack] 4 Thr• 5 Bp• 6 Out 7 Con ──┐
 │  reason  "--panic"                   ││▶ 2  dx_demo::explode      main.rs:166│
-│                                      ││  3  dx_demo::main         main.rs:236│
+│▸ Statics                             ││  3  dx_demo::main         main.rs:236│
 │                                      ││  ┄  2 runtime frames (Enter)         │
 │                                      ││                                      │
 │                                      ││                                      │

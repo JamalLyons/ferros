@@ -69,6 +69,19 @@ pub enum Cmd
         /// How many children to read at most.
         count: usize,
     },
+    /// Read a page of the Statics section's tree: the main executable's statics when
+    /// `path` is the section's header ([`HEADER`](super::panes::statics::HEADER)), otherwise
+    /// the children of the value at `path` under it. Answered with
+    /// [`Update::StaticChildren`] or [`Update::ChildrenFailed`].
+    ExpandStatic
+    {
+        /// The header, or a value's path under it.
+        path: String,
+        /// The first child to read.
+        start: usize,
+        /// How many children to read at most.
+        count: usize,
+    },
     /// Add a breakpoint at a source line, or remove the one there (`b`/`F9`). A line without
     /// code slides to the line the breakpoint would land on first. Answered with
     /// [`Update::Breakpoints`] and an [`Update::Message`] confirming the edit.
@@ -199,7 +212,8 @@ pub enum Update
         /// Each watch's value or error, in list order.
         values: Vec<WatchValue>,
     },
-    /// The answer to a [`Cmd::Expand`] that failed: the page can be asked for again.
+    /// The answer to a [`Cmd::Expand`] or [`Cmd::ExpandStatic`] that failed: the page can be
+    /// asked for again.
     ChildrenFailed
     {
         /// The expanded value's path.
@@ -218,6 +232,20 @@ pub enum Update
         path: String,
         /// The first child's index.
         start: usize,
+        /// The children read.
+        nodes: Vec<ValueNode>,
+    },
+    /// The answer to [`Cmd::ExpandStatic`]: one page of the Statics section's tree.
+    StaticChildren
+    {
+        /// The stop the read belongs to.
+        stop_generation: u64,
+        /// The header, or the expanded value's path under it.
+        path: String,
+        /// The first child's index.
+        start: usize,
+        /// How many statics the main executable has, for a page of the header.
+        total: Option<usize>,
         /// The children read.
         nodes: Vec<ValueNode>,
     },
@@ -252,6 +280,17 @@ pub struct ConsoleText
     pub error: Option<String>,
 }
 
+/// Why one thread is stopped, as the Threads pane marks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadStop
+{
+    /// Its stop event.
+    pub event: StopEvent,
+    /// For a breakpoint stop, the logical breakpoint it is at; `None` for other stops and
+    /// for a trap no breakpoint owns.
+    pub breakpoint: Option<LogicalBreakpointId>,
+}
+
 /// What the panes show after a stop, read with stamped reads of one stop.
 #[derive(Debug)]
 pub struct StopSnapshot
@@ -277,6 +316,13 @@ pub struct StopSnapshot
     pub break_on_panic: bool,
     /// Every thread, in the backend's order.
     pub threads: Vec<ThreadId>,
+    /// Each thread's name, by index into `threads`; `None` for an unnamed thread. Shorter
+    /// than `threads` (empty in tests) when the names were not read.
+    pub thread_names: Vec<Option<String>>,
+    /// Why each thread stopped, by index into `threads`: with several threads stopped
+    /// together (two workers at one breakpoint) each carries its own. `None` for a thread
+    /// that is only suspended; shorter than `threads` when the reasons were not read.
+    pub thread_stops: Vec<Option<ThreadStop>>,
     /// The selected thread.
     pub selected_thread: Option<ThreadId>,
     /// The main executable and the loaded libraries; empty when the backend cannot list

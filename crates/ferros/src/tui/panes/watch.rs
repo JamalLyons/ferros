@@ -8,20 +8,13 @@
 use ferros_controller::ValueNode;
 
 use crate::tui::state::Model;
-use crate::tui::tree::{Roots, Tree};
+use crate::tui::tree::Tree;
 
 /// The Watch section's title.
 pub const WATCH_TITLE: &str = "Watch";
 
 /// The frame's section's title, under the watches.
 pub const LOCALS_TITLE: &str = "Locals";
-
-/// The pane's roots: the watches, then the selected frame's values.
-#[must_use]
-pub fn roots(model: &Model) -> Roots<'_>
-{
-    Roots::new(model.watches.nodes(), &model.nodes)
-}
 
 /// What a line on screen is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

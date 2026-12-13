@@ -173,7 +173,8 @@ fn an_unavailable_value_shows_its_reason_dim()
     gone.unavailable = Some("optimized out".to_owned());
     state.update(stop_with(1, vec![gone]));
     let buffer = render(&state, 80, 24);
-    let at = find(&buffer, "<unavailable: optimized out>").expect("the reason is shown");
+    let at =
+        find(&buffer, "<unavailable: optimized out>").unwrap_or_else(|| panic!("the reason is shown:\n{}", text(&buffer)));
     assert_style(&buffer, at, 5, state.theme.style(Role::Dim));
 }
 
@@ -187,7 +188,9 @@ fn a_row_with_children_shows_its_short_type_and_the_detail_line_the_full_one()
     let mut state = AppState::new("launched process 4242");
     state.update(stop_with(1, nodes));
     state.update(key(KeyCode::Char('2')));
+    // The last row is the Statics header: `items` is the one above it.
     state.update(key(KeyCode::Char('G')));
+    state.update(key(KeyCode::Char('k')));
     let buffer = render(&state, 80, 24);
     let at = find(&buffer, "Vec<u8>  [0, 1").expect("the short type is on the row");
     assert_style(&buffer, at, 7, state.theme.style(Role::Dim));
@@ -209,6 +212,7 @@ fn snapshot_variables_expanded()
     state.update(key(KeyCode::Right));
     state.update(children(1, "point", 0, point_fields("3", "4")));
     state.update(key(KeyCode::Char('G')));
+    state.update(key(KeyCode::Char('k')));
     state.update(key(KeyCode::Enter));
     let page: Vec<ValueNode> = (0..PAGE)
         .map(|i| leaf(&format!("[{i}]"), "u8", &(i % 256).to_string()))
@@ -315,4 +319,121 @@ fn a_click_through_the_app_focuses_variables_and_expands()
     let at = find(&buffer, "▸ point").expect("point is shown");
     assert_eq!(state.update(crate::tui::test_util::click(at)), [expand("point", 0)]);
     assert_eq!(state.focus, PaneId::Variables);
+}
+
+fn statics_page(generation: u64, path: &str, total: Option<usize>, nodes: Vec<ValueNode>) -> Msg
+{
+    Msg::Engine(Update::StaticChildren {
+        stop_generation: generation,
+        path: path.to_owned(),
+        start: 0,
+        total,
+        nodes,
+    })
+}
+
+fn expand_static(path: &str) -> Cmd
+{
+    Cmd::ExpandStatic {
+        path: path.to_owned(),
+        start: 0,
+        count: PAGE,
+    }
+}
+
+/// The frame's nodes renamed as two statics: `app::ORIGIN` (the `Point`, which opens) and
+/// `app::LIMIT` (a leaf).
+fn static_nodes() -> Vec<ValueNode>
+{
+    let mut origin = value_nodes().into_iter().find(|node| node.name == "point").expect("point");
+    origin.name = "app::ORIGIN".to_owned();
+    vec![origin, leaf("app::LIMIT", "u16", "512")]
+}
+
+#[test]
+fn the_statics_section_is_one_closed_row_after_the_frame_and_reads_nothing_until_opened()
+{
+    let mut state = focused();
+    let shown = screen(&state);
+    assert!(shown.contains("▸ Statics"), "{shown}");
+    assert_eq!(state.wants(), []);
+    // `G` reaches the header, the last row.
+    state.update(key(KeyCode::Char('G')));
+    assert_eq!(state.wants(), [], "selecting it reads nothing");
+}
+
+#[test]
+fn opening_statics_lists_them_and_a_static_opens_like_a_local()
+{
+    let mut state = focused();
+    state.update(key(KeyCode::Char('G')));
+    assert_eq!(state.update(key(KeyCode::Right)), [expand_static("Statics")]);
+    let shown = screen(&state);
+    assert!(shown.contains("▾ Statics"), "{shown}");
+    assert!(shown.contains("[0] … loading"), "{shown}");
+
+    state.update(statics_page(1, "Statics", Some(2), static_nodes()));
+    let shown = screen(&state);
+    assert!(shown.contains("Statics  2 statics"), "{shown}");
+    assert!(shown.contains("▸ app::ORIGIN"), "{shown}");
+    assert!(has_row(&shown, "app::LIMIT", "512"), "{shown}");
+
+    // Down to `app::ORIGIN` and open it: its fields are read by its path in the section.
+    state.update(key(KeyCode::Down));
+    assert_eq!(state.update(key(KeyCode::Right)), [expand_static("Statics[app::ORIGIN]")]);
+    state.update(statics_page(1, "Statics[app::ORIGIN]", None, point_fields("3", "4")));
+    let shown = screen(&state);
+    assert!(shown.contains("▾ app::ORIGIN"), "{shown}");
+    assert!(has_row(&shown, "x", "3"), "{shown}");
+
+    // `h` on a field moves to its static, again closes it, again moves to the header.
+    state.update(key(KeyCode::Down));
+    state.update(key(KeyCode::Left));
+    state.update(key(KeyCode::Left));
+    state.update(key(KeyCode::Left));
+    state.update(key(KeyCode::Enter));
+    let shown = screen(&state);
+    assert!(shown.contains("▸ Statics"), "{shown}");
+    assert!(!shown.contains("app::ORIGIN"), "{shown}");
+}
+
+#[test]
+fn open_statics_are_read_again_after_a_stop_and_a_failed_page_is_not_retried()
+{
+    let mut state = focused();
+    state.update(key(KeyCode::Char('G')));
+    state.update(key(KeyCode::Right));
+    state.update(statics_page(1, "Statics", Some(2), static_nodes()));
+    assert_eq!(state.update(stop_with(2, value_nodes())), [expand_static("Statics")]);
+    // A page of the earlier stop is dropped.
+    state.update(statics_page(1, "Statics", Some(2), static_nodes()));
+    assert!(screen(&state).contains("[0] … loading"));
+
+    state.update(Msg::Engine(Update::ChildrenFailed {
+        path: "Statics".to_owned(),
+        start: 0,
+        message: "cannot expand Statics: no image".to_owned(),
+    }));
+    assert_eq!(state.wants(), [], "not asked again in this stop");
+}
+
+#[test]
+fn a_frame_without_values_still_shows_the_statics_section()
+{
+    let mut state = AppState::new("");
+    state.update(stop_with(1, Vec::new()));
+    state.update(key(KeyCode::Char('2')));
+    let shown = screen(&state);
+    assert!(shown.contains("(no arguments or locals"), "{shown}");
+    assert!(shown.contains("▸ Statics"), "{shown}");
+    state.update(key(KeyCode::Char('G')));
+    assert_eq!(state.update(key(KeyCode::Right)), [expand_static("Statics")]);
+}
+
+#[test]
+fn a_long_qualified_name_keeps_its_tail()
+{
+    assert_eq!(fit("ferros_fixture_values_statics::TABLE", 12), "…tics::TABLE");
+    assert_eq!(fit("a_very_long_local_name", 8), "a_very_…");
+    assert_eq!(fit("app::X", 8), "app::X  ");
 }

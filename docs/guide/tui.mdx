@@ -234,7 +234,7 @@ Mouse capture blocks the terminal's own text selection. Ghostty, kitty, WezTerm 
 
 ## Colors and ASCII
 
-The TUI uses only the 16 named ANSI colors your terminal theme defines, plus bold, dim, reverse and underline. There are no RGB colors and no background fills except reverse video for the selection, so light, dark and high-contrast themes all work.
+The TUI uses only the 16 named ANSI colors your terminal theme defines, plus bold, dim, reverse and underline. There are no RGB colors and no background fills except reverse video for the selection, so light, dark and high-contrast themes all work. No text is yellow or white, which light themes make nearly invisible: the current line, `■ STOPPED`, the pending mark `◌`, warnings and `/` matches are magenta.
 
 Color is never the only signal: the current line has `▶`, breakpoints have their marks, stderr has `!`, errors start with `error:`, and focus has a heavy border and a bracketed number. Source coloring (comments, strings, keywords, numbers, lifetimes) is the one use of color that carries no other meaning.
 

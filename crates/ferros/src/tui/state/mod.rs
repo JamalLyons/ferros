@@ -16,6 +16,8 @@
 //! - `?` opens the help overlay ([`super::help`]) with the focused pane's keys first. While
 //!   it is open, `Esc`, `?` and `q` close it, the scroll keys and the wheel scroll it,
 //!   `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` act as always, and every other key and click is dropped.
+//! - `H` opens the stop history ([`super::history`]) the same way; `Enter` there shows the
+//!   selected stop's line in Source (`overlays.rs`).
 //! - A left click focuses the pane under the pointer (on its tab, frame or content) and
 //!   hands a content click to the pane ([`super::mouse`]); the wheel scrolls the pane under
 //!   the pointer without moving focus. With the mouse off no mouse event acts.
@@ -57,12 +59,13 @@
 //! A lost program ([`Update::Lost`]) opens a modal that takes every key (`lost.rs`).
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
-//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `lost.rs` (the exited and lost-program states), `config.rs` (reading and applying `tui.toml`).
+//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help and stop history overlays' keys and wheel), `config.rs` (reading and applying `tui.toml`).
 
 mod config;
 pub use self::config::ConfigSource;
 mod lost;
 mod model;
+mod overlays;
 mod render;
 mod run_keys;
 mod values;
@@ -78,6 +81,7 @@ use super::cmdline::{CommandLine, Edit, History};
 use super::commands::{self as tui_commands, TuiLine};
 use super::glyphs::Glyphs;
 use super::help::HelpOverlay;
+use super::history::StopHistory;
 use super::keymap::{Action, Keymap, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::modal::LostModal;
@@ -193,7 +197,7 @@ pub struct AppState
 {
     /// Engine data the panes read.
     pub model: Model,
-    /// The seven panes.
+    /// The ten panes.
     pub panes: Panes,
     /// The focused pane.
     pub focus: PaneId,
@@ -239,6 +243,8 @@ pub struct AppState
     pub mouse: bool,
     /// The help overlay, when `?` opened it.
     pub help: Option<HelpOverlay>,
+    /// The past stops, and the overlay `H` opens on them.
+    pub stops: StopHistory,
     /// The lost-program modal, when the debugger lost the program.
     pub lost: Option<LostModal>,
     /// The status bar's clock: time running and how long the driver has been busy.
@@ -284,6 +290,7 @@ impl AppState
             transient: None,
             mouse: true,
             help: None,
+            stops: StopHistory::default(),
             lost: None,
             activity: Activity::default(),
             signals: no_signal_names,
@@ -507,6 +514,9 @@ impl AppState
         if self.help.is_some() {
             return self.help_key(key);
         }
+        if self.stops.is_open() {
+            return self.history_key(key);
+        }
         if self.search_line.is_some() {
             return match self.keymap.route(key, true) {
                 Route::Global(action) => self.action(action),
@@ -522,26 +532,6 @@ impl AppState
                     self.moved(self.focus);
                 }
                 self.outcome(outcome)
-            }
-        }
-    }
-
-    /// A key while the help overlay is open: close it, scroll it, or one of the keys that
-    /// act everywhere.
-    fn help_key(&mut self, key: KeyEvent) -> Vec<Cmd>
-    {
-        match self.keymap.global(key) {
-            Some(Action::Back | Action::Help | Action::Quit) => {
-                self.help = None;
-                self.flow.redraw = true;
-                Vec::new()
-            }
-            Some(action @ (Action::Interrupt | Action::Redraw | Action::Suspend)) => self.action(action),
-            _ => {
-                if self.help.as_mut().is_some_and(|help| help.key(key)) {
-                    self.flow.redraw = true;
-                }
-                Vec::new()
             }
         }
     }
@@ -563,6 +553,9 @@ impl AppState
             help.scroll_by(isize::from(lines));
             self.flow.redraw = true;
             return Vec::new();
+        }
+        if self.stops.is_open() {
+            return self.history_mouse(event);
         }
         let screen = Rect::from((ratatui::layout::Position::ORIGIN, self.layout.size));
         let Some(action) = mouse::event(&self.layout, screen, self.focus, self.glyphs, event) else {
@@ -611,8 +604,8 @@ impl AppState
     {
         self.flow.redraw = true;
         match action {
-            Action::FocusNext => self.focus = self.focus.next(),
-            Action::FocusPrevious => self.focus = self.focus.previous(),
+            Action::FocusNext => self.focus = self.layout.next(self.focus),
+            Action::FocusPrevious => self.focus = self.layout.previous(self.focus),
             Action::Focus(id) => self.focus = id,
             Action::Zoom => self.layout.zoomed = !self.layout.zoomed,
             // Clear the search first, then leave zoom, then clear the message.
@@ -641,6 +634,7 @@ impl AppState
             Action::CatchPanic => return self.catch_panic(),
             Action::ToggleBreakpoint => return self.toggle_breakpoint(),
             Action::Help => self.help = Some(HelpOverlay::new(self.focus)),
+            Action::History => self.stops.open(),
             Action::CommandLine => self.command_line = Some(CommandLine::new()),
             Action::Search if self.panes.get(self.focus).searchable().is_some() => {
                 self.search_line = Some(String::new());
@@ -908,6 +902,7 @@ impl AppState
                 // A stop (the relaunch's) means the debugger has the program again.
                 self.lost = None;
                 self.model.stopped(*snapshot);
+                self.stops.record(&self.model, self.signals, Instant::now());
                 if self.model.panicked() {
                     self.message = Some(Message::info(format!(
                         "{} {}",

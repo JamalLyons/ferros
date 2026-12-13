@@ -105,6 +105,8 @@ Plus a **status bar** (top line: program, pid, launched/attached, state word and
 
 `z` zooms the focused pane to the full body in every class, and `z` again restores it. The focused pane has a heavy border (`┏━┓`) **and** its number in brackets in the title (`[1 Source]`), so focus does not depend on color. Hidden panes keep their state; a stop that changes a hidden pane's content marks its tab with `•`.
 
+**Extra panes (Tier 2, #853).** Registers (`8`), Memory (`9`) and Images (`0`) get no slot of their own: each is a tab of an existing group, added the first time it is focused and kept for the session, so the first-release layout is unchanged until then and `Tab` skips extra panes not yet opened. Wide: Registers with Stack, Images with Threads, Memory with Output. Medium: Registers in the Stack/Threads group, Memory and Images in the bottom group. Compact and Narrow: all three in the one tab group. A strip too narrow for short titles keeps the shown tab's short title and only the digits of the others (`[1 Src] 2 3 4 5 6 7 8 9 0`).
+
 ### Mockups
 
 All mockups use the dx-walkthrough demo and real Ferros output from trunk. Each block is exactly the terminal size it names (checked by script). Color is described in the legend, not shown.
@@ -590,7 +592,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 | Memory pane (hex view at an address or a value's pointer) | ready (`read_memory`) |
 | Statics/globals section | ready (#851: a `Statics` section in Variables over `StaticNodes`) |
 | Images pane | ready (`Images`) |
-| Stop history (a list of past stops with location and reason; read-only) | ready (front-end memory) |
+| Stop history (a list of past stops with location and reason; read-only) | done (#852: `H` overlay, front-end memory of at most 1,000 stops) |
 | Thread names | ready (#846: `Requester::named_threads`) |
 | Per-thread stop reasons when several threads stop together | ready (#847) |
 | Config file `~/.config/ferros/tui.toml`: keymap, theme roles, default layout, TUI as default | ready |

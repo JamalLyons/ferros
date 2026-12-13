@@ -79,7 +79,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 - [ ] **Thread/task explorer:** Threads pane selects a thread (`tests/native/tui/threads.rs`). No thread names ([#849](https://github.com/JamalLyons/ferros/issues/849)) or async tasks.
 - [x] **Rust value pretty-printing:** The engine's pretty-printers, with shortened standard-library type names in the tree.
 - [ ] **Breakpoint/watchpoint editors:** Breakpoints pane enables, disables, deletes and jumps to source. No watchpoints ([#874](https://github.com/JamalLyons/ferros/issues/874)).
-- [ ] **Timeline/log panel:** Output pane with stdout, stderr, logpoints and dropped markers (`tests/native/tui/output.rs`). No stop history ([#852](https://github.com/JamalLyons/ferros/issues/852)).
+- [ ] **Timeline/log panel:** Output pane with stdout, stderr, logpoints and dropped markers (`tests/native/tui/output.rs`). Stop history overlay on `H` ([#852](https://github.com/JamalLyons/ferros/issues/852)).
 - [x] **Responsive layouts:** Wide, medium, compact and narrow classes, tab groups, zoom and `:layout` (`crates/ferros/src/tui/layout/tests.rs` snapshots at five sizes).
 
 ### Cross-cutting initiatives

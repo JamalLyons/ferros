@@ -29,7 +29,8 @@ pub enum Action
     FocusNext,
     /// Focus the previous pane (`Shift-Tab`).
     FocusPrevious,
-    /// Focus a pane by number (`1`-`7`).
+    /// Focus a pane by number (`1`-`9`, `0`): an extra pane (`8`, `9`, `0`) joins its tab
+    /// group the first time.
     Focus(PaneId),
     /// Back out of whatever is open (`Esc`).
     Back,
@@ -66,6 +67,8 @@ pub enum Action
     ToggleBreakpoint,
     /// Open or close the help overlay (`?`).
     Help,
+    /// Open or close the stop history (`H`).
+    History,
     /// Open the command line (`:`).
     CommandLine,
     /// Open the search line for the focused pane (`/`).
@@ -92,7 +95,8 @@ pub struct Section
 {
     /// The group's title (`Navigate`).
     pub title: &'static str,
-    /// Its actions, in overlay order. [`Action::Focus`] stands for every pane number.
+    /// Its actions, in overlay order. [`Action::Focus`] of a first-release pane stands for
+    /// `1`-`7`, of an extra pane for `8`, `9` and `0`.
     pub actions: &'static [Action],
 }
 
@@ -116,6 +120,7 @@ pub const SECTIONS: &[Section] = &[
             Action::FocusNext,
             Action::FocusPrevious,
             Action::Focus(PaneId::Source),
+            Action::Focus(PaneId::Registers),
             Action::Zoom,
             Action::Caller,
             Action::Callee,
@@ -130,6 +135,7 @@ pub const SECTIONS: &[Section] = &[
         actions: &[
             Action::CommandLine,
             Action::Help,
+            Action::History,
             Action::Back,
             Action::Redraw,
             Action::Suspend,
@@ -149,6 +155,7 @@ pub const fn help(action: Action) -> Help
     let (keys, action) = match action {
         Action::FocusNext => ("Tab", "next pane"),
         Action::FocusPrevious => ("S-Tab", "previous pane"),
+        Action::Focus(id) if id.is_extra() => ("8/9/0", "extra panes"),
         Action::Focus(_) => ("1-7", "jump to pane"),
         Action::Back => ("Esc", "back out"),
         Action::Zoom => ("z", "zoom pane"),
@@ -167,6 +174,7 @@ pub const fn help(action: Action) -> Help
         Action::CatchPanic => ("P", "catch panic"),
         Action::ToggleBreakpoint => ("b/F9", "breakpoint"),
         Action::Help => ("?", "help"),
+        Action::History => ("H", "stop history"),
         Action::CommandLine => (":", "command"),
         Action::Search => ("/", "search"),
         Action::NextMatch => ("]", "next match"),
@@ -212,11 +220,12 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('P') => Some(Action::CatchPanic),
         KeyCode::Char('b') => Some(Action::ToggleBreakpoint),
         KeyCode::Char('?') => Some(Action::Help),
+        KeyCode::Char('H') => Some(Action::History),
         KeyCode::Char(':') => Some(Action::CommandLine),
         KeyCode::Char('/') => Some(Action::Search),
         KeyCode::Char(']') => Some(Action::NextMatch),
         KeyCode::Char('[') => Some(Action::PreviousMatch),
-        KeyCode::Char(digit @ '1'..='7') => {
+        KeyCode::Char(digit @ '0'..='9') => {
             let number = u8::try_from(digit).ok()? - b'0';
             PaneId::from_number(number).map(Action::Focus)
         }
@@ -272,6 +281,7 @@ impl Action
             Self::CatchPanic => "catch_panic",
             Self::ToggleBreakpoint => "toggle_breakpoint",
             Self::Help => "help",
+            Self::History => "history",
             Self::CommandLine => "command_line",
             Self::Search => "search",
             Self::NextMatch => "next_match",
@@ -280,7 +290,7 @@ impl Action
     }
 
     /// Whether the config file may rebind this action. `Esc`, `Ctrl-C`/`F6`, `Ctrl-L` and
-    /// `Ctrl-Z` always work, even while a line takes text, and `1`-`7` always focus a pane.
+    /// `Ctrl-Z` always work, even while a line takes text, and the pane numbers always focus a pane.
     #[must_use]
     pub const fn rebindable(self) -> bool
     {
@@ -530,7 +540,7 @@ impl Keymap
         for (action, _) in &rebound {
             if !action.rebindable() {
                 errors.push(format!(
-                    "keys.{}: cannot be rebound (Esc, Ctrl-C, F6, Ctrl-L, Ctrl-Z and 1-7 always work)",
+                    "keys.{}: cannot be rebound (Esc, Ctrl-C, F6, Ctrl-L, Ctrl-Z and the pane numbers always work)",
                     action.name()
                 ));
             }
@@ -691,6 +701,7 @@ mod tests
         assert_eq!(global(key(KeyCode::Char('b'), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::F(9), none)), Some(Action::ToggleBreakpoint));
         assert_eq!(global(key(KeyCode::Char('?'), KeyModifiers::SHIFT)), Some(Action::Help));
+        assert_eq!(global(key(KeyCode::Char('H'), KeyModifiers::SHIFT)), Some(Action::History));
         assert_eq!(global(key(KeyCode::Char(':'), none)), Some(Action::CommandLine));
         assert_eq!(global(key(KeyCode::Char('/'), none)), Some(Action::Search));
         assert_eq!(global(key(KeyCode::Char(']'), none)), Some(Action::NextMatch));
@@ -704,6 +715,18 @@ mod tests
         for id in PaneId::ALL {
             let digit = char::from(b'0' + id.number());
             assert_eq!(global(key(KeyCode::Char(digit), none)), Some(Action::Focus(id)));
+        }
+        assert_eq!(global(key(KeyCode::Char('8'), none)), Some(Action::Focus(PaneId::Registers)));
+        assert_eq!(global(key(KeyCode::Char('9'), none)), Some(Action::Focus(PaneId::Memory)));
+        assert_eq!(global(key(KeyCode::Char('0'), none)), Some(Action::Focus(PaneId::Images)));
+    }
+
+    #[test]
+    fn the_first_release_panes_share_one_help_line_and_the_extra_panes_another()
+    {
+        for id in PaneId::ALL {
+            let expected = if id.is_extra() { "8/9/0" } else { "1-7" };
+            assert_eq!(help(Action::Focus(id)).keys, expected, "{id:?}");
         }
     }
 
@@ -744,13 +767,13 @@ mod tests
     fn other_keys_and_modified_letters_are_not_global()
     {
         let none = KeyModifiers::NONE;
-        assert_eq!(global(key(KeyCode::Char('0'), none)), None);
-        assert_eq!(global(key(KeyCode::Char('8'), none)), None);
         assert_eq!(global(key(KeyCode::Char('j'), none)), None);
         assert_eq!(global(key(KeyCode::Char('u'), KeyModifiers::CONTROL)), None);
         assert_eq!(global(key(KeyCode::Char('d'), KeyModifiers::ALT)), None);
         assert_eq!(global(key(KeyCode::Char('q'), KeyModifiers::CONTROL)), None);
         assert_eq!(global(key(KeyCode::Char('1'), KeyModifiers::ALT)), None);
+        assert_eq!(global(key(KeyCode::Char('8'), KeyModifiers::ALT)), None);
+        assert_eq!(global(key(KeyCode::Char('0'), KeyModifiers::CONTROL)), None);
         assert_eq!(global(key(KeyCode::Char('l'), none)), None);
         assert_eq!(global(key(KeyCode::Char('b'), KeyModifiers::CONTROL)), None, "tmux's prefix");
         assert_eq!(global(key(KeyCode::F(9), KeyModifiers::CONTROL)), None);

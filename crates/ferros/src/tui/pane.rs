@@ -1,6 +1,8 @@
-//! The pane trait, the seven pane ids and the frame every pane is drawn in.
+//! The pane trait, the ten pane ids and the frame every pane is drawn in.
 //!
-//! Design: `docs/design/tui.md`, section 2 ("Panes"). A pane renders its content into a
+//! Design: `docs/design/tui.md`, section 2 ("Panes"). The first seven are always laid out;
+//! the three extra panes (Registers, Memory, Images: keys `8`, `9`, `0`) join a tab group the
+//! first time they are focused ([`super::layout`]). A pane renders its content into a
 //! [`Rect`], handles the keys it owns, and reports its help lines. It never talks to the
 //! controller: a key it handles returns [`Cmd`]s for the driver thread, and the answers come
 //! back as [`Update`]s that [`AppState`](super::state::AppState) applies
@@ -21,7 +23,7 @@ use super::search::Searchable;
 use super::state::Model;
 use super::theme::{Role, Theme};
 
-/// One of the seven panes, numbered as the `1`-`7` keys select them.
+/// One of the ten panes, numbered as the `1`-`9` and `0` keys select them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum PaneId
 {
@@ -39,12 +41,21 @@ pub enum PaneId
     Output,
     /// `:` commands and their output.
     Console,
+    /// The selected frame's registers (an extra pane, key `8`).
+    Registers,
+    /// A hex view of the program's memory (an extra pane, key `9`).
+    Memory,
+    /// The loaded images (an extra pane, key `0`).
+    Images,
 }
 
 impl PaneId
 {
-    /// Every pane, in key order.
-    pub const ALL: [Self; 7] = [
+    /// How many panes there are.
+    pub const COUNT: usize = 10;
+
+    /// Every pane, in key order (`1`-`9`, then `0`).
+    pub const ALL: [Self; Self::COUNT] = [
         Self::Source,
         Self::Variables,
         Self::Stack,
@@ -52,20 +63,34 @@ impl PaneId
         Self::Breakpoints,
         Self::Output,
         Self::Console,
+        Self::Registers,
+        Self::Memory,
+        Self::Images,
     ];
 
-    /// The pane's number, `1` to `7`.
+    /// Whether this is an extra pane (`8`, `9`, `0`): in the layout only once focused.
+    #[must_use]
+    pub const fn is_extra(self) -> bool
+    {
+        matches!(self, Self::Registers | Self::Memory | Self::Images)
+    }
+
+    /// The pane's number: `1` to `9`, and `0` for Images (the key after `9`).
     #[must_use]
     pub const fn number(self) -> u8
     {
-        self as u8 + 1
+        (self as u8 + 1) % 10
     }
 
-    /// The pane numbered `number` (`1` to `7`).
+    /// The pane numbered `number` (`0` to `9`).
     #[must_use]
     pub fn from_number(number: u8) -> Option<Self>
     {
-        Self::ALL.get(usize::from(number.checked_sub(1)?)).copied()
+        match number {
+            0 => Some(Self::Images),
+            1..=9 => Some(Self::ALL[usize::from(number - 1)]),
+            _ => None,
+        }
     }
 
     /// The pane's title.
@@ -80,6 +105,9 @@ impl PaneId
             Self::Breakpoints => "Breakpoints",
             Self::Output => "Output",
             Self::Console => "Console",
+            Self::Registers => "Registers",
+            Self::Memory => "Memory",
+            Self::Images => "Images",
         }
     }
 
@@ -95,21 +123,25 @@ impl PaneId
             Self::Breakpoints => "Bp",
             Self::Output => "Out",
             Self::Console => "Con",
+            Self::Registers => "Reg",
+            Self::Memory => "Mem",
+            Self::Images => "Img",
         }
     }
 
-    /// The next pane in key order, wrapping after Console (`Tab`).
+    /// The pane after this one in key order, wrapping after Images. `Tab` skips the
+    /// panes not in the layout ([`LayoutState::next`](super::layout::LayoutState::next)).
     #[must_use]
     pub fn next(self) -> Self
     {
-        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+        Self::ALL[(self as usize + 1) % Self::COUNT]
     }
 
-    /// The previous pane in key order, wrapping before Source (`Shift-Tab`).
+    /// The pane before this one in key order, wrapping before Source.
     #[must_use]
     pub fn previous(self) -> Self
     {
-        Self::ALL[(self as usize + Self::ALL.len() - 1) % Self::ALL.len()]
+        Self::ALL[(self as usize + Self::COUNT - 1) % Self::COUNT]
     }
 }
 
@@ -364,10 +396,10 @@ impl Pane for Placeholder
     }
 }
 
-/// The registry of the seven panes, one per [`PaneId`].
+/// The registry of the ten panes, one per [`PaneId`].
 pub struct Panes
 {
-    panes: [Box<dyn Pane>; 7],
+    panes: [Box<dyn Pane>; PaneId::COUNT],
 }
 
 impl Panes
@@ -424,17 +456,21 @@ mod tests
     use super::*;
 
     #[test]
-    fn panes_are_numbered_one_to_seven_and_cycle_in_both_directions()
+    fn panes_are_numbered_one_to_nine_then_zero_and_cycle_in_both_directions()
     {
         for (i, id) in PaneId::ALL.into_iter().enumerate() {
-            assert_eq!(usize::from(id.number()), i + 1);
+            assert_eq!(usize::from(id.number()), (i + 1) % 10);
             assert_eq!(PaneId::from_number(id.number()), Some(id));
             assert_eq!(id.next().previous(), id);
+            assert_eq!(id.is_extra(), i >= 7, "{id:?}");
         }
-        assert_eq!(PaneId::from_number(0), None);
-        assert_eq!(PaneId::from_number(8), None);
-        assert_eq!(PaneId::Console.next(), PaneId::Source);
-        assert_eq!(PaneId::Source.previous(), PaneId::Console);
+        assert_eq!(PaneId::Images.number(), 0);
+        assert_eq!(PaneId::from_number(8), Some(PaneId::Registers));
+        assert_eq!(PaneId::from_number(9), Some(PaneId::Memory));
+        assert_eq!(PaneId::from_number(10), None);
+        assert_eq!(PaneId::Console.next(), PaneId::Registers);
+        assert_eq!(PaneId::Images.next(), PaneId::Source);
+        assert_eq!(PaneId::Source.previous(), PaneId::Images);
     }
 
     #[test]

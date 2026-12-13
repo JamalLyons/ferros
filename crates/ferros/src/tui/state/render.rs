@@ -60,6 +60,9 @@ impl AppState
         if let Some(overlay) = &self.help {
             overlay.render(&self.help_content(), body, buf);
         }
+        if self.stops.is_open() {
+            self.stops.render(self.theme, self.glyphs, body, buf);
+        }
         if let Some(modal) = &self.lost {
             modal.render(self.theme, self.glyphs, body, buf);
         }
@@ -140,6 +143,7 @@ impl AppState
         Hints {
             run: self.model.run,
             overlay: self.help.is_some(),
+            history: self.stops.is_open(),
             lost: self.lost.as_ref(),
             pane_help: self.panes.get(self.focus).help(),
             theme: self.theme,

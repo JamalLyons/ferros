@@ -25,25 +25,25 @@ expression: screen
 ┃      ┃                       f/S-F11    finish       8/9/0  extra panes                           Esc     back out                                                                            ┃rs:250│
 ┃      ┃                       i          stepi        z      zoom pane                             Ctrl-L  redraw         Commands                                                             ┃      │
 ┃      ┃                       Ctrl-C/F6  interrupt    u      caller frame                          Ctrl-Z  suspend         :mouse on|off                            mouse capture              ┃      │
-┃      ┃                       r          relaunch     d      callee frame                          q       quit            :layout wide|medium|compact|narrow|auto  arrange the panes          ┃      │
-┃      ┃                                               o      open file/fn                                                  :expand <path>                           open a value in Variables  ┃      │
-┃      ┃                                                                                                                    :watch <path>                            watch a value at every stop┃──────┘
-┃      ┃                                                                                                                    :unwatch <n>                             remove a watch             ┃──────┐
-┃      ┃                                                                                                                    :memory <address>                        show memory in pane 9      ┃rs:206│
+┃      ┃                       r          relaunch     d      callee frame                          q       quit            :output colors on|off                    program output colors      ┃      │
+┃      ┃                                               o      open file/fn                                                  :layout wide|medium|compact|narrow|auto  arrange the panes          ┃      │
+┃      ┃                                                                                                                    :expand <path>                           open a value in Variables  ┃──────┘
+┃      ┃                                                                                                                    :watch <path>                            watch a value at every stop┃──────┐
+┃      ┃                                                                                                                    :unwatch <n>                             remove a watch             ┃rs:206│
+┃      ┃                                                                                                                    :memory <address>                        show memory in pane 9      ┃      │
 ┃      ┃                                                                                                                    :config path|reload                      the config file            ┃      │
 ┃      ┃                                                                                                                                                                                        ┃      │
 ┃      ┃Every REPL command works after ':' (:help <command>)                                                                                                                                    ┃      │
 ┃      ┃Shift-drag selects text while the mouse is on                                                                                                                                           ┃      │
-┃      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛      │
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────┘
+┗━━━━━━┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛──────┘
 ┌ 5 Breakpoints 1 ────────────────────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────────────────┐┌ 7 Console ──────────────────────────────────────────────────────┐
-│    id  location     condition / message                     hits││(no output yet)                                                 ││images        list the loaded executable and libraries with their│
-│▶ ●  1  main.rs:206                                             1││                                                                ││help          list the commands, or show one: help <command>     │
-│                                                                 ││                                                                ││locals        show the selected frame's arguments and locals     │
-│  catch panic: off                                               ││                                                                ││print         show a local or static, or a field, element or poin│
-│                                                                 ││                                                                ││expand_value  expand a value's children by handle                │
+│    id  location     condition / message                     hits││(no output yet)                                                 ││help          list the commands, or show one: help <command>     │
+│▶ ●  1  main.rs:206                                             1││                                                                ││locals        show the selected frame's arguments and locals     │
+│                                                                 ││                                                                ││print         show a local or static, or a field, element or poin│
+│  catch panic: off                                               ││                                                                ││expand_value  expand a value's children by handle                │
 │                                                                 ││                                                                ││globals       list the main executable's statics and their values│
 │                                                                 ││                                                                ││mouse         turn mouse capture on or off                       │
+│                                                                 ││                                                                ││output        show or hide program output's colors in the Output │
 │                                                                 ││                                                                ││layout        fix the layout class, or follow the terminal size (│
 │                                                                 ││                                                                ││expand        open a value in Variables by path and select it    │
 │                                                                 ││                                                                ││watch         watch a value at every stop, at the top of Variable│

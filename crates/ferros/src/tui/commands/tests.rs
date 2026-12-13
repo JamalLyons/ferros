@@ -33,6 +33,16 @@ fn each_command_parses_its_arguments_and_rejects_others()
         Some(Ok(TuiLine::Expand("inventory.owner".to_owned())))
     );
     assert_eq!(parse("expand", ""), Some(Err("usage: expand <path>".to_owned())));
+    assert_eq!(parse("output", "colors off"), Some(Ok(TuiLine::OutputColors(Some(false)))));
+    assert_eq!(parse("output", " colors  on "), Some(Ok(TuiLine::OutputColors(Some(true)))));
+    assert_eq!(parse("output", "colors"), Some(Ok(TuiLine::OutputColors(None))));
+    for bad in ["", "colors maybe", "on"] {
+        assert_eq!(
+            parse("output", bad),
+            Some(Err("usage: output colors on|off".to_owned())),
+            "{bad}"
+        );
+    }
 }
 
 #[test]
@@ -140,6 +150,22 @@ fn mouse_off_and_on_run_in_the_tui_and_show_in_console()
     assert_eq!(type_line(&mut state, "mouse sideways"), []);
     assert_eq!(state.message, Some(Message::error("usage: mouse on|off")));
     assert!(state.mouse);
+}
+
+#[test]
+fn output_colors_off_and_on_set_the_output_pane_and_show_in_console()
+{
+    let mut state = stopped();
+    assert!(!state.model.plain_output, "on by default");
+    assert_eq!(type_line(&mut state, "output colors off"), []);
+    assert!(state.model.plain_output);
+    assert_eq!(type_line(&mut state, "output colors"), []);
+    assert_eq!(type_line(&mut state, "output colors on"), []);
+    assert!(!state.model.plain_output);
+    let shown = console(&mut state);
+    assert!(shown.contains("(ferros) output colors off"), "{shown}");
+    assert!(shown.contains("output colors: off"), "{shown}");
+    assert!(shown.contains("output colors: on"), "{shown}");
 }
 
 /// T2: `:layout narrow` at 200×50 draws the narrow arrangement, `:layout auto` the wide one.

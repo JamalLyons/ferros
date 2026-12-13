@@ -70,6 +70,9 @@ pub struct Model
     pub images: Vec<LoadedImage>,
     /// Captured program output, logpoint lines and dropped markers.
     pub output: OutputRing,
+    /// `:output colors off` (or `output_colors = false` in the config file): the Output pane
+    /// shows program output without its ANSI colors and styles.
+    pub plain_output: bool,
     /// The watch list, kept across stops and relaunches, with the last values read.
     pub watches: Watches,
 }

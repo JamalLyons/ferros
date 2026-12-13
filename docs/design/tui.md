@@ -440,7 +440,7 @@ TUI mode always launches with output capture (`Controller::spawn_capturing` via 
 
 Program **stdin** is `/dev/null` by default, or `--stdin FILE`. A program that reads the terminal cannot get it while the TUI owns it; interactive stdin (a pty for the program, typed into a focused Output pane) is a later tier. `--terminal` is rejected with `--tui` and the error says why.
 
-**ANSI in program output:** stripped to plain text in the first release (a program's colors are not worth a terminal-injection risk); `ansi-to-tui` can render them in a later tier.
+**ANSI in program output:** stripped to plain text in the first release (a program's colors are not worth a terminal-injection risk). Tier 2 (#859) keeps only SGR sequences and renders them with `ansi-to-tui` (named colors, bold, dim, italic, underline); every other escape is still stripped. `:output colors off` or `output_colors = false` turns it off.
 
 ### Terminal restore
 

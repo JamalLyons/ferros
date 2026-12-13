@@ -1,5 +1,5 @@
 //! The TUI config file, `~/.config/ferros/tui.toml`: keymap overrides, theme colors, the
-//! default layout, the mouse default and the default UI.
+//! default layout, the mouse default, program-output colors and the default UI.
 //!
 //! Design: `docs/design/tui.md`, Tier 2 ("Config file"). The file is read once at start and
 //! again by `:config reload`; `:config path` says where it is. Every key is optional:
@@ -8,6 +8,7 @@
 //! default_ui = "tui"   # or "repl"
 //! layout = "auto"      # auto, wide, medium, compact or narrow (as `:layout`)
 //! mouse = true         # --no-mouse still turns it off
+//! output_colors = true # program output's ANSI colors in the Output pane (as `:output colors`)
 //!
 //! [keys]               # action = key, or a list of keys; replaces all the action's defaults
 //! step_over = ["j", "F10"]
@@ -38,7 +39,7 @@ use super::theme::{COLOR_NAMES, Role, named_color};
 const FILE: &str = "ferros/tui.toml";
 
 /// The keys a file may have at the top level.
-const TOP_LEVEL: &str = "default_ui, layout, mouse, keys, theme";
+const TOP_LEVEL: &str = "default_ui, layout, mouse, output_colors, keys, theme";
 
 /// Which interface `ferros launch` and `ferros attach` start without `--tui` or `--no-tui`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +63,8 @@ pub struct Config
     pub layout: Option<LayoutChoice>,
     /// `mouse`.
     pub mouse: Option<bool>,
+    /// `output_colors`.
+    pub output_colors: Option<bool>,
     /// `default_ui`, for the task that makes the TUI the default
     /// (`docs/design/tui.md`, decision 2).
     pub default_ui: Option<DefaultUi>,
@@ -176,6 +179,10 @@ pub fn parse(text: &str, panes: PaneKeys<'_>) -> Result<Config, Vec<String>>
             "mouse" => match value {
                 Value::Boolean(on) => config.mouse = Some(*on),
                 other => errors.push(format!("mouse: expected true or false, found {}", other.type_str())),
+            },
+            "output_colors" => match value {
+                Value::Boolean(on) => config.output_colors = Some(*on),
+                other => errors.push(format!("output_colors: expected true or false, found {}", other.type_str())),
             },
             "keys" => rebound = keys(value, &mut errors),
             "theme" => config.colors = theme(value, &mut errors),

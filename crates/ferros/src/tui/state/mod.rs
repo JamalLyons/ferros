@@ -744,6 +744,14 @@ impl AppState
             TuiLine::Mouse(None) => {
                 console.output = format!("mouse: {}\n", if self.mouse { "on" } else { "off" });
             }
+            TuiLine::OutputColors(Some(on)) => {
+                self.model.plain_output = !on;
+                console.output = format!("output colors: {}\n", if on { "on" } else { "off" });
+            }
+            TuiLine::OutputColors(None) => {
+                let on = !self.model.plain_output;
+                console.output = format!("output colors: {}\n", if on { "on" } else { "off" });
+            }
             TuiLine::Layout(Some(choice)) => {
                 self.set_layout(choice);
                 console.output = format!("layout: {}\n", self.layout_text());

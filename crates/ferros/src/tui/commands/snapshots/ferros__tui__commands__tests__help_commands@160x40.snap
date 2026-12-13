@@ -15,13 +15,13 @@ expression: screen
 ┃       ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓        │
 ┃       ┃Source                  Navigate                Other                   Commands                                                             ┃        │
 ┃       ┃ j/k   move              Tab    next pane        :       command         :mouse on|off                            mouse capture              ┃        │
-┃       ┃ .     back to stop      S-Tab  previous pane    ?       help            :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────┘
-┃       ┃ b/F9  breakpoint        1-7    jump to pane     H       stop history    :expand <path>                           open a value in Variables  ┃────────┐
-┃       ┃                         8/9/0  extra panes      Esc     back out        :watch <path>                            watch a value at every stop┃n.rs:206│
-┃       ┃Run                      z      zoom pane        Ctrl-L  redraw          :unwatch <n>                             remove a watch             ┃n.rs:250│
-┃       ┃ c/F5       continue     u      caller frame     Ctrl-Z  suspend         :memory <address>                        show memory in pane 9      ┃        │
-┃       ┃ n/F10      next         d      callee frame     q       quit            :config path|reload                      the config file            ┃        │
-┃       ┃ s/F11      step         o      open file/fn                                                                                                 ┃        │
+┃       ┃ .     back to stop      S-Tab  previous pane    ?       help            :output colors on|off                    program output colors      ┃────────┘
+┃       ┃ b/F9  breakpoint        1-7    jump to pane     H       stop history    :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────┐
+┃       ┃                         8/9/0  extra panes      Esc     back out        :expand <path>                           open a value in Variables  ┃n.rs:206│
+┃       ┃Run                      z      zoom pane        Ctrl-L  redraw          :watch <path>                            watch a value at every stop┃n.rs:250│
+┃       ┃ c/F5       continue     u      caller frame     Ctrl-Z  suspend         :unwatch <n>                             remove a watch             ┃        │
+┃       ┃ n/F10      next         d      callee frame     q       quit            :memory <address>                        show memory in pane 9      ┃        │
+┃       ┃ s/F11      step         o      open file/fn                             :config path|reload                      the config file            ┃        │
 ┃       ┃ f/S-F11    finish                              Search                                                                                       ┃────────┘
 ┃       ┃ i          stepi       Breakpoints              /  search                                                                                   ┃────────┐
 ┃       ┃ Ctrl-C/F6  interrupt    b/F9  breakpoint        ]  next match                                                                               ┃n.rs:206│
@@ -30,10 +30,10 @@ expression: screen
 ┃       ┃Every REPL command works after ':' (:help <command>)                                                                                         ┃        │
 ┗━━━━━━━┃Shift-drag selects text while the mouse is on                                                                                                ┃────────┘
 ┌ 5 Brea┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛────────┐
-│    id  location     condition / message       hits││(no output yet)                                     ││print         show a local or static, or a field, e│
-│▶ ●  1  main.rs:206                               1││                                                    ││expand_value  expand a value's children by handle  │
-│                                                   ││                                                    ││globals       list the main executable's statics an│
-│  catch panic: off                                 ││                                                    ││mouse         turn mouse capture on or off         │
+│    id  location     condition / message       hits││(no output yet)                                     ││expand_value  expand a value's children by handle  │
+│▶ ●  1  main.rs:206                               1││                                                    ││globals       list the main executable's statics an│
+│                                                   ││                                                    ││mouse         turn mouse capture on or off         │
+│  catch panic: off                                 ││                                                    ││output        show or hide program output's colors │
 │                                                   ││                                                    ││layout        fix the layout class, or follow the t│
 │                                                   ││                                                    ││expand        open a value in Variables by path and│
 │                                                   ││                                                    ││watch         watch a value at every stop, at the t│

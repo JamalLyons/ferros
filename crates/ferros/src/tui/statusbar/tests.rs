@@ -10,9 +10,9 @@ use ferros_controller::{
 
 use super::*;
 use crate::tui::glyphs::{ASCII, UNICODE};
-use crate::tui::msg::{Msg, Update};
+use crate::tui::msg::{Msg, ProgramSnapshot, Update};
 use crate::tui::state::AppState;
-use crate::tui::test_util::{MAIN_THREAD, breakpoint_stop, find, render};
+use crate::tui::test_util::{MAIN_THREAD, breakpoint, breakpoint_stop, find, render, status};
 
 /// The widths every state is snapshotted at.
 const WIDTHS: [u16; 3] = [60, 80, 200];
@@ -234,6 +234,27 @@ fn an_exit_shows_its_code_or_signal()
     state.update(Msg::Engine(Update::Exited(StopEvent::Killed { signal: 9 })));
     assert!(bar(&state, 80).contains("□ EXITED  killed by SIGKILL"), "{}", bar(&state, 80));
     assert!(!bar(&state, 200).contains("#0"), "no frame once the program ended");
+}
+
+/// A startup line that ran the program to its end (`--tui -c continue`) still names the
+/// program, its pid and `launched` (#959).
+#[test]
+fn an_exit_during_the_startup_lines_names_the_program()
+{
+    let mut state = AppState::new("launched process 4242");
+    let event = StopEvent::Exited { code: 0 };
+    state.update(Msg::Engine(Update::Program(Box::new(ProgramSnapshot {
+        status: status(1, &event, MAIN_THREAD, 0),
+        breakpoints: vec![breakpoint(1, "src/main.rs", 206, "dx_demo::main")],
+        break_on_panic: false,
+        images: Vec::new(),
+    }))));
+    state.update(Msg::Engine(Update::Exited(event)));
+    let line = bar(&state, 200);
+    assert!(line.contains("dx-demo · pid 4242 · launched"), "{line}");
+    assert!(line.contains("□ EXITED  code 0"), "{line}");
+    assert_eq!(state.model.breakpoints.len(), 1);
+    assert_eq!(state.stops.stops().len(), 0, "no stop is recorded in the history");
 }
 
 #[test]

@@ -10,7 +10,7 @@ use ferros_controller::{CaptureEndpoints, CapturedStream, ControllerEvent, Outpu
 use ferros_core::backend::StdioSpec;
 use ferros_core::backend::mock::{MockBackend, MockCallKind, MockStop, arm64_registers};
 use ferros_core::objfile::mock::MockObjectFormat;
-use ferros_core::{Address, BackendError, LaunchSpec, ProcessId, Session, StopEvent};
+use ferros_core::{Address, BackendError, LaunchSpec, ProcessId, ProcessOwnership, Session, StopEvent};
 use ferros_protocol::payloads::QuitAction;
 
 use super::{Driver, Next, coalesce};
@@ -78,6 +78,7 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::Running { .. } => "running",
         Update::Stopped(_) => "stopped",
         Update::Exited(_) => "exited",
+        Update::Program(_) => "program",
         Update::Output(_) => "output",
         Update::OutputDropped { .. } => "output-dropped",
         Update::Log(_) => "log",
@@ -644,10 +645,42 @@ fn a_startup_line_that_ends_the_process_shows_the_exit()
     let mock = mock();
     mock.script(MockStop::new(StopEvent::Exited { code: 3 }));
     let (driver, rx) = drive_startup(session(&mock), &["continue"]);
+    assert_eq!(label(&next(&rx)), "program", "what outlives the program comes first");
     match next(&rx) {
         Update::Exited(StopEvent::Exited { code: 3 }) => {}
         other => panic!("expected the exit, got {other:?}"),
     }
+    drop(driver);
+}
+
+/// A startup line that ends the process still sends what the panes can show without a
+/// stop: the program, its pid and `launched` for the status bar, and the breakpoints the
+/// lines set (#959).
+#[test]
+fn a_startup_line_that_ends_the_process_sends_the_program_and_its_breakpoints()
+{
+    let (session, mock, _image) = dwarf_session();
+    mock.script(MockStop::new(StopEvent::Exited { code: 0 }));
+    let (driver, rx) = drive_startup(session, &["break function", "continue"]);
+    let updates = until(&rx, |update| matches!(update, Update::Exited(_)));
+    let labels: Vec<&str> = updates.iter().map(label).collect();
+    let program = updates
+        .iter()
+        .find_map(|update| match update {
+            Update::Program(program) => Some(program),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no program update before the exit: {labels:?}"));
+    assert_eq!(labels.last(), Some(&"exited"), "{labels:?}");
+    assert_eq!(program.status.pid, Some(ProcessId::new(42)));
+    assert_eq!(program.status.ownership, Some(ProcessOwnership::Launched));
+    assert!(
+        matches!(program.status.target, Some(Target::Launch(_))),
+        "{:?}",
+        program.status.target
+    );
+    assert_eq!(program.breakpoints.len(), 1, "{:?}", program.breakpoints);
+    assert!(!labels.contains(&"stopped"), "no stop is recorded: {labels:?}");
     drop(driver);
 }
 

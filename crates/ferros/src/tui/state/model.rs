@@ -9,7 +9,7 @@ use ferros_controller::{
     LoadedImage, LogicalBreakpoint, ProcessOwnership, StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode,
 };
 
-use super::super::msg::{StopSnapshot, ThreadStop};
+use super::super::msg::{ProgramSnapshot, StopSnapshot, ThreadStop};
 use super::super::ring::OutputRing;
 use super::super::watch::{WatchValue, Watches};
 
@@ -90,6 +90,23 @@ impl Model
     {
         self.run = RunState::Exited;
         self.event = Some(event);
+    }
+
+    /// Take what outlives a program the startup lines ran to its end: who it was, its
+    /// breakpoints, `catch panic` and its images. No stop is taken; the run state is left
+    /// for the [`exited`](Self::exited) that follows.
+    pub fn program(&mut self, program: ProgramSnapshot)
+    {
+        let ProgramSnapshot {
+            status,
+            breakpoints,
+            break_on_panic,
+            images,
+        } = program;
+        self.status = Some(status);
+        self.breakpoints = breakpoints;
+        self.break_on_panic = break_on_panic;
+        self.images = images;
     }
 
     /// The selected thread's frames, read for `stop_generation`. Returns `false` (and changes

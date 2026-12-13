@@ -92,7 +92,7 @@ use super::keymap::{Action, Keymap, Route};
 use super::layout::{LayoutChoice, LayoutState, SizeClass};
 use super::modal::LostModal;
 use super::mouse::{self, Mouse};
-use super::msg::{Cmd, ConsoleText, Msg, Update};
+use super::msg::{Cmd, ConsoleText, Msg, StopSnapshot, Update};
 use super::pane::{KeyOutcome, PaneId, Panes};
 use super::panes::breakpoints::BreakpointsPane;
 use super::panes::console::ConsolePane;
@@ -812,6 +812,7 @@ impl AppState
             Update::Stack { .. } => &[Stack],
             Update::ThreadFrames { .. } => &[Threads],
             Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
+            Update::Program(_) => &[Breakpoints, Source, PaneId::Images],
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
             Update::Console(_) => &[Console],
             Update::Registers { .. } => &[PaneId::Registers],
@@ -833,22 +834,28 @@ impl AppState
         self.flow.redraw |= changed;
     }
 
+    /// Take a stop: the model, the stop history and, at a panic, the message line.
+    fn stopped(&mut self, snapshot: StopSnapshot)
+    {
+        // A stop (the relaunch's) means the debugger has the program again.
+        self.lost = None;
+        self.model.stopped(snapshot);
+        self.stops.record(&self.model, self.signals, Instant::now());
+        if self.model.panicked() {
+            self.message = Some(Message::info(format!(
+                "{} {}",
+                self.glyphs.stopped,
+                panic_strip::STOP_MESSAGE
+            )));
+        }
+    }
+
     /// Apply a driver report to the model; returns whether anything visible changed.
     fn engine_model(&mut self, update: Update) -> bool
     {
         match update {
             Update::Stopped(snapshot) => {
-                // A stop (the relaunch's) means the debugger has the program again.
-                self.lost = None;
-                self.model.stopped(*snapshot);
-                self.stops.record(&self.model, self.signals, Instant::now());
-                if self.model.panicked() {
-                    self.message = Some(Message::info(format!(
-                        "{} {}",
-                        self.glyphs.stopped,
-                        panic_strip::STOP_MESSAGE
-                    )));
-                }
+                self.stopped(*snapshot);
                 true
             }
             Update::Running { .. } => {
@@ -857,6 +864,10 @@ impl AppState
             }
             Update::Exited(event) => {
                 self.model.exited(event);
+                true
+            }
+            Update::Program(program) => {
+                self.model.program(*program);
                 true
             }
             Update::Breakpoints(breakpoints) => {

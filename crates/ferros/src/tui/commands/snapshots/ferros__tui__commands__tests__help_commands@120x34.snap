@@ -23,10 +23,10 @@ expression: screen
 ┃           ┃ Tab    next pane        ]  next match                                                       ┃            │
 ┃           ┃ S-Tab  previous pane    [  previous match                                                   ┃            │
 ┃           ┃ 1-7    jump to pane                                                                         ┃            │
-┃           ┃ z      zoom pane       Commands                                                             ┃            │
-┗━━━━━━━━━━━┃ u      caller frame     :mouse on|off                            mouse capture              ┃────────────┘
-┌ [5 Breakpo┃ d      callee frame     :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────────┐
-│    id  loc┃                         :expand <path>                           open a value in Variables  ┃        hits│
+┃           ┃ 8/9/0  extra panes     Commands                                                             ┃            │
+┗━━━━━━━━━━━┃ z      zoom pane        :mouse on|off                            mouse capture              ┃────────────┘
+┌ [5 Breakpo┃ u      caller frame     :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────────┐
+│    id  loc┃ d      callee frame     :expand <path>                           open a value in Variables  ┃        hits│
 │▶ ●  1  mai┃                         :watch <path>                            watch a value at every stop┃           1│
 │           ┃                         :unwatch <n>                             remove a watch             ┃            │
 │  catch pan┃                                                                                             ┃            │

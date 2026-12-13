@@ -10,14 +10,14 @@ expression: screen
 ┃ no┃ j/k   move              Tab    next pane        :       command     ┃    ┃
 ┃ :f┃ .     back to stop      S-Tab  previous pane    ?       help        ┃    ┃
 ┃   ┃ b/F9  breakpoint        1-7    jump to pane     H       stop history┃    ┃
-┃   ┃                         z      zoom pane        Esc     back out    ┃    ┃
-┃   ┃Run                      u      caller frame     Ctrl-L  redraw      ┃    ┃
-┃   ┃ c/F5       continue     d      callee frame     Ctrl-Z  suspend     ┃    ┃
-┃   ┃ n/F10      next                                 q       quit        ┃    ┃
-┗━━━┃ s/F11      step        Breakpoints                                  ┃━━━━┛
-┌ 2 ┃ f/S-F11    finish       b/F9  breakpoint       Search               ┃n ──┐
-│  m┃ i          stepi        P     catch panic       /  search           ┃:206│
-│  w┃ Ctrl-C/F6  interrupt                            ]  next match       ┃:250│
+┃   ┃                         8/9/0  extra panes      Esc     back out    ┃    ┃
+┃   ┃Run                      z      zoom pane        Ctrl-L  redraw      ┃    ┃
+┃   ┃ c/F5       continue     u      caller frame     Ctrl-Z  suspend     ┃    ┃
+┃   ┃ n/F10      next         d      callee frame     q       quit        ┃    ┃
+┗━━━┃ s/F11      step                                                     ┃━━━━┛
+┌ 2 ┃ f/S-F11    finish      Breakpoints             Search               ┃n ──┐
+│  m┃ i          stepi        b/F9  breakpoint        /  search           ┃:206│
+│  w┃ Ctrl-C/F6  interrupt    P     catch panic       ]  next match       ┃:250│
 │▸ S┃ r          relaunch                             [  previous match   ┃    │
 │   ┃                                                                     ┃    │
 │   ┃Shift-drag selects text while the mouse is on                        ┃    │

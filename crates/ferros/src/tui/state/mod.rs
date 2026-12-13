@@ -195,7 +195,7 @@ pub struct AppState
 {
     /// Engine data the panes read.
     pub model: Model,
-    /// The seven panes.
+    /// The ten panes.
     pub panes: Panes,
     /// The focused pane.
     pub focus: PaneId,
@@ -595,8 +595,8 @@ impl AppState
     {
         self.flow.redraw = true;
         match action {
-            Action::FocusNext => self.focus = self.focus.next(),
-            Action::FocusPrevious => self.focus = self.focus.previous(),
+            Action::FocusNext => self.focus = self.layout.next(self.focus),
+            Action::FocusPrevious => self.focus = self.layout.previous(self.focus),
             Action::Focus(id) => self.focus = id,
             Action::Zoom => self.layout.zoomed = !self.layout.zoomed,
             // Clear the search first, then leave zoom, then clear the message.

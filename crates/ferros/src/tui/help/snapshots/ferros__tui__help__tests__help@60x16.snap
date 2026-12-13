@@ -9,12 +9,12 @@ expression: screen
 ┃     ┃ j/k   move              Tab    next pane    ┃      ┃
 ┃ no s┃ .     back to stop      S-Tab  previous pane┃      ┃
 ┃ :fra┃ b/F9  breakpoint        1-7    jump to pane ┃      ┃
-┃     ┃                         z      zoom pane    ┃      ┃
-┃     ┃Run                      u      caller frame ┃      ┃
-┃     ┃ c/F5       continue     d      callee frame ┃      ┃
-┃     ┃ n/F10      next                             ┃      ┃
-┃     ┃ s/F11      step        Breakpoints          ┃      ┃
-┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓18 Esc closes ┛      ┃
+┃     ┃                         8/9/0  extra panes  ┃      ┃
+┃     ┃Run                      z      zoom pane    ┃      ┃
+┃     ┃ c/F5       continue     u      caller frame ┃      ┃
+┃     ┃ n/F10      next         d      callee frame ┃      ┃
+┃     ┃ s/F11      step                             ┃      ┃
+┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓19 Esc closes ┛      ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  ↑↓ scroll  Esc back out  q quit

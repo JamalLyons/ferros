@@ -14,14 +14,14 @@ expression: screen
 ┃        ┃ j/k   move            c/F5       continue     Tab    next pane        :       command                                                     ┃         │
 ┃        ┃ .     back to stop    n/F10      next         S-Tab  previous pane    ?       help                                                        ┃         │
 ┃        ┃ b/F9  breakpoint      s/F11      step         1-7    jump to pane     H       stop history                                                ┃         │
-┃        ┃                       f/S-F11    finish       z      zoom pane        Esc     back out                                                    ┃         │
-┃        ┃                       i          stepi        u      caller frame     Ctrl-L  redraw                                                      ┃─────────┘
-┃        ┃                       Ctrl-C/F6  interrupt    d      callee frame     Ctrl-Z  suspend                                                     ┃─────────┐
-┃        ┃                       r          relaunch                             q       quit                                                        ┃in.rs:206│
-┃        ┃                                              Breakpoints                                                                                  ┃on.rs:250│
-┃        ┃                                               b/F9  breakpoint       Search                                                               ┃         │
-┃        ┃                                               P     catch panic       /  search                                                           ┃         │
-┃        ┃                                                                       ]  next match                                                       ┃         │
+┃        ┃                       f/S-F11    finish       8/9/0  extra panes      Esc     back out                                                    ┃         │
+┃        ┃                       i          stepi        z      zoom pane        Ctrl-L  redraw                                                      ┃─────────┘
+┃        ┃                       Ctrl-C/F6  interrupt    u      caller frame     Ctrl-Z  suspend                                                     ┃─────────┐
+┃        ┃                       r          relaunch     d      callee frame     q       quit                                                        ┃in.rs:206│
+┃        ┃                                                                                                                                           ┃on.rs:250│
+┃        ┃                                              Breakpoints             Search                                                               ┃         │
+┃        ┃                                               b/F9  breakpoint        /  search                                                           ┃         │
+┃        ┃                                               P     catch panic       ]  next match                                                       ┃         │
 ┃        ┃                                                                       [  previous match                                                   ┃─────────┘
 ┃        ┃                                                                                                                                           ┃─────────┐
 ┃        ┃                                                                      Commands                                                             ┃in.rs:206│

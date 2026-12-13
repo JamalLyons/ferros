@@ -91,6 +91,7 @@ pub ferros_core::backend::mock::MockCall::ReadMemory::address: ferros_core::Addr
 pub ferros_core::backend::mock::MockCall::ReadMemory::len: usize
 pub ferros_core::backend::mock::MockCall::ReadRegisters(ferros_core::ThreadId)
 pub ferros_core::backend::mock::MockCall::Resume(ferros_core::ResumeRequest)
+pub ferros_core::backend::mock::MockCall::ThreadName(ferros_core::ThreadId)
 pub ferros_core::backend::mock::MockCall::Threads
 pub ferros_core::backend::mock::MockCall::Wait(core::option::Option<core::time::Duration>)
 pub ferros_core::backend::mock::MockCall::WriteMemory
@@ -113,6 +114,7 @@ pub ferros_core::backend::mock::MockCallKind::MemoryRegions
 pub ferros_core::backend::mock::MockCallKind::ReadMemory
 pub ferros_core::backend::mock::MockCallKind::ReadRegisters
 pub ferros_core::backend::mock::MockCallKind::Resume
+pub ferros_core::backend::mock::MockCallKind::ThreadName
 pub ferros_core::backend::mock::MockCallKind::Threads
 pub ferros_core::backend::mock::MockCallKind::Wait
 pub ferros_core::backend::mock::MockCallKind::WriteMemory
@@ -156,6 +158,7 @@ pub fn ferros_core::backend::mock::MockBackend::with_image_load_notifier(self, f
 pub fn ferros_core::backend::mock::MockBackend::with_pid(self, ferros_core::ProcessId) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_region(self, ferros_core::Address, &str, impl core::convert::Into<alloc::vec::Vec<u8>>) -> Self
 pub fn ferros_core::backend::mock::MockBackend::with_thread(self, ferros_core::ThreadId, ferros_core::Registers) -> Self
+pub fn ferros_core::backend::mock::MockBackend::with_thread_name(self, ferros_core::ThreadId, impl core::convert::Into<alloc::string::String>) -> Self
 impl core::default::Default for ferros_core::backend::mock::MockBackend
 pub fn ferros_core::backend::mock::MockBackend::default() -> Self
 impl ferros_core::backend::Backend for ferros_core::backend::mock::MockBackend
@@ -173,6 +176,7 @@ pub fn ferros_core::backend::mock::MockBackend::memory_regions(&mut self) -> fer
 pub fn ferros_core::backend::mock::MockBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::mock::MockBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::mock::MockBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::mock::MockBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::mock::MockBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::mock::MockBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::mock::MockBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -241,6 +245,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::memory_regions(&mut 
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -290,6 +295,8 @@ pub ferros_core::backend::record::schema::BackendCall::ReadRegisters
 pub ferros_core::backend::record::schema::BackendCall::ReadRegisters::thread: u64
 pub ferros_core::backend::record::schema::BackendCall::Resume
 pub ferros_core::backend::record::schema::BackendCall::Resume::request: ferros_core::backend::record::TraceResumeRequest
+pub ferros_core::backend::record::schema::BackendCall::ThreadName
+pub ferros_core::backend::record::schema::BackendCall::ThreadName::thread: u64
 pub ferros_core::backend::record::schema::BackendCall::Threads
 pub ferros_core::backend::record::schema::BackendCall::Wait
 pub ferros_core::backend::record::schema::BackendCall::Wait::timeout: core::option::Option<ferros_core::backend::record::TraceDuration>
@@ -309,6 +316,7 @@ pub ferros_core::backend::record::schema::BackendOutcome::MemoryRegions(alloc::v
 pub ferros_core::backend::record::schema::BackendOutcome::ProcessId(u32)
 pub ferros_core::backend::record::schema::BackendOutcome::Registers(ferros_core::backend::record::TraceRegisters)
 pub ferros_core::backend::record::schema::BackendOutcome::StopEvent(core::option::Option<ferros_core::backend::record::TraceStopEvent>)
+pub ferros_core::backend::record::schema::BackendOutcome::ThreadName(core::option::Option<alloc::string::String>)
 pub ferros_core::backend::record::schema::BackendOutcome::Threads(alloc::vec::Vec<u64>)
 pub ferros_core::backend::record::schema::BackendOutcome::Unit
 pub enum ferros_core::backend::record::schema::TraceArchitecture
@@ -563,6 +571,8 @@ pub ferros_core::backend::record::BackendCall::ReadRegisters
 pub ferros_core::backend::record::BackendCall::ReadRegisters::thread: u64
 pub ferros_core::backend::record::BackendCall::Resume
 pub ferros_core::backend::record::BackendCall::Resume::request: ferros_core::backend::record::TraceResumeRequest
+pub ferros_core::backend::record::BackendCall::ThreadName
+pub ferros_core::backend::record::BackendCall::ThreadName::thread: u64
 pub ferros_core::backend::record::BackendCall::Threads
 pub ferros_core::backend::record::BackendCall::Wait
 pub ferros_core::backend::record::BackendCall::Wait::timeout: core::option::Option<ferros_core::backend::record::TraceDuration>
@@ -582,6 +592,7 @@ pub ferros_core::backend::record::BackendOutcome::MemoryRegions(alloc::vec::Vec<
 pub ferros_core::backend::record::BackendOutcome::ProcessId(u32)
 pub ferros_core::backend::record::BackendOutcome::Registers(ferros_core::backend::record::TraceRegisters)
 pub ferros_core::backend::record::BackendOutcome::StopEvent(core::option::Option<ferros_core::backend::record::TraceStopEvent>)
+pub ferros_core::backend::record::BackendOutcome::ThreadName(core::option::Option<alloc::string::String>)
 pub ferros_core::backend::record::BackendOutcome::Threads(alloc::vec::Vec<u64>)
 pub ferros_core::backend::record::BackendOutcome::Unit
 pub enum ferros_core::backend::record::ReplayError
@@ -767,6 +778,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::memory_regions(&mut se
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::RecordingBackend<B>::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::RecordingBackend<B>::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -792,6 +804,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::memory_regions(&mut 
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -1106,6 +1119,7 @@ pub fn ferros_core::backend::Backend::memory_regions(&mut self) -> ferros_core::
 pub fn ferros_core::backend::Backend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::Backend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::Backend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::Backend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::Backend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::Backend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::Backend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -1125,6 +1139,7 @@ pub fn ferros_core::backend::mock::MockBackend::memory_regions(&mut self) -> fer
 pub fn ferros_core::backend::mock::MockBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::mock::MockBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::mock::MockBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::mock::MockBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::mock::MockBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::mock::MockBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::mock::MockBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -1144,6 +1159,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::memory_regions(&mut 
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -1163,6 +1179,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::memory_regions(&mut se
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::RecordingBackend<B>::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::RecordingBackend<B>::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -1581,6 +1598,7 @@ pub fn ferros_core::session::Session::set_step_filter(&mut self, ferros_core::St
 pub fn ferros_core::session::Session::state(&self) -> ferros_core::session::SessionState
 pub fn ferros_core::session::Session::step_filter(&self) -> ferros_core::StepFilter
 pub fn ferros_core::session::Session::stop_generation(&self) -> u64
+pub fn ferros_core::session::Session::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<core::option::Option<alloc::string::String>>
 pub fn ferros_core::session::Session::threads(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::session::Session::with_runtime(self, alloc::sync::Arc<dyn ferros_core::runtime::TargetRuntime>) -> Self
 pub fn ferros_core::session::Session::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::error::Result<()>
@@ -1726,6 +1744,7 @@ pub fn ferros_core::spi::Backend::memory_regions(&mut self) -> ferros_core::Back
 pub fn ferros_core::spi::Backend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::spi::Backend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::spi::Backend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::spi::Backend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::spi::Backend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::spi::Backend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::spi::Backend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -1745,6 +1764,7 @@ pub fn ferros_core::backend::mock::MockBackend::memory_regions(&mut self) -> fer
 pub fn ferros_core::backend::mock::MockBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::mock::MockBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::mock::MockBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::mock::MockBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::mock::MockBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::mock::MockBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::mock::MockBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -1764,6 +1784,7 @@ pub fn ferros_core::backend::record::replay::ReplayBackend::memory_regions(&mut 
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::replay::ReplayBackend::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::replay::ReplayBackend::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::record::replay::ReplayBackend::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -1783,6 +1804,7 @@ pub fn ferros_core::backend::record::RecordingBackend<B>::memory_regions(&mut se
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_memory(&mut self, ferros_core::Address, usize) -> ferros_core::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::read_registers(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<ferros_core::Registers>
 pub fn ferros_core::backend::record::RecordingBackend<B>::resume(&mut self, &ferros_core::ResumeRequest) -> ferros_core::BackendResult<()>
+pub fn ferros_core::backend::record::RecordingBackend<B>::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::threads(&mut self) -> ferros_core::BackendResult<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::BackendResult<core::option::Option<ferros_core::StopEvent>>
 pub fn ferros_core::backend::record::RecordingBackend<B>::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<()>
@@ -3099,6 +3121,7 @@ pub fn ferros_core::session::Session::set_step_filter(&mut self, ferros_core::St
 pub fn ferros_core::session::Session::state(&self) -> ferros_core::session::SessionState
 pub fn ferros_core::session::Session::step_filter(&self) -> ferros_core::StepFilter
 pub fn ferros_core::session::Session::stop_generation(&self) -> u64
+pub fn ferros_core::session::Session::thread_name(&mut self, ferros_core::ThreadId) -> ferros_core::error::Result<core::option::Option<alloc::string::String>>
 pub fn ferros_core::session::Session::threads(&mut self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ThreadId>>
 pub fn ferros_core::session::Session::with_runtime(self, alloc::sync::Arc<dyn ferros_core::runtime::TargetRuntime>) -> Self
 pub fn ferros_core::session::Session::write_memory(&mut self, ferros_core::Address, &[u8]) -> ferros_core::error::Result<()>

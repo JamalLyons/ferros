@@ -187,14 +187,24 @@ pub struct Thread
     pub name: String,
 }
 
+impl Thread
+{
+    /// `thread` shown by the name the program gave it, or as `thread <tid>` when unnamed.
+    #[must_use]
+    pub fn named(thread: ThreadId, name: Option<&str>) -> Self
+    {
+        Self {
+            id: thread_id(thread),
+            name: name.map_or_else(|| format!("thread {}", thread.raw()), str::to_owned),
+        }
+    }
+}
+
 impl From<ThreadId> for Thread
 {
     fn from(thread: ThreadId) -> Self
     {
-        Self {
-            id: thread_id(thread),
-            name: format!("thread {}", thread.raw()),
-        }
+        Self::named(thread, None)
     }
 }
 

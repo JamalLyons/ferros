@@ -343,6 +343,22 @@ impl Worker
     }
 
     /// Serve one request, rendering any values with `format`.
+    /// [`Request::Threads`]: a name that cannot be read leaves that thread unnamed, not
+    /// the list unread.
+    fn threads(&mut self) -> Result<Response>
+    {
+        let threads = self.session.threads()?;
+        let names = threads
+            .iter()
+            .map(|&thread| self.session.thread_name(thread).ok().flatten())
+            .collect();
+        Ok(Response::Threads {
+            threads,
+            names,
+            selected: self.session.selected_thread(),
+        })
+    }
+
     fn serve_with(&mut self, request: Request, format: FormatOptions) -> Result<Response>
     {
         match request {
@@ -394,10 +410,7 @@ impl Worker
             Request::Breakpoints => Ok(Response::Breakpoints(self.session.breakpoints().to_vec())),
             Request::ResolveLocation(location) => self.session.preview_location(&location).map(Response::ResolvedLocation),
             Request::BreakOnPanic => Ok(Response::BreakOnPanic(self.session.break_on_panic())),
-            Request::Threads => Ok(Response::Threads {
-                threads: self.session.threads()?,
-                selected: self.session.selected_thread(),
-            }),
+            Request::Threads => self.threads(),
             Request::SelectThread(thread) => self.session.select_thread(thread).map(|()| Response::Done),
             Request::Backtrace { limit } => {
                 let selected = self.session.selected_frame();

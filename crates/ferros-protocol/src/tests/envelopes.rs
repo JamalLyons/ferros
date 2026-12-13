@@ -323,6 +323,7 @@ fn every_response_type()
                     index: 0,
                     thread_id: 5,
                     selected: true,
+                    name: None,
                 }],
             }),
             "threads_list",

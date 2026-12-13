@@ -520,12 +520,17 @@ pub fn hexdump(start: u64, bytes: &[u8]) -> String
     text
 }
 
-/// `threads`: `<marker> <index> thread <tid>`, the marker `*` for the selected thread.
+/// `threads`: `<marker> <index> thread <tid>[ "<name>"]`, the marker `*` for the
+/// selected thread, the name quoted as a Rust string literal when the thread has one.
 fn threads(text: &mut String, list: &ThreadsList)
 {
     for thread in &list.threads {
         let marker = if thread.selected { '*' } else { ' ' };
-        line(text, format_args!("{marker} {} thread {}", thread.index, thread.thread_id));
+        let mut row = format!("{marker} {} thread {}", thread.index, thread.thread_id);
+        if let Some(name) = &thread.name {
+            let _ = write!(row, " {name:?}");
+        }
+        line(text, format_args!("{row}"));
     }
 }
 

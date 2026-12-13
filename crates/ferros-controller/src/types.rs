@@ -12,7 +12,7 @@
 //! - `---- Constants ----`: `DEFAULT_WAIT_SLICE`, `DEFAULT_MAX_QUEUED_OUTPUT_BYTES`.
 //! - `---- Spawn and status ----`: `Target`, `ControllerOptions`, `StepEditPolicy`, `ResumeMode`, `Released`,
 //!   `BreakpointSpec`, `BreakpointEdits`, `Status`, `SessionTask`.
-//! - `---- Requests, responses and events ----`: `Request`, `ReadRequest`, `Stamped`, `Response`,
+//! - `---- Requests, responses and events ----`: `Request`, `ReadRequest`, `Stamped`, `NamedThread`, `Response`,
 //!   `ControllerEvent`.
 
 use std::fmt;
@@ -873,6 +873,10 @@ impl<T> Stamped<T>
     }
 }
 
+/// A thread and the name the program gave it (`None` when unnamed), as
+/// [`Requester::named_threads`] lists it.
+pub type NamedThread = (ThreadId, Option<String>);
+
 /// The answer to a [`Request`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -904,6 +908,9 @@ pub enum Response
     {
         /// Every thread, in the backend's order.
         threads: Vec<ThreadId>,
+        /// Each thread's name, by index into `threads`; `None` for an unnamed thread,
+        /// one whose name could not be read, or a backend that cannot read names.
+        names: Vec<Option<String>>,
         /// The selected thread.
         selected: Option<ThreadId>,
     },

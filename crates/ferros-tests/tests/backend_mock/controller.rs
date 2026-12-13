@@ -2213,3 +2213,35 @@ fn step_filter_option_is_set_on_the_session()
         Ok(Response::StepFilter(StepFilter::Deps))
     ));
 }
+
+/// Issue #846: `Request::Threads` carries each thread's backend name, `None` for an
+/// unnamed thread; `threads` keeps answering ids only. A name that cannot be read leaves
+/// that thread unnamed instead of failing the list.
+#[test]
+fn threads_carry_backend_names()
+{
+    let worker = ferros_core::ThreadId::new(THREAD.raw() + 1);
+    let mock = mock()
+        .with_thread(worker, ferros_core::backend::mock::arm64_registers())
+        .with_thread_name(worker, "fixture-worker-1");
+    let controller = spawn(&mock, Vec::new());
+    controller.start(launch()).expect("launch");
+
+    let (threads, selected) = controller.named_threads().expect("named threads");
+    assert_eq!(threads, vec![(THREAD, None), (worker, Some("fixture-worker-1".to_owned()))]);
+    assert_eq!(selected, Some(THREAD));
+    assert_eq!(controller.threads().expect("threads"), (vec![THREAD, worker], Some(THREAD)));
+    match controller.request(Request::Threads).expect("raw threads") {
+        ferros_controller::Response::Threads { names, .. } => {
+            assert_eq!(names, vec![None, Some("fixture-worker-1".to_owned())]);
+        }
+        other => panic!("expected threads, got {other:?}"),
+    }
+
+    mock.fail_next(
+        MockCallKind::ThreadName,
+        ferros_core::backend::BackendError::NotFound("gone".into()),
+    );
+    let (threads, _) = controller.named_threads().expect("named threads after a failed name");
+    assert_eq!(threads, vec![(THREAD, None), (worker, Some("fixture-worker-1".to_owned()))]);
+}

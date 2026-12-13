@@ -8,6 +8,7 @@
 //! ## Mach APIs Used
 //!
 //! - **task_threads()**: Enumerate threads in a task
+//! - **thread_info(THREAD_EXTENDED_INFO)**: Read a thread's `pthread` name
 //! - **mach_port_deallocate()**: Release thread ports
 //! - **vm_deallocate()**: Free memory allocated by task_threads()
 //!
@@ -120,5 +121,47 @@ impl ThreadManager
 
             Ok(list)
         }
+    }
+
+    /// The `pthread` name of `thread` (set by `pthread_setname_np`, which
+    /// `std::thread::Builder::name` calls), or `None` for an unnamed thread.
+    ///
+    /// Reads `pth_name` of `struct thread_extended_info` (`<mach/thread_info.h>`) with
+    /// `thread_info(THREAD_EXTENDED_INFO)`. A name that is not UTF-8 is decoded lossily.
+    ///
+    /// ## Errors
+    ///
+    /// Returns `DebuggerError::Backend` with the `kern_return_t` if `thread_info()` fails.
+    pub(crate) fn thread_name(thread: thread_act_t) -> Result<Option<String>>
+    {
+        // `struct thread_extended_info`: two u64 times, eight i32 fields, then
+        // `char pth_name[MAXTHREADNAMESIZE]` (64): 112 bytes, 28 natural_t words.
+        const THREAD_EXTENDED_INFO: libc::natural_t = 5;
+        const THREAD_EXTENDED_INFO_COUNT: mach_msg_type_number_t = 28;
+        const NAME_OFFSET: usize = 48;
+        const NAME_SIZE: usize = 64;
+
+        let mut info = [0_u32; THREAD_EXTENDED_INFO_COUNT as usize];
+        let mut count = THREAD_EXTENDED_INFO_COUNT;
+        // SAFETY: `info` is THREAD_EXTENDED_INFO_COUNT natural_t words, and `count` tells
+        // the kernel so; `thread` is a send right the caller holds.
+        let result = unsafe {
+            ffi::thread_info(
+                thread,
+                THREAD_EXTENDED_INFO,
+                info.as_mut_ptr().cast::<libc::c_int>(),
+                &raw mut count,
+            )
+        };
+        if result != KERN_SUCCESS {
+            return Err(crate::error::mach_failure("thread_info", result).into());
+        }
+        let bytes: Vec<u8> = info.iter().flat_map(|word| word.to_ne_bytes()).collect();
+        let filled = (count as usize * mem::size_of::<u32>()).min(bytes.len());
+        let name = bytes
+            .get(NAME_OFFSET..filled.min(NAME_OFFSET + NAME_SIZE))
+            .unwrap_or_default();
+        let name = name.split(|&byte| byte == 0).next().unwrap_or_default();
+        Ok((!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned()))
     }
 }

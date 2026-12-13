@@ -697,6 +697,19 @@ impl Session
         Ok(self.threads.clone())
     }
 
+    /// The name the target gave `thread` (such as `std::thread::Builder::name`), or
+    /// `None` for an unnamed thread or a backend that cannot read names.
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::NotAttached`] with no process, [`DebuggerError::NotStopped`]
+    /// while running, or the backend's error (such as a thread that no longer exists).
+    pub fn thread_name(&mut self, thread: ThreadId) -> Result<Option<String>>
+    {
+        self.require_stopped()?;
+        Ok(self.backend.thread_name(thread)?)
+    }
+
     /// The selected thread, used by [`read_registers`](Self::read_registers),
     /// [`write_registers`](Self::write_registers) and [`stack_trace`](Self::stack_trace).
     #[must_use]

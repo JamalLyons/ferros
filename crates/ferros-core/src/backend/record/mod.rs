@@ -298,6 +298,17 @@ impl<B: Backend> Backend for RecordingBackend<B>
         result
     }
 
+    fn thread_name(&mut self, thread: ThreadId) -> BackendResult<Option<String>>
+    {
+        let result = self.inner.thread_name(thread);
+        let trace_result = match &result {
+            Ok(name) => TraceResult::Ok(BackendOutcome::ThreadName(name.clone())),
+            Err(err) => TraceResult::Err(err.into()),
+        };
+        self.record_call(BackendCall::ThreadName { thread: thread.raw() }, trace_result);
+        result
+    }
+
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         let call = BackendCall::ReadRegisters { thread: thread.raw() };

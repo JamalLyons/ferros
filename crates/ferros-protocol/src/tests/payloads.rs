@@ -202,15 +202,17 @@ fn threads()
                     index: 0,
                     thread_id: 5,
                     selected: true,
+                    name: None,
                 },
                 ThreadEntry {
                     index: 1,
                     thread_id: 6,
                     selected: false,
+                    name: Some("worker".into()),
                 },
             ],
         },
-        r#"{"selected_thread":5,"threads":[{"index":0,"thread_id":5,"selected":true},{"index":1,"thread_id":6,"selected":false}]}"#,
+        r#"{"selected_thread":5,"threads":[{"index":0,"thread_id":5,"selected":true},{"index":1,"thread_id":6,"selected":false,"name":"worker"}]}"#,
     );
     golden(
         &ThreadSelected {

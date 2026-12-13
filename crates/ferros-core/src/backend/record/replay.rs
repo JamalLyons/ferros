@@ -15,6 +15,9 @@
 //! - `wait` matches on whether a timeout was given, not on its length: the engine
 //!   computes the remaining time of a deadline from the clock.
 //!
+//! A `thread_name` call when the next record is not one answers `None` and takes no
+//! record, so a trace recorded before thread names were read still replays.
+//!
 //! ## Divergence
 //!
 //! The first call that does not match (a different method or argument, or a call past the
@@ -155,6 +158,7 @@ impl fmt::Display for CallSummary
             BackendCall::Resume { request } => write!(f, "resume({request:?})"),
             BackendCall::Interrupt => f.write_str("interrupt()"),
             BackendCall::Threads => f.write_str("threads()"),
+            BackendCall::ThreadName { thread } => write!(f, "thread_name(thread {thread})"),
             BackendCall::ReadRegisters { thread } => write!(f, "read_registers(thread {thread})"),
             BackendCall::WriteRegisters { thread, .. } => write!(f, "write_registers(thread {thread}, ..)"),
             BackendCall::ReadMemory { address, len } => write!(f, "read_memory({address:#x}, {len})"),
@@ -304,6 +308,17 @@ impl ReplayState
                 }))
             }
         }
+    }
+
+    /// Whether the next record is a `thread_name` call, or the replay has diverged (so
+    /// that the call reports the divergence).
+    fn next_is_thread_name(&self) -> bool
+    {
+        self.divergence.is_some()
+            || self
+                .records
+                .get(self.next)
+                .is_some_and(|record| matches!(record.call, BackendCall::ThreadName { .. }))
     }
 
     fn diverge(&mut self, divergence: ReplayDivergence) -> BackendError
@@ -553,6 +568,19 @@ impl Backend for ReplayBackend
         })
     }
 
+    /// The recorded name; `None` without taking a record when the next record is not a
+    /// `thread_name` call (a trace recorded before names were read).
+    fn thread_name(&mut self, thread: ThreadId) -> BackendResult<Option<String>>
+    {
+        if !lock(&self.state).next_is_thread_name() {
+            return Ok(None);
+        }
+        self.answer(BackendCall::ThreadName { thread: thread.raw() }, |outcome| match outcome {
+            BackendOutcome::ThreadName(name) => Ok(name),
+            other => Err(wrong_kind("thread name", &other)),
+        })
+    }
+
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         self.answer(BackendCall::ReadRegisters { thread: thread.raw() }, |outcome| match outcome {
@@ -736,6 +764,44 @@ mod tests
         drive_until_wait(&mut replay, &LaunchSpec::new("/elsewhere/prog").arg("--run-7"));
         assert_eq!(format!("{:?}", replay.wait(Some(Duration::from_secs(9)))), live[8]);
         assert_eq!(replay.handle().divergence(), None);
+    }
+
+    #[test]
+    fn thread_names_are_recorded_and_replayed()
+    {
+        let buffer = Buffer::default();
+        let mut recording =
+            RecordingBackend::new(mock().with_thread_name(THREAD, "worker"), buffer.clone()).expect("recorder");
+        recording.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+        recording.threads().expect("threads");
+        assert_eq!(recording.thread_name(THREAD), Ok(Some("worker".to_owned())));
+        drop(recording);
+        let text = String::from_utf8(buffer.0.lock().expect("buffer").clone()).expect("utf-8");
+        assert!(text.contains(r#""method":"thread_name","thread":"#), "{text}");
+
+        let mut replay = ReplayBackend::from_reader(Cursor::new(text)).expect("parse trace");
+        replay.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+        replay.threads().expect("threads");
+        assert_eq!(replay.thread_name(THREAD), Ok(Some("worker".to_owned())));
+        assert_eq!(replay.handle().finish(), Ok(()));
+    }
+
+    /// A trace recorded before `thread_name` existed has no such record: the call answers
+    /// `None`, takes no record, and the rest of the trace still replays.
+    #[test]
+    fn a_trace_without_thread_names_replays_them_as_none()
+    {
+        let (live, trace) = recorded();
+        assert!(!trace.contains("thread_name"), "{trace}");
+        let mut replay = ReplayBackend::from_reader(Cursor::new(trace)).expect("parse trace");
+        drive_until_wait(&mut replay, &LaunchSpec::new("/bin/prog"));
+        assert_eq!(replay.thread_name(THREAD), Ok(None));
+        assert_eq!(format!("{:?}", replay.wait(Some(Duration::from_millis(50)))), live[8]);
+        assert_eq!(replay.thread_name(THREAD), Ok(None));
+        replay.resume(&ResumeRequest::continue_all()).expect("resume");
+        assert_eq!(format!("{:?}", replay.wait(None)), live[10]);
+        assert_eq!(format!("{:?}", replay.threads()), live[11]);
+        assert_eq!(replay.handle().finish(), Ok(()));
     }
 
     /// The calls of [`drive`] before its first `wait`, launching `spec`.

@@ -338,6 +338,26 @@ pub trait Backend: Send
     /// - [`BackendError::Os`] if enumeration fails.
     fn threads(&mut self) -> BackendResult<Vec<ThreadId>>;
 
+    /// The name the target gave `thread` (such as `std::thread::Builder::name`), or
+    /// `None` for an unnamed thread or a backend that cannot read names.
+    ///
+    /// The default returns `Ok(None)`.
+    ///
+    /// # Preconditions
+    ///
+    /// The target is *Stopped*; `thread` is one of the last [`threads`](Self::threads).
+    ///
+    /// # Errors
+    ///
+    /// - [`BackendError::InvalidState`] with no process or while running.
+    /// - [`BackendError::NotFound`] if `thread` does not exist.
+    /// - [`BackendError::Os`] if the OS fails to read the thread's name.
+    fn thread_name(&mut self, thread: ThreadId) -> BackendResult<Option<String>>
+    {
+        let _ = thread;
+        Ok(None)
+    }
+
     /// Read the general-purpose (and available vector/floating) registers of `thread`.
     ///
     /// # Preconditions

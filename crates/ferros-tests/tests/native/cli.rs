@@ -685,7 +685,9 @@ fn thread_id_selects_by_thread_id_and_keeps_index_form()
                 let selected = line.starts_with('*');
                 let rest = line.strip_prefix('*').or_else(|| line.strip_prefix(' '))?.trim();
                 let (index, after_index) = rest.split_once(" thread ")?;
-                Some((index.parse().ok()?, after_index.trim().parse().ok()?, selected))
+                // A named thread's row ends with its quoted name (#846).
+                let tid = after_index.split_whitespace().next()?;
+                Some((index.parse().ok()?, tid.parse().ok()?, selected))
             })
             .collect();
         assert!(entries.len() >= 2, "expected at least 2 threads in:\n{list}");

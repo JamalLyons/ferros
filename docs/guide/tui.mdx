@@ -69,7 +69,7 @@ A medium-size terminal (120×34), stopped at a breakpoint:
 | 1 | Source | The selected frame's file: line numbers, breakpoint marks, `▶` on the current line, `›` on the cursor line, Rust token coloring. The title names the file relative to the program's directory (`std/…` for the standard library); the bottom border shows `line/lines`, and `source is newer than the binary` when the file changed after the build. |
 | 2 | Variables | The selected frame's arguments and locals as a tree. Children load a page at a time as they come on screen. Open values stay open by path across steps. Long standard-library type names are shortened (`Vec<u64>`, `HashMap<&str, u32>`); the last line shows the selected row's full type. |
 | 3 | Stack | The selected thread's frames, `[inlined]` frames marked. Runtime frames after your `main` and thread start-up frames fold into one `┄ N runtime frames` row. |
-| 4 | Threads | Every thread and where it is. |
+| 4 | Threads | Every thread, its name and where it is; each thread that stopped carries its stop's mark (`● bp 4`), so two workers at one breakpoint are both marked. |
 | 5 | Breakpoints | Each breakpoint's mark, id, location, condition or log message (or `pending:` and the reason), hit count, and a `catch panic: on\|off` row. |
 | 6 | Output | The program's stdout, stderr (marked `!`), logpoint messages (marked `◆`), and `… 12.4 KB dropped` rows. Follows the tail (`follow` on the border) until you scroll up. |
 | 7 | Console | The `:` commands you ran and the REPL text they printed. Follows the tail. |
@@ -261,7 +261,6 @@ The launched program's stdin is `/dev/null`, or the file given with `--stdin FIL
 - **`s` does not enter your closures passed to skipped calls.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` runs the whole standard-library call, closure included, and stops on the next line. Set a breakpoint inside the closure, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
 - **No watchpoints, watch expressions, registers, memory or disassembly panes yet.** Use `:registers` and `:memory` in the Console. These are planned for later releases ([#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864)).
 - **No configuration file.** Keys, colors and the default layout are fixed ([#857](https://github.com/JamalLyons/ferros/issues/857)).
-- **Thread names** are not shown in Threads yet ([#849](https://github.com/JamalLyons/ferros/issues/849)).
 
 <Aside>
 The design behind the TUI, with its mockups and decisions, is in [`docs/design/tui.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/tui.md).

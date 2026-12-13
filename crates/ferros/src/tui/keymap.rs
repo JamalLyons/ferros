@@ -69,6 +69,8 @@ pub enum Action
     Help,
     /// Open or close the stop history (`H`).
     History,
+    /// Open the file and function picker (`o`, `super::picker`).
+    OpenFile,
     /// Open the command line (`:`).
     CommandLine,
     /// Open the search line for the focused pane (`/`).
@@ -124,6 +126,7 @@ pub const SECTIONS: &[Section] = &[
             Action::Zoom,
             Action::Caller,
             Action::Callee,
+            Action::OpenFile,
         ],
     },
     Section {
@@ -175,6 +178,7 @@ pub const fn help(action: Action) -> Help
         Action::ToggleBreakpoint => ("b/F9", "breakpoint"),
         Action::Help => ("?", "help"),
         Action::History => ("H", "stop history"),
+        Action::OpenFile => ("o", "open file/fn"),
         Action::CommandLine => (":", "command"),
         Action::Search => ("/", "search"),
         Action::NextMatch => ("]", "next match"),
@@ -221,6 +225,7 @@ pub fn global(key: KeyEvent) -> Option<Action>
         KeyCode::Char('b') => Some(Action::ToggleBreakpoint),
         KeyCode::Char('?') => Some(Action::Help),
         KeyCode::Char('H') => Some(Action::History),
+        KeyCode::Char('o') => Some(Action::OpenFile),
         KeyCode::Char(':') => Some(Action::CommandLine),
         KeyCode::Char('/') => Some(Action::Search),
         KeyCode::Char(']') => Some(Action::NextMatch),
@@ -282,6 +287,7 @@ impl Action
             Self::ToggleBreakpoint => "toggle_breakpoint",
             Self::Help => "help",
             Self::History => "history",
+            Self::OpenFile => "open_file",
             Self::CommandLine => "command_line",
             Self::Search => "search",
             Self::NextMatch => "next_match",

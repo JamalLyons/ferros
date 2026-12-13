@@ -18,6 +18,10 @@
 //!   `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` act as always, and every other key and click is dropped.
 //! - `H` opens the stop history ([`super::history`]) the same way; `Enter` there shows the
 //!   selected stop's line in Source (`overlays.rs`).
+//! - `o` opens the file and function picker ([`super::picker`]): it takes every key but
+//!   `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` as the query, and `Enter` shows the chosen file or
+//!   function in Source (`overlays.rs`). At a stop it asks the driver for the list
+//!   ([`Cmd::Listing`]) unless that stop's list is read already.
 //! - A left click focuses the pane under the pointer (on its tab, frame or content) and
 //!   hands a content click to the pane ([`super::mouse`]); the wheel scrolls the pane under
 //!   the pointer without moving focus. With the mouse off no mouse event acts.
@@ -59,7 +63,7 @@
 //! A lost program ([`Update::Lost`]) opens a modal that takes every key (`lost.rs`).
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
-//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `memory.rs` (`:memory`, `m`), `search_keys.rs` (the `/` line, `]` and `[`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help and stop history overlays' keys and wheel), `config.rs` (reading and applying `tui.toml`).
+//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `memory.rs` (`:memory`, `m`), `search_keys.rs` (the `/` line, `]` and `[`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help, stop history and picker overlays' keys and wheel), `config.rs` (reading and applying `tui.toml`).
 
 mod config;
 pub use self::config::ConfigSource;
@@ -101,6 +105,7 @@ use super::panes::stack::StackPane;
 use super::panes::threads::ThreadsPane;
 use super::panes::variables::Variables;
 use super::panic_strip;
+use super::picker::Picker;
 use super::search::{Direction, Query};
 use super::signals::Signal;
 use super::statusbar::{Activity, SignalNames, no_signal_names};
@@ -250,6 +255,8 @@ pub struct AppState
     pub help: Option<HelpOverlay>,
     /// The past stops, and the overlay `H` opens on them.
     pub stops: StopHistory,
+    /// The file and function list, and the picker `o` opens on it.
+    pub picker: Picker,
     /// The lost-program modal, when the debugger lost the program.
     pub lost: Option<LostModal>,
     /// The status bar's clock: time running and how long the driver has been busy.
@@ -299,6 +306,7 @@ impl AppState
             mouse: true,
             help: None,
             stops: StopHistory::default(),
+            picker: Picker::default(),
             lost: None,
             activity: Activity::default(),
             signals: no_signal_names,
@@ -531,6 +539,9 @@ impl AppState
         if self.stops.is_open() {
             return self.history_key(key);
         }
+        if self.picker.is_open() {
+            return self.picker_key(key);
+        }
         if self.search_line.is_some() {
             return match self.keymap.route(key, true) {
                 Route::Global(action) => self.action(action),
@@ -570,6 +581,9 @@ impl AppState
         }
         if self.stops.is_open() {
             return self.history_mouse(event);
+        }
+        if self.picker.is_open() {
+            return self.picker_mouse(event);
         }
         let screen = Rect::from((ratatui::layout::Position::ORIGIN, self.layout.size));
         let Some(action) = mouse::event(&self.layout, screen, self.focus, self.glyphs, event) else {
@@ -655,6 +669,7 @@ impl AppState
             Action::ToggleBreakpoint => return self.toggle_breakpoint(),
             Action::Help => self.help = Some(HelpOverlay::new(self.focus)),
             Action::History => self.stops.open(),
+            Action::OpenFile => return self.open_picker(),
             Action::CommandLine => self.command_line = Some(CommandLine::new()),
             Action::Search if self.panes.get(self.focus).searchable().is_some() => {
                 self.search_line = Some(String::new());
@@ -884,6 +899,13 @@ impl AppState
             Update::Released(_) => {
                 self.flow.quit = true;
                 false
+            }
+            Update::Listing {
+                stop_generation,
+                listing,
+            } => {
+                self.listed(stop_generation, listing);
+                true
             }
             Update::MemoryAddress { path, address } => {
                 self.memory_shown(path, address);

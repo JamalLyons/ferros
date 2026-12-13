@@ -190,7 +190,9 @@
 //!   `FrameRegisters`, `Registers`, `Architecture`, `Address`, `MemoryPermissions`,
 //!   `MemoryRegion`, `MemoryRegionId`.
 //! - Stepping: `StepFilter` ([`Request::SetStepFilter`]).
-//! - Symbols ([`Request::Symbolicate`]): `Symbolication`, `SymbolFrame`.
+//! - Symbols ([`Request::Symbolicate`]): `Symbolication`, `SymbolFrame`; source files and
+//!   functions ([`Request::SourceFiles`], [`Request::Functions`]): `SourceFile`,
+//!   `FunctionSymbol`.
 //! - Images: `LoadedImage`, `ImageRole`, `BuildIdentity`.
 //! - Values: `Path`, `PathError`, `ValueHandle`, `ValueNode`, `ValueChildren`, `ChildKind`,
 //!   `FormatOptions`, and `MAX_PAGE` (the most children one [`Request::ExpandValue`]
@@ -241,11 +243,11 @@ pub use ferros_core::backend::{CaptureEndpoints, CapturedStream, OutputHandoff, 
 pub use ferros_core::{
     Address, Architecture, BackendError, BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, ChildKind,
     CompareOp, DebuggerError, DetachMode, Environment, FaultKind, FormatOptions, FrameId, FrameKind, FrameOrigin,
-    FrameRegisters, HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId,
-    LogpointMessage, MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId, Path, PathError, ProcessGroup, ProcessId,
-    ProcessOwnership, Registers, ResolvedLocation, Result, Session, SessionState, SourcePosition, StackFrame, StackTrace,
-    StdioSpec, StepFilter, StopEvent, SymbolFrame, Symbolication, ThreadId, ValueChildren, ValueCondition, ValueHandle,
-    ValueNode,
+    FrameRegisters, FunctionSymbol, HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint,
+    LogicalBreakpointId, LogpointMessage, MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId, Path, PathError,
+    ProcessGroup, ProcessId, ProcessOwnership, Registers, ResolvedLocation, Result, Session, SessionState, SourceFile,
+    SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent, SymbolFrame, Symbolication, ThreadId,
+    ValueChildren, ValueCondition, ValueHandle, ValueNode,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

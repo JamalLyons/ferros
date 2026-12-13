@@ -364,6 +364,8 @@ pub struct Hints<'a>
     pub overlay: bool,
     /// The stop history overlay is open.
     pub history: bool,
+    /// The file and function picker is open.
+    pub picker: bool,
     /// The lost-program modal is open: only its keys act.
     pub lost: Option<&'a LostModal>,
     /// The focused pane's keys.
@@ -411,6 +413,21 @@ impl Hints<'_>
                 action: "show line",
             };
             return vec![(select, 1), (show, 0), global(Action::Back, 0)];
+        }
+        if self.picker {
+            let select = Help {
+                keys: "↑↓",
+                action: "select",
+            };
+            let show = Help {
+                keys: "Enter",
+                action: "show",
+            };
+            let close = Help {
+                keys: "Esc",
+                action: "close",
+            };
+            return vec![(select, 1), (show, 0), (close, 0)];
         }
         let mut items = Vec::new();
         match self.run {

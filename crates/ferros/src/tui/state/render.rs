@@ -63,6 +63,9 @@ impl AppState
         if self.stops.is_open() {
             self.stops.render(self.theme, self.glyphs, body, buf);
         }
+        if self.picker.is_open() {
+            self.picker.render(self.theme, self.glyphs, body, buf);
+        }
         if let Some(modal) = &self.lost {
             modal.render(self.theme, self.glyphs, body, buf);
         }
@@ -144,6 +147,7 @@ impl AppState
             run: self.model.run,
             overlay: self.help.is_some(),
             history: self.stops.is_open(),
+            picker: self.picker.is_open(),
             lost: self.lost.as_ref(),
             pane_help: self.panes.get(self.focus).help(),
             theme: self.theme,

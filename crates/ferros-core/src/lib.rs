@@ -165,7 +165,7 @@ pub use session::{
     LogicalBreakpointId, LogpointMessage, ProcessOwnership, ResolvedLocation, SIGKILL, Session, SessionState,
     SourcePosition, ThreadStopReason,
 };
-pub use symbols::{SymbolCache, SymbolFrame, Symbolication};
+pub use symbols::{FunctionSymbol, SourceFile, SymbolCache, SymbolFrame, Symbolication};
 pub use types::{
     Address, Architecture, BuildId, BuildIdentity, FloatingPointState, FrameId, FrameKind, FrameOrigin, FrameRegisters,
     FrameStatus, MemoryPermissions, MemoryRegion, MemoryRegionId, ProcessId, RegisterId, Registers, SourceLocation,

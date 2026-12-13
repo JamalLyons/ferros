@@ -19,7 +19,6 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferros_core::Symbolication;
 use ferros_core::backend::{DetachMode, LaunchSpec, LoadedImage, StopEvent};
 use ferros_core::error::DebuggerError;
 #[cfg(any(doc, test, feature = "test-util"))]
@@ -32,6 +31,7 @@ use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
 };
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
+use ferros_core::{FunctionSymbol, SourceFile, Symbolication};
 
 #[cfg(doc)]
 use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD, Requester};
@@ -677,6 +677,32 @@ pub enum Request
     SourcePosition(Address),
     /// The loaded images ([`Session::images`]). Answered with [`Response::Images`].
     Images,
+    /// Source files with line information across the main executable and every loaded
+    /// library with debug info, whose path contains `filter`, paged
+    /// ([`Session::source_files`]). Works at the launch stop, before the program runs.
+    /// Answered with [`Response::SourceFiles`].
+    SourceFiles
+    {
+        /// Substring of the path, ignoring ASCII case; `None` or blank for every file.
+        filter: Option<String>,
+        /// First file, in path order.
+        start: usize,
+        /// Most files; `0` answers only the total.
+        count: usize,
+    },
+    /// Functions with line information across the main executable and every loaded
+    /// library with debug info, whose name contains `filter`, paged
+    /// ([`Session::functions`]). Works at the launch stop, before the program runs.
+    /// Answered with [`Response::Functions`].
+    Functions
+    {
+        /// Substring of the name, ignoring ASCII case; `None` or blank for every function.
+        filter: Option<String>,
+        /// First function, in name order.
+        start: usize,
+        /// Most functions; `0` answers only the total.
+        count: usize,
+    },
     /// The selected frame's arguments and locals, rendered. Answered with
     /// [`Response::Values`].
     Locals,
@@ -960,6 +986,22 @@ pub enum Response
     SourcePosition(SourcePosition),
     /// The loaded images.
     Images(Vec<LoadedImage>),
+    /// How many source files match a [`Request::SourceFiles`], and the page asked for.
+    SourceFiles
+    {
+        /// Every matching file.
+        total: usize,
+        /// The page asked for.
+        files: Vec<SourceFile>,
+    },
+    /// How many functions match a [`Request::Functions`], and the page asked for.
+    Functions
+    {
+        /// Every matching function.
+        total: usize,
+        /// The page asked for.
+        functions: Vec<FunctionSymbol>,
+    },
     /// Rendered variables.
     Values(Vec<RenderedValue>),
     /// The result of evaluating a path.

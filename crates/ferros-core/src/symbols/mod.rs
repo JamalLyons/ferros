@@ -13,6 +13,7 @@
 //! - **`image`**: Binary images: DWARF sections, segment mapping and unwind information
 //!   read by the session's [`ObjectFormat`](crate::objfile::ObjectFormat)
 //! - **`lines`**: Line-table index: `file:line` to addresses, address to line and ranges
+//! - **`listing`**: Source files and functions with line information, for listing
 //! - **`unwind`**: Stack unwinding: call frame information, unwind hints, frame-pointer chain
 //!
 //! ## DWARF Sections
@@ -41,6 +42,7 @@ pub(crate) mod functions;
 pub mod fuzz;
 pub(crate) mod image;
 pub(crate) mod lines;
+pub(crate) mod listing;
 pub(crate) mod unwind;
 
 // Shared type aliases
@@ -54,6 +56,7 @@ pub use cache::{SymbolCache, SymbolFrame, Symbolication};
 pub use functions::FunctionAddress;
 pub use image::{BinaryImage, ImageDescriptor, ImageId};
 pub use lines::{AddressLine, LineAddresses, SkippedDebugInfo};
+pub use listing::{FunctionSymbol, SourceFile};
 
 // Defined in `error` so that `error` names no higher module (#545); its public path is here.
 pub use crate::error::source_lookup::SourceLookupError;

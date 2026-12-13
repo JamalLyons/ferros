@@ -17,7 +17,6 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::{Duration, Instant};
 
-use ferros_core::Symbolication;
 use ferros_core::backend::{DetachMode, LoadedImage, StdioCapture, StopEvent};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{
@@ -27,6 +26,7 @@ use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
 };
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
+use ferros_core::{FunctionSymbol, SourceFile, Symbolication};
 
 use crate::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NamedThread, NodeEvaluation,
@@ -1071,6 +1071,36 @@ impl Requester
     {
         match self.request(Request::Images)? {
             Response::Images(images) => Ok(images),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// How many source files with line information have a path containing `filter`
+    /// (ignoring ASCII case), and files `start..start + count` of them in path order
+    /// ([`Request::SourceFiles`]). Works at the launch stop, before the program runs.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn source_files(&self, filter: Option<String>, start: usize, count: usize) -> Result<(usize, Vec<SourceFile>)>
+    {
+        match self.request(Request::SourceFiles { filter, start, count })? {
+            Response::SourceFiles { total, files } => Ok((total, files)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// How many functions with line information have a name containing `filter`
+    /// (ignoring ASCII case), and functions `start..start + count` of them in name order
+    /// ([`Request::Functions`]). Works at the launch stop, before the program runs.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn functions(&self, filter: Option<String>, start: usize, count: usize) -> Result<(usize, Vec<FunctionSymbol>)>
+    {
+        match self.request(Request::Functions { filter, start, count })? {
+            Response::Functions { total, functions } => Ok((total, functions)),
             other => Err(unexpected(&other)),
         }
     }

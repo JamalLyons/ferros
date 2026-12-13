@@ -1668,6 +1668,9 @@ pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::Th
 pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::functions(&mut self, core::option::Option<&str>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::FunctionSymbol>)>
+pub fn ferros_core::session::Session::source_files(&mut self, core::option::Option<&str>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::SourceFile>)>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::inline_step_position(&self, ferros_core::ThreadId) -> core::option::Option<ferros_core::SourcePosition>
 pub fn ferros_core::session::Session::preview_location(&mut self, &ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::ResolvedLocation>
 pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
@@ -1953,6 +1956,14 @@ pub ferros_core::symbols::FunctionAddress::entry: ferros_core::Address
 pub ferros_core::symbols::FunctionAddress::inlined: bool
 pub ferros_core::symbols::FunctionAddress::name: alloc::string::String
 pub ferros_core::symbols::FunctionAddress::path: alloc::string::String
+#[non_exhaustive] pub struct ferros_core::symbols::FunctionSymbol
+pub ferros_core::symbols::FunctionSymbol::entry: ferros_core::Address
+pub ferros_core::symbols::FunctionSymbol::file: alloc::string::String
+pub ferros_core::symbols::FunctionSymbol::image: core::option::Option<std::path::PathBuf>
+pub ferros_core::symbols::FunctionSymbol::line: u32
+pub ferros_core::symbols::FunctionSymbol::name: alloc::string::String
+pub ferros_core::symbols::FunctionSymbol::origin: ferros_core::FrameOrigin
+pub ferros_core::symbols::FunctionSymbol::path: alloc::string::String
 pub struct ferros_core::symbols::ImageDescriptor
 pub ferros_core::symbols::ImageDescriptor::load_address: u64
 pub ferros_core::symbols::ImageDescriptor::path: std::path::PathBuf
@@ -1974,6 +1985,9 @@ pub ferros_core::symbols::LineAddresses::line: u32
 #[non_exhaustive] pub struct ferros_core::symbols::SkippedDebugInfo
 pub ferros_core::symbols::SkippedDebugInfo::reason: alloc::string::String
 pub ferros_core::symbols::SkippedDebugInfo::unit_offset: core::option::Option<u64>
+#[non_exhaustive] pub struct ferros_core::symbols::SourceFile
+pub ferros_core::symbols::SourceFile::origin: ferros_core::FrameOrigin
+pub ferros_core::symbols::SourceFile::path: alloc::string::String
 pub struct ferros_core::symbols::SymbolCache
 impl ferros_core::SymbolCache
 pub fn ferros_core::SymbolCache::image_for_address(&self, ferros_core::Address) -> core::option::Option<alloc::sync::Arc<ferros_core::symbols::BinaryImage>>
@@ -2949,6 +2963,14 @@ pub struct ferros_core::FrameRegisters
 impl ferros_core::FrameRegisters
 pub fn ferros_core::FrameRegisters::cfa(&self) -> core::option::Option<ferros_core::Address>
 pub fn ferros_core::FrameRegisters::dwarf_register(&self, u16) -> core::option::Option<u64>
+#[non_exhaustive] pub struct ferros_core::FunctionSymbol
+pub ferros_core::FunctionSymbol::entry: ferros_core::Address
+pub ferros_core::FunctionSymbol::file: alloc::string::String
+pub ferros_core::FunctionSymbol::image: core::option::Option<std::path::PathBuf>
+pub ferros_core::FunctionSymbol::line: u32
+pub ferros_core::FunctionSymbol::name: alloc::string::String
+pub ferros_core::FunctionSymbol::origin: ferros_core::FrameOrigin
+pub ferros_core::FunctionSymbol::path: alloc::string::String
 pub struct ferros_core::LaunchSpec
 pub ferros_core::LaunchSpec::args: alloc::vec::Vec<alloc::string::String>
 pub ferros_core::LaunchSpec::cwd: core::option::Option<std::path::PathBuf>
@@ -3202,6 +3224,9 @@ pub fn ferros_core::session::Session::stack_trace_for(&mut self, ferros_core::Th
 pub fn ferros_core::session::Session::stack_trace_with_registers(&mut self, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 pub fn ferros_core::session::Session::stack_trace_with_registers_for(&mut self, ferros_core::ThreadId, usize) -> ferros_core::error::Result<ferros_core::StackTrace>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::functions(&mut self, core::option::Option<&str>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::FunctionSymbol>)>
+pub fn ferros_core::session::Session::source_files(&mut self, core::option::Option<&str>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::SourceFile>)>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::inline_step_position(&self, ferros_core::ThreadId) -> core::option::Option<ferros_core::SourcePosition>
 pub fn ferros_core::session::Session::preview_location(&mut self, &ferros_core::BreakpointLocation) -> ferros_core::error::Result<ferros_core::ResolvedLocation>
 pub fn ferros_core::session::Session::source_position(&mut self, ferros_core::Address) -> ferros_core::error::Result<ferros_core::SourcePosition>
@@ -3237,6 +3262,9 @@ impl core::fmt::Debug for ferros_core::session::Session
 pub fn ferros_core::session::Session::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_core::session::Session
 pub fn ferros_core::session::Session::drop(&mut self)
+#[non_exhaustive] pub struct ferros_core::SourceFile
+pub ferros_core::SourceFile::origin: ferros_core::FrameOrigin
+pub ferros_core::SourceFile::path: alloc::string::String
 pub struct ferros_core::SourceLocation
 pub ferros_core::SourceLocation::column: core::option::Option<u32>
 pub ferros_core::SourceLocation::file: alloc::string::String

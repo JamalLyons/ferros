@@ -132,10 +132,10 @@ pub enum ResolvedLocation
 
 /// An image a file or function location is searched in: its symbols, and the path of the
 /// library it is (`None` for the main executable).
-struct SearchedImage
+pub(super) struct SearchedImage
 {
-    library: Option<PathBuf>,
-    symbols: Arc<BinaryImage>,
+    pub(super) library: Option<PathBuf>,
+    pub(super) symbols: Arc<BinaryImage>,
 }
 
 impl Session
@@ -238,7 +238,7 @@ impl Session
     /// ([`main_image`](Self::main_image), whose errors are the caller's), then every
     /// library with a mapped header and source debug information, in list order. All in
     /// the one symbol request `main_image` starts.
-    fn searched_images(&mut self) -> Result<Vec<SearchedImage>>
+    pub(super) fn searched_images(&mut self) -> Result<Vec<SearchedImage>>
     {
         let mut images = vec![SearchedImage {
             library: None,

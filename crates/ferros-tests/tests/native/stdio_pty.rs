@@ -1,7 +1,7 @@
 //! A launched program on a pseudo-terminal of its own (issue #869): `PtyCapture` makes
-//! the terminal the program's stdin, stdout and stderr, the
-//! controller publishes what it writes as stdout output, and `Requester::write_input`
-//! writes what it reads.
+//! the terminal the program's stdin, stdout and stderr and its controlling terminal
+//! (issue #978), the controller publishes what it writes as stdout output, and
+//! `Requester::write_input` writes what it reads.
 #![cfg(target_os = "macos")]
 
 use std::io::Read;
@@ -14,6 +14,9 @@ use ferros_core::error::DebuggerError;
 use ferros_core::{BreakpointLocation, LaunchSpec, StopEvent};
 use ferros_macos::{PipeCapture, PtyCapture};
 use ferros_tests::{fixture, harness};
+
+/// `SIGINT` on macOS.
+const SIGINT: i32 = 2;
 
 /// Long enough for any event here; a hang fails instead of blocking.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -118,6 +121,57 @@ fn read_line_reads_a_line_written_through_the_request()
     });
 }
 
+/// [`PtyCapture`] whose stdout reader waits half a second before its first read, so the
+/// program has exited before any of its output was read.
+struct LatePty(PtyCapture);
+
+impl StdioCapture for LatePty
+{
+    fn open(&mut self) -> std::io::Result<CaptureEndpoints>
+    {
+        struct Late(Box<dyn Read + Send>, bool);
+        impl Read for Late
+        {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize>
+            {
+                if !self.1 {
+                    self.1 = true;
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                self.0.read(buffer)
+            }
+        }
+        let mut endpoints = self.0.open()?;
+        endpoints.stdout.reader = Box::new(Late(endpoints.stdout.reader, false));
+        Ok(endpoints)
+    }
+}
+
+/// A program that prints a short line and exits before the debugger read any of it still
+/// has that line published before `Exited`: the terminal is its controlling terminal, so
+/// its exit would discard the unread output if the debugger did not hold the terminal's
+/// program side until it read it.
+#[test]
+fn output_unread_when_the_program_exits_is_kept()
+{
+    harness::run(|t| {
+        let fixture = fixture!("hello");
+        let tag = t.tag();
+        let controller = controller(Box::new(LatePty(PtyCapture::new())));
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+            .expect("launch");
+        controller.resume(ResumeMode::Continue).expect("resume");
+        let mut collected = Collected::default();
+        let exit = collected.until_stop(&controller);
+        assert!(
+            matches!(exit, ControllerEvent::Exited(StopEvent::Exited { code: 0 })),
+            "{exit:?}"
+        );
+        assert_eq!(collected.stdout, "hello from ferros fixture\r\n");
+    });
+}
+
 /// Run `terminal_check` on a pty to its `checked` marker; return the controller and the
 /// output published before that stop.
 fn stopped_at_check(tag: &str) -> (Controller, String)
@@ -174,10 +228,8 @@ fn the_terminal_is_the_programs_standard_streams()
 /// The terminal is the program's controlling terminal (`/dev/tty` opens), so its signal
 /// keys reach the program.
 #[test]
-#[ignore = "posix_spawn opens the pty before setsid, so it never becomes the controlling terminal; fixed by #978"]
 fn the_terminal_is_the_programs_controlling_terminal()
 {
-    // Known broken until #978: see the ignore reason.
     harness::run(|t| {
         let tag = t.tag();
         let (controller, _) = stopped_at_check(tag.as_str());
@@ -187,6 +239,38 @@ fn the_terminal_is_the_programs_controlling_terminal()
         let exit = after.until_stop(&controller);
         assert!(matches!(exit, ControllerEvent::Exited(_)), "{exit:?}");
         assert!(after.stdout.contains("controlling terminal: true\r\n"), "{:?}", after.stdout);
+    });
+}
+
+/// `^C` written to the terminal signals the program's foreground group: the program,
+/// blocked reading its stdin, stops with `SIGINT` under the debugger, and continuing
+/// delivers it.
+#[test]
+fn control_c_stops_the_program_with_sigint()
+{
+    harness::run(|t| {
+        let fixture = fixture!("read_line");
+        let tag = t.tag();
+        let controller = controller(Box::new(PtyCapture::new()));
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg(tag.as_str())))
+            .expect("launch");
+        controller.resume(ResumeMode::Continue).expect("resume");
+        assert_eq!(controller.write_input(b"\x03").expect("write ^C"), 1);
+
+        let mut collected = Collected::default();
+        let stop = collected.until_stop(&controller);
+        assert!(
+            matches!(stop, ControllerEvent::Stopped(StopEvent::Signal { signal: SIGINT, .. })),
+            "{stop:?}"
+        );
+        controller.resume(ResumeMode::Continue).expect("deliver SIGINT");
+        let exit = collected.until_stop(&controller);
+        assert!(
+            matches!(exit, ControllerEvent::Exited(StopEvent::Killed { signal: SIGINT })),
+            "{exit:?}"
+        );
+        assert_eq!(collected.stdout, "^C", "the terminal echoes the key");
     });
 }
 

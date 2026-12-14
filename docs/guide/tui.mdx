@@ -307,7 +307,7 @@ On launch the TUI always captures the program's stdout and stderr, so nothing th
 
 The launched program's stdin is `/dev/null`, or the file given with `--stdin FILE`. It cannot read the terminal while the TUI owns it, so `--terminal` is rejected with `--tui` and opens the line REPL without it.
 
-With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its stdin, stdout and stderr are that terminal (`isatty` is true), and everything it writes shows in the Output pane as stdout. Focus Output (`6`) and press `Enter` to type to it: the border shows `INPUT (Esc leaves)`, and every key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` goes to the program as a terminal sends it (`Enter` ends the line, `Backspace` erases, `Ctrl-D` is end of file). The terminal echoes what you type, so it shows in the pane. `Esc` leaves input mode and gives the keys back to the TUI. You can type while the program runs or while it is stopped; it reads the input when it next runs. `--stdin tty` needs `--tui`. The terminal is not yet the program's controlling terminal, so `/dev/tty` fails in the program ([#978](https://github.com/JamalLyons/ferros/issues/978)).
+With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its stdin, stdout and stderr are that terminal (`isatty` is true), and everything it writes shows in the Output pane as stdout. Focus Output (`6`) and press `Enter` to type to it: the border shows `INPUT (Esc leaves)`, and every key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` goes to the program as a terminal sends it (`Enter` ends the line, `Backspace` erases, `Ctrl-D` is end of file). The terminal echoes what you type, so it shows in the pane. `Esc` leaves input mode and gives the keys back to the TUI. You can type while the program runs or while it is stopped; it reads the input when it next runs. `--stdin tty` needs `--tui`. The terminal is also the program's controlling terminal, so `/dev/tty` opens in the program.
 
 ## Errors, exits and suspend
 
@@ -319,7 +319,7 @@ With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its
 
 ## Known limits
 
-- **Interactive stdin needs `--stdin tty`.** Without it a program that reads the terminal gets `/dev/null` or `--stdin FILE` only. With it, the pty is not yet the program's controlling terminal ([#978](https://github.com/JamalLyons/ferros/issues/978)). The `ferros tui` launch dialog gives the program `/dev/null`.
+- **Interactive stdin needs `--stdin tty`.** Without it a program that reads the terminal gets `/dev/null` or `--stdin FILE` only. The `ferros tui` launch dialog gives the program `/dev/null`.
 - **`s` does not enter your closures passed to skipped calls.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` runs the whole standard-library call, closure included, and stops on the next line. Set a breakpoint inside the closure, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
 - **No watchpoints or disassembly pane yet.** These are planned for the next release ([#864](https://github.com/JamalLyons/ferros/issues/864)).
 

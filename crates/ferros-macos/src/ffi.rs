@@ -551,6 +551,10 @@ pub mod spawn_flags
     /// Make the child the leader of a new session and process group (`setsid`).
     pub const POSIX_SPAWN_SETSID: c_short = 0x0400;
 
+    /// Replace the calling process's image instead of creating a process (as `execve`
+    /// does), keeping its pid; `posix_spawn` returns only on failure.
+    pub const POSIX_SPAWN_SETEXEC: c_short = 0x0040;
+
     /// Start the process in a suspended state
     ///
     /// When this flag is set, the spawned process will be created but will not

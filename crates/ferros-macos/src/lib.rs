@@ -223,6 +223,7 @@ pub(crate) mod images;
 pub mod launch;
 #[cfg(not(feature = "test-util"))]
 pub(crate) mod launch;
+pub(crate) mod launch_terminal;
 mod lifecycle;
 #[cfg(feature = "test-util")]
 pub mod macho;

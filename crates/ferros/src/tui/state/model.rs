@@ -7,6 +7,7 @@
 
 use ferros_controller::{
     LoadedImage, LogicalBreakpoint, ProcessOwnership, StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode,
+    Watchpoint,
 };
 
 use super::super::msg::{ProgramSnapshot, StopSnapshot, ThreadStop};
@@ -57,6 +58,8 @@ pub struct Model
     pub nodes: Vec<ValueNode>,
     /// Every breakpoint, in id order.
     pub breakpoints: Vec<LogicalBreakpoint>,
+    /// Every hardware watchpoint, in id order. They end with the process.
+    pub watchpoints: Vec<Watchpoint>,
     /// Whether a panic stops the program (`catch panic`).
     pub break_on_panic: bool,
     /// Every thread.
@@ -93,6 +96,8 @@ impl Model
     {
         self.run = RunState::Exited;
         self.event = Some(event);
+        // A watchpoint watches the process's memory: it ends with it.
+        self.watchpoints.clear();
     }
 
     /// Take what outlives a program the startup lines ran to its end: who it was, its
@@ -148,6 +153,7 @@ impl Model
             selected_frame,
             nodes,
             breakpoints,
+            watchpoints,
             break_on_panic,
             threads,
             thread_names,
@@ -167,6 +173,7 @@ impl Model
         self.frames = frames;
         self.nodes = nodes;
         self.breakpoints = breakpoints;
+        self.watchpoints = watchpoints;
         self.break_on_panic = break_on_panic;
         self.threads = threads;
         self.thread_names = thread_names;

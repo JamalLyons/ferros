@@ -11,7 +11,9 @@
 //! to the first or last row, `→`/`l` opens a node (on an open one, moves to its first child),
 //! `←`/`h` closes one (on a closed one or a leaf, moves to its parent), `Enter` toggles, and
 //! `m` shows the memory a pointer, reference, slice or `&str` row points at in the Memory pane
-//! ([`KeyOutcome::Memory`]). On a static's row both take the path `print` takes
+//! ([`KeyOutcome::Memory`]). `W` sets a hardware watchpoint on the row's value that stops
+//! the program after the next write to it ([`Cmd::SetWatchpoint`]); it is listed in the
+//! Breakpoints pane. On a static's row these keys take the path `print` takes
 //! ([`statics::printable`]); on a row with no value (the `Statics` header, a loading row)
 //! they say so on the message line.
 //!
@@ -86,6 +88,10 @@ const HELP: &[Help] = &[
         keys: "m",
         action: "memory",
     },
+    Help {
+        keys: "W",
+        action: "watchpoint",
+    },
 ];
 
 /// The Variables pane.
@@ -106,7 +112,7 @@ pub struct Variables
     height: Cell<usize>,
     /// The path `:expand` is walking to while pages it needs load.
     target: Option<String>,
-    /// Why the last `:expand` stopped short, or why `w` or `m` found no value, until
+    /// Why the last `:expand` stopped short, or why `w`, `W` or `m` found no value, until
     /// [`Pane::take_error`] takes it.
     error: Option<String>,
 }
@@ -606,7 +612,7 @@ impl Pane for Variables
             KeyCode::Right | KeyCode::Char('l') => self.expand(model),
             KeyCode::Left | KeyCode::Char('h') => self.collapse(model),
             KeyCode::Enter => self.toggle(model),
-            KeyCode::Char(key @ ('w' | 'm')) => {
+            KeyCode::Char(key @ ('w' | 'W' | 'm')) => {
                 // A frame value or a watch as it is; a static by the path `print` takes.
                 let part = self.locate(model, self.selected).0;
                 let path = match self.selected_row(model) {
@@ -622,10 +628,15 @@ impl Pane for Variables
                 };
                 return match (path, key) {
                     (Some(path), 'w') => KeyOutcome::Watch(path),
+                    (Some(path), 'W') => KeyOutcome::Handled(vec![Cmd::SetWatchpoint(path)]),
                     (Some(path), _) => KeyOutcome::Memory(path),
                     // Never nothing: say why the row has no value to take.
                     (None, 'w') => {
                         self.error = Some("w watches a value: select a variable or a static".to_owned());
+                        KeyOutcome::Handled(Vec::new())
+                    }
+                    (None, 'W') => {
+                        self.error = Some("W sets a watchpoint on a value: select a variable or a static".to_owned());
                         KeyOutcome::Handled(Vec::new())
                     }
                     (None, _) => {

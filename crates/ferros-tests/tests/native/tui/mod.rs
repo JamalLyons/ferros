@@ -28,6 +28,7 @@ mod threads;
 mod threads_names;
 mod variables;
 mod watch;
+mod watchpoints;
 mod workflows;
 
 use ferros_tests::harness::{self, TestContext};

@@ -492,3 +492,26 @@ fn a_long_qualified_name_keeps_its_tail()
     assert_eq!(fit("a_very_long_local_name", 8), "a_very_…");
     assert_eq!(fit("app::X", 8), "app::X  ");
 }
+
+/// `W` sets a hardware watchpoint on the row's value, by the path `w` would watch (#874).
+#[test]
+fn capital_w_sets_a_watchpoint_on_the_selected_value()
+{
+    let mut state = focused();
+    let cmds = state.update(key(KeyCode::Char('W')));
+    let [Cmd::SetWatchpoint(path)] = cmds.as_slice() else {
+        panic!("W sets a watchpoint: {cmds:?}");
+    };
+    let path = path.clone();
+    assert_eq!(state.update(key(KeyCode::Char('w'))), [Cmd::SetWatches(vec![path])]);
+
+    // On the `Statics` header there is no value: the message line says so.
+    state.update(key(KeyCode::Char('G')));
+    state.message = None;
+    assert_eq!(state.update(key(KeyCode::Char('W'))), []);
+    let message = state.message.as_ref().map(|message| message.text.clone());
+    assert!(
+        message.as_deref().is_some_and(|text| text.contains("W sets a watchpoint")),
+        "{message:?}"
+    );
+}

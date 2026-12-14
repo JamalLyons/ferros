@@ -1,8 +1,8 @@
 //! The glyphs the TUI draws, with an ASCII variant for fonts and terminals without them.
 //!
 //! Design: `docs/design/tui.md`, "Accessibility and themes". Every glyph carries meaning on
-//! its own, so the UI stays usable in monochrome. [`ASCII`] maps `●◐◆◌○▶▾▸┄` to
-//! `* ? @ o - > v > :` and box drawing to `+-|`. [`Glyphs::choose`] picks the set from
+//! its own, so the UI stays usable in monochrome. [`ASCII`] maps `●◐◆◌○◉▶▾▸┄` to
+//! `* ? @ o - w > v > :` and box drawing to `+-|`. [`Glyphs::choose`] picks the set from
 //! `--ascii` and `FERROS_ASCII`.
 
 use std::borrow::Cow;
@@ -24,6 +24,8 @@ pub struct Glyphs
     pub pending: &'static str,
     /// A disabled breakpoint.
     pub disabled: &'static str,
+    /// A hardware watchpoint (the Breakpoints pane).
+    pub watchpoint: &'static str,
     /// A Source line that can take a breakpoint, drawn dim in the gutter.
     pub code: &'static str,
     /// The current line, or the selected item of a list.
@@ -73,6 +75,7 @@ pub const UNICODE: Glyphs = Glyphs {
     logpoint: "◆",
     pending: "◌",
     disabled: "○",
+    watchpoint: "◉",
     code: "·",
     current: "▶",
     cursor: "›",
@@ -103,6 +106,7 @@ pub const ASCII: Glyphs = Glyphs {
     logpoint: "@",
     pending: "o",
     disabled: "-",
+    watchpoint: "w",
     code: ".",
     current: ">",
     cursor: ">",

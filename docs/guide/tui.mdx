@@ -57,7 +57,7 @@ A medium-size terminal (120×34), stopped at a breakpoint:
  c/F5 continue  n/F10 next  s/F11 step  f/S-F11 finish  j/k move  . back to stop  b/F9 breakpoint  ? help  q quit
 ```
 
-- The **status bar** (top line) names the program, its pid, whether it was `launched` or `attached`, the state (`■ STOPPED`, `▶ RUNNING 0:04` with the elapsed time, `□ EXITED code 0`), the stop reason in words (`breakpoint 3`, `step`, `signal SIGSEGV`, `panic`, `interrupted`, `attached`, `at entry`), the selected thread and frame, and `catch panic: on` when it is. A spinner appears at the right when a request has taken longer than 150 ms.
+- The **status bar** (top line) names the program, its pid, whether it was `launched` or `attached`, the state (`■ STOPPED`, `▶ RUNNING 0:04` with the elapsed time, `□ EXITED code 0`), the stop reason in words (`breakpoint 3`, `watchpoint 1: counter 1 -> 2`, `step`, `signal SIGSEGV`, `panic`, `interrupted`, `attached`, `at entry`), the selected thread and frame, and `catch panic: on` when it is. A spinner appears at the right when a request has taken longer than 150 ms.
 - The **message line** (second from the bottom) shows confirmations, questions and errors, and becomes the `:` command line or the `/` search line.
 - The **hints line** (bottom) lists the keys that act in the current state; `? help` and `q quit` always stay.
 - At a `catch panic` stop, a **`panicked` strip** between Source and the panes below it shows the panic message, where your code panicked, the thread, and `c lets the panic unwind`. Stack starts at your panicking frame; the panic machinery above it folds into one row (`k` or `g` shows it).
@@ -70,7 +70,7 @@ A medium-size terminal (120×34), stopped at a breakpoint:
 | 2 | Variables | The selected frame's arguments and locals as a tree. Children load a page at a time as they come on screen. Open values stay open by path across steps. Long standard-library type names are shortened (`Vec<u64>`, `HashMap<&str, u32>`); the last line shows the selected row's full type. After the frame's values, a closed `Statics` row opens to the main executable's statics (what `:globals` lists), read a page at a time; each opens like a local, and a long qualified name keeps its tail (`…config::LIMIT`). Watch expressions (`:watch <path>`) sit in a Watch section above the frame's values. |
 | 3 | Stack | The selected thread's frames, `[inlined]` frames marked. Runtime frames after your `main` and thread start-up frames fold into one `┄ N runtime frames` row. |
 | 4 | Threads | Every thread, its name and where it is; each thread that stopped carries its stop's mark (`● bp 4`), so two workers at one breakpoint are both marked. |
-| 5 | Breakpoints | Each breakpoint's mark, id, location, condition or log message (or `pending:` and the reason), hit count, and a `catch panic: on\|off` row. |
+| 5 | Breakpoints | Each breakpoint's mark, id, location, condition or log message (or `pending:` and the reason), hit count; then each watchpoint (`◉`) with its id, the path it watches, `write` and the value's type, and hit count; and a `catch panic: on\|off` row. |
 | 6 | Output | The program's stdout, stderr (marked `!`), logpoint messages (marked `◆`), and `… 12.4 KB dropped` rows. Follows the tail (`follow` on the border) until you scroll up. |
 | 7 | Console | The `:` commands you ran and the REPL text they printed. Follows the tail. |
 | 8 | Registers | The selected frame's registers: frame 0 as `:registers` prints them (`pc`, `sp`, `fp`, `lr`, `cpsr`, `x0`-`x28`), a caller frame the registers the unwind recovered for it. A register whose value changed since the last stop is marked `•` (`*` in ASCII) and colored. `x` switches between hex and decimal; the bottom border names the base, and the frame when it is a caller. An extra pane: `8` adds it. |
@@ -88,6 +88,7 @@ The focused pane has a heavy border and its number in brackets (`[1 Source]`), s
 | `◆` | `@` | logpoint |
 | `◌` | `o` | pending: not resolved yet (the Breakpoints pane says why) |
 | `○` | `-` | disabled |
+| `◉` | `w` | watchpoint (Breakpoints only) |
 | `·` | `.` | a line that can take a breakpoint (Source only, dim) |
 
 ### Layout by terminal size
@@ -185,6 +186,7 @@ Every pane moves with `j`/`k` or the arrows, `PgUp`/`PgDn` a screen, and `g`/`G`
 | Variables | `l`/`h` | Expand / collapse. `l` on an open value moves to its first child; `h` on a closed one moves to its parent. `→`/`←` work too. |
 | Variables | `Enter` | Toggle the value open or closed. |
 | Variables | `w` | Watch the selected value: add its path to the Watch section. |
+| Variables | `W` | Set a hardware watchpoint on the selected value: the program stops right after the next write to it, and the status bar shows the old and new value (`watchpoint 1: counter 1 -> 2`). The value must be in memory and 1 to 8 bytes; Apple silicon has 4 slots. A watchpoint watches the memory, not the variable, and ends with the process. |
 | Variables | `m` | Show the memory the selected value points at in Memory (a pointer's, a reference's, a `Box`'s, an `Rc`'s or an `Arc`'s target, a slice's or a `Vec`'s elements, a `String`'s or a `&str`'s bytes) and focus it. |
 | Stack | `j`/`k` | Move. |
 | Stack | `Enter` | Select the frame (Source and Variables follow); on a `┄ N runtime frames` row, unfold it. A `… more` row reads more frames. |
@@ -193,7 +195,7 @@ Every pane moves with `j`/`k` or the arrows, `PgUp`/`PgDn` a screen, and `g`/`G`
 | Threads | `Enter` | Select the thread (Stack, Source and Variables follow). |
 | Breakpoints | `j`/`k` | Move. |
 | Breakpoints | `Space` | Enable / disable the selected breakpoint. |
-| Breakpoints | `x` | Delete it (`Delete` too). |
+| Breakpoints | `x` | Delete it, or the selected watchpoint (`Delete` too). |
 | Breakpoints | `Enter` | Show its line in Source. |
 | Breakpoints | `P` | Toggle catch panic. |
 | Output | `↑↓`/`jk` | Scroll. |
@@ -264,7 +266,7 @@ The TUI uses only the 16 named ANSI colors your terminal theme defines, plus bol
 Color is never the only signal: the current line has `▶`, breakpoints have their marks, stderr has `!`, errors start with `error:`, and focus has a heavy border and a bracketed number. Source coloring (comments, strings, keywords, numbers, lifetimes) is the one use of color that carries no other meaning.
 
 - `NO_COLOR` set and non-empty turns color off; bold, reverse and glyphs remain. `--color always` overrides it; `--color never` turns color off without it.
-- `--ascii` or `FERROS_ASCII=1` draws `●◐◆◌○▶▾▸┄` as `* ? @ o - > v > :` and borders with `+-|`, for fonts and terminals without those symbols. Key hints write the arrow keys `↑↓` as `^v`.
+- `--ascii` or `FERROS_ASCII=1` draws `●◐◆◌○◉▶▾▸┄` as `* ? @ o - w > v > :` and borders with `+-|`, for fonts and terminals without those symbols. Key hints write the arrow keys `↑↓` as `^v`.
 
 ## Config file
 
@@ -321,7 +323,7 @@ With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its
 
 - **Interactive stdin needs `--stdin tty`.** Without it a program that reads the terminal gets `/dev/null` or `--stdin FILE` only. The `ferros tui` launch dialog gives the program `/dev/null`.
 - **`s` enters only closures defined in the function you step from.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` stops inside the closure. A named function passed to a skipped call (`map(double)`) runs with the call; set a breakpoint in it, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
-- **No watchpoints or disassembly pane yet.** These are planned for the next release ([#864](https://github.com/JamalLyons/ferros/issues/864)).
+- **`W` watchpoints stop on writes only.** In the TUI `:watch` adds a watch expression, not a watchpoint, so a read or access watchpoint (`watch <path> read`) needs the line REPL. No disassembly pane yet ([#864](https://github.com/JamalLyons/ferros/issues/864)).
 
 <Aside>
 The design behind the TUI, with its mockups and decisions, is in [`docs/design/tui.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/tui.md).

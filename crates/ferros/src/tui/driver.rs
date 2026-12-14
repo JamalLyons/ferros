@@ -16,7 +16,7 @@
 //! - consecutive `Output` events become one [`Update::Output`];
 //! - a stop becomes one [`Update::Stopped`] with a [`StopSnapshot`] read with stamped reads
 //!   right after it (status, stop details, the selected thread's stack up to
-//!   [`STACK_LIMIT`] frames, the selected frame's top-level nodes, breakpoints, catch
+//!   [`STACK_LIMIT`] frames, the selected frame's top-level nodes, breakpoints, watchpoints, catch
 //!   panic, threads with their names and stop reasons, and the watch expressions evaluated
 //!   in the selected frame).
 //!   [`Cmd::MoreFrames`] reads another [`STACK_LIMIT`] frames and answers with
@@ -44,7 +44,8 @@
 //! `startup.rs`.
 //!
 //! The Memory pane's reads ([`Cmd::ReadMemory`], [`Cmd::MemoryOf`]) are in `memory.rs`; the
-//! picker's list ([`Cmd::Listing`]) is in `listing.rs`.
+//! picker's list ([`Cmd::Listing`]) is in `listing.rs`; watchpoint edits
+//! ([`Cmd::SetWatchpoint`], [`Cmd::DeleteWatchpoint`]) are in `watchpoints.rs`.
 //!
 //! `:` lines ([`Cmd::RunCommand`]) run through the REPL's command registry here
 //! (`commands.rs`); their text becomes [`Update::Console`].
@@ -58,6 +59,7 @@ mod commands;
 mod listing;
 mod memory;
 mod startup;
+mod watchpoints;
 
 use std::collections::HashMap;
 use std::io;
@@ -384,6 +386,7 @@ impl Serve
             }
         }
         let breakpoints = controller.breakpoints()?;
+        let watchpoints = controller.watchpoints().unwrap_or_default();
         let break_on_panic = controller.break_on_panic()?;
         let (infos, _) = controller.thread_infos().unwrap_or_default();
         let threads = infos.iter().map(|info| info.thread).collect();
@@ -410,6 +413,7 @@ impl Serve
             selected_frame,
             nodes,
             breakpoints,
+            watchpoints,
             break_on_panic,
             threads,
             thread_names,
@@ -483,6 +487,8 @@ impl Serve
             Cmd::RunCommand(line) => self.run_command(&line),
             Cmd::Relaunch => self.relaunch(),
             Cmd::SelectFrame(index) => self.select_frame(index),
+            Cmd::SetWatchpoint(path) => watchpoints::set(controller, &path),
+            Cmd::DeleteWatchpoint(id) => watchpoints::delete(controller, id),
             Cmd::SetWatches(watches) => {
                 self.watches = watches;
                 self.watches_update().into_iter().collect()
@@ -567,6 +573,8 @@ impl Serve
             | Cmd::Relaunch
             | Cmd::SelectFrame(_)
             | Cmd::SetWatches(_)
+            | Cmd::SetWatchpoint(_)
+            | Cmd::DeleteWatchpoint(_)
             | Cmd::ToggleBreakpoint { .. }
             | Cmd::CodeLines { .. }
             | Cmd::RunCommand(_) => None,

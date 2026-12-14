@@ -812,6 +812,7 @@ impl AppState
             Update::Stack { .. } => &[Stack],
             Update::ThreadFrames { .. } => &[Threads],
             Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
+            Update::Watchpoints(_) => &[Breakpoints],
             Update::Program(_) => &[Breakpoints, Source, PaneId::Images],
             Update::Output(_) | Update::OutputDropped { .. } | Update::Log(_) => &[Output],
             Update::Console(_) => &[Console],
@@ -872,6 +873,10 @@ impl AppState
             }
             Update::Breakpoints(breakpoints) => {
                 self.model.breakpoints = breakpoints;
+                true
+            }
+            Update::Watchpoints(watchpoints) => {
+                self.model.watchpoints = watchpoints;
                 true
             }
             Update::BreakpointChanged(breakpoint) => {

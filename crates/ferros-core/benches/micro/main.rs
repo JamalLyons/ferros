@@ -12,15 +12,16 @@ use std::sync::{Arc, LazyLock};
 
 use divan::{Bencher, black_box};
 use ferros_core::arch::{self, Arch};
-use ferros_core::backend::mock::arm64_registers;
+use ferros_core::backend::mock::{MockBackend, arm64_registers};
 use ferros_core::error::DebuggerError;
 use ferros_core::objfile::ByteOrder;
-use ferros_core::objfile::mock::MockObjectFormat;
+use ferros_core::objfile::mock::{MockObjectFormat, MockObjectImage};
 use ferros_core::runtime::MemoryAccess;
-use ferros_core::symbols::{BinaryImage, ImageDescriptor, SymbolCache};
-use ferros_core::test_util::{StackUnwinder, TypeId, TypeTable, ValueFormatter, ValueView};
+use ferros_core::symbols::{BinaryImage, ImageDescriptor, SourceLookupError, SymbolCache};
+use ferros_core::test_util::{DieOffset, StackUnwinder, TypeId, TypeTable, ValueFormatter, ValueView};
 use ferros_core::types::{Address, Architecture, Registers, ThreadId};
 use ferros_core::values::FormatOptions;
+use ferros_core::{BuildIdentity, ChildKind, ImageRole, LaunchSpec, LoadedImage, Session};
 
 mod sample;
 
@@ -88,6 +89,18 @@ mod dwarf
         });
     }
 
+    /// First function lookup on a fresh image: builds `FunctionIndex` without touching
+    /// the line index (an unknown name returns before `line_index` is built).
+    #[divan::bench]
+    fn function_index_build(bencher: Bencher<'_, '_>)
+    {
+        bencher.with_inputs(cold_image).bench_local_values(|(cache, image)| {
+            let result = image.function_addresses("bench::nonexistent");
+            debug_assert!(matches!(result, Err(SourceLookupError::UnknownFunction { .. })));
+            black_box((result, cache))
+        });
+    }
+
     /// First line lookup on a fresh image: builds the function and line indexes.
     #[divan::bench]
     fn line_index_build(bencher: Bencher<'_, '_>)
@@ -135,6 +148,28 @@ mod line_lookup
     {
         let image = &WARM.1;
         let pcs = pcs();
+        bencher.counter(pcs.len()).bench(|| {
+            for &pc in &pcs {
+                black_box(image.statement_at_address(black_box(pc)).expect("lookup"));
+            }
+        });
+    }
+
+    /// `statement_at_address` over a large multi-function `LineSequence` (all
+    /// `FUNCTIONS_PER_UNIT` functions of `LARGE_SEQ_UNIT` in one sequence).
+    #[divan::bench]
+    fn statement_at_address_large_seq(bencher: Bencher<'_, '_>)
+    {
+        let image = &WARM.1;
+        let pcs: Vec<Address> = (0..sample::FUNCTIONS_PER_UNIT)
+            .map(|function| {
+                let row = (function * 7) % sample::LARGE_SEQ_ROWS_PER_FUNCTION;
+                Address::new(sample::runtime_function(sample::LARGE_SEQ_UNIT, function) + row * 4)
+            })
+            .collect();
+        for &pc in &pcs {
+            assert!(image.statement_at_address(pc).expect("lookup").is_some(), "statement at {pc}");
+        }
         bencher.counter(pcs.len()).bench(|| {
             for &pc in &pcs {
                 black_box(image.statement_at_address(black_box(pc)).expect("lookup"));
@@ -297,5 +332,90 @@ mod values
         let text = format(ty, &bytes);
         assert!(text.contains("x: 15"), "{text}");
         bencher.bench(|| black_box(format(ty, black_box(&bytes))));
+    }
+
+    /// `TypeTable::type_at` on already-resolved `DieOffset`s.
+    #[divan::bench]
+    fn type_at_warm(bencher: Bencher<'_, '_>)
+    {
+        let table = types();
+        let names = [
+            "i64",
+            "u32",
+            "u8",
+            "usize",
+            "bench::Point",
+            "bench::Color",
+            "bench::Segment",
+            "[bench::Point; 16]",
+            "alloc::raw_vec::RawVec<bench::Point>",
+            "alloc::vec::Vec<bench::Point>",
+        ];
+        let dies: Vec<DieOffset> = names
+            .iter()
+            .map(|name| {
+                let id = type_named(name);
+                let die = table.get(id).expect("resolved type").die;
+                assert_eq!(table.type_at(die), Some(id));
+                die
+            })
+            .collect();
+        bencher.counter(dies.len()).bench(|| {
+            for &die in &dies {
+                black_box(table.type_at(black_box(die)));
+            }
+        });
+    }
+
+    /// Value-tree expansion (`tree::page` + `tree::describe`) over a `Vec` of structs.
+    #[divan::bench]
+    fn expand_vec(bencher: Bencher<'_, '_>)
+    {
+        const VEC_LEN: usize = 64;
+        let mut header = Vec::with_capacity(24);
+        header.extend_from_slice(&DATA.to_le_bytes());
+        header.extend_from_slice(&(VEC_LEN as u64).to_le_bytes());
+        header.extend_from_slice(&(VEC_LEN as u64).to_le_bytes());
+
+        let obj_image = MockObjectImage::new(
+            sample::runtime_function(0, 0)..sample::runtime_function(0, 1),
+            sample::LOAD_ADDRESS + 0x100,
+            sample::LOAD_ADDRESS + 0x200,
+        )
+        .with_mapping(sample::FILE_BASE, sample::SEGMENT_SIZE);
+        let mut regs = arm64_registers();
+        regs.pc = Address::new(sample::runtime_function(0, 0));
+        let mock = MockBackend::new()
+            .with_thread(ThreadId::new(1), regs)
+            .with_image(LoadedImage {
+                path: SAMPLE.clone(),
+                load_address: Address::new(sample::LOAD_ADDRESS),
+                build_id: BuildIdentity::Unknown,
+                role: ImageRole::MainExecutable,
+            })
+            .with_region(Address::new(sample::LOAD_ADDRESS), "r--", obj_image.header_bytes())
+            .with_region(Address::new(sample::RUNTIME_STATIC_POINTS_VEC), "rw-", header)
+            .with_region(Address::new(DATA), "rw-", points(VEC_LEN as i64));
+
+        let mut session = Session::new(Box::new(mock), MockObjectFormat::shared());
+        session
+            .launch(&LaunchSpec::new(SAMPLE.to_string_lossy().into_owned()))
+            .expect("launch");
+        let node = session
+            .static_node("bench::POINTS_VEC", FormatOptions::default())
+            .expect("static_node")
+            .expect("bench::POINTS_VEC");
+        let children = node.children.expect("vec children");
+        assert_eq!(children.kind, ChildKind::Elements);
+        assert_eq!(children.count, VEC_LEN as u64);
+        let expanded = session.expand_value(children.handle, 0, VEC_LEN).expect("expand");
+        assert_eq!(expanded.len(), VEC_LEN);
+        assert_eq!(expanded[0].name, "[0]");
+        assert_eq!(expanded[0].summary, "bench::Point { x: 0, y: 0 }");
+        assert_eq!(expanded[VEC_LEN - 1].name, format!("[{}]", VEC_LEN - 1));
+
+        bencher
+            .counter(VEC_LEN)
+            .bench_local(|| black_box(session.expand_value(black_box(children.handle), 0, VEC_LEN).expect("expand")));
     }
 }

@@ -23,7 +23,7 @@
 //! test panic),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
-//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `config.rs` (the `[tui]` tables of `config.toml`), `keymap.rs` (global keys), `actions/run.rs` (run control: `c n s f i r q`), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `modal.rs` (the lost-program modal), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
+//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `config.rs` (the `[tui]` tables of `config.toml`), `keymap.rs` (global keys), `launcher.rs` (`ferros tui` launch dialog and attach process picker), `actions/run.rs` (run control: `c n s f i r q`), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `modal.rs` (the lost-program modal), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
 //! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).
 
 #![allow(
@@ -43,6 +43,7 @@ mod help;
 mod history;
 pub mod input;
 mod keymap;
+pub mod launcher;
 mod layout;
 mod modal;
 mod mouse;
@@ -123,6 +124,19 @@ pub struct Settings
 /// keys and history. Returns `true` when nothing failed.
 pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, settings: Settings) -> bool
 {
+    run_inner(debugger, started, startup, settings, None)
+}
+
+/// Run the TUI over a started `debugger` reusing an already-entered [`Tui`] (for example
+/// handed off from [`launcher::run`] without leaving the alternate screen).
+pub fn run_on(debugger: Debugger, started: &str, startup: Vec<String>, settings: Settings, tui: Tui) -> bool
+{
+    run_inner(debugger, started, startup, settings, Some(tui))
+}
+
+fn run_inner(debugger: Debugger, started: &str, startup: Vec<String>, settings: Settings, existing_tui: Option<Tui>)
+-> bool
+{
     let theme = Theme::choose(settings.color, None);
     let glyphs = Glyphs::choose(settings.ascii, None);
     // crossterm reads `NO_COLOR` on its own; make it follow the theme instead, so
@@ -132,6 +146,9 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, settings: Se
     let driver = match Driver::spawn_with(debugger, tx.clone(), startup) {
         Ok(driver) => driver,
         Err(error) => {
+            if let Some(mut tui) = existing_tui {
+                let _ = tui.restore();
+            }
             eprintln!("error: cannot start the TUI driver: {error}");
             return false;
         }
@@ -143,6 +160,7 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, settings: Se
     let loader_errors = !settings.errors.is_empty();
     if let Some(error) = app.load_config(settings.config, &settings.section, settings.errors)
         && !loader_errors
+        && existing_tui.is_none()
     {
         // Key conflicts, found only here. Printed before the screen opens, so it is still
         // there after the TUI closes; the CLI printed the loader's errors already.
@@ -150,7 +168,7 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, settings: Se
     }
     // The terminal may be gone (its window closed): a failed write here must not panic, as
     // `println!` would, so every line below ignores its error.
-    let mut ok = match ui(tx, &rx, &driver, app) {
+    let mut ok = match ui(tx, &rx, &driver, app, existing_tui) {
         Ok(()) => true,
         Err(error) => {
             let _ = writeln!(io::stderr(), "error: terminal UI: {error}");
@@ -173,13 +191,25 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, settings: Se
 }
 
 /// Own the terminal and run the UI loop; the terminal is restored on return.
-fn ui(tx: mpsc::Sender<Msg>, rx: &Receiver<Msg>, driver: &Driver, mut app: AppState) -> io::Result<()>
+fn ui(
+    tx: mpsc::Sender<Msg>,
+    rx: &Receiver<Msg>,
+    driver: &Driver,
+    mut app: AppState,
+    existing_tui: Option<Tui>,
+) -> io::Result<()>
 {
     let signal_tx = tx.clone();
     let _signals = platform::watch_tui_signals(move |signal| {
         let _ = signal_tx.send(Msg::Signal(signal));
     })?;
-    let mut tui = Tui::enter(app.mouse)?;
+    let mut tui = match existing_tui {
+        Some(mut tui) => {
+            tui.set_mouse(app.mouse)?;
+            tui
+        }
+        None => Tui::enter(app.mouse)?,
+    };
     let mut input = Input {
         thread: InputThread::spawn(tx.clone())?,
         tx,

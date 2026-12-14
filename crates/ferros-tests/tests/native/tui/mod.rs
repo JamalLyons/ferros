@@ -10,6 +10,7 @@ mod default_on;
 mod exit;
 mod gutter;
 mod images;
+mod launcher;
 mod look;
 mod memory;
 mod mouse;

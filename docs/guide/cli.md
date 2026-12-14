@@ -18,6 +18,7 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 | --- | --- |
 | `ferros launch [options] <PROGRAM> [-- <ARGS>...]` | Launch a program, stopped at its entry, and debug it |
 | `ferros attach [options] <PID>` | Attach to a running process by PID and debug it |
+| `ferros tui [options]` | Open the terminal UI launcher to pick a binary to launch or a running process to attach to |
 | `ferros dap [options]` | Serve the Debug Adapter Protocol for an editor or IDE |
 | `ferros rpc launch [options] <PROGRAM> [-- <ARGS>...]` | Launch a program, stopped at its entry; its stdout and stderr become `event/output` notifications |
 | `ferros rpc attach <PID>` | Attach to a running process by PID |
@@ -46,13 +47,13 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | Flag | Subcommands | Meaning |
 | --- | --- | --- |
 | `--batch <FILE>` | `launch`, `attach` | Run the commands in FILE (one per line; `#` starts a comment), then end the session |
-| `--command <CMD>`, `-c <CMD>` | `launch`, `attach` | Run CMD (repeatable; runs after --batch), then end the session. With --tui, run each CMD before the first stop is shown and keep the session open; without it, the TUI does not open |
+| `--command <CMD>`, `-c <CMD>` | `launch`, `attach`, `tui` | Run CMD (repeatable; runs after --batch), then end the session. With --tui, run each CMD before the first stop is shown and keep the session open; without it, the TUI does not open |
 | `--json` | `launch`, `attach` | Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or --command, read one JSON request per line on stdin, served while the program runs. On launch it also turns on output capture |
 | `--tui` | `launch`, `attach` | Open the terminal UI, the default when stdin and stdout are both a terminal and no --batch, --command, --json, --terminal or --no-tui is given (config `default_ui = "repl"` turns that default off). Needs a terminal on stdin and stdout. On launch it also turns on output capture, and the program's stdin is /dev/null unless --stdin FILE is passed. --command lines run first |
 | `--no-tui` | `launch`, `attach` | Use the line REPL instead of the terminal UI on an interactive terminal |
-| `--color <WHEN>` | `launch`, `attach` | In the TUI: when to use color [default: auto]. `auto` uses color unless `NO_COLOR` is set and non-empty; bold, reverse and glyphs carry the meaning without it. Overrides `NO_COLOR` and config `tui.color` |
-| `--ascii` | `launch`, `attach` | In the TUI: draw ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing (also `FERROS_ASCII=1` and config `tui.ascii`) |
-| `--no-mouse` | `launch`, `attach` | In the TUI: start with mouse capture off, so the terminal selects text as usual (the mouse is on by default; every mouse action also has a key; `:mouse on` turns it on). Overrides config `tui.mouse` |
+| `--color <WHEN>` | `launch`, `attach`, `tui` | In the TUI: when to use color [default: auto]. `auto` uses color unless `NO_COLOR` is set and non-empty; bold, reverse and glyphs carry the meaning without it. Overrides `NO_COLOR` and config `tui.color` |
+| `--ascii` | `launch`, `attach`, `tui` | In the TUI: draw ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing (also `FERROS_ASCII=1` and config `tui.ascii`) |
+| `--no-mouse` | `launch`, `attach`, `tui` | In the TUI: start with mouse capture off, so the terminal selects text as usual (the mouse is on by default; every mouse action also has a key; `:mouse on` turns it on). Overrides config `tui.mouse` |
 | `--stdin <FILE>` | `launch`, `rpc launch` | Feed FILE to the program's stdin. Terminal reads otherwise stop the background program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless `--stdin FILE` is passed; plain batch stdin is inherited |
 | `--terminal` | `launch` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui; keeps the line REPL (config `launch.terminal` does this whenever the line REPL runs on a terminal) |
 | `--no-terminal` | `launch` | Keep the terminal from the program even when config `launch.terminal` is true |

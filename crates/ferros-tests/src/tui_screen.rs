@@ -247,6 +247,23 @@ impl TuiScreen
         Self::spawn(tag, &args, Stdout::Terminal, &[])
     }
 
+    /// Start `ferros tui <extra_args>` on a new pty with `env` set.
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn tui_launcher(tag: &Tag, extra_args: &[&str], env: &[(&str, &str)]) -> Self
+    {
+        let mut args = vec!["tui".to_owned()];
+        args.extend(extra_args.iter().map(|arg| (*arg).to_owned()));
+        let env: Vec<(String, String)> = env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        Self::spawn(tag, &args, Stdout::Terminal, &env)
+    }
+
     /// Start `ferros <args> <fixture> -- <tag>` on a new pty with `env` set, for a test of
     /// what `ferros` opens without `--tui` (`&["launch"]`, `&["launch", "--no-tui"]`).
     ///

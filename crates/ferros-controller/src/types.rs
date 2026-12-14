@@ -31,7 +31,7 @@ use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
 };
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
-use ferros_core::{FunctionSymbol, SourceFile, Symbolication};
+use ferros_core::{DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication};
 
 #[cfg(doc)]
 use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD, Requester};
@@ -654,6 +654,16 @@ pub enum Request
         /// Bytes to read.
         len: usize,
     },
+    /// Decode `count` instructions at `address` with their symbols and source lines
+    /// ([`Session::disassemble`]); breakpoint traps show the original instruction.
+    /// Answered with [`Response::Instructions`].
+    Disassemble
+    {
+        /// First instruction.
+        address: Address,
+        /// Instructions to decode, at most [`MAX_DISASSEMBLY`](crate::MAX_DISASSEMBLY).
+        count: usize,
+    },
     /// Write bytes at an address ([`Session::write_memory`]). Answered with
     /// [`Response::Done`].
     WriteMemory
@@ -1005,6 +1015,8 @@ pub enum Response
     Registers(Registers),
     /// Bytes read from memory.
     Memory(Vec<u8>),
+    /// Instructions a [`Request::Disassemble`] decoded, in address order.
+    Instructions(Vec<DisassembledInstruction>),
     /// The target's mapped memory regions.
     MemoryRegions(Vec<MemoryRegion>),
     /// Whether source steps keep every other thread suspended.

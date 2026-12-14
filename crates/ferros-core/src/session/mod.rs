@@ -34,7 +34,7 @@
 //! | `threads`, `select_thread`, registers, memory, regions     | `NotAttached`       | yes                 | `NotStopped`   |
 //! | `set_breakpoint` (source), `delete_breakpoint`, `enable_breakpoint`, `disable_breakpoint` | yes | yes | `NotStopped` |
 //! | `set_breakpoint` (address)                                 | `NotAttached`       | yes                 | `NotStopped`   |
-//! | `stack_trace`, `symbolicate`, `images`                     | `NotAttached`       | yes                 | `NotStopped`   |
+//! | `stack_trace`, `symbolicate`, `images`, `disassemble`      | `NotAttached`       | yes                 | `NotStopped`   |
 //! | `select_frame`, `selected_stack_frame`                     | `NotAttached`       | yes                 | `NotStopped`   |
 //! | `wait(Some(timeout))`                                      | `NotAttached`       | yes (drains events) | yes            |
 //! | `wait(None)`                                               | `NotAttached`       | pending event, else `NotRunning` | yes |
@@ -78,6 +78,7 @@
 
 mod breakpoints;
 mod conditions;
+mod disassemble;
 mod exits;
 mod frames;
 mod image_loads;
@@ -105,6 +106,7 @@ use std::time::{Duration, Instant};
 
 pub use self::breakpoints::{BreakpointHit, HitCondition, LogicalBreakpoint, LogicalBreakpointId};
 pub use self::conditions::LogpointMessage;
+pub use self::disassemble::{DisassembledInstruction, MAX_DISASSEMBLY};
 pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
 pub use self::thread_stops::ThreadStopReason;
 pub use self::watchpoints::{Watchpoint, WatchpointHit, WatchpointId};

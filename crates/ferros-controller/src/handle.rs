@@ -27,7 +27,7 @@ use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
 };
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
-use ferros_core::{FunctionSymbol, SourceFile, Symbolication};
+use ferros_core::{DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication};
 
 use crate::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NamedThread, NodeEvaluation,
@@ -1001,6 +1001,19 @@ impl Requester
     {
         match self.request(Request::ReadMemory { address, len })? {
             Response::Memory(bytes) => Ok(bytes),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// `count` instructions decoded at `address` ([`Request::Disassemble`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn disassemble(&self, address: Address, count: usize) -> Result<Vec<DisassembledInstruction>>
+    {
+        match self.request(Request::Disassemble { address, count })? {
+            Response::Instructions(instructions) => Ok(instructions),
             other => Err(unexpected(&other)),
         }
     }

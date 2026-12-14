@@ -319,6 +319,21 @@ impl Session
         }
         // Reads the table and the index, as naming the frame will.
         self.listed_symbol_table_name(pc, SymbolMatch::Containing).0??;
+        self.listed_function_start(pc)
+    }
+
+    /// The symbol-table name of the function containing `pc` in a listed image, and the
+    /// address that function starts at: what `symbol + offset` is written from.
+    pub(super) fn symbol_table_function(&mut self, pc: Address) -> Option<(SymbolName, Address)>
+    {
+        let name = self.listed_symbol_table_name(pc, SymbolMatch::Containing).0??;
+        Some((name, self.listed_function_start(pc)?))
+    }
+
+    /// The start of the symbol-table function containing `pc`, from the listed image
+    /// whose table and index a lookup already read.
+    fn listed_function_start(&self, pc: Address) -> Option<Address>
+    {
         let entry = self
             .loaded_images
             .iter()

@@ -162,9 +162,9 @@ pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointSt
 // Re-export commonly used types
 pub use error::{DebuggerError, Result};
 pub use session::{
-    BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, HitCondition, LogicalBreakpoint,
-    LogicalBreakpointId, LogpointMessage, ProcessOwnership, ResolvedLocation, SIGKILL, Session, SessionState,
-    SourcePosition, ThreadStopReason, Watchpoint, WatchpointHit, WatchpointId,
+    BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, DisassembledInstruction, HitCondition,
+    LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY, ProcessOwnership, ResolvedLocation, SIGKILL,
+    Session, SessionState, SourcePosition, ThreadStopReason, Watchpoint, WatchpointHit, WatchpointId,
 };
 pub use symbols::{FunctionSymbol, SourceFile, SymbolCache, SymbolFrame, Symbolication};
 pub use types::{

@@ -19,9 +19,11 @@ impl ferros_core::arch::Arch for ferros_core::arch::Arm64
 pub fn ferros_core::arch::Arm64::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::arch::Arm64::call_return_address(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::Address>
 pub fn ferros_core::arch::Arm64::callee_saved_register_mask(&self) -> u32
+pub fn ferros_core::arch::Arm64::decode_instruction(&self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<ferros_core::arch::DecodedInstruction>
 pub fn ferros_core::arch::Arm64::fp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::is_trap_instruction(&self, &[u8]) -> bool
 pub fn ferros_core::arch::Arm64::link_register(&self, &ferros_core::Registers) -> core::option::Option<ferros_core::Address>
+pub fn ferros_core::arch::Arm64::max_instruction_length(&self) -> usize
 pub fn ferros_core::arch::Arm64::pc(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::pc_after_trap(&self, ferros_core::Address) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::set_fp(&self, &mut ferros_core::Registers, ferros_core::Address)
@@ -32,6 +34,13 @@ pub fn ferros_core::arch::Arm64::sp(&self, &ferros_core::Registers) -> ferros_co
 pub fn ferros_core::arch::Arm64::strip_pointer_auth(&self, ferros_core::Address) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::trap_instruction(&self) -> &'static [u8]
 pub fn ferros_core::arch::Arm64::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
+#[non_exhaustive] pub struct ferros_core::arch::DecodedInstruction
+pub ferros_core::arch::DecodedInstruction::branch_target: core::option::Option<ferros_core::Address>
+pub ferros_core::arch::DecodedInstruction::length: usize
+pub ferros_core::arch::DecodedInstruction::mnemonic: alloc::string::String
+pub ferros_core::arch::DecodedInstruction::operands: alloc::string::String
+impl ferros_core::arch::DecodedInstruction
+pub fn ferros_core::arch::DecodedInstruction::new(usize, alloc::string::String, alloc::string::String, core::option::Option<ferros_core::Address>) -> Self
 pub struct ferros_core::arch::X86_64
 impl ferros_core::arch::X86_64
 pub const ferros_core::arch::X86_64::TRAP_INSTRUCTION: [u8; 1]
@@ -40,9 +49,11 @@ pub trait ferros_core::arch::Arch: core::marker::Send + core::marker::Sync + cor
 pub fn ferros_core::arch::Arch::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::arch::Arch::call_return_address(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::Address>
 pub fn ferros_core::arch::Arch::callee_saved_register_mask(&self) -> u32
+pub fn ferros_core::arch::Arch::decode_instruction(&self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<ferros_core::arch::DecodedInstruction>
 pub fn ferros_core::arch::Arch::fp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arch::is_trap_instruction(&self, &[u8]) -> bool
 pub fn ferros_core::arch::Arch::link_register(&self, &ferros_core::Registers) -> core::option::Option<ferros_core::Address>
+pub fn ferros_core::arch::Arch::max_instruction_length(&self) -> usize
 pub fn ferros_core::arch::Arch::pc(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arch::pc_after_trap(&self, ferros_core::Address) -> ferros_core::Address
 pub fn ferros_core::arch::Arch::set_fp(&self, &mut ferros_core::Registers, ferros_core::Address)
@@ -57,9 +68,11 @@ impl ferros_core::arch::Arch for ferros_core::arch::Arm64
 pub fn ferros_core::arch::Arm64::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::arch::Arm64::call_return_address(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::Address>
 pub fn ferros_core::arch::Arm64::callee_saved_register_mask(&self) -> u32
+pub fn ferros_core::arch::Arm64::decode_instruction(&self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<ferros_core::arch::DecodedInstruction>
 pub fn ferros_core::arch::Arm64::fp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::is_trap_instruction(&self, &[u8]) -> bool
 pub fn ferros_core::arch::Arm64::link_register(&self, &ferros_core::Registers) -> core::option::Option<ferros_core::Address>
+pub fn ferros_core::arch::Arm64::max_instruction_length(&self) -> usize
 pub fn ferros_core::arch::Arm64::pc(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::pc_after_trap(&self, ferros_core::Address) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::set_fp(&self, &mut ferros_core::Registers, ferros_core::Address)
@@ -532,6 +545,15 @@ pub struct ferros_core::session::BreakpointSite
 pub ferros_core::session::BreakpointSite::address: ferros_core::Address
 pub ferros_core::session::BreakpointSite::image: core::option::Option<std::path::PathBuf>
 pub ferros_core::session::BreakpointSite::position: ferros_core::SourcePosition
+#[non_exhaustive] pub struct ferros_core::session::DisassembledInstruction
+pub ferros_core::session::DisassembledInstruction::address: ferros_core::Address
+pub ferros_core::session::DisassembledInstruction::branch_target: core::option::Option<ferros_core::Address>
+pub ferros_core::session::DisassembledInstruction::bytes: alloc::vec::Vec<u8>
+pub ferros_core::session::DisassembledInstruction::location: core::option::Option<ferros_core::SourceLocation>
+pub ferros_core::session::DisassembledInstruction::mnemonic: alloc::string::String
+pub ferros_core::session::DisassembledInstruction::operands: alloc::string::String
+pub ferros_core::session::DisassembledInstruction::symbol: core::option::Option<ferros_core::SymbolName>
+pub ferros_core::session::DisassembledInstruction::symbol_offset: core::option::Option<u64>
 pub struct ferros_core::session::LogicalBreakpoint
 pub ferros_core::session::LogicalBreakpoint::condition: core::option::Option<ferros_core::ValueCondition>
 pub ferros_core::session::LogicalBreakpoint::enabled: bool
@@ -615,6 +637,8 @@ pub fn ferros_core::session::Session::delete_watchpoint(&mut self, ferros_core::
 pub fn ferros_core::session::Session::set_watchpoint(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::WatchAccess) -> ferros_core::error::Result<ferros_core::WatchpointId>
 pub fn ferros_core::session::Session::watchpoint_hit(&mut self, ferros_core::FormatOptions) -> core::option::Option<ferros_core::WatchpointHit>
 pub fn ferros_core::session::Session::watchpoints(&self) -> alloc::vec::Vec<ferros_core::Watchpoint>
+impl ferros_core::session::Session
+pub fn ferros_core::session::Session::disassemble(&mut self, ferros_core::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::DisassembledInstruction>>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ValueNode>>
 pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::ValueNode, ferros_core::PathError>
@@ -707,6 +731,7 @@ pub const fn ferros_core::WatchpointId::raw(self) -> u64
 impl core::fmt::Display for ferros_core::WatchpointId
 pub fn ferros_core::WatchpointId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub const ferros_core::session::DROP_STOP_TIMEOUT: core::time::Duration
+pub const ferros_core::session::MAX_DISASSEMBLY: usize
 pub const ferros_core::session::SIGKILL: i32
 pub const ferros_core::session::STEP_OVER_TIMEOUT: core::time::Duration
 pub mod ferros_core::spi
@@ -714,9 +739,11 @@ pub trait ferros_core::spi::Arch: core::marker::Send + core::marker::Sync + core
 pub fn ferros_core::spi::Arch::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::spi::Arch::call_return_address(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::Address>
 pub fn ferros_core::spi::Arch::callee_saved_register_mask(&self) -> u32
+pub fn ferros_core::spi::Arch::decode_instruction(&self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<ferros_core::arch::DecodedInstruction>
 pub fn ferros_core::spi::Arch::fp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::spi::Arch::is_trap_instruction(&self, &[u8]) -> bool
 pub fn ferros_core::spi::Arch::link_register(&self, &ferros_core::Registers) -> core::option::Option<ferros_core::Address>
+pub fn ferros_core::spi::Arch::max_instruction_length(&self) -> usize
 pub fn ferros_core::spi::Arch::pc(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::spi::Arch::pc_after_trap(&self, ferros_core::Address) -> ferros_core::Address
 pub fn ferros_core::spi::Arch::set_fp(&self, &mut ferros_core::Registers, ferros_core::Address)
@@ -731,9 +758,11 @@ impl ferros_core::arch::Arch for ferros_core::arch::Arm64
 pub fn ferros_core::arch::Arm64::architecture(&self) -> ferros_core::Architecture
 pub fn ferros_core::arch::Arm64::call_return_address(&self, ferros_core::Address, &[u8]) -> core::option::Option<ferros_core::Address>
 pub fn ferros_core::arch::Arm64::callee_saved_register_mask(&self) -> u32
+pub fn ferros_core::arch::Arm64::decode_instruction(&self, ferros_core::Address, &[u8]) -> ferros_core::BackendResult<ferros_core::arch::DecodedInstruction>
 pub fn ferros_core::arch::Arm64::fp(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::is_trap_instruction(&self, &[u8]) -> bool
 pub fn ferros_core::arch::Arm64::link_register(&self, &ferros_core::Registers) -> core::option::Option<ferros_core::Address>
+pub fn ferros_core::arch::Arm64::max_instruction_length(&self) -> usize
 pub fn ferros_core::arch::Arm64::pc(&self, &ferros_core::Registers) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::pc_after_trap(&self, ferros_core::Address) -> ferros_core::Address
 pub fn ferros_core::arch::Arm64::set_fp(&self, &mut ferros_core::Registers, ferros_core::Address)
@@ -1624,6 +1653,15 @@ pub struct ferros_core::CapturedStream
 pub ferros_core::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::StreamProbe>>
 pub ferros_core::CapturedStream::reader: alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>
 pub ferros_core::CapturedStream::spec: ferros_core::StdioSpec
+#[non_exhaustive] pub struct ferros_core::DisassembledInstruction
+pub ferros_core::DisassembledInstruction::address: ferros_core::Address
+pub ferros_core::DisassembledInstruction::branch_target: core::option::Option<ferros_core::Address>
+pub ferros_core::DisassembledInstruction::bytes: alloc::vec::Vec<u8>
+pub ferros_core::DisassembledInstruction::location: core::option::Option<ferros_core::SourceLocation>
+pub ferros_core::DisassembledInstruction::mnemonic: alloc::string::String
+pub ferros_core::DisassembledInstruction::operands: alloc::string::String
+pub ferros_core::DisassembledInstruction::symbol: core::option::Option<ferros_core::SymbolName>
+pub ferros_core::DisassembledInstruction::symbol_offset: core::option::Option<u64>
 pub struct ferros_core::Environment
 pub ferros_core::Environment::inherit: bool
 pub ferros_core::Environment::vars: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
@@ -1879,6 +1917,8 @@ pub fn ferros_core::session::Session::set_watchpoint(&mut self, &ferros_core::Va
 pub fn ferros_core::session::Session::watchpoint_hit(&mut self, ferros_core::FormatOptions) -> core::option::Option<ferros_core::WatchpointHit>
 pub fn ferros_core::session::Session::watchpoints(&self) -> alloc::vec::Vec<ferros_core::Watchpoint>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::disassemble(&mut self, ferros_core::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::DisassembledInstruction>>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::expand_value(&mut self, ferros_core::ValueHandle, u64, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::ValueNode>>
 pub fn ferros_core::session::Session::path_node(&mut self, &ferros_core::Variable, &ferros_core::Path, ferros_core::FormatOptions) -> core::result::Result<ferros_core::ValueNode, ferros_core::PathError>
 pub fn ferros_core::session::Session::static_node(&mut self, &str, ferros_core::FormatOptions) -> ferros_core::error::Result<core::option::Option<ferros_core::ValueNode>>
@@ -2079,6 +2119,7 @@ pub const fn ferros_core::WatchpointId::raw(self) -> u64
 impl core::fmt::Display for ferros_core::WatchpointId
 pub fn ferros_core::WatchpointId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub const ferros_core::DROP_STOP_TIMEOUT: core::time::Duration
+pub const ferros_core::MAX_DISASSEMBLY: usize
 pub const ferros_core::MAX_PAGE: usize
 pub const ferros_core::SIGKILL: i32
 pub type ferros_core::BackendResult<T> = core::result::Result<T, ferros_core::BackendError>

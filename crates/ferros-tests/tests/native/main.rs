@@ -22,6 +22,7 @@ mod dap_inspect;
 mod dap_panics;
 mod dap_zed;
 mod debuginfo;
+mod disassemble;
 mod dlopen_breakpoints;
 mod error_codes;
 mod exit_watcher;

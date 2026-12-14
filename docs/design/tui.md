@@ -605,7 +605,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 
 | Feature | Readiness |
 |---|---|
-| Disassembly pane and instruction stepping view | **engine**: no disassembler in the workspace today |
+| Disassembly pane and instruction stepping view | **engine done**: `Request::Disassemble` (#866, decoder per ADR 0003); REPL/JSON (#867) and the TUI pane (#868) to come |
 | Interactive program stdin through a pty | **done**: `launch --tui --stdin tty`, typed from the Output pane's input mode (#870) over `ferros_macos::PtyCapture` and `Requester::write_input` (#869); the pty is the program's controlling terminal (#978) |
 | `ferros tui` with a launch dialog and process picker for attach | **platform**: process listing |
 | Watchpoints | done (#874: `W` on a Variables row sets a write watchpoint over `Request::SetWatchpoint` (#873); the Breakpoints pane lists it with `◉` and `x` deletes it; the status bar shows `watchpoint N: <path> old -> new`) |

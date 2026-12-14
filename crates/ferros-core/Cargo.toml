@@ -19,6 +19,7 @@ record = ["dep:serde", "dep:serde_json"]
 test-util = ["record"]
 
 [dependencies]
+exarmo-aarch64 = "=0.4.0"
 gimli = "=0.32.3"
 once_cell = "1.19"
 rustc-demangle = "0.1"

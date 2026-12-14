@@ -1,6 +1,6 @@
 //! 64-bit ARM (AArch64).
 
-use super::{Arch, UndefinedReturnAddress};
+use super::{Arch, DecodedInstruction, UndefinedReturnAddress};
 use crate::error::backend::{BackendError, BackendResult};
 use crate::types::{Address, Architecture, Registers};
 
@@ -62,6 +62,9 @@ impl Arm64
 
     /// 47-bit user address space, the configuration used on Apple Silicon.
     pub const DEFAULT_ADDRESSABLE_BITS: u8 = 47;
+
+    /// Length in bytes of every A64 instruction.
+    pub(crate) const INSTRUCTION_LENGTH: usize = 4;
 
     /// `BRK #0` (0xD4200000), little-endian.
     pub const TRAP_INSTRUCTION: [u8; 4] = [0x00, 0x00, 0x20, 0xD4];
@@ -242,6 +245,82 @@ impl Arch for Arm64
         }
         let mask = (1u64 << self.addressable_bits) - 1;
         Address::new(address.value() & mask)
+    }
+
+    fn max_instruction_length(&self) -> usize
+    {
+        Self::INSTRUCTION_LENGTH
+    }
+
+    fn decode_instruction(&self, address: Address, bytes: &[u8]) -> BackendResult<DecodedInstruction>
+    {
+        let Some(word) = bytes.first_chunk::<{ Self::INSTRUCTION_LENGTH }>() else {
+            return Err(BackendError::InvalidState(format!(
+                "{} bytes at {address} are less than one arm64 instruction",
+                bytes.len()
+            )));
+        };
+        let word = u32::from_le_bytes(*word);
+        let Ok(instruction) = exarmo_aarch64::decode_word(word) else {
+            return Ok(DecodedInstruction::new(
+                Self::INSTRUCTION_LENGTH,
+                ".inst".to_owned(),
+                format!("{word:#010x}"),
+                None,
+            ));
+        };
+        let located = instruction.at(address.value());
+        let mut text = InstructionText::default();
+        if let Err(error) = located.write_tokens(&mut text) {
+            return Err(BackendError::InvalidState(format!(
+                "formatting the instruction {word:#010x} at {address}: {error}"
+            )));
+        }
+        Ok(DecodedInstruction::new(
+            Self::INSTRUCTION_LENGTH,
+            text.mnemonic,
+            text.operands,
+            located.branch().target.map(Address::new),
+        ))
+    }
+}
+
+/// An instruction's text split into mnemonic and operands, with the frame pointer and
+/// link register written `x29` and `x30` as `objdump` and lldb write them.
+#[derive(Default)]
+struct InstructionText
+{
+    mnemonic: String,
+    operands: String,
+}
+
+impl exarmo_aarch64::TokenSink for InstructionText
+{
+    fn text(&mut self, kind: exarmo_aarch64::TokenKind, operand: Option<u8>, text: &str) -> std::fmt::Result
+    {
+        use exarmo_aarch64::TokenKind;
+        match kind {
+            TokenKind::Mnemonic => self.mnemonic.push_str(text),
+            // The tab between the mnemonic and the operands.
+            TokenKind::Text if operand.is_none() && self.operands.is_empty() => {}
+            TokenKind::Register => self.operands.push_str(match text {
+                "fp" => "x29",
+                "lr" => "x30",
+                _ => text,
+            }),
+            _ => self.operands.push_str(text),
+        }
+        Ok(())
+    }
+
+    fn value(
+        &mut self,
+        kind: exarmo_aarch64::TokenKind,
+        operand: Option<u8>,
+        value: &dyn std::fmt::Display,
+    ) -> std::fmt::Result
+    {
+        self.text(kind, operand, &value.to_string())
     }
 }
 
@@ -467,6 +546,54 @@ mod tests
         assert_eq!(arch.strip_pointer_auth(Address::new(u64::MAX)), Address::new(u64::MAX));
         let arch = Arm64::with_addressable_bits(1).expect("valid");
         assert_eq!(arch.strip_pointer_auth(Address::new(0xFF)), Address::new(1));
+    }
+
+    fn decode(address: u64, word: u32) -> DecodedInstruction
+    {
+        Arm64::new()
+            .decode_instruction(Address::new(address), &word.to_le_bytes())
+            .expect("decodes")
+    }
+
+    #[test]
+    fn decode_instruction_splits_mnemonic_and_operands()
+    {
+        let stp = decode(0x1000, 0xa9bf_7bfd);
+        assert_eq!((stp.length, stp.mnemonic.as_str()), (4, "stp"));
+        assert_eq!(stp.operands, "x29, x30, [sp, #-0x10]!");
+        assert_eq!(stp.branch_target, None);
+        let pac = decode(0x1000, 0xd503_237f);
+        assert_eq!((pac.mnemonic.as_str(), pac.operands.as_str()), ("pacibsp", ""));
+        let ret = decode(0x1000, 0xd65f_03c0);
+        assert_eq!((ret.mnemonic.as_str(), ret.operands.as_str()), ("ret", ""));
+    }
+
+    #[test]
+    fn decode_instruction_resolves_pc_relative_targets()
+    {
+        let call = decode(0x1000, 0x9400_0010);
+        assert_eq!(call.mnemonic, "bl");
+        assert_eq!(call.branch_target, Some(Address::new(0x1040)));
+        assert!(call.operands.contains("0x1040"), "{}", call.operands);
+        let branch = decode(0x1000, 0x5400_0061);
+        assert_eq!(branch.mnemonic, "b.ne");
+        assert_eq!(branch.branch_target, Some(Address::new(0x100c)));
+        let adrp = decode(0x1_0000_0f00, 0xb000_0000);
+        assert_eq!(adrp.mnemonic, "adrp");
+        assert_eq!(adrp.branch_target, None);
+        assert!(adrp.operands.ends_with("0x100001000"), "{}", adrp.operands);
+    }
+
+    #[test]
+    fn decode_instruction_keeps_unallocated_words_and_rejects_short_input()
+    {
+        let word = decode(0x1000, 0xd478_da60);
+        assert_eq!((word.mnemonic.as_str(), word.operands.as_str()), (".inst", "0xd478da60"));
+        assert_eq!(decode(0x1000, 0xd420_0000).mnemonic, "brk");
+        assert!(matches!(
+            Arm64::new().decode_instruction(Address::new(0x1000), &[0, 0, 0]),
+            Err(BackendError::InvalidState(_))
+        ));
     }
 
     #[test]

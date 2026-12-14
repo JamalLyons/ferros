@@ -37,6 +37,7 @@ mod no_debug_info;
 mod non_local_exits;
 mod panics;
 mod process_group;
+mod process_list;
 mod recording;
 mod repl_pty;
 mod replay;

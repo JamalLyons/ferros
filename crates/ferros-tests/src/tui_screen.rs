@@ -10,6 +10,7 @@
 //!
 //! [`TuiScreen::attach`] starts `ferros attach --tui <pid>` instead, and
 //! [`TuiScreen::launch_env`] sets environment variables for `ferros`.
+//! [`TuiScreen::hang_up`] closes the pty's master, as closing a terminal window does.
 //!
 //! `ferros` runs under a small `/bin/sh` script on the same pty. When `ferros` exits the
 //! script prints its status and then runs `stty -a` on the terminal `ferros` left behind,
@@ -125,8 +126,11 @@ struct Output
     parser: vt100::Parser,
     /// Every byte read, for what comes after `ferros` exits.
     raw: Vec<u8>,
-    /// The master read its end: every process holding the slave is gone.
+    /// The master read its end: every process holding the slave is gone (or the test hung
+    /// up and the reader stopped).
     ended: bool,
+    /// [`TuiScreen::hang_up`] asked the reader to stop and close its end of the master.
+    hang_up: bool,
 }
 
 /// `ferros launch --tui <fixture>` on a 120×34 pseudo-terminal.
@@ -138,10 +142,12 @@ struct Output
 pub struct TuiScreen
 {
     child: Box<dyn Child + Send + Sync>,
-    writer: Box<dyn Write + Send>,
+    /// `None` after [`TuiScreen::hang_up`].
+    writer: Option<Box<dyn Write + Send>>,
     output: Arc<(Mutex<Output>, Condvar)>,
-    /// Kept open: the slave stays usable while the test reads it.
-    _master: Box<dyn MasterPty + Send>,
+    /// Kept open, so the slave stays usable while the test reads it, until
+    /// [`TuiScreen::hang_up`].
+    master: Option<Box<dyn MasterPty + Send>>,
     /// The slave's device path, for `stty -f` while `ferros` is stopped.
     tty: Option<PathBuf>,
     status: Option<ExitStatus>,
@@ -295,6 +301,7 @@ impl TuiScreen
                 parser: vt100::Parser::new(nonzero(ROWS), nonzero(COLS), 0),
                 raw: Vec::new(),
                 ended: false,
+                hang_up: false,
             }),
             Condvar::new(),
         ));
@@ -313,6 +320,12 @@ impl TuiScreen
                 }
                 state.parser.process(&chunk[..read]);
                 state.raw.extend_from_slice(&chunk[..read]);
+                if state.hang_up {
+                    // Returning drops this thread's copy of the master.
+                    state.ended = true;
+                    ready.notify_all();
+                    return;
+                }
                 ready.notify_all();
             }
         });
@@ -320,9 +333,9 @@ impl TuiScreen
         let writer = pair.master.take_writer().expect("pty writer");
         Self {
             child,
-            writer,
+            writer: Some(writer),
             output,
-            _master: pair.master,
+            master: Some(pair.master),
             tty,
             status: None,
         }
@@ -340,9 +353,41 @@ impl TuiScreen
     /// Panics when the pty cannot be written.
     pub fn send_keys(&mut self, bytes: &[u8])
     {
-        if let Err(err) = self.writer.write_all(bytes).and_then(|()| self.writer.flush()) {
+        let Some(writer) = self.writer.as_mut() else {
+            panic!("write {bytes:?} to the pty after hang_up\n{}", self.dump());
+        };
+        if let Err(err) = writer.write_all(bytes).and_then(|()| writer.flush()) {
             panic!("write {bytes:?} to the pty: {err}\n{}", self.dump());
         }
+    }
+
+    /// Close the pty's master, as closing the terminal window does: the slave hangs up, its
+    /// session leader (the wrapper) gets `SIGHUP`, and `ferros` reads end of file.
+    ///
+    /// The reader thread holds its own copy of the master, blocked in a read. One byte written
+    /// to the slave (by a `/bin/sh` that does not take the pty as its controlling terminal)
+    /// ends that read, and the thread closes its copy. After this the screen no longer
+    /// changes, and [`TuiScreen::wait_exit`] is not available (the wrapper dies with the
+    /// hang-up before it reports).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the pty has no device name or the byte cannot be written.
+    pub fn hang_up(&mut self)
+    {
+        self.lock().hang_up = true;
+        self.writer = None;
+        if self.master.take().is_none() {
+            return;
+        }
+        let tty = self.tty.as_ref().expect("the pty's device path");
+        let status = Command::new("/bin/sh")
+            .args(["-c", r#"printf . >"$1""#, "ferros-hang-up"])
+            .arg(tty)
+            .stdin(Stdio::null())
+            .status()
+            .expect("run /bin/sh");
+        assert!(status.success(), "write to {}: {status}", tty.display());
     }
 
     /// Row `n` (0 is the top) as it is on the screen now, trailing blanks removed.

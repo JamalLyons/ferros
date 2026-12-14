@@ -153,6 +153,10 @@ pub const ferros_macos::task::ARM64_ADDRESSABLE_BITS: u8
 pub const ferros_macos::task::ARM64_UNDEFINED_RETURN_ADDRESS: ferros_core::arch::UndefinedReturnAddress
 pub fn ferros_macos::task::target_arch(ferros_core::types::process::Architecture) -> ferros_core::error::backend::BackendResult<alloc::sync::Arc<dyn ferros_core::arch::Arch>>
 pub mod ferros_macos::terminal
+pub enum ferros_macos::terminal::TerminalInput
+pub ferros_macos::terminal::TerminalInput::HungUp
+pub ferros_macos::terminal::TerminalInput::Idle
+pub ferros_macos::terminal::TerminalInput::Ready
 pub struct ferros_macos::terminal::Foreground
 impl ferros_macos::terminal::Foreground
 pub fn ferros_macos::terminal::Foreground::give(&mut self, ferros_core::types::process::ProcessId) -> core::io::error::Result<()>
@@ -165,6 +169,7 @@ pub fn ferros_macos::terminal::SuspendCatcher::requested(&self) -> bool
 impl core::ops::drop::Drop for ferros_macos::terminal::SuspendCatcher
 pub fn ferros_macos::terminal::SuspendCatcher::drop(&mut self)
 pub fn ferros_macos::terminal::suspend_process_group() -> core::io::error::Result<()>
+pub fn ferros_macos::terminal::wait_for_input(core::time::Duration) -> core::io::error::Result<ferros_macos::terminal::TerminalInput>
 pub struct ferros_macos::DebugInfoOptions
 pub ferros_macos::DebugInfoOptions::cache_directory: std::path::PathBuf
 pub ferros_macos::DebugInfoOptions::dsymutil: core::option::Option<std::path::PathBuf>

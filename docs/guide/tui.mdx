@@ -306,6 +306,7 @@ The launched program's stdin is `/dev/null`, or the file given with `--stdin FIL
 - When the program exits, the status bar shows `□ EXITED code N` (or the signal that killed it) and the hints offer `r relaunch` and `q quit`.
 - If the debugger loses the program (waiting for it fails), a box says `the debugger lost the program: <error>` and offers `r relaunch` (launched programs only) and `q quit`. It takes every key until you choose; `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` still work.
 - The terminal is restored on every way out: `q`, a panic in ferros, `SIGTERM`, `SIGHUP`, and `Ctrl-Z` (redrawn on `fg`). After quitting, ferros prints one line on the normal screen, such as `killed process 11350` or `detached from process 71927`.
+- Closing the terminal (its window, or `tmux kill-server`) ends ferros within a second: a launched program is killed and an attached one is detached and keeps running.
 
 ## Known limits
 

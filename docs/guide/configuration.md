@@ -29,7 +29,7 @@ Ferros checks the file at start and prints each problem on stderr before any UI 
 
 ```text
 error: config /Users/me/.config/ferros/config.toml: a section with an error uses its defaults:
-  tui.keys.step_over: unknown key 'x2'
+  tui.keys.step_over: expected a key or a list of keys, found integer
   colours: unknown key; the top-level keys are default_ui, tui, log, repl, launch, session, values
 ```
 

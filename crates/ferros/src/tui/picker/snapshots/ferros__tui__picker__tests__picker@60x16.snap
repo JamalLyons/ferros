@@ -3,7 +3,7 @@ source: crates/ferros/src/tui/picker/tests.rs
 expression: screen
 ---
  ferros  dx-demo · pid 4242   ■ STOPPED  breakpoint 1
-┏ [1 Src] 2 Var 3 Stk 4 Thr• 5 Bp• 6 Out 7 Con ━━━━━━━━━━━━┓
+┏ [1 Src] 2 Var 3 Stk 4 Thr• 5 Bp• 6 Out 7 Con src/main.rs ┓
 ┃ ┏ Open file or function ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┃
 ┃ ┃ > lev                                                ┃ ┃
 ┃ ┃ fn    dx_demo::level_c  src/main.rs:24               ┃ ┃

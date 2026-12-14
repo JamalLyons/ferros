@@ -1,0 +1,38 @@
+---
+source: crates/ferros/src/tui/panes/memory/tests.rs
+expression: screen
+---
+ ferros  dx-demo · pid 4242 · launched   ■ STOPPED  breakpoint 1   thread 1   #0 dx_demo::main
+┌ 1 Source src/main.rs ────────────────────────────────────────────────┐┌ 2 Variables ─────────────────────────────────┐
+│ dx_demo::main                                                        ││  maybe_len  2                                │
+│ at 0x0000000000001000                                                ││  weight     40                               │
+│                                                                      ││▸ Statics                                     │
+│ no source for this frame (cannot read src/main.rs)                   ││                                              │
+│ :frame / u to a frame with source                                    ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││usize                                         │
+│                                                                      │└──────────────────────────────────────────────┘
+│                                                                      │┌ [3 Stack] 4 Threads• ────────────────────────┐
+│                                                                      ││▶ 0  dx_demo::main                 main.rs:206│
+│                                                                      ││  1  core::ops::function::Fn…  function.rs:250│
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+└──────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────┘
+┏ 5 Breakpoints• 6 Output 7 Console• [9 Memory] 0x16d9aa2f0 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃00016d9aa2f0                                                                                                          ┃
+┃00016d9aa300                                                                                                          ┃
+┃00016d9aa310                                                                                                          ┃
+┃00016d9aa320                                                                                                          ┃
+┃00016d9aa330                                                                                                          ┃
+┃00016d9aa340                                                                                                          ┃
+┃00016d9aa350                                                                                                          ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+ c/F5 continue  n/F10 next  s/F11 step  j/k scroll  g go to an address  Home back to the address  ? help  q quit

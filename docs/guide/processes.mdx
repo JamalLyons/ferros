@@ -83,7 +83,7 @@ Ferros reads commands in one of three modes, chosen at startup:
 
 <Tabs>
 <TabItem label="Interactive">
-Stdin is a terminal, `--no-tui` is given (or `default_ui = "repl"` is in the [config file](/docs/tui/#config-file)), and neither `--batch` nor `--command` is given. Without `--no-tui` this case opens the [terminal UI](/docs/tui/). Line editing and history come from rustyline. History is saved to `$FERROS_HISTORY` when that is set and not empty, otherwise `~/.ferros_history`.
+Stdin is a terminal, neither `--batch` nor `--command` is given, and the [terminal UI](/docs/tui/) does not open: `--no-tui` or `--terminal` is given, `default_ui = "repl"` is in the [config file](/docs/tui/#config-file), or stdout is not a terminal. Line editing and history come from rustyline. History is saved to `$FERROS_HISTORY` when that is set and not empty, otherwise `~/.ferros_history`.
 
 ```sh
 ferros launch --no-tui ./prog

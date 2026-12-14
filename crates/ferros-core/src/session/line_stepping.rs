@@ -20,6 +20,7 @@ use std::ops::Range;
 
 use super::exits::{ExitHooks, ExitStep, SiteOwner};
 use super::inline_exit::FrameKey;
+use super::step_closures::ClosureTraps;
 use super::stepping::Refusal;
 use super::{Session, SessionState, SourcePosition};
 use crate::backend::{ResumeRequest, StopEvent, ThreadAction};
@@ -67,6 +68,12 @@ pub(super) struct LinePlan
     exits: Option<ExitHooks>,
     /// The step ended but some sites still need restoring.
     cleanup_pending: bool,
+    /// The pc the step started at.
+    origin: Address,
+    /// For `step_into`: the next run to a return also traps the starting function's
+    /// closures (a call the step does not enter can still call one, issue #875).
+    catch_closures: bool,
+    closures: ClosureTraps,
 }
 
 impl LinePlan
@@ -78,7 +85,8 @@ impl LinePlan
                 .run_to
                 .as_ref()
                 .is_some_and(|site| site.id == id && !matches!(site.owner, SiteOwner::User))
-                || self.exits.as_ref().is_some_and(|exits| exits.cleanup_pending_at(id)))
+                || self.exits.as_ref().is_some_and(|exits| exits.cleanup_pending_at(id))
+                || self.closures.cleanup_pending_at(id))
     }
 
     /// Whether `address` is one of this plan's private traps (not a user breakpoint's
@@ -90,7 +98,8 @@ impl LinePlan
                 .run_to
                 .as_ref()
                 .is_some_and(|site| site.address == address && !matches!(site.owner, SiteOwner::User))
-                || self.exits.as_ref().is_some_and(|exits| exits.private_hook_at(address)))
+                || self.exits.as_ref().is_some_and(|exits| exits.private_hook_at(address))
+                || self.closures.private_trap_at(address))
     }
 
     pub(super) fn claim_site(&mut self, id: BreakpointId)
@@ -103,6 +112,7 @@ impl LinePlan
         if let Some(exits) = &mut self.exits {
             exits.claim_site(id);
         }
+        self.closures.claim_site(id);
     }
 }
 
@@ -177,7 +187,9 @@ impl Session
     /// inlined past those of the starting pc, unless the step filter skips it, and
     /// [`inline_step_position`](Self::inline_step_position) names that frame. Calls
     /// without line information, and calls the [`step_filter`](Self::step_filter) skips
-    /// (the standard library's by default), are run to their return address. Other threads run
+    /// (the standard library's by default), are run to their return address, unless the
+    /// call invokes a closure defined in the function the step started in: the step then
+    /// stops after that closure's prologue (issue #875). Other threads run
     /// only while a call is run to its return, with the same thread, stop reporting and
     /// no-line fallback policy as [`step_over`](Self::step_over).
     ///
@@ -304,6 +316,9 @@ impl Session
             lock_peers: self.scheduler_locking,
             exits: None,
             cleanup_pending: false,
+            origin: registers.pc,
+            catch_closures: false,
+            closures: ClosureTraps::default(),
         };
         let result = if mode == Mode::Out
             && let Some(exit) = self.selected_inline_exit(thread, registers.pc)
@@ -441,6 +456,7 @@ impl Session
     fn run_line_to(&mut self, plan: &mut LinePlan, address: Address, sp: Address) -> Result<()>
     {
         let arm_exits = plan.exits.is_none();
+        let catch_closures = std::mem::take(&mut plan.catch_closures);
         loop {
             // Stops can still be queued here (#148): `start_line_step` drains only one event
             // and drops it if it is stale, and `line_stopped` gets here after an
@@ -458,6 +474,9 @@ impl Session
             plan.run_to = Some(RunTo { address, sp, id, owner });
             if arm_exits {
                 self.arm_exit_hooks(&mut plan.exits, plan.thread)?;
+            }
+            if catch_closures {
+                self.arm_closure_traps(&mut plan.closures, plan.origin)?;
             }
             // start_continue also executes a restored instruction if the call itself is
             // at a user breakpoint (or a running peer is at one), each alone.
@@ -479,6 +498,9 @@ impl Session
                         plan.cleanup_pending |= released.is_err();
                         self.note_refusal_cleanup(released);
                     }
+                    let released = self.release_closure_traps(&mut plan.closures);
+                    plan.cleanup_pending |= released.is_err();
+                    self.note_refusal_cleanup(released);
                     match self.refusal()? {
                         Refusal::Stop(event) => {
                             self.deferred = Some(event);
@@ -563,7 +585,8 @@ impl Session
     {
         let return_site = self.release_line_return(plan);
         let exits = self.restore_exit_hooks(&mut plan.exits);
-        return_site.and(exits)
+        let closures = self.release_closure_traps(&mut plan.closures);
+        return_site.and(exits).and(closures)
     }
 
     fn finish_line_cleanup(&mut self, mut plan: LinePlan) -> Result<()>
@@ -780,6 +803,21 @@ impl Session
         if plan.exits.as_ref().is_some_and(ExitHooks::leaving) && event == (StopEvent::SingleStep { thread: plan.thread }) {
             return self.exit_stepped_in_line(plan);
         }
+        // The stepping thread entered a closure of the starting function from a call the
+        // step runs over: the step ends there, unless a user breakpoint owns the site and
+        // its hit counts (then it is that breakpoint's stop).
+        if let StopEvent::Breakpoint { thread, pc } = event
+            && thread == plan.thread
+            && let address = self.arch()?.pc_after_trap(pc)
+            && let Some(user) = plan.closures.armed_at(address)
+            && (!user || self.swallow_breakpoint_hit(thread, address))
+        {
+            if self.interrupt_requested {
+                return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
+            }
+            tracing::debug!(%address, "step entered a closure from a call it runs over");
+            return Ok(Some(StopEvent::SingleStep { thread }));
+        }
         if let Some(site) = &plan.run_to {
             if let StopEvent::Breakpoint { thread, pc } = event
                 && thread == plan.thread
@@ -866,6 +904,7 @@ impl Session
             {
                 plan.prologue_end = Some(function.after_prologue);
             } else {
+                plan.catch_closures = true;
                 self.run_line_to(plan, return_pc, sp)?;
                 return Ok(None);
             }

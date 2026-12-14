@@ -226,13 +226,6 @@ impl Theme
         if color { Self::color() } else { Self::monochrome() }
     }
 
-    /// [`Theme::choose`] with this process's `NO_COLOR`.
-    #[must_use]
-    pub fn from_env(choice: ColorChoice) -> Self
-    {
-        Self::choose(choice, std::env::var_os("NO_COLOR").as_deref())
-    }
-
     /// The style of `role`.
     #[must_use]
     pub fn style(self, role: Role) -> Style

@@ -84,6 +84,7 @@ export default defineConfig({
           label: 'Reference',
           items: [
             { label: 'Command reference', slug: 'docs/cli' },
+            { label: 'Configuration', slug: 'docs/configuration' },
             { label: 'Platform support', slug: 'docs/platforms' },
           ],
         },

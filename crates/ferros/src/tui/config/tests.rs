@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -6,6 +5,7 @@ use ferros_controller::ResumeMode;
 use ratatui::style::Color;
 
 use super::*;
+use crate::tui::ConfigSource;
 use crate::tui::help::HelpOverlay;
 use crate::tui::keymap::Action;
 use crate::tui::layout::SizeClass;
@@ -19,6 +19,18 @@ use crate::tui::theme::Role;
 fn pane_keys() -> Vec<(PaneId, &'static [crate::tui::pane::Help])>
 {
     AppState::new("launched").pane_keys()
+}
+
+/// The `[tui]` tables of the config file `text`, built against `panes`, or the errors that
+/// keep them from being used.
+fn parse(text: &str, panes: PaneKeys<'_>) -> Result<Config, Vec<String>>
+{
+    let (config, errors) = crate::config::parse(text, None);
+    let errors = crate::config::section_errors(&errors, "tui");
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    config.tui.build(panes)
 }
 
 fn parse_ok(text: &str) -> Config
@@ -45,7 +57,7 @@ impl File
         let dir = std::env::temp_dir().join(format!("ferros-tui-config-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("tui.toml");
+        let path = dir.join("config.toml");
         std::fs::write(&path, text).expect("write config");
         Self { dir, path }
     }
@@ -64,10 +76,22 @@ impl Drop for File
     }
 }
 
+/// Start with the file at `path` as the TUI does: read by the shared loader, then applied.
+fn start(state: &mut AppState, path: &std::path::Path, no_mouse: bool) -> Option<ConfigError>
+{
+    let (config, errors, _) = crate::config::load(path, None);
+    let source = ConfigSource {
+        path: Some(path.to_owned()),
+        home: None,
+        no_mouse,
+    };
+    state.load_config(source, &config.tui, crate::config::section_errors(&errors, "tui"))
+}
+
 fn stopped(path: &File) -> (AppState, Option<ConfigError>)
 {
     let mut state = AppState::new("launched");
-    let error = state.load_config(Some(path.path.clone()), false);
+    let error = start(&mut state, &path.path, false);
     state.update(Msg::Engine(breakpoint_stop(1, MAIN_THREAD)));
     assert_eq!(state.model.run, RunState::Stopped);
     (state, error)
@@ -79,27 +103,6 @@ fn press(c: char) -> KeyEvent
 }
 
 #[test]
-fn the_path_follows_xdg_config_home_then_home()
-{
-    let home = Some(OsString::from("/Users/me"));
-    assert_eq!(
-        path(None, home.clone()),
-        Some(PathBuf::from("/Users/me/.config/ferros/tui.toml"))
-    );
-    assert_eq!(
-        path(Some(OsString::from("/xdg")), home.clone()),
-        Some(PathBuf::from("/xdg/ferros/tui.toml"))
-    );
-    assert_eq!(
-        path(Some(OsString::from("relative")), home),
-        Some(PathBuf::from("/Users/me/.config/ferros/tui.toml")),
-        "a relative XDG_CONFIG_HOME is ignored"
-    );
-    assert_eq!(path(None, None), None);
-    assert_eq!(path(None, Some(OsString::new())), None);
-}
-
-#[test]
 fn an_empty_file_is_the_defaults()
 {
     assert_eq!(parse_ok(""), Config::default());
@@ -108,23 +111,28 @@ fn an_empty_file_is_the_defaults()
 #[test]
 fn every_setting_is_read()
 {
-    let config = parse_ok(
-        r#"
+    let text = r#"
         default_ui = "tui"
+        [tui]
         layout = "narrow"
         mouse = false
         output_colors = false
+        color = "never"
+        ascii = true
 
-        [keys]
+        [tui.keys]
         step_over = ["N", "F10"]
         continue = "Ctrl-G"
 
-        [theme]
+        [tui.theme]
         error = "light_blue"
         current_line = "default"
-        "#,
-    );
-    assert_eq!(config.default_ui, Some(DefaultUi::Tui));
+        "#;
+    let (file, errors) = crate::config::parse(text, None);
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(file.tui.color, Some(ColorChoice::Never));
+    assert_eq!(file.tui.ascii, Some(true));
+    let config = parse_ok(text);
     assert_eq!(config.layout, Some(LayoutChoice::Fixed(SizeClass::Narrow)));
     assert_eq!(config.mouse, Some(false));
     assert_eq!(config.output_colors, Some(false));
@@ -151,7 +159,6 @@ fn every_setting_is_read()
     assert_eq!(keymap.help(Action::StepOver).keys, "N/F10");
     assert_eq!(keymap.help(Action::Continue).keys, "Ctrl-G");
     assert_eq!(keymap.help(Action::StepInto).keys, "s/F11");
-    assert_eq!(parse_ok("default_ui = 'repl'").default_ui, Some(DefaultUi::Repl));
 }
 
 /// The issue's case: `n` rebound to `j`, which every list pane uses to move down. Global keys
@@ -159,7 +166,7 @@ fn every_setting_is_read()
 #[test]
 fn rebinding_next_to_a_pane_key_reports_both_bindings()
 {
-    let errors = parse_err("[keys]\nstep_over = 'j'\n");
+    let errors = parse_err("[tui.keys]\nstep_over = 'j'\n");
     assert_eq!(errors.len(), 1, "{errors:?}");
     let error = &errors[0];
     assert!(error.contains("j is bound to both step_over and"), "{error}");
@@ -170,34 +177,37 @@ fn rebinding_next_to_a_pane_key_reports_both_bindings()
 #[test]
 fn a_key_bound_to_two_actions_reports_both()
 {
-    let errors = parse_err("[keys]\nstep_over = 'x2'\n");
+    let errors = parse_err("[tui.keys]\nstep_over = 'x2'\n");
     assert!(errors[0].contains("unknown key 'x2'"), "{errors:?}");
 
-    let errors = parse_err("[keys]\nstep_over = 'C'\ncontinue = 'C'\n");
-    assert_eq!(errors, ["keys: C is bound to both continue and step_over"]);
+    let errors = parse_err("[tui.keys]\nstep_over = 'C'\ncontinue = 'C'\n");
+    assert_eq!(errors, ["tui.keys: C is bound to both continue and step_over"]);
 
     // `c` is still continue's default key.
-    let errors = parse_err("[keys]\nstep_over = 'c'\n");
-    assert_eq!(errors, ["keys: c is bound to both step_over and continue (default key)"]);
+    let errors = parse_err("[tui.keys]\nstep_over = 'c'\n");
+    assert_eq!(errors, ["tui.keys: c is bound to both step_over and continue (default key)"]);
     // Unless continue is rebound too.
-    let config = parse_ok("[keys]\nstep_over = 'c'\ncontinue = 'C'\n");
+    let config = parse_ok("[tui.keys]\nstep_over = 'c'\ncontinue = 'C'\n");
     assert_eq!(config.keymap.global(press('c')), Some(Action::StepOver));
 
-    let errors = parse_err("[keys]\ncontinue = 'PgDn'\n");
-    assert_eq!(errors, ["keys: PgDn is bound to both continue and 'page down' in the panes"]);
+    let errors = parse_err("[tui.keys]\ncontinue = 'PgDn'\n");
+    assert_eq!(
+        errors,
+        ["tui.keys: PgDn is bound to both continue and 'page down' in the panes"]
+    );
 
-    let errors = parse_err("[keys]\nzoom = '3'\n");
-    assert_eq!(errors, ["keys: 3 is bound to both zoom and focus pane 3 (default key)"]);
+    let errors = parse_err("[tui.keys]\nzoom = '3'\n");
+    assert_eq!(errors, ["tui.keys: 3 is bound to both zoom and focus pane 3 (default key)"]);
 }
 
 #[test]
 fn keys_that_always_work_cannot_be_rebound()
 {
     for name in ["interrupt", "redraw", "suspend", "back"] {
-        let errors = parse_err(&format!("[keys]\n{name} = 'X'\n"));
+        let errors = parse_err(&format!("[tui.keys]\n{name} = 'X'\n"));
         assert!(errors[0].contains("cannot be rebound"), "{name}: {errors:?}");
     }
-    let errors = parse_err("[keys]\nquit = 'Ctrl-C'\n");
+    let errors = parse_err("[tui.keys]\nquit = 'Ctrl-C'\n");
     assert!(errors[0].contains("interrupt (default key)"), "{errors:?}");
 }
 
@@ -206,30 +216,33 @@ fn bad_values_and_unknown_keys_are_each_reported()
 {
     let errors = parse_err(
         r##"
+        [tui]
         colour = "red"
         layout = "huge"
         mouse = "yes"
-        default_ui = "gui"
-        [keys]
+        color = "sometimes"
+        ascii = 1
+        [tui.keys]
         jump = "J"
         quit = []
         help = 3
-        [theme]
+        [tui.theme]
         error = "#ff0000"
         border = "red"
         "##,
     );
     let all = errors.join("\n");
     for needle in [
-        "unknown key 'colour'",
-        "layout: unknown value 'huge'",
-        "mouse: expected true or false, found string",
-        "default_ui: unknown value 'gui': use tui or repl",
-        "keys.jump: unknown action",
-        "keys.quit: needs at least one key",
-        "keys.help: expected a key or a list of keys, found integer",
-        "theme.error: unknown color '#ff0000'",
-        "theme.border: unknown role",
+        "tui.colour: unknown key; the keys of [tui] are layout, mouse",
+        "tui.layout: unknown value 'huge'",
+        "tui.mouse: expected true or false, found string",
+        "tui.color: unknown value 'sometimes': use auto, always or never",
+        "tui.ascii: expected true or false, found integer",
+        "tui.keys.jump: unknown action",
+        "tui.keys.quit: needs at least one key",
+        "tui.keys.help: expected a key or a list of keys, found integer",
+        "tui.theme.error: unknown color '#ff0000'",
+        "tui.theme.border: unknown role",
     ] {
         assert!(all.contains(needle), "missing {needle:?} in:\n{all}");
     }
@@ -238,17 +251,17 @@ fn bad_values_and_unknown_keys_are_each_reported()
 #[test]
 fn errors_come_in_file_order()
 {
-    let errors = parse_err("mouse = 1\nlayout = 'huge'\n");
-    assert!(errors[0].starts_with("mouse:"), "{errors:?}");
-    assert!(errors[1].starts_with("layout:"), "{errors:?}");
+    let errors = parse_err("[tui]\nmouse = 1\nlayout = 'huge'\n");
+    assert!(errors[0].starts_with("tui.mouse:"), "{errors:?}");
+    assert!(errors[1].starts_with("tui.layout:"), "{errors:?}");
 }
 
 #[test]
 fn a_syntax_error_says_where_on_one_line()
 {
-    let errors = parse_err("layout = \n");
+    let errors = parse_err("[tui]\nlayout = \n");
     assert_eq!(errors.len(), 1);
-    assert!(errors[0].contains("line 1"), "{errors:?}");
+    assert!(errors[0].contains("line 2"), "{errors:?}");
     assert!(!errors[0].contains('\n'), "{errors:?}");
 }
 
@@ -282,7 +295,10 @@ fn key_names_parse_and_print_the_way_the_help_overlay_shows_keys()
 #[test]
 fn an_invalid_file_starts_with_the_defaults_and_shows_the_error_on_the_message_line()
 {
-    let file = File::new("invalid", "mouse = false\nlayout = 'narrow'\n[keys]\nstep_over = 'j'\n");
+    let file = File::new(
+        "invalid",
+        "[tui]\nmouse = false\nlayout = 'narrow'\n[tui.keys]\nstep_over = 'j'\n",
+    );
     let (state, error) = stopped(&file);
     let error = error.expect("an error");
     assert!(error.to_string().contains("j is bound to both"), "{error}");
@@ -293,7 +309,7 @@ fn an_invalid_file_starts_with_the_defaults_and_shows_the_error_on_the_message_l
     let message = state.message.as_ref().expect("message line");
     assert!(message.text.starts_with("error: config "), "{}", message.text);
     assert!(message.text.contains("j is bound to both step_over"), "{}", message.text);
-    assert!(message.text.ends_with("; using the defaults"), "{}", message.text);
+    assert!(message.text.ends_with("; [tui] uses its defaults"), "{}", message.text);
     let screen = text(&render(&state, 200, 50));
     assert!(screen.contains("error: config "), "{screen}");
 }
@@ -314,7 +330,7 @@ fn a_valid_file_rebinds_keys_and_sets_the_layout_mouse_and_colors()
 {
     let file = File::new(
         "valid",
-        "layout = 'narrow'\nmouse = false\n[keys]\nstep_over = 'N'\n[theme]\nfocus = 'green'\n",
+        "[tui]\nlayout = 'narrow'\nmouse = false\n[tui.keys]\nstep_over = 'N'\n[tui.theme]\nfocus = 'green'\n",
     );
     let (mut state, error) = stopped(&file);
     assert_eq!(error, None);
@@ -333,7 +349,7 @@ fn a_valid_file_rebinds_keys_and_sets_the_layout_mouse_and_colors()
 #[test]
 fn output_colors_false_starts_with_plain_output_and_reload_restores_the_default()
 {
-    let file = File::new("output-colors", "output_colors = false\n");
+    let file = File::new("output-colors", "[tui]\noutput_colors = false\n");
     let (mut state, error) = stopped(&file);
     assert_eq!(error, None);
     assert!(state.model.plain_output);
@@ -341,24 +357,24 @@ fn output_colors_false_starts_with_plain_output_and_reload_restores_the_default(
     run_line(&mut state, "config reload");
     assert!(!state.model.plain_output);
     assert_eq!(
-        parse("output_colors = 'yes'", &[]),
-        Err(vec!["output_colors: expected true or false, found string".to_owned()])
+        parse("[tui]\noutput_colors = 'yes'", &[]),
+        Err(vec!["tui.output_colors: expected true or false, found string".to_owned()])
     );
 }
 
 #[test]
 fn no_mouse_wins_over_the_file()
 {
-    let file = File::new("no-mouse", "mouse = true\n");
+    let file = File::new("no-mouse", "[tui]\nmouse = true\n");
     let mut state = AppState::new("launched");
-    assert_eq!(state.load_config(Some(file.path.clone()), true), None);
+    assert_eq!(start(&mut state, &file.path, true), None);
     assert!(!state.mouse);
 }
 
 #[test]
 fn the_help_overlay_shows_rebound_keys()
 {
-    let file = File::new("help", "[keys]\nstep_over = ['N', 'F10']\nquit = 'Q'\n");
+    let file = File::new("help", "[tui.keys]\nstep_over = ['N', 'F10']\nquit = 'Q'\n");
     let (mut state, error) = stopped(&file);
     assert_eq!(error, None);
     state.help = Some(HelpOverlay::new(state.focus));
@@ -378,16 +394,16 @@ fn the_help_overlay_shows_rebound_keys()
 #[test]
 fn config_reload_uses_the_new_file_and_a_bad_one_changes_nothing()
 {
-    let file = File::new("reload", "[keys]\nstep_over = 'N'\n");
+    let file = File::new("reload", "[tui.keys]\nstep_over = 'N'\n");
     let (mut state, _) = stopped(&file);
-    file.write("layout = 'compact'\n");
+    file.write("[tui]\nlayout = 'compact'\n");
     run_line(&mut state, "config reload");
     assert_eq!(state.layout.choice, LayoutChoice::Fixed(SizeClass::Compact));
     assert_eq!(state.keymap.global(press('n')), Some(Action::StepOver), "back to the default");
     let message = state.message.as_ref().expect("message");
     assert!(message.text.contains("config: reloaded"), "{}", message.text);
 
-    file.write("layout = 'huge'\n");
+    file.write("[tui]\nlayout = 'huge'\n");
     run_line(&mut state, "config reload");
     assert_eq!(state.layout.choice, LayoutChoice::Fixed(SizeClass::Compact), "unchanged");
     let message = state.message.as_ref().expect("message");
@@ -427,7 +443,7 @@ fn run_line(state: &mut AppState, line: &str)
 #[test]
 fn the_history_overlay_closes_on_the_rebound_history_key()
 {
-    let file = File::new("history", "[keys]\nhistory = 'Y'\nquit = 'Q'\n");
+    let file = File::new("history", "[tui.keys]\nhistory = 'Y'\nquit = 'Q'\n");
     let (mut state, error) = stopped(&file);
     assert_eq!(error, None);
     state.update(key(KeyCode::Char('Y')));
@@ -442,15 +458,36 @@ fn the_history_overlay_closes_on_the_rebound_history_key()
 }
 
 #[test]
-fn default_ui_is_read_alone_before_the_session_starts()
+fn reload_ignores_errors_in_other_tables_and_a_syntax_error_changes_nothing()
 {
-    assert_eq!(default_ui_in("default_ui = \"repl\"\n"), Some(DefaultUi::Repl));
-    assert_eq!(default_ui_in("default_ui = \"tui\"\n"), Some(DefaultUi::Tui));
-    assert_eq!(default_ui_in("layout = \"wide\"\n"), None, "missing");
-    assert_eq!(default_ui_in("default_ui = \"gui\"\n"), None, "unknown value");
-    assert_eq!(default_ui_in("default_ui = 1\n"), None, "not a string");
-    assert_eq!(default_ui_in("default_ui = \"repl\"\n["), None, "not TOML");
-    // Another key's error does not hide what the file asks for.
-    assert_eq!(default_ui_in("default_ui = \"repl\"\nbogus = 1\n"), Some(DefaultUi::Repl));
-    assert_eq!(default_ui(std::path::Path::new("/nonexistent/ferros/tui.toml")), None);
+    let file = File::new("other-tables", "[tui]\nlayout = 'narrow'\n");
+    let (mut state, _) = stopped(&file);
+    file.write("[tui]\nlayout = 'compact'\n[log]\nlevel = 'loud'\nbogus = 1\n");
+    run_line(&mut state, "config reload");
+    assert_eq!(
+        state.layout.choice,
+        LayoutChoice::Fixed(SizeClass::Compact),
+        "[log]'s errors stay in [log]"
+    );
+    file.write("[tui]\nlayout = \n");
+    run_line(&mut state, "config reload");
+    assert_eq!(
+        state.layout.choice,
+        LayoutChoice::Fixed(SizeClass::Compact),
+        "not TOML: unchanged"
+    );
+    let message = state.message.as_ref().expect("message");
+    assert!(message.text.contains("TOML parse error"), "{}", message.text);
+}
+
+#[test]
+fn an_error_in_another_table_leaves_tui_in_use_at_start()
+{
+    let file = File::new(
+        "start-other",
+        "bogus = 1\n[tui]\nmouse = false\n[session]\nstep_filter = 'all'\n",
+    );
+    let (state, error) = stopped(&file);
+    assert_eq!(error, None);
+    assert!(!state.mouse);
 }

@@ -4,8 +4,8 @@
 //! Commands come from one of three [`Input`] sources:
 //!
 //! - [`Input::Editor`]: an interactive terminal (rustyline). The history file is
-//!   `$FERROS_HISTORY` when that is set and not empty, otherwise `~/.ferros_history`
-//!   (see [`history_path`]).
+//!   `$FERROS_HISTORY` when that is set and not empty, otherwise the config file's
+//!   `repl.history`, otherwise `~/.ferros_history` (see [`crate::config::history`]).
 //! - [`Input::Reader`]: plain lines from a reader (stdin that is not a terminal). The
 //!   prompt `(ferros) ` is printed before each line is read and the line is echoed after
 //!   it, so a driver can wait for the prompt before sending the next command.
@@ -20,7 +20,7 @@
 //! the loop too.
 //!
 //! By default a launched program shares ferros's stdout and stderr. With a
-//! [`StdioCapture`] ([`Debugger::start`], `launch --capture-output`) its output comes
+//! [`StdioCapture`] ([`Debugger::start_with`], `launch --capture-output`) its output comes
 //! through the controller instead, and the loop writes both of its streams to
 //! [`Ctx::err`], in the order published: ferros's stdout then carries only ferros's own
 //! lines, as the JSON and DAP front ends will need. Output written before an exit is
@@ -39,15 +39,14 @@ pub mod json;
 pub mod output;
 
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use ferros_controller::Target;
 use ferros_controller::{
-    Controller, ControllerEvent, ControllerOptions, Output, ResumeMode, Status, StdioCapture, StepEditPolicy, ValueChildren,
-    ValueHandle,
+    Controller, ControllerEvent, ControllerOptions, FormatOptions, Output, ResumeMode, Status, StdioCapture, StepEditPolicy,
+    StepFilter, ValueChildren, ValueHandle,
 };
 use ferros_core::backend::ProcessGroup;
 use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent};
@@ -117,6 +116,18 @@ impl Default for ValueHandles
     }
 }
 
+/// A session's starting settings, which `step-filter` and `catch` change later.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionDefaults
+{
+    /// Which callees `step` runs over.
+    pub step_filter: StepFilter,
+    /// Whether a panic stops the program (`catch panic`).
+    pub catch_panic: bool,
+    /// The depth and width limits of rendered values.
+    pub format: FormatOptions,
+}
+
 /// The controller that owns the session, and what the loop needs from the platform.
 ///
 /// No front-end struct holds the [`Session`]: commands reach it through the controller's
@@ -132,9 +143,29 @@ pub struct Debugger
 
 impl Debugger
 {
+    /// [`Debugger::start_with`] with the built-in session defaults.
+    ///
+    /// # Errors
+    ///
+    /// The launch or attach error of the session.
+    #[cfg(test)]
+    pub fn start(
+        session: Session,
+        target: Target,
+        terminal_signals: TerminalSignals,
+        capture: Option<Box<dyn StdioCapture>>,
+    ) -> ferros_core::Result<(Self, String)>
+    {
+        Self::start_with(session, target, terminal_signals, capture, SessionDefaults::default())
+    }
+
     /// Move `session`, which has no process yet, to a controller thread, then launch or
     /// attach to `target`. With `capture`, a launched program's stdout and stderr are
     /// captured ([`Controller::spawn_capturing`]) and printed by the loop.
+    ///
+    /// `defaults` are the session's starting settings (the config file's `[session]` and
+    /// `[values]`): the step filter and value limits are set on the controller before the
+    /// start, break-on-panic right after it.
     ///
     /// Returns the debugger and the line to print (`launched process <pid>` or
     /// `attached to process <pid>`).
@@ -146,23 +177,30 @@ impl Debugger
     ///
     /// # Errors
     ///
-    /// The launch or attach error of the session.
-    pub fn start(
+    /// The launch or attach error of the session, or the controller's error setting
+    /// break-on-panic.
+    pub fn start_with(
         session: Session,
         target: Target,
         terminal_signals: TerminalSignals,
         capture: Option<Box<dyn StdioCapture>>,
+        defaults: SessionDefaults,
     ) -> ferros_core::Result<(Self, String)>
     {
         let options = ControllerOptions::new()
             .suppress_on_continue(terminal_signals.suppress_on_continue.to_vec())
-            .step_edits(StepEditPolicy::Reject);
+            .step_edits(StepEditPolicy::Reject)
+            .step_filter(defaults.step_filter)
+            .format(defaults.format);
         let controller = match capture {
             Some(capture) => Controller::spawn_capturing(session, options, capture)?,
             None => Controller::spawn(session, options)?,
         };
         let launched = matches!(target, Target::Launch(_));
         let pid = controller.start(target)?;
+        if defaults.catch_panic {
+            controller.set_break_on_panic(true)?;
+        }
         let message = if launched {
             format!("launched process {pid}")
         } else {
@@ -522,31 +560,19 @@ impl<R: BufRead> Input<R>
     }
 }
 
-/// An interactive editor with the history loaded from [`history_path`].
+/// An interactive editor with the history loaded from `history` ([`crate::config::history`]:
+/// `FERROS_HISTORY`, then `repl.history`, then `~/.ferros_history`), or none.
 ///
 /// # Errors
 ///
 /// The editor's initialisation error.
-pub fn editor<R>() -> rustyline::Result<Input<R>>
+pub fn editor<R>(history: Option<PathBuf>) -> rustyline::Result<Input<R>>
 {
     let mut editor = rustyline::DefaultEditor::new()?;
-    let history = history_path(std::env::var_os("FERROS_HISTORY"), std::env::var_os("HOME"));
     if let Some(path) = &history {
         let _ = editor.load_history(path);
     }
     Ok(Input::Editor(Box::new(editor), history))
-}
-
-/// The history file of the interactive editor, from the values of `FERROS_HISTORY` and
-/// `HOME`: `$FERROS_HISTORY` when it is set and not empty, otherwise
-/// `$HOME/.ferros_history`, or no history at all when neither is set.
-#[must_use]
-pub fn history_path(ferros_history: Option<OsString>, home: Option<OsString>) -> Option<PathBuf>
-{
-    match ferros_history {
-        Some(path) if !path.is_empty() => Some(PathBuf::from(path)),
-        _ => home.map(|home| PathBuf::from(home).join(".ferros_history")),
-    }
 }
 
 /// Whether `line` is blank or a `#` comment.

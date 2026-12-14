@@ -31,7 +31,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -157,7 +157,7 @@ impl DapClient
     {
         let log_path = scratch::unique_path("ferros-dap-log", ".log");
         harness::register_scratch_if_active(log_path.clone());
-        let mut child = Command::new(transcript::ferros_bin())
+        let mut child = transcript::ferros_command()
             .env("FERROS_LOG_FILE", &log_path)
             .args(extra_args)
             .arg("dap")

@@ -21,7 +21,7 @@
 //! - `Enter` runs the line ([`Edit::Run`]) and `Esc` cancels it.
 //!
 //! A word is a run of non-whitespace. The history is the REPL's own file
-//! ([`repl::history_path`]), read and written with the same `rustyline` file history, so a
+//! ([`crate::config::history`]), read and written with the same `rustyline` file history, so a
 //! line typed in either front end is in the other's history.
 
 use std::fmt;
@@ -31,7 +31,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ferros_utils::warn;
 use rustyline::history::{FileHistory, History as _};
 
-use crate::repl::{self, commands};
+use crate::repl::commands;
 
 /// What a key did to the line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -307,16 +307,6 @@ impl History
             warn!("could not read the history from {}: {error}", path.display());
         }
         Self { entries, path }
-    }
-
-    /// The REPL's history file, from `FERROS_HISTORY` and `HOME` ([`repl::history_path`]).
-    #[must_use]
-    pub fn from_env() -> Self
-    {
-        Self::load(repl::history_path(
-            std::env::var_os("FERROS_HISTORY"),
-            std::env::var_os("HOME"),
-        ))
     }
 
     /// A history kept in memory only.

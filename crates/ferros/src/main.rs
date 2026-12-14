@@ -1,3 +1,4 @@
+mod config;
 mod dap;
 #[cfg(test)]
 mod docs_gen;
@@ -19,7 +20,7 @@ use ferros_utils::{LogFilter, LogFormat, info, log_directory, start_file_logging
 
 use crate::platform::create_session;
 use crate::repl::jobs::JobControl;
-use crate::repl::{Debugger, Input, Target};
+use crate::repl::{Debugger, Input, SessionDefaults, Target};
 use crate::rpc::wire::Framing;
 
 /// A Rust debugger for macOS arm64.
@@ -30,16 +31,18 @@ use crate::rpc::wire::Framing;
 struct Cli
 {
     /// Set the log level (error, warn, info, debug, trace) or `RUST_LOG`-style
-    /// directives (`info,ferros_core=trace`); overrides `RUST_LOG`.
+    /// directives (`info,ferros_core=trace`); overrides `RUST_LOG` and config `log.level`.
     /// Logs go to a file under ~/.ferros (see `ferros find-logs`), never to the terminal.
     #[arg(long, value_name = "FILTER", global = true)]
     log_level: Option<String>,
 
-    /// Write the log to this file instead of ~/.ferros; overrides `FERROS_LOG_FILE`.
+    /// Write the log to this file instead of ~/.ferros; overrides `FERROS_LOG_FILE` and config
+    /// `log.file`.
     #[arg(long, value_name = "PATH", global = true)]
     log_file: Option<PathBuf>,
 
-    /// Set the log format of the log file (pretty, json); overrides `FERROS_LOG_FORMAT`.
+    /// Set the log format of the log file (pretty, json); overrides `FERROS_LOG_FORMAT` and
+    /// config `log.format`.
     #[arg(long, value_name = "FORMAT", global = true)]
     log_format: Option<String>,
 
@@ -153,6 +156,7 @@ fn parse_env_var(text: &str) -> Result<(String, String), String>
 }
 
 /// Where a launched program's standard streams go.
+#[expect(clippy::struct_excessive_bools, reason = "independent command-line flags, one field each")]
 #[derive(Args, Debug)]
 struct Streams
 {
@@ -164,15 +168,23 @@ struct Streams
     /// Give the program the terminal while it runs, so it can read typed input and
     /// change terminal settings. Ctrl-C and Ctrl-Z then stop the program with
     /// SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui;
-    /// keeps the line REPL
+    /// keeps the line REPL (config `launch.terminal` does this whenever the line REPL runs
+    /// on a terminal)
     #[arg(long, conflicts_with = "tui")]
     terminal: bool,
+    /// Keep the terminal from the program even when config `launch.terminal` is true
+    #[arg(long, conflicts_with = "terminal")]
+    no_terminal: bool,
     /// Capture the program's stdout and stderr instead of sharing ferros's: ferros
     /// reads both and prints them on its own stderr, in order with its output, so
     /// its stdout carries only ferros's lines. Not with --terminal: a program that owns
-    /// the terminal writes to it directly
+    /// the terminal writes to it directly (also config `launch.capture_output`)
     #[arg(long, conflicts_with = "terminal")]
     capture_output: bool,
+    /// Share ferros's stdout and stderr with the program even when config
+    /// `launch.capture_output` is true (--json and the TUI still capture)
+    #[arg(long, conflicts_with = "capture_output")]
+    no_capture_output: bool,
 }
 
 /// Commands to run instead of reading them interactively.
@@ -207,16 +219,18 @@ struct Script
     /// Use the line REPL instead of the terminal UI on an interactive terminal
     #[arg(long, conflicts_with = "tui")]
     no_tui: bool,
-    /// In the TUI: when to use color. `auto` uses color unless `NO_COLOR` is set and
-    /// non-empty; bold, reverse and glyphs carry the meaning without it
-    #[arg(long, value_name = "WHEN", value_enum, default_value_t, conflicts_with = "no_tui")]
-    color: tui::ColorChoice,
+    /// In the TUI: when to use color [default: auto]. `auto` uses color unless `NO_COLOR` is
+    /// set and non-empty; bold, reverse and glyphs carry the meaning without it. Overrides
+    /// `NO_COLOR` and config `tui.color`
+    #[arg(long, value_name = "WHEN", value_enum, conflicts_with = "no_tui")]
+    color: Option<tui::ColorChoice>,
     /// In the TUI: draw ASCII glyphs and `+-|` borders instead of Unicode symbols and box
-    /// drawing (also `FERROS_ASCII=1`)
+    /// drawing (also `FERROS_ASCII=1` and config `tui.ascii`)
     #[arg(long, conflicts_with = "no_tui")]
     ascii: bool,
     /// In the TUI: start with mouse capture off, so the terminal selects text as usual (the
-    /// mouse is on by default; every mouse action also has a key; `:mouse on` turns it on)
+    /// mouse is on by default; every mouse action also has a key; `:mouse on` turns it on).
+    /// Overrides config `tui.mouse`
     #[arg(long, conflicts_with = "no_tui")]
     no_mouse: bool,
 }
@@ -242,13 +256,8 @@ impl Script
     /// Whether this session opens the TUI: with `--tui`; otherwise when `terminals` (stdin
     /// and stdout are both a terminal), no `--no-tui`, `--batch`, `--command`, `--json` or
     /// `--terminal` (`give_terminal`) is given, and `default_ui` (the config file's) is not
-    /// `repl` (`docs/design/tui.md`, decision 2). `default_ui` is read only when it decides.
-    fn opens_tui(
-        &self,
-        give_terminal: bool,
-        terminals: bool,
-        default_ui: impl FnOnce() -> Option<tui::config::DefaultUi>,
-    ) -> bool
+    /// `repl` (`docs/design/tui.md`, decision 2).
+    fn opens_tui(&self, give_terminal: bool, terminals: bool, default_ui: Option<config::DefaultUi>) -> bool
     {
         if self.tui {
             return true;
@@ -257,27 +266,22 @@ impl Script
         if self.no_tui || scripted || give_terminal || !terminals {
             return false;
         }
-        default_ui() != Some(tui::config::DefaultUi::Repl)
+        default_ui != Some(config::DefaultUi::Repl)
     }
 }
 
 /// Set `--tui` on a `launch` or `attach` that opens the TUI: without `--tui` or `--no-tui`,
-/// an interactive terminal (`terminals`) opens it (decision 2).
-fn choose_ui(command: &mut Commands, terminals: bool)
+/// an interactive terminal (`terminals`) opens it unless config `default_ui` is `repl`
+/// (decision 2).
+fn choose_ui(command: &mut Commands, terminals: bool, default_ui: Option<config::DefaultUi>)
 {
     match command {
         Commands::Launch { script, streams, .. } => {
-            script.tui = script.opens_tui(streams.terminal, terminals, configured_ui);
+            script.tui = script.opens_tui(streams.terminal, terminals, default_ui);
         }
-        Commands::Attach { script, .. } => script.tui = script.opens_tui(false, terminals, configured_ui),
+        Commands::Attach { script, .. } => script.tui = script.opens_tui(false, terminals, default_ui),
         Commands::Rpc { .. } | Commands::Dap { .. } | Commands::FindLogs => {}
     }
-}
-
-/// The config file's `default_ui`, if it has one.
-fn configured_ui() -> Option<tui::config::DefaultUi>
-{
-    tui::config::path_from_env().and_then(|path| tui::config::default_ui(&path))
 }
 
 fn main() -> ExitCode
@@ -309,22 +313,28 @@ fn write_wire_error(framing: Framing, out: &mut dyn io::Write, error: ErrorObjec
     }
 }
 
-fn parse_logging(cli: &Cli) -> Result<(Option<LogFilter>, LogFormat), String>
+/// The log filter, format and file: the flags, then `RUST_LOG`, `FERROS_LOG_FORMAT` and
+/// `FERROS_LOG_FILE`, then config `[log]` ([`config::log_filter`] and the others).
+fn parse_logging(cli: &Cli, log: &config::Log) -> Result<(Option<LogFilter>, LogFormat, Option<PathBuf>), String>
 {
-    let level = cli.log_level.as_deref().map(str::parse::<LogFilter>).transpose()?;
-    let format = cli
-        .log_format
-        .clone()
-        .or_else(|| std::env::var("FERROS_LOG_FORMAT").ok())
-        .map_or(Ok(LogFormat::Pretty), |text| text.parse::<LogFormat>())?;
-    Ok((level, format))
+    let flag = cli.log_level.as_deref().map(str::parse::<LogFilter>).transpose()?;
+    let level = config::log_filter(flag, std::env::var_os("RUST_LOG").as_deref(), log);
+    let env_format = std::env::var("FERROS_LOG_FORMAT").ok();
+    let format = config::log_format(cli.log_format.as_deref(), env_format.as_deref(), log)?;
+    let file = config::log_file(cli.log_file.clone(), std::env::var_os("FERROS_LOG_FILE").as_deref(), log);
+    Ok((level, format, file))
 }
 
 fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 {
     let mut cli = Cli::parse();
+    // Read once, before any UI opens; its errors and the moved-file notice go to stderr.
+    let loaded = config::load_from_env();
+    if let Some(report) = loaded.report() {
+        eprintln!("{report}");
+    }
     let terminals = io::stdin().is_terminal() && io::stdout().is_terminal();
-    choose_ui(&mut cli.command, terminals);
+    choose_ui(&mut cli.command, terminals, loaded.config.default_ui);
     // The wire format of stdout: contract v1 JSON lines for `--json`, JSON-RPC for `rpc`.
     let wire = match &cli.command {
         Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
@@ -333,7 +343,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     };
     let json = wire.is_some();
 
-    let (level, format) = match parse_logging(&cli) {
+    let (level, format, log_file) = match parse_logging(&cli, &loaded.config.log) {
         Ok(parsed) => parsed,
         Err(error) => {
             report_error(wire, ErrorCode::InvalidArgument, error);
@@ -341,14 +351,15 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         }
     };
 
+    let stdin_is_terminal = io::stdin().is_terminal();
     let (script, mut target, stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
         Commands::Dap { port } => {
             // Before any client `launch` or `attach`, and on stderr so DAP stdout stays a protocol stream.
             platform::warn_if_missing_debugger_entitlement();
-            return run_dap(logging, level.as_ref(), format, cli.log_file.as_deref(), port);
+            return run_dap(logging, level.as_ref(), format, log_file.as_deref(), port);
         }
-        command => session_parts(command, json),
+        command => session_parts(command, json, stdin_is_terminal, loaded.config.launch),
     };
     if script.tui && !terminals {
         eprintln!("error: {}", tui::NEEDS_TERMINAL);
@@ -356,14 +367,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     }
 
     // Logs go to a file so the session output stays deterministic (no timestamps, no colour).
-    match start_file_logging(level.as_ref(), format, cli.log_file.as_deref()) {
-        Ok(session) => *logging = Some(session),
-        Err(error) => {
-            if !json {
-                eprintln!("warning: logging is disabled: {error}");
-            }
-        }
-    }
+    *logging = start_logging(level.as_ref(), format, log_file.as_deref(), !json);
 
     let lines = match script.lines() {
         Ok(lines) => lines,
@@ -373,15 +377,16 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         }
     };
 
+    let history = config::history(
+        std::env::var_os("FERROS_HISTORY"),
+        config::home_from_env().as_deref(),
+        &loaded.config.repl,
+    );
     // Decided before the launch: the program's stdin depends on where commands come from.
     let mode = if script.tui {
         Mode::Tui(
             lines.unwrap_or_default(),
-            tui::Look {
-                color: script.color,
-                ascii: script.ascii,
-                no_mouse: script.no_mouse,
-            },
+            Box::new(tui_settings(&script, &loaded, history.clone())),
         )
     } else {
         Mode::of(lines, io::stdin().is_terminal())
@@ -425,17 +430,47 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         None
     };
 
-    if run_session(target, mode, &mut *jobs, capture, wire) {
+    let defaults = SessionDefaults {
+        step_filter: loaded.config.session.step_filter.unwrap_or_default(),
+        catch_panic: loaded.config.session.catch_panic.unwrap_or(false),
+        format: loaded.config.values.format(),
+    };
+    if run_session(target, mode, &mut *jobs, capture, wire, Start { history, defaults }) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
 }
 
+/// The TUI's final settings: `script`'s flags over the environment over `loaded`'s `[tui]`.
+fn tui_settings(script: &Script, loaded: &config::Loaded, history: Option<PathBuf>) -> tui::Settings
+{
+    let section = &loaded.config.tui;
+    tui::Settings {
+        color: config::color(script.color, std::env::var_os("NO_COLOR").as_deref(), section),
+        ascii: config::ascii(script.ascii, std::env::var_os("FERROS_ASCII").as_deref(), section),
+        config: tui::ConfigSource {
+            path: loaded.path.clone(),
+            home: config::home_from_env(),
+            no_mouse: script.no_mouse,
+        },
+        section: section.clone(),
+        errors: loaded.section_errors("tui"),
+        history,
+    }
+}
+
 /// What a `launch`, `attach` or `rpc` command debugs, and how: the script, the target,
 /// the program's stdin file, whether it gets the terminal and whether its output is
-/// captured (always with a wire format, `json`).
-fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathBuf>, bool, bool)
+/// captured (always with a wire format, `json`, and in the TUI). A `launch`'s flags go over
+/// config `[launch]` (`launch`); `launch.terminal` applies only to the line REPL with a
+/// terminal on stdin (`stdin_is_terminal`).
+fn session_parts(
+    command: Commands,
+    json: bool,
+    stdin_is_terminal: bool,
+    config: config::Launch,
+) -> (Script, Target, Option<PathBuf>, bool, bool)
 {
     let launch = |program: &Path, args: Vec<String>, options: LaunchOptions| {
         let mut spec = LaunchSpec::new(absolute(program)).args(args).process_group(ProcessGroup::New);
@@ -455,14 +490,12 @@ fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathB
             program,
             args,
         } => {
-            let capture = streams.capture_output || json || script.tui;
-            (
-                script,
-                launch(&program, args, options),
-                streams.stdin,
-                streams.terminal,
-                capture,
-            )
+            let repl_on_terminal = !json && !script.tui && stdin_is_terminal && !streams.capture_output;
+            let terminal = config::terminal(streams.terminal, streams.no_terminal, repl_on_terminal, config);
+            let capture = config::capture_output(streams.capture_output, streams.no_capture_output, terminal, config)
+                || json
+                || script.tui;
+            (script, launch(&program, args, options), streams.stdin, terminal, capture)
         }
         Commands::Attach { script, pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
         Commands::Rpc { target } => {
@@ -472,7 +505,7 @@ fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathB
                 json: true,
                 tui: false,
                 no_tui: true,
-                color: tui::ColorChoice::Auto,
+                color: None,
                 ascii: false,
                 no_mouse: false,
             };
@@ -490,6 +523,23 @@ fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathB
     }
 }
 
+/// Start file logging; when it fails, say so on stderr if `warn`.
+fn start_logging(
+    level: Option<&LogFilter>,
+    format: LogFormat,
+    file: Option<&Path>,
+    warn: bool,
+) -> Option<ferros_utils::LoggingSession>
+{
+    start_file_logging(level, format, file)
+        .inspect_err(|error| {
+            if warn {
+                eprintln!("warning: logging is disabled: {error}");
+            }
+        })
+        .ok()
+}
+
 /// Run `ferros dap` with file logging (stdout carries only DAP messages).
 fn run_dap(
     logging: &mut Option<ferros_utils::LoggingSession>,
@@ -499,10 +549,7 @@ fn run_dap(
     port: Option<u16>,
 ) -> ExitCode
 {
-    match start_file_logging(level, format, file) {
-        Ok(session) => *logging = Some(session),
-        Err(error) => eprintln!("warning: logging is disabled: {error}"),
-    }
+    *logging = start_logging(level, format, file, true);
     match dap::run(port) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -558,7 +605,7 @@ fn absolute(program: &Path) -> PathBuf
 }
 
 /// Where the commands come from.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum Mode
 {
     /// `--batch` and `--command` lines; stdin is not read.
@@ -568,8 +615,8 @@ enum Mode
     /// Lines read from stdin, which is not a terminal (a pipe or a file).
     Pipe,
     /// The terminal UI (`--tui`): it reads the terminal itself, after running the
-    /// `--command` lines it holds, drawn with `--color` and `--ascii`, with `--no-mouse`.
-    Tui(Vec<String>, tui::Look),
+    /// `--command` lines it holds, with its final settings.
+    Tui(Vec<String>, Box<tui::Settings>),
 }
 
 impl Mode
@@ -598,6 +645,15 @@ fn debuggee_stdin(file: Option<PathBuf>, mode: &Mode, json: bool) -> StdioSpec
     }
 }
 
+/// What every session starts with: the line editor's history file and the session settings.
+struct Start
+{
+    /// The REPL's history file.
+    history: Option<PathBuf>,
+    /// The starting step filter, break-on-panic and value limits.
+    defaults: SessionDefaults,
+}
+
 /// Start the session and run the command loop. Returns `true` when nothing failed.
 ///
 /// With a `wire` format, stdout carries only that format: errors before the loop are
@@ -609,6 +665,7 @@ fn run_session(
     jobs: &mut dyn JobControl,
     capture: Option<Box<dyn ferros_controller::StdioCapture>>,
     wire: Option<Framing>,
+    start: Start,
 ) -> bool
 {
     let stdout = io::stdout();
@@ -624,11 +681,11 @@ fn run_session(
         Mode::Batch(lines) => Input::Lines(lines.into()),
         Mode::Terminal | Mode::Pipe if requests => Input::Lines(VecDeque::new()),
         // The TUI's input thread reads the terminal; no line editor is created.
-        Mode::Tui(lines, look) => {
-            tui = Some((lines, look));
+        Mode::Tui(lines, settings) => {
+            tui = Some((lines, settings));
             Input::Lines(VecDeque::new())
         }
-        Mode::Terminal => match repl::editor() {
+        Mode::Terminal => match repl::editor(start.history) {
             Ok(editor) => editor,
             Err(error) => {
                 let _ = writeln!(err, "error: cannot start the line editor: {error}");
@@ -644,8 +701,8 @@ fn run_session(
     let launched = matches!(target, Target::Launch(_));
     // Before `task_for_pid`. Stderr only: `--json` and `ferros rpc` keep stdout for the wire format.
     platform::warn_if_missing_debugger_entitlement();
-    let started =
-        create_session().and_then(|session| Debugger::start(session, target, platform::terminal_signals(), capture));
+    let started = create_session()
+        .and_then(|session| Debugger::start_with(session, target, platform::terminal_signals(), capture, start.defaults));
     let (mut debugger, message) = match started {
         Ok(started) => started,
         Err(error) => {
@@ -661,9 +718,9 @@ fn run_session(
         }
     };
     info!("{message}");
-    if let Some((startup, look)) = tui {
+    if let Some((startup, settings)) = tui {
         drop((input, out, err));
-        return tui::run(debugger, &message, startup, look);
+        return tui::run(debugger, &message, startup, *settings);
     }
     let Some(framing) = wire else {
         let _ = writeln!(out, "{message}");
@@ -701,251 +758,4 @@ fn run_session(
 }
 
 #[cfg(test)]
-mod tests
-{
-    use super::*;
-
-    #[test]
-    fn only_a_refused_attach_suggests_ferros_launch()
-    {
-        let denied = ferros_core::DebuggerError::PermissionDenied("no".into());
-        let hint = start_error_hint(&denied, false).expect("attach hint");
-        assert!(hint.contains("ferros launch <program>"), "{hint}");
-        assert_eq!(start_error_hint(&denied, true), None);
-        let other = ferros_core::DebuggerError::InvalidArgument("x".into());
-        assert_eq!(start_error_hint(&other, false), None);
-    }
-
-    #[test]
-    fn mode_follows_the_script_then_the_terminal()
-    {
-        assert_eq!(
-            Mode::of(Some(vec!["status".into()]), false),
-            Mode::Batch(vec!["status".into()])
-        );
-        assert_eq!(Mode::of(Some(Vec::new()), true), Mode::Batch(Vec::new()));
-        assert_eq!(Mode::of(None, true), Mode::Terminal);
-        assert_eq!(Mode::of(None, false), Mode::Pipe);
-    }
-
-    #[test]
-    fn only_pipe_and_json_mode_close_the_program_stdin()
-    {
-        assert_eq!(debuggee_stdin(None, &Mode::Pipe, false), StdioSpec::Null);
-        assert_eq!(debuggee_stdin(None, &Mode::Terminal, false), StdioSpec::Inherit);
-        assert_eq!(debuggee_stdin(None, &Mode::Batch(Vec::new()), false), StdioSpec::Inherit);
-        assert_eq!(debuggee_stdin(None, &Mode::Batch(Vec::new()), true), StdioSpec::Null);
-    }
-
-    #[test]
-    fn an_explicit_stdin_file_wins_in_every_mode()
-    {
-        let file = PathBuf::from("/tmp/input.txt");
-        let expected = StdioSpec::Path(file.clone());
-        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Pipe, false), expected);
-        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Terminal, false), expected);
-        assert_eq!(debuggee_stdin(Some(file.clone()), &Mode::Batch(Vec::new()), false), expected);
-        assert_eq!(debuggee_stdin(Some(file), &Mode::Batch(Vec::new()), true), expected);
-    }
-
-    #[test]
-    fn rpc_takes_a_launch_or_attach_target()
-    {
-        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "/bin/true", "--", "a"]).is_ok());
-        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "--stdin", "in.txt", "/bin/true"]).is_ok());
-        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "attach", "123"]).is_ok());
-        assert!(Cli::try_parse_from(["ferros", "rpc"]).is_err());
-        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "--json", "/bin/true"]).is_err());
-    }
-
-    #[test]
-    fn json_flag_is_accepted_on_launch_and_attach_and_rejected_elsewhere()
-    {
-        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--json", "/bin/true"]).is_ok());
-        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--json", "-c", "status", "/bin/true"]).is_ok());
-        assert!(Cli::try_parse_from(vec!["ferros", "attach", "--json", "-c", "status", "123"]).is_ok());
-        assert!(Cli::try_parse_from(["ferros", "find-logs", "--json"]).is_err());
-        assert!(Cli::try_parse_from(["ferros", "dap", "--json"]).is_err());
-    }
-
-    #[test]
-    fn tui_is_accepted_on_launch_and_attach_and_conflicts_with_scripted_modes()
-    {
-        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "/bin/true"]).is_ok());
-        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "--stdin", "in.txt", "/bin/true"]).is_ok());
-        assert!(Cli::try_parse_from(vec!["ferros", "attach", "--tui", "123"]).is_ok());
-        // `--command` lines are a startup script for the TUI.
-        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "-c", "break main", "/bin/true"]).is_ok());
-        let conflicting: Vec<Vec<&str>> = vec![vec!["--json"], vec!["--batch", "cmds.txt"], vec!["--terminal"]];
-        for flags in conflicting {
-            let mut args = vec!["ferros", "launch", "--tui"];
-            args.extend(flags);
-            args.push("/bin/true");
-            let error = Cli::try_parse_from(&args).expect_err("--tui conflicts");
-            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict, "{args:?}: {error}");
-        }
-        assert!(Cli::try_parse_from(vec!["ferros", "attach", "--tui", "--json", "123"]).is_err());
-        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "--tui", "/bin/true"]).is_err());
-    }
-
-    #[test]
-    fn color_and_ascii_go_with_tui_on_launch_and_attach()
-    {
-        let cli = Cli::try_parse_from(vec!["ferros", "launch", "--tui", "--color", "never", "--ascii", "/bin/true"])
-            .expect("parse");
-        let (script, ..) = session_parts(cli.command, false);
-        assert_eq!(script.color, tui::ColorChoice::Never);
-        assert!(script.ascii);
-        let cli = Cli::try_parse_from(vec!["ferros", "attach", "--tui", "--color", "always", "123"]).expect("parse");
-        let (script, ..) = session_parts(cli.command, false);
-        assert_eq!(script.color, tui::ColorChoice::Always);
-        assert!(!script.ascii);
-        let cli = Cli::try_parse_from(vec!["ferros", "launch", "--tui", "/bin/true"]).expect("parse");
-        let (script, ..) = session_parts(cli.command, false);
-        assert_eq!(script.color, tui::ColorChoice::Auto, "auto by default");
-        assert!(!script.no_mouse, "the mouse is on by default");
-        let cli = Cli::try_parse_from(vec!["ferros", "attach", "--tui", "--no-mouse", "123"]).expect("parse");
-        let (script, ..) = session_parts(cli.command, false);
-        assert!(script.no_mouse);
-
-        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "--color", "sometimes", "/bin/true"]).is_err());
-        // The TUI is the default, so its look flags need no --tui; --no-tui refuses them.
-        let look_flags: &[&[&str]] = &[&["--ascii"], &["--color", "never"], &["--no-mouse"]];
-        for &flags in look_flags {
-            let mut args = vec!["ferros", "launch"];
-            args.extend(flags);
-            args.push("/bin/true");
-            assert!(Cli::try_parse_from(&args).is_ok(), "{args:?}");
-            args.insert(2, "--no-tui");
-            let error = Cli::try_parse_from(&args).expect_err("conflicts with --no-tui");
-            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict, "{args:?}: {error}");
-        }
-    }
-
-    /// The script `args` (after `ferros launch`) give, with `/bin/true` as the program.
-    fn launch_script(args: &[&str]) -> (Script, bool)
-    {
-        let mut command_line = vec!["ferros", "launch"];
-        command_line.extend(args);
-        command_line.push("/bin/true");
-        match Cli::try_parse_from(&command_line).expect("parse").command {
-            Commands::Launch { script, streams, .. } => (script, streams.terminal),
-            other => panic!("not a launch: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn an_interactive_terminal_opens_the_tui_unless_told_otherwise()
-    {
-        use tui::config::DefaultUi;
-        let opens = |args: &[&str], terminals: bool, config: Option<DefaultUi>| {
-            let (script, terminal) = launch_script(args);
-            script.opens_tui(terminal, terminals, || config)
-        };
-        assert!(opens(&[], true, None), "the default on a terminal");
-        assert!(opens(&[], true, Some(DefaultUi::Tui)));
-        assert!(!opens(&[], true, Some(DefaultUi::Repl)), "config default_ui = \"repl\"");
-        assert!(opens(&["--tui"], true, Some(DefaultUi::Repl)), "--tui beats the config");
-        assert!(!opens(&["--no-tui"], true, None));
-        assert!(!opens(&[], false, None), "a pipe keeps the REPL");
-        assert!(
-            opens(&["--tui"], false, None),
-            "--tui on a pipe is refused later, not ignored"
-        );
-        let scripted: Vec<&[&str]> = vec![&["-c", "continue"], &["--batch", "cmds.txt"], &["--json"], &["--terminal"]];
-        for flags in scripted {
-            assert!(!opens(flags, true, None), "{flags:?} keeps its own mode");
-        }
-        assert!(
-            opens(&["-c", "break main", "--tui"], true, None),
-            "-c with --tui is a startup script"
-        );
-        assert!(opens(&["--capture-output", "--stdin", "in.txt"], true, None));
-
-        // The config file is read only when nothing on the command line decides.
-        let (script, terminal) = launch_script(&["--no-tui"]);
-        assert!(!script.opens_tui(terminal, true, || panic!("config read")));
-        let (script, terminal) = launch_script(&["--tui"]);
-        assert!(script.opens_tui(terminal, false, || panic!("config read")));
-
-        let cli = Cli::try_parse_from(vec!["ferros", "attach", "--no-tui", "123"]).expect("parse");
-        let Commands::Attach { script, .. } = cli.command else {
-            panic!("not an attach")
-        };
-        assert!(!script.opens_tui(false, true, || None));
-        assert!(Cli::try_parse_from(vec!["ferros", "attach", "--tui", "--no-tui", "123"]).is_err());
-    }
-
-    #[test]
-    fn tui_captures_output_and_closes_the_program_stdin()
-    {
-        let cli = Cli::try_parse_from(vec!["ferros", "launch", "--tui", "/bin/true"]).expect("parse");
-        let (script, _, stdin, terminal, capture) = session_parts(cli.command, false);
-        assert!(script.tui);
-        assert!(capture, "--tui implies --capture-output");
-        assert!(!terminal);
-        assert_eq!(
-            debuggee_stdin(stdin, &Mode::Tui(Vec::new(), tui::Look::default()), false),
-            StdioSpec::Null
-        );
-        let file = PathBuf::from("/tmp/input.txt");
-        assert_eq!(
-            debuggee_stdin(Some(file.clone()), &Mode::Tui(Vec::new(), tui::Look::default()), false),
-            StdioSpec::Path(file)
-        );
-    }
-
-    #[test]
-    fn launch_and_rpc_launch_accept_cwd_and_repeatable_env()
-    {
-        let cli = Cli::try_parse_from(vec![
-            "ferros",
-            "launch",
-            "--cwd",
-            "/tmp/work",
-            "--env",
-            "A=1",
-            "--env",
-            "B=two=three",
-            "--env",
-            "EMPTY=",
-            "/bin/true",
-        ])
-        .expect("parse ferros launch");
-        let (_, target, _, _, _) = session_parts(cli.command, false);
-        let Target::Launch(spec) = target else {
-            panic!("expected launch target");
-        };
-        assert_eq!(spec.cwd, Some(PathBuf::from("/tmp/work")));
-        assert_eq!(
-            spec.env.vars,
-            vec![
-                ("A".to_owned(), "1".to_owned()),
-                ("B".to_owned(), "two=three".to_owned()),
-                ("EMPTY".to_owned(), String::new()),
-            ]
-        );
-
-        let rpc = Cli::try_parse_from(vec![
-            "ferros",
-            "rpc",
-            "launch",
-            "--cwd",
-            "/tmp/rpc",
-            "--env",
-            "X=42",
-            "/bin/true",
-        ])
-        .expect("parse ferros rpc launch");
-        let (_, rpc_target, _, _, _) = session_parts(rpc.command, true);
-        let Target::Launch(rpc_spec) = rpc_target else {
-            panic!("expected rpc launch target");
-        };
-        assert_eq!(rpc_spec.cwd, Some(PathBuf::from("/tmp/rpc")));
-        assert_eq!(rpc_spec.env.vars, vec![("X".to_owned(), "42".to_owned())]);
-
-        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--env", "NO_EQUALS", "/bin/true"]).is_err());
-        assert!(Cli::try_parse_from(vec!["ferros", "launch", "--env", "=VALUE", "/bin/true"]).is_err());
-        assert!(Cli::try_parse_from(vec!["ferros", "rpc", "launch", "--env", "NO_EQUALS", "/bin/true"]).is_err());
-    }
-}
+mod tests;

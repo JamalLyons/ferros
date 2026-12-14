@@ -133,6 +133,7 @@ impl PtyFerros
             }
             None => CommandBuilder::new(transcript::ferros_bin()),
         };
+        command.env("XDG_CONFIG_HOME", transcript::no_config_home());
         // The line REPL; on a terminal the TUI is the default.
         command.arg("launch");
         command.arg("--no-tui");

@@ -83,7 +83,7 @@ macOS only lets a program debug another one if it is signed with a debugger enti
 cargo run -p ferros -- launch target/debug/ferros-fixture-nested_calls
 ```
 
-`c` continues, `n` `s` `f` step over, into and out, `b` toggles a breakpoint on the cursor line, `o` finds a file or function, `H` lists past stops, `?` lists every key, and `:` runs any prompt command (`:break level_a`, `:print x`). The mouse works too; `NO_COLOR`, `--color` and `--ascii` adapt it to your terminal, and `~/.config/ferros/tui.toml` rebinds keys and recolors it. The [Terminal UI guide](./docs/guide/tui.mdx) covers every key and command.
+`c` continues, `n` `s` `f` step over, into and out, `b` toggles a breakpoint on the cursor line, `o` finds a file or function, `H` lists past stops, `?` lists every key, and `:` runs any prompt command (`:break level_a`, `:print x`). The mouse works too; `NO_COLOR`, `--color` and `--ascii` adapt it to your terminal, and the `[tui]` tables of `~/.config/ferros/config.toml` rebind keys and recolor it. The [Terminal UI guide](./docs/guide/tui.mdx) covers every key and command, and [Configuration](./docs/guide/configuration.md) every setting of the config file.
 
 ## Using Ferros from editors and scripts
 

@@ -225,7 +225,7 @@ The TUI adds these:
 | `:watch <path>` | Add `<path>` to the Watch section at the top of Variables. Watches are evaluated in the selected frame at every stop, kept across stops and relaunches, and open like locals. A watch that cannot be evaluated shows its error, dimmed, and the rest of the stop reads as usual. `:watch` alone lists the watches with their numbers. |
 | `:unwatch <n>` | Remove the `n`th watch, as `:watch` numbers them. |
 | `:memory <address>` | Show memory at `<address>` (decimal or `0x` hex) in the Memory pane and focus it. `:memory <path>` shows what the value at `<path>` points to, as `m` in Variables does. `:memory <address> <len>` is still the REPL's hexdump, printed in the Console. |
-| `:config path\|reload` | `path` (the default) shows where the [config file](#config-file) is; `reload` reads it again and applies it. A file with an error changes nothing. |
+| `:config path\|reload` | `path` (the default) shows where the [config file](#config-file) is; `reload` reads it again and applies its `[tui]` tables. A `[tui]` table with an error changes nothing. |
 | `:help` | Open the help overlay with this list. |
 
 Editing keys on the `:` line follow the REPL's emacs-style editor:
@@ -267,32 +267,38 @@ Color is never the only signal: the current line has `▶`, breakpoints have the
 
 ## Config file
 
-The TUI reads `~/.config/ferros/tui.toml` (`$XDG_CONFIG_HOME/ferros/tui.toml` when that variable is an absolute path) at start, and again on `:config reload`. Every key is optional; a missing file means the defaults.
+The TUI's settings are the `[tui]`, `[tui.keys]` and `[tui.theme]` tables of ferros's one config file, `config.toml` (`~/.config/ferros/config.toml`, or `$XDG_CONFIG_HOME/ferros/config.toml` when that variable is an absolute path). [Configuration](/docs/configuration/) covers where the file is, which setting wins over which, and every key of every table. The TUI reads its tables at start, and again on `:config reload`. Every key is optional; a missing file means the defaults.
 
 ```toml
-default_ui = "tui"   # "tui" or "repl": which interface launch and attach start on a terminal
+default_ui = "tui"   # top level: "tui" or "repl", which interface launch and attach start on a terminal
+
+[tui]
 layout = "auto"      # auto, wide, medium, compact or narrow, as :layout
 mouse = true         # --no-mouse still turns it off
 output_colors = true # the program's ANSI colors in the Output pane, as :output colors
+color = "auto"       # auto, always or never, as --color; --color and NO_COLOR win
+ascii = false        # as --ascii; --ascii and FERROS_ASCII win
 
-[keys]
+[tui.keys]
 # action = key, or a list of keys. The list replaces all of the action's default keys.
 step_over = ["N", "F10"]
 continue = "Ctrl-G"
 
-[theme]
+[tui.theme]
 # role = one of the 16 named colors, or "default" (the terminal's own color)
 error = "light_red"
 current_line = "blue"
 ```
 
-- **Actions** in `[keys]`: `continue`, `step_over`, `step_into`, `step_out`, `step_instruction`, `relaunch`, `focus_next`, `focus_previous`, `zoom`, `caller`, `callee`, `toggle_breakpoint`, `catch_panic`, `command_line`, `help`, `history`, `open_file`, `quit`, `search`, `next_match`, `previous_match`. `Esc`, `Ctrl-C`, `F6`, `Ctrl-L`, `Ctrl-Z` and the pane numbers (`1-7`, `8/9/0`) always work and cannot be rebound.
+`color` and `ascii` are read at start only; `:config reload` applies the others.
+
+- **Actions** in `[tui.keys]`: `continue`, `step_over`, `step_into`, `step_out`, `step_instruction`, `relaunch`, `focus_next`, `focus_previous`, `zoom`, `caller`, `callee`, `toggle_breakpoint`, `catch_panic`, `command_line`, `help`, `history`, `open_file`, `quit`, `search`, `next_match`, `previous_match`. `Esc`, `Ctrl-C`, `F6`, `Ctrl-L`, `Ctrl-Z` and the pane numbers (`1-7`, `8/9/0`) always work and cannot be rebound.
 - **Shift-F11.** Some terminals send it as `F23` or `F19`; the default `step_out` keys include both, so a rebind that should work there lists them too: `step_out = ["f", "S-F11", "F19", "F23"]`.
 - **Keys** are one character (`j`, `N`, `?`), `F1`-`F24`, or a named key (`Tab`, `Enter`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PgUp`, `PgDn`, `Up`, `Down`, `Left`, `Right`), with an optional `Ctrl-`, `Alt-` or `S-` (Shift) in front: `Ctrl-G`, `S-F11`, `S-Tab`.
-- **Conflicts.** A key may do one thing. A rebound key that is already another global key, or a key a pane uses (`j`, `k`, `g`, `Enter`, the arrows, `PgUp`/`PgDn`, `Home`/`End`, `Delete`, ...), is an error naming both: `keys: j is bound to both step_over and 'move' in Source, Variables, ...`. Rebind the other action too to free its key.
+- **Conflicts.** A key may do one thing. A rebound key that is already another global key, or a key a pane uses (`j`, `k`, `g`, `Enter`, the arrows, `PgUp`/`PgDn`, `Home`/`End`, `Delete`, ...), is an error naming both: `tui.keys: j is bound to both step_over and 'move' in Source, Variables, ...`. Rebind the other action too to free its key.
 - **Theme roles**: `normal`, `current_line`, `breakpoint`, `pending`, `disabled`, `error`, `warning`, `stderr`, `logpoint`, `focus`, `dim`, `selection`, `match`, `comment`, `string`, `keyword`, `number`, `lifetime`. **Colors**: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `dark_gray`, `light_red`, `light_green`, `light_yellow`, `light_blue`, `light_magenta`, `light_cyan`, `white`, `default`. A role keeps its bold, dim, reverse or underline; `NO_COLOR` and `--color never` still turn every color off.
 
-A file with any error (not TOML, an unknown key, a bad value, a conflict) is not used at all: the TUI starts with the defaults, the first error stays on the message line, and every error is printed to stderr, where it is still visible after quitting. The help overlay and the hints line show the keys in use.
+A `[tui]` table with any error (an unknown key, a bad value, a conflict) is not used at all: the TUI starts with its defaults, the first error stays on the message line, and every error is printed to stderr, where it is still visible after quitting. Each error names its full key path (`tui.keys.step_over: ...`). An error in another table leaves `[tui]` in use; a file that is not TOML is not used at all. The help overlay and the hints line show the keys in use.
 
 ## Program output and stdin
 

@@ -63,7 +63,7 @@
 //! A lost program ([`Update::Lost`]) opens a modal that takes every key (`lost.rs`).
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
-//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `memory.rs` (`:memory`, `m`), `search_keys.rs` (the `/` line, `]` and `[`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help, stop history and picker overlays' keys and wheel), `config.rs` (reading and applying `tui.toml`).
+//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `memory.rs` (`:memory`, `m`), `search_keys.rs` (the `/` line, `]` and `[`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help, stop history and picker overlays' keys and wheel), `config.rs` (applying the `[tui]` tables of `config.toml`).
 
 mod config;
 pub use self::config::ConfigSource;

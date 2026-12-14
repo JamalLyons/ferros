@@ -23,7 +23,7 @@
 //! test panic),
 //! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
-//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `config.rs` (the `tui.toml` config file), `keymap.rs` (global keys), `actions/run.rs` (run control: `c n s f i r q`), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `modal.rs` (the lost-program modal), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
+//! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `config.rs` (the `[tui]` tables of `config.toml`), `keymap.rs` (global keys), `actions/run.rs` (run control: `c n s f i r q`), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `modal.rs` (the lost-program modal), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
 //! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).
 
 #![allow(
@@ -69,6 +69,7 @@ mod typename;
 mod watch;
 
 use std::io::{self, Write as _};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -80,6 +81,7 @@ use self::glyphs::Glyphs;
 use self::input::InputThread;
 use self::msg::{Cmd, Msg, Update};
 use self::state::AppState;
+pub use self::state::ConfigSource;
 use self::terminal::Tui;
 pub use self::theme::ColorChoice;
 use self::theme::Theme;
@@ -94,29 +96,35 @@ pub const FRAME: Duration = Duration::from_millis(16);
 /// The error `--tui` reports when stdin or stdout is not a terminal.
 pub const NEEDS_TERMINAL: &str = "--tui needs a terminal: stdin and stdout must both be a terminal";
 
-/// How the TUI looks and takes input: `--color` (with `NO_COLOR`), `--ascii` (with
-/// `FERROS_ASCII`) and `--no-mouse`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Look
+/// What the TUI starts with, final: the command line, the environment and the config file
+/// already applied over each other by the CLI ([`crate::config`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Settings
 {
-    /// When to use color.
+    /// When to use color (`--color`, `NO_COLOR`, `tui.color`); `auto` here means color.
     pub color: ColorChoice,
-    /// `--ascii`: ASCII glyphs and borders.
+    /// ASCII glyphs and borders (`--ascii`, `FERROS_ASCII`, `tui.ascii`).
     pub ascii: bool,
-    /// `--no-mouse`: never turn mouse capture on.
-    pub no_mouse: bool,
+    /// The config file, `HOME` and `--no-mouse`, for `:config reload`.
+    pub config: ConfigSource,
+    /// The file's `[tui]` tables.
+    pub section: config::Section,
+    /// The errors that kept `[tui]` from being used; the TUI's defaults are then.
+    pub errors: Vec<String>,
+    /// The `:` line's history file, shared with the REPL.
+    pub history: Option<PathBuf>,
 }
 
 /// Run the TUI over a started `debugger` until the user quits, then restore the terminal,
 /// release the process (kill a launch, detach an attach) and print what that did.
 ///
 /// `started` is the start line (`launched process <pid>`). `startup` holds the `-c` command
-/// lines the driver runs before the first stop is shown. `look` picks the theme and glyphs,
-/// read with this process's `NO_COLOR` and `FERROS_ASCII`. Returns `true` when nothing failed.
-pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, look: Look) -> bool
+/// lines the driver runs before the first stop is shown. `settings` picks the theme, glyphs,
+/// keys and history. Returns `true` when nothing failed.
+pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, settings: Settings) -> bool
 {
-    let theme = Theme::from_env(look.color);
-    let glyphs = Glyphs::from_env(look.ascii);
+    let theme = Theme::choose(settings.color, None);
+    let glyphs = Glyphs::choose(settings.ascii, None);
     // crossterm reads `NO_COLOR` on its own; make it follow the theme instead, so
     // `--color always` overrides `NO_COLOR` and `--color never` writes no color reset either.
     crossterm::style::force_color_output(theme.has_color());
@@ -130,10 +138,14 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, look: Look) 
     };
     let mut app = AppState::new(started)
         .styled(theme, glyphs)
-        .with_history(History::from_env())
+        .with_history(History::load(settings.history))
         .with_signal_names(platform::signal_name);
-    if let Some(error) = app.load_config(config::path_from_env(), look.no_mouse) {
-        // Printed before the screen opens, so it is still there after the TUI closes.
+    let loader_errors = !settings.errors.is_empty();
+    if let Some(error) = app.load_config(settings.config, &settings.section, settings.errors)
+        && !loader_errors
+    {
+        // Key conflicts, found only here. Printed before the screen opens, so it is still
+        // there after the TUI closes; the CLI printed the loader's errors already.
         eprintln!("{error}");
     }
     // The terminal may be gone (its window closed): a failed write here must not panic, as

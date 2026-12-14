@@ -812,6 +812,9 @@ impl Session
             && let Some(user) = plan.closures.armed_at(address)
             && (!user || self.swallow_breakpoint_hit(thread, address))
         {
+            if self.interrupt_requested {
+                return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
+            }
             tracing::debug!(%address, "step entered a closure from a call it runs over");
             return Ok(Some(StopEvent::SingleStep { thread }));
         }

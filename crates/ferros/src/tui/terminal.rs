@@ -13,6 +13,7 @@
 //! the UI loop as messages ([`super::signals`]) and quit through [`Tui::restore`].
 
 use std::io::{self, Write as _};
+use std::mem::ManuallyDrop;
 use std::panic::{self, PanicHookInfo};
 
 use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture};
@@ -24,7 +25,9 @@ use ratatui::layout::Rect;
 /// The terminal while the TUI owns it.
 pub struct Tui
 {
-    terminal: DefaultTerminal,
+    /// Never dropped: [`Tui`]'s own drop restores the terminal, and ratatui's would only show
+    /// the cursor again, which on a hung-up terminal fails and panics in its `eprintln!`.
+    terminal: ManuallyDrop<DefaultTerminal>,
     active: bool,
     /// Mouse capture is on (it is taken again after a suspend).
     mouse: bool,
@@ -48,7 +51,7 @@ impl Tui
             let _ = disable_extras();
         });
         let mut tui = Self {
-            terminal,
+            terminal: ManuallyDrop::new(terminal),
             active: true,
             mouse: false,
         };

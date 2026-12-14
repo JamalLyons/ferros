@@ -13,6 +13,7 @@ use ferros_core::Session;
 
 use crate::repl::TerminalSignals;
 use crate::repl::jobs::JobControl;
+use crate::tui::input::TerminalInput;
 use crate::tui::signals::Signal;
 
 /// Print one stderr line when this process lacks the debugger entitlement and is not
@@ -210,6 +211,33 @@ impl Drop for SignalWatch
                 let _ = thread.join();
             }
         }
+    }
+}
+
+/// Wait up to `timeout` for input on the terminal on stdin, for the TUI's input thread; a
+/// hung-up terminal (its window closed) is [`TerminalInput::HungUp`]. An OS without the check
+/// returns [`TerminalInput::Unknown`] at once.
+///
+/// # Errors
+///
+/// The OS could not wait on the terminal.
+pub fn wait_for_terminal_input(timeout: std::time::Duration) -> io::Result<TerminalInput>
+{
+    #[cfg(target_os = "macos")]
+    {
+        use ferros_macos::terminal::{TerminalInput as Seen, wait_for_input};
+
+        Ok(match wait_for_input(timeout)? {
+            Seen::Ready => TerminalInput::Ready,
+            Seen::Idle => TerminalInput::Idle,
+            Seen::HungUp => TerminalInput::HungUp,
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        drop(timeout);
+        Ok(TerminalInput::Unknown)
     }
 }
 

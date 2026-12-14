@@ -41,7 +41,7 @@ mod glyphs;
 mod gutter;
 mod help;
 mod history;
-mod input;
+pub mod input;
 mod keymap;
 mod layout;
 mod modal;
@@ -136,21 +136,23 @@ pub fn run(debugger: Debugger, started: &str, startup: Vec<String>, look: Look) 
         // Printed before the screen opens, so it is still there after the TUI closes.
         eprintln!("{error}");
     }
+    // The terminal may be gone (its window closed): a failed write here must not panic, as
+    // `println!` would, so every line below ignores its error.
     let mut ok = match ui(tx, &rx, &driver, app) {
         Ok(()) => true,
         Err(error) => {
-            eprintln!("error: terminal UI: {error}");
+            let _ = writeln!(io::stderr(), "error: terminal UI: {error}");
             false
         }
     };
     match driver.quit() {
         Ok(quit) => {
             if let Some(line) = released(&quit) {
-                println!("{line}");
+                let _ = writeln!(io::stdout(), "{line}");
             }
         }
         Err(error) => {
-            eprintln!("error: {error}");
+            let _ = writeln!(io::stderr(), "error: {error}");
             ok = false;
         }
     }

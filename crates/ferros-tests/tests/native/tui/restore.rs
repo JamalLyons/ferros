@@ -1,6 +1,7 @@
 //! Every way out of the TUI leaves the terminal usable (`docs/design/tui.md`, "Terminal
 //! restore"): a forced panic, `SIGTERM`, `SIGHUP`, and `Ctrl-Z` then `fg`, each followed by an
-//! `stty -a` check on the pty.
+//! `stty -a` check on the pty. Closing the terminal (the pty's master) ends ferros and
+//! releases the program, though nothing is left to restore.
 
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -9,6 +10,10 @@ use ferros_tests::tui_screen::{TIMEOUT, TerminalModes, TuiScreen};
 use ferros_tests::{fixture, harness};
 
 use super::{COOKED, RESTORE, run};
+
+/// How soon ferros must be gone after its terminal closes: "a second or two" (issue #964),
+/// with room for a loaded runner.
+const HANG_UP_EXIT: Duration = Duration::from_secs(5);
 
 /// Ctrl-Z typed at the terminal (raw mode turns it into a key, not `SIGTSTP`).
 const CTRL_Z: &[u8] = b"\x1a";
@@ -46,6 +51,23 @@ fn assert_cooked(modes: &TerminalModes, when: &str, tui: &TuiScreen)
     for flag in COOKED {
         let what = format!("`{flag}` is off {when}");
         assert!(modes.has(flag), "{what}:\n{}\n{}", modes.text(), tui.dump());
+    }
+}
+
+/// Wait until `ps` no longer lists `pid`.
+fn wait_gone(pid: u32, what: &str, within: Duration, tui: &TuiScreen)
+{
+    let deadline = Instant::now() + within;
+    loop {
+        let state = harness::process_state(pid);
+        if state.is_empty() {
+            return;
+        }
+        if Instant::now() >= deadline {
+            let what = format!("{what} {pid} is still there ({state})");
+            panic!("{what} {within:?} after the terminal closed\n{}", tui.dump());
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -202,5 +224,59 @@ fn ctrl_z_interrupts_the_program_restores_the_terminal_and_fg_redraws()
         assert!(status.success(), "ferros exited with {status:?}\n{}", tui.dump());
         tui.wait_for(r"^killed process \d+$", TIMEOUT);
         assert_restored(&tui);
+    });
+}
+
+/// Closing the terminal under a stopped launch (issue #964): ferros used to spin at 100% CPU
+/// reading end of file and never exit, with the program left stopped.
+#[test]
+fn closing_the_terminal_ends_ferros_and_kills_the_launch()
+{
+    run(|t| {
+        let tag = t.tag();
+        let mut tui = TuiScreen::launch(&tag, &fixture!("loop_counter"));
+        tui.wait_for(r"STOPPED", TIMEOUT);
+        let ferros = tui.ferros_pid();
+
+        tui.hang_up();
+        wait_gone(ferros, "ferros", HANG_UP_EXIT, &tui);
+        let deadline = Instant::now() + TIMEOUT;
+        while !harness::tagged_pids(tag.as_str()).is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "the launched program outlived its closed terminal\n{}",
+                tui.dump()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+}
+
+/// Closing the terminal under an attach detaches: the program keeps running, not stopped.
+#[test]
+fn closing_the_terminal_detaches_an_attached_program()
+{
+    run(|t| {
+        let mut target = t.spawn(&fixture!("loop_counter"), &["1000000"]);
+        let pid = target.pid().raw();
+        let tag = t.tag();
+        let mut tui = TuiScreen::attach(&tag, pid);
+        tui.wait_for(r"STOPPED +attached", TIMEOUT);
+        let ferros = tui.ferros_pid();
+
+        tui.hang_up();
+        wait_gone(ferros, "ferros", HANG_UP_EXIT, &tui);
+        let state = harness::process_state(pid);
+        assert!(!state.is_empty(), "the attached program died\n{}", tui.dump());
+        assert!(
+            !state.starts_with('T'),
+            "the attached program is still stopped ({state})\n{}",
+            tui.dump()
+        );
+        assert!(
+            matches!(target.try_wait(), Ok(None)),
+            "the attached program exited\n{}",
+            tui.dump()
+        );
     });
 }

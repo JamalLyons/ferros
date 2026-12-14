@@ -452,6 +452,7 @@ The terminal must be restored on every exit path, or the first impression is a b
 | Panic in ferros | `ratatui::init` installs a panic hook that restores the terminal before the default hook prints ([docs](https://docs.rs/ratatui/0.30.2/ratatui/fn.init.html)); install it after any other hook. `Controller`'s drop then kills or detaches the target as it does today |
 | `Ctrl-C` | Never kills ferros (same `ctrlc` flag as the REPL). Running: interrupt. Stopped: hint. Two `Ctrl-C` within 1 s while stopped: offer quit |
 | `SIGTERM` / `SIGHUP` | Set a flag that the UI loop turns into a normal quit, so restore runs. (The ferros-dev reaper and terminals closing send these) |
+| Terminal closed | The input thread waits on the terminal itself before asking crossterm for events (crossterm's `poll` loops forever on a hung-up terminal, #964); a hang-up is an input failure, so the UI loop ends and the process is released. Writes to the gone terminal fail quietly, and quitting does not wait on an input thread stuck past a short grace |
 | `Ctrl-Z` | Restore the terminal, stop ferros with `SIGTSTP` (interrupting a running program first, as the REPL's job control does), and redraw fully on `SIGCONT` |
 | Target crash or exit | Not an exit path for the TUI: shown as `□ EXITED` or a `signal`/`fault` stop |
 | Engine failure | `WaitFailed` or `ControllerStopped`: modal message, terminal stays usable, `q` quits cleanly |

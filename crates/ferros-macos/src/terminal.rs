@@ -10,10 +10,14 @@
 //! - [`Foreground`]: hands the terminal foreground (`tcsetpgrp`) and the program's
 //!   terminal settings to the program's process group while it runs, and takes both back
 //!   at each stop.
+//! - [`wait_for_input`]: waits for the terminal on stdin to be readable and tells a hung-up
+//!   terminal (its window closed, its pty master gone) from one with input, so the TUI's
+//!   input thread never asks crossterm to read a terminal that only returns end of file.
 
 use std::io;
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use ferros_core::ProcessId;
 
@@ -226,5 +230,75 @@ impl Foreground
         set_foreground(self.fd, self.own_group)?;
         self.program_attributes = Some(get_attributes(self.fd)?);
         set_attributes(self.fd, &self.own_attributes)
+    }
+}
+
+/// What [`wait_for_input`] saw on the terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalInput
+{
+    /// Input is waiting to be read.
+    Ready,
+    /// Nothing arrived within the timeout (or a signal ended the wait early).
+    Idle,
+    /// The terminal hung up: every read returns end of file from now on.
+    HungUp,
+}
+
+/// Wait up to `timeout` for the terminal on stdin to have input, and say whether it hung up.
+///
+/// A hung-up terminal is readable forever (each read returns end of file), so `poll` reports
+/// it with `POLLHUP`; an error or invalid descriptor counts as hung up too.
+///
+/// # Errors
+///
+/// The OS error of `poll`, other than `EINTR` (reported as [`TerminalInput::Idle`]).
+pub fn wait_for_input(timeout: Duration) -> io::Result<TerminalInput>
+{
+    let mut fds = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let millis = libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX);
+    // SAFETY: `fds` is one live `pollfd`, and the count passed is 1.
+    let ready = unsafe { libc::poll(&raw mut fds, 1, millis) };
+    if ready < 0 {
+        let error = io::Error::last_os_error();
+        return if error.kind() == io::ErrorKind::Interrupted {
+            Ok(TerminalInput::Idle)
+        } else {
+            Err(error)
+        };
+    }
+    Ok(input_from(fds.revents))
+}
+
+/// The [`TerminalInput`] that `poll`'s `revents` for stdin mean.
+fn input_from(revents: libc::c_short) -> TerminalInput
+{
+    if revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+        TerminalInput::HungUp
+    } else if revents & libc::POLLIN != 0 {
+        TerminalInput::Ready
+    } else {
+        TerminalInput::Idle
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn a_hang_up_wins_over_readable_and_nothing_is_idle()
+    {
+        assert_eq!(input_from(0), TerminalInput::Idle);
+        assert_eq!(input_from(libc::POLLIN), TerminalInput::Ready);
+        // A closed pty master reports both: readable (end of file) and hung up.
+        assert_eq!(input_from(libc::POLLIN | libc::POLLHUP), TerminalInput::HungUp);
+        assert_eq!(input_from(libc::POLLERR), TerminalInput::HungUp);
+        assert_eq!(input_from(libc::POLLNVAL), TerminalInput::HungUp);
     }
 }

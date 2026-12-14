@@ -606,7 +606,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 | Feature | Readiness |
 |---|---|
 | Disassembly pane and instruction stepping view | **engine**: no disassembler in the workspace today |
-| Interactive program stdin through a pty | **TUI**: `ferros_macos::PtyCapture` and `Requester::write_input` (#869); the pty is not yet the controlling terminal (#978) |
+| Interactive program stdin through a pty | **done**: `launch --tui --stdin tty`, typed from the Output pane's input mode (#870) over `ferros_macos::PtyCapture` and `Requester::write_input` (#869); the pty is not yet the controlling terminal (#978) |
 | `ferros tui` with a launch dialog and process picker for attach | **platform**: process listing |
 | Watchpoints | **engine**: hardware breakpoints are `Unsupported` today |
 | Async task view | **Phase 4** |

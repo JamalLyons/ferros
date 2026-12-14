@@ -13,6 +13,11 @@
 //!   movement, clearing and OSC titles or links are never interpreted.
 //! - Follow mode tracks the tail and shows `follow` on the bottom-right border; scrolling up
 //!   pauses follow, and scrolling back to the bottom (or pressing `G` / `End`) resumes it.
+//! - Input mode (`Enter`, only when the program runs on a terminal ferros holds,
+//!   `--stdin tty`): every key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` goes to the program as
+//!   a terminal would send it ([`Cmd::WriteInput`]), `Enter` as a carriage return. The
+//!   terminal echoes what is typed, so it shows up as output. The bottom border says
+//!   `INPUT (Esc leaves)`, and `Esc` leaves.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -26,6 +31,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
+use super::super::msg::Cmd;
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use super::super::ring::{OutputKind, OutputLine, OutputRing};
 use super::super::search::Searchable;
@@ -42,7 +48,14 @@ const HELP: &[Help] = &[
         keys: "g/G",
         action: "top / follow",
     },
+    Help {
+        keys: "Enter",
+        action: "type to the program (--stdin tty); Esc leaves",
+    },
 ];
+
+/// The bottom border's label in input mode.
+pub const INPUT_LABEL: &str = "INPUT (Esc leaves)";
 
 /// Pane 6: captured program output, logpoint lines and dropped markers.
 #[derive(Debug)]
@@ -54,6 +67,8 @@ pub struct OutputPane
     top_seq: u64,
     /// Last rendered inner height, used to size page scrolls and anchor scroll-up from follow.
     last_height: Cell<usize>,
+    /// Input mode: keys are typed to the program's terminal until `Esc`.
+    input: bool,
 }
 
 impl Default for OutputPane
@@ -74,7 +89,29 @@ impl OutputPane
             follow: true,
             top_seq: 0,
             last_height: Cell::new(1),
+            input: false,
         }
+    }
+
+    /// Whether input mode is on.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn is_typing(&self) -> bool
+    {
+        self.input
+    }
+
+    /// A key in input mode: `Esc` leaves, any other key is sent as a terminal sends it.
+    fn input_key(&mut self, key: KeyEvent) -> KeyOutcome
+    {
+        if key.code == KeyCode::Esc {
+            self.input = false;
+            return KeyOutcome::Handled(Vec::new());
+        }
+        let cmds = terminal_bytes(key).map(Cmd::WriteInput).into_iter().collect();
+        // Typing follows the output, so the echo and the answer are on screen.
+        self.follow = true;
+        KeyOutcome::Handled(cmds)
     }
 
     /// Whether follow mode is currently active.
@@ -116,7 +153,15 @@ impl Pane for OutputPane
 
     fn footer(&self, _view: &View<'_>) -> Option<String>
     {
+        if self.input {
+            return Some(INPUT_LABEL.to_owned());
+        }
         self.follow.then(|| "follow".to_owned())
+    }
+
+    fn captures_text(&self) -> bool
+    {
+        self.input
     }
 
     fn render(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
@@ -157,6 +202,14 @@ impl Pane for OutputPane
 
     fn handle_key(&mut self, key: KeyEvent, model: &Model) -> KeyOutcome
     {
+        if self.input {
+            return self.input_key(key);
+        }
+        if model.program_input && key.modifiers.difference(KeyModifiers::SHIFT).is_empty() && key.code == KeyCode::Enter {
+            self.input = true;
+            self.follow = true;
+            return KeyOutcome::Handled(Vec::new());
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) || key.modifiers.contains(KeyModifiers::ALT) {
             return KeyOutcome::Ignored;
         }
@@ -317,6 +370,36 @@ const fn named(color: Color) -> Option<Color>
         | LightBlue | LightMagenta | LightCyan | White => color,
         _ => return None,
     })
+}
+
+/// The bytes a terminal sends for `key`: its text, `Enter` as a carriage return, `Ctrl`
+/// with a letter as that control character. `None` for a key with no bytes.
+fn terminal_bytes(key: KeyEvent) -> Option<Vec<u8>>
+{
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let bytes = match key.code {
+        KeyCode::Char(ch) if control => {
+            let ch = ch.to_ascii_lowercase();
+            if !ch.is_ascii_lowercase() {
+                return None;
+            }
+            vec![ch as u8 - b'a' + 1]
+        }
+        KeyCode::Char(ch) => {
+            let mut buf = [0; 4];
+            let text = ch.encode_utf8(&mut buf).as_bytes();
+            if key.modifiers.contains(KeyModifiers::ALT) {
+                [b"\x1b".as_slice(), text].concat()
+            } else {
+                text.to_vec()
+            }
+        }
+        KeyCode::Enter => b"\r".to_vec(),
+        KeyCode::Tab => b"\t".to_vec(),
+        KeyCode::Backspace => vec![0x7f],
+        _ => return None,
+    };
+    Some(bytes)
 }
 
 /// Truncate `text` to at most `width` display columns, ending with `ellipsis` when it is longer.
@@ -759,5 +842,61 @@ mod tests
         assert!(screen.contains("◆ log 2: x=7"), "{screen}");
         assert!(screen.contains("  … 2.0 KB dropped"), "{screen}");
         assert!(screen.contains("follow"), "{screen}");
+    }
+
+    #[test]
+    fn enter_starts_input_mode_only_when_the_program_has_a_terminal()
+    {
+        let mut pane = OutputPane::new();
+        let mut model = Model::default();
+        assert_eq!(pane.handle_key(KeyEvent::from(KeyCode::Enter), &model), KeyOutcome::Ignored);
+        assert!(!pane.is_typing() && !pane.captures_text());
+
+        model.program_input = true;
+        assert_eq!(
+            pane.handle_key(KeyEvent::from(KeyCode::Enter), &model),
+            KeyOutcome::Handled(Vec::new())
+        );
+        assert!(pane.is_typing() && pane.captures_text());
+        let view = View {
+            model: &model,
+            theme: Theme::color(),
+            glyphs: &UNICODE,
+            focused: true,
+        };
+        assert_eq!(pane.footer(&view).as_deref(), Some(INPUT_LABEL));
+
+        assert_eq!(
+            pane.handle_key(KeyEvent::from(KeyCode::Esc), &model),
+            KeyOutcome::Handled(Vec::new())
+        );
+        assert!(!pane.is_typing());
+        assert_eq!(pane.footer(&view).as_deref(), Some("follow"));
+    }
+
+    #[test]
+    fn input_mode_sends_keys_as_a_terminal_sends_them()
+    {
+        let mut pane = OutputPane::new();
+        let model = Model {
+            program_input: true,
+            ..Model::default()
+        };
+        pane.handle_key(KeyEvent::from(KeyCode::Enter), &model);
+        let sent = |pane: &mut OutputPane, key: KeyEvent| match pane.handle_key(key, &model) {
+            KeyOutcome::Handled(cmds) => cmds,
+            other => panic!("{other:?}"),
+        };
+        let write = |bytes: &[u8]| vec![Cmd::WriteInput(bytes.to_vec())];
+        assert_eq!(sent(&mut pane, KeyEvent::from(KeyCode::Char('q'))), write(b"q"));
+        assert_eq!(sent(&mut pane, KeyEvent::from(KeyCode::Char('é'))), write("é".as_bytes()));
+        assert_eq!(sent(&mut pane, KeyEvent::from(KeyCode::Enter)), write(b"\r"));
+        assert_eq!(sent(&mut pane, KeyEvent::from(KeyCode::Backspace)), write(&[0x7f]));
+        assert_eq!(
+            sent(&mut pane, KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
+            write(&[4])
+        );
+        assert_eq!(sent(&mut pane, KeyEvent::from(KeyCode::F(5))), Vec::new());
+        assert!(pane.is_typing(), "only Esc leaves");
     }
 }

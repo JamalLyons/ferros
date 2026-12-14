@@ -1214,6 +1214,33 @@ fn enter_in_the_history_shows_that_stops_line_in_source_and_esc_closes_it()
 }
 
 #[test]
+fn at_120_columns_every_history_row_ends_with_its_file_and_line()
+{
+    // A file outside the program's workspace keeps its long absolute path.
+    let file = "/Users/someone/.t3/worktrees/ferros/t3-1459cba6-8800f4aa/tools/dx-walkthrough/demo/src/main.rs";
+    let mut state = stopped();
+    for (generation, line) in (2..).zip(225..=229) {
+        let Update::Stopped(mut snapshot) = step_stop(generation, line) else {
+            unreachable!()
+        };
+        snapshot.details.position.file = Some(file.to_owned());
+        state.update(Msg::Engine(Update::Running { thread: None }));
+        state.update(Msg::Engine(Update::Stopped(snapshot)));
+    }
+    state.take_flow();
+    state.update(key_with(KeyCode::Char('H'), KeyModifiers::SHIFT));
+    let screen = text(&render(&state, 120, 34));
+    for line in 225..=229 {
+        let row = screen
+            .lines()
+            .find(|row| row.contains(&format!("main.rs:{line}")))
+            .unwrap_or_else(|| panic!("line {line} listed:\n{screen}"));
+        assert!(row.contains("dx_demo::main  …"), "start elided: {row}");
+        assert!(row.contains(&format!("/dx-walkthrough/demo/src/main.rs:{line} ")), "{row}");
+    }
+}
+
+#[test]
 fn render_stop_history()
 {
     let mut state = stepped_five_times();

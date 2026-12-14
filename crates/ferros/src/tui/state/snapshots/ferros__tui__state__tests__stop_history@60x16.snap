@@ -5,12 +5,12 @@ expression: screen
  ferros  dx-demo · pid 4242   ■ STOPPED  step   thread 1
 ┏ [1 Src] 2 Var 3 Stk 4 Thr• 5 Bp• 6 Out 7 Con ━━━━━━━━━━━━┓
 ┃ ┏ Stops ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┃
-┃ ┃    1     0:00  breakpoint 1  thread 1  dx_demo::mai… ┃ ┃
-┃ ┃    2     0:00  step  thread 1  dx_demo::main  src/m… ┃ ┃
-┃ ┃    3     0:00  step  thread 1  dx_demo::main  src/m… ┃ ┃
-┃ ┃    4     0:00  step  thread 1  dx_demo::main  src/m… ┃ ┃
-┃ ┃    5     0:00  step  thread 1  dx_demo::main  src/m… ┃ ┃
-┃ ┃    6     0:00  step  thread 1  dx_demo::main  src/m… ┃ ┃
+┃ ┃    1     0:00  breakpoint 1  threa…  src/main.rs:206 ┃ ┃
+┃ ┃    2     0:00  step  thread 1  dx_…  src/main.rs:207 ┃ ┃
+┃ ┃    3     0:00  step  thread 1  dx_…  src/main.rs:208 ┃ ┃
+┃ ┃    4     0:00  step  thread 1  dx_…  src/main.rs:209 ┃ ┃
+┃ ┃    5     0:00  step  thread 1  dx_…  src/main.rs:210 ┃ ┃
+┃ ┃    6     0:00  step  thread 1  dx_…  src/main.rs:211 ┃ ┃
 ┃ ┃                                                      ┃ ┃
 ┃ ┃                                                      ┃ ┃
 ┃ ┃                                                      ┃ ┃

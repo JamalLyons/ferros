@@ -4,7 +4,13 @@
 //! - **Front-end memory.** [`StopHistory`] lives in the UI's state, not the engine: each stop
 //!   snapshot adds a [`StopRecord`] (where it stopped, why, on which thread, and when, as time
 //!   since the first stop recorded). Values are not kept. At most [`MAX_STOPS`] records are
-//!   kept; the oldest goes first. Records survive a relaunch and keep their numbers.
+//!   kept; the oldest goes first. Records survive a relaunch and keep their numbers. The
+//!   file is shown as Source's title shows it ([`display_path`]): relative to the program's
+//!   directory, `std/…` for the standard library.
+//! - **Fitting a row.** A row too wide for the box keeps its `:line`: the start of the path
+//!   is elided (`…demo/src/main.rs:227`). The rest is cut at its end, the thread and
+//!   function first, to leave the path at least 30 columns, but never the number, time and
+//!   reason.
 //! - **The overlay.** `H` opens a `Stops` box over the body, oldest first, the newest
 //!   selected. `↑↓`/`jk`, `PgUp`/`PgDn`, `g`/`G` and the wheel move the selection; `Enter`
 //!   closes it and shows the selected stop's source line in Source (read-only: the frame and
@@ -24,12 +30,19 @@ use ratatui::widgets::{Block, Clear, Paragraph, Widget as _};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::glyphs::Glyphs;
+use super::panes::source::{display_path, roots};
 use super::state::Model;
 use super::statusbar::{self, SignalNames};
 use super::theme::{Role, Theme};
 
 /// The most stops kept; past it the oldest is dropped.
 pub const MAX_STOPS: usize = 1_000;
+
+/// The columns of a row's start (number, time, reason) kept before the path is elided.
+const KEPT_HEAD: usize = 28;
+
+/// The columns `file:line` keeps before the thread and function are cut.
+const KEPT_PLACE: usize = 30;
 
 /// What the overlay shows before the first stop.
 pub const EMPTY: &str = "no stops yet";
@@ -50,6 +63,9 @@ pub struct StopRecord
     pub function: Option<String>,
     /// The source file and line it stopped at.
     pub location: Option<(String, u32)>,
+    /// `location`'s file as shown: relative to the program's directory, `std/…` for the
+    /// standard library.
+    pub shown_file: Option<String>,
 }
 
 impl StopRecord
@@ -71,6 +87,7 @@ impl StopRecord
                 .and_then(|frame| frame.symbol.as_ref())
                 .map(|symbol| symbol.display_name().to_owned())
         });
+        let shown_file = location.as_ref().map(|(file, _)| display_path(file, &roots(model)));
         Self {
             number,
             at,
@@ -78,6 +95,7 @@ impl StopRecord
             thread: model.selected_thread.map(|thread| model.thread_number(thread)),
             function,
             location,
+            shown_file,
         }
     }
 
@@ -85,18 +103,82 @@ impl StopRecord
     #[must_use]
     pub fn row(&self) -> String
     {
-        let mut row = format!("{:>4}  {:>7}  {}", self.number, statusbar::elapsed_text(self.at), self.reason);
+        match self.place() {
+            Some(place) => format!("{}  {place}", self.head()),
+            None => self.head(),
+        }
+    }
+
+    /// [`Self::row`] in at most `width` columns: the start of the path is elided before the
+    /// `:line` is, and the rest is cut at its end.
+    #[must_use]
+    pub fn fitted(&self, width: usize, ellipsis: &str) -> String
+    {
+        let row = self.row();
+        if row.width() <= width {
+            return row;
+        }
+        let head = self.head();
+        let Some(place) = self.place() else {
+            return statusbar::cut(&head, width, ellipsis);
+        };
+        let place_room = width
+            .saturating_sub(head.width() + 2)
+            .max(KEPT_PLACE)
+            .min(width.saturating_sub(head.width().min(KEPT_HEAD) + 2));
+        let place = if place.width() > place_room {
+            cut_start(&place, place_room, ellipsis)
+        } else {
+            place
+        };
+        let head_room = width.saturating_sub(place.width() + 2);
+        let head = if head.width() > head_room {
+            statusbar::cut(&head, head_room, ellipsis)
+        } else {
+            head
+        };
+        format!("{head}  {place}")
+    }
+
+    /// Number, time, reason, thread and function.
+    fn head(&self) -> String
+    {
+        let mut head = format!("{:>4}  {:>7}  {}", self.number, statusbar::elapsed_text(self.at), self.reason);
         if let Some(thread) = &self.thread {
-            let _ = write!(row, "  thread {thread}");
+            let _ = write!(head, "  thread {thread}");
         }
         if let Some(function) = &self.function {
-            let _ = write!(row, "  {function}");
+            let _ = write!(head, "  {function}");
         }
-        if let Some((file, line)) = &self.location {
-            let _ = write!(row, "  {file}:{line}");
-        }
-        row
+        head
     }
+
+    /// `file:line`, the file as shown.
+    fn place(&self) -> Option<String>
+    {
+        let (file, line) = self.location.as_ref()?;
+        let file = self.shown_file.as_deref().unwrap_or(file);
+        Some(format!("{file}:{line}"))
+    }
+}
+
+/// `text` in at most `width` columns, its start replaced by `ellipsis` when it does not fit.
+fn cut_start(text: &str, width: usize, ellipsis: &str) -> String
+{
+    let room = width.saturating_sub(ellipsis.width());
+    let mut tail = Vec::new();
+    let mut used = 0;
+    for ch in text.chars().rev() {
+        let cells = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + cells > room {
+            break;
+        }
+        used += cells;
+        tail.push(ch);
+    }
+    let mut out = ellipsis.to_owned();
+    out.extend(tail.into_iter().rev());
+    out
 }
 
 /// What a key does while the overlay is open.
@@ -252,10 +334,7 @@ impl StopHistory
                 .skip(top)
                 .take(page)
                 .map(|(index, record)| {
-                    let mut row = record.row();
-                    if row.width() > text_width {
-                        row = statusbar::cut(&row, text_width, glyphs.ellipsis);
-                    }
+                    let row = record.fitted(text_width, glyphs.ellipsis);
                     if index == selected {
                         let pad = text_width.saturating_sub(row.width());
                         Line::styled(row + &" ".repeat(pad), theme.style(Role::Selection))
@@ -330,6 +409,56 @@ mod tests
                 "   2     0:04  step  thread 1  dx_demo::main  src/main.rs:207",
             ]
         );
+    }
+
+    #[test]
+    fn a_record_shows_its_file_relative_to_the_program_or_as_std()
+    {
+        let mut model = model();
+        let mut history = StopHistory::default();
+        // dx-demo is `/work/dx-demo/target/debug/dx-demo`: its workspace is `/work/dx-demo`.
+        model.details.position.file = Some("/work/dx-demo/src/main.rs".to_owned());
+        history.record(&model, no_signal_names, Instant::now());
+        model.details.position.file = Some("/rustc/abc123/library/std/src/rt.rs".to_owned());
+        history.record(&model, no_signal_names, Instant::now());
+
+        let rows: Vec<String> = history.stops().map(StopRecord::row).collect();
+        assert!(rows[0].ends_with("  dx_demo::main  src/main.rs:206"), "{}", rows[0]);
+        assert!(rows[1].ends_with("  dx_demo::main  std/rt.rs:206"), "{}", rows[1]);
+        // `Enter` still opens the file as the engine named it.
+        history.open();
+        assert_eq!(
+            history.key(press(KeyCode::Enter)),
+            HistoryKey::Show("/rustc/abc123/library/std/src/rt.rs".to_owned(), 206)
+        );
+    }
+
+    #[test]
+    fn a_row_too_wide_elides_the_start_of_its_path_never_the_line()
+    {
+        let mut model = model();
+        model.details.position.file = Some("/elsewhere/a/long/checkout/of/tools/dx-walkthrough/demo/src/main.rs".to_owned());
+        let mut history = StopHistory::default();
+        history.record(&model, no_signal_names, Instant::now());
+        let record = history.stops().next().expect("recorded");
+
+        let row = record.fitted(100, "…");
+        assert_eq!(row.width(), 100, "{row}");
+        assert!(row.ends_with("dx-walkthrough/demo/src/main.rs:206"), "{row}");
+        assert!(
+            row.starts_with("   1     0:00  breakpoint 1  thread 1  dx_demo::main  …"),
+            "{row}"
+        );
+
+        // Narrower: the function and thread are cut to leave the path room, never the
+        // number, time and reason.
+        let row = record.fitted(50, "…");
+        assert_eq!(row.width(), 50, "{row}");
+        assert!(row.starts_with("   1     0:00  breakpoint 1"), "{row}");
+        assert!(row.ends_with("main.rs:206"), "{row}");
+
+        // A row that fits is unchanged.
+        assert_eq!(record.fitted(200, "…"), record.row());
     }
 
     #[test]

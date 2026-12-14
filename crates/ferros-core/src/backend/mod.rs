@@ -124,7 +124,7 @@ mod types;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use capture::{CaptureEndpoints, CapturedStream, OutputHandoff, StdioCapture, StreamProbe};
+pub use capture::{CaptureEndpoints, CapturedInput, CapturedStream, OutputHandoff, StdioCapture, StreamProbe};
 pub use types::{
     DetachMode, Environment, FaultKind, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest,
     StdioSpec, StopEvent, ThreadAction,

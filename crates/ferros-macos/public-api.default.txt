@@ -26,6 +26,17 @@ pub ferros_macos::processes::ProcessEntry::start_time: core::option::Option<std:
 pub ferros_macos::processes::ProcessEntry::uid: u32
 pub ferros_macos::processes::ProcessEntry::user: alloc::string::String
 pub fn ferros_macos::processes::list_processes() -> core::io::error::Result<alloc::vec::Vec<ferros_macos::processes::ProcessEntry>>
+pub mod ferros_macos::pty
+pub struct ferros_macos::pty::PtyCapture
+impl ferros_macos::pty::PtyCapture
+pub fn ferros_macos::pty::PtyCapture::new() -> Self
+pub fn ferros_macos::pty::PtyCapture::with_size(u16, u16) -> Self
+impl core::default::Default for ferros_macos::pty::PtyCapture
+pub fn ferros_macos::pty::PtyCapture::default() -> Self
+impl ferros_core::backend::capture::StdioCapture for ferros_macos::pty::PtyCapture
+pub fn ferros_macos::pty::PtyCapture::open(&mut self) -> core::io::error::Result<ferros_core::backend::capture::CaptureEndpoints>
+pub const ferros_macos::pty::DEFAULT_COLUMNS: u16
+pub const ferros_macos::pty::DEFAULT_ROWS: u16
 pub mod ferros_macos::terminal
 pub enum ferros_macos::terminal::TerminalInput
 pub ferros_macos::terminal::TerminalInput::HungUp
@@ -108,5 +119,13 @@ impl ferros_macos::PipeCapture
 pub fn ferros_macos::PipeCapture::new() -> Self
 impl ferros_core::backend::capture::StdioCapture for ferros_macos::PipeCapture
 pub fn ferros_macos::PipeCapture::open(&mut self) -> core::io::error::Result<ferros_core::backend::capture::CaptureEndpoints>
+pub struct ferros_macos::PtyCapture
+impl ferros_macos::pty::PtyCapture
+pub fn ferros_macos::pty::PtyCapture::new() -> Self
+pub fn ferros_macos::pty::PtyCapture::with_size(u16, u16) -> Self
+impl core::default::Default for ferros_macos::pty::PtyCapture
+pub fn ferros_macos::pty::PtyCapture::default() -> Self
+impl ferros_core::backend::capture::StdioCapture for ferros_macos::pty::PtyCapture
+pub fn ferros_macos::pty::PtyCapture::open(&mut self) -> core::io::error::Result<ferros_core::backend::capture::CaptureEndpoints>
 pub fn ferros_macos::new_session() -> ferros_core::error::Result<ferros_core::session::Session>
 pub fn ferros_macos::session_with(ferros_macos::MacOSBackend) -> ferros_core::session::Session

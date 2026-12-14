@@ -149,7 +149,12 @@ pub struct ferros_core::backend::CaptureEndpoints
 pub ferros_core::backend::CaptureEndpoints::handoff: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::OutputHandoff>>
 pub ferros_core::backend::CaptureEndpoints::launch_guard: alloc::boxed::Box<dyn core::marker::Send>
 pub ferros_core::backend::CaptureEndpoints::stderr: ferros_core::CapturedStream
+pub ferros_core::backend::CaptureEndpoints::stdin: core::option::Option<ferros_core::CapturedInput>
 pub ferros_core::backend::CaptureEndpoints::stdout: ferros_core::CapturedStream
+pub struct ferros_core::backend::CapturedInput
+pub ferros_core::backend::CapturedInput::process_group: core::option::Option<ferros_core::ProcessGroup>
+pub ferros_core::backend::CapturedInput::spec: ferros_core::StdioSpec
+pub ferros_core::backend::CapturedInput::writer: alloc::boxed::Box<(dyn core::io::write::Write + core::marker::Send)>
 pub struct ferros_core::backend::CapturedStream
 pub ferros_core::backend::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::StreamProbe>>
 pub ferros_core::backend::CapturedStream::reader: alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>
@@ -1550,7 +1555,12 @@ pub struct ferros_core::CaptureEndpoints
 pub ferros_core::CaptureEndpoints::handoff: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::OutputHandoff>>
 pub ferros_core::CaptureEndpoints::launch_guard: alloc::boxed::Box<dyn core::marker::Send>
 pub ferros_core::CaptureEndpoints::stderr: ferros_core::CapturedStream
+pub ferros_core::CaptureEndpoints::stdin: core::option::Option<ferros_core::CapturedInput>
 pub ferros_core::CaptureEndpoints::stdout: ferros_core::CapturedStream
+pub struct ferros_core::CapturedInput
+pub ferros_core::CapturedInput::process_group: core::option::Option<ferros_core::ProcessGroup>
+pub ferros_core::CapturedInput::spec: ferros_core::StdioSpec
+pub ferros_core::CapturedInput::writer: alloc::boxed::Box<(dyn core::io::write::Write + core::marker::Send)>
 pub struct ferros_core::CapturedStream
 pub ferros_core::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::StreamProbe>>
 pub ferros_core::CapturedStream::reader: alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>

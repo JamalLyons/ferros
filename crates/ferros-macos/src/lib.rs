@@ -233,6 +233,7 @@ pub mod memory;
 #[cfg(not(feature = "test-util"))]
 pub(crate) mod memory;
 pub mod processes;
+pub mod pty;
 #[cfg(feature = "test-util")]
 pub mod registers;
 #[cfg(not(feature = "test-util"))]
@@ -256,6 +257,7 @@ mod readme_doctests
 
 pub use launch::PipeCapture;
 pub use macho::{DebugInfoOptions, MachOFormat};
+pub use pty::PtyCapture;
 pub use runtime::MacOSRuntime;
 pub use task::MacOSBackend;
 

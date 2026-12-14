@@ -189,6 +189,8 @@ symbols in_method
 symbols in_module
 symbols one_line_generic
 
+terminal_check checked
+
 threads after_join
 threads worker_body
 

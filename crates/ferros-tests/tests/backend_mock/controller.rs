@@ -707,6 +707,7 @@ impl StdioCapture for MemoryCapture
                 reader: Box::new(std::io::Cursor::new(self.stderr)),
                 probe: None,
             },
+            stdin: None,
             launch_guard: Box::new(()),
             handoff: None,
         })
@@ -830,6 +831,7 @@ impl StdioCapture for DetachedThenFresh
                 reader: stderr,
                 probe: None,
             },
+            stdin: None,
             launch_guard: Box::new(()),
             handoff: None,
         })
@@ -1081,6 +1083,7 @@ impl StdioCapture for PipeCapture
         Ok(CaptureEndpoints {
             stdout: stdout.stream("/capture/stdout"),
             stderr: stderr.stream("/capture/stderr"),
+            stdin: None,
             launch_guard: Box::new(()),
             handoff: None,
         })

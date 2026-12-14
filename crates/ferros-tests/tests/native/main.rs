@@ -48,6 +48,7 @@ mod single_step;
 mod smoke;
 mod source_breakpoints;
 mod stdio_capture;
+mod stdio_pty;
 mod stepping;
 mod symbols;
 mod symbols_index;

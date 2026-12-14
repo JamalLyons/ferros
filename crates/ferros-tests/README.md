@@ -110,7 +110,7 @@ integration tests to verify debugger functionality against real processes.
 
 ## Fixtures
 
-The crate defines forty fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
+The crate defines forty-two fixture binaries as `[[bin]]` targets in `Cargo.toml`, plus
 `values_packed`, `inlined_calls` and `shared_lib`, which `build.rs` compiles with `rustc` (see their
 entries). `fixture_table_covers_every_source` (`tests/native/symbols.rs`) checks that its fixture
 table lists every `fixtures/*.rs`; update this list with it (`shared_lib` lives in its own
@@ -235,6 +235,9 @@ directory, so the table does not list it).
 - `ferros-fixture-read_line`: Reads one line from stdin (marker `read_stdin`) and prints `read: <line>`,
   or `read: <eof>` at end of file. Used by `tests/native/cli.rs` to check which stdin `ferros launch` gives
   the program (issue #95).
+- `ferros-fixture-terminal_check`: Prints whether stdin, stdout and stderr are terminals and whether
+  it has a controlling terminal, stops at marker `checked`, then reads one line like `read_line`.
+  Used by `tests/native/stdio_pty.rs` (issue #869).
 - `ferros-fixture-stdio_burst`: Writes more than a pipe holds to stdout and a line to stderr,
   then stops at marker `after_burst`, for output capture while stopped.
 - `ferros-fixture-stdio_streams`: Writes to stdout and stderr, stops at marker

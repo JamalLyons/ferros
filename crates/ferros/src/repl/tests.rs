@@ -940,6 +940,7 @@ fn wait_for_stop_prints_output_dropped_notice()
                     reader: Box::new(Cursor::new(Vec::<u8>::new())),
                     probe: None,
                 },
+                stdin: None,
                 launch_guard: Box::new(()),
                 handoff: None,
             })

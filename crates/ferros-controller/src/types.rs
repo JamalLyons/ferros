@@ -509,6 +509,11 @@ pub enum Request
     Release,
     /// Answered with [`Response::Status`].
     Status,
+    /// Write bytes to the launched program's stdin, when the platform connected it to a
+    /// terminal ([`CapturedInput`](crate::CapturedInput)). Never blocks: answered with
+    /// [`Response::InputWritten`], the count the terminal took now, which is less than
+    /// given (or zero) while its input queue is full.
+    WriteInput(Vec<u8>),
     /// Add a breakpoint ([`Session::set_breakpoint`]). Answered with
     /// [`Response::Breakpoint`].
     SetBreakpoint(BreakpointLocation),
@@ -937,6 +942,8 @@ pub enum Response
     Released(Option<Released>),
     /// The snapshot asked for.
     Status(Status),
+    /// How many bytes of a [`Request::WriteInput`] the program's terminal took.
+    InputWritten(usize),
     /// The breakpoint just added.
     Breakpoint(LogicalBreakpoint),
     /// Every breakpoint, in id order.

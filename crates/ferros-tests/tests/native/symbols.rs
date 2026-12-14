@@ -48,6 +48,7 @@ fn all_fixtures() -> Vec<Fixture>
         fixture!("step_races"),
         fixture!("step_targets"),
         fixture!("symbols"),
+        fixture!("terminal_check"),
         fixture!("thread_signals"),
         fixture!("threads"),
         fixture!("values_basic"),

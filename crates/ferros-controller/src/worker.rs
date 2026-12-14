@@ -77,6 +77,9 @@ pub(super) struct Worker
     /// Keeps the last captured launch's streams read after the debugger exits, should
     /// that launch be detached; dropped once the program ended or another one started.
     handoff: Option<Box<dyn OutputHandoff>>,
+    /// The last launch's stdin, when the platform connected it to a terminal; dropped once
+    /// that program ended, was detached, or another start began.
+    input: Option<Box<dyn std::io::Write + Send>>,
     /// Test-only seam: force spawning the reader thread for this stream to fail.
     #[cfg(any(test, feature = "test-util"))]
     fail_reader_spawn: Option<OutputStream>,
@@ -122,6 +125,7 @@ impl Worker
             lingering: None,
             held_streams: Vec::new(),
             handoff: None,
+            input: None,
             #[cfg(any(test, feature = "test-util"))]
             fail_reader_spawn,
         }
@@ -416,6 +420,7 @@ impl Worker
             Request::Detach(mode) => self.detach(mode),
             Request::Release => self.release().map(Response::Released),
             Request::Status => Ok(Response::Status(self.status())),
+            Request::WriteInput(bytes) => self.write_input(&bytes),
             request @ (Request::SetBreakpoint(_)
             | Request::SetBreakpointWithCondition { .. }
             | Request::SetBreakpointHitCondition { .. }
@@ -584,6 +589,7 @@ impl Worker
     {
         self.held_streams.clear();
         self.handoff = None;
+        self.input = None;
         if let Some(readers) = self.readers.take() {
             self.lingering = readers.drain(self.options.output_drain_timeout);
         }
@@ -611,6 +617,7 @@ impl Worker
         }
         self.readers = None;
         self.lingering = None;
+        self.input = None;
     }
 
     /// Launch `spec`, with its stdout and stderr captured when the controller captures
@@ -624,6 +631,13 @@ impl Worker
         let mut captured = spec.clone();
         captured.stdout = endpoints.stdout.spec.clone();
         captured.stderr = endpoints.stderr.spec.clone();
+        let input = endpoints.stdin.map(|input| {
+            captured.stdin = input.spec;
+            if let Some(group) = input.process_group {
+                captured.process_group = Some(group);
+            }
+            input.writer
+        });
         let pid = self.session.launch(&captured)?;
         // The program holds its own ends now.
         drop(endpoints.launch_guard);
@@ -632,6 +646,7 @@ impl Worker
         self.drain_output();
         self.lingering = None;
         self.handoff = endpoints.handoff;
+        self.input = input;
         let streams = [
             (OutputStream::Stdout, endpoints.stdout),
             (OutputStream::Stderr, endpoints.stderr),
@@ -666,6 +681,7 @@ impl Worker
                 self.lingering = None;
                 self.held_streams.clear();
                 self.handoff = None;
+                self.input = None;
                 *pid
             }
         };
@@ -825,6 +841,18 @@ impl Worker
             // is dropped.
             _ => Ok(None),
         }
+    }
+
+    /// [`Request::WriteInput`]: write to the launched program's terminal, without blocking.
+    fn write_input(&mut self, bytes: &[u8]) -> Result<Response>
+    {
+        let Some(writer) = &mut self.input else {
+            return Err(DebuggerError::InvalidArgument(
+                "the program's stdin is not a terminal ferros holds; launch it with its input captured".to_owned(),
+            ));
+        };
+        let written = super::stdio::write_input(writer.as_mut(), bytes)?;
+        Ok(Response::InputWritten(written))
     }
 
     fn status(&self) -> Status

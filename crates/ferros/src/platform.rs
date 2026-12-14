@@ -321,7 +321,6 @@ pub fn signal_name(number: i32) -> Option<&'static str>
 }
 
 /// Whether the current user can attach to a process, or why attaching is blocked.
-#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Attachability
 {
@@ -331,7 +330,6 @@ pub enum Attachability
     NotAttachable(NotAttachableReason),
 }
 
-#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
 impl Attachability
 {
     /// Returns `true` when the process appears attachable by the current user.
@@ -343,7 +341,6 @@ impl Attachability
 }
 
 /// Why a process cannot be attached to by the current user.
-#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotAttachableReason
 {
@@ -375,7 +372,6 @@ impl fmt::Display for NotAttachableReason
 }
 
 /// Information about one running process returned by [`list_processes`].
-#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
 #[allow(
     clippy::large_stack_arrays,
     reason = "derive(Debug) on a 7-field struct builds a temporary field array"
@@ -406,7 +402,6 @@ pub struct ProcessEntry
 ///
 /// The OS refused to enumerate processes, or process listing is not implemented for the
 /// current operating system.
-#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
 pub fn list_processes() -> io::Result<Vec<ProcessEntry>>
 {
     #[cfg(target_os = "macos")]

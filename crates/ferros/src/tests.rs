@@ -339,3 +339,42 @@ fn launch_terminal_applies_to_the_line_repl_on_a_terminal_and_the_flags_override
     assert_eq!(launch_streams(&["--no-tui"], true, config::Launch::default()), (false, false));
     assert!(Cli::try_parse_from(vec!["ferros", "launch", "--terminal", "--no-terminal", "/bin/true"]).is_err());
 }
+
+#[test]
+fn tui_subcommand_parses_with_no_program_and_look_flags()
+{
+    let cli = Cli::try_parse_from(["ferros", "tui"]).expect("parse ferros tui");
+    assert!(matches!(
+        cli.command,
+        Commands::Tui(TuiOptions {
+            commands,
+            color: None,
+            ascii: false,
+            no_mouse: false,
+        }) if commands.is_empty()
+    ));
+
+    let cli = Cli::try_parse_from(vec![
+        "ferros",
+        "tui",
+        "--color",
+        "never",
+        "--ascii",
+        "--no-mouse",
+        "-c",
+        "break main",
+    ])
+    .expect("parse ferros tui with flags");
+    assert!(matches!(
+        cli.command,
+        Commands::Tui(TuiOptions {
+            commands,
+            color: Some(tui::ColorChoice::Never),
+            ascii: true,
+            no_mouse: true,
+        }) if commands == vec!["break main".to_owned()]
+    ));
+
+    assert!(Cli::try_parse_from(["ferros", "tui", "--json"]).is_err());
+    assert!(Cli::try_parse_from(["ferros", "tui", "/bin/true"]).is_err());
+}

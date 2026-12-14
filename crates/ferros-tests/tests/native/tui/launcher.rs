@@ -1,0 +1,118 @@
+//! Real-process pty tests for `ferros tui` launch dialog and attach process picker (#872).
+
+use ferros_tests::tui_screen::{TIMEOUT, TuiScreen};
+use ferros_tests::{fixture, harness};
+
+use super::{COOKED, run};
+
+#[test]
+fn ferros_tui_launch_dialog_picks_fixture_path_and_lands_at_entry()
+{
+    run(|t| {
+        let fixture = fixture!("loop_counter");
+        let path = fixture.path().display().to_string();
+        // Type all but the last few characters and rely on Tab path completion.
+        let prefix = &path[..path.len().saturating_sub(4)];
+        let tag = t.tag();
+        let mut tui = TuiScreen::tui_launcher(&tag, &[], &[]);
+
+        tui.wait_for(r"\[1 Launch\]", TIMEOUT);
+        tui.send_keys(prefix.as_bytes());
+        tui.send_keys(b"\t");
+        // The fixture sits next to its `.dSYM/` directory, so Tab opens Completions with
+        // the binary selected first; Enter inserts it and closes the completion list.
+        tui.wait_for(r"Completions \(", TIMEOUT);
+        tui.send_keys(b"\r");
+        tui.wait_for(r"Recent", TIMEOUT);
+        // Move to Args and pass the harness tag so cleanup tracks the launched fixture.
+        tui.send_keys(b"\x1b[B");
+        tui.send_keys(tag.as_str().as_bytes());
+        tui.send_keys(b"\r");
+
+        let (row, line) = tui.wait_for(r"STOPPED", TIMEOUT);
+        assert_eq!(row, 0, "the state is in the status bar, the top row\n{}", tui.dump());
+        assert!(
+            line.contains("at entry"),
+            "expected entry stop in status bar: {line:?}\n{}",
+            tui.dump()
+        );
+        assert!(
+            line.contains("ferros-fixture-loop_counter"),
+            "expected fixture name in status bar: {line:?}\n{}",
+            tui.dump()
+        );
+
+        tui.send_keys(b"qy");
+        let status = tui.wait_exit();
+        assert!(status.success(), "ferros exited with {status:?}\n{}", tui.dump());
+        tui.wait_for(r"^killed process \d+$", TIMEOUT);
+        assert!(
+            harness::tagged_pids(tag.as_str()).is_empty(),
+            "a tagged process outlived the quit\n{}",
+            tui.dump()
+        );
+    });
+}
+
+#[test]
+fn ferros_tui_attach_picker_finds_running_loop_counter_by_name()
+{
+    run(|t| {
+        let fixture = fixture!("loop_counter");
+        let target = t.spawn(&fixture, &["1000000"]);
+        let pid = target.pid().raw();
+        let tag = t.tag();
+        let mut tui = TuiScreen::tui_launcher(&tag, &[], &[]);
+
+        tui.wait_for(r"\[1 Launch\]", TIMEOUT);
+        // Switch to the Attach tab with Alt-2.
+        tui.send_keys(b"\x1b2");
+        tui.wait_for(r"\[2 Attach\]", TIMEOUT);
+        tui.wait_for(r"Processes \(", TIMEOUT);
+
+        // Fuzzy-search by process name.
+        tui.send_keys(b"loop_counter");
+        tui.wait_for(&format!(r"{pid}.*ferros-fixture-loop_counter"), TIMEOUT);
+
+        // Attach to the selected process.
+        tui.send_keys(b"\r");
+        let (row, _) = tui.wait_for(r"STOPPED  attached", TIMEOUT);
+        assert_eq!(row, 0, "the state is in the status bar\n{}", tui.dump());
+
+        // Detach cleanly and leave the target running for the harness to drop.
+        tui.send_keys(b"qy");
+        let status = tui.wait_exit();
+        assert!(status.success(), "ferros exited with {status:?}\n{}", tui.dump());
+        tui.wait_for(&format!(r"^detached from process {pid}$"), TIMEOUT);
+
+        drop(target);
+        assert!(
+            harness::process_state(pid).is_empty(),
+            "the attached program outlived the test's kill"
+        );
+    });
+}
+
+#[test]
+fn ferros_tui_esc_quits_cleanly_and_restores_terminal()
+{
+    run(|t| {
+        let tag = t.tag();
+        let mut tui = TuiScreen::tui_launcher(&tag, &[], &[]);
+        tui.wait_for(r"\[1 Launch\]", TIMEOUT);
+
+        tui.send_keys(b"\x1b");
+        let status = tui.wait_exit();
+        assert!(status.success(), "ferros exited with {status:?}\n{}", tui.dump());
+
+        let modes = tui.terminal_modes();
+        for flag in COOKED {
+            assert!(
+                modes.has(flag),
+                "`{flag}` is off after escaping launcher:\n{}\n{}",
+                modes.text(),
+                tui.dump()
+            );
+        }
+    });
+}

@@ -78,6 +78,8 @@ enum Commands
         /// Process ID (PID) to attach to
         pid: u32,
     },
+    /// Open the terminal UI launcher to pick a binary to launch or a running process to attach to
+    Tui(TuiOptions),
     /// Serve the Debug Adapter Protocol for an editor or IDE
     ///
     /// Reads DAP messages (`Content-Length` framed JSON) on stdin and writes them on
@@ -129,6 +131,28 @@ enum RpcTarget
         /// Process ID (PID) to attach to
         pid: u32,
     },
+}
+
+/// Options for `ferros tui`.
+#[derive(Args, Debug)]
+struct TuiOptions
+{
+    /// Run CMD (repeatable) after the target starts, before the first stop is shown
+    #[arg(long = "command", short = 'c', value_name = "CMD")]
+    commands: Vec<String>,
+    /// When to use color [default: auto]. `auto` uses color unless `NO_COLOR` is set and
+    /// non-empty; bold, reverse and glyphs carry the meaning without it. Overrides
+    /// `NO_COLOR` and config `tui.color`
+    #[arg(long, value_name = "WHEN", value_enum)]
+    color: Option<tui::ColorChoice>,
+    /// Draw ASCII glyphs and `+-|` borders instead of Unicode symbols and box drawing
+    /// (also `FERROS_ASCII=1` and config `tui.ascii`)
+    #[arg(long)]
+    ascii: bool,
+    /// Start with mouse capture off, so the terminal selects text as usual (overrides
+    /// config `tui.mouse`)
+    #[arg(long)]
+    no_mouse: bool,
 }
 
 /// Working directory and environment overrides for a launched program.
@@ -280,7 +304,7 @@ fn choose_ui(command: &mut Commands, terminals: bool, default_ui: Option<config:
             script.tui = script.opens_tui(streams.terminal, terminals, default_ui);
         }
         Commands::Attach { script, .. } => script.tui = script.opens_tui(false, terminals, default_ui),
-        Commands::Rpc { .. } | Commands::Dap { .. } | Commands::FindLogs => {}
+        Commands::Tui { .. } | Commands::Rpc { .. } | Commands::Dap { .. } | Commands::FindLogs => {}
     }
 }
 
@@ -339,7 +363,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     let wire = match &cli.command {
         Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
         Commands::Rpc { .. } => Some(Framing::JsonRpc),
-        Commands::FindLogs | Commands::Dap { .. } => None,
+        Commands::Tui { .. } | Commands::FindLogs | Commands::Dap { .. } => None,
     };
     let json = wire.is_some();
 
@@ -354,6 +378,17 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     let stdin_is_terminal = io::stdin().is_terminal();
     let (script, mut target, stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
+        Commands::Tui(options) => {
+            return run_tui_command(
+                logging,
+                level.as_ref(),
+                format,
+                log_file.as_deref(),
+                terminals,
+                &loaded,
+                options,
+            );
+        }
         Commands::Dap { port } => {
             // Before any client `launch` or `attach`, and on stderr so DAP stdout stays a protocol stream.
             platform::warn_if_missing_debugger_entitlement();
@@ -395,15 +430,9 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         report_error(wire, ErrorCode::InvalidArgument, "--json cannot be used with --terminal");
         return ExitCode::FAILURE;
     }
-    if let Target::Launch(spec) = &mut target {
-        let stdin_file = stdin_file.map(|path| absolute(&path));
-        if let Some(path) = &stdin_file
-            && let Err(error) = std::fs::File::open(path)
-        {
-            report_error(wire, ErrorCode::IoError, format!("{}: {error}", path.display()));
-            return ExitCode::FAILURE;
-        }
-        spec.stdin = debuggee_stdin(stdin_file, &mode, json);
+    if let Err(error) = prepare_launch_stdin(&mut target, stdin_file, &mode, json) {
+        report_error(wire, ErrorCode::IoError, error);
+        return ExitCode::FAILURE;
     }
 
     let mut jobs = match platform::job_control(give_terminal, io::stdin().is_terminal()) {
@@ -418,28 +447,57 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         }
     };
 
-    let capture = if capture_output {
-        match platform::stdio_capture() {
-            Ok(capture) => Some(capture),
-            Err(error) => {
-                report_error(wire, ErrorCode::OsError, format!("--capture-output: {error}"));
-                return ExitCode::FAILURE;
-            }
+    let capture = match open_capture(capture_output) {
+        Ok(capture) => capture,
+        Err(error) => {
+            report_error(wire, ErrorCode::OsError, error);
+            return ExitCode::FAILURE;
         }
-    } else {
-        None
     };
 
-    let defaults = SessionDefaults {
-        step_filter: loaded.config.session.step_filter.unwrap_or_default(),
-        catch_panic: loaded.config.session.catch_panic.unwrap_or(false),
-        format: loaded.config.values.format(),
-    };
+    let defaults = session_defaults(&loaded.config);
     if run_session(target, mode, &mut *jobs, capture, wire, Start { history, defaults }) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Open host stdio capture pipes when `enabled`.
+fn open_capture(enabled: bool) -> Result<Option<Box<dyn ferros_controller::StdioCapture>>, String>
+{
+    if enabled {
+        platform::stdio_capture()
+            .map(Some)
+            .map_err(|error| format!("--capture-output: {error}"))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Starting session defaults from the loaded config file.
+fn session_defaults(config: &config::Config) -> SessionDefaults
+{
+    SessionDefaults {
+        step_filter: config.session.step_filter.unwrap_or_default(),
+        catch_panic: config.session.catch_panic.unwrap_or(false),
+        format: config.values.format(),
+    }
+}
+
+/// Validate `--stdin FILE` (when set) and configure `spec.stdin` on a launch target.
+fn prepare_launch_stdin(target: &mut Target, stdin_file: Option<PathBuf>, mode: &Mode, json: bool) -> Result<(), String>
+{
+    if let Target::Launch(spec) = target {
+        let stdin_file = stdin_file.map(|path| absolute(&path));
+        if let Some(path) = &stdin_file
+            && let Err(error) = std::fs::File::open(path)
+        {
+            return Err(format!("{}: {error}", path.display()));
+        }
+        spec.stdin = debuggee_stdin(stdin_file, mode, json);
+    }
+    Ok(())
 }
 
 /// The TUI's final settings: `script`'s flags over the environment over `loaded`'s `[tui]`.
@@ -519,7 +577,9 @@ fn session_parts(
                 RpcTarget::Attach { pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
             }
         }
-        Commands::FindLogs | Commands::Dap { .. } => unreachable!("handled before a session is started"),
+        Commands::Tui { .. } | Commands::FindLogs | Commands::Dap { .. } => {
+            unreachable!("handled before a session is started")
+        }
     }
 }
 
@@ -538,6 +598,106 @@ fn start_logging(
             }
         })
         .ok()
+}
+
+/// Check terminal requirements, start logging, and run `ferros tui`.
+fn run_tui_command(
+    logging: &mut Option<ferros_utils::LoggingSession>,
+    level: Option<&LogFilter>,
+    format: LogFormat,
+    log_file: Option<&Path>,
+    terminals: bool,
+    loaded: &config::Loaded,
+    options: TuiOptions,
+) -> ExitCode
+{
+    if !terminals {
+        eprintln!("error: {}", tui::NEEDS_TERMINAL);
+        return ExitCode::FAILURE;
+    }
+    *logging = start_logging(level, format, log_file, true);
+    run_tui_launcher(loaded, options)
+}
+
+/// Run `ferros tui`: open the launch dialog / attach process picker, then hand off the
+/// started session and terminal directly to the debugging TUI.
+fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions) -> ExitCode
+{
+    let history = config::history(
+        std::env::var_os("FERROS_HISTORY"),
+        config::home_from_env().as_deref(),
+        &loaded.config.repl,
+    );
+    let section = &loaded.config.tui;
+    let settings = tui::Settings {
+        color: config::color(options.color, std::env::var_os("NO_COLOR").as_deref(), section),
+        ascii: config::ascii(options.ascii, std::env::var_os("FERROS_ASCII").as_deref(), section),
+        config: tui::ConfigSource {
+            path: loaded.path.clone(),
+            home: config::home_from_env(),
+            no_mouse: options.no_mouse,
+        },
+        section: section.clone(),
+        errors: loaded.section_errors("tui"),
+        history,
+    };
+    let defaults = session_defaults(&loaded.config);
+    let recent_path = loaded
+        .path
+        .as_ref()
+        .and_then(|path| path.parent())
+        .map(|dir| dir.join("recent.json"));
+
+    // Print any missing-entitlement warning before taking over the terminal.
+    platform::warn_if_missing_debugger_entitlement();
+    let _interrupt = repl::interrupt::install();
+
+    let started = tui::launcher::run(
+        &settings,
+        recent_path,
+        |choice| start_launcher_choice(choice, defaults),
+        platform::list_processes,
+    );
+    match started {
+        Ok(Some((debugger, message, tui))) => {
+            info!("{message}");
+            if tui::run_on(debugger, &message, options.commands, settings, tui) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Ok(None) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: terminal UI: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Start a target chosen in `ferros tui`'s launcher dialog.
+fn start_launcher_choice(choice: tui::launcher::Choice, defaults: SessionDefaults) -> Result<(Debugger, String), String>
+{
+    let (target, capture) = match choice {
+        tui::launcher::Choice::Launch(req) => {
+            let mut spec = LaunchSpec::new(absolute(&req.program))
+                .args(req.args)
+                .process_group(ProcessGroup::New)
+                .stdin(StdioSpec::Null);
+            if let Some(cwd) = req.cwd {
+                spec = spec.cwd(absolute(&cwd));
+            }
+            for (key, value) in req.env {
+                spec = spec.env(key, value);
+            }
+            let capture = platform::stdio_capture().map_err(|error| format!("stdio capture: {error}"))?;
+            (Target::Launch(spec), Some(capture))
+        }
+        tui::launcher::Choice::Attach(pid) => (Target::Attach(pid), None),
+    };
+    create_session()
+        .and_then(|session| Debugger::start_with(session, target, platform::terminal_signals(), capture, defaults))
+        .map_err(|error| error.to_string())
 }
 
 /// Run `ferros dap` with file logging (stdout carries only DAP messages).

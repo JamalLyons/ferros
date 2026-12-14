@@ -1,0 +1,272 @@
+//! Unit and render tests for the `ferros tui` launcher dialog.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ferros_core::ProcessId;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+use super::complete::{PathCompletion, complete_path, split_shell_words};
+use super::recent::{RecentEntry, RecentStore};
+use super::{Choice, LaunchRequest, LauncherAction, LauncherState, Tab};
+use crate::platform::{Attachability, NotAttachableReason, ProcessEntry};
+use crate::tui::glyphs::UNICODE;
+use crate::tui::theme::Theme;
+
+fn press(code: KeyCode) -> KeyEvent
+{
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn alt(ch: char) -> KeyEvent
+{
+    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT)
+}
+
+fn sample_processes() -> Vec<ProcessEntry>
+{
+    vec![
+        ProcessEntry {
+            pid: ProcessId::new(1),
+            name: "launchd".to_owned(),
+            path: Some(PathBuf::from("/sbin/launchd")),
+            user: "root".to_owned(),
+            uid: 0,
+            start_time: Some(UNIX_EPOCH + Duration::from_secs(10)),
+            attachability: Attachability::NotAttachable(NotAttachableReason::SystemProtected),
+        },
+        ProcessEntry {
+            pid: ProcessId::new(4200),
+            name: "ferros-fixture-loop_counter".to_owned(),
+            path: Some(PathBuf::from("/tmp/ferros-fixture-loop_counter")),
+            user: "jamal".to_owned(),
+            uid: 501,
+            start_time: Some(UNIX_EPOCH + Duration::from_secs(200)),
+            attachability: Attachability::Attachable,
+        },
+        ProcessEntry {
+            pid: ProcessId::new(4100),
+            name: "my_server".to_owned(),
+            path: Some(PathBuf::from("/usr/local/bin/my_server")),
+            user: "jamal".to_owned(),
+            uid: 501,
+            start_time: Some(UNIX_EPOCH + Duration::from_secs(100)),
+            attachability: Attachability::Attachable,
+        },
+    ]
+}
+
+fn render_text(state: &LauncherState, width: u16, height: u16) -> String
+{
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test terminal");
+    terminal.draw(|frame| state.draw(frame)).expect("draw");
+    let buf = terminal.backend().buffer();
+    let mut lines = Vec::with_capacity(usize::from(height));
+    for y in 0..height {
+        let mut row = String::new();
+        for x in 0..width {
+            row.push_str(buf[(x, y)].symbol());
+        }
+        lines.push(row.trim_end().to_owned());
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn split_shell_words_handles_quotes_and_escapes()
+{
+    assert_eq!(
+        split_shell_words(r#"--flag "hello world" 'a b' foo\ bar"#).expect("split"),
+        vec!["--flag", "hello world", "a b", "foo bar"]
+    );
+    assert_eq!(split_shell_words("").expect("empty"), Vec::<String>::new());
+    assert!(split_shell_words("\"unclosed").is_err());
+    assert!(split_shell_words("'unclosed").is_err());
+}
+
+#[test]
+fn launch_form_submits_program_args_cwd_and_env()
+{
+    let mut state = LauncherState::new(
+        RecentStore::default(),
+        PathBuf::from("/work"),
+        Some(PathBuf::from("/home/user")),
+        Theme::monochrome(),
+        &UNICODE,
+    );
+    for ch in "/bin/echo".chars() {
+        state.handle_key(press(KeyCode::Char(ch)));
+    }
+    state.handle_key(press(KeyCode::Down));
+    for ch in "--flag \"hi there\"".chars() {
+        state.handle_key(press(KeyCode::Char(ch)));
+    }
+    state.handle_key(press(KeyCode::Down));
+    for ch in "~/proj".chars() {
+        state.handle_key(press(KeyCode::Char(ch)));
+    }
+    state.handle_key(press(KeyCode::Down));
+    for ch in "FOO=bar BAZ=\"1 2\"".chars() {
+        state.handle_key(press(KeyCode::Char(ch)));
+    }
+
+    let action = state.handle_key(press(KeyCode::Enter));
+    assert_eq!(
+        action,
+        LauncherAction::Submit(Choice::Launch(LaunchRequest {
+            program: PathBuf::from("/bin/echo"),
+            args: vec!["--flag".to_owned(), "hi there".to_owned()],
+            cwd: Some(PathBuf::from("/home/user/proj")),
+            env: vec![("FOO".to_owned(), "bar".to_owned()), ("BAZ".to_owned(), "1 2".to_owned()),],
+        }))
+    );
+}
+
+#[test]
+fn launch_form_rejects_empty_program_and_bad_env()
+{
+    let mut state = LauncherState::new(
+        RecentStore::default(),
+        PathBuf::from("/work"),
+        None,
+        Theme::monochrome(),
+        &UNICODE,
+    );
+    assert_eq!(state.handle_key(press(KeyCode::Enter)), LauncherAction::Redraw);
+    assert!(state.banner.as_ref().is_some_and(|b| b.error && b.text.contains("program")));
+
+    state.program.set("/bin/true");
+    state.env.set("NO_EQUALS");
+    assert_eq!(state.handle_key(press(KeyCode::Enter)), LauncherAction::Redraw);
+    assert!(state.banner.as_ref().is_some_and(|b| b.error && b.text.contains("KEY=VALUE")));
+}
+
+#[test]
+fn path_completion_completes_unique_and_lists_multiple()
+{
+    let dir = std::env::temp_dir().join(format!("ferros-launcher-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("alpha_dir")).expect("mkdir");
+    fs::write(dir.join("alpha_bin"), b"").expect("write");
+    fs::write(dir.join("beta_bin"), b"").expect("write");
+
+    let single = complete_path("be", &dir, None, false);
+    assert_eq!(single, PathCompletion::Single("beta_bin".to_owned()));
+
+    let multi = complete_path("al", &dir, None, false);
+    assert_eq!(
+        multi,
+        PathCompletion::Multiple {
+            common: "alpha_".to_owned(),
+            candidates: vec!["alpha_bin".to_owned(), "alpha_dir/".to_owned()],
+        }
+    );
+
+    let dirs = complete_path("al", &dir, None, true);
+    assert_eq!(dirs, PathCompletion::Single("alpha_dir/".to_owned()));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn attach_picker_fuzzy_searches_and_blocks_non_attachable()
+{
+    let mut state = LauncherState::new(
+        RecentStore::default(),
+        PathBuf::from("/work"),
+        None,
+        Theme::monochrome(),
+        &UNICODE,
+    );
+    assert_eq!(state.handle_key(alt('2')), LauncherAction::RefreshProcesses);
+    state.set_processes(sample_processes());
+
+    assert_eq!(state.filtered[0], 1);
+    assert_eq!(state.filtered[2], 0, "system protected process sorts after attachable ones");
+
+    for ch in "loop_counter".chars() {
+        state.handle_key(press(KeyCode::Char(ch)));
+    }
+    assert_eq!(state.filtered.len(), 1);
+    assert_eq!(
+        state.handle_key(press(KeyCode::Enter)),
+        LauncherAction::Submit(Choice::Attach(ProcessId::new(4200)))
+    );
+
+    state.filter.set("launchd");
+    state.refilter_processes();
+    assert_eq!(state.filtered.len(), 1);
+    assert_eq!(state.handle_key(press(KeyCode::Enter)), LauncherAction::Redraw);
+    assert!(
+        state
+            .banner
+            .as_ref()
+            .is_some_and(|b| b.error && b.text.contains("system protected"))
+    );
+}
+
+#[test]
+fn recent_store_persists_deduplicates_and_renders()
+{
+    let file = std::env::temp_dir().join(format!("ferros-recent-test-{}.json", std::process::id()));
+    let _ = fs::remove_file(&file);
+
+    let mut store = RecentStore::load(Some(file.clone()));
+    store.record(RecentEntry {
+        program: "/tmp/a".to_owned(),
+        args: "--one".to_owned(),
+        cwd: String::new(),
+        env: String::new(),
+    });
+    store.record(RecentEntry {
+        program: "/tmp/b".to_owned(),
+        args: String::new(),
+        cwd: String::new(),
+        env: String::new(),
+    });
+    store.record(RecentEntry {
+        program: "/tmp/a".to_owned(),
+        args: "--one".to_owned(),
+        cwd: String::new(),
+        env: String::new(),
+    });
+
+    let reloaded = RecentStore::load(Some(file.clone()));
+    assert_eq!(reloaded.entries().len(), 2);
+    assert_eq!(reloaded.entries()[0].program, "/tmp/a");
+    assert_eq!(reloaded.entries()[1].program, "/tmp/b");
+
+    let state = LauncherState::new(reloaded, PathBuf::from("/work"), None, Theme::monochrome(), &UNICODE);
+    let screen = render_text(&state, 80, 24);
+    assert!(screen.contains("[1 Launch]"), "{screen}");
+    assert!(screen.contains("2 Attach"), "{screen}");
+    assert!(screen.contains("/tmp/a  --one"), "{screen}");
+
+    let _ = fs::remove_file(&file);
+}
+
+#[test]
+fn render_attach_tab_and_too_small_screen()
+{
+    let mut state = LauncherState::new(
+        RecentStore::default(),
+        PathBuf::from("/work"),
+        None,
+        Theme::monochrome(),
+        &UNICODE,
+    );
+    state.tab = Tab::Attach;
+    state.set_processes(sample_processes());
+
+    let screen = render_text(&state, 100, 24);
+    assert!(screen.contains("[2 Attach]"), "{screen}");
+    assert!(screen.contains("ferros-fixture-loop_counter"), "{screen}");
+    assert!(screen.contains("[system protected]"), "{screen}");
+
+    let tiny = render_text(&state, 40, 10);
+    assert!(tiny.contains("terminal too small"), "{tiny}");
+}

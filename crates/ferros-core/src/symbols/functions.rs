@@ -50,9 +50,10 @@
 //! # Unreadable debug info
 //!
 //! A compilation unit whose header or root entry cannot be parsed is skipped. A unit whose
-//! line-program header alone cannot be parsed is still indexed: `gimli` reads that header
-//! while loading the unit, so such a unit is loaded again without its line program, which
-//! functions do not need (the line index still skips and reports it). A DIE whose
+//! line-program header alone cannot be parsed is still indexed: functions do not need the
+//! line program, so units are loaded without it (the line index still skips and reports
+//! such a unit). Only subprogram, inlined-subroutine, namespace and named-type DIEs are
+//! read; one whose
 //! attributes, strings or range list cannot be read is skipped alone; when the DIE tree
 //! itself cannot be walked further, the rest of that unit is skipped. Every other unit is
 //! still indexed, and each skip is recorded and reported as for the line index (see
@@ -199,8 +200,11 @@ impl FunctionIndex
             };
             let base = base.0;
             let offset = Some(base as u64);
-            // A unit whose line-program header does not parse still has readable functions.
-            let unit = match super::frames::safe_unit(dwarf, header.clone()).or_else(|_| unit_without_lines(dwarf, header)) {
+            // Functions never need the line program: loading without it skips parsing its
+            // header, and a unit whose line-program header does not parse is still indexed.
+            // The root entry's only resolved address (`DW_AT_low_pc`) is overflow-guarded,
+            // and its strings are not read, as `safe_unit` requires.
+            let unit = match unit_without_lines(dwarf, header) {
                 Ok(unit) => unit,
                 Err(error) => {
                     skipped.push(SkippedDebugInfo::new(offset, "unit", error));
@@ -272,21 +276,28 @@ impl FunctionIndex
             .map(|pair| pair[0].entry)
             .collect();
         by_address.dedup_by(|a, b| a.entry == b.entry && a.path == b.path);
-        let mut functions: Vec<FunctionEntry> = by_address
+        // `by_address` is already sorted and deduplicated, and filtering keeps both.
+        let functions: Vec<FunctionEntry> = by_address
             .iter()
             .filter(|function| !function.path.is_empty())
             .cloned()
             .collect();
-        functions.sort_by(|a, b| (a.entry, &a.path, &a.name).cmp(&(b.entry, &b.path, &b.name)));
-        functions.dedup_by(|a, b| a.entry == b.entry && a.path == b.path);
         let by_last = by_last_segment(&functions);
         let mut starts: Vec<u64> = functions.iter().map(|function| function.entry).collect();
         starts.dedup();
+        // One origin is often inlined many times: demangle and normalize its name once.
+        let mut origin_names = HashMap::<usize, Option<(String, Vec<String>)>>::new();
         let mut inlined: Vec<FunctionEntry> = inlined_copies
             .into_iter()
             .filter_map(|(origin, code)| {
-                let name = resolve_name(&names, origin)?;
-                let path = normalize(&name)?;
+                let (name, path) = origin_names
+                    .entry(origin)
+                    .or_insert_with(|| {
+                        let name = resolve_name(&names, origin)?;
+                        let path = normalize(&name)?;
+                        Some((name, path))
+                    })
+                    .clone()?;
                 Some(FunctionEntry {
                     name,
                     path,
@@ -503,6 +514,18 @@ fn index_die(
         }
         return Ok(None);
     }
+    let scope_tag = matches!(
+        tag,
+        constants::DW_TAG_namespace
+            | constants::DW_TAG_structure_type
+            | constants::DW_TAG_enumeration_type
+            | constants::DW_TAG_union_type
+            | constants::DW_TAG_class_type
+    );
+    if !scope_tag && tag != constants::DW_TAG_subprogram {
+        // Variables, parameters, members, base types and the like name nothing here.
+        return Ok(None);
+    }
     let own_name = match entry.attr_value(constants::DW_AT_name)? {
         Some(value) => Some(attr_string(dwarf, unit, value)?),
         None => None,
@@ -551,17 +574,7 @@ fn index_die(
             concrete.push((offset, code));
         }
     }
-    let scope_name = matches!(
-        tag,
-        constants::DW_TAG_namespace
-            | constants::DW_TAG_structure_type
-            | constants::DW_TAG_enumeration_type
-            | constants::DW_TAG_union_type
-            | constants::DW_TAG_class_type
-    )
-    .then_some(own_name)
-    .flatten();
-    Ok(scope_name)
+    Ok(scope_tag.then_some(own_name).flatten())
 }
 
 /// The name of subprogram `offset`: its own linkage name, demangled, or that of the DIE

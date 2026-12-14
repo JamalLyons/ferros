@@ -510,6 +510,15 @@ impl Serve
                     .err()
                     .map(|error| Update::Message(format!("cannot interrupt: {error}")))
             }
+            Cmd::WriteInput(bytes) => match self.debugger.controller.write_input(&bytes) {
+                Ok(written) if written < bytes.len() => Some(Update::Message(format!(
+                    "the program's input is full: {} of {} bytes dropped",
+                    bytes.len() - written,
+                    bytes.len()
+                ))),
+                Ok(_) => None,
+                Err(error) => Some(Update::Message(format!("cannot write input: {error}"))),
+            },
             Cmd::MoreFrames => Some(self.more_frames()),
             Cmd::SelectThread(thread) => match self.debugger.controller.select_thread(thread) {
                 // A new thread has its own stack and locals: send them as one snapshot of

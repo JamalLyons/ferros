@@ -23,6 +23,7 @@ mod run_control;
 mod source;
 mod stack;
 mod statusbar;
+mod stdin;
 mod threads;
 mod threads_names;
 mod variables;

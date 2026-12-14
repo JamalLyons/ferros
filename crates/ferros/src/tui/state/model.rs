@@ -73,6 +73,9 @@ pub struct Model
     /// `:output colors off` (or `output_colors = false` in the config file): the Output pane
     /// shows program output without its ANSI colors and styles.
     pub plain_output: bool,
+    /// The program's stdin is a terminal ferros holds (`--stdin tty`): the Output pane's
+    /// input mode writes to it ([`Cmd::WriteInput`](crate::tui::msg::Cmd::WriteInput)).
+    pub program_input: bool,
     /// The watch list, kept across stops and relaunches, with the last values read.
     pub watches: Watches,
 }

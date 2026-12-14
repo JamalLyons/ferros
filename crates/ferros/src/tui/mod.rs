@@ -114,6 +114,9 @@ pub struct Settings
     pub errors: Vec<String>,
     /// The `:` line's history file, shared with the REPL.
     pub history: Option<PathBuf>,
+    /// The launched program runs on a terminal ferros holds (`--stdin tty`), so the Output
+    /// pane can type into it.
+    pub program_input: bool,
 }
 
 /// Run the TUI over a started `debugger` until the user quits, then restore the terminal,
@@ -157,6 +160,7 @@ fn run_inner(debugger: Debugger, started: &str, startup: Vec<String>, settings: 
         .styled(theme, glyphs)
         .with_history(History::load(settings.history))
         .with_signal_names(platform::signal_name);
+    app.model.program_input = settings.program_input;
     let loader_errors = !settings.errors.is_empty();
     if let Some(error) = app.load_config(settings.config, &settings.section, settings.errors)
         && !loader_errors

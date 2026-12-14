@@ -83,6 +83,37 @@ pub fn stdio_capture() -> io::Result<Box<dyn StdioCapture>>
     ferros_sdk::native_stdio_capture()
 }
 
+/// The capture that runs a launched program on a pseudo-terminal of its own, so the TUI's
+/// Output pane can type into it (`launch --tui --stdin tty`): its stdin, stdout and stderr
+/// are the terminal, and `Requester::write_input` writes what it reads.
+///
+/// # Errors
+///
+/// On any OS without pseudo-terminal capture, returns an unsupported error naming the
+/// platform.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "fails on an operating system without pseudo-terminal capture"
+)]
+pub fn pty_capture() -> io::Result<Box<dyn StdioCapture>>
+{
+    #[cfg(target_os = "macos")]
+    {
+        Ok(Box::new(ferros_macos::PtyCapture::new()))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "a pseudo-terminal for the program is not supported on {}",
+                std::env::consts::OS
+            ),
+        ))
+    }
+}
+
 /// Classify the current operating system's terminal signals for the command loop.
 pub fn terminal_signals() -> TerminalSignals
 {

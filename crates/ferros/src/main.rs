@@ -186,7 +186,9 @@ struct Streams
 {
     /// Feed FILE to the program's stdin. Terminal reads otherwise stop the background
     /// program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless
-    /// `--stdin FILE` is passed; plain batch stdin is inherited
+    /// `--stdin FILE` is passed; plain batch stdin is inherited. With --tui, `--stdin tty`
+    /// runs the program on a terminal of its own that the Output pane types into
+    /// (`Enter` there; `Esc` leaves)
     #[arg(long, value_name = "FILE")]
     stdin: Option<PathBuf>,
     /// Give the program the terminal while it runs, so it can read typed input and
@@ -237,7 +239,7 @@ struct Script
     /// --batch, --command, --json, --terminal or --no-tui is given (config `default_ui =
     /// "repl"` turns that default off). Needs a terminal on stdin and stdout. On launch it
     /// also turns on output capture, and the program's stdin is /dev/null unless --stdin
-    /// FILE is passed. --command lines run first
+    /// FILE (or `--stdin tty`) is passed. --command lines run first
     #[arg(long, conflicts_with_all = ["batch", "json"])]
     tui: bool,
     /// Use the line REPL instead of the terminal UI on an interactive terminal
@@ -376,7 +378,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     };
 
     let stdin_is_terminal = io::stdin().is_terminal();
-    let (script, mut target, stdin_file, give_terminal, capture_output) = match cli.command {
+    let (script, mut target, mut stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
         Commands::Tui(options) => {
             return run_tui_command(
@@ -400,6 +402,10 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         eprintln!("error: {}", tui::NEEDS_TERMINAL);
         return ExitCode::FAILURE;
     }
+    let tty = take_stdin_tty(&target, &mut stdin_file, script.tui);
+    let Ok(program_input) = tty.inspect_err(|error| report_error(wire, ErrorCode::InvalidArgument, *error)) else {
+        return ExitCode::FAILURE;
+    };
 
     // Logs go to a file so the session output stays deterministic (no timestamps, no colour).
     *logging = start_logging(level.as_ref(), format, log_file.as_deref(), !json);
@@ -419,10 +425,9 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     );
     // Decided before the launch: the program's stdin depends on where commands come from.
     let mode = if script.tui {
-        Mode::Tui(
-            lines.unwrap_or_default(),
-            Box::new(tui_settings(&script, &loaded, history.clone())),
-        )
+        let mut settings = tui_settings(&script, &loaded, history.clone());
+        settings.program_input = program_input;
+        Mode::Tui(lines.unwrap_or_default(), Box::new(settings))
     } else {
         Mode::of(lines, io::stdin().is_terminal())
     };
@@ -447,7 +452,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         }
     };
 
-    let capture = match open_capture(capture_output) {
+    let capture = match open_capture(capture_output, program_input) {
         Ok(capture) => capture,
         Err(error) => {
             report_error(wire, ErrorCode::OsError, error);
@@ -463,10 +468,32 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     }
 }
 
-/// Open host stdio capture pipes when `enabled`.
-fn open_capture(enabled: bool) -> Result<Option<Box<dyn ferros_controller::StdioCapture>>, String>
+/// The `--stdin` value that runs the program on a terminal of its own (with `--tui`).
+const STDIN_TTY: &str = "tty";
+
+/// Whether a launch's `--stdin` is `tty`, the program on a terminal of its own typed into
+/// from the Output pane; it then leaves `stdin_file` empty. Fails without the TUI (`tui`).
+fn take_stdin_tty(target: &Target, stdin_file: &mut Option<PathBuf>, tui: bool) -> Result<bool, &'static str>
 {
-    if enabled {
+    if !matches!(target, Target::Launch(_)) || stdin_file.as_deref() != Some(Path::new(STDIN_TTY)) {
+        return Ok(false);
+    }
+    if !tui {
+        return Err("--stdin tty needs --tui");
+    }
+    *stdin_file = None;
+    Ok(true)
+}
+
+/// Open host stdio capture pipes when `enabled`, or a pseudo-terminal for the program when
+/// `terminal` (`--stdin tty`).
+fn open_capture(enabled: bool, terminal: bool) -> Result<Option<Box<dyn ferros_controller::StdioCapture>>, String>
+{
+    if terminal {
+        platform::pty_capture()
+            .map(Some)
+            .map_err(|error| format!("--stdin tty: {error}"))
+    } else if enabled {
         platform::stdio_capture()
             .map(Some)
             .map_err(|error| format!("--capture-output: {error}"))
@@ -515,6 +542,7 @@ fn tui_settings(script: &Script, loaded: &config::Loaded, history: Option<PathBu
         section: section.clone(),
         errors: loaded.section_errors("tui"),
         history,
+        program_input: false,
     }
 }
 
@@ -640,6 +668,7 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions) -> ExitCode
         section: section.clone(),
         errors: loaded.section_errors("tui"),
         history,
+        program_input: false,
     };
     let defaults = session_defaults(&loaded.config);
     let recent_path = loaded

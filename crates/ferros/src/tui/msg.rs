@@ -48,6 +48,10 @@ pub enum Cmd
 {
     /// Resume the program: continue or one of the steps.
     Resume(ResumeMode),
+    /// Write these bytes to the program's terminal (the Output pane's input mode, with
+    /// `--stdin tty`). Answered only when the write fails or the terminal took fewer bytes,
+    /// with an [`Update::Message`].
+    WriteInput(Vec<u8>),
     /// Ask the running program to stop. The UI thread interrupts through the driver's
     /// [`Interrupter`](ferros_controller::Interrupter) instead when the driver may be busy.
     Interrupt,

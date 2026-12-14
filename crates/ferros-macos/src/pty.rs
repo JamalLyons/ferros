@@ -20,16 +20,21 @@
 //! write the full input queue cannot take fails with `WouldBlock` instead of blocking the
 //! controller; the reader waits with `poll` instead.
 //!
-//! The terminal is not yet the program's controlling terminal: `posix_spawn` applies its
-//! file actions before `setsid`, and it has no action for `TIOCSCTTY`, so `/dev/tty`
-//! fails in the program and the terminal's signal keys signal nothing (issue #978). A
-//! program that opens the terminal again itself (a shell does) acquires it then.
+//! The terminal is the program's controlling terminal: the launch makes it so (see
+//! "Controlling terminal" in the launch module), so `/dev/tty` opens in the program and
+//! the terminal's signal keys signal its foreground group: `^C` written as input stops
+//! the program with `SIGINT` under the debugger.
 //!
 //! The debugger opens the program side once (`O_NOCTTY`) to set the window size, and
-//! holds it in the launch guard: the size lasts only while some descriptor keeps the
-//! terminal open. A stop settles the stream with [`TIOCOUTQ`] (the master's `FIONREAD`
-//! counts the program's unread input instead). The master reports end of file once
-//! every descriptor on the program side is closed.
+//! its reader holds that descriptor until end of file: the size lasts only while some
+//! descriptor keeps the terminal open, and output still unread when the program exits is
+//! kept. A session leader that exits with its controlling terminal open on no other
+//! descriptor can have macOS discard what the master has not read (seen with a forked
+//! child that did not exec); with the debugger's descriptor open, the exit waits until
+//! the master read it. The exit then revokes the terminal, the debugger's descriptor
+//! included, so the reader still sees end of file after the last byte. A stop settles
+//! the stream with [`TIOCOUTQ`] (the master's `FIONREAD` counts the program's unread
+//! input instead).
 //!
 //! ## Detaching
 //!
@@ -148,8 +153,13 @@ fn set_nonblocking(fd: &OwnedFd, on: bool) -> std::io::Result<()>
 }
 
 /// The debugger's reader of a pty master: waits with `poll` while the non-blocking master
-/// has nothing, and reports the terminal's hangup (`EIO`) as end of file.
-struct PtyReader(OwnedFd);
+/// has nothing, and reports the terminal's hangup (`EIO`) as end of file. It holds the
+/// debugger's descriptor on the program side until then (see the [module docs](self)).
+struct PtyReader
+{
+    master: OwnedFd,
+    _program_side: OwnedFd,
+}
 
 impl Read for PtyReader
 {
@@ -157,7 +167,7 @@ impl Read for PtyReader
     {
         loop {
             // SAFETY: `buffer` is valid for `buffer.len()` bytes; the descriptor is owned.
-            let read = unsafe { libc::read(self.0.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
+            let read = unsafe { libc::read(self.master.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
             if let Ok(read) = usize::try_from(read) {
                 return Ok(read);
             }
@@ -167,7 +177,7 @@ impl Read for PtyReader
                 Some(libc::EINTR) => {}
                 Some(libc::EAGAIN) => {
                     let mut entry = libc::pollfd {
-                        fd: self.0.as_raw_fd(),
+                        fd: self.master.as_raw_fd(),
                         events: libc::POLLIN,
                         revents: 0,
                     };
@@ -225,9 +235,9 @@ impl StdioCapture for PtyCapture
     fn open(&mut self) -> std::io::Result<CaptureEndpoints>
     {
         let (master, terminal) = open_pair()?;
-        // The debugger's own descriptor on the program side, until the program opened it:
-        // the window size lasts only while the terminal is open. O_NOCTTY: never the
-        // debugger's terminal.
+        // The debugger's own descriptor on the program side, held by the reader: the window
+        // size lasts only while the terminal is open, and the program's last output is
+        // kept until read. O_NOCTTY: never the debugger's terminal.
         let program_side = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -247,7 +257,10 @@ impl StdioCapture for PtyCapture
         check(sized, "set the size")?;
         set_nonblocking(&master, true)?;
         let probe = PipeProbe::with_request(&master, libc::TIOCOUTQ, self.wakeups.0.clone())?;
-        let reader = PtyReader(duplicate_above_stdio(&master)?);
+        let reader = PtyReader {
+            master: duplicate_above_stdio(&master)?,
+            _program_side: program_side,
+        };
         let writer = PtyWriter(duplicate_above_stdio(&master)?);
         let handoff = PtyHandoff {
             master: duplicate_above_stdio(&master)?,
@@ -269,7 +282,7 @@ impl StdioCapture for PtyCapture
                 writer: Box::new(writer),
                 process_group: Some(ProcessGroup::NewSession),
             }),
-            launch_guard: Box::new(program_side),
+            launch_guard: Box::new(()),
             handoff: Some(Box::new(handoff)),
         })
     }
@@ -349,5 +362,37 @@ mod spawn_tests
         // SAFETY: `pid` is this process's own child.
         assert_eq!(unsafe { libc::waitpid(pid, &raw mut status, 0) }, pid);
         assert_eq!(output, "40 132\r\n");
+    }
+
+    /// What a program on its controlling terminal printed right before it exited is read
+    /// even when nothing read it before the exit: the reader's descriptor on the program
+    /// side makes the exit wait for the read instead of discarding the output.
+    #[test]
+    fn output_unread_at_exit_is_kept()
+    {
+        let mut endpoints = PtyCapture::new().open().expect("open");
+        let input = endpoints.stdin.take().expect("input");
+        let mut spec = LaunchSpec::new("/bin/echo")
+            .arg("bye")
+            .stdin(input.spec)
+            .stdout(endpoints.stdout.spec)
+            .stderr(endpoints.stderr.spec);
+        spec.process_group = input.process_group;
+        let pid = crate::launch::LaunchManager::launch(&spec).expect("launch");
+        drop(endpoints.launch_guard);
+        // SAFETY: `pid` is a suspended child just spawned; SIGCONT resumes it.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+        // Long enough for `echo` to write and reach its exit before any read.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut output = String::new();
+        endpoints
+            .stdout
+            .reader
+            .read_to_string(&mut output)
+            .expect("read to end of file");
+        let mut status = 0;
+        // SAFETY: `pid` is this process's own child.
+        assert_eq!(unsafe { libc::waitpid(pid, &raw mut status, 0) }, pid);
+        assert_eq!(output, "bye\r\n");
     }
 }

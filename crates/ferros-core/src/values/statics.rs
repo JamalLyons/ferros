@@ -159,6 +159,21 @@ impl StaticIndex
             depth += delta;
             scopes.truncate(usize::try_from(depth).unwrap_or(0));
             let offset = start + entry.offset().0;
+            let tag = entry.tag();
+            let scope_tag = matches!(
+                tag,
+                constants::DW_TAG_namespace
+                    | constants::DW_TAG_structure_type
+                    | constants::DW_TAG_class_type
+                    | constants::DW_TAG_union_type
+                    | constants::DW_TAG_enumeration_type
+                    | constants::DW_TAG_subprogram
+            );
+            if !scope_tag && tag != constants::DW_TAG_variable {
+                // Neither a static nor a scope: its name would never be read.
+                scopes.push(None);
+                continue;
+            }
             let name = match own_name(dwarf, unit, entry) {
                 Ok(name) => name,
                 Err(error) => {
@@ -168,7 +183,6 @@ impl StaticIndex
                     continue;
                 }
             };
-            let tag = entry.tag();
             if tag == constants::DW_TAG_variable
                 && let Some(name) = &name
                 && !name.contains("{vtable}")
@@ -197,18 +211,7 @@ impl StaticIndex
                     file_address,
                 });
             }
-            let scope = matches!(
-                tag,
-                constants::DW_TAG_namespace
-                    | constants::DW_TAG_structure_type
-                    | constants::DW_TAG_class_type
-                    | constants::DW_TAG_union_type
-                    | constants::DW_TAG_enumeration_type
-                    | constants::DW_TAG_subprogram
-            )
-            .then_some(name)
-            .flatten();
-            scopes.push(scope);
+            scopes.push(scope_tag.then_some(name).flatten());
         }
     }
 
@@ -235,7 +238,9 @@ impl StaticIndex
         if name.is_empty() {
             return Vec::new();
         }
-        let exact: Vec<_> = self.entries.iter().filter(|entry| entry.name == name).collect();
+        // `entries` is sorted by name, so the exact matches are one contiguous run.
+        let first = self.entries.partition_point(|entry| entry.name.as_str() < name);
+        let exact: Vec<_> = self.entries[first..].iter().take_while(|entry| entry.name == name).collect();
         if !exact.is_empty() {
             return exact;
         }
@@ -464,6 +469,32 @@ mod tests
             .map(|entry| (entry.name.as_str(), entry.file_address))
             .collect();
         assert_eq!(found, [("blocks::S", 0x1000), ("blocks::S", 0x1008)]);
+    }
+
+    #[test]
+    fn lookup_finds_exact_names_between_neighbours_and_falls_back_to_suffixes()
+    {
+        let mut dwarf = DwarfUnit::new(encoding(4));
+        let root = dwarf.unit.root();
+        let krate = named(&mut dwarf, root, gimli::DW_TAG_namespace, "app");
+        for (name, file_address) in [("A", 0x1000), ("S", 0x1010), ("S2", 0x1018), ("Z", 0x1020)] {
+            located(&mut dwarf, krate, name, address(file_address));
+        }
+        let module = named(&mut dwarf, krate, gimli::DW_TAG_namespace, "m");
+        located(&mut dwarf, module, "S", address(0x1008));
+        let index = StaticIndex::build(&synthetic_dwarf(dwarf, RunTimeEndian::Little));
+        let names = |query: &str| -> Vec<_> {
+            index
+                .lookup(query)
+                .into_iter()
+                .map(|entry| (entry.name.clone(), entry.file_address))
+                .collect()
+        };
+        assert_eq!(names("::app::S"), [("app::S".to_owned(), 0x1010)]);
+        assert_eq!(names("app::m::S"), [("app::m::S".to_owned(), 0x1008)]);
+        assert_eq!(names("S"), [("app::S".to_owned(), 0x1010), ("app::m::S".to_owned(), 0x1008)]);
+        assert!(names("app::Q").is_empty());
+        assert!(names("").is_empty());
     }
 
     #[test]

@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use crossterm::event::Event;
 use ferros_controller::{
     FunctionSymbol, LoadedImage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, Output, ResumeMode, SourceFile,
-    StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode,
+    StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode, Watchpoint, WatchpointId,
 };
 use ferros_protocol::payloads::Quit;
 
@@ -131,6 +131,13 @@ pub enum Cmd
     },
     /// Delete a breakpoint (the Breakpoints pane's `x`).
     DeleteBreakpoint(LogicalBreakpointId),
+    /// Watch the value at this path in the selected frame with a hardware watchpoint that
+    /// stops on a write (`W` on a Variables row). Answered with [`Update::Watchpoints`] and
+    /// an [`Update::Message`] naming it, or an [`Update::Message`] saying why not.
+    SetWatchpoint(String),
+    /// Delete a watchpoint (the Breakpoints pane's `x` on a watchpoint row). Answered with
+    /// [`Update::Watchpoints`] and an [`Update::Message`].
+    DeleteWatchpoint(WatchpointId),
     /// Turn stopping on a panic on or off (`P`).
     SetBreakOnPanic(bool),
     /// Run one REPL command line (the `:` line) and report its text output as
@@ -199,6 +206,9 @@ pub enum Update
     /// The answer to a breakpoint edit ([`Cmd::ToggleBreakpoint`],
     /// [`Cmd::SetBreakpointEnabled`], [`Cmd::DeleteBreakpoint`]): every breakpoint, in id order.
     Breakpoints(Vec<LogicalBreakpoint>),
+    /// The answer to a watchpoint edit ([`Cmd::SetWatchpoint`], [`Cmd::DeleteWatchpoint`]):
+    /// every watchpoint, in id order.
+    Watchpoints(Vec<Watchpoint>),
     /// The answer to [`Cmd::CodeLines`]: the lines it could tell about, each with whether
     /// it has code. Fewer than asked when the program resumed meanwhile.
     CodeLines
@@ -432,6 +442,8 @@ pub struct StopSnapshot
     pub nodes: Vec<ValueNode>,
     /// Every breakpoint, in id order.
     pub breakpoints: Vec<LogicalBreakpoint>,
+    /// Every hardware watchpoint, in id order.
+    pub watchpoints: Vec<Watchpoint>,
     /// Whether a panic stops the program (`catch panic`).
     pub break_on_panic: bool,
     /// Every thread, in the backend's order.

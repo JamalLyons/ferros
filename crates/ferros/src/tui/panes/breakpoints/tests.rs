@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use ferros_controller::{BreakpointLocation, HitCondition, LogMessage, LogicalBreakpoint, ValueCondition};
+use ferros_controller::{
+    Address, BreakpointLocation, HitCondition, LogMessage, LogicalBreakpoint, ValueCondition, WatchAccess, Watchpoint,
+    WatchpointId,
+};
 
 use super::EMPTY;
 use crate::tui::glyphs::ASCII;
@@ -67,13 +70,35 @@ fn every_kind() -> Vec<LogicalBreakpoint>
     ]
 }
 
+/// A write watchpoint on `counter`, a `u64`, hit `hits` times.
+fn watchpoint(id: u64, hits: u64) -> Watchpoint
+{
+    Watchpoint {
+        id: WatchpointId::new(id),
+        expression: "counter".to_owned(),
+        address: Address::from(0x16f0_0000),
+        len: 8,
+        access: WatchAccess::Write,
+        type_name: Some("u64".to_owned()),
+        hit_count: hits,
+    }
+}
+
 /// Stopped at breakpoint 1 with `breakpoints`, the Breakpoints pane focused.
 fn focused(breakpoints: Vec<LogicalBreakpoint>) -> AppState
+{
+    focused_with(breakpoints, Vec::new())
+}
+
+/// Stopped at breakpoint 1 with `breakpoints` and `watchpoints`, the Breakpoints pane
+/// focused.
+fn focused_with(breakpoints: Vec<LogicalBreakpoint>, watchpoints: Vec<Watchpoint>) -> AppState
 {
     let Update::Stopped(mut snapshot) = breakpoint_stop(1, MAIN_THREAD) else {
         unreachable!("breakpoint_stop is a stop")
     };
     snapshot.breakpoints = breakpoints;
+    snapshot.watchpoints = watchpoints;
     let mut state = AppState::new("launched process 4242");
     state.update(Msg::Engine(Update::Stopped(snapshot)));
     state.update(key(KeyCode::Char('5')));
@@ -295,4 +320,71 @@ fn a_pending_breakpoint_that_resolves_says_where()
     hit.hit_count = 2;
     state.update(Msg::Engine(Update::BreakpointChanged(Box::new(hit))));
     assert_eq!(state.message, None);
+}
+
+// ---- Watchpoints (#874) ----
+
+#[test]
+fn a_watchpoint_follows_the_breakpoints_with_its_own_mark()
+{
+    let state = focused_with(
+        vec![breakpoint(1, "src/main.rs", 206, "dx_demo::main")],
+        vec![watchpoint(1, 2)],
+    );
+    let screen = text(&render(&state, 200, 50));
+    let rows = rows_with(&screen, "  counter");
+    let row = rows
+        .iter()
+        .find(|row| row.contains("◉"))
+        .unwrap_or_else(|| panic!("no ◉ row for counter:\n{screen}"));
+    assert!(row.contains("write  u64"), "{row}");
+    assert!(row.trim_end_matches(['│', '┃', ' ']).ends_with(" 2"), "the hit count: {row}");
+    let pane: Vec<&str> = screen
+        .lines()
+        .filter(|line| line.contains("main.rs:206") || line.contains("◉"))
+        .collect();
+    assert!(
+        pane.len() >= 2 && pane.iter().position(|line| line.contains('◉')) > Some(0),
+        "{screen}"
+    );
+
+    // ASCII draws it as `w`.
+    let state = focused_with(Vec::new(), vec![watchpoint(1, 0)]).styled(Theme::monochrome(), &ASCII);
+    let screen = text(&render(&state, 200, 50));
+    assert!(
+        rows_with(&screen, "  counter")
+            .iter()
+            .any(|row| row.contains("w  1  counter")),
+        "{screen}"
+    );
+    assert!(!screen.contains(EMPTY), "a watchpoint alone is not an empty list:\n{screen}");
+}
+
+#[test]
+fn x_deletes_the_selected_watchpoint_and_space_leaves_it()
+{
+    let mut state = focused_with(
+        vec![breakpoint(1, "src/main.rs", 206, "dx_demo::main")],
+        vec![watchpoint(1, 0)],
+    );
+    state.update(key(KeyCode::Char('j')));
+    assert_eq!(state.update(key(KeyCode::Char(' '))), []);
+    assert_eq!(state.update(key(KeyCode::Enter)), []);
+    assert_eq!(state.focus, PaneId::Breakpoints);
+    assert_eq!(
+        state.update(key(KeyCode::Char('x'))),
+        vec![Cmd::DeleteWatchpoint(WatchpointId::new(1))]
+    );
+
+    state.update(Msg::Engine(Update::Watchpoints(Vec::new())));
+    assert_eq!(state.model.watchpoints, Vec::new());
+    assert_eq!(state.update(key(KeyCode::Char('x'))), vec![Cmd::DeleteBreakpoint(1.into())]);
+}
+
+#[test]
+fn watchpoints_end_with_the_process()
+{
+    let mut state = focused_with(Vec::new(), vec![watchpoint(1, 0)]);
+    state.update(Msg::Engine(Update::Exited(ferros_controller::StopEvent::Exited { code: 0 })));
+    assert_eq!(state.model.watchpoints, Vec::new());
 }

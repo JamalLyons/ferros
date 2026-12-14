@@ -1,4 +1,5 @@
-//! Pane 5, Breakpoints: every breakpoint and the `catch panic` state.
+//! Pane 5, Breakpoints: every breakpoint, every hardware watchpoint and the `catch panic`
+//! state.
 //!
 //! Design: `docs/design/tui.md`, sections 2 ("Panes") and 3 ("Keymap"). A row is
 //!
@@ -9,11 +10,19 @@
 //! the cursor mark, the breakpoint's mark (`●` breakpoint, `◐` conditional, `◆` logpoint,
 //! `◌` pending, `○` disabled, as the Source gutter draws them), its id, where it was asked
 //! for (a file by its name), its clauses (`hits == 3`, `if …`, `log "…"`) or, while it has no
-//! site, `pending:` and the engine's reason, and its hit count. Under the list a
-//! `catch panic: on|off` row shows whether a panic stops the program.
+//! site, `pending:` and the engine's reason, and its hit count. The watchpoints (`W` on a
+//! Variables row) follow the breakpoints, each with the `◉` mark, its id, the path it
+//! watches, which accesses stop and the value's type, and its hit count:
+//!
+//! ```text
+//!   ◉   1  counter         write  u64                    2
+//! ```
+//!
+//! Under the list a `catch panic: on|off` row shows whether a panic stops the program.
 //!
 //! Keys: `j`/`k` (and arrows, `PgUp`/`PgDn`, `g`/`G`) move; `Space` enables or disables the
-//! selected breakpoint; `x` or `Delete` deletes it; `Enter` shows its line in Source. `P`
+//! selected breakpoint; `x` or `Delete` deletes it (or the selected watchpoint); `Enter` shows
+//! its line in Source. `P`
 //! (catch panic) is global ([`super::super::keymap`]). Edits are allowed while the program
 //! runs: the controller applies them under one interrupt and resume. During a step the
 //! controller refuses them and the message line says so
@@ -23,7 +32,7 @@ use std::cell::Cell;
 use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ferros_controller::{BreakpointLocation, LogicalBreakpoint};
+use ferros_controller::{BreakpointLocation, LogicalBreakpoint, Watchpoint};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
@@ -108,11 +117,86 @@ pub fn source_line(breakpoint: &LogicalBreakpoint) -> Option<(String, u32)>
     Some((site.position.file.clone()?, site.position.line?))
 }
 
+/// One row of the list: a breakpoint, or a watchpoint after every breakpoint.
+#[derive(Debug, Clone, Copy)]
+enum Item<'a>
+{
+    Breakpoint(&'a LogicalBreakpoint),
+    Watchpoint(&'a Watchpoint),
+}
+
+impl Item<'_>
+{
+    /// The id, as its column shows it.
+    fn id(self) -> u64
+    {
+        match self {
+            Self::Breakpoint(breakpoint) => breakpoint.id.raw(),
+            Self::Watchpoint(watchpoint) => watchpoint.id.raw(),
+        }
+    }
+
+    /// The location column: where a breakpoint was asked for, the path a watchpoint
+    /// watches.
+    fn location(self) -> String
+    {
+        match self {
+            Self::Breakpoint(breakpoint) => location_text(breakpoint),
+            Self::Watchpoint(watchpoint) => watchpoint.expression.clone(),
+        }
+    }
+
+    /// The detail column: a breakpoint's clauses, a watchpoint's access and type.
+    fn detail(self) -> String
+    {
+        match self {
+            Self::Breakpoint(breakpoint) => detail_text(breakpoint),
+            Self::Watchpoint(watchpoint) => {
+                let access = watchpoint.access.as_str();
+                match &watchpoint.type_name {
+                    Some(name) => format!("{access}  {name}"),
+                    None => format!("{access}  {} bytes", watchpoint.len),
+                }
+            }
+        }
+    }
+
+    fn hit_count(self) -> u64
+    {
+        match self {
+            Self::Breakpoint(breakpoint) => breakpoint.hit_count,
+            Self::Watchpoint(watchpoint) => watchpoint.hit_count,
+        }
+    }
+}
+
+/// The rows of `model`: its breakpoints, then its watchpoints.
+fn items(model: &Model) -> impl Iterator<Item = Item<'_>> + Clone
+{
+    model
+        .breakpoints
+        .iter()
+        .map(Item::Breakpoint)
+        .chain(model.watchpoints.iter().map(Item::Watchpoint))
+}
+
+/// How many rows `model` has.
+fn item_count(model: &Model) -> usize
+{
+    model.breakpoints.len() + model.watchpoints.len()
+}
+
+/// The row at `index`.
+fn item(model: &Model, index: usize) -> Option<Item<'_>>
+{
+    items(model).nth(index)
+}
+
 /// The Breakpoints pane.
 #[derive(Debug)]
 pub struct BreakpointsPane
 {
-    /// The selected breakpoint's index in [`Model::breakpoints`].
+    /// The selected row: an index in [`Model::breakpoints`], then [`Model::watchpoints`].
     cursor: Cell<usize>,
     /// The first row on screen.
     top: Cell<usize>,
@@ -147,7 +231,7 @@ impl BreakpointsPane
     /// The cursor, kept on a breakpoint of `model`.
     fn clamped(&self, model: &Model) -> usize
     {
-        let last = model.breakpoints.len().saturating_sub(1);
+        let last = item_count(model).saturating_sub(1);
         let cursor = self.cursor.get().min(last);
         self.cursor.set(cursor);
         cursor
@@ -179,7 +263,7 @@ impl Pane for BreakpointsPane
 
     fn detail(&self, view: &View<'_>) -> Option<String>
     {
-        let count = view.model.breakpoints.len();
+        let count = item_count(view.model);
         (count > 0).then(|| count.to_string())
     }
 
@@ -200,10 +284,10 @@ impl Pane for BreakpointsPane
         // The list, a blank row, then catch panic; the list shrinks first on a short pane.
         let mut lines: Vec<Line<'static>> = Vec::new();
         let list_height = usize::from(area.height).saturating_sub(2).max(1);
-        if model.breakpoints.is_empty() {
+        if item_count(model) == 0 {
             lines.push(Line::styled(cut(EMPTY, width, view.glyphs.ellipsis), view.style(Role::Dim)));
         } else {
-            let columns = Columns::new(&model.breakpoints, width);
+            let columns = Columns::new(items(model), width);
             let has_header = list_height > 1;
             let rows = if has_header { list_height - 1 } else { list_height };
             self.height.set(rows);
@@ -213,8 +297,8 @@ impl Pane for BreakpointsPane
             if has_header {
                 lines.push(Line::styled(columns.header(), view.style(Role::Dim)));
             }
-            for (index, breakpoint) in model.breakpoints.iter().enumerate().skip(top).take(rows) {
-                lines.push(row_line(view, &columns, breakpoint, index == cursor));
+            for (index, item) in items(model).enumerate().skip(top).take(rows) {
+                lines.push(row_line(view, &columns, item, index == cursor));
             }
         }
         if usize::from(area.height) > lines.len() + 1 {
@@ -226,11 +310,12 @@ impl Pane for BreakpointsPane
 
     fn handle_key(&mut self, key: KeyEvent, model: &Model) -> KeyOutcome
     {
-        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) || model.breakpoints.is_empty() {
+        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) || item_count(model) == 0 {
             return KeyOutcome::Ignored;
         }
         let cursor = self.clamped(model);
-        let last = model.breakpoints.len() - 1;
+        let last = item_count(model) - 1;
+        let selected = item(model, cursor);
         let page = self.height.get().max(1);
         let moved = match key.code {
             KeyCode::Up | KeyCode::Char('k') => cursor.saturating_sub(1),
@@ -240,19 +325,29 @@ impl Pane for BreakpointsPane
             KeyCode::Home | KeyCode::Char('g') => 0,
             KeyCode::End | KeyCode::Char('G') => last,
             KeyCode::Char(' ') => {
-                let breakpoint = &model.breakpoints[cursor];
-                return KeyOutcome::Handled(vec![Cmd::SetBreakpointEnabled {
-                    id: breakpoint.id,
-                    enabled: !breakpoint.enabled,
-                }]);
+                // A watchpoint cannot be disabled, only deleted.
+                return KeyOutcome::Handled(match selected {
+                    Some(Item::Breakpoint(breakpoint)) => vec![Cmd::SetBreakpointEnabled {
+                        id: breakpoint.id,
+                        enabled: !breakpoint.enabled,
+                    }],
+                    _ => Vec::new(),
+                });
             }
             KeyCode::Char('x') | KeyCode::Delete => {
-                return KeyOutcome::Handled(vec![Cmd::DeleteBreakpoint(model.breakpoints[cursor].id)]);
+                return KeyOutcome::Handled(match selected {
+                    Some(Item::Breakpoint(breakpoint)) => vec![Cmd::DeleteBreakpoint(breakpoint.id)],
+                    Some(Item::Watchpoint(watchpoint)) => vec![Cmd::DeleteWatchpoint(watchpoint.id)],
+                    None => Vec::new(),
+                });
             }
             KeyCode::Enter => {
-                return match source_line(&model.breakpoints[cursor]) {
-                    Some((file, line)) => KeyOutcome::Show { file, line },
-                    None => KeyOutcome::Handled(Vec::new()),
+                return match selected {
+                    Some(Item::Breakpoint(breakpoint)) => match source_line(breakpoint) {
+                        Some((file, line)) => KeyOutcome::Show { file, line },
+                        None => KeyOutcome::Handled(Vec::new()),
+                    },
+                    _ => KeyOutcome::Handled(Vec::new()),
                 };
             }
             _ => return KeyOutcome::Ignored,
@@ -269,7 +364,7 @@ impl Pane for BreakpointsPane
             return KeyOutcome::Handled(Vec::new());
         };
         let index = self.top.get() + row;
-        if row < self.height.get() && index < model.breakpoints.len() {
+        if row < self.height.get() && index < item_count(model) {
             self.cursor.set(index);
         }
         KeyOutcome::Handled(Vec::new())
@@ -303,17 +398,16 @@ impl Columns
 {
     /// `▶ ●  id  location  detail  hits`: the id and hits columns fit the widest value, the
     /// location fits the longest (at most [`LOCATION_WIDTH`]), the detail takes the rest.
-    fn new(breakpoints: &[LogicalBreakpoint], width: usize) -> Self
+    fn new<'a>(items: impl Iterator<Item = Item<'a>> + Clone, width: usize) -> Self
     {
-        let id = breakpoints
-            .iter()
-            .map(|breakpoint| breakpoint.id.to_string().len())
+        let id = items
+            .clone()
+            .map(|item| item.id().to_string().len())
             .max()
             .unwrap_or(1)
             .max(2);
-        let location = breakpoints
-            .iter()
-            .map(|breakpoint| location_text(breakpoint).width())
+        let location = items
+            .map(|item| item.location().width())
             .max()
             .unwrap_or(0)
             .clamp("location".len(), LOCATION_WIDTH);
@@ -341,26 +435,31 @@ impl Columns
     }
 }
 
-/// One breakpoint's row.
-fn row_line(view: &View<'_>, columns: &Columns, breakpoint: &LogicalBreakpoint, selected: bool) -> Line<'static>
+/// One breakpoint's or watchpoint's row.
+fn row_line(view: &View<'_>, columns: &Columns, item: Item<'_>, selected: bool) -> Line<'static>
 {
     let glyphs = view.glyphs;
-    let (mark, mark_role) = mark(breakpoint, glyphs);
+    let (mark, mark_role, enabled) = match item {
+        Item::Breakpoint(breakpoint) => {
+            let (mark, role) = mark(breakpoint, glyphs);
+            (mark, role, breakpoint.enabled)
+        }
+        Item::Watchpoint(_) => (glyphs.watchpoint, Role::Breakpoint, true),
+    };
     let pointer = if selected { glyphs.current } else { " " };
-    let location = cut(&location_text(breakpoint), columns.location, glyphs.ellipsis);
-    let detail = cut(&detail_text(breakpoint), columns.detail, glyphs.ellipsis);
+    let location = cut(&item.location(), columns.location, glyphs.ellipsis);
+    let detail = cut(&item.detail(), columns.detail, glyphs.ellipsis);
     let rest = format!(
         " {:>id$}  {}  {} {:>HITS_WIDTH$}",
-        // The id's `Display` ignores width: pad its number.
-        breakpoint.id.raw(),
+        item.id(),
         pad(&location, columns.location),
         pad(&detail, columns.detail),
-        breakpoint.hit_count,
+        item.hit_count(),
         id = columns.id,
     );
     let text_role = if selected {
         Role::Selection
-    } else if breakpoint.enabled {
+    } else if enabled {
         Role::Normal
     } else {
         Role::Dim
@@ -442,26 +541,17 @@ fn pad(text: &str, width: usize) -> String
 
 impl Searchable for BreakpointsPane
 {
-    /// Each breakpoint's id, location and clauses.
+    /// Each breakpoint's and watchpoint's id, location and detail.
     fn search_rows(&self, model: &Model) -> Vec<String>
     {
-        model
-            .breakpoints
-            .iter()
-            .map(|breakpoint| {
-                format!(
-                    "{}  {}  {}",
-                    breakpoint.id.raw(),
-                    location_text(breakpoint),
-                    detail_text(breakpoint)
-                )
-            })
+        items(model)
+            .map(|item| format!("{}  {}  {}", item.id(), item.location(), item.detail()))
             .collect()
     }
 
     fn search_origin(&self, model: &Model) -> Option<usize>
     {
-        (!model.breakpoints.is_empty()).then(|| self.clamped(model))
+        (item_count(model) > 0).then(|| self.clamped(model))
     }
 
     fn reveal(&mut self, row: usize, _model: &Model)

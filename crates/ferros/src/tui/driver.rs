@@ -50,7 +50,7 @@
 //! (`commands.rs`); their text becomes [`Update::Console`].
 //!
 //! The controller is built with [`StepEditPolicy::Reject`](ferros_controller::StepEditPolicy::Reject)
-//! ([`Debugger::start`]): a breakpoint edit while a step runs fails at once and becomes an
+//! ([`Debugger::start_with`]): a breakpoint edit while a step runs fails at once and becomes an
 //! [`Update::Message`] ([`STEP_EDIT_REFUSED`]), so the driver never waits for a step that
 //! may not stop.
 

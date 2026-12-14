@@ -293,7 +293,7 @@ fn without_capture_output_the_program_shares_ferros_streams()
 #[test]
 fn capture_output_conflicts_with_terminal()
 {
-    let output = std::process::Command::new(transcript::ferros_bin())
+    let output = transcript::ferros_command()
         .arg("launch")
         .arg("--capture-output")
         .arg("--terminal")

@@ -168,13 +168,6 @@ impl Glyphs
         }
         Cow::Owned(label.replace(UNICODE.up, self.up).replace(UNICODE.down, self.down))
     }
-
-    /// [`Glyphs::choose`] with this process's `FERROS_ASCII`.
-    #[must_use]
-    pub fn from_env(flag: bool) -> &'static Self
-    {
-        Self::choose(flag, std::env::var_os("FERROS_ASCII").as_deref())
-    }
 }
 
 #[cfg(test)]

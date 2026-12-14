@@ -10,7 +10,7 @@ use ferros_core::{Address, LaunchSpec, ProcessId, Session, StopEvent, ThreadId};
 
 use super::commands::{find, parse_address, parse_number};
 use super::jobs::NoJobControl;
-use super::{Debugger, Input, PROMPT, Target, TerminalSignals, history_path};
+use super::{Debugger, Input, PROMPT, SessionDefaults, Target, TerminalSignals};
 
 pub(crate) const THREAD: ThreadId = ThreadId::new(7);
 const CODE: u64 = 0x1_0000;
@@ -647,25 +647,6 @@ fn run_reports_a_breakpoint_that_stays_pending()
     assert!(t.out.contains("breakpoint 1 at main is pending: "), "{}", t.out);
 }
 
-#[test]
-fn history_path_prefers_ferros_history_then_home()
-{
-    use std::path::PathBuf;
-    assert_eq!(
-        history_path(Some("/tmp/h".into()), Some("/home/u".into())),
-        Some(PathBuf::from("/tmp/h"))
-    );
-    assert_eq!(
-        history_path(Some("".into()), Some("/home/u".into())),
-        Some(PathBuf::from("/home/u/.ferros_history"))
-    );
-    assert_eq!(
-        history_path(None, Some("/home/u".into())),
-        Some(PathBuf::from("/home/u/.ferros_history"))
-    );
-    assert_eq!(history_path(None, None), None);
-}
-
 /// A session whose main executable has DWARF: a function `function` over `PC`, a `u8`
 /// local `x` in `x0` (7), and a static `app::LIMIT` (42). Returns the backend and the
 /// image file, removed on drop.
@@ -988,4 +969,30 @@ fn wait_for_stop_prints_output_dropped_notice()
         printed.contains("[ferros: 16 bytes of program output dropped]\n"),
         "expected drop notice on stderr, got {printed:?}"
     );
+}
+
+#[test]
+fn start_with_sets_the_configured_step_filter_and_break_on_panic()
+{
+    let mock = mock();
+    let target = Target::Launch(LaunchSpec::new("/bin/prog"));
+    let defaults = SessionDefaults {
+        step_filter: ferros_controller::StepFilter::Deps,
+        catch_panic: true,
+        format: ferros_controller::FormatOptions::default(),
+    };
+    let (debugger, _) = Debugger::start_with(session(&mock), target, TEST_TERMINAL_SIGNALS, None, defaults).expect("start");
+    assert_eq!(
+        debugger.controller.step_filter().expect("step filter"),
+        ferros_controller::StepFilter::Deps
+    );
+    assert!(debugger.controller.break_on_panic().expect("break on panic"));
+
+    let target = Target::Launch(LaunchSpec::new("/bin/prog"));
+    let (debugger, _) = Debugger::start(session(&self::mock()), target, TEST_TERMINAL_SIGNALS, None).expect("start");
+    assert_eq!(
+        debugger.controller.step_filter().expect("step filter"),
+        ferros_controller::StepFilter::Std
+    );
+    assert!(!debugger.controller.break_on_panic().expect("break on panic"));
 }

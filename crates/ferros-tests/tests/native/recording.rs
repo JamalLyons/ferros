@@ -2,7 +2,7 @@
 #![cfg(target_os = "macos")]
 
 use std::fs;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -291,7 +291,7 @@ fn ferros_cli_honors_record_trace_env()
         let tag = t.tag();
         let (_file, trace_path) = t.scratch_file("cli-trace", ".jsonl");
 
-        let output = Command::new(transcript::ferros_bin())
+        let output = transcript::ferros_command()
             .env("FERROS_RECORD_TRACE", &trace_path)
             .args(ARGS)
             .arg(fixture.path())

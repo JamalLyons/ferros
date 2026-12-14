@@ -86,9 +86,10 @@ pub const COMMANDS: &[TuiCommand] = &[
         name: "config",
         summary: "show where the config file is, or read it again",
         help: "config [path|reload]\n\npath (the default) shows where the config file is: \
-               $XDG_CONFIG_HOME/ferros/tui.toml, or ~/.config/ferros/tui.toml. reload reads it again and uses its keys, \
-               theme colors, layout and mouse setting; what it leaves out goes back to the default. A file with an error \
-               changes nothing, and the error says what is wrong.",
+               $XDG_CONFIG_HOME/ferros/config.toml, or ~/.config/ferros/config.toml. reload reads it again and uses its \
+               [tui] tables: keys, theme colors, layout, mouse and output colors; what they leave out goes back to the \
+               default. color and ascii are read at start only, and the other tables apply to the next session. A [tui] \
+               table with an error changes nothing, and the error says what is wrong.",
     },
 ];
 

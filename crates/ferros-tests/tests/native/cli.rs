@@ -189,7 +189,7 @@ fn source_steps_name_the_line_they_stop_on()
 #[test]
 fn version_flag_prints_workspace_version()
 {
-    let out = Command::new(transcript::ferros_bin())
+    let out = transcript::ferros_command()
         .arg("--version")
         .output()
         .expect("run ferros --version");
@@ -296,7 +296,7 @@ fn batch_file_runs_before_commands()
         std::fs::write(&script, "# set up\n\nstatus\ncontinue\n").expect("write script");
 
         let tag = t.tag();
-        let mut child = Command::new(transcript::ferros_bin());
+        let mut child = transcript::ferros_command();
         child
             .env("FERROS_LOG_FILE", &log_path)
             .args(["launch", "--batch"])
@@ -460,7 +460,7 @@ fn batch_mode_program_inherits_stdin()
 #[test]
 fn help_lists_no_stub_subcommands()
 {
-    let output = Command::new(transcript::ferros_bin())
+    let output = transcript::ferros_command()
         .arg("--help")
         .output()
         .expect("run ferros --help");
@@ -840,5 +840,102 @@ fn text_values_show_the_handle_expand_value_takes()
         let _ = ferros.send("kill");
         let (status, _) = ferros.finish();
         assert!(status.success(), "{status}");
+    });
+}
+
+/// `ferros launch <fixture> -- <tag>` with `-c` for each of `commands` and `XDG_CONFIG_HOME`
+/// at a scratch directory whose `ferros/config.toml` holds `config` (#974); its stdout and
+/// stderr.
+fn launch_configured(t: &TestContext, config: &str, flags: &[&str], commands: &[&str]) -> (String, String)
+{
+    let home = scratch::create_dir("ferros-config");
+    t.remove_on_cleanup(home.clone());
+    std::fs::create_dir_all(home.join("ferros")).expect("config dir");
+    std::fs::write(home.join("ferros/config.toml"), config).expect("write config.toml");
+    let tag = t.tag();
+    let fixture = fixture!("hello");
+    let mut command = transcript::ferros_command();
+    command.env("XDG_CONFIG_HOME", &home).arg("launch").args(flags);
+    for line in commands {
+        command.args(["-c", line]);
+    }
+    let output = command
+        .arg(fixture.path())
+        .arg("--")
+        .arg(tag.as_str())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run ferros launch");
+    assert!(output.status.success(), "{output:?}");
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// The commands that show the session settings and change one.
+const SESSION_COMMANDS: &[&str] = &["step-filter", "catch", "step-filter off", "step-filter"];
+
+/// `[session]` sets where `step-filter` and `catch panic` start; the commands still change
+/// them for the session.
+#[test]
+fn config_session_sets_the_starting_step_filter_and_catch_panic()
+{
+    run(|t| {
+        let config = "[session]\nstep_filter = \"deps\"\ncatch_panic = true\n";
+        let (stdout, stderr) = launch_configured(t, config, &[], SESSION_COMMANDS);
+        assert_eq!(stderr, "", "no config errors");
+        let filters: Vec<&str> = stdout.lines().filter(|line| line.starts_with("step filter: ")).collect();
+        assert_eq!(
+            filters,
+            ["step filter: deps", "step filter: off", "step filter: off"],
+            "{stdout}"
+        );
+        assert!(stdout.contains("catch panic: on"), "{stdout}");
+
+        let (stdout, _) = launch_configured(t, "", &[], &["step-filter", "catch"]);
+        assert!(stdout.contains("step filter: std"), "the built-in default\n{stdout}");
+        assert!(stdout.contains("catch panic: off"), "{stdout}");
+    });
+}
+
+/// `[launch] capture_output = true` captures the program's output onto ferros's stderr, as
+/// `--capture-output` does; `--no-capture-output` beats it.
+#[test]
+fn config_launch_capture_output_applies_and_the_flag_overrides_it()
+{
+    run(|t| {
+        let config = "[launch]\ncapture_output = true\n";
+        let (stdout, stderr) = launch_configured(t, config, &[], &["continue"]);
+        assert!(
+            !stdout.contains("hello from ferros fixture"),
+            "captured output left ferros's stdout\n{stdout}"
+        );
+        assert!(
+            stderr.contains("hello from ferros fixture"),
+            "captured output goes to stderr\n{stderr}"
+        );
+
+        let (stdout, stderr) = launch_configured(t, config, &["--no-capture-output"], &["continue"]);
+        assert!(
+            stdout.contains("hello from ferros fixture"),
+            "the program shares ferros's stdout\n{stdout}"
+        );
+        assert!(!stderr.contains("hello from ferros fixture"), "{stderr}");
+    });
+}
+
+/// A bad value is reported on stderr with its full key path before the session, and the
+/// session still runs on the defaults.
+#[test]
+fn a_config_error_names_its_key_path_and_the_session_still_runs()
+{
+    run(|t| {
+        let (stdout, stderr) = launch_configured(t, "[session]\nstep_filter = \"all\"\n", &[], &["step-filter"]);
+        assert!(
+            stderr.contains("  session.step_filter: unknown value 'all': use off, std or deps"),
+            "{stderr}"
+        );
+        assert!(stdout.contains("step filter: std"), "{stdout}");
     });
 }

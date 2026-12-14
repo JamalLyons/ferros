@@ -73,6 +73,33 @@ pub fn ferros_bin() -> &'static Path
     })
 }
 
+/// An empty directory for `XDG_CONFIG_HOME`, so no `ferros` a test starts reads the
+/// developer's own `~/.config/ferros/config.toml`. A test that wants a config file points
+/// `XDG_CONFIG_HOME` at a scratch directory of its own instead.
+///
+/// # Panics
+///
+/// Panics when the directory cannot be created.
+pub fn no_config_home() -> &'static Path
+{
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join("ferros-tests-no-config");
+        std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("ferros-tests: cannot create {}: {err}", dir.display()));
+        dir
+    })
+}
+
+/// A [`Command`] for [`ferros_bin`] with `XDG_CONFIG_HOME` set to [`no_config_home`], so the
+/// built-in defaults apply whatever the developer's config file says.
+#[must_use]
+pub fn ferros_command() -> Command
+{
+    let mut command = Command::new(ferros_bin());
+    command.env("XDG_CONFIG_HOME", no_config_home());
+    command
+}
+
 /// The repository root: two levels above this crate's manifest directory.
 fn repo_root() -> PathBuf
 {
@@ -448,7 +475,7 @@ pub fn launch_batch_with(
         .collect();
     let log_path = scratch::unique_path("ferros-transcript-log", ".log");
     tag.remove_on_cleanup(log_path.clone());
-    let mut child = Command::new(ferros_bin())
+    let mut child = ferros_command()
         .env("FERROS_LOG_FILE", &log_path)
         .args(launch_args(tag, fixture, &options, args))
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -528,7 +555,7 @@ impl Interactive
         let options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
         let log_path = scratch::unique_path("ferros-interactive-log", ".log");
         tag.remove_on_cleanup(log_path.clone());
-        let mut child = Command::new(ferros_bin())
+        let mut child = ferros_command()
             .env("FERROS_LOG_FILE", &log_path)
             .args(launch_args(tag, fixture, &options, args))
             .stdin(Stdio::piped())
@@ -729,7 +756,7 @@ impl JsonSession
     {
         let log_path = scratch::unique_path("ferros-json-log", ".log");
         tag.remove_on_cleanup(log_path.clone());
-        let mut child = Command::new(ferros_bin())
+        let mut child = ferros_command()
             .env("FERROS_LOG_FILE", &log_path)
             .args(command_line)
             .stdin(Stdio::piped())

@@ -2,7 +2,7 @@
 #![cfg(target_os = "macos")]
 
 use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use ferros_protocol::payloads::OutputStream;
 use ferros_protocol::{ErrorCode, EventData, Message, ResponseData, StopReason};
@@ -193,7 +193,7 @@ fn json_without_batch_or_command_reads_requests_until_the_end_of_input()
         t.remove_on_cleanup(log_path.clone());
         let hello_path = fixture!("hello").path().display().to_string();
         let args = vec!["launch", "--json", &hello_path, "--", tag.as_str()];
-        let output = Command::new(transcript::ferros_bin())
+        let output = transcript::ferros_command()
             .env("FERROS_LOG_FILE", &log_path)
             .args(&args)
             .stdin(Stdio::null())
@@ -237,7 +237,7 @@ impl JsonLines
         let mut command_line = vec!["launch".to_owned(), "--json".to_owned(), fixture.path().display().to_string()];
         command_line.push("--".to_owned());
         command_line.extend(args.iter().map(|arg| (*arg).to_owned()));
-        let mut child = Command::new(transcript::ferros_bin())
+        let mut child = transcript::ferros_command()
             .env("FERROS_LOG_FILE", &log_path)
             .args(&command_line)
             .stdin(Stdio::piped())

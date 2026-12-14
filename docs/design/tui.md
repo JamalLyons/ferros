@@ -596,7 +596,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 | Stop history (a list of past stops with location and reason; read-only) | done (#852: `H` overlay, front-end memory of at most 1,000 stops) |
 | Thread names | ready (#846: `Requester::named_threads`) |
 | Per-thread stop reasons when several threads stop together | ready (#847) |
-| Config file `~/.config/ferros/tui.toml`: keymap, theme roles, default layout, TUI as default | ready |
+| Config file: the `[tui]` tables of `~/.config/ferros/config.toml` (#974): keymap, theme roles, default layout; top-level `default_ui` | done |
 | Open file / go to function (`o`, fuzzy) to set breakpoints before running | done (#858: `o` overlay over `Request::SourceFiles` and `Request::Functions` read at a stop, fuzzy matching of 50,000 entries within a frame, `Enter` shows the choice in Source) |
 | Program output ANSI colors | ready (`ansi-to-tui`) |
 | TUI as the default for an interactive terminal (`--no-tui` to opt out) | decision (decision 2) |

@@ -5,14 +5,14 @@ description: Debug in a full-screen terminal UI with source, variables, watches,
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ferros launch --tui` and `ferros attach --tui` open a full-screen terminal UI instead of the `(ferros)` prompt. It shows the source around the stop, the variables with your watch expressions and the program's statics, the stack, the named threads, the breakpoints, the program's output in its own colors and a console in one screen, and it runs the program with single keys. Registers, memory and the loaded images are one key away, `H` lists every stop so far, `o` finds a file or function, and a [config file](#config-file) rebinds keys and recolors the screen. Every command of the [line REPL](/docs/cli/) still works after `:`.
+`ferros launch` and `ferros attach` open a full-screen terminal UI when stdin and stdout are both a terminal. It shows the source around the stop, the variables with your watch expressions and the program's statics, the stack, the named threads, the breakpoints, the program's output in its own colors and a console in one screen, and it runs the program with single keys. Registers, memory and the loaded images are one key away, `H` lists every stop so far, `o` finds a file or function, and a [config file](#config-file) rebinds keys and recolors the screen. Every command of the [line REPL](/docs/cli/) still works after `:`.
 
 ## Start it
 
 ```sh
-ferros launch --tui target/debug/my_app
-ferros launch --tui target/debug/my_app -- --some-arg
-ferros attach --tui 71927
+ferros launch target/debug/my_app
+ferros launch target/debug/my_app -- --some-arg
+ferros attach 71927
 ```
 
 The program starts stopped at its entry, as with the REPL. Press `c` to run it to the first breakpoint, or `:break my_app::main` first. Commands given with `--command` (`-c`) run before the first stop is shown, and the session stays open. What the program writes while they run it, and their logpoint lines, are in the Output pane. If they run the program to its end, the status bar still names it, with its pid, and Breakpoints lists the breakpoints they set:
@@ -21,7 +21,7 @@ The program starts stopped at its entry, as with the REPL. Press `c` to run it t
 ferros launch --tui -c 'break my_app::main' -c continue target/debug/my_app
 ```
 
-`--tui` needs a terminal on both stdin and stdout; otherwise ferros exits with `--tui needs a terminal: stdin and stdout must both be a terminal`. It cannot be combined with `--terminal` (see [Program output and stdin](#program-output-and-stdin)).
+The TUI is the default on an interactive terminal. The line REPL's `(ferros)` prompt opens instead with `--no-tui`, with `default_ui = "repl"` in the [config file](#config-file), or when stdin or stdout is not a terminal (a pipe), and `--batch`, `--command` without `--tui`, `--json` and `--terminal` keep their own modes. `--tui` asks for the TUI explicitly, over the config file. It needs a terminal on both stdin and stdout; otherwise ferros exits with `--tui needs a terminal: stdin and stdout must both be a terminal`. It cannot be combined with `--terminal` (see [Program output and stdin](#program-output-and-stdin)).
 
 | Flag | Effect |
 | --- | --- |
@@ -270,7 +270,7 @@ Color is never the only signal: the current line has `▶`, breakpoints have the
 The TUI reads `~/.config/ferros/tui.toml` (`$XDG_CONFIG_HOME/ferros/tui.toml` when that variable is an absolute path) at start, and again on `:config reload`. Every key is optional; a missing file means the defaults.
 
 ```toml
-default_ui = "tui"   # "tui" or "repl": which interface launch and attach start (not used yet)
+default_ui = "tui"   # "tui" or "repl": which interface launch and attach start on a terminal
 layout = "auto"      # auto, wide, medium, compact or narrow, as :layout
 mouse = true         # --no-mouse still turns it off
 output_colors = true # the program's ANSI colors in the Output pane, as :output colors
@@ -298,7 +298,7 @@ A file with any error (not TOML, an unknown key, a bad value, a conflict) is not
 
 On launch the TUI always captures the program's stdout and stderr, so nothing the program writes can draw over the screen. Output goes to the Output pane, which keeps the last 10,000 lines. The program's colors and styles (SGR sequences, as `cargo` and most CLIs print them) show in the pane: the 16 named colors and bold, dim, italic and underline. RGB and 256-color values, backgrounds and blinking are dropped, and `NO_COLOR` keeps only the styles. Every other escape sequence (cursor movement, clearing, window titles, links) and every control character is stripped, so output can never move the cursor or change the terminal. `:output colors off` (or `output_colors = false` in the config file) shows the output plain. A carriage return restarts the line, so progress output such as `50%\r60%\r` shows `60%`. If the program writes faster than ferros can read, the dropped amount is shown as a `… N KB dropped` row. An attached process keeps writing wherever its output already went.
 
-The launched program's stdin is `/dev/null`, or the file given with `--stdin FILE`. It cannot read the terminal while the TUI owns it, and `--terminal` is rejected with `--tui` for that reason.
+The launched program's stdin is `/dev/null`, or the file given with `--stdin FILE`. It cannot read the terminal while the TUI owns it, so `--terminal` is rejected with `--tui` and opens the line REPL without it.
 
 ## Errors, exits and suspend
 
@@ -313,7 +313,6 @@ The launched program's stdin is `/dev/null`, or the file given with `--stdin FIL
 - **No interactive stdin.** A program that reads the terminal gets `/dev/null` or `--stdin FILE` only. Typing into the Output pane is planned ([#870](https://github.com/JamalLyons/ferros/issues/870)).
 - **`s` does not enter your closures passed to skipped calls.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` runs the whole standard-library call, closure included, and stops on the next line. Set a breakpoint inside the closure, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
 - **No watchpoints or disassembly pane yet.** These are planned for the next release ([#864](https://github.com/JamalLyons/ferros/issues/864)).
-- **The TUI is not the default yet.** `ferros launch` and `ferros attach` start the line REPL unless given `--tui`, and `default_ui` in the config file is read but not used. Making the TUI the default on an interactive terminal, with `--no-tui` to opt out, is [#862](https://github.com/JamalLyons/ferros/issues/862).
 
 <Aside>
 The design behind the TUI, with its mockups and decisions, is in [`docs/design/tui.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/tui.md).

@@ -13,7 +13,7 @@ A Ferros session debugs one process. You get it by launching a program or by att
 ferros launch <program> [-- args...]
 ```
 
-The program starts suspended at its entry, before any of its code runs, and the session opens. Arguments for the program go after `--`:
+The program starts suspended at its entry, before any of its code runs, and the session opens: in the [terminal UI](/docs/tui/) when stdin and stdout are a terminal, otherwise in the line REPL. `--no-tui` keeps the line REPL on a terminal. Arguments for the program go after `--`:
 
 ```sh
 ferros launch ./prog -- --flag value
@@ -83,10 +83,10 @@ Ferros reads commands in one of three modes, chosen at startup:
 
 <Tabs>
 <TabItem label="Interactive">
-Stdin is a terminal and neither `--batch` nor `--command` is given. Line editing and history come from rustyline. History is saved to `$FERROS_HISTORY` when that is set and not empty, otherwise `~/.ferros_history`.
+Stdin is a terminal, neither `--batch` nor `--command` is given, and the [terminal UI](/docs/tui/) does not open: `--no-tui` or `--terminal` is given, `default_ui = "repl"` is in the [config file](/docs/tui/#config-file), or stdout is not a terminal. Line editing and history come from rustyline. History is saved to `$FERROS_HISTORY` when that is set and not empty, otherwise `~/.ferros_history`.
 
 ```sh
-ferros launch ./prog
+ferros launch --no-tui ./prog
 ```
 </TabItem>
 <TabItem label="Piped">

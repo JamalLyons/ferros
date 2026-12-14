@@ -163,7 +163,8 @@ struct Streams
     stdin: Option<PathBuf>,
     /// Give the program the terminal while it runs, so it can read typed input and
     /// change terminal settings. Ctrl-C and Ctrl-Z then stop the program with
-    /// SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui
+    /// SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui;
+    /// keeps the line REPL
     #[arg(long, conflicts_with = "tui")]
     terminal: bool,
     /// Capture the program's stdout and stderr instead of sharing ferros's: ferros
@@ -187,7 +188,8 @@ struct Script
     #[arg(long, value_name = "FILE")]
     batch: Option<PathBuf>,
     /// Run CMD (repeatable; runs after --batch), then end the session. With --tui, run
-    /// each CMD before the first stop is shown and keep the session open
+    /// each CMD before the first stop is shown and keep the session open; without it,
+    /// the TUI does not open
     #[arg(long = "command", short = 'c', value_name = "CMD")]
     commands: Vec<String>,
     /// Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or
@@ -195,22 +197,27 @@ struct Script
     /// On launch it also turns on output capture
     #[arg(long)]
     json: bool,
-    /// Open the terminal UI instead of the line REPL. Needs a terminal on stdin and
-    /// stdout. On launch it also turns on output capture, and the program's stdin is
-    /// /dev/null unless --stdin FILE is passed. --command lines run first
+    /// Open the terminal UI, the default when stdin and stdout are both a terminal and no
+    /// --batch, --command, --json, --terminal or --no-tui is given (config `default_ui =
+    /// "repl"` turns that default off). Needs a terminal on stdin and stdout. On launch it
+    /// also turns on output capture, and the program's stdin is /dev/null unless --stdin
+    /// FILE is passed. --command lines run first
     #[arg(long, conflicts_with_all = ["batch", "json"])]
     tui: bool,
-    /// With --tui: when to use color. `auto` uses color unless `NO_COLOR` is set and
+    /// Use the line REPL instead of the terminal UI on an interactive terminal
+    #[arg(long, conflicts_with = "tui")]
+    no_tui: bool,
+    /// In the TUI: when to use color. `auto` uses color unless `NO_COLOR` is set and
     /// non-empty; bold, reverse and glyphs carry the meaning without it
-    #[arg(long, value_name = "WHEN", value_enum, default_value_t, requires = "tui")]
+    #[arg(long, value_name = "WHEN", value_enum, default_value_t, conflicts_with = "no_tui")]
     color: tui::ColorChoice,
-    /// With --tui: draw ASCII glyphs and `+-|` borders instead of Unicode symbols and box
+    /// In the TUI: draw ASCII glyphs and `+-|` borders instead of Unicode symbols and box
     /// drawing (also `FERROS_ASCII=1`)
-    #[arg(long, requires = "tui")]
+    #[arg(long, conflicts_with = "no_tui")]
     ascii: bool,
-    /// With --tui: start with mouse capture off, so the terminal selects text as usual (the
+    /// In the TUI: start with mouse capture off, so the terminal selects text as usual (the
     /// mouse is on by default; every mouse action also has a key; `:mouse on` turns it on)
-    #[arg(long, requires = "tui")]
+    #[arg(long, conflicts_with = "no_tui")]
     no_mouse: bool,
 }
 
@@ -231,6 +238,46 @@ impl Script
         lines.extend(self.commands.iter().cloned());
         Ok(Some(lines))
     }
+
+    /// Whether this session opens the TUI: with `--tui`; otherwise when `terminals` (stdin
+    /// and stdout are both a terminal), no `--no-tui`, `--batch`, `--command`, `--json` or
+    /// `--terminal` (`give_terminal`) is given, and `default_ui` (the config file's) is not
+    /// `repl` (`docs/design/tui.md`, decision 2). `default_ui` is read only when it decides.
+    fn opens_tui(
+        &self,
+        give_terminal: bool,
+        terminals: bool,
+        default_ui: impl FnOnce() -> Option<tui::config::DefaultUi>,
+    ) -> bool
+    {
+        if self.tui {
+            return true;
+        }
+        let scripted = self.batch.is_some() || !self.commands.is_empty() || self.json;
+        if self.no_tui || scripted || give_terminal || !terminals {
+            return false;
+        }
+        default_ui() != Some(tui::config::DefaultUi::Repl)
+    }
+}
+
+/// Set `--tui` on a `launch` or `attach` that opens the TUI: without `--tui` or `--no-tui`,
+/// an interactive terminal (`terminals`) opens it (decision 2).
+fn choose_ui(command: &mut Commands, terminals: bool)
+{
+    match command {
+        Commands::Launch { script, streams, .. } => {
+            script.tui = script.opens_tui(streams.terminal, terminals, configured_ui);
+        }
+        Commands::Attach { script, .. } => script.tui = script.opens_tui(false, terminals, configured_ui),
+        Commands::Rpc { .. } | Commands::Dap { .. } | Commands::FindLogs => {}
+    }
+}
+
+/// The config file's `default_ui`, if it has one.
+fn configured_ui() -> Option<tui::config::DefaultUi>
+{
+    tui::config::path_from_env().and_then(|path| tui::config::default_ui(&path))
 }
 
 fn main() -> ExitCode
@@ -275,7 +322,9 @@ fn parse_logging(cli: &Cli) -> Result<(Option<LogFilter>, LogFormat), String>
 
 fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    let terminals = io::stdin().is_terminal() && io::stdout().is_terminal();
+    choose_ui(&mut cli.command, terminals);
     // The wire format of stdout: contract v1 JSON lines for `--json`, JSON-RPC for `rpc`.
     let wire = match &cli.command {
         Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
@@ -301,7 +350,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
         }
         command => session_parts(command, json),
     };
-    if script.tui && !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
+    if script.tui && !terminals {
         eprintln!("error: {}", tui::NEEDS_TERMINAL);
         return ExitCode::FAILURE;
     }
@@ -422,6 +471,7 @@ fn session_parts(command: Commands, json: bool) -> (Script, Target, Option<PathB
                 commands: Vec::new(),
                 json: true,
                 tui: false,
+                no_tui: true,
                 color: tui::ColorChoice::Auto,
                 ascii: false,
                 no_mouse: false,
@@ -759,18 +809,71 @@ mod tests
         assert!(script.no_mouse);
 
         assert!(Cli::try_parse_from(vec!["ferros", "launch", "--tui", "--color", "sometimes", "/bin/true"]).is_err());
-        let needs_tui: &[&[&str]] = &[&["--ascii"], &["--color", "never"], &["--no-mouse"]];
-        for &flags in needs_tui {
+        // The TUI is the default, so its look flags need no --tui; --no-tui refuses them.
+        let look_flags: &[&[&str]] = &[&["--ascii"], &["--color", "never"], &["--no-mouse"]];
+        for &flags in look_flags {
             let mut args = vec!["ferros", "launch"];
             args.extend(flags);
             args.push("/bin/true");
-            let error = Cli::try_parse_from(&args).expect_err("needs --tui");
-            assert_eq!(
-                error.kind(),
-                clap::error::ErrorKind::MissingRequiredArgument,
-                "{args:?}: {error}"
-            );
+            assert!(Cli::try_parse_from(&args).is_ok(), "{args:?}");
+            args.insert(2, "--no-tui");
+            let error = Cli::try_parse_from(&args).expect_err("conflicts with --no-tui");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict, "{args:?}: {error}");
         }
+    }
+
+    /// The script `args` (after `ferros launch`) give, with `/bin/true` as the program.
+    fn launch_script(args: &[&str]) -> (Script, bool)
+    {
+        let mut command_line = vec!["ferros", "launch"];
+        command_line.extend(args);
+        command_line.push("/bin/true");
+        match Cli::try_parse_from(&command_line).expect("parse").command {
+            Commands::Launch { script, streams, .. } => (script, streams.terminal),
+            other => panic!("not a launch: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_interactive_terminal_opens_the_tui_unless_told_otherwise()
+    {
+        use tui::config::DefaultUi;
+        let opens = |args: &[&str], terminals: bool, config: Option<DefaultUi>| {
+            let (script, terminal) = launch_script(args);
+            script.opens_tui(terminal, terminals, || config)
+        };
+        assert!(opens(&[], true, None), "the default on a terminal");
+        assert!(opens(&[], true, Some(DefaultUi::Tui)));
+        assert!(!opens(&[], true, Some(DefaultUi::Repl)), "config default_ui = \"repl\"");
+        assert!(opens(&["--tui"], true, Some(DefaultUi::Repl)), "--tui beats the config");
+        assert!(!opens(&["--no-tui"], true, None));
+        assert!(!opens(&[], false, None), "a pipe keeps the REPL");
+        assert!(
+            opens(&["--tui"], false, None),
+            "--tui on a pipe is refused later, not ignored"
+        );
+        let scripted: Vec<&[&str]> = vec![&["-c", "continue"], &["--batch", "cmds.txt"], &["--json"], &["--terminal"]];
+        for flags in scripted {
+            assert!(!opens(flags, true, None), "{flags:?} keeps its own mode");
+        }
+        assert!(
+            opens(&["-c", "break main", "--tui"], true, None),
+            "-c with --tui is a startup script"
+        );
+        assert!(opens(&["--capture-output", "--stdin", "in.txt"], true, None));
+
+        // The config file is read only when nothing on the command line decides.
+        let (script, terminal) = launch_script(&["--no-tui"]);
+        assert!(!script.opens_tui(terminal, true, || panic!("config read")));
+        let (script, terminal) = launch_script(&["--tui"]);
+        assert!(script.opens_tui(terminal, false, || panic!("config read")));
+
+        let cli = Cli::try_parse_from(vec!["ferros", "attach", "--no-tui", "123"]).expect("parse");
+        let Commands::Attach { script, .. } = cli.command else {
+            panic!("not an attach")
+        };
+        assert!(!script.opens_tui(false, true, || None));
+        assert!(Cli::try_parse_from(vec!["ferros", "attach", "--tui", "--no-tui", "123"]).is_err());
     }
 
     #[test]

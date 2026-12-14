@@ -35,7 +35,7 @@
 mod actions;
 mod cmdline;
 mod commands;
-mod config;
+pub mod config;
 mod driver;
 mod glyphs;
 mod gutter;

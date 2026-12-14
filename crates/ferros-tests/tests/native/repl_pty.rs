@@ -72,7 +72,7 @@ impl Drop for Scratch
 /// Bytes read from the pty master so far, and whether the reader saw the end.
 type Screen = Arc<(Mutex<(Vec<u8>, bool)>, Condvar)>;
 
-/// `ferros launch <fixture> -- <tag>` on a pseudo-terminal.
+/// `ferros launch --no-tui <fixture> -- <tag>` on a pseudo-terminal.
 ///
 /// A background thread copies the master's output into a buffer; it is never joined, so a
 /// read that does not end (a leaked writer on the slave) cannot hang the test: waits on
@@ -133,7 +133,9 @@ impl PtyFerros
             }
             None => CommandBuilder::new(transcript::ferros_bin()),
         };
+        // The line REPL; on a terminal the TUI is the default.
         command.arg("launch");
+        command.arg("--no-tui");
         for option in options {
             command.arg(option);
         }

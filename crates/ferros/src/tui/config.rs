@@ -65,8 +65,9 @@ pub struct Config
     pub mouse: Option<bool>,
     /// `output_colors`.
     pub output_colors: Option<bool>,
-    /// `default_ui`, for the task that makes the TUI the default
-    /// (`docs/design/tui.md`, decision 2).
+    /// `default_ui`: which interface `ferros launch` and `ferros attach` start on an
+    /// interactive terminal (`docs/design/tui.md`, decision 2). Read before the session
+    /// starts by [`default_ui`]; the TUI itself does not use it.
     pub default_ui: Option<DefaultUi>,
 }
 
@@ -126,6 +127,28 @@ pub fn path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option
 pub fn path_from_env() -> Option<PathBuf>
 {
     path(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
+}
+
+/// The file's `default_ui` at `path`, read before the session starts so `ferros launch`
+/// and `ferros attach` know which interface to open. `None` when there is no file, it is not
+/// TOML, or `default_ui` is missing or not `"tui"` or `"repl"`; the rest of the file is not
+/// checked here (the TUI reports its errors when it starts).
+#[must_use]
+pub fn default_ui(path: &Path) -> Option<DefaultUi>
+{
+    let text = std::fs::read_to_string(path).ok()?;
+    default_ui_in(&text)
+}
+
+/// [`default_ui`] for the file's `text`.
+fn default_ui_in(text: &str) -> Option<DefaultUi>
+{
+    let table: Table = text.parse().ok()?;
+    match table.get("default_ui")?.as_str()? {
+        "tui" => Some(DefaultUi::Tui),
+        "repl" => Some(DefaultUi::Repl),
+        _ => None,
+    }
 }
 
 /// Read the file at `path`, checking rebound keys against `panes`. `Ok(None)` when there is

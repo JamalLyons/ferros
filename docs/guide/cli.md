@@ -44,14 +44,15 @@ Logs go to `~/.ferros/YYYY-MM-DD-ferros-<pid>.log` by default (or the temporary 
 | Flag | Subcommands | Meaning |
 | --- | --- | --- |
 | `--batch <FILE>` | `launch`, `attach` | Run the commands in FILE (one per line; `#` starts a comment), then end the session |
-| `--command <CMD>`, `-c <CMD>` | `launch`, `attach` | Run CMD (repeatable; runs after --batch), then end the session. With --tui, run each CMD before the first stop is shown and keep the session open |
+| `--command <CMD>`, `-c <CMD>` | `launch`, `attach` | Run CMD (repeatable; runs after --batch), then end the session. With --tui, run each CMD before the first stop is shown and keep the session open; without it, the TUI does not open |
 | `--json` | `launch`, `attach` | Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or --command, read one JSON request per line on stdin, served while the program runs. On launch it also turns on output capture |
-| `--tui` | `launch`, `attach` | Open the terminal UI instead of the line REPL. Needs a terminal on stdin and stdout. On launch it also turns on output capture, and the program's stdin is /dev/null unless --stdin FILE is passed. --command lines run first |
-| `--color <WHEN>` | `launch`, `attach` | With --tui: when to use color. `auto` uses color unless `NO_COLOR` is set and non-empty; bold, reverse and glyphs carry the meaning without it |
-| `--ascii` | `launch`, `attach` | With --tui: draw ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing (also `FERROS_ASCII=1`) |
-| `--no-mouse` | `launch`, `attach` | With --tui: start with mouse capture off, so the terminal selects text as usual (the mouse is on by default; every mouse action also has a key; `:mouse on` turns it on) |
+| `--tui` | `launch`, `attach` | Open the terminal UI, the default when stdin and stdout are both a terminal and no --batch, --command, --json, --terminal or --no-tui is given (config `default_ui = "repl"` turns that default off). Needs a terminal on stdin and stdout. On launch it also turns on output capture, and the program's stdin is /dev/null unless --stdin FILE is passed. --command lines run first |
+| `--no-tui` | `launch`, `attach` | Use the line REPL instead of the terminal UI on an interactive terminal |
+| `--color <WHEN>` | `launch`, `attach` | In the TUI: when to use color. `auto` uses color unless `NO_COLOR` is set and non-empty; bold, reverse and glyphs carry the meaning without it |
+| `--ascii` | `launch`, `attach` | In the TUI: draw ASCII glyphs and `+-\|` borders instead of Unicode symbols and box drawing (also `FERROS_ASCII=1`) |
+| `--no-mouse` | `launch`, `attach` | In the TUI: start with mouse capture off, so the terminal selects text as usual (the mouse is on by default; every mouse action also has a key; `:mouse on` turns it on) |
 | `--stdin <FILE>` | `launch`, `rpc launch` | Feed FILE to the program's stdin. Terminal reads otherwise stop the background program with SIGTTIN; piped commands and `--json` mode give it /dev/null unless `--stdin FILE` is passed; plain batch stdin is inherited |
-| `--terminal` | `launch` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui |
+| `--terminal` | `launch` | Give the program the terminal while it runs, so it can read typed input and change terminal settings. Ctrl-C and Ctrl-Z then stop the program with SIGINT and SIGTSTP. Ferros takes the terminal back at each stop. Not with --tui; keeps the line REPL |
 | `--capture-output` | `launch` | Capture the program's stdout and stderr instead of sharing ferros's: ferros reads both and prints them on its own stderr, in order with its output, so its stdout carries only ferros's lines. Not with --terminal: a program that owns the terminal writes to it directly |
 | `--cwd <DIR>` | `launch`, `rpc launch` | Run the program with DIR as its working directory |
 | `--env <KEY=VALUE>` | `launch`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |

@@ -28,11 +28,11 @@ Conventions used below:
 
 ## 2. REPL (C1, C2)
 
-Interactive: `ferros launch $BIN [-- <args>]`. Batch: `ferros launch --batch <file> $BIN` or repeated `-c`.
+Interactive: `ferros launch --no-tui $BIN [-- <args>]` (without `--no-tui` a terminal opens the TUI). Batch: `ferros launch --batch <file> $BIN` or repeated `-c`.
 
 | # | Check | Follows | Target | Expected | Result | Issue |
 |---|---|---|---|---|---|---|
-| R1 | Launch stops at entry; `help`, `help break` | installation.mdx "A first session"; cli.md "Session commands" | `ferros launch $BIN` | `(ferros)` prompt, stopped at entry; `help` lists the cli.md table; `help break` prints the clause grammar | | |
+| R1 | Launch stops at entry; `help`, `help break` | installation.mdx "A first session"; cli.md "Session commands" | `ferros launch --no-tui $BIN` | `(ferros)` prompt, stopped at entry; `help` lists the cli.md table; `help break` prints the clause grammar | | |
 | R2 | Function breakpoint, continue | breakpoints.mdx "Function" | `break dx_demo::main`, `continue` | `stopped: breakpoint 1 ...` banner with `dx_demo::main`, `src/main.rs:<L:MAIN>` and the source line | | |
 | R3 | Line breakpoint by short and long file name | breakpoints.mdx "Source line" | `break main.rs:<L:VALUES>`, `break src/main.rs:<L:END>` | Each prints `breakpoint <id> at <addr>: dx_demo::main at .../main.rs:<line>` | | |
 | R4 | `locals` | walkthrough.md "Inspect values" | at `BP-VALUES` | `inventory`, `numbers` `[1, 2, ... 16] (len: 16, ...)`, `stock` with 3 entries, `maybe` `Some([...])` | | |
@@ -59,10 +59,10 @@ Interactive: `ferros launch $BIN [-- <args>]`. Batch: `ferros launch --batch <fi
 | R25 | Inlined-frame stop banner vs locals | walkthrough.md "Inspect values" (last paragraph); `help frame`, `help backtrace` | `break main.rs:<L:INLINE>`, `continue`, `bt`, `locals`, `down`, `up`, `locals`, `down`, `locals` | Banner names the function `locals` reads; `bt` lists `dx_demo::scale` with `[inlined]` above `dx_demo::main`; the stop already selects `scale` (`locals` shows `value`, `factor`); `up` selects `dx_demo::main`, `down` returns to `scale`; a first `down` before any `up` errors `already at the newest frame` | | |
 | R26 | `launch --cwd` | cli.md "Subcommand options" | `ferros launch --cwd /tmp -c 'break dx_demo::main' -c continue -c quit $BIN` (and check `$BIN` resolves when relative) | Launches with cwd `/tmp` (no error); relative program path behaviour recorded | | |
 | R27 | `launch --env` | cli.md "Subcommand options" | `ferros launch --env DX_PLUGIN=$(find $DEMO/target/debug/build -name libdx_plugin.dylib -not -path "*.dSYM/*") -c continue -c quit $BIN` | Output `[dx-demo] dlopen <that path>`; `--env DX_PLUGIN=/nonexistent` still finds the fallback | | |
-| R28 | Attach by pid, break, detach | cli.md "Subcommands" (`attach`); processes.mdx | `$BIN --loop 120 &`; `ferros attach <pid>`; `break main.rs:<L:TICK>`, `continue`, `print tick`, `detach` | Attaches; stops at `BP-TICK`; after `detach` dx-demo keeps ticking. Kill it by pid. | | |
+| R28 | Attach by pid, break, detach | cli.md "Subcommands" (`attach`); processes.mdx | `$BIN --loop 120 &`; `ferros attach --no-tui <pid>`; `break main.rs:<L:TICK>`, `continue`, `print tick`, `detach` | Attaches; stops at `BP-TICK`; after `detach` dx-demo keeps ticking. Kill it by pid. | | |
 | R29 | `detach --suspended` and `quit` on attach | cli.md table (`detach`, `quit`) | attach; `detach --suspended`; check the pid is stopped (`ps -o stat= -p <pid>` shows `T`), `kill -CONT <pid>`; attach again; `quit` | `--suspended` leaves it stopped; `quit` detaches (process keeps running); kill it by pid | | |
 | R30 | `--capture-output` | cli.md "Subcommand options" | `ferros launch --capture-output -c continue -c quit $BIN` | Program output on ferros's stderr, stdout carries only ferros lines | | |
-| R31 | Ctrl-C interrupt during `continue` | cli.md table (`continue`, `interrupt`); processes.mdx | `$BIN --loop 60` under `ferros launch`, `continue`, Ctrl-C | Stops with an interrupt banner; `kill` then `quit` | | |
+| R31 | Ctrl-C interrupt during `continue` | cli.md table (`continue`, `interrupt`); processes.mdx | `$BIN --loop 60` under `ferros launch --no-tui`, `continue`, Ctrl-C | Stops with an interrupt banner; `kill` then `quit` | | |
 | R32 | Typed error text | not in docs: cli.md lists no errors | `delete 99`, `frame 99`, `print nope`, `thread 99` | Short, specific messages (`No breakpoint with id 99`, ...), session continues | | |
 | R33 | `FERROS_RECORD_TRACE` | cli.md "Environment variables" | `FERROS_RECORD_TRACE=tools/dx-walkthrough/results/trace.jsonl ferros launch -c 'break dx_demo::main' -c continue -c quit $BIN` | JSONL trace written | | |
 | R34 | Leftover processes | AGENTS.md "Leaked processes" | after R1-R33 | `pgrep -fl dx-demo` prints nothing | | |

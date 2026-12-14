@@ -5,14 +5,19 @@
 //! gets that terminal as its controlling terminal: `/dev/tty` opens, and the terminal's
 //! signal keys (`^C`, `^Z`, `^\`) signal its foreground group. `posix_spawn` cannot do
 //! this itself: it applies its file actions before `POSIX_SPAWN_SETSID`, and has no
-//! action for `TIOCSCTTY`. So that launch forks, and the child (which runs only
-//! async-signal-safe calls) blocks every signal, calls `setsid`, opens the terminal
+//! action for `TIOCSCTTY`. So that launch forks, and the child (which allocates nothing
+//! and makes only system calls: async-signal-safe ones, and Darwin's `posix_spawn`, a
+//! thin wrapper of its system call) blocks every signal, calls `setsid`, opens the terminal
 //! (`O_NOCTTY`), takes it with `TIOCSCTTY`, closes it, and then `posix_spawn`s the
 //! program over itself with `POSIX_SPAWN_SETEXEC` and the same attributes and file
 //! actions as any launch. The pid stays the child's, so the debugger is its parent and
 //! reaps it; it starts suspended, with only descriptors 0 to 2 and the default signal
 //! state, as every launch does (see "Descriptor inheritance" and "Signal state" in
 //! [`launch`](crate::launch)).
+//!
+//! A terminal that is already another session's controlling terminal (the user's own,
+//! say) cannot become the program's: `TIOCSCTTY` fails, and the program runs on it
+//! without a controlling terminal, as `POSIX_SPAWN_SETSID` alone would leave it.
 //!
 //! The child reports a failed step's errno through a close-on-exec pipe; end of file on
 //! that pipe means the exec happened (the program is suspended, and its task is the one
@@ -74,12 +79,7 @@ pub(crate) unsafe fn spawn(
     use std::os::fd::AsRawFd as _;
 
     /// Steps the child reports, by index.
-    static STEPS: [&str; 4] = [
-        "lead a new session",
-        "open the terminal",
-        "take the controlling terminal",
-        "spawn the program",
-    ];
+    static STEPS: [&str; 3] = ["lead a new session", "open the terminal", "spawn the program"];
 
     let errno = |error: &Error| error.raw_os_error().unwrap_or(libc::EIO);
     // Close-on-exec, and closed at the exec by `POSIX_SPAWN_CLOEXEC_DEFAULT` anyway.
@@ -93,8 +93,8 @@ pub(crate) unsafe fn spawn(
     };
     let report = writer.as_raw_fd();
 
-    // SAFETY: the child runs only async-signal-safe calls (sigprocmask, setsid, open,
-    // ioctl, close, posix_spawn with SETEXEC, write, _exit) on data made before the fork.
+    // SAFETY: the child allocates nothing and makes only system calls (sigprocmask, setsid,
+    // open, ioctl, close, posix_spawn with SETEXEC, write, _exit) on data made before the fork.
     let pid = unsafe { libc::fork() };
     if pid < 0 {
         return Err(("fork", errno(&Error::last_os_error())));
@@ -117,12 +117,11 @@ pub(crate) unsafe fn spawn(
             if fd < 0 {
                 fail(1, *libc::__error());
             }
-            if libc::ioctl(fd, libc::c_ulong::from(libc::TIOCSCTTY), 0) < 0 {
-                fail(2, *libc::__error());
-            }
+            // Fails when another session holds the terminal: no controlling terminal then.
+            let _ = libc::ioctl(fd, libc::c_ulong::from(libc::TIOCSCTTY), 0);
             libc::close(fd);
             let result = ffi::posix_spawn(ptr::null_mut(), path.as_ptr(), actions, attr, argv.as_ptr(), envp.as_ptr());
-            fail(3, result);
+            fail(2, result);
         }
     }
 
@@ -150,7 +149,8 @@ pub(crate) unsafe fn spawn(
             if unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) } != pid {
                 return Ok(pid);
             }
-            return Err(("exec the program", libc::ECHILD));
+            // The child ended before its exec without a report (a signal killed it).
+            return Err(("start the program (it ended before its exec)", libc::ECHILD));
         }
     };
     // The child exits after a report; a failed read may leave it suspended at its exec.

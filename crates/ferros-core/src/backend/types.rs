@@ -231,7 +231,8 @@ pub enum ProcessGroup
     /// Create a session and a group, both led by the new process (`setsid()`). It has
     /// no controlling terminal, unless its stdin is a terminal named by
     /// [`StdioSpec::Path`]: the platform then makes that terminal its controlling
-    /// terminal, so its signal keys signal the program. Its group stays the same when the debugger exits, so a
+    /// terminal, so its signal keys signal the program, unless another session already
+    /// controls it. Its group stays the same when the debugger exits, so a
     /// program left stopped is not sent the hangup a group with a stopped member gets
     /// when it loses its last parent outside the group in the same session. The other
     /// side: its own `SIGTSTP`, `SIGTTIN` and `SIGTTOU` at their default action are

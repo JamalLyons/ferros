@@ -614,4 +614,12 @@ unsafe extern "C" {
         info: *mut c_int,
         count: *mut mach_msg_type_number_t,
     ) -> kern_return_t;
+
+    /// Query code-signing status flags for `pid` (`csops(2)` from `<sys/codesign.h>`).
+    ///
+    /// Returns 0 on success and -1 with `errno` set on failure.
+    ///
+    /// # Safety
+    /// `useraddr` must point to writable storage of at least `usersize` bytes.
+    pub fn csops(pid: libc::pid_t, ops: libc::c_uint, useraddr: *mut libc::c_void, usersize: libc::size_t) -> libc::c_int;
 }

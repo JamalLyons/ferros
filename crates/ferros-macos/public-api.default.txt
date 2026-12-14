@@ -3,6 +3,29 @@ pub mod ferros_macos
 pub mod ferros_macos::entitlement
 pub const ferros_macos::entitlement::DEBUGGER_ENTITLEMENT: &str
 pub fn ferros_macos::entitlement::missing_debugger_entitlement_warning() -> core::option::Option<alloc::string::String>
+pub mod ferros_macos::processes
+pub enum ferros_macos::processes::Attachability
+pub ferros_macos::processes::Attachability::Attachable
+pub ferros_macos::processes::Attachability::NotAttachable(ferros_macos::processes::NotAttachableReason)
+impl ferros_macos::processes::Attachability
+pub const fn ferros_macos::processes::Attachability::is_attachable(self) -> bool
+pub enum ferros_macos::processes::NotAttachableReason
+pub ferros_macos::processes::NotAttachableReason::AlreadyTraced
+pub ferros_macos::processes::NotAttachableReason::CurrentProcess
+pub ferros_macos::processes::NotAttachableReason::DifferentUser
+pub ferros_macos::processes::NotAttachableReason::SystemProtected
+pub ferros_macos::processes::NotAttachableReason::UnsupportedArchitecture
+impl core::fmt::Display for ferros_macos::processes::NotAttachableReason
+pub fn ferros_macos::processes::NotAttachableReason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_macos::processes::ProcessEntry
+pub ferros_macos::processes::ProcessEntry::attachability: ferros_macos::processes::Attachability
+pub ferros_macos::processes::ProcessEntry::name: alloc::string::String
+pub ferros_macos::processes::ProcessEntry::path: core::option::Option<std::path::PathBuf>
+pub ferros_macos::processes::ProcessEntry::pid: ferros_core::types::process::ProcessId
+pub ferros_macos::processes::ProcessEntry::start_time: core::option::Option<std::time::SystemTime>
+pub ferros_macos::processes::ProcessEntry::uid: u32
+pub ferros_macos::processes::ProcessEntry::user: alloc::string::String
+pub fn ferros_macos::processes::list_processes() -> core::io::error::Result<alloc::vec::Vec<ferros_macos::processes::ProcessEntry>>
 pub mod ferros_macos::terminal
 pub enum ferros_macos::terminal::TerminalInput
 pub ferros_macos::terminal::TerminalInput::HungUp

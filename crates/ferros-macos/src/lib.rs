@@ -232,6 +232,7 @@ pub(crate) mod macho;
 pub mod memory;
 #[cfg(not(feature = "test-util"))]
 pub(crate) mod memory;
+pub mod processes;
 #[cfg(feature = "test-util")]
 pub mod registers;
 #[cfg(not(feature = "test-util"))]

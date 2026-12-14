@@ -1,15 +1,17 @@
-//! Selection of the backend, object format, terminal signals, job control, the TUI's
-//! signal watcher and signal names for the host operating system.
+//! Selection of the backend, object format, terminal signals, job control, process
+//! listing, the TUI's signal watcher and signal names for the host operating system.
 //!
 //! `ferros-core` holds no OS-specific code, so the CLI's OS-specific choices (entitlement
 //! checks, trace recording, terminal signals, and job control) live here. Host session
 //! and stdio-capture construction delegate to `ferros-sdk` (ADR 0002). This module is the
 //! only place in the `ferros` CLI crate that switches on the target operating system.
 
-use std::io;
+use std::path::PathBuf;
+use std::time::SystemTime;
+use std::{fmt, io};
 
 use ferros_controller::StdioCapture;
-use ferros_core::Session;
+use ferros_core::{ProcessId, Session};
 
 use crate::repl::TerminalSignals;
 use crate::repl::jobs::JobControl;
@@ -318,6 +320,132 @@ pub fn signal_name(number: i32) -> Option<&'static str>
     }
 }
 
+/// Whether the current user can attach to a process, or why attaching is blocked.
+#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attachability
+{
+    /// The process appears attachable by the current user.
+    Attachable,
+    /// Attaching is blocked for the given reason.
+    NotAttachable(NotAttachableReason),
+}
+
+#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
+impl Attachability
+{
+    /// Returns `true` when the process appears attachable by the current user.
+    #[must_use]
+    pub const fn is_attachable(self) -> bool
+    {
+        matches!(self, Self::Attachable)
+    }
+}
+
+/// Why a process cannot be attached to by the current user.
+#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAttachableReason
+{
+    /// The process is the debugger itself.
+    CurrentProcess,
+    /// Owned by a different user while the debugger is not running as root.
+    DifferentUser,
+    /// Protected by OS security policy (for example SIP or hardened runtime on macOS).
+    SystemProtected,
+    /// Already being traced by another debugger.
+    AlreadyTraced,
+    /// Running under an architecture this backend does not support.
+    UnsupportedArchitecture,
+}
+
+impl fmt::Display for NotAttachableReason
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        let label = match self {
+            Self::CurrentProcess => "current process",
+            Self::DifferentUser => "different user",
+            Self::SystemProtected => "system protected",
+            Self::AlreadyTraced => "already traced",
+            Self::UnsupportedArchitecture => "unsupported architecture",
+        };
+        f.write_str(label)
+    }
+}
+
+/// Information about one running process returned by [`list_processes`].
+#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "derive(Debug) on a 7-field struct builds a temporary field array"
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessEntry
+{
+    /// Process identifier.
+    pub pid: ProcessId,
+    /// Display name (executable filename when known, otherwise kernel short name).
+    pub name: String,
+    /// Full path to the process executable, when reported by the OS.
+    pub path: Option<PathBuf>,
+    /// Effective user owning the process (username when resolvable, otherwise numeric UID).
+    pub user: String,
+    /// Effective UID of the process.
+    pub uid: u32,
+    /// Wall-clock time when the process started, when reported by the OS.
+    pub start_time: Option<SystemTime>,
+    /// Whether the current user can attach to this process, or why not.
+    pub attachability: Attachability,
+}
+
+/// List running processes on the host operating system, marking processes the current
+/// user cannot attach to rather than silently hiding them.
+///
+/// # Errors
+///
+/// The OS refused to enumerate processes, or process listing is not implemented for the
+/// current operating system.
+#[allow(dead_code, reason = "consumed by the TUI attach process picker (#872)")]
+pub fn list_processes() -> io::Result<Vec<ProcessEntry>>
+{
+    #[cfg(target_os = "macos")]
+    {
+        use ferros_macos::processes::{Attachability as MacAttachability, NotAttachableReason as MacReason};
+
+        let entries = ferros_macos::processes::list_processes()?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| ProcessEntry {
+                pid: entry.pid,
+                name: entry.name,
+                path: entry.path,
+                user: entry.user,
+                uid: entry.uid,
+                start_time: entry.start_time,
+                attachability: match entry.attachability {
+                    MacAttachability::Attachable => Attachability::Attachable,
+                    MacAttachability::NotAttachable(reason) => Attachability::NotAttachable(match reason {
+                        MacReason::CurrentProcess => NotAttachableReason::CurrentProcess,
+                        MacReason::DifferentUser => NotAttachableReason::DifferentUser,
+                        MacReason::SystemProtected => NotAttachableReason::SystemProtected,
+                        MacReason::AlreadyTraced => NotAttachableReason::AlreadyTraced,
+                        MacReason::UnsupportedArchitecture => NotAttachableReason::UnsupportedArchitecture,
+                    }),
+                },
+            })
+            .collect())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(io::Error::other(format!(
+            "process listing is not supported on {}",
+            std::env::consts::OS
+        )))
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos
 {
@@ -370,5 +498,51 @@ mod macos
         {
             suspend_process_group()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn attachability_helpers_and_reason_labels()
+    {
+        assert!(Attachability::Attachable.is_attachable());
+        assert!(!Attachability::NotAttachable(NotAttachableReason::SystemProtected).is_attachable());
+        assert_eq!(NotAttachableReason::CurrentProcess.to_string(), "current process");
+        assert_eq!(NotAttachableReason::DifferentUser.to_string(), "different user");
+        assert_eq!(NotAttachableReason::SystemProtected.to_string(), "system protected");
+        assert_eq!(NotAttachableReason::AlreadyTraced.to_string(), "already traced");
+        assert_eq!(
+            NotAttachableReason::UnsupportedArchitecture.to_string(),
+            "unsupported architecture"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn list_processes_includes_self_and_launchd()
+    {
+        let processes = list_processes().expect("list_processes");
+        let self_pid = ProcessId::new(std::process::id());
+        let self_entry = processes
+            .iter()
+            .find(|entry| entry.pid == self_pid)
+            .expect("current process should appear in list");
+        assert_eq!(
+            self_entry.attachability,
+            Attachability::NotAttachable(NotAttachableReason::CurrentProcess)
+        );
+
+        let launchd = processes
+            .iter()
+            .find(|entry| entry.pid == ProcessId::new(1))
+            .expect("PID 1 should appear in list");
+        assert_eq!(
+            launchd.attachability,
+            Attachability::NotAttachable(NotAttachableReason::SystemProtected)
+        );
     }
 }

@@ -467,7 +467,8 @@ impl Slot
 {
     /// The slot's frame: heavy when `focus` is the shown pane, titled with the pane or, for a
     /// group, a tab strip (the shown tab in brackets, a `•` after a tab that changed). Tab
-    /// labels shorten to fit the width. `detail` follows a lone pane's title.
+    /// labels shorten to fit the width. `detail` follows a lone pane's title, and a group's tabs
+    /// when it fits after them.
     #[must_use]
     pub fn frame<'a>(
         &self,
@@ -497,11 +498,20 @@ impl Slot
             title.push(Span::raw(format!(" zoomed {} z restores", glyphs.separator)));
             return pane::frame_titled(title, focused, theme, glyphs);
         }
-        let spans = self
+        let mut spans: Vec<Span<'a>> = self
             .strip(focus, layout, theme, glyphs)
             .into_iter()
             .map(|(_, span)| span)
             .collect();
+        // The shown pane's detail (Memory's address, a count) follows the tabs when it fits.
+        if let Some(detail) = detail {
+            let room = usize::from(self.area.width.saturating_sub(4));
+            let used: usize = spans.iter().map(Span::width).sum();
+            if used + 1 + Span::raw(detail).width() <= room {
+                spans.push(Span::raw(" "));
+                spans.push(Span::raw(detail));
+            }
+        }
         pane::frame_titled(spans, focused, theme, glyphs)
     }
 

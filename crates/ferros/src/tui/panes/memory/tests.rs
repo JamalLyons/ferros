@@ -282,3 +282,14 @@ fn a_narrow_view_that_starts_mid_row_reads_every_row_on_screen()
         "rows 0x8..0x28 need 16-byte reads at 0x0, 0x10 and 0x20"
     );
 }
+
+#[test]
+fn memory_in_a_tab_group_shows_its_address_after_the_tabs()
+{
+    let mut state = stopped();
+    type_line(&mut state, "memory 0x16d9aa2f0");
+    assert_eq!(state.focus, PaneId::Memory);
+    let screen = text(&render(&state, 120, 34));
+    assert!(screen.contains("[9 Memory] 0x16d9aa2f0"), "{screen}");
+    insta::assert_snapshot!("memory_in_group@120x34", screen);
+}

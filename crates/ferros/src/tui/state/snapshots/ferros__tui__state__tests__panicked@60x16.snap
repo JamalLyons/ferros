@@ -4,7 +4,7 @@ expression: screen
 ---
  ferros  dx-demo · pid 4242   ■ STOPPED  panic   thread 1
  panicked: dx-demo panic: --panic · at src/main.rs:166 · th…
-┏ [1 Src] 2 Var 3 Stk 4 Thr• 5 Bp• 6 Out 7 Con ━━━━━━━━━━━━┓
+┏ [1 Src] 2 Var 3 Stk 4 Thr• 5 Bp• 6 Out 7 Con src/main.rs ┓
 ┃ dx_demo::explode                                         ┃
 ┃ at 0x0000000000001020                                    ┃
 ┃                                                          ┃

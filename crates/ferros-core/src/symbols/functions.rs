@@ -53,9 +53,8 @@
 //! line-program header alone cannot be parsed is still indexed: functions do not need the
 //! line program, so units are loaded without it (the line index still skips and reports
 //! such a unit). Only subprogram, inlined-subroutine, namespace and named-type DIEs are
-//! read; one whose
-//! attributes, strings or range list cannot be read is skipped alone; when the DIE tree
-//! itself cannot be walked further, the rest of that unit is skipped. Every other unit is
+//! read; one whose attributes, strings or range list cannot be read is skipped alone;
+//! when the DIE tree itself cannot be walked further, the rest of that unit is skipped. Every other unit is
 //! still indexed, and each skip is recorded and reported as for the line index (see
 //! [`BinaryImage::skipped_debug_info`] and the `lines` module documentation). The built
 //! index is cached, and so is a failure to load the DWARF sections at all.

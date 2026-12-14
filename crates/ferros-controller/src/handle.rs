@@ -585,6 +585,25 @@ impl Requester
         }
     }
 
+    /// Write `bytes` to the launched program's stdin ([`Request::WriteInput`]) and return
+    /// how many the terminal took now. It never blocks: while the program is not reading
+    /// and the terminal's input queue is full, the count is less than `bytes.len()`, or
+    /// zero; send the rest later. The terminal echoes and edits input as a terminal does,
+    /// so the echo arrives as [`ControllerEvent::Output`](crate::ControllerEvent::Output).
+    ///
+    /// # Errors
+    ///
+    /// [`DebuggerError::InvalidArgument`] when no launched program's stdin is a terminal
+    /// the controller holds (no capture, a capture without input, an attached process, or
+    /// the program ended or was detached), or the OS error writing.
+    pub fn write_input(&self, bytes: &[u8]) -> Result<usize>
+    {
+        match self.request(Request::WriteInput(bytes.to_vec()))? {
+            Response::InputWritten(written) => Ok(written),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Add a breakpoint at `location` ([`Request::SetBreakpoint`]) and return it.
     ///
     /// # Errors

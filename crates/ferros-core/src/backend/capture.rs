@@ -1,4 +1,4 @@
-//! Capture endpoints for a launched program's stdout and stderr.
+//! Capture endpoints for a launched program's stdout and stderr, and optionally its stdin.
 //!
 //! A front end whose own stdout carries protocol messages cannot let the program write
 //! there. The platform layer implements [`StdioCapture`]: for each launch it makes the OS
@@ -12,12 +12,16 @@
 //! readers go when it exits. [`OutputHandoff`] lets the platform keep those streams read
 //! past that point, so the program's next write does not fail.
 //!
+//! A platform may also connect the program to a terminal it holds (a pseudo-terminal):
+//! [`CaptureEndpoints::stdin`] then carries the debugger's writing end of the program's
+//! stdin, so an interactive program reads what a front end types.
+//!
 //! These traits sit in `backend`, beside [`StdioSpec`], so a platform crate implements
 //! them without depending on the controller.
 
-use std::io::Read;
+use std::io::{Read, Write};
 
-use super::StdioSpec;
+use super::{ProcessGroup, StdioSpec};
 
 /// One captured stream of a launch: where the program writes and where the debugger reads.
 pub struct CapturedStream
@@ -31,6 +35,26 @@ pub struct CapturedStream
     /// written before a stop ahead of the controller's stop event.
     /// `None`: the stream is not settled at stops.
     pub probe: Option<Box<dyn StreamProbe>>,
+}
+
+/// A launched program's stdin when the platform connects it to a terminal the debugger
+/// writes to ([`CaptureEndpoints::stdin`]).
+pub struct CapturedInput
+{
+    /// What the program's stdin is connected to; replaces
+    /// [`LaunchSpec::stdin`](super::LaunchSpec::stdin).
+    pub spec: StdioSpec,
+    /// The debugger's end: bytes written here are what the program reads.
+    ///
+    /// A write must not block: when the terminal takes no more bytes now (its input
+    /// queue is full because the program is not reading), it fails with
+    /// [`std::io::ErrorKind::WouldBlock`], or writes fewer bytes than given.
+    pub writer: Box<dyn Write + Send>,
+    /// The process group the program needs, replacing
+    /// [`LaunchSpec::process_group`](super::LaunchSpec::process_group); `None` keeps the
+    /// spec's. A terminal becomes the program's controlling terminal only in a session of
+    /// its own ([`ProcessGroup::NewSession`]).
+    pub process_group: Option<ProcessGroup>,
 }
 
 /// A view of a captured stream's buffer, from the platform: what lets the worker settle
@@ -65,6 +89,10 @@ pub struct CaptureEndpoints
     pub stdout: CapturedStream,
     /// The program's stderr.
     pub stderr: CapturedStream,
+    /// The program's stdin, when the platform connects it to a terminal the debugger
+    /// writes to. `None`: stdin stays as [`LaunchSpec::stdin`](super::LaunchSpec::stdin)
+    /// says.
+    pub stdin: Option<CapturedInput>,
     /// Kept alive until the launch returned, then dropped: whatever the platform must
     /// hold while the program opens its ends (for example the pipe write ends, which keep
     /// a reader from seeing end of file before the program has opened them).

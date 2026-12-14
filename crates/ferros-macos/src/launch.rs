@@ -534,25 +534,34 @@ impl PipeCapture
 
 /// The [`StreamProbe`](ferros_core::backend::StreamProbe) of a pipe: a duplicate of
 /// its read descriptor, asked with `ioctl(FIONREAD)` and a blocking `poll`. It never
-/// reads.
+/// reads. A pty master uses it too, asked with `ioctl(TIOCOUTQ)` ([`crate::pty`]).
 ///
 /// [`wait_readable`] blocks in `poll` with an infinite timeout (`-1`), so an idle stream
 /// has a 0 Hz wakeup rate (waking only on `POLLIN`, `POLLHUP`, or `EINTR`).
 ///
 /// [`wait_readable`]: ferros_core::backend::StreamProbe::wait_readable
-struct PipeProbe
+pub(crate) struct PipeProbe
 {
     fd: std::os::fd::OwnedFd,
+    /// The `ioctl` that counts unread bytes: `FIONREAD` on a pipe, `TIOCOUTQ` on a pty
+    /// master (whose `FIONREAD` counts the program's unread input instead).
+    unread_request: libc::c_ulong,
     /// How many times `poll` has returned in [`wait_readable`](ferros_core::backend::StreamProbe::wait_readable).
     wakeups: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl PipeProbe
 {
-    fn of(reader: &std::io::PipeReader, wakeups: std::sync::Arc<std::sync::atomic::AtomicU64>) -> std::io::Result<Self>
+    /// A probe of `fd` that counts unread bytes with `unread_request`.
+    pub(crate) fn with_request(
+        fd: &impl std::os::fd::AsRawFd,
+        unread_request: libc::c_ulong,
+        wakeups: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) -> std::io::Result<Self>
     {
         Ok(Self {
-            fd: duplicate_above_stdio(reader)?,
+            fd: duplicate_above_stdio(fd)?,
+            unread_request,
             wakeups,
         })
     }
@@ -560,7 +569,7 @@ impl PipeProbe
 
 /// A close-on-exec duplicate of `fd`, above descriptor 2, so a closed standard
 /// descriptor in the debugger stays closed and is not inherited by a launched child.
-fn duplicate_above_stdio(fd: &impl std::os::fd::AsRawFd) -> std::io::Result<std::os::fd::OwnedFd>
+pub(crate) fn duplicate_above_stdio(fd: &impl std::os::fd::AsRawFd) -> std::io::Result<std::os::fd::OwnedFd>
 {
     use std::os::fd::{FromRawFd as _, OwnedFd};
 
@@ -595,24 +604,32 @@ impl ferros_core::backend::OutputHandoff for PipeHandoff
     fn hand_off(self: Box<Self>) -> std::io::Result<()>
     {
         for reader in &self.readers {
-            let pid = spawn_drainer(reader)?;
-            let reaper = std::thread::Builder::new()
-                .name("ferros-drainer-reap".to_owned())
-                .spawn(move || {
-                    let mut status = 0;
-                    // SAFETY: `pid` is this process's own child, waited for only here.
-                    while unsafe { libc::waitpid(pid, &raw mut status, 0) } < 0
-                        && Error::last_os_error().kind() == ErrorKind::Interrupted
-                    {}
-                });
-            if let Err(error) = reaper {
-                // The drainer still runs; it stays a zombie until the debugger exits.
-                tracing::warn!("cannot start the thread that reaps output drainer {pid}: {error}");
-            }
+            drain_in_background(reader)?;
         }
         // Dropping `self` closes the debugger's duplicates; the drainers hold their own.
         Ok(())
     }
+}
+
+/// Start a [`DRAINER`] reading `reader` until every writer closed, and a thread that reaps
+/// it while the debugger runs (see [`PipeHandoff`]).
+pub(crate) fn drain_in_background(reader: &std::os::fd::OwnedFd) -> std::io::Result<()>
+{
+    let pid = spawn_drainer(reader)?;
+    let reaper = std::thread::Builder::new()
+        .name("ferros-drainer-reap".to_owned())
+        .spawn(move || {
+            let mut status = 0;
+            // SAFETY: `pid` is this process's own child, waited for only here.
+            while unsafe { libc::waitpid(pid, &raw mut status, 0) } < 0
+                && Error::last_os_error().kind() == ErrorKind::Interrupted
+            {}
+        });
+    if let Err(error) = reaper {
+        // The drainer still runs; it stays a zombie until the debugger exits.
+        tracing::warn!("cannot start the thread that reaps output drainer {pid}: {error}");
+    }
+    Ok(())
 }
 
 /// Start [`DRAINER`] reading `reader` (see [`PipeHandoff`]); returns its pid.
@@ -699,7 +716,7 @@ fn spawn_drainer(reader: &std::os::fd::OwnedFd) -> std::io::Result<libc::pid_t>
 /// idle stream does not wake on a timer. Test support, not a stable interface.
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
-pub struct ProbeWakeups(std::sync::Arc<std::sync::atomic::AtomicU64>);
+pub struct ProbeWakeups(pub(crate) std::sync::Arc<std::sync::atomic::AtomicU64>);
 
 impl ProbeWakeups
 {
@@ -742,9 +759,9 @@ impl ferros_core::backend::StreamProbe for PipeProbe
         use std::os::fd::AsRawFd as _;
 
         let mut unread: c_int = 0;
-        // SAFETY: the descriptor is open for the probe's lifetime; FIONREAD stores an
-        // int through the pointer, which points at `unread`.
-        if unsafe { libc::ioctl(self.fd.as_raw_fd(), libc::FIONREAD, &raw mut unread) } < 0 {
+        // SAFETY: the descriptor is open for the probe's lifetime; FIONREAD and TIOCOUTQ
+        // store an int through the pointer, which points at `unread`.
+        if unsafe { libc::ioctl(self.fd.as_raw_fd(), self.unread_request, &raw mut unread) } < 0 {
             return Err(Error::last_os_error());
         }
         Ok(usize::try_from(unread).unwrap_or(0))
@@ -791,8 +808,8 @@ impl ferros_core::backend::StdioCapture for PipeCapture
         let stdout_writer = above_stdio(stdout_writer)?;
         let stderr_reader = above_stdio(stderr_reader)?;
         let stderr_writer = above_stdio(stderr_writer)?;
-        let stdout_probe = PipeProbe::of(&stdout_reader, self.wakeups.0.clone())?;
-        let stderr_probe = PipeProbe::of(&stderr_reader, self.wakeups.0.clone())?;
+        let stdout_probe = PipeProbe::with_request(&stdout_reader, libc::FIONREAD, self.wakeups.0.clone())?;
+        let stderr_probe = PipeProbe::with_request(&stderr_reader, libc::FIONREAD, self.wakeups.0.clone())?;
         let handoff = PipeHandoff {
             readers: [duplicate_above_stdio(&stdout_reader)?, duplicate_above_stdio(&stderr_reader)?],
         };
@@ -809,6 +826,7 @@ impl ferros_core::backend::StdioCapture for PipeCapture
                 reader: Box::new(stderr_reader),
                 probe: Some(Box::new(stderr_probe)),
             },
+            stdin: None,
             launch_guard: Box::new([stdout_writer, stderr_writer]),
             handoff: Some(Box::new(handoff)),
         })

@@ -52,6 +52,15 @@
 //! [`ControllerEvent::Exited`] only until the next launch or attach starts. Its readers
 //! are then abandoned, so the old program's output never mixes with the new one's.
 //!
+//! ## Input
+//!
+//! A platform may connect the program's stdin to a terminal it holds
+//! ([`CapturedInput`](crate::CapturedInput)). The worker keeps that writer for the
+//! launch and [`write_input`] writes through it for
+//! [`Request::WriteInput`](super::Request::WriteInput), never blocking the worker: the
+//! writer reports a full input queue, and the request answers with the count taken. The
+//! writer goes when the program ends, is detached, or another start begins.
+//!
 //! The event channel bounds queued [`ControllerEvent::Output`] memory (approximate total
 //! memory: text bytes plus [`OUTPUT_EVENT_OVERHEAD`](super::OUTPUT_EVENT_OVERHEAD) per
 //! queued `Output` event) by
@@ -61,7 +70,7 @@
 //! output (replaced with [`ControllerEvent::OutputDropped`]) when full so slow or idle
 //! front ends cannot grow memory without limit.
 
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -421,6 +430,30 @@ impl Drop for Readers
     }
 }
 
+/// Write as much of `bytes` to `writer` as it takes without blocking; returns the count.
+/// A full input queue ([`ErrorKind::WouldBlock`] or a zero-length write) ends the write
+/// early; an interrupted write is retried.
+pub(super) fn write_input(writer: &mut dyn Write, bytes: &[u8]) -> std::io::Result<usize>
+{
+    let mut written = 0;
+    while written < bytes.len() {
+        match writer.write(&bytes[written..]) {
+            Ok(0) => break,
+            Ok(count) => written += count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+            Err(error) => {
+                if written > 0 {
+                    break;
+                }
+                return Err(error);
+            }
+        }
+    }
+    let _ = writer.flush();
+    Ok(written)
+}
+
 /// Read `reader` to end of file, passing each chunk as an [`Output`] to `send` until it
 /// returns `false`. A UTF-8 character split between reads is sent whole with the next one.
 /// With a `gate`, each read waits until it will not block, and the reader is marked busy
@@ -584,6 +617,50 @@ mod tests
             .map(|output| output.text)
             .collect();
         assert_eq!(text, "\u{FFFD}");
+    }
+
+    /// A writer that takes at most `room` bytes, then reports a full queue.
+    struct Room
+    {
+        taken: Vec<u8>,
+        room: usize,
+    }
+
+    impl Write for Room
+    {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize>
+        {
+            if self.room == 0 {
+                return Err(ErrorKind::WouldBlock.into());
+            }
+            let count = bytes.len().min(self.room).min(2);
+            self.taken.extend_from_slice(&bytes[..count]);
+            self.room -= count;
+            Ok(count)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()>
+        {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn input_is_written_until_the_queue_is_full()
+    {
+        let mut writer = Room {
+            taken: Vec::new(),
+            room: 5,
+        };
+        assert_eq!(write_input(&mut writer, b"hello world").expect("write"), 5);
+        assert_eq!(writer.taken, b"hello");
+        assert_eq!(write_input(&mut writer, b"more").expect("full queue"), 0);
+        let mut roomy = Room {
+            taken: Vec::new(),
+            room: 64,
+        };
+        assert_eq!(write_input(&mut roomy, b"line\n").expect("write"), 5);
+        assert_eq!(roomy.taken, b"line\n");
     }
 
     #[test]

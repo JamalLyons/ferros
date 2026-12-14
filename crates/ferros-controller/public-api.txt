@@ -8,6 +8,7 @@ pub use ferros_controller::BreakpointLocation
 pub use ferros_controller::BreakpointSite
 pub use ferros_controller::BuildIdentity
 pub use ferros_controller::CaptureEndpoints
+pub use ferros_controller::CapturedInput
 pub use ferros_controller::CapturedStream
 pub use ferros_controller::ChildKind
 pub use ferros_controller::CompareOp
@@ -215,6 +216,7 @@ pub ferros_controller::Request::WithFormat
 pub ferros_controller::Request::WithFormat::format: ferros_core::values::format::FormatOptions
 pub ferros_controller::Request::WithFormat::request: alloc::boxed::Box<ferros_controller::Request>
 pub ferros_controller::Request::WithSession(ferros_controller::SessionTask)
+pub ferros_controller::Request::WriteInput(alloc::vec::Vec<u8>)
 pub ferros_controller::Request::WriteMemory
 pub ferros_controller::Request::WriteMemory::address: ferros_core::types::address::Address
 pub ferros_controller::Request::WriteMemory::data: alloc::vec::Vec<u8>
@@ -239,6 +241,7 @@ pub ferros_controller::Response::Functions::functions: alloc::vec::Vec<ferros_co
 pub ferros_controller::Response::Functions::total: usize
 pub ferros_controller::Response::Images(alloc::vec::Vec<ferros_core::backend::types::LoadedImage>)
 pub ferros_controller::Response::ImagesWithDebugInfo(alloc::vec::Vec<ferros_core::types::address::Address>)
+pub ferros_controller::Response::InputWritten(usize)
 pub ferros_controller::Response::Killed(ferros_core::backend::types::StopEvent)
 pub ferros_controller::Response::Memory(alloc::vec::Vec<u8>)
 pub ferros_controller::Response::MemoryRegions(alloc::vec::Vec<ferros_core::types::process::MemoryRegion>)
@@ -435,6 +438,7 @@ pub fn ferros_controller::Requester::thread_registers(&self, ferros_core::types:
 pub fn ferros_controller::Requester::thread_registers_stamped(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::types::registers::Registers>>
 pub fn ferros_controller::Requester::threads(&self) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_core::types::process::ThreadId>, core::option::Option<ferros_core::types::process::ThreadId>)>
 pub fn ferros_controller::Requester::with_session<R>(&self, impl core::ops::function::FnOnce(&mut ferros_core::session::Session) -> R + core::marker::Send + 'static) -> ferros_core::error::Result<R> where R: core::marker::Send + 'static
+pub fn ferros_controller::Requester::write_input(&self, &[u8]) -> ferros_core::error::Result<usize>
 pub fn ferros_controller::Requester::write_memory(&self, ferros_core::types::address::Address, alloc::vec::Vec<u8>) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::write_registers(&self, ferros_core::types::registers::Registers) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::write_thread_registers(&self, ferros_core::types::process::ThreadId, ferros_core::types::registers::Registers) -> ferros_core::error::Result<()>

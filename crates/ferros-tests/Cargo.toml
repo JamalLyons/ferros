@@ -161,6 +161,11 @@ path = "fixtures/read_line.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-terminal_check"
+path = "fixtures/terminal_check.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-step_targets"
 path = "fixtures/step_targets.rs"
 test = false

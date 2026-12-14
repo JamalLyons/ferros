@@ -154,8 +154,8 @@ pub mod spi
 }
 
 pub use backend::{
-    BackendError, BackendResult, CaptureEndpoints, CapturedStream, DetachMode, Environment, FaultKind, ImageLoadNotifier,
-    ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec, StopEvent, ThreadAction,
+    BackendError, BackendResult, CaptureEndpoints, CapturedInput, CapturedStream, DetachMode, Environment, FaultKind,
+    ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec, StopEvent, ThreadAction,
 };
 pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointState};
 // Re-export commonly used types

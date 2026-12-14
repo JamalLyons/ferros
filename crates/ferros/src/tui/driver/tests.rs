@@ -457,6 +457,7 @@ impl StdioCapture for MemoryCapture
         Ok(CaptureEndpoints {
             stdout: stream("/capture/stdout", b"one\ntwo\n"),
             stderr: stream("/capture/stderr", b"oops\n"),
+            stdin: None,
             launch_guard: Box::new(()),
             handoff: None,
         })

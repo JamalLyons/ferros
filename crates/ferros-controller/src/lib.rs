@@ -86,6 +86,10 @@
 //! each wait is bounded by [`ControllerOptions::output_drain_timeout`]. The platform
 //! makes the OS endpoints; `stdio.rs` has the details.
 //!
+//! When the platform connects the program to a terminal ([`CapturedInput`], a
+//! pseudo-terminal), [`Requester::write_input`] writes what the program reads from its
+//! stdin, without blocking.
+//!
 //! ## Shutdown
 //!
 //! Dropping the [`Controller`] releases the process as [`Request::Release`] does (a
@@ -212,7 +216,7 @@
 //!   is the bounded event channel and `stdio.rs` reads captured output.
 //!
 //! The capture traits a platform implements ([`StdioCapture`], [`StreamProbe`],
-//! [`OutputHandoff`], [`CapturedStream`], [`CaptureEndpoints`]) live in `ferros_core::backend`, so a platform
+//! [`OutputHandoff`], [`CapturedStream`], [`CapturedInput`], [`CaptureEndpoints`]) live in `ferros_core::backend`, so a platform
 //! crate never depends on this one; they are re-exported here.
 
 #![warn(missing_docs)]
@@ -236,7 +240,7 @@ mod stdio;
 mod types;
 mod worker;
 
-pub use ferros_core::backend::{CaptureEndpoints, CapturedStream, OutputHandoff, StdioCapture, StreamProbe};
+pub use ferros_core::backend::{CaptureEndpoints, CapturedInput, CapturedStream, OutputHandoff, StdioCapture, StreamProbe};
 // The `ferros-core` types this crate's requests, responses and events carry, so an
 // embedder needs no direct `ferros_core` import (#651). Kept in step with the "Core types
 // in this API" list above.

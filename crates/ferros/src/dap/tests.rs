@@ -86,6 +86,7 @@ impl StdioCapture for MemoryCapture
                 reader: Box::new(Cursor::new(&b""[..])),
                 probe: None,
             },
+            stdin: None,
             launch_guard: Box::new(()),
             handoff: None,
         })

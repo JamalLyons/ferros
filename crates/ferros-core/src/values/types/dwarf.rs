@@ -43,6 +43,32 @@ pub(super) fn index_unit(
         scopes.truncate(usize::try_from(depth).unwrap_or(0));
         let offset = start + entry.offset().0;
         let tag = entry.tag();
+        if tag == constants::DW_TAG_variable {
+            // Only a vtable variable matters here; test the name before allocating it.
+            match is_vtable_name(dwarf, unit, entry) {
+                Ok(true) => {
+                    if let Some(address) = vtable_address(dwarf, unit, entry)
+                        && let Ok(Some(ty)) = type_ref(entry, start)
+                    {
+                        vtables.entry(address).or_default().push(ty);
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => skipped.push(SkippedDebugInfo::new(
+                    unit_offset,
+                    &format!("DIE at .debug_info+{offset:#x}"),
+                    error,
+                )),
+            }
+            scopes.push(None);
+            continue;
+        }
+        let scope_tag = is_scope_tag(tag);
+        if !scope_tag && !is_type_tag(tag) {
+            // Neither named nor a scope: its name would never be read.
+            scopes.push(None);
+            continue;
+        }
         let name = match own_name(dwarf, unit, entry) {
             Ok(name) => name,
             Err(error) => {
@@ -61,13 +87,6 @@ pub(super) fn index_unit(
         {
             arrays.push((element, offset));
         }
-        if tag == constants::DW_TAG_variable
-            && name.as_deref().is_some_and(|name| name.ends_with("::{vtable}"))
-            && let Some(address) = vtable_address(dwarf, unit, entry)
-            && let Ok(Some(ty)) = type_ref(entry, start)
-        {
-            vtables.entry(address).or_default().push(ty);
-        }
         if is_type_tag(tag)
             && let Some(name) = &name
         {
@@ -81,17 +100,31 @@ pub(super) fn index_unit(
             by_name.entry(qualified.clone()).or_default().push((declaration, offset));
             names.insert(offset, qualified);
         }
-        let scope = matches!(
-            tag,
-            constants::DW_TAG_namespace
-                | constants::DW_TAG_structure_type
-                | constants::DW_TAG_class_type
-                | constants::DW_TAG_union_type
-                | constants::DW_TAG_enumeration_type
-        )
-        .then_some(name)
-        .flatten();
-        scopes.push(scope);
+        scopes.push(scope_tag.then_some(name).flatten());
+    }
+}
+
+/// Whether `tag` adds its name to the qualified names of the entries it contains.
+fn is_scope_tag(tag: DwTag) -> bool
+{
+    matches!(
+        tag,
+        constants::DW_TAG_namespace
+            | constants::DW_TAG_structure_type
+            | constants::DW_TAG_class_type
+            | constants::DW_TAG_union_type
+            | constants::DW_TAG_enumeration_type
+    )
+}
+
+/// Whether the entry's `DW_AT_name` ends with `::{vtable}`, read without allocating.
+fn is_vtable_name(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -> gimli::Result<bool>
+{
+    match entry.attr_value(constants::DW_AT_name)? {
+        Some(value) => Ok(crate::symbols::frames::safe_attr_string(dwarf, unit, value)?
+            .to_string_lossy()?
+            .ends_with("::{vtable}")),
+        None => Ok(false),
     }
 }
 

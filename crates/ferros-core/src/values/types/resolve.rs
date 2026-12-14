@@ -139,6 +139,10 @@ impl TypeTable
     pub fn type_at(&self, die: DieOffset) -> Option<TypeId>
     {
         let offset = usize::try_from(die.0).ok()?;
+        // A type already resolved needs no DWARF read.
+        if let Some(&id) = self.arena.read().unwrap_or_else(PoisonError::into_inner).by_die.get(&offset) {
+            return Some(id);
+        }
         let unit = self.unit_at(offset)?;
         let entry = unit.unit.entry(UnitOffset(offset - unit.start)).ok()?;
         is_type_tag(entry.tag()).then(|| self.resolve(offset))

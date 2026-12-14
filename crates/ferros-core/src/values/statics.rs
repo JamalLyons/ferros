@@ -159,6 +159,21 @@ impl StaticIndex
             depth += delta;
             scopes.truncate(usize::try_from(depth).unwrap_or(0));
             let offset = start + entry.offset().0;
+            let tag = entry.tag();
+            let scope_tag = matches!(
+                tag,
+                constants::DW_TAG_namespace
+                    | constants::DW_TAG_structure_type
+                    | constants::DW_TAG_class_type
+                    | constants::DW_TAG_union_type
+                    | constants::DW_TAG_enumeration_type
+                    | constants::DW_TAG_subprogram
+            );
+            if !scope_tag && tag != constants::DW_TAG_variable {
+                // Neither a static nor a scope: its name would never be read.
+                scopes.push(None);
+                continue;
+            }
             let name = match own_name(dwarf, unit, entry) {
                 Ok(name) => name,
                 Err(error) => {
@@ -168,7 +183,6 @@ impl StaticIndex
                     continue;
                 }
             };
-            let tag = entry.tag();
             if tag == constants::DW_TAG_variable
                 && let Some(name) = &name
                 && !name.contains("{vtable}")
@@ -197,18 +211,7 @@ impl StaticIndex
                     file_address,
                 });
             }
-            let scope = matches!(
-                tag,
-                constants::DW_TAG_namespace
-                    | constants::DW_TAG_structure_type
-                    | constants::DW_TAG_class_type
-                    | constants::DW_TAG_union_type
-                    | constants::DW_TAG_enumeration_type
-                    | constants::DW_TAG_subprogram
-            )
-            .then_some(name)
-            .flatten();
-            scopes.push(scope);
+            scopes.push(scope_tag.then_some(name).flatten());
         }
     }
 
@@ -235,7 +238,9 @@ impl StaticIndex
         if name.is_empty() {
             return Vec::new();
         }
-        let exact: Vec<_> = self.entries.iter().filter(|entry| entry.name == name).collect();
+        // `entries` is sorted by name, so the exact matches are one contiguous run.
+        let first = self.entries.partition_point(|entry| entry.name.as_str() < name);
+        let exact: Vec<_> = self.entries[first..].iter().take_while(|entry| entry.name == name).collect();
         if !exact.is_empty() {
             return exact;
         }

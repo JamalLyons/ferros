@@ -24,6 +24,12 @@
 //! information under Cargo's registry checkout (marker `call_dependency`, next line
 //! `after_dependency`): `step` enters it unless the step filter is `deps` (issue #807).
 //!
+//! `total` sums `values.iter().map(|value| value + 1)` (marker `call_map`, next line
+//! `after_map`): `sum` is a standard-library call that the step filter runs over, and it
+//! calls the user closure, which `step` stops in (issue #875). `count` calls
+//! `values.len()`, a standard-library call that calls no closure (marker `call_len`):
+//! `step` runs over it to `after_len`.
+//!
 //! `boost` calls the `#[inline(always)]` `scale` (marker `call_scale`, line in the inlined
 //! callee `in_scale`, next line `after_scale`). Its overflow-checked arithmetic leaves, in
 //! a debug build, code without a source line in `boost` right after the inlined body:
@@ -109,6 +115,21 @@ fn demangle(symbol: &str) -> usize
     std::hint::black_box(name.to_string().len()) // BREAK: after_dependency
 }
 
+#[inline(never)]
+fn total(values: &[u64]) -> u64
+{
+    let sum: u64 = values.iter().map(|value| value + 1).sum(); // BREAK: call_map
+    std::hint::black_box(sum) // BREAK: after_map
+}
+
+#[inline(never)]
+fn count(values: &[u64]) -> usize
+{
+    let doubled = |value: u64| value * 2;
+    let len = values.len(); // BREAK: call_len
+    std::hint::black_box(len + usize::try_from(doubled(1)).unwrap_or(0)) // BREAK: after_len
+}
+
 #[expect(clippy::inline_always, reason = "the fixture needs an inlined frame in a debug build")]
 #[inline(always)]
 fn scale(value: u64, factor: u64) -> u64
@@ -133,6 +154,8 @@ fn main()
     with_owner();
     describe("ferros");
     boost(4);
+    total(&[1, 2, 3]);
+    count(&[1, 2, 3]);
     #[cfg(target_os = "macos")]
     demangle("_ZN6ferros4stepE");
 }

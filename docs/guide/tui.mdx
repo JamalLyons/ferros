@@ -320,7 +320,7 @@ With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its
 ## Known limits
 
 - **Interactive stdin needs `--stdin tty`.** Without it a program that reads the terminal gets `/dev/null` or `--stdin FILE` only. The `ferros tui` launch dialog gives the program `/dev/null`.
-- **`s` does not enter your closures passed to skipped calls.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` runs the whole standard-library call, closure included, and stops on the next line. Set a breakpoint inside the closure, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
+- **`s` enters only closures defined in the function you step from.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` stops inside the closure. A named function passed to a skipped call (`map(double)`) runs with the call; set a breakpoint in it, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
 - **No watchpoints or disassembly pane yet.** These are planned for the next release ([#864](https://github.com/JamalLyons/ferros/issues/864)).
 
 <Aside>

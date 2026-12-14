@@ -90,6 +90,7 @@ mod location;
 mod panics;
 mod stack;
 mod statics;
+mod step_closures;
 mod stepping;
 #[cfg(test)]
 mod tests;

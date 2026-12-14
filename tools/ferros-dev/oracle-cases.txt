@@ -164,11 +164,15 @@ step_races step_site touch=run-0,run-1 -- {dir}
 step_targets after_add
 step_targets after_dependency
 step_targets after_format
+step_targets after_len
+step_targets after_map
 step_targets after_scale
 step_targets call_add
 step_targets call_closure
 step_targets call_dependency
 step_targets call_format
+step_targets call_len
+step_targets call_map
 step_targets call_scale
 step_targets call_trait
 step_targets in_add

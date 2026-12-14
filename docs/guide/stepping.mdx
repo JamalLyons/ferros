@@ -38,7 +38,7 @@ Calls into the Rust standard library (`std`, `core` and `alloc`, including the h
 
 `step-filter` with no argument prints the current level, for example `step filter: std`. The level stays in force when you `run` the program again. The JSON front ends take the same command and answer with `{"step_filter": "std"}`; `ferros dap` uses the same filter for `stepIn`.
 
-A skipped call runs to its return. A breakpoint you set inside it still stops the step. A closure of yours that a skipped call invokes, such as the one you pass to `Iterator::map` or `Option::map`, is not entered: `step` on `let doubled: Vec<_> = values.iter().map(|v| v * 2).collect();` stops on the next line. Set a breakpoint inside the closure, use `step-filter off`, or `stepi` into the call; `stepi` is never filtered.
+A skipped call runs to its return. A breakpoint you set inside it still stops the step. A closure of yours that a skipped call invokes, such as the one you pass to `Iterator::map` or `Option::map`, is entered: `step` on `let doubled: Vec<_> = values.iter().map(|v| v * 2).collect();` stops inside the closure, at its first call. Only closures defined in the function you step from are caught this way. A named function you pass instead (`map(double)`) or a closure built elsewhere runs with the skipped call; set a breakpoint in it, use `step-filter off`, or `stepi` into the call. `stepi` is never filtered.
 
 A program that embeds Ferros sets the level with `Session::set_step_filter`, `Controller::set_step_filter`, or `ControllerOptions::step_filter`.
 

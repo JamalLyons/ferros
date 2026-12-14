@@ -193,6 +193,51 @@ fn step_enters_standard_library_callees_when_asked()
     });
 }
 
+/// Issue #875: `step` on `values.iter().map(|value| value + 1).sum()` runs over the
+/// standard-library calls but stops in the user closure `sum` calls, after its prologue,
+/// still on the call's line.
+#[test]
+fn step_enters_a_closure_called_from_the_standard_library()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_map");
+        let thread = thread_before_step(&d);
+        d.step_into().expect("step");
+        stepped(&mut d, thread);
+        let frame = d.stack_trace(1).expect("stack").remove(0);
+        let name = frame
+            .symbol
+            .as_ref()
+            .map_or_default(|symbol| symbol.display_name().to_owned());
+        assert!(
+            name.contains("total") && name.contains("closure"),
+            "stopped in {name:?} at {:?}",
+            frame.location
+        );
+        assert_eq!(line(&mut d), fixture.marker_line("call_map"));
+        assert!(d.address_traps().is_empty(), "private closure trap leaked");
+    });
+}
+
+/// Issue #875: a standard-library call that calls no closure is still run over, though
+/// the function defines one.
+#[test]
+fn step_runs_over_a_standard_library_call_that_calls_no_closure()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "call_len");
+        let thread = thread_before_step(&d);
+        d.step_into().expect("step");
+        stepped(&mut d, thread);
+        assert_eq!(line(&mut d), fixture.marker_line("after_len"));
+        assert!(d.address_traps().is_empty(), "private closure trap leaked");
+    });
+}
+
 /// Issue #923: `step` on a call of the inline-only `always_inlined` stops in the inlined
 /// frame, on its body's line, instead of running on to `main`'s next line. The stop names
 /// `always_inlined` (`inline_step_position`), which selects that inlined frame, and `next`

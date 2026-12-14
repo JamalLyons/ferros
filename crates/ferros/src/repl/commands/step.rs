@@ -108,7 +108,7 @@ impl ReplCommand for StepFilter
          print the current level\n  step-filter off    enter every call with line information\n  step-filter std    \
          run over the Rust standard library: std, core, alloc (default)\n  step-filter deps   run over the standard \
          library and dependencies (registry and git crates)\nA breakpoint inside a skipped call still stops the step, \
-         but a closure of yours that it calls is not entered. 'stepi' is never filtered. The level persists across \
+         and so does a closure of the current function that it calls. 'stepi' is never filtered. The level persists across \
          relaunches."
     }
 

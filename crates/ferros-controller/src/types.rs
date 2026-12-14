@@ -19,13 +19,13 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferros_core::backend::{DetachMode, LaunchSpec, LoadedImage, StopEvent};
+use ferros_core::backend::{DetachMode, LaunchSpec, LoadedImage, StopEvent, WatchAccess};
 use ferros_core::error::DebuggerError;
 #[cfg(any(doc, test, feature = "test-util"))]
 use ferros_core::session::Session;
 use ferros_core::session::{
     BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, ProcessOwnership,
-    ResolvedLocation, SessionState, SourcePosition, ThreadStopReason,
+    ResolvedLocation, SessionState, SourcePosition, ThreadStopReason, Watchpoint, WatchpointId,
 };
 use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
@@ -611,6 +611,22 @@ pub enum Request
     /// Whether stopping when the debuggee panics is enabled
     /// ([`Session::break_on_panic`]). Answered with [`Response::BreakOnPanic`].
     BreakOnPanic,
+    /// Watch the value a path selects (from a local of the selected frame or, when none
+    /// has its root's name, a static) with a hardware watchpoint
+    /// ([`Session::set_watchpoint`]). Requires a stopped process. Answered with
+    /// [`Response::Watchpoint`].
+    SetWatchpoint
+    {
+        /// The value to watch.
+        path: Path,
+        /// Which accesses stop.
+        access: WatchAccess,
+    },
+    /// Delete a watchpoint ([`Session::delete_watchpoint`]). Answered with
+    /// [`Response::Done`].
+    DeleteWatchpoint(WatchpointId),
+    /// Every watchpoint ([`Session::watchpoints`]). Answered with [`Response::Watchpoints`].
+    Watchpoints,
     /// The threads and the selected one. Answered with [`Response::Threads`].
     Threads,
     /// Select a thread ([`Session::select_thread`]). Answered with [`Response::Done`].
@@ -954,6 +970,10 @@ pub enum Response
     BreakpointEdits(BreakpointEdits),
     /// Whether stopping on panics is enabled.
     BreakOnPanic(bool),
+    /// The watchpoint just added.
+    Watchpoint(Watchpoint),
+    /// Every watchpoint, in id order.
+    Watchpoints(Vec<Watchpoint>),
     /// The threads of the process.
     Threads
     {

@@ -195,6 +195,7 @@ pub fn breakpoint_stop(stop_generation: u64, thread: ThreadId) -> Update
             file: Some("src/main.rs".to_owned()),
             line: Some(206),
         },
+        watchpoint: None,
     };
     Update::Stopped(Box::new(StopSnapshot {
         stop_generation,
@@ -245,6 +246,7 @@ pub fn panic_stop(stop_generation: u64, thread: ThreadId) -> Update
             file: Some(main.to_owned()),
             line: Some(166),
         },
+        watchpoint: None,
     };
     Update::Stopped(Box::new(StopSnapshot {
         stop_generation,

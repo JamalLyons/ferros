@@ -204,6 +204,9 @@ These are the commands you type at the `(ferros)` prompt or put in a batch file,
 | `enable` |  | re-arm a disabled breakpoint: enable &lt;id&gt; |
 | `disable` |  | keep a breakpoint without stopping at it: disable &lt;id&gt; |
 | `breakpoints` | `info-breakpoints` | list the breakpoints with their locations and hit counts |
+| `watch` |  | stop when a value is accessed: watch &lt;path&gt; [read \| write \| access] |
+| `unwatch` |  | delete a watchpoint: unwatch &lt;id&gt; |
+| `watchpoints` |  | list the watchpoints with their hit counts |
 | `catch` |  | stop on Rust panics: catch [panic [on\|off]] |
 | `registers` | `regs` | show the selected thread's registers |
 | `memory` | `x` | hexdump memory: memory &lt;address&gt; [len] |

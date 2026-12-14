@@ -10,6 +10,7 @@ use ferros_core::StopEvent;
 use serde::{Deserialize, Serialize};
 
 use crate::hex::HexAddress;
+use crate::watchpoint::WatchpointHit;
 
 /// Why the target stopped (`reason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -23,6 +24,8 @@ pub enum StopReason
     Panic,
     /// One instruction executed.
     SingleStep,
+    /// A hardware watchpoint caught an access (added after v1 shipped).
+    Watchpoint,
     /// A signal is held for delivery.
     Signal,
     /// A hardware fault (bad access, illegal instruction, arithmetic).
@@ -148,6 +151,10 @@ pub struct Stop
     pub location: Option<SourcePosition>,
     /// The source line's text, trailing whitespace trimmed, when readable.
     pub source_line: Option<String>,
+    /// For `watchpoint`: the watchpoint and the value before and after the access; absent
+    /// otherwise (added after v1 shipped; readers of v1 ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watchpoint: Option<WatchpointHit>,
 }
 
 impl Stop
@@ -169,6 +176,7 @@ impl Stop
             detail: None,
             location: None,
             source_line: None,
+            watchpoint: None,
         }
     }
 
@@ -185,6 +193,9 @@ impl Stop
         }
         if self.pc.is_none() {
             self.pc = details.pc.map(HexAddress::from);
+        }
+        if let Some(hit) = &details.watchpoint {
+            self.watchpoint = Some(WatchpointHit::from(hit));
         }
         if details.position != ferros_core::SourcePosition::default() {
             self.location = Some(SourcePosition::from(&details.position));
@@ -227,6 +238,7 @@ impl From<&StopEvent> for Stop
                 ..Self::new(StopReason::Panic)
             },
             StopEvent::SingleStep { .. } => Self::new(StopReason::SingleStep),
+            StopEvent::Watchpoint { .. } => Self::new(StopReason::Watchpoint),
             StopEvent::Signal { signal, .. } => Self {
                 signal: Some(*signal),
                 ..Self::new(StopReason::Signal)

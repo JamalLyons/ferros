@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{decode_hex, encode_hex};
 use crate::backend::{
-    DetachMode, Environment, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec,
-    ThreadAction,
+    DetachMode, Environment, HardwareWatchpoint, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup,
+    ResumeRequest, StdioSpec, ThreadAction, WatchAccess,
 };
 use crate::types::{Address, BuildId, BuildIdentity, MemoryPermissions, MemoryRegion, MemoryRegionId, ThreadId};
 
@@ -202,6 +202,63 @@ impl From<TraceDetachMode> for DetachMode
         match mode {
             TraceDetachMode::Resume => Self::Resume,
             TraceDetachMode::LeaveSuspended => Self::LeaveSuspended,
+        }
+    }
+}
+
+/// Serializable representation of [`HardwareWatchpoint`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraceWatchpoint
+{
+    /// First byte watched.
+    pub address: u64,
+    /// Number of bytes watched.
+    pub len: u8,
+    /// Which accesses stop.
+    pub access: TraceWatchAccess,
+}
+
+/// Serializable representation of [`WatchAccess`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraceWatchAccess
+{
+    /// [`WatchAccess::Read`].
+    Read,
+    /// [`WatchAccess::Write`].
+    Write,
+    /// [`WatchAccess::ReadWrite`].
+    Access,
+}
+
+impl From<&HardwareWatchpoint> for TraceWatchpoint
+{
+    fn from(watchpoint: &HardwareWatchpoint) -> Self
+    {
+        Self {
+            address: watchpoint.address.value(),
+            len: watchpoint.len,
+            access: match watchpoint.access {
+                WatchAccess::Read => TraceWatchAccess::Read,
+                WatchAccess::Write => TraceWatchAccess::Write,
+                WatchAccess::ReadWrite => TraceWatchAccess::Access,
+            },
+        }
+    }
+}
+
+impl From<TraceWatchpoint> for HardwareWatchpoint
+{
+    fn from(watchpoint: TraceWatchpoint) -> Self
+    {
+        Self {
+            address: Address::new(watchpoint.address),
+            len: watchpoint.len,
+            access: match watchpoint.access {
+                TraceWatchAccess::Read => WatchAccess::Read,
+                TraceWatchAccess::Write => WatchAccess::Write,
+                TraceWatchAccess::Access => WatchAccess::ReadWrite,
+            },
         }
     }
 }

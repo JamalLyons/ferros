@@ -96,8 +96,9 @@
 //!
 //! ## Out of scope
 //!
-//! Hardware breakpoints and watchpoints, and asynchronous APIs, are not part of this
-//! interface yet.
+//! Hardware breakpoints and asynchronous APIs are not part of this interface yet.
+//! Hardware watchpoints are: [`Backend::watchpoint_slots`] and
+//! [`Backend::set_watchpoints`], reported as [`StopEvent::Watchpoint`].
 //!
 //! ## Testing without a process
 //!
@@ -126,8 +127,8 @@ use std::time::Duration;
 
 pub use capture::{CaptureEndpoints, CapturedInput, CapturedStream, OutputHandoff, StdioCapture, StreamProbe};
 pub use types::{
-    DetachMode, Environment, FaultKind, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest,
-    StdioSpec, StopEvent, ThreadAction,
+    DetachMode, Environment, FaultKind, HardwareWatchpoint, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage,
+    ProcessGroup, ResumeRequest, StdioSpec, StopEvent, ThreadAction, WatchAccess,
 };
 
 use crate::arch::Arch;
@@ -495,6 +496,56 @@ pub trait Backend: Send
     fn image_load_notifier(&mut self) -> BackendResult<Option<ImageLoadNotifier>>
     {
         Ok(None)
+    }
+
+    /// How many hardware watchpoints [`set_watchpoints`](Self::set_watchpoints) can hold
+    /// at once in the current process.
+    ///
+    /// The default returns `Ok(0)`: no hardware watchpoints.
+    ///
+    /// # Preconditions
+    ///
+    /// The target is *Stopped*.
+    ///
+    /// # Errors
+    ///
+    /// - [`BackendError::InvalidState`] with no process or while running.
+    /// - [`BackendError::Os`] if the count cannot be read.
+    fn watchpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        Ok(0)
+    }
+
+    /// Replace the process's hardware watchpoints with `watchpoints`, on every thread,
+    /// including threads created later. An empty slice clears them.
+    ///
+    /// A watchpoint that catches an access is reported by [`wait`](Self::wait) as
+    /// [`StopEvent::Watchpoint`] before the access happens (see there). The backend keeps
+    /// no other state for them: the engine owns the list, reprograms it to step a thread
+    /// past an access, and clears it before [`detach`](Self::detach).
+    ///
+    /// The default accepts only an empty list.
+    ///
+    /// # Preconditions
+    ///
+    /// The target is *Stopped*.
+    ///
+    /// # Errors
+    ///
+    /// - [`BackendError::InvalidState`] with no process or while running.
+    /// - [`BackendError::Unsupported`] for more watchpoints than
+    ///   [`watchpoint_slots`](Self::watchpoint_slots), or one the hardware cannot express
+    ///   (its length or alignment); nothing changes.
+    /// - [`BackendError::Os`] if a thread's debug state cannot be written.
+    fn set_watchpoints(&mut self, watchpoints: &[HardwareWatchpoint]) -> BackendResult<()>
+    {
+        if watchpoints.is_empty() {
+            Ok(())
+        } else {
+            Err(BackendError::Unsupported(
+                "this backend has no hardware watchpoints".to_string(),
+            ))
+        }
     }
 
     /// Architecture of the target, or of the host before a target exists.

@@ -48,6 +48,22 @@ pub enum StopEvent
         thread: ThreadId,
     },
 
+    /// A hardware watchpoint (see [`Backend::set_watchpoints`](super::Backend::set_watchpoints))
+    /// caught a data access.
+    ///
+    /// From a backend, `address` is the data address the hardware reported and the access
+    /// has not happened yet: the thread's pc is at the accessing instruction, and resuming
+    /// it with the watchpoint still set stops it there again. The engine executes that
+    /// instruction with its watchpoints cleared before it reports the stop, so its callers
+    /// see the access done, the pc after it, and `address` the start of the watched value.
+    Watchpoint
+    {
+        /// Thread that made the access.
+        thread: ThreadId,
+        /// Data address of the access (backend) or of the watched value (session).
+        address: Address,
+    },
+
     /// A signal is about to be delivered to the target, which is stopped.
     ///
     /// The backend holds the signal back instead of delivering it. The engine decides
@@ -118,6 +134,7 @@ impl StopEvent
             Self::Breakpoint { thread, .. }
             | Self::Panic { thread, .. }
             | Self::SingleStep { thread }
+            | Self::Watchpoint { thread, .. }
             | Self::Signal { thread, .. }
             | Self::Fault { thread, .. } => Some(*thread),
             Self::Interrupted { thread } | Self::Other { thread, .. } => *thread,
@@ -174,6 +191,70 @@ impl std::fmt::Display for FaultKind
             Self::Other => "fault",
         })
     }
+}
+
+/// Which data accesses a hardware watchpoint stops on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum WatchAccess
+{
+    /// Reads (loads) only.
+    Read,
+    /// Writes (stores) only.
+    #[default]
+    Write,
+    /// Reads and writes.
+    ReadWrite,
+}
+
+impl WatchAccess
+{
+    /// The word the CLI uses for this access: `read`, `write` or `access`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str
+    {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::ReadWrite => "access",
+        }
+    }
+}
+
+impl std::fmt::Display for WatchAccess
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for WatchAccess
+{
+    type Err = String;
+
+    /// `read`, `write`, or `access` (also `r`, `w`, `rw` and `readwrite`).
+    fn from_str(text: &str) -> Result<Self, Self::Err>
+    {
+        match text {
+            "read" | "r" => Ok(Self::Read),
+            "write" | "w" => Ok(Self::Write),
+            "access" | "rw" | "readwrite" => Ok(Self::ReadWrite),
+            other => Err(format!("unknown watch access `{other}`: expected read, write or access")),
+        }
+    }
+}
+
+/// One hardware watchpoint a backend programs into the target's debug registers (see
+/// [`Backend::set_watchpoints`](super::Backend::set_watchpoints)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HardwareWatchpoint
+{
+    /// First byte watched.
+    pub address: Address,
+    /// Number of bytes watched, at least 1.
+    pub len: u8,
+    /// Which accesses stop.
+    pub access: WatchAccess,
 }
 
 /// Where one standard stream of a launched program is connected.

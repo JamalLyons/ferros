@@ -83,6 +83,7 @@ pub mod params;
 pub mod payloads;
 pub mod stop;
 pub mod variable;
+pub mod watchpoint;
 
 #[cfg(test)]
 mod tests;
@@ -97,6 +98,7 @@ pub use frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, Symbo
 pub use hex::{HexAddress, HexFrameId};
 pub use stop::{FaultKind, SourcePosition, Stop, StopReason};
 pub use variable::{Variable, VariableScope};
+pub use watchpoint::{Watchpoint, WatchpointDeleted, WatchpointHit, WatchpointsList};
 
 /// The JSON contract version every envelope carries in its `version` field.
 pub const PROTOCOL_VERSION: u32 = 1;

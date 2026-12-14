@@ -97,6 +97,7 @@ mod tests;
 mod thread_stops;
 mod value_tree;
 mod variables;
+mod watchpoints;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -106,6 +107,7 @@ pub use self::breakpoints::{BreakpointHit, HitCondition, LogicalBreakpoint, Logi
 pub use self::conditions::LogpointMessage;
 pub use self::location::{BreakpointLocation, BreakpointSite, ResolvedLocation, SourcePosition};
 pub use self::thread_stops::ThreadStopReason;
+pub use self::watchpoints::{Watchpoint, WatchpointHit, WatchpointId};
 use crate::backend::{Backend, StopEvent};
 use crate::breakpoints::BreakpointStore;
 use crate::error::{DebuggerError, Result};
@@ -234,6 +236,8 @@ pub struct Session
     /// Pending logical breakpoints that resolved since the last call to
     /// [`Session::take_breakpoint_changes`].
     breakpoint_changes: Vec<LogicalBreakpoint>,
+    /// Hardware watchpoints of the current process (see `watchpoints`).
+    watches: watchpoints::Watches,
 }
 
 /// How the session got its process, which decides what dropping the session does.
@@ -299,7 +303,7 @@ impl Drop for Session
                     self.stop_for_release();
                 }
                 match self.state {
-                    SessionState::Stopped => match self.restore_all_traps() {
+                    SessionState::Stopped => match self.restore_all_traps().and_then(|()| self.release_watchpoints()) {
                         Ok(()) => {
                             let _ = self.backend.detach(crate::backend::DetachMode::Resume);
                         }
@@ -427,6 +431,7 @@ impl Session
             logpoint_messages: Vec::new(),
             dropped_logs: 0,
             breakpoint_changes: Vec::new(),
+            watches: watchpoints::Watches::default(),
         }
     }
 
@@ -673,6 +678,7 @@ impl Session
         self.refusal_cleanup = None;
         self.detach_intent = None;
         self.breakpoints.drain();
+        self.watches.clear_process();
         self.forget_logical_sites();
         self.invalidate_stack_cache();
         // Handles hold images and value bytes; none outlive the process.

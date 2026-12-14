@@ -113,6 +113,7 @@ pub ferros_protocol::dap::events::OutputCategory::Stderr
 pub ferros_protocol::dap::events::OutputCategory::Stdout
 pub enum ferros_protocol::dap::events::StoppedReason
 pub ferros_protocol::dap::events::StoppedReason::Breakpoint
+pub ferros_protocol::dap::events::StoppedReason::DataBreakpoint
 pub ferros_protocol::dap::events::StoppedReason::Entry
 pub ferros_protocol::dap::events::StoppedReason::Exception
 pub ferros_protocol::dap::events::StoppedReason::Pause
@@ -301,6 +302,7 @@ pub ferros_protocol::dap::StackFramePresentationHint::Normal
 pub ferros_protocol::dap::StackFramePresentationHint::Subtle
 pub enum ferros_protocol::dap::StoppedReason
 pub ferros_protocol::dap::StoppedReason::Breakpoint
+pub ferros_protocol::dap::StoppedReason::DataBreakpoint
 pub ferros_protocol::dap::StoppedReason::Entry
 pub ferros_protocol::dap::StoppedReason::Exception
 pub ferros_protocol::dap::StoppedReason::Pause
@@ -557,6 +559,9 @@ pub ferros_protocol::envelope::ResponseData::Stop(ferros_protocol::stop::Stop)
 pub ferros_protocol::envelope::ResponseData::ThreadSelected(ferros_protocol::payloads::ThreadSelected)
 pub ferros_protocol::envelope::ResponseData::ThreadsList(ferros_protocol::payloads::ThreadsList)
 pub ferros_protocol::envelope::ResponseData::ValueChildren(ferros_protocol::payloads::ValueChildrenPage)
+pub ferros_protocol::envelope::ResponseData::Watchpoint(ferros_protocol::watchpoint::Watchpoint)
+pub ferros_protocol::envelope::ResponseData::WatchpointDeleted(ferros_protocol::watchpoint::WatchpointDeleted)
+pub ferros_protocol::envelope::ResponseData::WatchpointsList(ferros_protocol::watchpoint::WatchpointsList)
 pub enum ferros_protocol::envelope::ResponseKind
 pub ferros_protocol::envelope::ResponseKind::Response
 pub struct ferros_protocol::envelope::ErrorEnvelope
@@ -766,6 +771,11 @@ pub ferros_protocol::params::MemoryParams::address: ferros_protocol::params::Add
 pub ferros_protocol::params::MemoryParams::length: core::option::Option<u64>
 pub struct ferros_protocol::params::PrintParams
 pub ferros_protocol::params::PrintParams::path: alloc::string::String
+pub struct ferros_protocol::params::WatchParams
+pub ferros_protocol::params::WatchParams::access: core::option::Option<alloc::string::String>
+pub ferros_protocol::params::WatchParams::path: alloc::string::String
+pub struct ferros_protocol::params::WatchpointIdParams
+pub ferros_protocol::params::WatchpointIdParams::id: u64
 pub fn ferros_protocol::params::decode<T: serde_core::de::DeserializeOwned>(&serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<T, alloc::string::String>
 pub mod ferros_protocol::payloads
 pub enum ferros_protocol::payloads::BreakpointEventReason
@@ -992,6 +1002,7 @@ pub ferros_protocol::stop::StopReason::Other
 pub ferros_protocol::stop::StopReason::Panic
 pub ferros_protocol::stop::StopReason::Signal
 pub ferros_protocol::stop::StopReason::SingleStep
+pub ferros_protocol::stop::StopReason::Watchpoint
 impl ferros_protocol::stop::StopReason
 pub fn ferros_protocol::stop::StopReason::is_terminal(self) -> bool
 pub struct ferros_protocol::stop::SourcePosition
@@ -1017,6 +1028,7 @@ pub ferros_protocol::stop::Stop::source_line: core::option::Option<alloc::string
 pub ferros_protocol::stop::Stop::suppressed: core::option::Option<bool>
 pub ferros_protocol::stop::Stop::terminal: bool
 pub ferros_protocol::stop::Stop::thread_id: core::option::Option<u64>
+pub ferros_protocol::stop::Stop::watchpoint: core::option::Option<ferros_protocol::watchpoint::WatchpointHit>
 impl ferros_protocol::stop::Stop
 pub fn ferros_protocol::stop::Stop::new(ferros_protocol::stop::StopReason) -> Self
 pub fn ferros_protocol::stop::Stop::with_details(self, &ferros_controller::inspect::StopDetails) -> Self
@@ -1048,6 +1060,29 @@ impl core::convert::From<&ferros_controller::inspect::RenderedValue> for ferros_
 pub fn ferros_protocol::variable::Variable::from(&ferros_controller::inspect::RenderedValue) -> Self
 impl core::convert::From<ferros_controller::inspect::RenderedValue> for ferros_protocol::variable::Variable
 pub fn ferros_protocol::variable::Variable::from(ferros_controller::inspect::RenderedValue) -> Self
+pub mod ferros_protocol::watchpoint
+pub struct ferros_protocol::watchpoint::Watchpoint
+pub ferros_protocol::watchpoint::Watchpoint::access: alloc::string::String
+pub ferros_protocol::watchpoint::Watchpoint::address: ferros_protocol::hex::HexAddress
+pub ferros_protocol::watchpoint::Watchpoint::expression: alloc::string::String
+pub ferros_protocol::watchpoint::Watchpoint::hit_count: u64
+pub ferros_protocol::watchpoint::Watchpoint::id: u64
+pub ferros_protocol::watchpoint::Watchpoint::len: u8
+pub ferros_protocol::watchpoint::Watchpoint::type_name: core::option::Option<alloc::string::String>
+impl core::convert::From<&ferros_core::session::watchpoints::Watchpoint> for ferros_protocol::watchpoint::Watchpoint
+pub fn ferros_protocol::watchpoint::Watchpoint::from(&ferros_core::session::watchpoints::Watchpoint) -> Self
+pub struct ferros_protocol::watchpoint::WatchpointDeleted
+pub ferros_protocol::watchpoint::WatchpointDeleted::id: u64
+pub struct ferros_protocol::watchpoint::WatchpointHit
+pub ferros_protocol::watchpoint::WatchpointHit::expression: alloc::string::String
+pub ferros_protocol::watchpoint::WatchpointHit::hit_count: u64
+pub ferros_protocol::watchpoint::WatchpointHit::id: u64
+pub ferros_protocol::watchpoint::WatchpointHit::new: alloc::string::String
+pub ferros_protocol::watchpoint::WatchpointHit::old: alloc::string::String
+impl core::convert::From<&ferros_core::session::watchpoints::WatchpointHit> for ferros_protocol::watchpoint::WatchpointHit
+pub fn ferros_protocol::watchpoint::WatchpointHit::from(&ferros_core::session::watchpoints::WatchpointHit) -> Self
+pub struct ferros_protocol::watchpoint::WatchpointsList
+pub ferros_protocol::watchpoint::WatchpointsList::watchpoints: alloc::vec::Vec<ferros_protocol::watchpoint::Watchpoint>
 pub enum ferros_protocol::BreakpointLocation
 pub ferros_protocol::BreakpointLocation::Address
 pub ferros_protocol::BreakpointLocation::Address::address: ferros_protocol::hex::HexAddress
@@ -1193,6 +1228,9 @@ pub ferros_protocol::ResponseData::Stop(ferros_protocol::stop::Stop)
 pub ferros_protocol::ResponseData::ThreadSelected(ferros_protocol::payloads::ThreadSelected)
 pub ferros_protocol::ResponseData::ThreadsList(ferros_protocol::payloads::ThreadsList)
 pub ferros_protocol::ResponseData::ValueChildren(ferros_protocol::payloads::ValueChildrenPage)
+pub ferros_protocol::ResponseData::Watchpoint(ferros_protocol::watchpoint::Watchpoint)
+pub ferros_protocol::ResponseData::WatchpointDeleted(ferros_protocol::watchpoint::WatchpointDeleted)
+pub ferros_protocol::ResponseData::WatchpointsList(ferros_protocol::watchpoint::WatchpointsList)
 pub enum ferros_protocol::ResponseKind
 pub ferros_protocol::ResponseKind::Response
 #[non_exhaustive] pub enum ferros_protocol::StopReason
@@ -1205,6 +1243,7 @@ pub ferros_protocol::StopReason::Other
 pub ferros_protocol::StopReason::Panic
 pub ferros_protocol::StopReason::Signal
 pub ferros_protocol::StopReason::SingleStep
+pub ferros_protocol::StopReason::Watchpoint
 impl ferros_protocol::stop::StopReason
 pub fn ferros_protocol::stop::StopReason::is_terminal(self) -> bool
 pub enum ferros_protocol::SymbolLanguage
@@ -1378,6 +1417,7 @@ pub ferros_protocol::Stop::source_line: core::option::Option<alloc::string::Stri
 pub ferros_protocol::Stop::suppressed: core::option::Option<bool>
 pub ferros_protocol::Stop::terminal: bool
 pub ferros_protocol::Stop::thread_id: core::option::Option<u64>
+pub ferros_protocol::Stop::watchpoint: core::option::Option<ferros_protocol::watchpoint::WatchpointHit>
 impl ferros_protocol::stop::Stop
 pub fn ferros_protocol::stop::Stop::new(ferros_protocol::stop::StopReason) -> Self
 pub fn ferros_protocol::stop::Stop::with_details(self, &ferros_controller::inspect::StopDetails) -> Self
@@ -1404,4 +1444,26 @@ impl core::convert::From<&ferros_controller::inspect::RenderedValue> for ferros_
 pub fn ferros_protocol::variable::Variable::from(&ferros_controller::inspect::RenderedValue) -> Self
 impl core::convert::From<ferros_controller::inspect::RenderedValue> for ferros_protocol::variable::Variable
 pub fn ferros_protocol::variable::Variable::from(ferros_controller::inspect::RenderedValue) -> Self
+pub struct ferros_protocol::Watchpoint
+pub ferros_protocol::Watchpoint::access: alloc::string::String
+pub ferros_protocol::Watchpoint::address: ferros_protocol::hex::HexAddress
+pub ferros_protocol::Watchpoint::expression: alloc::string::String
+pub ferros_protocol::Watchpoint::hit_count: u64
+pub ferros_protocol::Watchpoint::id: u64
+pub ferros_protocol::Watchpoint::len: u8
+pub ferros_protocol::Watchpoint::type_name: core::option::Option<alloc::string::String>
+impl core::convert::From<&ferros_core::session::watchpoints::Watchpoint> for ferros_protocol::watchpoint::Watchpoint
+pub fn ferros_protocol::watchpoint::Watchpoint::from(&ferros_core::session::watchpoints::Watchpoint) -> Self
+pub struct ferros_protocol::WatchpointDeleted
+pub ferros_protocol::WatchpointDeleted::id: u64
+pub struct ferros_protocol::WatchpointHit
+pub ferros_protocol::WatchpointHit::expression: alloc::string::String
+pub ferros_protocol::WatchpointHit::hit_count: u64
+pub ferros_protocol::WatchpointHit::id: u64
+pub ferros_protocol::WatchpointHit::new: alloc::string::String
+pub ferros_protocol::WatchpointHit::old: alloc::string::String
+impl core::convert::From<&ferros_core::session::watchpoints::WatchpointHit> for ferros_protocol::watchpoint::WatchpointHit
+pub fn ferros_protocol::watchpoint::WatchpointHit::from(&ferros_core::session::watchpoints::WatchpointHit) -> Self
+pub struct ferros_protocol::WatchpointsList
+pub ferros_protocol::WatchpointsList::watchpoints: alloc::vec::Vec<ferros_protocol::watchpoint::Watchpoint>
 pub const ferros_protocol::PROTOCOL_VERSION: u32

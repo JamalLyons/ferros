@@ -28,6 +28,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `exits.rs`: non-local exits for step-out (`TargetRuntime`).
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
+- `watchpoints.rs`: hardware watchpoints (`Session::set_watchpoint`), and stepping a thread over the access a watchpoint stop reports.
 - `tests.rs`: shared `Session` unit-test helpers on `MockBackend`.
 - `tests/breakpoints.rs`: breakpoint unit tests.
 - `tests/frames.rs`: selected-frame unit tests.

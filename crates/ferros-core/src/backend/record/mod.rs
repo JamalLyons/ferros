@@ -29,11 +29,12 @@ pub use self::schema::{
     TraceDetachMode, TraceDuration, TraceEnvironment, TraceFaultKind, TraceFloatingPointState, TraceHeader,
     TraceImageLoadNotifier, TraceImageRole, TraceLaunchSpec, TraceLine, TraceLoadedImage, TraceMemoryRegion,
     TraceProcessGroup, TraceRecord, TraceRegisters, TraceResult, TraceResumeRequest, TraceStdioSpec, TraceStopEvent,
-    TraceThreadAction, TraceUndefinedReturnAddress, decode_hex, encode_hex,
+    TraceThreadAction, TraceUndefinedReturnAddress, TraceWatchAccess, TraceWatchpoint, decode_hex, encode_hex,
 };
 use crate::arch::Arch;
 use crate::backend::{
-    Backend, BackendResult, DetachMode, ImageLoadNotifier, LaunchSpec, LoadedImage, ResumeRequest, StopEvent,
+    Backend, BackendResult, DetachMode, HardwareWatchpoint, ImageLoadNotifier, LaunchSpec, LoadedImage, ResumeRequest,
+    StopEvent,
 };
 use crate::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
 
@@ -411,6 +412,31 @@ impl<B: Backend> Backend for RecordingBackend<B>
             Err(err) => TraceResult::Err(err.into()),
         };
         self.record_call(BackendCall::ImageLoadNotifier, trace_result);
+        result
+    }
+
+    fn watchpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        let result = self.inner.watchpoint_slots();
+        let trace_result = match &result {
+            Ok(slots) => TraceResult::Ok(BackendOutcome::WatchpointSlots(*slots)),
+            Err(err) => TraceResult::Err(err.into()),
+        };
+        self.record_call(BackendCall::WatchpointSlots, trace_result);
+        result
+    }
+
+    fn set_watchpoints(&mut self, watchpoints: &[HardwareWatchpoint]) -> BackendResult<()>
+    {
+        let call = BackendCall::SetWatchpoints {
+            watchpoints: watchpoints.iter().map(TraceWatchpoint::from).collect(),
+        };
+        let result = self.inner.set_watchpoints(watchpoints);
+        let trace_result = match &result {
+            Ok(()) => TraceResult::Ok(BackendOutcome::Unit),
+            Err(err) => TraceResult::Err(err.into()),
+        };
+        self.record_call(call, trace_result);
         result
     }
 

@@ -41,11 +41,12 @@ use std::time::Duration;
 
 use super::schema::{
     BackendCall, BackendOutcome, TRACE_FORMAT_VERSION, TraceDuration, TraceHeader, TraceLaunchSpec, TraceLine, TraceRecord,
-    TraceRegisters, TraceResult, TraceResumeRequest, decode_hex, encode_hex, process_id_raw,
+    TraceRegisters, TraceResult, TraceResumeRequest, TraceWatchpoint, decode_hex, encode_hex, process_id_raw,
 };
 use crate::arch::Arch;
 use crate::backend::{
-    Backend, BackendError, BackendResult, DetachMode, ImageLoadNotifier, LaunchSpec, LoadedImage, ResumeRequest, StopEvent,
+    Backend, BackendError, BackendResult, DetachMode, HardwareWatchpoint, ImageLoadNotifier, LaunchSpec, LoadedImage,
+    ResumeRequest, StopEvent,
 };
 use crate::types::{Address, Architecture, MemoryRegion, ProcessId, Registers, ThreadId};
 
@@ -168,6 +169,8 @@ impl fmt::Display for CallSummary
             BackendCall::MemoryRegions => f.write_str("memory_regions()"),
             BackendCall::Images => f.write_str("images()"),
             BackendCall::ImageLoadNotifier => f.write_str("image_load_notifier()"),
+            BackendCall::WatchpointSlots => f.write_str("watchpoint_slots()"),
+            BackendCall::SetWatchpoints { watchpoints } => write!(f, "set_watchpoints({watchpoints:?})"),
             BackendCall::Architecture => f.write_str("architecture()"),
             BackendCall::Arch => f.write_str("arch()"),
         }
@@ -658,6 +661,21 @@ impl Backend for ReplayBackend
         self.answer(BackendCall::ImageLoadNotifier, |outcome| match outcome {
             BackendOutcome::ImageLoadNotifier(notifier) => Ok(notifier.map(ImageLoadNotifier::from)),
             other => Err(wrong_kind("image-load notifier", &other)),
+        })
+    }
+
+    fn watchpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        self.answer(BackendCall::WatchpointSlots, |outcome| match outcome {
+            BackendOutcome::WatchpointSlots(slots) => Ok(slots),
+            other => Err(wrong_kind("watchpoint slot count", &other)),
+        })
+    }
+
+    fn set_watchpoints(&mut self, watchpoints: &[HardwareWatchpoint]) -> BackendResult<()>
+    {
+        self.unit(BackendCall::SetWatchpoints {
+            watchpoints: watchpoints.iter().map(TraceWatchpoint::from).collect(),
         })
     }
 

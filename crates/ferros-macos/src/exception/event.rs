@@ -31,6 +31,9 @@ pub(crate) fn thread_state_flavor_for_arch(architecture: Architecture) -> c_int
 /// - `EXC_BREAKPOINT` with codes `[EXC_ARM_BREAKPOINT, 0]` -> `StopEvent::SingleStep`:
 ///   XNU's `handle_sw_step_debug` (`osfmk/arm64/sleh.c`) raises exactly these codes when
 ///   a hardware single-step completes. (On x86-64, `EXC_I386_SGL` is also 1.)
+/// - `EXC_BREAKPOINT` with codes `[EXC_ARM_DA_DEBUG, address]` -> `StopEvent::Watchpoint`:
+///   XNU's `handle_watchpoint` (`osfmk/arm64/sleh.c`) raises these for a hardware
+///   watchpoint, with the faulting data address. The access has not happened yet.
 /// - any other `EXC_BREAKPOINT` -> `StopEvent::Breakpoint` with the raw `pc` (not rewound;
 ///   on arm64 it already points at the `brk`, whose codes are `[EXC_ARM_BREAKPOINT, pc]`,
 ///   and the engine maps it with `Arch::pc_after_trap`)
@@ -65,6 +68,10 @@ pub(crate) fn stop_event_from_exception(
     };
     match exception as u32 {
         EXC_BREAKPOINT if codes == [EXC_ARM_BREAKPOINT, 0] => StopEvent::SingleStep { thread },
+        EXC_BREAKPOINT if codes[0] == EXC_ARM_DA_DEBUG => StopEvent::Watchpoint {
+            thread,
+            address: Address::from(codes[1] as u64),
+        },
         EXC_BREAKPOINT => match pc {
             Some(pc) => StopEvent::Breakpoint {
                 thread,
@@ -99,6 +106,10 @@ pub(crate) const EXC_SOFT_SIGNAL: i64 = 0x10003;
 /// `EXC_ARM_BREAKPOINT` from `<mach/arm/exception.h>`: the code of every arm64
 /// `EXC_BREAKPOINT` (a `brk`, a hardware breakpoint, or a completed single-step).
 pub(crate) const EXC_ARM_BREAKPOINT: i64 = 1;
+
+/// `EXC_ARM_DA_DEBUG` from `<mach/arm/exception.h>`: a hardware watchpoint's
+/// `EXC_BREAKPOINT` code; the second code is the data address.
+pub(crate) const EXC_ARM_DA_DEBUG: i64 = 0x102;
 
 #[cfg(test)]
 mod tests
@@ -150,6 +161,18 @@ mod tests
             event(EXC_BREAKPOINT, None, [EXC_ARM_BREAKPOINT, 0x40]),
             StopEvent::Other { .. }
         ));
+    }
+
+    #[test]
+    fn watchpoint_is_a_watchpoint_stop_at_the_data_address()
+    {
+        assert_eq!(
+            event(EXC_BREAKPOINT, Some(0x1_0000_0aa8), [EXC_ARM_DA_DEBUG, 0x0001_6fdf_f008]),
+            StopEvent::Watchpoint {
+                thread: ThreadId::from(THREAD),
+                address: Address::from(0x0001_6fdf_f008),
+            }
+        );
     }
 
     #[test]

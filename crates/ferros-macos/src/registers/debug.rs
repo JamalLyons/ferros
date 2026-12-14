@@ -1,18 +1,22 @@
 //! # macOS Debug Register Manipulation
 //!
 //! Functions to read and write CPU debug registers for hardware single-step
-//! ([`set_single_step`]).
+//! ([`set_single_step`]) and hardware watchpoints (`set_thread_watchpoints`,
+//! `set_task_watchpoints`).
 //!
 //! ## Flavors
 //!
-//! - **ARM64**: `ARM_DEBUG_STATE64` (flavor 15) - `MDSCR_EL1.SS`
+//! - **ARM64**: `ARM_DEBUG_STATE64` (flavor 15) - `MDSCR_EL1.SS`, and the watchpoint value
+//!   and control registers `DBGWVR<n>_EL1` / `DBGWCR<n>_EL1`
 //!
 //! ## See Also
 #![cfg_attr(target_arch = "aarch64", doc = "- [`super::arm64`] for general-purpose ARM64 registers")]
 
+use ferros_core::backend::{HardwareWatchpoint, WatchAccess};
 #[cfg(not(target_arch = "aarch64"))]
 use ferros_core::error::DebuggerError;
 use ferros_core::error::Result;
+use ferros_core::{BackendError, BackendResult};
 #[cfg(target_arch = "aarch64")]
 use libc::natural_t;
 use libc::thread_act_t;
@@ -109,6 +113,188 @@ pub fn set_single_step(thread: thread_act_t, enabled: bool) -> Result<()>
     }
 }
 
+/// Most watchpoints `ARM_DEBUG_STATE64` holds; the hardware may have fewer
+/// (`hw.optional.watchpoint`).
+pub(crate) const MAX_WATCHPOINTS: usize = 16;
+
+/// How many hardware watchpoints this machine has: `hw.optional.watchpoint`, capped at
+/// [`MAX_WATCHPOINTS`]; 0 when it cannot be read.
+pub(crate) fn hardware_watchpoint_slots() -> usize
+{
+    let mut count: u32 = 0;
+    let mut size = std::mem::size_of::<u32>();
+    // SAFETY: the name is NUL-terminated, and `count`/`size` describe a writable `u32`.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"hw.optional.watchpoint".as_ptr(),
+            (&raw mut count).cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 || size != std::mem::size_of::<u32>() {
+        return 0;
+    }
+    usize::try_from(count).map_or(0, |count| count.min(MAX_WATCHPOINTS))
+}
+
+/// `DBGWCR_EL1.E`: the watchpoint is enabled.
+const WCR_ENABLE: u64 = 1;
+/// `DBGWCR_EL1.PAC` = `0b10`: match EL0 (user) accesses only. XNU forces it anyway.
+const WCR_EL0: u64 = 0b10 << 1;
+/// `DBGWCR_EL1.LSC` = `0b01`: match loads.
+const WCR_LOAD: u64 = 0b01 << 3;
+/// `DBGWCR_EL1.LSC` = `0b10`: match stores.
+const WCR_STORE: u64 = 0b10 << 3;
+/// First bit of `DBGWCR_EL1.BAS`, the byte-address-select mask of the 8-byte block.
+const WCR_BAS_SHIFT: u32 = 5;
+
+/// One programmed watchpoint: its `DBGWVR` (8-byte-aligned block) and `DBGWCR` values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct WatchRegisters
+{
+    pub(crate) value: u64,
+    pub(crate) control: u64,
+}
+
+/// Encode `watchpoints` for the debug registers, one per slot, checking that they fit in
+/// `slots` and that each covers 1 to 8 bytes of one 8-byte-aligned block (what a byte
+/// address select can say).
+///
+/// ## Errors
+///
+/// `BackendError::Unsupported` for too many watchpoints or one the hardware cannot express.
+pub(crate) fn encode_watchpoints(watchpoints: &[HardwareWatchpoint], slots: usize) -> BackendResult<Vec<WatchRegisters>>
+{
+    if watchpoints.len() > slots.min(MAX_WATCHPOINTS) {
+        return Err(BackendError::Unsupported(format!(
+            "{} hardware watchpoints requested, but the hardware has {slots}",
+            watchpoints.len()
+        )));
+    }
+    watchpoints
+        .iter()
+        .map(|watchpoint| {
+            let address = watchpoint.address.value();
+            let offset = address & 7;
+            let len = u64::from(watchpoint.len);
+            if len == 0 || offset + len > 8 {
+                return Err(BackendError::Unsupported(format!(
+                    "cannot watch {len} bytes at {address:#x}: a hardware watchpoint watches 1 to 8 bytes within one \
+                     8-byte-aligned block"
+                )));
+            }
+            let select = ((1_u64 << len) - 1) << offset;
+            let access = match watchpoint.access {
+                WatchAccess::Read => WCR_LOAD,
+                WatchAccess::Write => WCR_STORE,
+                WatchAccess::ReadWrite => WCR_LOAD | WCR_STORE,
+            };
+            Ok(WatchRegisters {
+                value: address & !7,
+                control: WCR_ENABLE | WCR_EL0 | access | (select << WCR_BAS_SHIFT),
+            })
+        })
+        .collect()
+}
+
+/// Program `watchpoints` (from [`encode_watchpoints`]) into `thread`'s debug registers,
+/// clearing every other watchpoint slot and keeping its breakpoints and `MDSCR_EL1`.
+///
+/// The thread must be stopped.
+///
+/// ## Errors
+///
+/// As for [`set_single_step`].
+pub(crate) fn set_thread_watchpoints(thread: thread_act_t, watchpoints: &[WatchRegisters]) -> Result<()>
+{
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = (thread, watchpoints);
+        Err(DebuggerError::InvalidArgument(
+            "watchpoints are only supported on arm64 macOS".to_string(),
+        ))
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: as in `set_single_step`: a correctly sized `ARM_DEBUG_STATE64` buffer and
+        // a thread send right the caller holds.
+        unsafe {
+            let mut state = ArmDebugState64::default();
+            let mut count = constants::ARM_DEBUG_STATE64_COUNT;
+            let kr = ffi::thread_get_state(
+                thread,
+                constants::ARM_DEBUG_STATE64,
+                (&raw mut state).cast::<natural_t>(),
+                &raw mut count,
+            );
+            if kr != KERN_SUCCESS {
+                return Err(mach_failure("thread_get_state", kr).into());
+            }
+            super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
+            fill_watchpoints(&mut state, watchpoints);
+            let kr = ffi::thread_set_state(
+                thread,
+                constants::ARM_DEBUG_STATE64,
+                (&raw const state).cast::<natural_t>(),
+                constants::ARM_DEBUG_STATE64_COUNT,
+            );
+            if kr != KERN_SUCCESS {
+                return Err(mach_failure("thread_set_state", kr).into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Program `watchpoints` as `task`'s task-wide debug state, which XNU copies into every
+/// thread the task creates afterwards. Task-wide breakpoints are cleared.
+///
+/// ## Errors
+///
+/// `DebuggerError::Backend` keeping the `kern_return_t` if `task_set_state` fails.
+pub(crate) fn set_task_watchpoints(task: libc::mach_port_t, watchpoints: &[WatchRegisters]) -> Result<()>
+{
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = (task, watchpoints);
+        Err(DebuggerError::InvalidArgument(
+            "watchpoints are only supported on arm64 macOS".to_string(),
+        ))
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let mut state = ArmDebugState64::default();
+        fill_watchpoints(&mut state, watchpoints);
+        // SAFETY: `state` is a correctly sized `ARM_DEBUG_STATE64` buffer that outlives the
+        // call; `task` is a task send right the caller holds.
+        let kr = unsafe {
+            ffi::task_set_state(
+                task,
+                constants::ARM_DEBUG_STATE64,
+                (&raw const state).cast::<natural_t>(),
+                constants::ARM_DEBUG_STATE64_COUNT,
+            )
+        };
+        if kr != KERN_SUCCESS {
+            return Err(mach_failure("task_set_state", kr).into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn fill_watchpoints(state: &mut ArmDebugState64, watchpoints: &[WatchRegisters])
+{
+    state.wvr = [0; 16];
+    state.wcr = [0; 16];
+    for (slot, watchpoint) in watchpoints.iter().take(MAX_WATCHPOINTS).enumerate() {
+        state.wvr[slot] = watchpoint.value;
+        state.wcr[slot] = watchpoint.control;
+    }
+}
+
 /// Read the hardware single-step control bit without modifying it. Tests only.
 #[cfg(all(target_arch = "aarch64", any(test, feature = "test-util")))]
 pub(crate) fn single_step_enabled(thread: thread_act_t) -> Result<bool>
@@ -142,4 +328,66 @@ pub fn not_a_thread_port() -> thread_act_t
 {
     // SAFETY: reads the task-self port name the runtime set up at startup.
     unsafe { mach2::traps::mach_task_self() }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use ferros_core::backend::{HardwareWatchpoint, WatchAccess};
+    use ferros_core::types::Address;
+
+    use super::{WatchRegisters, encode_watchpoints};
+
+    fn watch(address: u64, len: u8, access: WatchAccess) -> HardwareWatchpoint
+    {
+        HardwareWatchpoint {
+            address: Address::new(address),
+            len,
+            access,
+        }
+    }
+
+    #[test]
+    fn encodes_block_byte_select_and_access()
+    {
+        let encoded = encode_watchpoints(
+            &[
+                watch(0x1000, 8, WatchAccess::Write),
+                watch(0x100c, 4, WatchAccess::Read),
+                watch(0x2003, 1, WatchAccess::ReadWrite),
+            ],
+            4,
+        )
+        .expect("encodable");
+        assert_eq!(
+            encoded,
+            vec![
+                // E | PAC=EL0 | LSC=store | BAS=0xff
+                WatchRegisters {
+                    value: 0x1000,
+                    control: 1 | (0b10 << 1) | (0b10 << 3) | (0xff << 5),
+                },
+                // the high word of the block at 0x1008
+                WatchRegisters {
+                    value: 0x1008,
+                    control: 1 | (0b10 << 1) | (0b01 << 3) | (0xf0 << 5),
+                },
+                WatchRegisters {
+                    value: 0x2000,
+                    control: 1 | (0b10 << 1) | (0b11 << 3) | (0x08 << 5),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_what_the_hardware_cannot_watch()
+    {
+        let crossing = encode_watchpoints(&[watch(0x1004, 8, WatchAccess::Write)], 4).expect_err("crosses a block");
+        assert!(crossing.to_string().contains("8-byte-aligned"), "{crossing}");
+        let empty = encode_watchpoints(&[watch(0x1000, 0, WatchAccess::Write)], 4);
+        assert!(empty.is_err());
+        let full = encode_watchpoints(&[watch(0x1000, 1, WatchAccess::Write); 3], 2).expect_err("over the slots");
+        assert!(full.to_string().contains("has 2"), "{full}");
+    }
 }

@@ -151,6 +151,7 @@ fn stop_with_details_and_policy()
         }),
         pc: None,
         position: position(),
+        watchpoint: None,
     };
     let stop = Stop::from(&event)
         .with_details(&details)

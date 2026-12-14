@@ -17,6 +17,7 @@ pub use ferros_controller::DetachMode
 pub use ferros_controller::Environment
 pub use ferros_controller::FaultKind
 pub use ferros_controller::FormatOptions
+pub use ferros_controller::FormattedValue
 pub use ferros_controller::FrameId
 pub use ferros_controller::FrameKind
 pub use ferros_controller::FrameOrigin
@@ -61,6 +62,10 @@ pub use ferros_controller::ValueChildren
 pub use ferros_controller::ValueCondition
 pub use ferros_controller::ValueHandle
 pub use ferros_controller::ValueNode
+pub use ferros_controller::WatchAccess
+pub use ferros_controller::Watchpoint
+pub use ferros_controller::WatchpointHit
+pub use ferros_controller::WatchpointId
 pub mod ferros_controller::mock
 pub use ferros_controller::mock::MockBackend
 pub use ferros_controller::mock::MockCall
@@ -125,6 +130,7 @@ pub ferros_controller::Request::Backtrace::limit: usize
 pub ferros_controller::Request::BreakOnPanic
 pub ferros_controller::Request::Breakpoints
 pub ferros_controller::Request::DeleteBreakpoint(ferros_core::session::breakpoints::LogicalBreakpointId)
+pub ferros_controller::Request::DeleteWatchpoint(ferros_core::session::watchpoints::WatchpointId)
 pub ferros_controller::Request::Detach(ferros_core::backend::types::DetachMode)
 pub ferros_controller::Request::DisableBreakpoint(ferros_core::session::breakpoints::LogicalBreakpointId)
 pub ferros_controller::Request::EditBreakpoints
@@ -193,6 +199,9 @@ pub ferros_controller::Request::SetBreakpointWithConditions::location: ferros_co
 pub ferros_controller::Request::SetBreakpointWithConditions::log_message: core::option::Option<ferros_core::values::condition::LogMessage>
 pub ferros_controller::Request::SetSchedulerLocking(bool)
 pub ferros_controller::Request::SetStepFilter(ferros_core::types::origin::StepFilter)
+pub ferros_controller::Request::SetWatchpoint
+pub ferros_controller::Request::SetWatchpoint::access: ferros_core::backend::types::WatchAccess
+pub ferros_controller::Request::SetWatchpoint::path: ferros_core::values::path::Path
 pub ferros_controller::Request::SourceFiles
 pub ferros_controller::Request::SourceFiles::count: usize
 pub ferros_controller::Request::SourceFiles::filter: core::option::Option<alloc::string::String>
@@ -212,6 +221,7 @@ pub ferros_controller::Request::StopDetails(ferros_core::backend::types::StopEve
 pub ferros_controller::Request::Symbolicate(ferros_core::types::address::Address)
 pub ferros_controller::Request::ThreadRegisters(ferros_core::types::process::ThreadId)
 pub ferros_controller::Request::Threads
+pub ferros_controller::Request::Watchpoints
 pub ferros_controller::Request::WithFormat
 pub ferros_controller::Request::WithFormat::format: ferros_core::values::format::FormatOptions
 pub ferros_controller::Request::WithFormat::request: alloc::boxed::Box<ferros_controller::Request>
@@ -272,6 +282,8 @@ pub ferros_controller::Response::Threads::stop_reasons: alloc::vec::Vec<core::op
 pub ferros_controller::Response::Threads::threads: alloc::vec::Vec<ferros_core::types::process::ThreadId>
 pub ferros_controller::Response::ValueNodes(alloc::vec::Vec<ferros_core::values::tree::ValueNode>)
 pub ferros_controller::Response::Values(alloc::vec::Vec<ferros_controller::RenderedValue>)
+pub ferros_controller::Response::Watchpoint(ferros_core::session::watchpoints::Watchpoint)
+pub ferros_controller::Response::Watchpoints(alloc::vec::Vec<ferros_core::session::watchpoints::Watchpoint>)
 #[non_exhaustive] pub enum ferros_controller::ResumeMode
 pub ferros_controller::ResumeMode::Continue
 pub ferros_controller::ResumeMode::StepInstruction(ferros_core::types::process::ThreadId)
@@ -375,6 +387,7 @@ pub fn ferros_controller::Requester::backtrace(&self, usize) -> ferros_core::err
 pub fn ferros_controller::Requester::break_on_panic(&self) -> ferros_core::error::Result<bool>
 pub fn ferros_controller::Requester::breakpoints(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpoint>>
 pub fn ferros_controller::Requester::delete_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::delete_watchpoint(&self, ferros_core::session::watchpoints::WatchpointId) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::detach(&self) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::detach_with(&self, ferros_core::backend::types::DetachMode) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::disable_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
@@ -421,6 +434,7 @@ pub fn ferros_controller::Requester::set_breakpoint_with_condition(&self, ferros
 pub fn ferros_controller::Requester::set_conditional_breakpoint(&self, ferros_core::session::location::BreakpointLocation, core::option::Option<ferros_core::session::breakpoints::HitCondition>, core::option::Option<ferros_core::values::condition::ValueCondition>, core::option::Option<ferros_core::values::condition::LogMessage>) -> ferros_core::error::Result<ferros_core::session::breakpoints::LogicalBreakpoint>
 pub fn ferros_controller::Requester::set_scheduler_locking(&self, bool) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::set_step_filter(&self, ferros_core::types::origin::StepFilter) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::set_watchpoint(&self, ferros_core::values::path::Path, ferros_core::backend::types::WatchAccess) -> ferros_core::error::Result<ferros_core::session::watchpoints::Watchpoint>
 pub fn ferros_controller::Requester::source_files(&self, core::option::Option<alloc::string::String>, usize, usize) -> ferros_core::error::Result<(usize, alloc::vec::Vec<ferros_core::symbols::listing::SourceFile>)>
 pub fn ferros_controller::Requester::source_position(&self, ferros_core::types::address::Address) -> ferros_core::error::Result<ferros_core::session::location::SourcePosition>
 pub fn ferros_controller::Requester::stack_trace_for(&self, ferros_core::types::process::ThreadId, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackTrace>
@@ -437,6 +451,7 @@ pub fn ferros_controller::Requester::thread_infos(&self) -> ferros_core::error::
 pub fn ferros_controller::Requester::thread_registers(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<ferros_core::types::registers::Registers>
 pub fn ferros_controller::Requester::thread_registers_stamped(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::types::registers::Registers>>
 pub fn ferros_controller::Requester::threads(&self) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_core::types::process::ThreadId>, core::option::Option<ferros_core::types::process::ThreadId>)>
+pub fn ferros_controller::Requester::watchpoints(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::session::watchpoints::Watchpoint>>
 pub fn ferros_controller::Requester::with_session<R>(&self, impl core::ops::function::FnOnce(&mut ferros_core::session::Session) -> R + core::marker::Send + 'static) -> ferros_core::error::Result<R> where R: core::marker::Send + 'static
 pub fn ferros_controller::Requester::write_input(&self, &[u8]) -> ferros_core::error::Result<usize>
 pub fn ferros_controller::Requester::write_memory(&self, ferros_core::types::address::Address, alloc::vec::Vec<u8>) -> ferros_core::error::Result<()>
@@ -480,6 +495,7 @@ pub struct ferros_controller::StopDetails
 pub ferros_controller::StopDetails::breakpoint: core::option::Option<ferros_core::session::breakpoints::BreakpointHit>
 pub ferros_controller::StopDetails::pc: core::option::Option<ferros_core::types::address::Address>
 pub ferros_controller::StopDetails::position: ferros_core::session::location::SourcePosition
+pub ferros_controller::StopDetails::watchpoint: core::option::Option<ferros_core::session::watchpoints::WatchpointHit>
 #[non_exhaustive] pub struct ferros_controller::ThreadInfo
 pub ferros_controller::ThreadInfo::name: core::option::Option<alloc::string::String>
 pub ferros_controller::ThreadInfo::stop_reason: core::option::Option<ferros_core::session::thread_stops::ThreadStopReason>

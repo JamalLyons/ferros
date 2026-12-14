@@ -110,7 +110,7 @@ impl Session
     /// [`last_stop`](Self::last_stop) is cleared, and a frame selected at the previous
     /// stop no longer applies. A refused resume ran nothing and leaves the state and
     /// the selection as they were.
-    fn resume_backend(&mut self, request: &ResumeRequest) -> BackendResult<()>
+    pub(super) fn resume_backend(&mut self, request: &ResumeRequest) -> BackendResult<()>
     {
         tracing::trace!(?request, "backend resume");
         self.backend.resume(request)?;
@@ -413,7 +413,7 @@ impl Session
     /// first, so an abandoned step can no longer complete. The next `SingleStep` then
     /// completes the new step, including a step over a breakpoint on the same thread
     /// (#167).
-    fn retry_refused(&mut self, mut start: impl FnMut(&mut Self) -> Result<()>) -> Result<Option<StopEvent>>
+    pub(super) fn retry_refused(&mut self, mut start: impl FnMut(&mut Self) -> Result<()>) -> Result<Option<StopEvent>>
     {
         loop {
             match start(self) {
@@ -626,6 +626,19 @@ impl Session
     #[tracing::instrument(level = "trace", skip(self))]
     pub(super) fn finish_step(&mut self, event: StopEvent) -> Result<Option<StopEvent>>
     {
+        // A watched access is stepped over first, with the trap of a step-over still out
+        // of the way: the instruction under it is the one that made the access.
+        let event = match self.finish_watchpoint(event) {
+            Ok(Some(event)) => event,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                if let Err(cleanup) = self.cancel_line_step() {
+                    tracing::warn!("could not cancel a source step: {cleanup}");
+                }
+                self.release_handler_exits_after_error();
+                return Err(error);
+            }
+        };
         let event = match self.finish_breakpoint_step(event) {
             Ok(event) => event,
             Err(error) => {

@@ -199,6 +199,7 @@ registry! {
     process: [Run, Continue, Interrupt, Kill, Status, Detach, Quit],
     step: [Next, Step, Finish, StepInstruction, StepFilter],
     breakpoints: [Break, Condition, Delete, Enable, Disable, Breakpoints],
+    watchpoints: [Watch, Unwatch, Watchpoints],
     catch: [Catch],
     inspect: [Registers, Memory],
     threads: [Threads, Thread],

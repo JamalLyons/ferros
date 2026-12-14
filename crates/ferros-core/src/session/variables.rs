@@ -179,7 +179,7 @@ impl Session
         Ok(self.format_storage(&image, place.ty, name, &place.storage, options, &OnceCell::new()))
     }
 
-    fn format_storage(
+    pub(super) fn format_storage(
         &mut self,
         image: &Arc<BinaryImage>,
         ty: TypeId,

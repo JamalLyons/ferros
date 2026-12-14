@@ -75,6 +75,14 @@ pub enum TraceStopEvent
         /// Thread that completed the step.
         thread: u64,
     },
+    /// Hardware watchpoint hit.
+    Watchpoint
+    {
+        /// Thread that made the access.
+        thread: u64,
+        /// Data address of the access.
+        address: u64,
+    },
     /// Held signal stop.
     Signal
     {
@@ -136,6 +144,10 @@ impl From<&StopEvent> for TraceStopEvent
                 message: message.clone(),
             },
             StopEvent::SingleStep { thread } => Self::SingleStep { thread: thread.raw() },
+            StopEvent::Watchpoint { thread, address } => Self::Watchpoint {
+                thread: thread.raw(),
+                address: address.value(),
+            },
             StopEvent::Signal { thread, signal } => Self::Signal {
                 thread: thread.raw(),
                 signal: *signal,
@@ -174,6 +186,10 @@ impl From<TraceStopEvent> for StopEvent
             },
             TraceStopEvent::SingleStep { thread } => Self::SingleStep {
                 thread: ThreadId::new(thread),
+            },
+            TraceStopEvent::Watchpoint { thread, address } => Self::Watchpoint {
+                thread: ThreadId::new(thread),
+                address: Address::new(address),
             },
             TraceStopEvent::Signal { thread, signal } => Self::Signal {
                 thread: ThreadId::new(thread),

@@ -84,9 +84,11 @@ pub fn ferros_macos::MacOSBackend::pending_stops(&mut self) -> ferros_core::erro
 pub fn ferros_macos::MacOSBackend::read_memory(&mut self, ferros_core::types::address::Address, usize) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<u8>>
 pub fn ferros_macos::MacOSBackend::read_registers(&mut self, ferros_core::types::process::ThreadId) -> ferros_core::error::backend::BackendResult<ferros_core::types::registers::Registers>
 pub fn ferros_macos::MacOSBackend::resume(&mut self, &ferros_core::backend::types::ResumeRequest) -> ferros_core::error::backend::BackendResult<()>
+pub fn ferros_macos::MacOSBackend::set_watchpoints(&mut self, &[ferros_core::backend::types::HardwareWatchpoint]) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::MacOSBackend::thread_name(&mut self, ferros_core::types::process::ThreadId) -> ferros_core::error::backend::BackendResult<core::option::Option<alloc::string::String>>
 pub fn ferros_macos::MacOSBackend::threads(&mut self) -> ferros_core::error::backend::BackendResult<alloc::vec::Vec<ferros_core::types::process::ThreadId>>
 pub fn ferros_macos::MacOSBackend::wait(&mut self, core::option::Option<core::time::Duration>) -> ferros_core::error::backend::BackendResult<core::option::Option<ferros_core::backend::types::StopEvent>>
+pub fn ferros_macos::MacOSBackend::watchpoint_slots(&mut self) -> ferros_core::error::backend::BackendResult<usize>
 pub fn ferros_macos::MacOSBackend::write_memory(&mut self, ferros_core::types::address::Address, &[u8]) -> ferros_core::error::backend::BackendResult<()>
 pub fn ferros_macos::MacOSBackend::write_registers(&mut self, ferros_core::types::process::ThreadId, &ferros_core::types::registers::Registers) -> ferros_core::error::backend::BackendResult<()>
 pub struct ferros_macos::MacOSRuntime

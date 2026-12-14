@@ -18,6 +18,7 @@ use crate::payloads::{
     Status, StepFilter, ThreadSelected, ThreadsList, ValueChildrenPage,
 };
 use crate::stop::Stop;
+use crate::watchpoint::{Watchpoint, WatchpointDeleted, WatchpointsList};
 
 const fn default_version() -> u32
 {
@@ -208,6 +209,12 @@ pub enum ResponseData
     Globals(Globals),
     /// A page of a value's children.
     ValueChildren(ValueChildrenPage),
+    /// The watchpoint added (added after v1 shipped).
+    Watchpoint(Watchpoint),
+    /// A watchpoint removed (added after v1 shipped).
+    WatchpointDeleted(WatchpointDeleted),
+    /// Every watchpoint (added after v1 shipped).
+    WatchpointsList(WatchpointsList),
 }
 
 /// The answer to one command.

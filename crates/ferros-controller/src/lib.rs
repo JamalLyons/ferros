@@ -198,6 +198,8 @@
 //!   functions ([`Request::SourceFiles`], [`Request::Functions`]): `SourceFile`,
 //!   `FunctionSymbol`.
 //! - Images: `LoadedImage`, `ImageRole`, `BuildIdentity`.
+//! - Watchpoints ([`Request::SetWatchpoint`]): `Watchpoint`, `WatchpointId`, `WatchpointHit`,
+//!   `WatchAccess`, `FormattedValue`.
 //! - Values: `Path`, `PathError`, `ValueHandle`, `ValueNode`, `ValueChildren`, `ChildKind`,
 //!   `FormatOptions`, and `MAX_PAGE` (the most children one [`Request::ExpandValue`]
 //!   returns).
@@ -246,12 +248,12 @@ pub use ferros_core::backend::{CaptureEndpoints, CapturedInput, CapturedStream, 
 // in this API" list above.
 pub use ferros_core::{
     Address, Architecture, BackendError, BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, ChildKind,
-    CompareOp, DebuggerError, DetachMode, Environment, FaultKind, FormatOptions, FrameId, FrameKind, FrameOrigin,
-    FrameRegisters, FunctionSymbol, HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint,
-    LogicalBreakpointId, LogpointMessage, MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId, Path, PathError,
-    ProcessGroup, ProcessId, ProcessOwnership, Registers, ResolvedLocation, Result, Session, SessionState, SourceFile,
-    SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent, SymbolFrame, Symbolication, ThreadId,
-    ValueChildren, ValueCondition, ValueHandle, ValueNode,
+    CompareOp, DebuggerError, DetachMode, Environment, FaultKind, FormatOptions, FormattedValue, FrameId, FrameKind,
+    FrameOrigin, FrameRegisters, FunctionSymbol, HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage,
+    LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId,
+    Path, PathError, ProcessGroup, ProcessId, ProcessOwnership, Registers, ResolvedLocation, Result, Session, SessionState,
+    SourceFile, SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent, SymbolFrame, Symbolication,
+    ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

@@ -15,7 +15,7 @@ use ferros_protocol::payloads::{
 };
 use ferros_protocol::{
     Breakpoint, BreakpointLocation, BreakpointSite, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
-    StopReason, Variable,
+    StopReason, Variable, Watchpoint,
 };
 
 /// Bytes shown by `memory` when no length is given.
@@ -62,6 +62,13 @@ impl Text<'_>
                 line(&mut text, format_args!("{verb} breakpoint {id}"));
             }
             ResponseData::BreakpointsList(list) => breakpoints(&mut text, &list.breakpoints),
+            ResponseData::Watchpoint(watchpoint) => {
+                let head = format!("watchpoint {}: {}", watchpoint.id, watchpoint.expression);
+                let place = format!("{} bytes at {}", watchpoint.len, watchpoint.address);
+                line(&mut text, format_args!("{head} ({place}, {})", watchpoint.access));
+            }
+            ResponseData::WatchpointDeleted(deleted) => line(&mut text, format_args!("deleted watchpoint {}", deleted.id)),
+            ResponseData::WatchpointsList(list) => watchpoints(&mut text, &list.watchpoints),
             ResponseData::Catch(Catch { panic }) => {
                 let state = if *panic { "on" } else { "off" };
                 line(&mut text, format_args!("catch panic: {state}"));
@@ -389,6 +396,19 @@ pub fn describe_stop(stop: &Stop) -> String
             Some(pc) => with_position(on_thread(format!("stopped: step at {pc}")), stop),
             None => on_thread("stopped: step".to_owned()),
         },
+        // After the access, with the value before and after it.
+        StopReason::Watchpoint => {
+            let head = match &stop.watchpoint {
+                Some(hit) => format!(
+                    "{}\n  old = {}\n  new = {}",
+                    on_thread(format!("stopped: watchpoint {}: {}", hit.id, hit.expression)),
+                    hit.old,
+                    hit.new
+                ),
+                None => on_thread("stopped: watchpoint".to_owned()),
+            };
+            with_position(head, stop)
+        }
         StopReason::Signal => on_thread(format!("stopped: signal {}", stop.signal.unwrap_or(0))),
         StopReason::Fault => {
             let kind = fault_name(stop.fault_kind);
@@ -402,6 +422,19 @@ pub fn describe_stop(stop: &Stop) -> String
         StopReason::Killed => format!("process killed by signal {}", stop.signal.unwrap_or(0)),
         // `Other`, and any reason a later contract adds (`StopReason` is `#[non_exhaustive]`).
         _ => on_thread(format!("stopped: {}", stop.detail.as_deref().unwrap_or("unknown"))),
+    }
+}
+
+/// `watchpoints`: one line per watchpoint, or `no watchpoints`.
+fn watchpoints(text: &mut String, watchpoints: &[Watchpoint])
+{
+    if watchpoints.is_empty() {
+        text.push_str("no watchpoints\n");
+    }
+    for watchpoint in watchpoints {
+        let head = format!("{} {} {}", watchpoint.id, watchpoint.expression, watchpoint.access);
+        let place = format!("{} bytes at {}", watchpoint.len, watchpoint.address);
+        line(text, format_args!("{head} {place} hits={}", watchpoint.hit_count));
     }
 }
 

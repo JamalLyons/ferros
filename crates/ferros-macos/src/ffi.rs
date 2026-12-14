@@ -308,6 +308,17 @@ unsafe extern "C" {
     ///
     /// See: [thread_resume(3) man page](https://developer.apple.com/documentation/kernel/1402805-thread_resume/)
     pub fn thread_resume(target_act: thread_act_t) -> kern_return_t;
+
+    /// Write task-wide thread state of `flavor`: for `ARM_DEBUG_STATE64`, the debug
+    /// registers every thread the task creates afterwards starts with (XNU's
+    /// `machine_task_set_state` and `machine_thread_inherit_taskwide`).
+    #[cfg(target_arch = "aarch64")]
+    pub fn task_set_state(
+        task: mach_port_t,
+        flavor: c_int,
+        new_state: *const natural_t,
+        new_state_count: mach_msg_type_number_t,
+    ) -> kern_return_t;
 }
 
 // Virtual Memory Functions

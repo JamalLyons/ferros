@@ -33,6 +33,7 @@ pub use arm64::{read_registers_arm64, write_registers_arm64};
 pub use debug::set_single_step;
 #[cfg(all(target_arch = "aarch64", any(test, feature = "test-util")))]
 pub(crate) use debug::single_step_enabled;
+pub(crate) use debug::{encode_watchpoints, hardware_watchpoint_slots, set_task_watchpoints, set_thread_watchpoints};
 
 /// Reject a short read from `thread_get_state`.
 #[cfg(target_arch = "aarch64")]

@@ -479,6 +479,7 @@ fn stop_mark(view: &View<'_>, event: &StopEvent, breakpoint: Option<LogicalBreak
         },
         StopEvent::Panic { .. } => "panic".to_owned(),
         StopEvent::SingleStep { .. } => "step".to_owned(),
+        StopEvent::Watchpoint { .. } => "watchpoint".to_owned(),
         StopEvent::Signal { signal, .. } => format!("signal {signal}"),
         StopEvent::Fault { .. } => "fault".to_owned(),
         StopEvent::Interrupted { .. } => "interrupted".to_owned(),

@@ -307,6 +307,13 @@ fn event_reason(model: &Model, signals: SignalNames, event: &StopEvent) -> Strin
         },
         StopEvent::Panic { .. } => "panic".to_owned(),
         StopEvent::SingleStep { .. } => "step".to_owned(),
+        StopEvent::Watchpoint { .. } => match &model.details.watchpoint {
+            Some(hit) => format!(
+                "watchpoint {}: {} {} -> {}",
+                hit.watchpoint.id, hit.watchpoint.expression, hit.old.text, hit.new.text
+            ),
+            None => "watchpoint".to_owned(),
+        },
         StopEvent::Signal { signal, .. } => match signals(*signal) {
             Some(name) => format!("signal {name}"),
             None => format!("signal {signal}"),

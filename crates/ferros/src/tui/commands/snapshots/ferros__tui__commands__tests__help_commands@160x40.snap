@@ -30,14 +30,14 @@ expression: screen
 ┃       ┃Every REPL command works after ':' (:help <command>)                                                                                         ┃        │
 ┗━━━━━━━┃Shift-drag selects text while the mouse is on                                                                                                ┃────────┘
 ┌ 5 Brea┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛────────┐
-│    id  location     condition / message       hits││(no output yet)                                     ││expand_value  expand a value's children by handle  │
-│▶ ●  1  main.rs:206                               1││                                                    ││globals       list the main executable's statics an│
+│    id  location     condition / message       hits││(no output yet)                                     ││locals        show the selected frame's arguments a│
+│▶ ●  1  main.rs:206                               1││                                                    ││print         show a local or static, or a field, e│
+│                                                   ││                                                    ││expand_value  expand a value's children by handle  │
+│  catch panic: off                                 ││                                                    ││globals       list the main executable's statics an│
 │                                                   ││                                                    ││mouse         turn mouse capture on or off         │
-│  catch panic: off                                 ││                                                    ││output        show or hide program output's colors │
+│                                                   ││                                                    ││output        show or hide program output's colors │
 │                                                   ││                                                    ││layout        fix the layout class, or follow the t│
 │                                                   ││                                                    ││expand        open a value in Variables by path and│
-│                                                   ││                                                    ││watch         watch a value at every stop, at the t│
-│                                                   ││                                                    ││unwatch       remove a watch by its number         │
 │                                                   ││                                                    ││config        show where the config file is, or rea│
 └───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
 

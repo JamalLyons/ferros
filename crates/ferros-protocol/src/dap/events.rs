@@ -36,6 +36,9 @@ pub enum StoppedReason
     Pause,
     /// The debuggee is at its entry (`stopOnEntry`, or an attach stop).
     Entry,
+    /// A hardware watchpoint caught an access.
+    #[serde(rename = "data breakpoint")]
+    DataBreakpoint,
 }
 
 /// Body of the `stopped` event.
@@ -97,6 +100,7 @@ impl StoppedEventBody
                 }),
             ),
             StopEvent::SingleStep { .. } => (StoppedReason::Step, None),
+            StopEvent::Watchpoint { .. } => (StoppedReason::DataBreakpoint, None),
             StopEvent::Signal { signal, .. } => (StoppedReason::Exception, Some(format!("signal {signal}"))),
             StopEvent::Fault { kind, detail, .. } if detail.is_empty() => (StoppedReason::Exception, Some(kind.to_string())),
             StopEvent::Fault { kind, detail, .. } => (StoppedReason::Exception, Some(format!("{kind}: {detail}"))),

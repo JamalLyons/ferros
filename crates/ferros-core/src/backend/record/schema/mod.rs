@@ -26,6 +26,7 @@ pub use self::arch::{
 pub use self::process::{
     TraceBuildIdentity, TraceDetachMode, TraceEnvironment, TraceImageLoadNotifier, TraceImageRole, TraceLaunchSpec,
     TraceLoadedImage, TraceMemoryRegion, TraceProcessGroup, TraceResumeRequest, TraceStdioSpec, TraceThreadAction,
+    TraceWatchAccess, TraceWatchpoint,
 };
 pub use self::stop::{TraceBackendError, TraceFaultKind, TraceStopEvent};
 use crate::types::ProcessId;
@@ -155,6 +156,14 @@ pub enum BackendCall
     Images,
     /// [`Backend::image_load_notifier`](crate::backend::Backend::image_load_notifier).
     ImageLoadNotifier,
+    /// [`Backend::watchpoint_slots`](crate::backend::Backend::watchpoint_slots).
+    WatchpointSlots,
+    /// [`Backend::set_watchpoints`](crate::backend::Backend::set_watchpoints).
+    SetWatchpoints
+    {
+        /// The watchpoints programmed, replacing any before.
+        watchpoints: Vec<TraceWatchpoint>,
+    },
     /// [`Backend::architecture`](crate::backend::Backend::architecture).
     Architecture,
     /// [`Backend::arch`](crate::backend::Backend::arch).
@@ -199,6 +208,8 @@ pub enum BackendOutcome
     Images(Vec<TraceLoadedImage>),
     /// Optional image-load notifier returned by `image_load_notifier`.
     ImageLoadNotifier(Option<TraceImageLoadNotifier>),
+    /// Hardware watchpoint count returned by `watchpoint_slots`.
+    WatchpointSlots(usize),
     /// Architecture returned by `architecture`.
     Architecture(TraceArchitecture),
     /// Configured architecture descriptor returned by `arch`.

@@ -247,8 +247,10 @@ fn is_hexdump(args: &str) -> bool
 }
 
 /// The commands of [`COMMANDS`] that take a REPL command's name: `memory` opens the Memory
-/// pane, and only `memory <address> <len>` still reaches the REPL's hexdump.
-pub const SHADOWED: &[&str] = &["memory"];
+/// pane, and only `memory <address> <len>` still reaches the REPL's hexdump. `watch` and
+/// `unwatch` keep the Variables pane's watch expressions; the REPL's hardware watchpoints
+/// of the same names are not reachable from the TUI yet.
+pub const SHADOWED: &[&str] = &["memory", "watch", "unwatch"];
 
 /// [`COMMANDS`] the REPL does not have, as entries of the REPL's `help` list.
 #[must_use]

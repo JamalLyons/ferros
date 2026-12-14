@@ -155,7 +155,8 @@ pub mod spi
 
 pub use backend::{
     BackendError, BackendResult, CaptureEndpoints, CapturedInput, CapturedStream, DetachMode, Environment, FaultKind,
-    ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec, StopEvent, ThreadAction,
+    HardwareWatchpoint, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec,
+    StopEvent, ThreadAction, WatchAccess,
 };
 pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointState};
 // Re-export commonly used types
@@ -163,7 +164,7 @@ pub use error::{DebuggerError, Result};
 pub use session::{
     BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, HitCondition, LogicalBreakpoint,
     LogicalBreakpointId, LogpointMessage, ProcessOwnership, ResolvedLocation, SIGKILL, Session, SessionState,
-    SourcePosition, ThreadStopReason,
+    SourcePosition, ThreadStopReason, Watchpoint, WatchpointHit, WatchpointId,
 };
 pub use symbols::{FunctionSymbol, SourceFile, SymbolCache, SymbolFrame, Symbolication};
 pub use types::{

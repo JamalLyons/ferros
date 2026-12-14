@@ -436,6 +436,7 @@ impl Worker
             Request::Breakpoints => Ok(Response::Breakpoints(self.session.breakpoints().to_vec())),
             Request::ResolveLocation(location) => self.session.preview_location(&location).map(Response::ResolvedLocation),
             Request::BreakOnPanic => Ok(Response::BreakOnPanic(self.session.break_on_panic())),
+            req @ (Request::SetWatchpoint { .. } | Request::DeleteWatchpoint(_) | Request::Watchpoints) => self.watch(req),
             Request::Threads => self.threads(),
             Request::SelectThread(thread) => self.session.select_thread(thread).map(|()| Response::Done),
             Request::Backtrace { limit } => {
@@ -489,6 +490,18 @@ impl Worker
             Request::WithFormat { format, request } => self.serve_formatted(*request, format),
             #[cfg(any(test, feature = "test-util"))]
             Request::WithSession(task) => self.run_task(task),
+        }
+    }
+
+    /// The watchpoint requests: set, delete, list.
+    fn watch(&mut self, request: Request) -> Result<Response>
+    {
+        match request {
+            Request::SetWatchpoint { path, access } => {
+                inspect::set_watchpoint(&mut self.session, &path, access).map(Response::Watchpoint)
+            }
+            Request::DeleteWatchpoint(id) => self.session.delete_watchpoint(id).map(|()| Response::Done),
+            _ => Ok(Response::Watchpoints(self.session.watchpoints())),
         }
     }
 

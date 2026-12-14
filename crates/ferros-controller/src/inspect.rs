@@ -6,10 +6,11 @@
 //! session and value types such as [`LogicalBreakpoint`],
 //! [`StackFrame`](ferros_core::types::StackFrame) and [`ValueNode`]).
 
-use ferros_core::backend::StopEvent;
+use ferros_core::backend::{StopEvent, WatchAccess};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{
     BreakpointHit, BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, Session, SourcePosition,
+    Watchpoint, WatchpointHit,
 };
 use ferros_core::types::{Address, ThreadId};
 use ferros_core::values::{
@@ -139,9 +140,11 @@ pub struct StopDetails
     /// For a single-step or fault stop, the stopped thread's pc, when its registers can
     /// be read.
     pub pc: Option<Address>,
-    /// For a breakpoint or single-step stop, the function and source line of the pc:
-    /// the hit site's position, or the position looked up for the pc.
+    /// For a breakpoint, single-step or watchpoint stop, the function and source line of
+    /// the pc: the hit site's position, or the position looked up for the pc.
     pub position: SourcePosition,
+    /// For a watchpoint stop, the watchpoint and the value before and after the access.
+    pub watchpoint: Option<WatchpointHit>,
 }
 
 /// Add a breakpoint and return its record.
@@ -251,6 +254,35 @@ pub(super) fn globals(session: &mut Session, filter: Option<&str>, format: Forma
             RenderedValue::new(found.variable.name, formatted, origin, children)
         })
         .collect())
+}
+
+/// The local of the selected frame named `root` or, when none has that name, the static.
+fn root_variable(session: &mut Session, root: &str) -> Result<Option<Variable>>
+{
+    let variables = session.selected_frame_variables()?;
+    // Outer scopes precede inner scopes, so the last declaration wins when shadowed.
+    if let Some(variable) = variables.into_iter().rfind(|variable| variable.name == root) {
+        return Ok(Some(variable));
+    }
+    Ok(session.static_variable(root)?.map(|found| found.variable))
+}
+
+/// Watch the value `path` selects from a local of the selected frame or a static, and
+/// return the new watchpoint.
+pub(super) fn set_watchpoint(session: &mut Session, path: &Path, access: WatchAccess) -> Result<Watchpoint>
+{
+    let Some(root) = root_variable(session, path.root())? else {
+        return Err(DebuggerError::InvalidArgument(format!(
+            "no variable or static named '{}' in the selected frame",
+            path.root()
+        )));
+    };
+    let id = session.set_watchpoint(&root, path, access)?;
+    session
+        .watchpoints()
+        .into_iter()
+        .find(|watchpoint| watchpoint.id == id)
+        .ok_or_else(|| DebuggerError::Io(std::io::Error::other("the new watchpoint disappeared")))
 }
 
 /// Evaluate `path` from a local of the selected frame or, when none has its root's name,
@@ -387,6 +419,7 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                 breakpoint,
                 pc: None,
                 position,
+                watchpoint: None,
             }
         }
         StopEvent::Panic { thread, pc, .. } => {
@@ -399,6 +432,7 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                 breakpoint: None,
                 pc: Some(*pc),
                 position,
+                watchpoint: None,
             }
         }
         StopEvent::SingleStep { thread } => match session.read_registers_for(*thread) {
@@ -410,9 +444,19 @@ pub(super) fn stop_details(session: &mut Session, event: &StopEvent) -> StopDeta
                     Some(position) => position,
                     None => session.source_position(registers.pc).unwrap_or_default(),
                 },
+                watchpoint: None,
             },
             Err(_) => StopDetails::default(),
         },
+        StopEvent::Watchpoint { thread, .. } => {
+            let pc = session.read_registers_for(*thread).ok().map(|registers| registers.pc);
+            StopDetails {
+                breakpoint: None,
+                pc,
+                position: pc.and_then(|pc| session.source_position(pc).ok()).unwrap_or_default(),
+                watchpoint: session.watchpoint_hit(FormatOptions::default()),
+            }
+        }
         StopEvent::Fault { thread, .. } => StopDetails {
             pc: session.read_registers_for(*thread).ok().map(|registers| registers.pc),
             ..StopDetails::default()

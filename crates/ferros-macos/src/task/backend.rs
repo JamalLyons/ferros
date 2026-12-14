@@ -729,6 +729,35 @@ impl Backend for MacOSBackend
         }))
     }
 
+    /// `hw.optional.watchpoint`: 4 on Apple silicon so far.
+    fn watchpoint_slots(&mut self) -> BackendResult<usize>
+    {
+        self.require_stopped("watchpoint_slots")?;
+        Ok(crate::registers::hardware_watchpoint_slots())
+    }
+
+    /// Writes the watchpoints into every thread's `ARM_DEBUG_STATE64` and into the task's,
+    /// which XNU copies into threads created later. Each covers 1 to 8 bytes of one
+    /// 8-byte-aligned block.
+    fn set_watchpoints(&mut self, watchpoints: &[ferros_core::backend::HardwareWatchpoint]) -> BackendResult<()>
+    {
+        self.require_stopped("set_watchpoints")?;
+        let encoded = crate::registers::encode_watchpoints(watchpoints, crate::registers::hardware_watchpoint_slots())?;
+        crate::registers::set_task_watchpoints(self.task, &encoded).map_err(backend_error)?;
+        self.threads = threads::ThreadManager::refresh_thread_list(self.task, &self.threads).map_err(backend_error)?;
+        for port in self.threads.clone() {
+            if let Err(error) = crate::registers::set_thread_watchpoints(port, &encoded) {
+                // A thread that exited since the listing has no registers to set.
+                self.threads =
+                    threads::ThreadManager::refresh_thread_list(self.task, &self.threads).map_err(backend_error)?;
+                if self.threads.contains(&port) {
+                    return Err(backend_error(error));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn architecture(&self) -> Architecture
     {
         self.architecture

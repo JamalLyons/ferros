@@ -129,6 +129,38 @@ catch panic: on
 
 With `catch panic` on, the program stops as soon as a Rust panic begins, before it unwinds, so you can look at the stack and values at the point of failure. It catches panics that `catch_unwind` would recover from as well as ones that would end the program. `catch panic off` turns it off again, and `catch` alone shows the current setting. The setting persists across relaunches.
 
+## Watchpoints
+
+A watchpoint stops the program when it touches a value instead of when it reaches a line. It uses the CPU's hardware watchpoints, so the program runs at full speed until the access.
+
+| Command | What it does |
+| --- | --- |
+| `watch <path> [read\|write\|access]` | Watch the value a `print` path selects (a local, argument or static, then `.field`, `[index]` and `*deref`) in the selected frame. `write` (the default) stops after an instruction stores to it, `read` after one loads it, `access` after either. Prints `watchpoint <id>: <path> (<len> bytes at <address>, <access>)`. |
+| `watchpoints` | List every watchpoint as `<id> <path> <access> <len> bytes at <address> hits=<count>`. |
+| `unwatch <id>` | Delete the watchpoint and free its hardware slot. |
+
+The stop comes right after the access, with the value before it (when the watchpoint was set, or at its last stop) and after it:
+
+```text
+(ferros) watch counter
+watchpoint 1: counter (8 bytes at 0x16bc20df8, write)
+(ferros) continue
+stopped: watchpoint 1: counter (thread 5635)
+  old = 1
+  new = 2
+  my_app::main at src/main.rs:41
+  41          if progress {
+```
+
+In JSON mode the `stop` has `"reason": "watchpoint"` and a `watchpoint` object with `id`, `expression`, `hit_count`, `old` and `new`; DAP clients see a `data breakpoint` stop.
+
+Limits:
+
+- The value must live in memory (not only in a register), be 1 to 8 bytes, and not cross an 8-byte boundary. Watch a field or element of a larger value.
+- The hardware has a few slots: 4 on Apple silicon. Asking for more is an error (`all 4 hardware watchpoint slots are in use; delete a watchpoint before adding another`).
+- A watchpoint watches the memory, not the variable: it stays after the variable goes out of scope, and can then stop on whatever reuses that stack slot. Delete it with `unwatch`.
+- Watchpoints end with the process; set them again after `run`.
+
 ## What a stop looks like
 
 When a thread hits a breakpoint, every thread stops and Ferros prints the stop, then the function, the `file:line`, and the source line when debug information has them:

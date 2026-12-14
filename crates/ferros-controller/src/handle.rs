@@ -17,10 +17,11 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{JoinHandle, ThreadId as OsThreadId};
 use std::time::{Duration, Instant};
 
-use ferros_core::backend::{DetachMode, LoadedImage, StdioCapture, StopEvent};
+use ferros_core::backend::{DetachMode, LoadedImage, StdioCapture, StopEvent, WatchAccess};
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::session::{
     BreakpointLocation, HitCondition, LogicalBreakpoint, LogicalBreakpointId, ResolvedLocation, Session, SourcePosition,
+    Watchpoint, WatchpointId,
 };
 use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
@@ -831,6 +832,47 @@ impl Requester
     {
         match self.request(Request::BreakOnPanic)? {
             Response::BreakOnPanic(enabled) => Ok(enabled),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Watch the value `path` selects in the selected frame (or a static) for `access`
+    /// with a hardware watchpoint ([`Request::SetWatchpoint`]), and return it. The next
+    /// such access is reported as a [`StopEvent::Watchpoint`] stop, whose
+    /// [`StopDetails::watchpoint`] has the value before and after it.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request: for example
+    /// [`DebuggerError::ResourceExhausted`] when every hardware slot is in use, or
+    /// [`DebuggerError::NotStopped`] while the program runs.
+    pub fn set_watchpoint(&self, path: Path, access: WatchAccess) -> Result<Watchpoint>
+    {
+        match self.request(Request::SetWatchpoint { path, access })? {
+            Response::Watchpoint(watchpoint) => Ok(watchpoint),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Delete a watchpoint ([`Request::DeleteWatchpoint`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn delete_watchpoint(&self, id: WatchpointId) -> Result<()>
+    {
+        self.done(Request::DeleteWatchpoint(id))
+    }
+
+    /// Every watchpoint ([`Request::Watchpoints`]).
+    ///
+    /// # Errors
+    ///
+    /// The controller thread has stopped.
+    pub fn watchpoints(&self) -> Result<Vec<Watchpoint>>
+    {
+        match self.request(Request::Watchpoints)? {
+            Response::Watchpoints(watchpoints) => Ok(watchpoints),
             other => Err(unexpected(&other)),
         }
     }

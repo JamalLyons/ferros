@@ -192,6 +192,37 @@ pub struct BreakpointIdParams
     pub id: u64,
 }
 
+/// `watch` arguments: the path to watch and, optionally, which accesses stop (`read`,
+/// `write`, the default, or `access`).
+///
+/// ```json
+/// {"path": "counter", "access": "write"}
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchParams
+{
+    /// The path; `expression` is accepted as another name for it.
+    #[serde(alias = "expression")]
+    pub path: String,
+    /// `read`, `write` or `access`; `write` when absent.
+    #[serde(default)]
+    pub access: Option<String>,
+}
+
+/// `unwatch` arguments: the watchpoint to delete.
+///
+/// ```json
+/// {"id": 1}
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchpointIdParams
+{
+    /// The watchpoint's id, as `watch` and `watchpoints` report it.
+    pub id: u64,
+}
+
 /// `memory` arguments: where to read and how many bytes.
 ///
 /// ```json

@@ -440,3 +440,17 @@ fn the_history_overlay_closes_on_the_rebound_history_key()
     state.update(key(KeyCode::Char('Q')));
     assert!(!state.stops.is_open());
 }
+
+#[test]
+fn default_ui_is_read_alone_before_the_session_starts()
+{
+    assert_eq!(default_ui_in("default_ui = \"repl\"\n"), Some(DefaultUi::Repl));
+    assert_eq!(default_ui_in("default_ui = \"tui\"\n"), Some(DefaultUi::Tui));
+    assert_eq!(default_ui_in("layout = \"wide\"\n"), None, "missing");
+    assert_eq!(default_ui_in("default_ui = \"gui\"\n"), None, "unknown value");
+    assert_eq!(default_ui_in("default_ui = 1\n"), None, "not a string");
+    assert_eq!(default_ui_in("default_ui = \"repl\"\n["), None, "not TOML");
+    // Another key's error does not hide what the file asks for.
+    assert_eq!(default_ui_in("default_ui = \"repl\"\nbogus = 1\n"), Some(DefaultUi::Repl));
+    assert_eq!(default_ui(std::path::Path::new("/nonexistent/ferros/tui.toml")), None);
+}

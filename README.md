@@ -27,7 +27,7 @@ The longer-term goal is a debugger that understands Rust itself: ownership, life
 ## What a session looks like
 
 ```text
-$ ferros launch target/debug/my_app
+$ ferros launch --no-tui target/debug/my_app
 launched process 71927
 (ferros) break my_app::main
 breakpoint 1 at 0x10044cc50: my_app::main at src/main.rs:8
@@ -65,7 +65,7 @@ cargo build -p ferros-tests --bin ferros-fixture-nested_calls
 cargo run -p ferros -- launch target/debug/ferros-fixture-nested_calls
 ```
 
-That opens a `(ferros)` prompt with the program stopped at its first instruction. Type `help` to see the commands, or start with `break level_a`, `continue`, `bt`, `next`, `step` and `finish`.
+On a terminal that opens the [terminal UI](#terminal-ui) with the program stopped at its first instruction. `--no-tui` opens the line REPL's `(ferros)` prompt instead. Type `help` to see the commands, or start with `break level_a`, `continue`, `bt`, `next`, `step` and `finish`.
 
 To use Ferros outside the repository, or from an editor, install a signed copy:
 
@@ -77,10 +77,10 @@ macOS only lets a program debug another one if it is signed with a debugger enti
 
 ## Terminal UI
 
-`--tui` opens a full-screen debugger in the terminal: source with breakpoint marks, variables as a tree with watch expressions and statics, the stack, named threads, breakpoints, the program's output in its own colors and a console, laid out to fit the terminal from 60×16 up. Registers, memory and loaded images are one key away (`8`, `9`, `0`).
+`ferros launch` and `ferros attach` open a full-screen debugger when stdin and stdout are a terminal (`--no-tui`, or `default_ui = "repl"` in the config file, keeps the line REPL; pipes, `--batch`, `--command` and `--json` are unchanged): source with breakpoint marks, variables as a tree with watch expressions and statics, the stack, named threads, breakpoints, the program's output in its own colors and a console, laid out to fit the terminal from 60×16 up. Registers, memory and loaded images are one key away (`8`, `9`, `0`).
 
 ```bash
-cargo run -p ferros -- launch --tui target/debug/ferros-fixture-nested_calls
+cargo run -p ferros -- launch target/debug/ferros-fixture-nested_calls
 ```
 
 `c` continues, `n` `s` `f` step over, into and out, `b` toggles a breakpoint on the cursor line, `o` finds a file or function, `H` lists past stops, `?` lists every key, and `:` runs any prompt command (`:break level_a`, `:print x`). The mouse works too; `NO_COLOR`, `--color` and `--ascii` adapt it to your terminal, and `~/.config/ferros/tui.toml` rebinds keys and recolors it. The [Terminal UI guide](./docs/guide/tui.mdx) covers every key and command.

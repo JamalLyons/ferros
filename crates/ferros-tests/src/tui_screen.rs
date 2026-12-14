@@ -8,8 +8,9 @@
 //! grid ([`TuiScreen::dump`]). Tests assert on regions (a row, a match), never on whole
 //! screens, and never on pids, thread ids, addresses or times.
 //!
-//! [`TuiScreen::attach`] starts `ferros attach --tui <pid>` instead, and
-//! [`TuiScreen::launch_env`] sets environment variables for `ferros`.
+//! [`TuiScreen::attach`] starts `ferros attach --tui <pid>` instead,
+//! [`TuiScreen::launch_env`] sets environment variables for `ferros`, and
+//! [`TuiScreen::launch_plain`] starts `ferros` with other flags in place of `launch --tui`.
 //! [`TuiScreen::hang_up`] closes the pty's master, as closing a terminal window does.
 //!
 //! `ferros` runs under a small `/bin/sh` script on the same pty. When `ferros` exits the
@@ -244,6 +245,25 @@ impl TuiScreen
     {
         let args = vec!["attach".to_owned(), "--tui".to_owned(), pid.to_string()];
         Self::spawn(tag, &args, Stdout::Terminal, &[])
+    }
+
+    /// Start `ferros <args> <fixture> -- <tag>` on a new pty with `env` set, for a test of
+    /// what `ferros` opens without `--tui` (`&["launch"]`, `&["launch", "--no-tui"]`).
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn launch_plain(tag: &Tag, fixture: &Fixture, args: &[&str], env: &[(&str, &str)]) -> Self
+    {
+        let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        args.push(fixture.path().display().to_string());
+        args.extend(["--".to_owned(), tag.as_str().to_owned()]);
+        let env: Vec<(String, String)> = env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        Self::spawn(tag, &args, Stdout::Terminal, &env)
     }
 
     fn start(tag: &Tag, fixture: &Fixture, stdout: Stdout, commands: &[&str], appearance: &Look) -> Self

@@ -472,6 +472,32 @@ mod tests
     }
 
     #[test]
+    fn lookup_finds_exact_names_between_neighbours_and_falls_back_to_suffixes()
+    {
+        let mut dwarf = DwarfUnit::new(encoding(4));
+        let root = dwarf.unit.root();
+        let krate = named(&mut dwarf, root, gimli::DW_TAG_namespace, "app");
+        for (name, file_address) in [("A", 0x1000), ("S", 0x1010), ("S2", 0x1018), ("Z", 0x1020)] {
+            located(&mut dwarf, krate, name, address(file_address));
+        }
+        let module = named(&mut dwarf, krate, gimli::DW_TAG_namespace, "m");
+        located(&mut dwarf, module, "S", address(0x1008));
+        let index = StaticIndex::build(&synthetic_dwarf(dwarf, RunTimeEndian::Little));
+        let names = |query: &str| -> Vec<_> {
+            index
+                .lookup(query)
+                .into_iter()
+                .map(|entry| (entry.name.clone(), entry.file_address))
+                .collect()
+        };
+        assert_eq!(names("::app::S"), [("app::S".to_owned(), 0x1010)]);
+        assert_eq!(names("app::m::S"), [("app::m::S".to_owned(), 0x1008)]);
+        assert_eq!(names("S"), [("app::S".to_owned(), 0x1010), ("app::m::S".to_owned(), 0x1008)]);
+        assert!(names("app::Q").is_empty());
+        assert!(names("").is_empty());
+    }
+
+    #[test]
     fn names_impl_statics_by_their_demangled_linkage_name()
     {
         let mut dwarf = DwarfUnit::new(encoding(4));

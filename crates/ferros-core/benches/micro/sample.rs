@@ -4,11 +4,14 @@
 //! loaded at [`LOAD_ADDRESS`] (slid by [`SLIDE`]), holding:
 //!
 //! - DWARF 4 from [`UNITS`] compilation units (`src/m<u>.rs`), each with
-//!   [`FUNCTIONS_PER_UNIT`] functions `bench::m<u>::f<f>` of [`FUNCTION_SIZE`] bytes and
-//!   one line-table row per instruction ([`ROWS_PER_FUNCTION`] lines per function);
+//!   [`FUNCTIONS_PER_UNIT`] functions `bench::m<u>::f<f>` and one line-table row per
+//!   instruction ([`ROWS_PER_FUNCTION`] lines per function in units `0..LARGE_SEQ_UNIT`,
+//!   and [`LARGE_SEQ_ROWS_PER_FUNCTION`] lines per function in [`LARGE_SEQ_UNIT`] to
+//!   exercise a large multi-function `LineSequence`);
 //! - in unit 0, the types the value benches format: `bench::Point { x: i64, y: i64 }`,
 //!   `bench::Color` (a C-like enumeration), `bench::Segment { a: Point, b: Point, tag:
-//!   u32, color: Color }` and the array `[bench::Point; 16]`;
+//!   u32, color: Color }`, the array `[bench::Point; 16]`, `alloc::vec::Vec<bench::Point>`,
+//!   and the static `bench::POINTS_VEC` at [`STATIC_POINTS_VEC`];
 //! - an `eh_frame` with one FDE for [`RECURSIVE`] (`CFA = sp + 16`, return address at
 //!   `CFA - 8`) and an unwind hint naming that FDE, so the unwind bench takes the hinted
 //!   CFI path a real arm64 image takes.
@@ -34,27 +37,42 @@ pub const SLIDE: u64 = 0x4000;
 /// Runtime address of the image.
 pub const LOAD_ADDRESS: u64 = FILE_BASE + SLIDE;
 /// Size of the segment.
-const SEGMENT_SIZE: u64 = 0x10_0000;
+pub const SEGMENT_SIZE: u64 = 0x10_0000;
 /// File address of the first function.
 const CODE_START: u64 = FILE_BASE + 0x1_0000;
 /// File address of `eh_frame`.
 const EH_FRAME_AT: u64 = FILE_BASE + 0x1000;
+/// File address of the static `bench::POINTS_VEC` header.
+pub const STATIC_POINTS_VEC: u64 = FILE_BASE + 0x2000;
+/// Runtime address of the static `bench::POINTS_VEC` header.
+pub const RUNTIME_STATIC_POINTS_VEC: u64 = STATIC_POINTS_VEC + SLIDE;
 
 /// Compilation units.
 pub const UNITS: u64 = 64;
+/// Unit with a larger multi-function `LineSequence` for `statement_at_address_large_seq`.
+pub const LARGE_SEQ_UNIT: u64 = UNITS - 1;
 /// Functions in each unit.
 pub const FUNCTIONS_PER_UNIT: u64 = 32;
-/// Bytes of code per function.
+/// Bytes of code per function in regular units.
 pub const FUNCTION_SIZE: u64 = 0x80;
-/// Line-table rows (and source lines) per function: one per 4-byte instruction.
+/// Line-table rows (and source lines) per function in regular units: one per 4-byte instruction.
 pub const ROWS_PER_FUNCTION: u64 = FUNCTION_SIZE / 4;
+/// Line-table rows per function in [`LARGE_SEQ_UNIT`].
+pub const LARGE_SEQ_ROWS_PER_FUNCTION: u64 = 128;
+/// Bytes of code per function in [`LARGE_SEQ_UNIT`].
+pub const LARGE_SEQ_FUNCTION_SIZE: u64 = LARGE_SEQ_ROWS_PER_FUNCTION * 4;
 /// First source line of a unit's first function.
 const FIRST_LINE: u64 = 10;
 
 /// File address of function `f` of unit `u`.
 pub const fn function_address(unit: u64, function: u64) -> u64
 {
-    CODE_START + (unit * FUNCTIONS_PER_UNIT + function) * FUNCTION_SIZE
+    if unit < LARGE_SEQ_UNIT {
+        CODE_START + (unit * FUNCTIONS_PER_UNIT + function) * FUNCTION_SIZE
+    } else {
+        let base = CODE_START + LARGE_SEQ_UNIT * FUNCTIONS_PER_UNIT * FUNCTION_SIZE;
+        base + ((unit - LARGE_SEQ_UNIT) * FUNCTIONS_PER_UNIT + function) * LARGE_SEQ_FUNCTION_SIZE
+    }
 }
 
 /// Runtime address of function `f` of unit `u`.
@@ -63,10 +81,16 @@ pub const fn runtime_function(unit: u64, function: u64) -> u64
     function_address(unit, function) + SLIDE
 }
 
-/// Source line of row `row` of function `f` (lines are numbered per unit).
+/// Source line of row `row` of function `f` in a regular unit (lines are numbered per unit).
 pub const fn line_of(function: u64, row: u64) -> u64
 {
-    FIRST_LINE + function * (ROWS_PER_FUNCTION + 2) + row
+    line_of_with_rows(function, row, ROWS_PER_FUNCTION)
+}
+
+/// Source line of row `row` of function `f` for a unit with `rows_per_function` rows per function.
+const fn line_of_with_rows(function: u64, row: u64, rows_per_function: u64) -> u64
+{
+    FIRST_LINE + function * (rows_per_function + 2) + row
 }
 
 /// File address of the function the unwind bench recurses through (in the middle of the
@@ -155,16 +179,22 @@ fn code_unit(unit: u64) -> Unit
     );
     let directory = program.default_directory();
     let file = program.add_file(LineString::String(file_name.clone().into_bytes()), directory, None);
+    let rows_per_function = if unit == LARGE_SEQ_UNIT {
+        LARGE_SEQ_ROWS_PER_FUNCTION
+    } else {
+        ROWS_PER_FUNCTION
+    };
+    let function_size = rows_per_function * 4;
     let start = function_address(unit, 0);
     let end = function_address(unit, FUNCTIONS_PER_UNIT);
     program.begin_sequence(Some(DwarfAddress::Constant(start)));
     for function in 0..FUNCTIONS_PER_UNIT {
-        for row in 0..ROWS_PER_FUNCTION {
+        for row in 0..rows_per_function {
             let address = function_address(unit, function) + row * 4;
             let line = program.row();
             line.address_offset = address - start;
             line.file = file;
-            line.line = line_of(function, row);
+            line.line = line_of_with_rows(function, row, rows_per_function);
             line.is_statement = true;
             program.generate_row();
         }
@@ -206,8 +236,11 @@ fn code_unit(unit: u64) -> Unit
             gimli::DW_AT_low_pc,
             Attr::Address(DwarfAddress::Constant(function_address(unit, function))),
         );
-        entry.set(gimli::DW_AT_high_pc, Attr::Udata(FUNCTION_SIZE));
-        entry.set(gimli::DW_AT_decl_line, Attr::Udata(line_of(function, 0)));
+        entry.set(gimli::DW_AT_high_pc, Attr::Udata(function_size));
+        entry.set(
+            gimli::DW_AT_decl_line,
+            Attr::Udata(line_of_with_rows(function, 0, rows_per_function)),
+        );
     }
     if unit == 0 {
         value_types(&mut dwarf.unit, bench);
@@ -241,12 +274,13 @@ fn member(unit: &mut Unit, parent: UnitEntryId, name: &str, ty: UnitEntryId, off
     entry.set(gimli::DW_AT_data_member_location, Attr::Udata(offset));
 }
 
-/// `Point`, `Color`, `Segment` and `[Point; 16]`.
+/// `Point`, `Color`, `Segment`, `[Point; 16]`, `Vec<Point>`, and `static POINTS_VEC`.
 fn value_types(unit: &mut Unit, bench: UnitEntryId)
 {
     let i64_ty = base(unit, "i64", 8, gimli::DW_ATE_signed);
     let u32_ty = base(unit, "u32", 4, gimli::DW_ATE_unsigned);
     let u8_ty = base(unit, "u8", 1, gimli::DW_ATE_unsigned);
+    let usize_ty = base(unit, "usize", 8, gimli::DW_ATE_unsigned);
 
     let point = named(unit, bench, gimli::DW_TAG_structure_type, "Point", 16);
     member(unit, point, "x", i64_ty, 0);
@@ -272,6 +306,36 @@ fn value_types(unit: &mut Unit, bench: UnitEntryId)
     unit.get_mut(array).set(gimli::DW_AT_type, Attr::UnitRef(point));
     let range = unit.add(array, gimli::DW_TAG_subrange_type);
     unit.get_mut(range).set(gimli::DW_AT_count, Attr::Udata(16));
+
+    let point_ptr = unit.add(root, gimli::DW_TAG_pointer_type);
+    unit.get_mut(point_ptr).set(gimli::DW_AT_type, Attr::UnitRef(point));
+    unit.get_mut(point_ptr).set(gimli::DW_AT_byte_size, Attr::Udata(8));
+
+    let alloc_ns = unit.add(root, gimli::DW_TAG_namespace);
+    unit.get_mut(alloc_ns).set(gimli::DW_AT_name, Attr::String(b"alloc".to_vec()));
+    let raw_vec_ns = unit.add(alloc_ns, gimli::DW_TAG_namespace);
+    unit.get_mut(raw_vec_ns)
+        .set(gimli::DW_AT_name, Attr::String(b"raw_vec".to_vec()));
+    let raw_vec = named(unit, raw_vec_ns, gimli::DW_TAG_structure_type, "RawVec<bench::Point>", 16);
+    member(unit, raw_vec, "ptr", point_ptr, 0);
+    member(unit, raw_vec, "cap", usize_ty, 8);
+
+    let vec_ns = unit.add(alloc_ns, gimli::DW_TAG_namespace);
+    unit.get_mut(vec_ns).set(gimli::DW_AT_name, Attr::String(b"vec".to_vec()));
+    let vec_ty = named(unit, vec_ns, gimli::DW_TAG_structure_type, "Vec<bench::Point>", 24);
+    let t_param = unit.add(vec_ty, gimli::DW_TAG_template_type_parameter);
+    unit.get_mut(t_param).set(gimli::DW_AT_name, Attr::String(b"T".to_vec()));
+    unit.get_mut(t_param).set(gimli::DW_AT_type, Attr::UnitRef(point));
+    member(unit, vec_ty, "buf", raw_vec, 0);
+    member(unit, vec_ty, "len", usize_ty, 16);
+
+    let var = unit.add(bench, gimli::DW_TAG_variable);
+    let mut loc = gimli::write::Expression::new();
+    loc.op_addr(DwarfAddress::Constant(STATIC_POINTS_VEC));
+    let entry = unit.get_mut(var);
+    entry.set(gimli::DW_AT_name, Attr::String(b"POINTS_VEC".to_vec()));
+    entry.set(gimli::DW_AT_type, Attr::UnitRef(vec_ty));
+    entry.set(gimli::DW_AT_location, Attr::Exprloc(loc));
 }
 
 fn push_u32(bytes: &mut Vec<u8>, value: u32)

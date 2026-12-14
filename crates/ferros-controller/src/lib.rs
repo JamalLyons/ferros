@@ -193,6 +193,8 @@
 //! - Frames, registers and memory: `StackFrame`, `StackTrace`, `FrameId`, `FrameKind`, `FrameOrigin`,
 //!   `FrameRegisters`, `Registers`, `Architecture`, `Address`, `MemoryPermissions`,
 //!   `MemoryRegion`, `MemoryRegionId`.
+//! - Disassembly ([`Request::Disassemble`]): `DisassembledInstruction`, and
+//!   `MAX_DISASSEMBLY` (the most instructions one request decodes).
 //! - Stepping: `StepFilter` ([`Request::SetStepFilter`]).
 //! - Symbols ([`Request::Symbolicate`]): `Symbolication`, `SymbolFrame`; source files and
 //!   functions ([`Request::SourceFiles`], [`Request::Functions`]): `SourceFile`,
@@ -248,12 +250,13 @@ pub use ferros_core::backend::{CaptureEndpoints, CapturedInput, CapturedStream, 
 // in this API" list above.
 pub use ferros_core::{
     Address, Architecture, BackendError, BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, ChildKind,
-    CompareOp, DebuggerError, DetachMode, Environment, FaultKind, FormatOptions, FormattedValue, FrameId, FrameKind,
-    FrameOrigin, FrameRegisters, FunctionSymbol, HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage,
-    LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId,
-    Path, PathError, ProcessGroup, ProcessId, ProcessOwnership, Registers, ResolvedLocation, Result, Session, SessionState,
-    SourceFile, SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent, SymbolFrame, Symbolication,
-    ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
+    CompareOp, DebuggerError, DetachMode, DisassembledInstruction, Environment, FaultKind, FormatOptions, FormattedValue,
+    FrameId, FrameKind, FrameOrigin, FrameRegisters, FunctionSymbol, HitCondition, ImageRole, LaunchSpec, LoadedImage,
+    LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY, MAX_PAGE, MemoryPermissions,
+    MemoryRegion, MemoryRegionId, Path, PathError, ProcessGroup, ProcessId, ProcessOwnership, Registers, ResolvedLocation,
+    Result, Session, SessionState, SourceFile, SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent,
+    SymbolFrame, Symbolication, ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode, WatchAccess, Watchpoint,
+    WatchpointHit, WatchpointId,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

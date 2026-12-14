@@ -13,6 +13,9 @@
 //! frame information means. The backend that controls the target configures those
 //! ([`Backend::arch`](crate::backend::Backend::arch)), and the session asks it for every
 //! decision. [`for_architecture`] gives the unconfigured defaults.
+//!
+//! [`Arch::decode_instruction`] disassembles one instruction into Ferros's own
+//! [`DecodedInstruction`]; the decoder behind it (ADR 0003) never appears in this API.
 
 #![forbid(unsafe_code)]
 
@@ -202,6 +205,66 @@ pub trait Arch: Send + Sync + std::fmt::Debug
     ///
     /// None; infallible.
     fn strip_pointer_auth(&self, address: Address) -> Address;
+
+    /// Longest instruction encoding in bytes: how many bytes a caller reads per
+    /// instruction it wants decoded.
+    ///
+    /// The default is 16, enough for any common instruction set.
+    fn max_instruction_length(&self) -> usize
+    {
+        16
+    }
+
+    /// Decode the instruction at the start of `bytes` (in memory order), which sits at
+    /// `address`. PC-relative targets are resolved against `address`.
+    ///
+    /// A word the instruction set does not allocate decodes as the raw data it is
+    /// (`.inst 0x…` on arm64), not as an error, so a listing can continue past it. This
+    /// is instruction decoding only: it does not read target memory.
+    ///
+    /// # Errors
+    ///
+    /// [`BackendError::Unsupported`] when the architecture has no decoder (the default),
+    /// and [`BackendError::InvalidState`] when `bytes` is shorter than one instruction.
+    fn decode_instruction(&self, _address: Address, _bytes: &[u8]) -> BackendResult<DecodedInstruction>
+    {
+        Err(BackendError::Unsupported(format!(
+            "no disassembler for {:?}",
+            self.architecture()
+        )))
+    }
+}
+
+/// One instruction as [`Arch::decode_instruction`] decodes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DecodedInstruction
+{
+    /// Bytes the encoding occupies.
+    pub length: usize,
+    /// Mnemonic as an assembler writes it (`stp`, `b.ne`, `.inst` for an unallocated
+    /// word).
+    pub mnemonic: String,
+    /// Operands as an assembler writes them, comma separated (`x29, x30, [sp, #-0x10]!`),
+    /// with PC-relative targets written as absolute addresses. Empty when there are none.
+    pub operands: String,
+    /// Where a direct branch or call goes, when the instruction names it.
+    pub branch_target: Option<Address>,
+}
+
+impl DecodedInstruction
+{
+    /// A decoded instruction from its parts.
+    #[must_use]
+    pub fn new(length: usize, mnemonic: String, operands: String, branch_target: Option<Address>) -> Self
+    {
+        Self {
+            length,
+            mnemonic,
+            operands,
+            branch_target,
+        }
+    }
 }
 
 /// Meaning of an `Undefined` return-address rule in a call frame information row.

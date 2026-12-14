@@ -448,6 +448,7 @@ impl Worker
             Request::SelectedFrame => self.session.selected_stack_frame().map(Response::Frame),
             Request::Registers => self.session.read_registers().map(Response::Registers),
             Request::ReadMemory { address, len } => self.session.read_memory(address, len).map(Response::Memory),
+            Request::Disassemble { address, count } => self.session.disassemble(address, count).map(Response::Instructions),
             request @ (Request::WriteMemory { .. }
             | Request::WriteRegisters(_)
             | Request::WriteThreadRegisters { .. }

@@ -12,6 +12,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `mod.rs`: `Session` and the process state machine.
 - `lifecycle.rs`: `launch`, `attach`, `detach`, `resume`, `kill`, `wait`.
 - `breakpoints.rs`: software-breakpoint table (file, function, address).
+- `disassemble.rs`: `Session::disassemble`: decoded instructions with `symbol + offset` and source lines, breakpoint traps masked.
 - `conditions.rs`: judging a breakpoint hit: hit conditions, value conditions and logpoints (`LogpointMessage`).
 - `stepping.rs`: step-over of software breakpoints.
 - `line_stepping.rs`: source-line step over, into, and out.
@@ -111,8 +112,8 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `demangle.rs`: Rust and C++ demangling.
 
 ## `src/arch/`
-- `mod.rs`: instruction-set module root.
-- `arm64.rs`: arm64 instruction knowledge.
+- `mod.rs`: instruction-set module root; `Arch::decode_instruction` and `DecodedInstruction`.
+- `arm64.rs`: arm64 instruction knowledge, and decoding through `exarmo-aarch64` (ADR 0003).
 - `arm64_frame.rs`: arm64 prologue and epilogue analysis for `symbols::unwind`.
 - `x86_64.rs`: x86_64 placeholder.
 

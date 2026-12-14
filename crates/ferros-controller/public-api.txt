@@ -14,6 +14,7 @@ pub use ferros_controller::ChildKind
 pub use ferros_controller::CompareOp
 pub use ferros_controller::DebuggerError
 pub use ferros_controller::DetachMode
+pub use ferros_controller::DisassembledInstruction
 pub use ferros_controller::Environment
 pub use ferros_controller::FaultKind
 pub use ferros_controller::FormatOptions
@@ -31,6 +32,7 @@ pub use ferros_controller::LogMessage
 pub use ferros_controller::LogicalBreakpoint
 pub use ferros_controller::LogicalBreakpointId
 pub use ferros_controller::LogpointMessage
+pub use ferros_controller::MAX_DISASSEMBLY
 pub use ferros_controller::MAX_PAGE
 pub use ferros_controller::MemoryPermissions
 pub use ferros_controller::MemoryRegion
@@ -133,6 +135,9 @@ pub ferros_controller::Request::DeleteBreakpoint(ferros_core::session::breakpoin
 pub ferros_controller::Request::DeleteWatchpoint(ferros_core::session::watchpoints::WatchpointId)
 pub ferros_controller::Request::Detach(ferros_core::backend::types::DetachMode)
 pub ferros_controller::Request::DisableBreakpoint(ferros_core::session::breakpoints::LogicalBreakpointId)
+pub ferros_controller::Request::Disassemble
+pub ferros_controller::Request::Disassemble::address: ferros_core::types::address::Address
+pub ferros_controller::Request::Disassemble::count: usize
 pub ferros_controller::Request::EditBreakpoints
 pub ferros_controller::Request::EditBreakpoints::add: alloc::vec::Vec<ferros_core::session::location::BreakpointLocation>
 pub ferros_controller::Request::EditBreakpoints::delete: alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>
@@ -252,6 +257,7 @@ pub ferros_controller::Response::Functions::total: usize
 pub ferros_controller::Response::Images(alloc::vec::Vec<ferros_core::backend::types::LoadedImage>)
 pub ferros_controller::Response::ImagesWithDebugInfo(alloc::vec::Vec<ferros_core::types::address::Address>)
 pub ferros_controller::Response::InputWritten(usize)
+pub ferros_controller::Response::Instructions(alloc::vec::Vec<ferros_core::session::disassemble::DisassembledInstruction>)
 pub ferros_controller::Response::Killed(ferros_core::backend::types::StopEvent)
 pub ferros_controller::Response::Memory(alloc::vec::Vec<u8>)
 pub ferros_controller::Response::MemoryRegions(alloc::vec::Vec<ferros_core::types::process::MemoryRegion>)
@@ -391,6 +397,7 @@ pub fn ferros_controller::Requester::delete_watchpoint(&self, ferros_core::sessi
 pub fn ferros_controller::Requester::detach(&self) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::detach_with(&self, ferros_core::backend::types::DetachMode) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::disable_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::disassemble(&self, ferros_core::types::address::Address, usize) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::session::disassemble::DisassembledInstruction>>
 pub fn ferros_controller::Requester::edit_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_core::session::location::BreakpointLocation>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
 pub fn ferros_controller::Requester::edit_conditional_breakpoints(&self, alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpointId>, alloc::vec::Vec<ferros_controller::BreakpointSpec>) -> ferros_core::error::Result<ferros_controller::BreakpointEdits>
 pub fn ferros_controller::Requester::enable_breakpoint(&self, ferros_core::session::breakpoints::LogicalBreakpointId) -> ferros_core::error::Result<()>

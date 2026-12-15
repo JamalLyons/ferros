@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// A unique directory containing fixture gates and acknowledgements.
+#[derive(Debug)]
 pub struct ControlDir(PathBuf);
 
 impl Default for ControlDir

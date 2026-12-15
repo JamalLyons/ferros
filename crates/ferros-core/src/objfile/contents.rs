@@ -297,7 +297,9 @@ impl std::fmt::Debug for DebugInfoRetry
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
     {
-        f.debug_struct("DebugInfoRetry").field("inputs", &self.inputs).finish_non_exhaustive()
+        f.debug_struct("DebugInfoRetry")
+            .field("inputs", &self.inputs)
+            .finish_non_exhaustive()
     }
 }
 

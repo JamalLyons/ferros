@@ -2,6 +2,11 @@
 //! port rights of exception messages are released, detaching restores the target's
 //! exception ports, and a failed exception reply or task suspend is reported without
 //! ending stop reporting.
+
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
 #![cfg(target_os = "macos")]
 
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};

@@ -1,5 +1,7 @@
 //! Integration test fixtures and harness helpers for Ferros.
 
+#![warn(missing_debug_implementations)]
+
 pub mod arm64;
 pub mod control;
 #[cfg(target_os = "macos")]

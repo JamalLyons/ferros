@@ -9,6 +9,11 @@
 //! whole IPC space and would see the ports of tests in other modules. `tests/images.rs`
 //! does too: it clears and counts `ferros-macos`'s process-wide mapped UUID cache.
 
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
+
 mod backtrace;
 mod breakpoints;
 mod cli;
@@ -35,6 +40,7 @@ mod live_breakpoints;
 mod macos_crate;
 mod memory_reads;
 mod no_debug_info;
+mod non_ascii_input;
 mod non_local_exits;
 mod panics;
 mod process_group;

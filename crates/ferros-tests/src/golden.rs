@@ -110,24 +110,24 @@ pub fn normalize_ids_and_hex(text: &str) -> String
     let mut rest = text;
     while !rest.is_empty() {
         if let Some(after) = rest.strip_prefix("0x") {
-            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_hexdigit()).len();
-            if digits > 0 {
+            let tail = after.trim_start_matches(|c: char| c.is_ascii_hexdigit());
+            if tail.len() < after.len() {
                 out.push_str("0x<hex>");
-                rest = &after[digits..];
+                rest = tail;
                 continue;
             }
         }
-        if let Some((word, placeholder)) = PLACEHOLDERS
+        if let Some((word, placeholder, after)) = PLACEHOLDERS
             .iter()
             .copied()
-            .find(|(word, _)| rest.starts_with(word) && !ends_in_word(&out))
+            .find_map(|(word, placeholder)| Some((word, placeholder, rest.strip_prefix(word)?)))
+            .filter(|_| !ends_in_word(&out))
         {
-            let after = &rest[word.len()..];
-            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            if digits > 0 {
+            let tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
+            if tail.len() < after.len() {
                 out.push_str(word);
                 out.push_str(placeholder);
-                rest = &after[digits..];
+                rest = tail;
                 continue;
             }
         }
@@ -165,13 +165,16 @@ pub fn normalize_json(text: &str) -> String
     let mut out = String::with_capacity(hex_normalized.len());
     let mut rest = hex_normalized.as_str();
     while !rest.is_empty() {
-        if let Some((prefix, placeholder)) = JSON_PLACEHOLDERS.iter().copied().find(|(p, _)| rest.starts_with(p)) {
-            let after = &rest[prefix.len()..];
-            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            if digits > 0 {
+        if let Some((prefix, placeholder, after)) = JSON_PLACEHOLDERS
+            .iter()
+            .copied()
+            .find_map(|(prefix, placeholder)| Some((prefix, placeholder, rest.strip_prefix(prefix)?)))
+        {
+            let tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
+            if tail.len() < after.len() {
                 out.push_str(prefix);
                 out.push_str(placeholder);
-                rest = &after[digits..];
+                rest = tail;
                 continue;
             }
         }

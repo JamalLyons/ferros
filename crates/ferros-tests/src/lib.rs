@@ -11,6 +11,7 @@ pub mod fixture;
 pub mod golden;
 #[cfg(target_os = "macos")]
 pub mod harness;
+pub mod host_policy;
 pub mod scratch;
 #[cfg(target_os = "macos")]
 mod staging;

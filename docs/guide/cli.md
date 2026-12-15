@@ -25,6 +25,8 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 | `ferros find-logs` | Print the directory that holds the Ferros log files |
 <!-- END GENERATED: cli-subcommands -->
 
+`ferros tui` takes no program or pid: it opens a dialog to type a program to launch (with arguments, working directory, environment and a list of recent launches) or to pick a running process to attach to, then the terminal UI. See [Pick a target](/docs/tui/#pick-a-target-ferros-tui).
+
 `ferros --version` prints the version and `ferros --help` prints usage.
 
 ### Global options
@@ -225,6 +227,22 @@ These are the commands you type at the `(ferros)` prompt or put in a batch file,
 | `globals` |  | list the main executable's statics and their values |
 <!-- END GENERATED: repl-commands -->
 
+### Disassembly
+
+`disassemble` (`dis`) decodes instructions: at the selected frame's pc with no argument, at an address (`dis 0x100000bf4`), or at a function's entry (`dis my_app::level_b`, any name or path `break` takes). A count after it sets how many (default 16, at most 4096); `dis pc 32` gives a count at the pc. Each instruction is `<address> <symbol+offset>: <mnemonic> <operands>`, `=>` marks the selected frame's pc, and a `file:line` line comes before each run of instructions from one source line. A breakpoint's trap is hidden: the original instruction is shown.
+
+```text
+(ferros) dis 4
+src/main.rs:12
+=> 0x100000bf4 <my_app::level_b+8>: mov x0, x19
+   0x100000bf8 <my_app::level_b+12>: bl 0x100000c40
+src/main.rs:13
+   0x100000bfc <my_app::level_b+16>: add x0, x0, #1
+   0x100000c00 <my_app::level_b+20>: ldp x29, x30, [sp, #16]
+```
+
+Alternate `stepi` and `dis` to follow code one instruction at a time; the [terminal UI](/docs/tui/#disassembly) shows the same listing in its Source pane, where `i` steps it. With `--json` and `ferros rpc` the reply is a `disassembly` object, and the request can take structured fields (see [JSON-RPC 2.0](#json-rpc-20-ferros-rpc)).
+
 ## Not available
 
-These are common in other debuggers and do not exist in Ferros yet: `expr`, `watch`, hardware breakpoints, a startup file such as `.ferrosrc`, user-defined command aliases, and `ferros run` or `ferros test` Cargo wrappers.
+These are common in other debuggers and do not exist in Ferros yet: `expr`, hardware breakpoints, a startup file such as `.ferrosrc`, user-defined command aliases, and `ferros run` or `ferros test` Cargo wrappers.

@@ -486,7 +486,7 @@ impl LockPrinter<'_>
             return None;
         }
         let address = Address::new(address);
-        let bytes = formatter.read_memory(address, size as usize).ok()?;
+        let bytes = formatter.read_memory(address, usize::try_from(size).ok()?).ok()?;
         Some(
             match runtime.system_mutex_state(address, &bytes)? {
                 LockState::Unlocked => "unlocked",
@@ -719,7 +719,13 @@ impl QueueNodeLayout
         }
         if let Some(ty) = types.type_named(QUEUE_NODE_NAME) {
             let size = types.get(ty)?.size?;
-            return (size <= MAX_QUEUE_NODE_BYTES).then_some(Self::Dwarf { ty, size: size as usize });
+            if size > MAX_QUEUE_NODE_BYTES {
+                return None;
+            }
+            return Some(Self::Dwarf {
+                ty,
+                size: usize::try_from(size).ok()?,
+            });
         }
 
         // Distribution builds can omit private std DWARF. The known 64-bit

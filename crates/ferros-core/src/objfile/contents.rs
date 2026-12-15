@@ -293,6 +293,16 @@ pub struct DebugInfoRetry
     read: Arc<dyn Fn() -> crate::Result<DebugSections> + Send + Sync>,
 }
 
+impl std::fmt::Debug for DebugInfoRetry
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("DebugInfoRetry")
+            .field("inputs", &self.inputs)
+            .finish_non_exhaustive()
+    }
+}
+
 impl DebugInfoRetry
 {
     /// Save the operation and stamps of any companion paths derived from the opened

@@ -736,8 +736,11 @@ fn normalize(name: &str) -> Option<Vec<String>>
             }
             if at == 0 {
                 // `<Type>` or `<Type as Trait>`: match through the self type.
-                let inner = &segment[1..segment.len() - 1];
-                let self_type = find_top(inner, " as ").map_or(inner, |split| &inner[..split]);
+                let inner = segment.get(1..segment.len() - 1)?;
+                let self_type = match find_top(inner, " as ") {
+                    Some(split) => inner.get(..split)?,
+                    None => inner,
+                };
                 path.extend(normalize_type(self_type)?);
             }
             // Elsewhere, a `<...>` segment is a turbofish generic argument list: dropped.
@@ -790,7 +793,7 @@ fn split_top(name: &str) -> Option<Vec<&str>>
             b'>' if at > 0 && bytes[at - 1] == b'-' => {}
             b'>' | b')' | b']' => depth = depth.checked_sub(1)?,
             b':' if depth == 0 && bytes.get(at + 1) == Some(&b':') => {
-                parts.push(&name[start..at]);
+                parts.push(name.get(start..at)?);
                 at += 2;
                 start = at;
                 continue;
@@ -799,10 +802,11 @@ fn split_top(name: &str) -> Option<Vec<&str>>
         }
         at += 1;
     }
-    (depth == 0).then(|| {
-        parts.push(&name[start..]);
-        parts
-    })
+    if depth != 0 {
+        return None;
+    }
+    parts.push(name.get(start..)?);
+    Some(parts)
 }
 
 /// Byte index of the bracket closing the one that opens `text`.

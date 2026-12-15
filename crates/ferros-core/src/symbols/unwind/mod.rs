@@ -193,6 +193,16 @@ pub struct StackUnwinder<'a, M>
     function_starts: Option<&'a HashMap<Address, Address>>,
 }
 
+impl<M> std::fmt::Debug for StackUnwinder<'_, M>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("StackUnwinder")
+            .field("function_starts", &self.function_starts.map(HashMap::len))
+            .finish_non_exhaustive()
+    }
+}
+
 /// The runtime of an unwinder that was given none.
 static NO_RUNTIME: NoRuntime = NoRuntime;
 
@@ -602,6 +612,7 @@ fn read_register_value(architecture: Architecture, regs: &Registers, register: R
     }
 }
 
+#[allow(clippy::cast_possible_truncation, reason = "the arm64 link register index is 30")]
 fn return_register(architecture: Architecture) -> Register
 {
     match architecture {

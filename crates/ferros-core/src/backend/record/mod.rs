@@ -101,6 +101,20 @@ pub struct RecordingBackend<B>
     sink: Mutex<TraceSink>,
 }
 
+impl<B: std::fmt::Debug> std::fmt::Debug for RecordingBackend<B>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        // The sink holds a writer and its buffer: show only where it is.
+        let sink = self.sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        f.debug_struct("RecordingBackend")
+            .field("inner", &self.inner)
+            .field("records_written", &sink.seq)
+            .field("write_error", &sink.write_error)
+            .finish()
+    }
+}
+
 impl<B: Backend> RecordingBackend<B>
 {
     /// Wrap `inner` and write the JSONL trace header to `writer`.
@@ -649,9 +663,7 @@ mod tests
     #[test]
     fn new_fails_when_header_cannot_be_written()
     {
-        let err = RecordingBackend::new(MockBackend::new(), FailingWriter)
-            .err()
-            .expect("header write must fail");
+        let err = RecordingBackend::new(MockBackend::new(), FailingWriter).expect_err("header write must fail");
         assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
     }
 

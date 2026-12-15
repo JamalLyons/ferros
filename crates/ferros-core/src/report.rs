@@ -391,9 +391,8 @@ pub fn redact_home(text: &str, home: Option<&Path>) -> String
 
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(pos) = rest.find(trimmed) {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos + trimmed.len()..];
+    while let Some((before, after)) = rest.split_once(trimmed) {
+        out.push_str(before);
         let boundary = after.is_empty()
             || matches!(
                 after.as_bytes()[0],

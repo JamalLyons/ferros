@@ -288,7 +288,7 @@ impl TypeTable
             .iter()
             .enumerate()
             .map(|(at, ty)| {
-                let id = TypeId((base + at) as u32);
+                let id = TypeId(u32::try_from(base + at).expect("fewer than 2^32 types"));
                 let params = match &ty.kind {
                     TypeKind::Enum(value) if value.template_params.is_empty() => {
                         Some(variant_template_params(&lookup, &value.variants))
@@ -902,6 +902,7 @@ mod tests
     }
 
     #[test]
+    #[allow(clippy::cast_possible_truncation, reason = "these DWARF constants fit one byte")]
     fn overflowing_unit_refs_make_types_unreadable()
     {
         // A 32-bit DWARF v4 unit can still use an eight-byte unit-relative reference.

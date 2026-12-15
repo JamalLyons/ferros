@@ -284,7 +284,10 @@ impl Slot
     fn read_word(self, base: Address, formatter: &mut ValueFormatter<'_>) -> Result<u64, String>
     {
         let bytes = formatter
-            .read_memory(self.at(base)?.address, self.size as usize)
+            .read_memory(
+                self.at(base)?.address,
+                usize::try_from(self.size).map_err(|_| "map word too large".to_owned())?,
+            )
             .map_err(|err| err.to_string())?;
         word(&bytes, formatter.endian()).ok_or_else(|| "invalid map word".to_owned())
     }
@@ -442,7 +445,9 @@ impl HashTable
         while offset < scan_len {
             let size = (scan_len - offset).min(chunk);
             let address = self.control.checked_add(offset).ok_or("hash control address overflows")?;
-            let controls = formatter.read_memory(address, size as usize).map_err(|err| err.to_string())?;
+            let controls = formatter
+                .read_memory(address, usize::try_from(size).map_err(|_| "hash control chunk too large")?)
+                .map_err(|err| err.to_string())?;
             for (index, tag) in controls.into_iter().enumerate() {
                 if tag & 0x80 == 0 && visitor(offset + index as u64, formatter)? {
                     return Ok(true);

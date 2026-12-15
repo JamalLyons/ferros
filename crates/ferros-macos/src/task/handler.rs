@@ -98,6 +98,8 @@ impl MacOSBackend
         self.memory_cache.clear();
         self.mapped_uuids.clear();
         self.peeked.clear();
+        self.last_step = None;
+        self.last_resume = None;
 
         if let Err(err) = self.start_exception_handler() {
             let _ = self.stop_exception_handler(true);

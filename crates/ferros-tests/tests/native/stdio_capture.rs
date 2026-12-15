@@ -31,8 +31,19 @@ struct Slow(Box<dyn Read + Send>);
 const SLOW_READ: usize = 4096;
 
 /// Pause before each [`Slow`] read. A full pipe (64 KiB) then takes about 160 ms to
-/// drain, well inside the controller's one-second drain timeout.
+/// drain on an idle machine.
 const SLOW_PAUSE: Duration = Duration::from_millis(10);
+
+/// Options for a controller with [`Slow`] readers: the drain and settle bound is
+/// [`TIMEOUT`], not the default one second. Under full-suite load the throttled readers
+/// can take longer than a second to empty a full pipe (issue #1009: 192,512 of 200,001
+/// bytes arrived before `Stopped`, the rest after the one-second settle gave up). These
+/// tests check the order, not the speed; a settle that never ends still fails, as no
+/// stop within [`TIMEOUT`].
+fn slow_options() -> ControllerOptions
+{
+    ControllerOptions::default().output_drain_timeout(TIMEOUT)
+}
 
 impl Read for Slow
 {
@@ -99,7 +110,7 @@ fn output_events_carry_both_streams_and_precede_the_exit()
         let tag = t.tag();
         let controller = Controller::spawn_capturing(
             ferros_macos::new_session().expect("session"),
-            ControllerOptions::default(),
+            slow_options(),
             Box::new(SlowCapture(PipeCapture::new())),
         )
         .expect("spawn");
@@ -159,7 +170,7 @@ fn output_written_before_a_stop_precedes_stopped()
         let tag = t.tag();
         let controller = Controller::spawn_capturing(
             ferros_macos::new_session().expect("session"),
-            ControllerOptions::default(),
+            slow_options(),
             Box::new(SlowCapture(PipeCapture::new())),
         )
         .expect("spawn");

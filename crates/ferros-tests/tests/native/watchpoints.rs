@@ -225,3 +225,49 @@ fn repl_watch_reports_the_old_and_new_value()
         assert_eq!((hit["old"].as_str(), hit["new"].as_str()), (Some("1"), Some("2")), "{stop}");
     });
 }
+
+/// Continues from a breakpoint while a watchpoint is set (#1009). Each continue steps over
+/// the breakpoint, then lets the program run; with the watchpoint's debug state in use,
+/// XNU sometimes raised that completed step again as soon as the program ran, and the
+/// continue stopped as a `SingleStep` on the line it left. Many iterations make the
+/// intermittent repeat all but certain without the backend's handling of it.
+#[test]
+fn continuing_from_a_breakpoint_with_a_watchpoint_set_never_stops_as_a_step()
+{
+    /// Continues checked; without the fix, one of them stopped as a step in every run tried.
+    const CONTINUES: usize = 300;
+    harness::run_with_timeout(Duration::from_secs(90), |t| {
+        let fixture = fixture!("loop_counter");
+        let tag = t.tag();
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
+        controller
+            .start(Target::Launch(
+                LaunchSpec::new(fixture.path()).arg("100000").arg(tag.as_str()),
+            ))
+            .expect("launch");
+        controller
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "loop_counter.rs".into(),
+                line: fixture.marker_line("loop_progress"),
+            })
+            .expect("breakpoint");
+        let event = resume(&controller);
+        assert!(
+            matches!(event, ControllerEvent::Stopped(StopEvent::Breakpoint { .. })),
+            "expected a breakpoint stop, got {event:?}"
+        );
+        // `count` is never written: the watchpoint never stops, it only keeps the thread's
+        // debug state in use.
+        controller
+            .set_watchpoint(Path::parse("count").expect("path"), WatchAccess::Write)
+            .expect("watch count");
+        for iteration in 0..CONTINUES {
+            let event = resume(&controller);
+            assert!(
+                matches!(event, ControllerEvent::Stopped(StopEvent::Breakpoint { .. })),
+                "continue {iteration}: expected the breakpoint, got {event:?}"
+            );
+        }
+    });
+}

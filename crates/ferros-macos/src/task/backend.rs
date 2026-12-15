@@ -213,6 +213,10 @@ impl Backend for MacOSBackend
     /// does not change), and later calls report later stops as usual.
     ///
     /// The kqueue watcher publishes terminal events after waitpid has collected status.
+    ///
+    /// A completed step the kernel raises again is not returned (see
+    /// `is_repeated_step`): the last resume is started again after a short pause and the
+    /// wait goes on, at most `MAX_REPEATED_STEPS` times per call.
     fn wait(&mut self, timeout: Option<Duration>) -> BackendResult<Option<StopEvent>>
     {
         if self.state == BackendState::NoProcess {
@@ -220,6 +224,7 @@ impl Backend for MacOSBackend
         }
         // A timeout too long to add to now (`Duration::MAX`) is no limit: block.
         let deadline = timeout.and_then(|duration| Instant::now().checked_add(duration));
+        let mut repeats = 0;
         loop {
             let queued = self.try_next_event();
             let shared = lock_shared(&self.exception_state);
@@ -256,7 +261,16 @@ impl Backend for MacOSBackend
                 // A terminal event takes precedence over stale stops and reply failures
                 // from dead threads, even if those reached the channel first.
                 Ok(_) if dead || crate::lifecycle::task_is_dead(self.task) => continue,
-                Ok(Ok(event)) => return Ok(Some(self.deliver(event))),
+                Ok(Ok(event)) => {
+                    let repeated = repeats < MAX_REPEATED_STEPS && self.is_repeated_step(&event);
+                    let event = self.deliver(event);
+                    if repeated && self.resume_past_repeated_step(REPEATED_STEP_PAUSE * (1 << repeats)) {
+                        repeats += 1;
+                        continue;
+                    }
+                    self.note_step(&event);
+                    return Ok(Some(event));
+                }
                 Ok(Err(err)) => return Err(err),
                 Err(mpsc::RecvTimeoutError::Timeout) => return Ok(None),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -544,6 +558,7 @@ impl Backend for MacOSBackend
             }
         }
         self.state = BackendState::Running;
+        self.last_resume = Some(request.clone());
         info!("Resumed process {}", self.pid);
         Ok(())
     }

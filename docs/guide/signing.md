@@ -68,8 +68,8 @@ ferros launch --resign /Applications/Ghostty.app
 ```
 
 - The original is only read, never changed. Ferros prints `note: debugging a re-signed copy of <program>: <copy>` on stderr, and the program sees the copy's path as its own.
-- Copies live in `ferros-resign` under the per-user temporary directory (`FERROS_RESIGN_DIR` overrides it), one per program path and version: launching an unchanged program again reuses its copy, and a rebuilt one gets a new copy. Ferros does not delete old copies; remove the directory when you like.
-- A `<program>.dSYM` next to the program is copied too, so the copy keeps its debug information.
+- Copies live in `ferros-resign` under the per-user temporary directory (`FERROS_RESIGN_DIR` overrides it), one per program path and version: launching an unchanged program again reuses its copy, and a rebuilt one gets a new copy. For an app bundle only the main executable counts, so after updating just a bundle's frameworks or resources, remove its copy to get a fresh one. Ferros does not delete old copies; remove the directory when you like.
+- For a plain executable, a `<program>.dSYM` next to it is copied too, so the copy keeps its debug information. A bundle's dSYM is not copied.
 - An app bundle (`X.app`, or the executable in its `Contents/MacOS`) is copied whole, so the copy still finds its frameworks and resources. Only the bundle's main executable is re-signed; helper programs it starts keep their own signatures and still refuse debuggers.
 - The copy has none of the original's other entitlements and no Hardened Runtime. Library validation is off in the copy, so libraries signed by the original's team still load. A program that depends on a restricted entitlement (an app group, a keychain group, an Apple-private one) may lose that capability or refuse to start.
 - A running process cannot be re-signed. To debug a `[system protected]` program, launch a copy of it; the running original stays out of reach.

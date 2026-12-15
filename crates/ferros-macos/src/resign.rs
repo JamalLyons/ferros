@@ -8,8 +8,10 @@
 //! that, so [`resigned_copy`] makes a copy that the kernel does let a debugger control:
 //!
 //! 1. The program is copied into a cache directory (see [`default_cache_directory`]); the
-//!    original is only read. A `<program>.dSYM` next to it is copied too, so the copy keeps
-//!    its debug information (code signing does not change the image's UUID).
+//!    original is only read. For a plain executable, a `<program>.dSYM` next to it is copied
+//!    too, so the copy keeps its debug information (code signing does not change the image's
+//!    UUID). A bundle's dSYM is not copied; its DWARF comes from the UUID-keyed cache or
+//!    `dsymutil` as for any image without a companion.
 //! 2. The copy loses any `com.apple.quarantine` attribute and is ad-hoc signed with only
 //!    `com.apple.security.get-task-allow` (`codesign --force --sign - --entitlements`). The
 //!    new signature has no Hardened Runtime flag, so library validation is off too, and none
@@ -26,7 +28,9 @@
 //!
 //! The cache is keyed by the program's canonical path and file identity (device, inode,
 //! size, modification time), so a second launch of an unchanged program reuses its copy and
-//! a rebuilt program gets a new one. A copy is published by renaming a fully prepared
+//! a rebuilt program gets a new one. For a bundle only the main executable's identity counts:
+//! a bundle whose frameworks or resources changed while its main executable did not reuses
+//! the older copy until the cache entry is removed. A copy is published by renaming a fully prepared
 //! staging directory, so concurrent callers never see a half-signed copy. Old copies are not
 //! removed; the cache lives under the per-user temporary directory by default.
 
@@ -144,12 +148,18 @@ pub fn resigned_copy(program: &Path, cache_directory: &Path) -> io::Result<PathB
         return Err(error);
     }
     if let Err(error) = fs::rename(&staging, &published) {
-        let _ = fs::remove_dir_all(&staging);
-        // Another caller published the same copy first, or an unfinished directory from an
-        // older run is in the way: replace that one.
-        if !published.join(COMPLETE).is_file() {
+        if published.join(COMPLETE).is_file() {
+            // Another caller published the same copy first.
+            let _ = fs::remove_dir_all(&staging);
+        } else {
+            // An unfinished directory from a killed run is in the way: replace it.
             let _ = fs::remove_dir_all(&published);
-            return Err(with_path(&published, error));
+            let retried = fs::rename(&staging, &published);
+            if retried.is_err() && !published.join(COMPLETE).is_file() {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(with_path(&published, error));
+            }
+            let _ = fs::remove_dir_all(&staging);
         }
     }
     Ok(copy)
@@ -435,6 +445,29 @@ mod tests
         let error = locate(&dir).expect_err("a plain directory");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(error.to_string().contains("not an executable or an app bundle"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// An unfinished cache entry a killed run left behind is replaced, not reported.
+    #[test]
+    fn an_unfinished_cache_entry_is_replaced()
+    {
+        let dir = scratch("unfinished");
+        let program = dir.join("true");
+        fs::copy("/usr/bin/true", &program).expect("copy /usr/bin/true");
+        let cache = dir.join("cache");
+        let key = cache_key(&program, &fs::metadata(&program).expect("metadata"));
+        let leftover = cache.join(&key);
+        fs::create_dir_all(&leftover).expect("leftover entry");
+        fs::write(leftover.join("junk"), "").expect("junk");
+
+        let copy = resigned_copy(&program, &cache).expect("re-signed copy");
+        assert_eq!(copy, leftover.join("true"));
+        assert!(copy.is_file());
+        assert!(leftover.join(COMPLETE).is_file());
+        assert!(!leftover.join("junk").exists());
+        // A second call reuses the published entry.
+        assert_eq!(resigned_copy(&program, &cache).expect("reuse"), copy);
         let _ = fs::remove_dir_all(&dir);
     }
 

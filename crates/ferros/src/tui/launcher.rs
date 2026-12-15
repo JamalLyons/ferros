@@ -17,9 +17,9 @@
 //! error is shown inline and the dialog stays open so the user can fix the input or pick
 //! another target.
 //!
-//! Submodules: `attach` (process scoring and the re-signed launch offer), `complete` (path completion and shell-word parsing), `field` (single-line
-//! text editor and viewport helpers), `recent` (persisted recent launches), `render`
-//! (ratatui drawing).
+//! Submodules: `attach` (process scoring and the re-signed launch offer), `complete` (path
+//! completion and shell-word parsing), `field` (single-line text editor and viewport
+//! helpers), `recent` (persisted recent launches), `render` (ratatui drawing).
 
 mod attach;
 mod complete;

@@ -302,22 +302,25 @@ impl Session
         }
         self.carry_last_signal();
         self.interrupt_requested = false;
-        if let Some(event) = self.backend_wait(Some(std::time::Duration::ZERO))? {
+        while let Some(event) = self.backend_wait(Some(std::time::Duration::ZERO))? {
             // The session is stopped, so a queued single-step completion of this thread
-            // (an interrupted step's late completion) or a breakpoint stop of a private
-            // trap, of any thread (see `stale_trap`), belongs to no request once the
-            // trap is gone. Drop it and start the step, whose resume drains the rest
-            // (`run_line_to`, `step_instruction`). Anything else is reported first.
+            // (an interrupted step's late completion), a breakpoint stop of a private
+            // trap, of any thread (see `stale_trap`), or a breakpoint hit whose
+            // conditions do not stop (or an internal image-load hook) belongs to no
+            // reportable stop. Drop or swallow it and keep draining so the step still
+            // runs instead of deferring a false-condition hit that `wait` would
+            // auto-resume without a `LinePlan` (#926). Anything else is reported first.
             let stale_step = event == (StopEvent::SingleStep { thread });
-            if !stale_step && !self.stale_trap(None, &event)? {
-                tracing::debug!(?event, "retaining a queued stop instead of stepping");
-                self.deferred = Some(event);
-                self.state = SessionState::Running;
-                self.last_stop = None;
-                self.reset_selected_frame();
-                self.invalidate_stack_cache();
-                return Ok(());
+            if stale_step || self.stale_trap(None, &event)? || self.swallow_queued_breakpoint(&event)? {
+                continue;
             }
+            tracing::debug!(?event, "retaining a queued stop instead of stepping");
+            self.deferred = Some(event);
+            self.state = SessionState::Running;
+            self.last_stop = None;
+            self.reset_selected_frame();
+            self.invalidate_stack_cache();
+            return Ok(());
         }
         self.retry_line_cleanup()?;
         self.retry_handler_cleanup()?;
@@ -498,6 +501,9 @@ impl Session
             // (#142). `pending_event` drops it, as for `resume`, and anything else is
             // deferred.
             if let Some(event) = self.pending_event()? {
+                if self.swallow_queued_breakpoint(&event)? {
+                    continue;
+                }
                 tracing::debug!(?event, "retaining a queued stop instead of running to the return");
                 self.deferred = Some(event);
                 break;
@@ -538,6 +544,9 @@ impl Session
                     self.note_refusal_cleanup(released);
                     match self.refusal()? {
                         Refusal::Stop(event) => {
+                            if self.swallow_queued_breakpoint(&event)? {
+                                continue;
+                            }
                             self.deferred = Some(event);
                             break;
                         }
@@ -906,6 +915,14 @@ impl Session
             }
         } else if self.stale_trap(Some(plan.thread), &event)? {
             // The thread has not executed the instruction at the old trap's address yet.
+            self.advance_line(plan)?;
+            return Ok(None);
+        } else if self.swallow_queued_breakpoint(&event)? {
+            if self.interrupt_requested {
+                return Ok(Some(StopEvent::Interrupted {
+                    thread: event.thread().or(Some(plan.thread)),
+                }));
+            }
             self.advance_line(plan)?;
             return Ok(None);
         } else if event != (StopEvent::SingleStep { thread: plan.thread }) {

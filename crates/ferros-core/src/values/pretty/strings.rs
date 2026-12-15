@@ -384,7 +384,13 @@ fn format_bytes(address: Address, len: u64, formatter: &mut ValueFormatter<'_>) 
     let mut chunks = bytes.utf8_chunks().peekable();
     while let Some(chunk) = chunks.next() {
         let valid = format!("{:?}", chunk.valid());
-        text.push_str(&valid[1..valid.len() - 1]);
+        // `{:?}` of a `str` is the text between two `"`.
+        text.push_str(
+            valid
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .unwrap_or(&valid),
+        );
         let invalid = chunk.invalid();
         // A character the preview limit cuts short is not an invalid byte.
         let cut_short = truncated

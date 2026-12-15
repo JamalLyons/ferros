@@ -56,6 +56,10 @@ fn software(address: u64) -> Address
     Address::new(address)
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "fake memory: each byte is its offset's low byte"
+)]
 fn original(address: u64) -> Vec<u8>
 {
     (address - CODE..address - CODE + 4).map(|b| b as u8).collect()

@@ -733,8 +733,9 @@ fn format_base(encoding: BaseEncoding, name: &str, endian: RunTimeEndian, bytes:
         }
         BaseEncoding::Unsigned | BaseEncoding::UnsignedChar => bits.to_string(),
         BaseEncoding::Float => match bytes.len() {
-            4 => format!("{:?}", f32::from_bits(bits as u32)),
-            8 => format!("{:?}", f64::from_bits(bits as u64)),
+            // `bits` holds exactly `bytes.len()` bytes, so each conversion succeeds.
+            4 => u32::try_from(bits).map_or_else(|_| format_raw(Ok(bytes)), |bits| format!("{:?}", f32::from_bits(bits))),
+            8 => u64::try_from(bits).map_or_else(|_| format_raw(Ok(bytes)), |bits| format!("{:?}", f64::from_bits(bits))),
             _ => format_raw(Ok(bytes)),
         },
         BaseEncoding::Boolean => match bits {

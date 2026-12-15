@@ -216,6 +216,10 @@ impl<'a, M: MemoryAccess> StackUnwinder<'a, M>
                 && slot >= cursor.regs.sp.value()
                 && let Ok(value) = self.memory.read_u64(Address::new(slot))
             {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "trailing_zeros of a nonzero 32-bit mask is below 32"
+                )]
                 self.set_register_value(&mut step.next, Register(register as u16), value);
                 step.known |= bit;
             }

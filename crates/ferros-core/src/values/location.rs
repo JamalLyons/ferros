@@ -485,7 +485,7 @@ pub(super) fn value_size(size: Option<u64>) -> EvalResult<usize>
     if size > MAX_VALUE_BYTES as u64 {
         return Err(Unavailable::TooLarge);
     }
-    Ok(size as usize)
+    usize::try_from(size).map_err(|_| Unavailable::TooLarge)
 }
 
 /// gimli 0.32 multiplies a `DW_OP_piece` byte count by eight before checking it.
@@ -591,6 +591,10 @@ pub(super) mod tests
     }
 
     #[test]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "fake memory: each byte is its address's low byte"
+    )]
     fn evaluates_frame_base_cfa_and_register_relative_addresses()
     {
         let endian = RunTimeEndian::Little;

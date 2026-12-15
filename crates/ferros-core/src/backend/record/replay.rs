@@ -341,7 +341,10 @@ impl ReplayState
     fn malformed(&mut self, actual: BackendCall, detail: String) -> BackendError
     {
         let seq = (self.next as u64).saturating_sub(1);
-        let expected = self.records.get(seq as usize).map(|record| CallSummary(record.call.clone()));
+        let expected = self
+            .records
+            .get(self.next.saturating_sub(1))
+            .map(|record| CallSummary(record.call.clone()));
         self.diverge(ReplayDivergence {
             seq,
             actual: CallSummary(actual),

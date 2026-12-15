@@ -612,6 +612,7 @@ fn read_register_value(architecture: Architecture, regs: &Registers, register: R
     }
 }
 
+#[allow(clippy::cast_possible_truncation, reason = "the arm64 link register index is 30")]
 fn return_register(architecture: Architecture) -> Register
 {
     match architecture {

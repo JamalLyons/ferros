@@ -382,16 +382,18 @@ impl LineIndex
         let absolute = query.starts_with('/');
         let mut candidates = BTreeSet::new();
         for (file, path) in self.files.iter().enumerate() {
+            // File indices are `u32`: a file past `u32::MAX` has no index to return.
+            let Ok(index) = u32::try_from(file) else { break };
             if self.lines[file].is_empty() || wanted.is_empty() {
                 continue;
             }
             let have = components(path);
             if absolute && path.starts_with('/') && have == wanted {
                 // An exact absolute match wins over any other suffix match.
-                return Ok(file as u32);
+                return Ok(index);
             }
             if !absolute && have.ends_with(&wanted) {
-                candidates.insert(file as u32);
+                candidates.insert(index);
             }
         }
         // Issue #772: a short suffix (`src/lib.rs`) also matches every dependency's file;

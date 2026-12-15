@@ -96,7 +96,7 @@ fn tokenize(text: &str) -> Result<Vec<(Token<'_>, usize)>, PathError>
     let mut tokens = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
-        let column = text[..start].chars().count() + 1;
+        let column = text.get(..start).unwrap_or_default().chars().count() + 1;
         let token = match ch {
             ch if ch.is_whitespace() => continue,
             '.' => Token::Dot,
@@ -115,18 +115,21 @@ fn tokenize(text: &str) -> Result<Vec<(Token<'_>, usize)>, PathError>
                     None
                 });
                 let end = end.ok_or_else(|| PathError::syntax(format!("unterminated literal at column {column}")))?;
-                Token::Quoted(&text[start..end])
+                Token::Quoted(token_text(text, start..end, column)?)
             }
             ch if ch.is_ascii_digit() => {
                 let end = word_end(text, start);
                 while chars.next_if(|&(next, _)| next < end).is_some() {}
-                Token::Integer(&text[start..end])
+                Token::Integer(token_text(text, start..end, column)?)
             }
-            ch if is_name_start(ch) || matches!(ch, '<' | '{') || (ch == ':' && text[start..].starts_with("::")) => {
+            ch if is_name_start(ch)
+                || matches!(ch, '<' | '{')
+                || (ch == ':' && text.get(start..).is_some_and(|rest| rest.starts_with("::"))) =>
+            {
                 match name_end(text, start) {
                     Some(end) => {
                         while chars.next_if(|&(next, _)| next < end).is_some() {}
-                        Token::Name(&text[start..end])
+                        Token::Name(token_text(text, start..end, column)?)
                     }
                     None => Token::Other(ch),
                 }
@@ -141,6 +144,13 @@ fn tokenize(text: &str) -> Result<Vec<(Token<'_>, usize)>, PathError>
     Ok(tokens)
 }
 
+/// The text of the token at `range`, which the tokenizer found on character boundaries.
+fn token_text(text: &str, range: std::ops::Range<usize>, column: usize) -> Result<&str, PathError>
+{
+    text.get(range)
+        .ok_or_else(|| PathError::syntax(format!("invalid token at column {column}")))
+}
+
 fn is_name_start(ch: char) -> bool
 {
     ch == '_' || ch.is_alphabetic()
@@ -149,7 +159,8 @@ fn is_name_start(ch: char) -> bool
 /// The end of the run of identifier characters at `start`.
 fn word_end(text: &str, start: usize) -> usize
 {
-    text[start..]
+    text.get(start..)
+        .unwrap_or_default()
         .char_indices()
         .find(|&(_, ch)| !(ch.is_alphanumeric() || ch == '_'))
         .map_or(text.len(), |(offset, _)| start + offset)
@@ -167,16 +178,17 @@ fn name_end(text: &str, start: usize) -> Option<usize>
         let (digits, tail) = rest.strip_prefix("{impl#")?.split_once('}')?;
         (!digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit())).then_some(text.len() - tail.len())
     };
-    let mut end = if text[start..].starts_with("::") {
+    let rest = text.get(start..)?;
+    let mut end = if rest.starts_with("::") {
         segment(start + 2)?
-    } else if text[start..].starts_with('<') {
+    } else if rest.starts_with('<') {
         let close = qualifier_end(text, start)?;
-        text[close..].starts_with("::").then_some(())?;
+        text.get(close..)?.starts_with("::").then_some(())?;
         segment(close + 2)?
     } else {
         segment(start)?
     };
-    while text[end..].starts_with("::")
+    while text.get(end..).is_some_and(|rest| rest.starts_with("::"))
         && let Some(next) = segment(end + 2)
     {
         end = next;
@@ -188,11 +200,11 @@ fn name_end(text: &str, start: usize) -> Option<usize>
 fn qualifier_end(text: &str, start: usize) -> Option<usize>
 {
     let mut depth = 0_usize;
-    for (offset, ch) in text[start..].char_indices() {
+    for (offset, ch) in text.get(start..)?.char_indices() {
         match ch {
             '<' => depth += 1,
             // Not the `>` of a return type's `->`, as in `<fn() -> u8 as app::Unit>`.
-            '>' if !text[..start + offset].ends_with('-') => {
+            '>' if !text.get(..start + offset).is_some_and(|before| before.ends_with('-')) => {
                 depth -= 1;
                 if depth == 0 {
                     return Some(start + offset + 1);
@@ -345,15 +357,15 @@ fn parse_index(text: &str, column: usize, negative: bool) -> Result<u128, PathEr
 {
     let invalid = || PathError::syntax(format!("invalid index `{text}` at column {column}"));
     let (radix, digits) = match text.get(..2) {
-        Some("0x") => (16, &text[2..]),
-        Some("0o") => (8, &text[2..]),
-        Some("0b") => (2, &text[2..]),
+        Some("0x") => (16, text.get(2..).ok_or_else(invalid)?),
+        Some("0o") => (8, text.get(2..).ok_or_else(invalid)?),
+        Some("0b") => (2, text.get(2..).ok_or_else(invalid)?),
         _ => (10, text),
     };
     let suffixless = if negative { None } else { digits.strip_suffix("usize") };
     let digits = suffixless.unwrap_or(digits);
     // No digit in any radix is `u` or `i`, so either starts another integer suffix.
-    if let Some(suffix) = digits.find(['u', 'i']).map(|start| &digits[start..]) {
+    if let Some(suffix) = digits.find(['u', 'i']).and_then(|start| digits.get(start..)) {
         return Err(PathError::syntax(format!(
             "invalid index `{text}` at column {column}: an index is a usize, so `{suffix}` is not a valid suffix"
         )));
@@ -375,7 +387,7 @@ fn parse_quoted(text: &str, column: usize) -> Result<IndexLiteral, PathError>
 {
     let invalid = || PathError::syntax(format!("invalid quoted map key at column {column}"));
     let mut value = String::new();
-    let mut chars = text[1..text.len() - 1].chars();
+    let mut chars = text.get(1..text.len() - 1).ok_or_else(invalid)?.chars();
     while let Some(ch) = chars.next() {
         let ch = match ch {
             '\\' => match chars.next() {
@@ -645,5 +657,30 @@ mod tests
         };
         assert_eq!(PathError::at(&path.expr, "out").to_string(), "`(*r).items[4]`: out");
         assert_eq!(PathError::at(base, "missing").to_string(), "`(*r).items`: missing");
+    }
+
+    #[test]
+    fn multibyte_text_next_to_delimiters_is_parsed_or_rejected_without_panicking()
+    {
+        // Every slice in the tokenizer is char-boundary checked: user text with multibyte
+        // characters beside quotes, `::`, `<...>` and digits must come back as Ok or Err.
+        assert_eq!(parsed("é::λ.ü"), "é::λ.ü");
+        assert_eq!(parsed("m[\"日本\"]"), "m[\"日本\"]");
+        assert!(rejected("1é").contains("column"));
+        for text in [
+            "\"é",
+            "'é",
+            "é::",
+            "::é",
+            "<é as λ>::ü",
+            "<é",
+            "v[0xé]",
+            "v[1é]",
+            "v[1uλ]",
+            "m['é']",
+            "λ->é",
+        ] {
+            let _ = Path::parse(text);
+        }
     }
 }

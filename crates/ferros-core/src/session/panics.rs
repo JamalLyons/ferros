@@ -663,8 +663,8 @@ fn classify_panic_payload(demangled: &str) -> Option<PanicPayloadKind>
     }
     let qualifier = demangled.get(1..end)?;
     let separator = find_top(qualifier, " as ")?;
-    let concrete = qualifier[..separator].trim();
-    let trait_path = qualifier[separator + " as ".len()..].trim();
+    let concrete = qualifier.get(..separator)?.trim();
+    let trait_path = qualifier.get(separator + " as ".len()..)?.trim();
     if !trait_path.ends_with("::PanicPayload") && trait_path != "PanicPayload" {
         return None;
     }

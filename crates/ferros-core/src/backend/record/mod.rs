@@ -663,9 +663,7 @@ mod tests
     #[test]
     fn new_fails_when_header_cannot_be_written()
     {
-        let err = RecordingBackend::new(MockBackend::new(), FailingWriter)
-            .err()
-            .expect("header write must fail");
+        let err = RecordingBackend::new(MockBackend::new(), FailingWriter).expect_err("header write must fail");
         assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
     }
 

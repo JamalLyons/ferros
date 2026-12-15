@@ -75,7 +75,7 @@ mod pipe_tests
                     if let Some(fd) = saved {
                         // SAFETY: `fd` is a valid duplicate of the original standard fd.
                         unsafe {
-                            let _ = libc::dup2(*fd, target as libc::c_int);
+                            let _ = libc::dup2(*fd, libc::c_int::try_from(target).expect("standard fd"));
                             let _ = libc::close(*fd);
                         }
                     }
@@ -86,13 +86,19 @@ mod pipe_tests
         let mut saved = [None; 3];
         for (target, slot) in saved.iter_mut().enumerate() {
             // SAFETY: F_DUPFD_CLOEXEC duplicates an open descriptor; EBADF if already closed.
-            let dup = unsafe { libc::fcntl(target as libc::c_int, libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
+            let dup = unsafe {
+                libc::fcntl(
+                    libc::c_int::try_from(target).expect("standard fd"),
+                    libc::F_DUPFD_CLOEXEC,
+                    libc::STDERR_FILENO + 1,
+                )
+            };
             if dup >= 0 {
                 *slot = Some(dup);
             }
             // SAFETY: closing standard fds for the duration of this test.
             unsafe {
-                let _ = libc::close(target as libc::c_int);
+                let _ = libc::close(libc::c_int::try_from(target).expect("standard fd"));
             }
         }
         let _restore = RestoreStdio(saved);

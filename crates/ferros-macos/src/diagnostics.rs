@@ -590,7 +590,7 @@ pub fn thread_count(pid: ProcessId) -> Option<usize>
 {
     // SAFETY: zero is a valid bit pattern for this plain C struct.
     let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_taskinfo>() as c_int;
+    let size = crate::conv::size_of_c_int::<libc::proc_taskinfo>();
     // SAFETY: `info` is writable for `size` bytes and outlives the call.
     let written = unsafe { libc::proc_pidinfo(pid.raw() as c_int, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size) };
     (written == size).then(|| usize::try_from(info.pti_threadnum).unwrap_or(0))
@@ -669,9 +669,22 @@ pub fn read_step_fixture_byte(stream: &std::os::unix::net::UnixStream) -> std::i
             1 => return Ok(byte),
             0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
             code if code == -i64::from(libc::EINTR) => {}
-            code => return Err(std::io::Error::from_raw_os_error((-code) as i32)),
+            code => {
+                return Err(i32::try_from(-code).map_or_else(
+                    |_| std::io::Error::other(format!("read failed with {code}")),
+                    std::io::Error::from_raw_os_error,
+                ));
+            }
         }
     }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+/// The Mach thread port a backend thread id names: the backend's ids are 32-bit port names.
+fn thread_port(thread: ferros_core::ThreadId) -> Result<mach_port_t>
+{
+    mach_port_t::try_from(thread.raw())
+        .map_err(|_| DebuggerError::InvalidArgument(format!("thread {} is not a port name", thread.raw())))
 }
 
 #[cfg(any(test, feature = "test-util"))]
@@ -684,7 +697,8 @@ pub fn single_step_enabled(thread: ferros_core::ThreadId) -> Result<bool>
 {
     #[cfg(target_arch = "aarch64")]
     {
-        crate::registers::single_step_enabled(thread.raw() as mach_port_t)
+        let port = thread_port(thread)?;
+        crate::registers::single_step_enabled(port)
     }
     #[cfg(not(target_arch = "aarch64"))]
     {
@@ -737,16 +751,10 @@ fn thread_basic_state(thread: ferros_core::ThreadId) -> Result<ThreadBasicState>
     const THREAD_BASIC_INFO_COUNT: mach_msg_type_number_t = 10;
     const SUSPEND_COUNT: usize = 8;
     let mut info = [0_i32; THREAD_BASIC_INFO_COUNT as usize];
+    let port = thread_port(thread)?;
     let mut count = THREAD_BASIC_INFO_COUNT;
     // SAFETY: `info` holds exactly THREAD_BASIC_INFO_COUNT integer_t words.
-    let kr = unsafe {
-        ffi::thread_info(
-            thread.raw() as mach_port_t,
-            THREAD_BASIC_INFO,
-            info.as_mut_ptr(),
-            &raw mut count,
-        )
-    };
+    let kr = unsafe { ffi::thread_info(port, THREAD_BASIC_INFO, info.as_mut_ptr(), &raw mut count) };
     if kr != KERN_SUCCESS {
         return Err(DebuggerError::from(MachError::from(kr)));
     }
@@ -912,11 +920,12 @@ pub fn thread_unique_id(thread: ferros_core::ThreadId) -> Result<u64>
     const THREAD_IDENTIFIER_INFO: libc::natural_t = 4;
     const THREAD_IDENTIFIER_INFO_COUNT: mach_msg_type_number_t = 6;
     let mut info = [0_u64; 3];
+    let port = thread_port(thread)?;
     let mut count = THREAD_IDENTIFIER_INFO_COUNT;
     // SAFETY: `info` is 24 bytes, exactly THREAD_IDENTIFIER_INFO_COUNT natural_t words.
     let kr = unsafe {
         ffi::thread_info(
-            thread.raw() as mach_port_t,
+            port,
             THREAD_IDENTIFIER_INFO,
             info.as_mut_ptr().cast::<c_int>(),
             &raw mut count,

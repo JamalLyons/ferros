@@ -56,10 +56,14 @@ impl ferros_macos::terminal::Foreground
 pub fn ferros_macos::terminal::Foreground::give(&mut self, ferros_core::types::process::ProcessId) -> core::io::error::Result<()>
 pub fn ferros_macos::terminal::Foreground::new() -> core::io::error::Result<Self>
 pub fn ferros_macos::terminal::Foreground::take_back(&mut self) -> core::io::error::Result<()>
+impl core::fmt::Debug for ferros_macos::terminal::Foreground
+pub fn ferros_macos::terminal::Foreground::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_macos::terminal::SuspendCatcher
 impl ferros_macos::terminal::SuspendCatcher
 pub fn ferros_macos::terminal::SuspendCatcher::install() -> core::io::error::Result<Self>
 pub fn ferros_macos::terminal::SuspendCatcher::requested(&self) -> bool
+impl core::fmt::Debug for ferros_macos::terminal::SuspendCatcher
+pub fn ferros_macos::terminal::SuspendCatcher::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_macos::terminal::SuspendCatcher
 pub fn ferros_macos::terminal::SuspendCatcher::drop(&mut self)
 pub fn ferros_macos::terminal::suspend_process_group() -> core::io::error::Result<()>
@@ -75,6 +79,8 @@ impl ferros_macos::MacOSBackend
 pub fn ferros_macos::MacOSBackend::has_debugging_permissions(&self) -> ferros_core::error::Result<bool>
 pub fn ferros_macos::MacOSBackend::new() -> ferros_core::error::Result<Self>
 pub fn ferros_macos::MacOSBackend::thread_ports(&self) -> &[libc::unix::bsd::apple::thread_act_t]
+impl core::fmt::Debug for ferros_macos::MacOSBackend
+pub fn ferros_macos::MacOSBackend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_macos::MacOSBackend
 pub fn ferros_macos::MacOSBackend::drop(&mut self)
 impl ferros_core::backend::Backend for ferros_macos::MacOSBackend

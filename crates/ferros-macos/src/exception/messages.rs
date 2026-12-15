@@ -33,7 +33,7 @@ pub(crate) fn wake_loop(exception_port: mach_port_t) -> bool
     }
     let mut wake = mach_msg_header_t {
         msgh_bits: MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0),
-        msgh_size: std::mem::size_of::<mach_msg_header_t>() as mach_msg_size_t,
+        msgh_size: crate::conv::size_of_u32::<mach_msg_header_t>(),
         msgh_remote_port: exception_port,
         msgh_local_port: MACH_PORT_NULL,
         msgh_voucher_port: MACH_PORT_NULL,
@@ -158,7 +158,9 @@ pub(crate) enum ExceptionLoopCommand
 /// Capacity of the arrays passed to `task_get_exception_ports` /
 /// `task_swap_exception_ports` (the kernel has fewer than this many exception types).
 #[cfg(target_os = "macos")]
-pub(super) const EXCEPTION_PORT_SLOTS: usize = 32;
+pub(super) const EXCEPTION_PORT_SLOTS: usize = EXCEPTION_PORT_SLOT_COUNT as usize;
+/// [`EXCEPTION_PORT_SLOTS`] as the Mach count type.
+const EXCEPTION_PORT_SLOT_COUNT: mach_msg_type_number_t = 32;
 
 /// One group of a task's exception ports: the exception types in `mask` share
 /// `handler`, `behavior` and `flavor`. `handler` is a send right owned by whoever
@@ -194,7 +196,7 @@ impl ExceptionPortArrays
             handlers: [MACH_PORT_NULL; EXCEPTION_PORT_SLOTS],
             behaviors: [0; EXCEPTION_PORT_SLOTS],
             flavors: [0; EXCEPTION_PORT_SLOTS],
-            count: EXCEPTION_PORT_SLOTS as mach_msg_type_number_t,
+            count: EXCEPTION_PORT_SLOT_COUNT,
         }
     }
 
@@ -380,7 +382,7 @@ pub(super) fn receive_exception_with_timeout(
             buffer.as_mut_ptr().cast::<mach_msg_header_t>(),
             options,
             0,
-            std::mem::size_of::<ReceiveBuffer>() as mach_msg_size_t,
+            crate::conv::size_of_u32::<ReceiveBuffer>(),
             exception_port,
             timeout,
             MACH_PORT_NULL,
@@ -489,7 +491,7 @@ pub(super) fn send_exception_reply(request: &mach_msg_header_t) -> std::result::
     let mut reply = __Reply__exception_raise_t {
         Head: mach_msg_header_t {
             msgh_bits: MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0),
-            msgh_size: std::mem::size_of::<__Reply__exception_raise_t>() as mach_msg_size_t,
+            msgh_size: crate::conv::size_of_u32::<__Reply__exception_raise_t>(),
             msgh_remote_port: request.msgh_remote_port,
             msgh_local_port: MACH_PORT_NULL,
             msgh_voucher_port: MACH_PORT_NULL,

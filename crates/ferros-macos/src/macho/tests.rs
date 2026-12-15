@@ -223,13 +223,13 @@ fn matching_symbols_reads_string_table_in_one_transfer()
     // Build a Mach-O image with three symbols in __text: `_foo`, `_bar`, `_rust_panic`.
     let (mut header, _, _) = image();
     let mut strings = vec![0u8];
-    let foo_off = strings.len() as u32;
+    let foo_off = u32::try_from(strings.len()).expect("small table");
     strings.extend_from_slice(b"_foo\0");
-    let bar_off = strings.len() as u32;
+    let bar_off = u32::try_from(strings.len()).expect("small table");
     strings.extend_from_slice(b"_bar\0");
-    let panic_off = strings.len() as u32;
+    let panic_off = u32::try_from(strings.len()).expect("small table");
     strings.extend_from_slice(b"_rust_panic\0");
-    let strsize = strings.len() as u32;
+    let strsize = u32::try_from(strings.len()).expect("small table");
     // Patch LC_SYMTAB nsyms (3) and strsize in the header.
     let symtab_offset = 32 + (72 + 80) + 72;
     header[symtab_offset + 12..symtab_offset + 16].copy_from_slice(&3u32.to_le_bytes());
@@ -254,7 +254,7 @@ fn matching_symbols_reads_string_table_in_one_transfer()
             self.reads.push((at, len));
             for (base, bytes) in &self.regions {
                 if at.value() >= *base {
-                    let offset = (at.value() - *base) as usize;
+                    let offset = usize::try_from(at.value() - *base).expect("offset fits");
                     if let Some(slice) = bytes.get(offset..offset + len) {
                         return Ok(slice.to_vec());
                     }

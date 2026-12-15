@@ -85,6 +85,8 @@ pub(crate) fn stop_event_from_exception(
         EXC_BAD_ACCESS => fault(FaultKind::MemoryAccess, "EXC_BAD_ACCESS"),
         EXC_BAD_INSTRUCTION => fault(FaultKind::IllegalInstruction, "EXC_BAD_INSTRUCTION"),
         EXC_ARITHMETIC => fault(FaultKind::Arithmetic, "EXC_ARITHMETIC"),
+        // XNU stores the signal number, a C `int`, in the 64-bit code; narrowing reads it back.
+        #[allow(clippy::cast_possible_truncation, reason = "the code holds a C int signal number")]
         EXC_SOFTWARE if codes[0] == EXC_SOFT_SIGNAL => signal(codes[1] as c_int),
         // Not a held Unix signal: XNU keeps a soft-signal decision only for
         // `EXC_SOFT_SIGNAL`, so a `Signal` here would be one a forwarding resume is

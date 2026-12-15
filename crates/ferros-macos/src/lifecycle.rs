@@ -41,7 +41,7 @@ pub(crate) fn job_control_stop_has_taken_effect(pid: pid_t, task: mach_port_t) -
 {
     // SAFETY: zero is a valid bit pattern for this plain C struct.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let size = crate::conv::size_of_c_int::<libc::proc_bsdinfo>();
     // SAFETY: `info` is writable for `size` bytes and outlives the call.
     let written = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
     if written != size || info.pbi_status != libc::SSTOP {

@@ -242,7 +242,7 @@ fn read_checked_region(task: mach_port_t, addr: Address, len: usize, region: &Re
 /// Uses `vm_write()` to write memory to the target process. The data is copied from
 /// the current process's address space into the target process's address space.
 ///
-/// ## ⚠️ Warning
+/// ## Warning
 ///
 /// Writing to memory can crash the target process or cause undefined behavior.
 /// Only write to writable memory regions (e.g., stack, heap). Writing to code

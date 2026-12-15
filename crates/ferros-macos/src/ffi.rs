@@ -208,7 +208,7 @@ unsafe extern "C" {
     /// This function modifies the CPU register values in a thread. This can be
     /// used to change the program's execution flow (e.g., jump to a different address).
     ///
-    /// ## ⚠️ Warning
+    /// ## Warning
     ///
     /// Modifying thread state can crash the process or cause undefined behavior.
     /// Only do this if you know what you're doing!
@@ -331,7 +331,7 @@ unsafe extern "C" {
     /// This function writes memory to the target process's address space.
     /// The data is copied from the current process's address space.
     ///
-    /// ## ⚠️ Warning
+    /// ## Warning
     ///
     /// Writing to memory can crash the target process or cause undefined behavior.
     /// Only write to writable memory regions (e.g., stack, heap).

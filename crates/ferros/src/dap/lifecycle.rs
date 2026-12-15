@@ -58,6 +58,7 @@ pub(super) fn capabilities() -> Capabilities
         supports_evaluate_for_hovers: true,
         support_suspend_debuggee: true,
         supports_exception_info_request: true,
+        supports_disassemble_request: true,
         exception_breakpoint_filters: vec![ExceptionBreakpointsFilter {
             filter: RUST_PANIC_FILTER.to_owned(),
             label: "Rust panic".to_owned(),

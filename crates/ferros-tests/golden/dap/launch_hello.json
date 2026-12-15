@@ -11,7 +11,7 @@
       "supportsConditionalBreakpoints": true,
       "supportsConfigurationDoneRequest": true,
       "supportsDataBreakpoints": false,
-      "supportsDisassembleRequest": false,
+      "supportsDisassembleRequest": true,
       "supportsEvaluateForHovers": true,
       "supportsExceptionInfoRequest": true,
       "supportsFunctionBreakpoints": true,

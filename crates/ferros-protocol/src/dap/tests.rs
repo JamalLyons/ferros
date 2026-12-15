@@ -228,3 +228,46 @@ fn thread_ids_round_trip_every_u64()
         r#"{"threads":[{"id":259,"name":"thread 259"},{"id":260,"name":"worker"}]}"#,
     );
 }
+
+#[test]
+fn disassemble_arguments_and_rows_use_dap_names()
+{
+    let arguments: DisassembleArguments = serde_json::from_value(json!({
+        "memoryReference": "0x0000000100003f00",
+        "instructionOffset": -4,
+        "instructionCount": 8,
+        "resolveSymbols": true,
+    }))
+    .unwrap();
+    assert_eq!(arguments.memory_reference, "0x0000000100003f00");
+    assert_eq!((arguments.offset, arguments.instruction_offset), (None, Some(-4)));
+    assert_eq!(arguments.instruction_count, 8);
+
+    golden(
+        &DisassembleResponseBody {
+            instructions: vec![
+                DisassembledInstruction {
+                    address: "0x0000000100003f00".into(),
+                    instruction_bytes: Some("fd 7b bf a9".into()),
+                    instruction: "stp x29, x30, [sp, #-0x10]!".into(),
+                    symbol: Some("main".into()),
+                    location: Some(Source::from_path("/src/main.rs")),
+                    line: Some(3),
+                    column: None,
+                    presentation_hint: None,
+                },
+                DisassembledInstruction {
+                    address: "0x0000000000000000".into(),
+                    instruction_bytes: None,
+                    instruction: "??".into(),
+                    symbol: None,
+                    location: None,
+                    line: None,
+                    column: None,
+                    presentation_hint: Some(DisassembledInstructionPresentationHint::Invalid),
+                },
+            ],
+        },
+        r#"{"instructions":[{"address":"0x0000000100003f00","instructionBytes":"fd 7b bf a9","instruction":"stp x29, x30, [sp, #-0x10]!","symbol":"main","location":{"name":"main.rs","path":"/src/main.rs"},"line":3},{"address":"0x0000000000000000","instruction":"??","presentationHint":"invalid"}]}"#,
+    );
+}

@@ -404,7 +404,7 @@ fn node_variable(server: &mut Server, node: ValueNode) -> Variable
 
 /// `value` as a DAP address: `0x` and 16 zero-padded lowercase hex digits (see
 /// [Addresses](self#addresses)).
-fn address(value: u64) -> String
+pub(super) fn address(value: u64) -> String
 {
     format!("{value:#018x}")
 }

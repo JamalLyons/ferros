@@ -146,10 +146,20 @@ fn matching_slice(bytes: &[u8], uuid: [u8; 16], architecture: object::Architectu
     }
 }
 
+fn companion_from_bytes(bytes: Vec<u8>, uuid: [u8; 16], architecture: object::Architecture) -> Option<Vec<u8>>
+{
+    let slice = matching_slice(&bytes, uuid, architecture)?;
+    if std::ptr::eq(slice.as_ptr(), bytes.as_ptr()) && slice.len() == bytes.len() {
+        Some(bytes)
+    } else {
+        Some(slice.to_vec())
+    }
+}
+
 fn companion(path: &Path, uuid: [u8; 16], architecture: object::Architecture) -> Option<Vec<u8>>
 {
     let bytes = fs::read(path).ok()?;
-    matching_slice(&bytes, uuid, architecture).map(<[u8]>::to_vec)
+    companion_from_bytes(bytes, uuid, architecture)
 }
 
 /// Identity and cache path for the validated executable slice's companion.
@@ -481,6 +491,17 @@ mod tests
         let path = workspace.0.join("universal.dwarf");
         fs::write(&path, fat).unwrap();
         assert_eq!(companion(&path, [1; 16], object::Architecture::Aarch64), Some(matching));
+    }
+
+    #[test]
+    fn single_arch_companion_reuses_input_buffer_without_copying()
+    {
+        let bytes = image([1; 16], true);
+        let original_ptr = bytes.as_ptr();
+        let original_len = bytes.len();
+        let loaded = companion_from_bytes(bytes, [1; 16], object::Architecture::Aarch64).unwrap();
+        assert_eq!(loaded.as_ptr(), original_ptr);
+        assert_eq!(loaded.len(), original_len);
     }
 
     /// A universal companion whose x86_64 member's range lies outside the file still

@@ -146,9 +146,9 @@ fn build_ferros() -> PathBuf
 fn json_string_field(line: &str, field: &str) -> Option<String>
 {
     let key = format!("\"{field}\":\"");
-    let start = line.find(&key)? + key.len();
+    let (_, after) = line.split_once(&key)?;
     let mut value = String::new();
-    let mut chars = line[start..].chars();
+    let mut chars = after.chars();
     loop {
         match chars.next()? {
             '"' => return Some(value),
@@ -529,6 +529,20 @@ pub struct Interactive
     banner: String,
 }
 
+impl std::fmt::Debug for Interactive
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        // Captured output can be large: show positions and paths, not contents.
+        f.debug_struct("Interactive")
+            .field("pid", &self.child.id())
+            .field("log_path", &self.log_path)
+            .field("cursor", &self.cursor)
+            .field("banner", &self.banner)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Interactive
 {
     /// Start `ferros launch <fixture> -- <args>... <tag>` and wait for its first prompt.
@@ -718,7 +732,7 @@ pub struct JsonSession
 {
     child: Child,
     // Dropped after `child` is reaped (fields drop in declaration order after `Drop::drop`).
-    _tag: Tag,
+    tag: Tag,
     stdin: Option<ChildStdin>,
     stdout: Captured,
     stderr: Captured,
@@ -726,6 +740,20 @@ pub struct JsonSession
     log_path: PathBuf,
     /// Byte offset in stdout of the first line not returned yet.
     cursor: usize,
+}
+
+impl std::fmt::Debug for JsonSession
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        // Captured output can be large: show positions and paths, not contents.
+        f.debug_struct("JsonSession")
+            .field("pid", &self.child.id())
+            .field("tag", &self.tag)
+            .field("log_path", &self.log_path)
+            .field("cursor", &self.cursor)
+            .finish_non_exhaustive()
+    }
 }
 
 impl JsonSession
@@ -780,7 +808,7 @@ impl JsonSession
         let stderr = Captured::spawn(child.stderr.take().expect("piped stderr"));
         Self {
             child,
-            _tag: tag,
+            tag,
             stdin,
             stdout,
             stderr,

@@ -25,6 +25,14 @@ pub struct TestContext
     pub(super) events: Sender<Event>,
 }
 
+impl std::fmt::Debug for TestContext
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("TestContext").finish_non_exhaustive()
+    }
+}
+
 impl TestContext
 {
     /// Launches `fixture` with no extra arguments. See [`TestContext::launch_with_args`].
@@ -335,6 +343,14 @@ pub struct Tag
     shared: Arc<Shared>,
 }
 
+impl std::fmt::Debug for Tag
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_tuple("Tag").field(&self.entry.tag).finish()
+    }
+}
+
 impl Tag
 {
     /// The argument, `--ferros-test-id=...`, to pass to the processes it should cover.
@@ -366,6 +382,17 @@ pub struct Spawned
     pid: ProcessId,
     entry: Arc<Tracked>,
     shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for Spawned
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("Spawned")
+            .field("pid", &self.pid)
+            .field("tag", &self.entry.tag)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Spawned

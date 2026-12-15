@@ -20,6 +20,11 @@
 //! re-export (`crate::SymbolCache`) of an item from the higher module. The check reads
 //! source text only, so it runs on every OS through `just check-boundary`.
 
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};

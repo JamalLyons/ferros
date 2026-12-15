@@ -10,6 +10,11 @@
 //! Other operating systems skip the body: the CLI may name a platform only from
 //! `platform.rs`, so this file does not switch on the host in an attribute.
 
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
+
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 

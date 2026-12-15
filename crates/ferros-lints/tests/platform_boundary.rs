@@ -3,6 +3,11 @@
 //! These checks read Cargo metadata and source files without launching any debuggees.
 //! The same tests run on Linux and macOS, including through `just check-boundary`.
 
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
+
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;

@@ -11,6 +11,11 @@
 //!   `docs/guide/`, and every page in `docs/guide/` is reachable from the sidebar.
 //! - Every relative file link and `/docs/...` site link in canonical docs resolves.
 
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};

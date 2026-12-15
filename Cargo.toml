@@ -53,6 +53,9 @@ allow_attributes_without_reason = "warn"
 mem_forget = "warn"
 or_fun_call = "warn"
 redundant_clone = "warn"
+# Byte-index string slicing panics off a char boundary (#930). Test code opts out with
+# `cfg_attr(test, allow(clippy::string_slice))` at its crate root.
+string_slice = "warn"
 
 # Cargo lints (Rust 1.100+): fail on dependencies no target uses.
 [workspace.lints.cargo]

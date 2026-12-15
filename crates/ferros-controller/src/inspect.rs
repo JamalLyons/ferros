@@ -83,6 +83,43 @@ impl RenderedValue
             children,
         }
     }
+
+    /// `node` as a rendered value: its summary is [`Session::format_variable`]'s text
+    /// (or [`Session::format_path`]'s) with the same options, so the value is formatted
+    /// and its memory read once.
+    fn from_node(name: String, node: ValueNode, origin: ValueOrigin) -> Self
+    {
+        Self {
+            name,
+            type_name: node.type_name,
+            text: node.summary,
+            unavailable: node.unavailable,
+            origin,
+            children: node.children,
+        }
+    }
+
+    /// `variable` rendered once through [`Session::variable_node`], or through
+    /// [`Session::format_variable`] with no children when no node can be built.
+    ///
+    /// When the variable's bytes could not be read, the text is
+    /// [`Session::format_variable`]'s, which reports why without reading the target:
+    /// a node over the read limit summarizes a prefix read from memory instead.
+    fn variable(session: &mut Session, variable: Variable, origin: ValueOrigin, format: FormatOptions) -> Self
+    {
+        match session.variable_node(&variable, format) {
+            Ok(node) if variable.value.bytes.is_ok() => Self::from_node(variable.name, node, origin),
+            Ok(node) => {
+                let formatted = session.format_variable(&variable, format);
+                Self::new(variable.name, formatted, origin, node.children)
+            }
+            Err(error) => {
+                tracing::debug!("no value node for {}: {error}", variable.name);
+                let formatted = session.format_variable(&variable, format);
+                Self::new(variable.name, formatted, origin, None)
+            }
+        }
+    }
 }
 
 impl ValueOrigin
@@ -222,14 +259,11 @@ pub(super) fn update_breakpoint(
 pub(super) fn locals(session: &mut Session, format: FormatOptions) -> Result<Vec<RenderedValue>>
 {
     let variables = session.selected_frame_variables()?;
-    let rendered = session.format_variables(&variables, format);
     Ok(variables
         .into_iter()
-        .zip(rendered)
-        .map(|(variable, formatted)| {
+        .map(|variable| {
             let origin = ValueOrigin::frame(&variable);
-            let children = session.variable_node(&variable, format).ok().and_then(|node| node.children);
-            RenderedValue::new(variable.name, formatted, origin, children)
+            RenderedValue::variable(session, variable, origin, format)
         })
         .collect())
 }
@@ -241,17 +275,12 @@ pub(super) fn globals(session: &mut Session, filter: Option<&str>, format: Forma
     Ok(statics
         .into_iter()
         .map(|found| {
-            let formatted = session.format_variable(&found.variable, format);
-            let children = session
-                .variable_node(&found.variable, format)
-                .ok()
-                .and_then(|node| node.children);
             let origin = ValueOrigin::Static {
                 address: found.address,
                 file_address: found.file_address,
                 name: found.variable.name.clone(),
             };
-            RenderedValue::new(found.variable.name, formatted, origin, children)
+            RenderedValue::variable(session, found.variable, origin, format)
         })
         .collect())
 }
@@ -307,16 +336,13 @@ pub(super) fn evaluate(session: &mut Session, path: &Path, format: FormatOptions
         };
         (found.variable, origin)
     };
-    let name = if path.is_variable() {
-        variable.name.clone()
-    } else {
-        path.to_string()
-    };
-    Ok(match session.format_path(&variable, path, format) {
-        Ok(formatted) => {
-            let children = session.path_node(&variable, path, format).ok().and_then(|node| node.children);
-            Evaluation::Value(RenderedValue::new(name, formatted, origin, children))
-        }
+    if path.is_variable() {
+        return Ok(Evaluation::Value(RenderedValue::variable(session, variable, origin, format)));
+    }
+    // The selected frame's variables were read, so the session is stopped and
+    // `path_node` fails exactly where `format_path` would.
+    Ok(match session.path_node(&variable, path, format) {
+        Ok(node) => Evaluation::Value(RenderedValue::from_node(path.to_string(), node, origin)),
         Err(error) => Evaluation::Invalid(error),
     })
 }

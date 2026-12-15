@@ -42,7 +42,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gimli::{Dwarf, EndianArcSlice, RunTimeEndian, SectionId};
+use gimli::{AbbreviationsCacheStrategy, Dwarf, EndianArcSlice, RunTimeEndian, SectionId};
 use once_cell::sync::OnceCell;
 
 use super::cache::Symbolication;
@@ -555,8 +555,12 @@ impl BinaryImage
     {
         let sections = self.debug_sections()?;
         self.dwarf_cache.get_or_try_init(|| {
-            Dwarf::load(|section| Ok::<_, gimli::Error>(self.section_reader(sections, section)))
-                .map_err(|err| DebuggerError::InvalidArgument(format!("failed to load DWARF: {err}")))
+            let mut dwarf = Dwarf::load(|section| Ok::<_, gimli::Error>(self.section_reader(sections, section)))
+                .map_err(|err| DebuggerError::InvalidArgument(format!("failed to load DWARF: {err}")))?;
+            // The frame, function and line indexes each parse every unit of this shared
+            // handle, so every abbreviation table is read more than once: parse each once.
+            dwarf.populate_abbreviations_cache(AbbreviationsCacheStrategy::All);
+            Ok(dwarf)
         })
     }
 
@@ -659,8 +663,11 @@ impl BinaryImage
         let sections = self
             .debug_sections()
             .map_err(|error| SourceLookupError::DebugInfo(error.to_string()))?;
-        Dwarf::load(|section| Ok::<_, gimli::Error>(self.section_reader(sections, section)))
-            .map_err(|error| SourceLookupError::DebugInfo(format!("failed to load DWARF: {error}")))
+        let mut dwarf = Dwarf::load(|section| Ok::<_, gimli::Error>(self.section_reader(sections, section)))
+            .map_err(|error| SourceLookupError::DebugInfo(format!("failed to load DWARF: {error}")))?;
+        // The owner parses each unit once; share only tables that several units use.
+        dwarf.populate_abbreviations_cache(AbbreviationsCacheStrategy::Duplicates);
+        Ok(dwarf)
     }
 
     /// The image's extension slot: a `T` that a higher layer keeps alongside this image,
@@ -685,9 +692,46 @@ impl BinaryImage
 #[cfg(test)]
 mod tests
 {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
+    use std::sync::Arc;
 
     use super::ImageId;
+    use crate::objfile::{ByteOrder, DebugSections, DwarfSection};
+    use crate::symbols::fuzz::{FILE_BASE, load_sections};
+    use crate::symbols::lines::synthetic::{TestUnit, write};
+
+    /// Each index parses every unit of the shared DWARF handle, so its abbreviation tables
+    /// are parsed once, when the DWARF loads, and handed out from the cache after that.
+    #[test]
+    fn shared_dwarf_parses_each_abbreviation_table_once()
+    {
+        let mut first = TestUnit::new("/src", "a.rs");
+        first.functions = vec![("a", vec![(0x1000, 0x1008)], None)];
+        let mut second = TestUnit::new("/src", "b.rs");
+        second.functions = vec![("b", vec![(0x2000, 0x2008)], None)];
+        let written = write(&[first, second]);
+        let dwarf = written
+            .sections
+            .iter()
+            .filter_map(|(&id, data)| Some((DwarfSection::from_id(id)?, Arc::<[u8]>::from(data.as_slice()))))
+            .collect::<HashMap<_, _>>();
+        let debug = DebugSections {
+            dwarf,
+            debug_frame: None,
+        };
+        let (_cache, image) = load_sections(ByteOrder::Little, FILE_BASE, debug).expect("load synthetic image");
+
+        let dwarf = image.dwarf().expect("DWARF loads");
+        let mut units = dwarf.units();
+        let mut seen = 0;
+        while let Some(header) = units.next().expect("unit header") {
+            let once = dwarf.abbreviations(&header).expect("abbreviations");
+            let again = dwarf.abbreviations(&header).expect("abbreviations");
+            assert!(Arc::ptr_eq(&once, &again), "unit {seen}: abbreviations parsed again");
+            seen += 1;
+        }
+        assert_eq!(seen, 2);
+    }
 
     #[test]
     fn image_id_conventions()

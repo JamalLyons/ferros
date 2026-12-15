@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use ferros_core::objfile::mock::{MockObjectFile, MockObjectFormat};
 use ferros_core::objfile::{DWARF_SECTIONS, DwarfSection};
 use ferros_core::symbols::{BinaryImage, FunctionAddress, ImageDescriptor, SourceLookupError};
+use ferros_core::types::SymbolSource;
 use ferros_core::{Address, SymbolCache};
 use ferros_macos::{DebugInfoOptions, MachOFormat};
 use ferros_tests::{Fixture, fixture, harness, marker_names, scratch};
@@ -708,6 +709,45 @@ fn methods_module_functions_and_trailing_paths_resolve()
     for &(function, marker) in NESTED_FUNCTIONS {
         let found = one_function(&image, function);
         check_function(&fixture, &image, &found, function, marker);
+    }
+}
+
+/// Frame names are demangled once, when a function's frames are indexed (issue #989):
+/// a second symbolication of an inlined copy returns the same debug-info names as the
+/// first, demangled and without the hash suffix.
+#[test]
+fn repeated_symbolication_returns_the_same_demangled_frame_names()
+{
+    let fixture = fixture!("symbols");
+    let image = load(&fixture);
+    let inlined = image.function_addresses("always_inlined").expect("inlined copies");
+    assert!(!inlined.is_empty(), "always_inlined has inlined copies");
+    for copy in &inlined {
+        let first: Vec<_> = image
+            .symbolicate(copy.entry)
+            .expect("symbolicated")
+            .frames
+            .into_iter()
+            .map(|frame| frame.symbol)
+            .collect();
+        let again: Vec<_> = image
+            .symbolicate(copy.entry)
+            .expect("symbolicated again")
+            .frames
+            .into_iter()
+            .map(|frame| frame.symbol)
+            .collect();
+        assert_eq!(first, again, "{copy:?}");
+        let symbol = first
+            .iter()
+            .find(|symbol| symbol.display_name() == copy.name)
+            .unwrap_or_else(|| panic!("{copy:?} has no frame of its function: {first:#?}"));
+        assert_eq!(symbol.source(), SymbolSource::DebugInfo, "{symbol:?}");
+        assert_eq!(
+            symbol.demangled(),
+            Some("ferros_fixture_symbols::always_inlined"),
+            "{symbol:?}"
+        );
     }
 }
 

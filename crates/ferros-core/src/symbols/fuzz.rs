@@ -209,6 +209,17 @@ pub(crate) fn load_dwarf_image(data: &[u8]) -> Option<(SymbolCache, Arc<BinaryIm
         dwarf.insert(id, bytes);
     }
 
+    let (cache, image) = load_sections(endian, load_address, DebugSections { dwarf, debug_frame })?;
+    Some((cache, image, load_address, cursor))
+}
+
+/// Load an in-memory image whose debug information is `debug` into a new [`SymbolCache`].
+pub(crate) fn load_sections(
+    endian: ByteOrder,
+    load_address: u64,
+    debug: DebugSections,
+) -> Option<(SymbolCache, Arc<BinaryImage>)>
+{
     let contents = ImageContents {
         architecture: Architecture::Arm64,
         endian,
@@ -217,7 +228,7 @@ pub(crate) fn load_dwarf_image(data: &[u8]) -> Option<(SymbolCache, Arc<BinaryIm
         eh_frame: None,
         eh_frame_hdr: None,
         unwind_hints: None,
-        debug: Ok(DebugSections { dwarf, debug_frame }),
+        debug: Ok(debug),
     };
 
     let mut cache = SymbolCache::new(FuzzObjectFormat::shared(contents));
@@ -227,7 +238,7 @@ pub(crate) fn load_dwarf_image(data: &[u8]) -> Option<(SymbolCache, Arc<BinaryIm
             load_address,
         })
         .ok()?;
-    Some((cache, image, load_address, cursor))
+    Some((cache, image))
 }
 
 /// Fuzz check (`just fuzz dwarf_symbols`, and the corpus replay test): decode arbitrary

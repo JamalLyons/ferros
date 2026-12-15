@@ -155,6 +155,19 @@ pub struct ValueFormatter<'a>
     whole_unavailable: Option<String>,
 }
 
+impl std::fmt::Debug for ValueFormatter<'_>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("ValueFormatter")
+            .field("endian", &self.endian)
+            .field("options", &self.options)
+            .field("depth", &self.depth)
+            .field("remaining", &self.remaining)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> ValueFormatter<'a>
 {
     /// Use the built-in pretty-printer registry and the image's target byte order.

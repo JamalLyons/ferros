@@ -105,6 +105,18 @@ pub struct SymbolCache
     format: Arc<dyn ObjectFormat>,
 }
 
+impl std::fmt::Debug for SymbolCache
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        // Parsed images hold whole DWARF sections: show which images, not their bytes.
+        f.debug_struct("SymbolCache")
+            .field("images", &self.images.keys().collect::<Vec<_>>())
+            .field("missing_debug", &self.missing_debug.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
 /// A public load whose image file was read but whose debug information was not usable.
 struct MissingDebug
 {

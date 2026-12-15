@@ -7,8 +7,11 @@
 //! its statically linked `std` live) is searched first, then each library in list order:
 //!
 //! - `file:line` takes every statement address of the first line at or after `line` that
-//!   has code ([`BinaryImage::line_addresses`]). The line used is reported, so a line with
-//!   no code shows where the breakpoint really is.
+//!   has code ([`BinaryImage::line_addresses`]). Any site that lands before its enclosing
+//!   function's prologue ends (such as a breakpoint on `fn foo(...)` or a closure's
+//!   `|...| {` line) advances past the prologue, as a function breakpoint does, so
+//!   arguments are stored before the stop. The line used is reported, so a line with no
+//!   code or a prologue advance shows where the breakpoint really is.
 //! - A function name takes the post-prologue address of every matching function
 //!   ([`BinaryImage::function_addresses`]), one per generic instantiation. A function that
 //!   exists only as inlined copies takes the start of every copy, and each site names the
@@ -196,9 +199,10 @@ impl Session
                 let images = self.searched_images()?;
                 let found = line_addresses(&images, file, *line)?;
                 let mut sites = Vec::new();
-                for (library, found) in found {
+                for (symbols, library, found) in found {
                     for &address in &found.addresses {
-                        let position = self.position_in_request(address, Some((&found.file, found.line)));
+                        let (address, prefer) = advance_past_prologue(&symbols, address, &found);
+                        let position = self.position_in_request(address, prefer);
                         sites.push(BreakpointSite {
                             address,
                             position,
@@ -367,8 +371,13 @@ impl Session
 /// for an inlined copy (issue #923), the inlined function's name.
 type FoundFunction = (Address, Option<PathBuf>, Option<String>);
 
+/// The line addresses one image search found: the image's symbols, its library path
+/// (`None` for the main executable), and the matching line addresses.
+type FoundLine = (Arc<BinaryImage>, Option<PathBuf>, LineAddresses);
+
 /// Every statement address of `file:line` in `images` (the main executable first), per
-/// image with its library path, as [`BinaryImage::line_addresses`] finds them in one.
+/// image with its symbols and library path, as [`BinaryImage::line_addresses`] finds them
+/// in one.
 ///
 /// The images are one search: `file` must name one source path across them all; two
 /// different paths are [`SourceLookupError::AmbiguousFile`], like two in one image, except
@@ -379,7 +388,7 @@ type FoundFunction = (Address, Option<PathBuf>, Option<String>);
 /// be read. When no image has code for `line`, the first such image's
 /// [`SourceLookupError::NoCodeAtOrAfterLine`] or
 /// [`SourceLookupError::NoCodeInEnclosingFunction`] is returned.
-fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec<(Option<PathBuf>, LineAddresses)>>
+fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec<FoundLine>>
 {
     let mut found = Vec::new();
     let mut paths = BTreeSet::new();
@@ -388,7 +397,7 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
         match image.symbols.line_addresses(file, line) {
             Ok(addresses) => {
                 paths.insert(addresses.file.clone());
-                found.push((image.library.clone(), addresses));
+                found.push((Arc::clone(&image.symbols), image.library.clone(), addresses));
             }
             Err(SourceLookupError::UnknownFile { .. }) => {}
             Err(SourceLookupError::AmbiguousFile { candidates, .. }) => paths.extend(candidates),
@@ -410,7 +419,7 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
     // Issue #772: across images too, the program's own files win over dependency sources.
     if paths.len() > 1 && paths.iter().any(|path| !is_dependency_source(path)) {
         paths.retain(|path| !is_dependency_source(path));
-        found.retain(|(_, addresses)| !is_dependency_source(&addresses.file));
+        found.retain(|(_, _, addresses)| !is_dependency_source(&addresses.file));
         if let Some(
             SourceLookupError::NoCodeAtOrAfterLine { file: path, .. }
             | SourceLookupError::NoCodeInEnclosingFunction { file: path, .. },
@@ -431,8 +440,25 @@ fn line_addresses(images: &[SearchedImage], file: &str, line: u32) -> Result<Vec
         let error = no_code.unwrap_or_else(|| SourceLookupError::UnknownFile { query: file.to_owned() });
         return Err(error.into());
     }
-    prefer_main_executable(&mut found, |(library, _)| library.is_none());
+    prefer_main_executable(&mut found, |(_, library, _)| library.is_none());
     Ok(found)
+}
+
+/// If `address` is before the end of its enclosing function's prologue (for instance, a
+/// `file:line` breakpoint on `fn foo(...)` or a closure's `|v| {` line), advance it to
+/// `after_prologue` so the stop happens with the frame and arguments set up, and drop
+/// `prefer` so the site reports the post-prologue line (issue #1019). Otherwise keep
+/// `address` and prefer `found`'s file and line.
+fn advance_past_prologue<'a>(
+    symbols: &BinaryImage,
+    address: Address,
+    found: &'a LineAddresses,
+) -> (Address, Option<(&'a str, u32)>)
+{
+    match symbols.function_containing(address) {
+        Ok(Some(function)) if address < function.after_prologue => (function.after_prologue, None),
+        _ => (address, Some((&found.file, found.line))),
+    }
 }
 
 /// The post-prologue address of every function matching `name` in `images` (the main

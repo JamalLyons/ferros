@@ -165,6 +165,10 @@ pub(crate) struct LineIndex
     pub(crate) files: Vec<String>,
     /// Every non-empty sequence, sorted by start address.
     pub(crate) sequences: Vec<LineSequence>,
+    /// Per sequence (same index as `sequences`): the greatest `end` of it and every
+    /// sequence before it. Non-decreasing, so [`row_at`](Self::row_at) binary-searches it
+    /// even when sequences overlap.
+    max_ends: Vec<u64>,
     /// Per file (same index as `files`): line -> canonical statement file addresses.
     lines: Vec<BTreeMap<u32, Vec<u64>>>,
     /// Per `(file, canonical address)`: the first line of that file in the code instance
@@ -220,6 +224,14 @@ impl LineIndex
         }
         index.files = files;
         index.sequences.sort_by_key(|sequence| (sequence.start, sequence.end));
+        index.max_ends = index
+            .sequences
+            .iter()
+            .scan(0, |max_end, sequence| {
+                *max_end = sequence.end.max(*max_end);
+                Some(*max_end)
+            })
+            .collect();
         index.lines = vec![BTreeMap::new(); index.files.len()];
         // Outer ranges before the ranges nested in them, for the sweep in `index_statements`.
         inlined_scopes.sort_unstable_by_key(|(range, scope)| (range.start, std::cmp::Reverse(range.end), *scope));
@@ -405,52 +417,41 @@ impl LineIndex
         }
     }
 
-    /// `(file, line)` of each row of `sequence` as a line step sees it: a row that is not
-    /// `is_stmt` takes the key of the closest `is_stmt` row before it in the same function
-    /// fragment, if any. No statement carries across a fragment boundary.
-    fn statement_keys(&self, sequence: &LineSequence) -> Vec<((u32, u32), u32)>
-    {
-        let mut current: Option<((u32, u32), u32)> = None;
-        let mut fragment = None;
-        sequence
-            .rows
-            .iter()
-            .map(|row| {
-                let bounds = self.function_bounds(row.address);
-                if fragment.as_ref() != Some(&bounds) {
-                    current = None;
-                    fragment = Some(bounds);
-                }
-                if row.is_stmt {
-                    current = Some(((row.file, row.line), row.column));
-                }
-                current.unwrap_or(((row.file, row.line), row.column))
-            })
-            .collect()
-    }
-
-    /// The statement key and column of row `at` of `sequence` (see
-    /// [`statement_keys`](Self::statement_keys)); `None` for line 0.
+    /// The statement of row `at` of `sequence` as a line step sees it: its `(file, line)`
+    /// and column, from the closest `is_stmt` row at or before it in the same function
+    /// fragment, or the row's own when there is none. `None` for line 0. No statement
+    /// carries across a fragment boundary.
     fn statement_at(&self, sequence: &LineSequence, at: usize) -> Option<((u32, u32), u32)>
     {
-        let (key, column) = self.statement_keys(sequence)[at];
-        (key.1 != 0).then_some((key, column))
+        let rows = &sequence.rows[..=at];
+        let bounds = self.function_bounds(rows[at].address);
+        let from = rows.partition_point(|row| row.address < bounds.start);
+        let row = rows[from..].iter().rev().find(|row| row.is_stmt).unwrap_or(&rows[at]);
+        (row.line != 0).then_some(((row.file, row.line), row.column))
     }
 
-    /// The ranges of row `at`'s statement within the function fragment of `address`.
-    fn statement_ranges(&self, sequence: &LineSequence, at: usize, address: u64) -> Vec<Range<u64>>
+    /// The ranges of statement `key` (see [`statement_at`](Self::statement_at)) within the
+    /// function fragment of `address`.
+    fn statement_ranges(&self, sequence: &LineSequence, key: (u32, u32), address: u64) -> Vec<Range<u64>>
     {
-        let keys: Vec<(u32, u32)> = self.statement_keys(sequence).into_iter().map(|(key, _)| key).collect();
-        line_ranges(sequence, &keys, keys[at], self.function_bounds(address))
+        // Every row in the fragment shares it, so the running statement starts empty there.
+        let mut current = None;
+        line_ranges(sequence, self.function_bounds(address), |row| {
+            if row.is_stmt {
+                current = Some((row.file, row.line));
+            }
+            current.unwrap_or((row.file, row.line)) == key
+        })
     }
 
-    /// The sequence and row index whose `[row, next row)` range contains `address`.
+    /// The sequence and row index whose `[row, next row)` range contains `address`. Of
+    /// overlapping sequences, the first by `(start, end)` wins.
     pub(crate) fn row_at(&self, address: u64) -> Option<(&LineSequence, usize)>
     {
-        let sequence = self
-            .sequences
-            .iter()
-            .find(|sequence| sequence.start <= address && address < sequence.end)?;
+        // The first sequence ending above `address` is the first one containing it, if it
+        // also starts at or below it.
+        let at = self.max_ends.partition_point(|&end| end <= address);
+        let sequence = self.sequences.get(at).filter(|sequence| sequence.start <= address)?;
         let row = sequence.rows.partition_point(|row| row.address <= address).checked_sub(1)?;
         Some((sequence, row))
     }
@@ -541,12 +542,12 @@ fn read_inlined_calls(
             if abbrev.has_children() {
                 enclosing.push((depth, scope));
             }
-            scopes.extend(
-                super::frames::checked_die_ranges(unit_ref, &die)?
-                    .into_iter()
-                    .filter(|range| range.begin < range.end)
-                    .map(|range| (range.begin..range.end, scope)),
-            );
+            let mut ranges: Vec<Range<u64>> = super::frames::checked_die_ranges(unit_ref, &die)?
+                .into_iter()
+                .filter(|range| range.begin < range.end)
+                .map(|range| range.begin..range.end)
+                .collect();
+            scopes.extend(ranges.iter().map(|range| (range.clone(), scope)));
             if let Some(AttributeValue::FileIndex(file_index)) = die.attr_value(gimli::DW_AT_call_file)?
                 && (file_index != 0 || unit.header.version() >= 5)
                 && let Some(call_line) = die
@@ -554,33 +555,27 @@ fn read_inlined_calls(
                     .and_then(|attr| attr.udata_value())
                     .and_then(|value| u32::try_from(value).ok())
                     .filter(|&value| value != 0)
+                && !ranges.is_empty()
             {
-                let mut ranges: Vec<Range<u64>> = super::frames::checked_die_ranges(unit_ref, &die)?
-                    .into_iter()
-                    .filter(|range| range.begin < range.end)
-                    .map(|range| range.begin..range.end)
-                    .collect();
-                if !ranges.is_empty() {
-                    ranges.sort_unstable_by_key(|range| (range.start, range.end));
-                    let entry_pc = die
-                        .attr_value(gimli::DW_AT_entry_pc)?
-                        .and_then(|attr| super::frames::safe_attr_address(dwarf, unit, attr).ok().flatten());
-                    let primary = match entry_pc {
-                        Some(pc) => ranges
-                            .iter()
-                            .find(|range| range.contains(&pc))
-                            .map(|range| pc..range.end)
-                            .unwrap_or_else(|| ranges[0].clone()),
-                        None => ranges[0].clone(),
-                    };
-                    let file = resolve_unit_file(dwarf, unit, header, file_index, unit_files, paths)?;
-                    out.push(InlinedCall {
-                        file,
-                        line: call_line,
-                        range: primary,
-                        parent,
-                    });
-                }
+                ranges.sort_unstable_by_key(|range| (range.start, range.end));
+                let entry_pc = die
+                    .attr_value(gimli::DW_AT_entry_pc)?
+                    .and_then(|attr| super::frames::safe_attr_address(dwarf, unit, attr).ok().flatten());
+                let primary = match entry_pc {
+                    Some(pc) => ranges
+                        .iter()
+                        .find(|range| range.contains(&pc))
+                        .map(|range| pc..range.end)
+                        .unwrap_or_else(|| ranges[0].clone()),
+                    None => ranges[0].clone(),
+                };
+                let file = resolve_unit_file(dwarf, unit, header, file_index, unit_files, paths)?;
+                out.push(InlinedCall {
+                    file,
+                    line: call_line,
+                    range: primary,
+                    parent,
+                });
             }
         }
         entries.skip_attributes(abbrev.attributes())?;
@@ -915,13 +910,10 @@ impl BinaryImage
         if row.line == 0 {
             return Ok(None);
         }
-        let keys: Vec<(u32, u32)> = sequence.rows.iter().map(|row| (row.file, row.line)).collect();
-        let ranges = self.runtime_ranges(line_ranges(
-            sequence,
-            &keys,
-            (row.file, row.line),
-            index.function_bounds(file_address),
-        ));
+        let key = (row.file, row.line);
+        let ranges = self.runtime_ranges(line_ranges(sequence, index.function_bounds(file_address), |row| {
+            (row.file, row.line) == key
+        }));
         Ok(Some(AddressLine {
             file: index.files[row.file as usize].clone(),
             line: row.line,
@@ -955,7 +947,7 @@ impl BinaryImage
         let Some((key, column)) = index.statement_at(sequence, at) else {
             return Ok(None);
         };
-        let ranges = self.runtime_ranges(index.statement_ranges(sequence, at, file_address));
+        let ranges = self.runtime_ranges(index.statement_ranges(sequence, key, file_address));
         Ok(Some(AddressLine {
             file: index.files[key.0 as usize].clone(),
             line: key.1,
@@ -974,14 +966,18 @@ impl BinaryImage
     }
 }
 
-/// Every `[start, end)` of `sequence` whose row has key `key` (by `keys`, one per row),
-/// within `function`, adjacent ranges merged, sorted by start.
-fn line_ranges(sequence: &LineSequence, keys: &[(u32, u32)], key: (u32, u32), function: Range<u64>) -> Vec<Range<u64>>
+/// Every `[start, end)` of `sequence` whose row starts within `function` and is matched
+/// by `matches`, adjacent ranges merged, sorted by start. `matches` sees each such row
+/// with a following row, in address order.
+fn line_ranges(sequence: &LineSequence, function: Range<u64>, mut matches: impl FnMut(&LineRow) -> bool) -> Vec<Range<u64>>
 {
+    let rows = &sequence.rows;
+    let from = rows.partition_point(|row| row.address < function.start);
+    let to = rows.partition_point(|row| row.address < function.end);
     let mut ranges: Vec<Range<u64>> = Vec::new();
-    for (at, pair) in sequence.rows.windows(2).enumerate() {
+    for pair in rows[from..(to + 1).min(rows.len())].windows(2) {
         let (start, next) = (pair[0], pair[1]);
-        if keys[at] != key || start.address >= next.address || !function.contains(&start.address) {
+        if !matches(&start) || start.address >= next.address {
             continue;
         }
         let end = next.address.min(function.end);
@@ -1408,6 +1404,7 @@ mod tests
         LineIndex {
             files: paths.iter().map(|path| (*path).to_owned()).collect(),
             sequences: Vec::new(),
+            max_ends: Vec::new(),
             lines: paths.iter().map(|_| BTreeMap::from([(1, vec![0x1000])])).collect(),
             first_lines: HashMap::new(),
             boundaries: Vec::new(),
@@ -1538,16 +1535,18 @@ mod tests
         assert!(!sequence.rows[1].is_stmt, "the writer emits non-statement rows");
 
         // Every row: the display line splits line 5 at 0x1004 ...
-        let keys: Vec<(u32, u32)> = sequence.rows.iter().map(|row| (row.file, row.line)).collect();
+        let key = (sequence.rows[at].file, sequence.rows[at].line);
         assert_eq!(
-            line_ranges(sequence, &keys, keys[at], index.function_bounds(0x1000)),
+            line_ranges(sequence, index.function_bounds(0x1000), |row| (row.file, row.line) == key),
             vec![0x1000..0x1004, 0x100c..0x1010]
         );
         // ... statements only: line 5 runs on through the line-7 row to line 6.
-        assert_eq!(index.statement_ranges(sequence, at, 0x1000), vec![0x1000..0x1008]);
+        let (key, _) = index.statement_at(sequence, at).expect("statement");
+        assert_eq!(index.statement_ranges(sequence, key, 0x1000), vec![0x1000..0x1008]);
         let (_, at) = index.row_at(0x100c).expect("row");
-        assert_eq!(index.statement_at(sequence, at).map(|(key, _)| key.1), Some(6));
-        assert_eq!(index.statement_ranges(sequence, at, 0x100c), vec![0x1008..0x1010]);
+        let (key, _) = index.statement_at(sequence, at).expect("statement");
+        assert_eq!(key.1, 6);
+        assert_eq!(index.statement_ranges(sequence, key, 0x100c), vec![0x1008..0x1010]);
         let (_, at) = index.row_at(0x1004).expect("row");
         assert_eq!(index.statement_at(sequence, at).map(|(key, _)| key.1), Some(5));
 
@@ -1563,6 +1562,141 @@ mod tests
         let index = LineIndex::build(&dwarf, functions.fragments());
         let (sequence, at) = index.row_at(0x200c).expect("row");
         assert_eq!(index.statement_at(sequence, at).map(|(key, _)| key.1), Some(9));
+    }
+
+    /// A statement key, its column, and its ranges in one fragment.
+    type Statement = ((u32, u32), u32, Vec<Range<u64>>);
+
+    /// The statement lookup before issue #987, kept as the reference: statement keys of
+    /// every row of the sequence, then the ranges of row `at`'s key within the fragment of
+    /// `address`.
+    fn reference_statement(index: &LineIndex, sequence: &LineSequence, at: usize, address: u64) -> Option<Statement>
+    {
+        let mut current: Option<((u32, u32), u32)> = None;
+        let mut fragment = None;
+        let keys: Vec<((u32, u32), u32)> = sequence
+            .rows
+            .iter()
+            .map(|row| {
+                let bounds = index.function_bounds(row.address);
+                if fragment.as_ref() != Some(&bounds) {
+                    current = None;
+                    fragment = Some(bounds);
+                }
+                if row.is_stmt {
+                    current = Some(((row.file, row.line), row.column));
+                }
+                current.unwrap_or(((row.file, row.line), row.column))
+            })
+            .collect();
+        let (key, column) = keys[at];
+        if key.1 == 0 {
+            return None;
+        }
+        let function = index.function_bounds(address);
+        let mut ranges: Vec<Range<u64>> = Vec::new();
+        for (row, pair) in sequence.rows.windows(2).enumerate() {
+            let (start, next) = (pair[0], pair[1]);
+            if keys[row].0 != key || start.address >= next.address || !function.contains(&start.address) {
+                continue;
+            }
+            let end = next.address.min(function.end);
+            match ranges.last_mut() {
+                Some(last) if last.end == start.address => last.end = end,
+                _ => ranges.push(start.address..end),
+            }
+        }
+        Some((key, column, ranges))
+    }
+
+    /// Issue #987: the fragment-scoped statement lookup matches the whole-sequence one at
+    /// every address of a sequence holding several functions: hot and cold parts, a
+    /// fragment boundary inside a row's range, leading non-statement rows, line 0, and a
+    /// statement line repeated in other fragments.
+    #[test]
+    fn statement_lookup_matches_the_whole_sequence_scan_across_fragments()
+    {
+        use super::super::functions::FunctionIndex;
+
+        let mut unit = TestUnit::new("/w", "src/lib.rs");
+        unit.rows = vec![
+            (0x1000, 5),
+            (0x1004, 7),
+            (0x1008, 6),
+            (0x100c, 5),
+            (0x1010, 0),
+            (0x1014, 5),
+            // `g` starts at 0x1018, inside this row's range.
+            (0x1016, 8),
+            (0x101c, 9),
+            (0x1020, 5),
+            (0x1024, 3),
+            (0x1028, 5),
+            (0x1030, 3),
+            (0x1038, 5),
+        ];
+        unit.end = 0x1040;
+        unit.non_statements = vec![0x1004, 0x100c, 0x1016, 0x101c, 0x1028, 0x1038];
+        unit.functions = vec![
+            ("f", vec![(0x1000, 0x1018), (0x1030, 0x1038)], None),
+            ("g", vec![(0x1018, 0x1024)], None),
+            ("h", vec![(0x1024, 0x1030), (0x1038, 0x1040)], None),
+        ];
+        let dwarf = write(&[unit]).load();
+        let functions = FunctionIndex::build(&dwarf);
+        let index = LineIndex::build(&dwarf, functions.fragments());
+        let mut seen = 0;
+        for address in 0x1000..0x1040 {
+            let (sequence, at) = index.row_at(address).expect("row");
+            let want = reference_statement(&index, sequence, at, address);
+            let got = index
+                .statement_at(sequence, at)
+                .map(|(key, column)| (key, column, index.statement_ranges(sequence, key, address)));
+            assert_eq!(got, want, "address {address:#x}");
+            seen += usize::from(got.is_some());
+        }
+        assert!(seen > 0x30, "most addresses have a statement");
+        // 0x1018 is in `g` but its row (0x1016) starts in `f`: the statement is `f`'s line
+        // 5, and its ranges in `g` leave out that row, which starts outside `g`.
+        let (sequence, at) = index.row_at(0x1018).expect("row");
+        let (key, _) = index.statement_at(sequence, at).expect("statement");
+        assert_eq!(key.1, 5);
+        assert_eq!(index.statement_ranges(sequence, key, 0x1018), vec![0x1020..0x1024]);
+    }
+
+    /// Issue #987: with overlapping sequences, `row_at`'s binary search finds the first
+    /// sequence (by start, then end) that contains the address, as a linear scan would.
+    #[test]
+    fn row_at_finds_the_first_overlapping_sequence()
+    {
+        let mut unit = TestUnit::new("/w", "src/lib.rs");
+        unit.rows = vec![(0x1000, 1), (0x1100, 2)];
+        unit.end = 0x1200;
+        unit.more_sequences = vec![
+            (vec![(0x1010, 3)], 0x1020),
+            (vec![(0x1150, 4)], 0x1300),
+            (vec![(0x1400, 5)], 0x1410),
+            (vec![(0x0f00, 6)], 0x0f10),
+        ];
+        let dwarf = write(&[unit]).load();
+        let index = LineIndex::build(&dwarf, &[]);
+        assert_eq!(index.sequences.len(), 5);
+        for address in 0x0e00..0x1500 {
+            let want = index
+                .sequences
+                .iter()
+                .find(|sequence| sequence.start <= address && address < sequence.end)
+                .map(|sequence| {
+                    (
+                        sequence.start,
+                        sequence.rows.partition_point(|row| row.address <= address) - 1,
+                    )
+                });
+            let got = index.row_at(address).map(|(sequence, at)| (sequence.start, at));
+            assert_eq!(got, want, "address {address:#x}");
+        }
+        assert_eq!(index.row_at(0x1250).map(|(sequence, _)| sequence.start), Some(0x1150));
+        assert_eq!(index.row_at(0x1350), None);
     }
 
     #[test]

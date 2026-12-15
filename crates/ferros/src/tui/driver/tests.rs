@@ -104,6 +104,7 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::DebugInfoImages { .. } => "debug-info images",
         Update::Listing { .. } => "listing",
         Update::Memory { .. } => "memory",
+        Update::Disassembly { .. } => "disassembly",
         Update::MemoryAddress { .. } => "memory-address",
     }
 }

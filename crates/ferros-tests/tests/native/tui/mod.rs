@@ -7,6 +7,7 @@ mod attach;
 mod breakpoints;
 mod console;
 mod default_on;
+mod disasm;
 mod exit;
 mod gutter;
 mod images;

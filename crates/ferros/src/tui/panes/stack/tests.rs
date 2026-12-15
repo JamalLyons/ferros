@@ -77,7 +77,9 @@ fn stop_with(frames: Vec<StackFrame>) -> AppState
 /// `cmds` without the Threads pane's reads of the rows it shows.
 fn own(cmds: Vec<Cmd>) -> Vec<Cmd>
 {
-    cmds.into_iter().filter(|cmd| !matches!(cmd, Cmd::ThreadFrames(_))).collect()
+    cmds.into_iter()
+        .filter(|cmd| !matches!(cmd, Cmd::ThreadFrames(_) | Cmd::Disassemble { .. }))
+        .collect()
 }
 
 fn screen(state: &AppState) -> String

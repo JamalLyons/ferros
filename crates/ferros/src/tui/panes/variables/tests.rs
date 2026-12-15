@@ -81,7 +81,10 @@ fn right_opens_a_struct_and_its_page_shows_its_fields()
     let mut state = focused();
     assert_eq!(state.update(key(KeyCode::Right)), [expand("point", 0)]);
     assert!(screen(&state).contains("[0] … loading"), "{}", screen(&state));
-    assert_eq!(state.update(children(1, "point", 0, point_fields("3", "4"))), []);
+    assert_eq!(
+        crate::tui::test_util::without_disassembly(state.update(children(1, "point", 0, point_fields("3", "4")))),
+        []
+    );
     let shown = screen(&state);
     assert!(shown.contains("▾ point"), "{shown}");
     assert!(has_row(&shown, "x", "3"), "{shown}");
@@ -98,7 +101,7 @@ fn a_step_keeps_an_open_struct_open_and_reads_it_again()
     state.update(children(1, "point", 0, point_fields("3", "4")));
 
     for (generation, x) in [(2, "5"), (3, "6")] {
-        let cmds = state.update(stop_with(generation, value_nodes()));
+        let cmds = crate::tui::test_util::without_disassembly(state.update(stop_with(generation, value_nodes())));
         assert_eq!(cmds, [expand("point", 0)], "stop {generation} re-reads the open path");
         state.update(children(generation, "point", 0, point_fields(x, "4")));
         let shown = screen(&state);
@@ -317,7 +320,10 @@ fn a_click_through_the_app_focuses_variables_and_expands()
     state.update(key(KeyCode::Char('1')));
     let buffer = render(&state, 80, 24);
     let at = find(&buffer, "▸ point").expect("point is shown");
-    assert_eq!(state.update(crate::tui::test_util::click(at)), [expand("point", 0)]);
+    assert_eq!(
+        crate::tui::test_util::without_disassembly(state.update(crate::tui::test_util::click(at))),
+        [expand("point", 0)]
+    );
     assert_eq!(state.focus, PaneId::Variables);
 }
 
@@ -356,7 +362,7 @@ fn the_statics_section_is_one_closed_row_after_the_frame_and_reads_nothing_until
     let mut state = focused();
     let shown = screen(&state);
     assert!(shown.contains("▸ Statics"), "{shown}");
-    assert_eq!(state.wants(), []);
+    assert_eq!(crate::tui::test_util::without_disassembly(state.wants()), []);
     // `G` reaches the header, the last row.
     state.update(key(KeyCode::Char('G')));
     assert_eq!(state.wants(), [], "selecting it reads nothing");

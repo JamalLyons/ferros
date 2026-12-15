@@ -139,7 +139,7 @@ F-keys are alternates because terminals and tmux often take them. Some terminals
 
 | Key | Action |
 | --- | --- |
-| `b` / `F9` | Toggle a breakpoint on the Source cursor line (on the selected frame's line when Source shows no file). |
+| `b` / `F9` | Toggle a breakpoint on the Source cursor line (on the selected frame's line when Source shows no file; at the cursor's instruction when Source shows disassembly). |
 | `P` | Toggle catch panic. |
 | `o` | Open file / go to function: a fuzzy picker over the program's source files and functions; `Enter` shows the choice in Source. |
 
@@ -173,6 +173,12 @@ Search covers every row of the pane, not only those on screen, and starts from t
 
 Kill has no key: use `:kill`. Destructive actions never sit on a single letter next to the movement keys.
 
+### Disassembly
+
+A frame without source (no line information, or a file that cannot be read, such as the loader's entry or a system library) shows its instructions in Source instead of the no-source message, and `D` switches any frame between its source and its instructions. The listing starts at the frame's function when the pc is near its start and runs well past the pc. Each row is the address, the offset into the function, the mnemonic and the operands; `▶` marks the pc and the first instruction of another function names it after `;`. The title names the function, and the bottom border shows the cursor instruction's `file:line`.
+
+`i` steps one instruction and `▶` follows it. `b`/`F9`, or a click in the gutter, sets or removes a breakpoint at the cursor's instruction (`breakpoint 2 at 0x100000bf4`); the gutter shows `●` on an instruction with a breakpoint site. The same listing is the REPL's `disassemble` (`dis`).
+
 ### Pane keys
 
 Every pane moves with `j`/`k` or the arrows, `PgUp`/`PgDn` a screen, and `g`/`G` (or `Home`/`End`) to the first or last row.
@@ -181,7 +187,8 @@ Every pane moves with `j`/`k` or the arrows, `PgUp`/`PgDn` a screen, and `g`/`G`
 | --- | --- | --- |
 | Source | `j`/`k` | Move the cursor (`▶` stays on the frame's line). |
 | Source | `.` | Put the cursor back on the stop line and center it. |
-| Source | `b`/`F9` | Toggle a breakpoint on the cursor line. |
+| Source | `b`/`F9` | Toggle a breakpoint on the cursor line (in the disassembly, at the cursor's instruction). |
+| Source | `D` | Show the selected frame's disassembly instead of its source; again to go back. |
 | Variables | `j`/`k` | Move. |
 | Variables | `l`/`h` | Expand / collapse. `l` on an open value moves to its first child; `h` on a closed one moves to its parent. `→`/`←` work too. |
 | Variables | `Enter` | Toggle the value open or closed. |
@@ -323,7 +330,7 @@ With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its
 
 - **Interactive stdin needs `--stdin tty`.** Without it a program that reads the terminal gets `/dev/null` or `--stdin FILE` only. The `ferros tui` launch dialog gives the program `/dev/null`.
 - **`s` enters only closures defined in the function you step from.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` stops inside the closure. A named function passed to a skipped call (`map(double)`) runs with the call; set a breakpoint in it, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
-- **`W` watchpoints stop on writes only.** In the TUI `:watch` adds a watch expression, not a watchpoint, so a read or access watchpoint (`watch <path> read`) needs the line REPL. No disassembly pane yet ([#864](https://github.com/JamalLyons/ferros/issues/864)).
+- **`W` watchpoints stop on writes only.** In the TUI `:watch` adds a watch expression, not a watchpoint, so a read or access watchpoint (`watch <path> read`) needs the line REPL.
 
 <Aside>
 The design behind the TUI, with its mockups and decisions, is in [`docs/design/tui.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/tui.md).

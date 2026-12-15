@@ -45,7 +45,8 @@
 //!
 //! The Memory pane's reads ([`Cmd::ReadMemory`], [`Cmd::MemoryOf`]) are in `memory.rs`; the
 //! picker's list ([`Cmd::Listing`]) is in `listing.rs`; watchpoint edits
-//! ([`Cmd::SetWatchpoint`], [`Cmd::DeleteWatchpoint`]) are in `watchpoints.rs`.
+//! ([`Cmd::SetWatchpoint`], [`Cmd::DeleteWatchpoint`]) are in `watchpoints.rs`; the Source
+//! pane's disassembly ([`Cmd::Disassemble`]) is in `disasm.rs`.
 //!
 //! `:` lines ([`Cmd::RunCommand`]) run through the REPL's command registry here
 //! (`commands.rs`); their text becomes [`Update::Console`].
@@ -56,6 +57,7 @@
 //! may not stop.
 
 mod commands;
+mod disasm;
 mod listing;
 mod memory;
 mod startup;
@@ -483,6 +485,7 @@ impl Serve
         let controller = &self.debugger.controller;
         match cmd {
             Cmd::ToggleBreakpoint { file, line } => gutter::toggle(controller, &file, line),
+            Cmd::ToggleAddressBreakpoint { address } => gutter::toggle_address(controller, address),
             Cmd::CodeLines { file, start, end } => vec![gutter::code_lines(controller, &file, start, end)],
             Cmd::RunCommand(line) => self.run_command(&line),
             Cmd::Relaunch => self.relaunch(),
@@ -542,6 +545,7 @@ impl Serve
             Cmd::DebugInfoImages => self.debug_info_images(),
             Cmd::Listing => Some(listing::read(&self.debugger.controller)),
             Cmd::ReadMemory { address, len } => memory::read(&self.debugger.controller, address, len),
+            Cmd::Disassemble { pc } => disasm::read(&self.debugger.controller, pc),
             Cmd::MemoryOf(path) => Some(memory::address_of(&self.debugger.controller, self.thread, self.frame, &path)),
             Cmd::SetBreakpointEnabled { id, enabled } => {
                 let controller = &self.debugger.controller;
@@ -576,6 +580,7 @@ impl Serve
             | Cmd::SetWatchpoint(_)
             | Cmd::DeleteWatchpoint(_)
             | Cmd::ToggleBreakpoint { .. }
+            | Cmd::ToggleAddressBreakpoint { .. }
             | Cmd::CodeLines { .. }
             | Cmd::RunCommand(_) => None,
         }

@@ -25,7 +25,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Position;
 use ratatui::style::{Color, Style};
 
-use super::msg::{Msg, StopSnapshot, Update};
+use super::msg::{Cmd, Msg, StopSnapshot, Update};
 use super::state::AppState;
 use super::theme::{Theme, is_named};
 
@@ -561,4 +561,13 @@ pub fn value_nodes() -> Vec<ValueNode>
         .controller
         .frame_nodes(VALUES_THREAD, 0)
         .expect("read the frame's nodes")
+}
+
+/// `cmds` without the Source pane's [`Cmd::Disassemble`]: the test stops name a file that
+/// is not on disk, so a drawn Source pane asks for the frame's disassembly.
+pub fn without_disassembly(cmds: Vec<Cmd>) -> Vec<Cmd>
+{
+    cmds.into_iter()
+        .filter(|cmd| !matches!(cmd, Cmd::Disassemble { .. }))
+        .collect()
 }

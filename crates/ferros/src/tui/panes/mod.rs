@@ -3,6 +3,7 @@
 
 pub mod breakpoints;
 pub mod console;
+pub mod disasm;
 pub mod images;
 pub mod memory;
 pub mod output;

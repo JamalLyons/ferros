@@ -790,6 +790,9 @@ impl AppState
         if matches!(self.model.run, RunState::Starting | RunState::Exited) {
             return Vec::new();
         }
+        if let Some(address) = self.panes.get(PaneId::Source).breakpoint_address(&self.model) {
+            return vec![Cmd::ToggleAddressBreakpoint { address }];
+        }
         let Some((file, line)) = self.panes.get(PaneId::Source).breakpoint_line(&self.model) else {
             self.message = Some(Message::info(NO_LINE_TO_TOGGLE));
             return Vec::new();
@@ -819,6 +822,7 @@ impl AppState
             Update::Registers { .. } => &[PaneId::Registers],
             Update::DebugInfoImages { .. } => &[PaneId::Images],
             Update::Memory { .. } | Update::MemoryAddress { .. } => &[Memory],
+            Update::Disassembly { .. } => &[Source],
             _ => &[],
         };
         let mut changed = false;
@@ -955,6 +959,7 @@ impl AppState
             | Update::Registers { .. }
             | Update::DebugInfoImages { .. }
             | Update::CodeLines { .. }
+            | Update::Disassembly { .. }
             | Update::Memory { .. } => false,
         }
     }

@@ -773,3 +773,151 @@ fn a_gutter_click_before_the_first_stop_toggles_nothing()
         KeyOutcome::Handled(Vec::new())
     );
 }
+
+/// `count` `nop`s at `start`, decoded by a session on the mock backend.
+fn nops(start: u64, count: usize) -> Vec<ferros_controller::DisassembledInstruction>
+{
+    use ferros_core::backend::mock::{MockBackend, arm64_registers};
+    use ferros_core::objfile::mock::MockObjectFormat;
+
+    let nop = 0xd503_201f_u32.to_le_bytes();
+    let mut registers = arm64_registers();
+    registers.pc = ferros_core::Address::new(start);
+    let mock = MockBackend::new()
+        .with_pid(ferros_core::ProcessId::new(42))
+        .with_thread(MAIN_THREAD, registers)
+        .with_region(ferros_core::Address::new(start), "r-x", nop.repeat(count + 16));
+    let mut session = ferros_core::Session::new(Box::new(mock), MockObjectFormat::shared());
+    session.launch(&LaunchSpec::new("/bin/prog")).expect("launch");
+    session
+        .disassemble(ferros_core::Address::new(start), count)
+        .expect("disassemble")
+}
+
+/// The listing the driver answers a [`Cmd::Disassemble`] at `pc` with: eight `nop`s from
+/// `pc - 8`.
+fn listing(stop_generation: u64, pc: u64) -> Update
+{
+    Update::Disassembly {
+        stop_generation,
+        pc,
+        instructions: Ok(nops(pc - 8, 8)),
+    }
+}
+
+#[test]
+fn a_frame_without_source_shows_its_disassembly_once_it_arrives()
+{
+    let workspace = Workspace::new();
+    let mut app = AppState::new("");
+    let cmds = app.update(Msg::Engine(workspace.stop_at(1, "/nowhere/src/gone.rs", 12)));
+    // Asked once a draw shows the frame has no source, as the code lines are.
+    assert!(!cmds.contains(&Cmd::Disassemble { pc: 0x1000 }), "{cmds:?}");
+    // Until the listing arrives: the no-source view.
+    assert!(text(&region(&app)).contains("no source for this frame"));
+    let cmds = app.wants();
+    assert!(cmds.contains(&Cmd::Disassemble { pc: 0x1000 }), "{cmds:?}");
+
+    app.update(Msg::Engine(listing(1, 0x1000)));
+    let buf = region(&app);
+    let screen = text(&buf);
+    assert!(!screen.contains("no source for this frame"), "{screen}");
+    assert!(screen.contains("0x1000 (disassembly)"), "{screen}");
+    // The breakpoint's site is the pc: both marks.
+    assert!(screen.contains("●▶ 0x1000  "), "{screen}");
+    assert!(screen.contains("  0xff8  "), "{screen}");
+    assert!(screen.contains("nop"), "{screen}");
+    assert_monochrome_reads_the_same(&app, &buf);
+
+    // A listing for another stop or pc is not this frame's.
+    let mut stale = AppState::new("");
+    stale.update(Msg::Engine(workspace.stop_at(1, "/nowhere/src/gone.rs", 12)));
+    let _ = region(&stale);
+    assert!(stale.wants().contains(&Cmd::Disassemble { pc: 0x1000 }));
+    stale.update(Msg::Engine(listing(1, 0x2000)));
+    assert!(text(&region(&stale)).contains("no source for this frame"));
+
+    // A listing that failed says why under the no-source view.
+    let mut failed = AppState::new("");
+    failed.update(Msg::Engine(workspace.stop_at(1, "/nowhere/src/gone.rs", 12)));
+    let _ = region(&failed);
+    assert!(failed.wants().contains(&Cmd::Disassemble { pc: 0x1000 }));
+    failed.update(Msg::Engine(Update::Disassembly {
+        stop_generation: 1,
+        pc: 0x1000,
+        instructions: Err("cannot read".to_owned()),
+    }));
+    let screen = text(&region(&failed));
+    assert!(screen.contains("no source for this frame"), "{screen}");
+    assert!(screen.contains("no disassembly: cannot read"), "{screen}");
+}
+
+#[test]
+fn d_switches_to_the_disassembly_where_b_and_a_gutter_click_toggle_an_address()
+{
+    let workspace = Workspace::new();
+    let mut app = workspace.app();
+    let cmds = app.update(key(KeyCode::Char('D')));
+    assert!(cmds.contains(&Cmd::Disassemble { pc: 0x1000 }), "{cmds:?}");
+    app.update(Msg::Engine(listing(1, 0x1000)));
+    let screen = text(&region(&app));
+    assert!(screen.contains("▶ 0x1000  "), "{screen}");
+    assert!(screen.contains("(disassembly)"), "{screen}");
+
+    // `b` toggles at the cursor's instruction, which starts on the pc.
+    assert_eq!(
+        app.update(key(KeyCode::Char('b'))),
+        [Cmd::ToggleAddressBreakpoint { address: 0x1000 }]
+    );
+    app.update(key(KeyCode::Char('k')));
+    assert!(text(&region(&app)).contains("› 0xffc  "));
+    assert_eq!(
+        app.update(key(KeyCode::F(9))),
+        [Cmd::ToggleAddressBreakpoint { address: 0xffc }]
+    );
+    // `.` goes back to the pc.
+    app.update(key(KeyCode::Char('.')));
+    assert_eq!(
+        app.update(key(KeyCode::Char('b'))),
+        [Cmd::ToggleAddressBreakpoint { address: 0x1000 }]
+    );
+    // A click in the gutter toggles at its row; the rows are 0xff8, 0xffc, 0x1000.
+    let pane = app.panes.get_mut(PaneId::Source);
+    assert_eq!(
+        pane.click(Position::new(0, 1), &app.model),
+        KeyOutcome::Handled(vec![Cmd::ToggleAddressBreakpoint { address: 0xffc }])
+    );
+    assert_eq!(pane.click(Position::new(20, 0), &app.model), KeyOutcome::Handled(Vec::new()));
+
+    // `D` again: the source, with its line toggle.
+    app.update(key(KeyCode::Char('D')));
+    let screen = text(&region(&app));
+    assert!(!screen.contains("(disassembly)"), "{screen}");
+    let cmds = app.update(key(KeyCode::Char('b')));
+    assert!(matches!(cmds.first(), Some(Cmd::ToggleBreakpoint { .. })), "{cmds:?}");
+}
+
+#[test]
+fn a_new_stop_asks_again_and_moves_the_pc_marker()
+{
+    let workspace = Workspace::new();
+    let mut app = AppState::new("");
+    app.update(Msg::Engine(workspace.stop_at(1, "/nowhere/src/gone.rs", 12)));
+    let _ = region(&app);
+    assert!(app.wants().contains(&Cmd::Disassemble { pc: 0x1000 }));
+    app.update(Msg::Engine(listing(1, 0x1000)));
+    // Asked once per stop and pc.
+    let _ = region(&app);
+    assert!(!app.update(key(KeyCode::Char('j'))).contains(&Cmd::Disassemble { pc: 0x1000 }));
+
+    let Update::Stopped(mut snapshot) = workspace.stop_at(2, "/nowhere/src/gone.rs", 12) else {
+        unreachable!()
+    };
+    snapshot.frames[0].pc = ferros_controller::Address::from(0x1004);
+    let cmds = app.update(Msg::Engine(Update::Stopped(snapshot)));
+    assert!(cmds.contains(&Cmd::Disassemble { pc: 0x1004 }), "{cmds:?}");
+    app.update(Msg::Engine(listing(2, 0x1004)));
+    let screen = text(&region(&app));
+    assert!(screen.contains("▶ 0x1004  "), "{screen}");
+    assert!(!screen.contains("▶ 0x1000"), "{screen}");
+}

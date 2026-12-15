@@ -921,3 +921,118 @@ fn resolve_location_in_an_unloaded_library_is_pending_and_sets_nothing()
         assert_eq!(set.pending.as_deref(), Some(reason.as_str()));
     });
 }
+
+/// Issue #1019: a `file:line` breakpoint on a function's signature (`fn add(...)`) lands
+/// after its prologue — the same address as `break add` — so arguments are already stored
+/// and readable at the stop instead of garbage.
+#[test]
+fn line_breakpoint_on_function_signature_advances_past_prologue()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        let in_add = fixture.marker_line("in_add");
+        let fn_line = in_add - 2;
+        let entry = function_address(&mut d, &fixture, "add");
+        let by_name = set(&mut d, function(&qualified(&fixture, "add")));
+        let [by_name_site] = sites(&d, by_name).try_into().expect("one function site");
+        d.delete_breakpoint(by_name).expect("delete function breakpoint");
+
+        let id = set(
+            &mut d,
+            BreakpointLocation::Line {
+                file: source_name(&fixture),
+                line: fn_line,
+            },
+        );
+        let [site] = sites(&d, id).try_into().expect("one line site");
+        assert!(site.address > entry, "{site:?} did not advance past entry {entry}");
+        assert_eq!(site.address, by_name_site.address, "{site:?} vs {by_name_site:?}");
+        assert_eq!(site.position.line, Some(in_add), "{site:?}");
+
+        let hit = continue_to_hit(&mut d);
+        assert_eq!(hit.id, id);
+        assert_eq!(hit.site, site);
+        let vars = d.selected_frame_variables().expect("add arguments");
+        let a = vars.iter().find(|var| var.name == "a").expect("argument a");
+        let b = vars.iter().find(|var| var.name == "b").expect("argument b");
+        assert_eq!(a.value.bytes.as_deref(), Ok(3_i32.to_le_bytes().as_slice()), "{a:?}");
+        assert_eq!(b.value.bytes.as_deref(), Ok(4_i32.to_le_bytes().as_slice()), "{b:?}");
+    });
+}
+
+/// Issue #1019: a `file:line` breakpoint on a closure's `|...| {` line or a single-line
+/// closure advances the closure's site past its prologue while leaving the enclosing
+/// function's site in place, so the closure's arguments are readable at the stop.
+#[test]
+fn line_breakpoint_on_closure_header_advances_past_prologue()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+
+        // Multi-line closure: `let closure = move |value: u64| {` is one line before
+        // `in_closure`. The closure's site moves past its prologue to `in_closure`.
+        let in_closure = fixture.marker_line("in_closure");
+        let header_line = in_closure - 1;
+        let multi = set(
+            &mut d,
+            BreakpointLocation::Line {
+                file: source_name(&fixture),
+                line: header_line,
+            },
+        );
+        let multi_sites = sites(&d, multi);
+        let closure_site = multi_sites
+            .iter()
+            .find(|site| site.position.function.as_deref().is_some_and(|name| name.contains("closure")))
+            .unwrap_or_else(|| panic!("no closure site in {multi_sites:?}"))
+            .clone();
+        assert_eq!(closure_site.position.line, Some(in_closure), "{closure_site:?}");
+
+        let mut hit = continue_to_hit(&mut d);
+        if hit.site.address != closure_site.address {
+            hit = continue_to_hit(&mut d);
+        }
+        assert_eq!(hit.id, multi);
+        assert_eq!(hit.site, closure_site);
+        let vars = d.selected_frame_variables().expect("multi-line closure locals");
+        let value = vars.iter().find(|var| var.name == "value").expect("closure argument value");
+        assert_eq!(value.value.bytes.as_deref(), Ok(3_u64.to_le_bytes().as_slice()), "{value:?}");
+        d.delete_breakpoint(multi).expect("delete multi-line closure breakpoint");
+
+        // Single-line closure: `values.iter().map(|value| value + 1).sum()` (`call_map`).
+        // The outer `total` site stays on `call_map`; the closure site advances past its
+        // prologue so `*value` reads the first element (`1`) instead of garbage.
+        let call_map = fixture.marker_line("call_map");
+        let single = set(&mut d, at_marker(&fixture, "call_map"));
+        let single_sites = sites(&d, single);
+        assert_eq!(single_sites.len(), 2, "outer and closure sites: {single_sites:?}");
+        let map_closure_site = single_sites
+            .iter()
+            .find(|site| site.position.function.as_deref().is_some_and(|name| name.contains("closure")))
+            .unwrap_or_else(|| panic!("no closure site in {single_sites:?}"))
+            .clone();
+        assert_eq!(map_closure_site.position.line, Some(call_map), "{map_closure_site:?}");
+
+        let first = continue_to_hit(&mut d);
+        assert_eq!(first.id, single);
+        assert_ne!(first.site.address, map_closure_site.address, "outer site hits first");
+        let second = continue_to_hit(&mut d);
+        assert_eq!(second.id, single);
+        assert_eq!(second.site, map_closure_site);
+        let vars = d.selected_frame_variables().expect("single-line closure locals");
+        let value_ref = vars.iter().find(|var| var.name == "value").expect("closure argument value");
+        let pointer_bytes: [u8; 8] = value_ref
+            .value
+            .bytes
+            .as_deref()
+            .expect("value pointer bytes")
+            .try_into()
+            .expect("8-byte pointer");
+        let pointee = d
+            .read_memory(Address::new(u64::from_le_bytes(pointer_bytes)), 8)
+            .expect("read *value");
+        assert_eq!(pointee, 1_u64.to_le_bytes(), "bad *value at {map_closure_site:?}");
+    });
+}

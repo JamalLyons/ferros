@@ -377,7 +377,7 @@ fn section_bytes(section: &object::Section<'_, '_>, name: &str) -> Result<Arc<[u
         .uncompressed_data()
         .map_err(|err| DebuggerError::InvalidArgument(format!("failed to read {name}: {err}")))?;
     Ok(match data {
-        Cow::Borrowed(bytes) => Arc::<[u8]>::from(bytes.to_vec()),
+        Cow::Borrowed(bytes) => Arc::<[u8]>::from(bytes),
         Cow::Owned(vec) => vec.into(),
     })
 }

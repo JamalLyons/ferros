@@ -301,6 +301,10 @@ fn passed_signal_moves_only_to_its_own_step()
 }
 
 #[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "fake memory: each byte is its offset's low byte"
+)]
 fn memory_reads_overlay_partial_and_multiple_traps()
 {
     let (mock, mut session, _) = at_breakpoint();

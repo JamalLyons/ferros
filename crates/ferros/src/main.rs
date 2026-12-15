@@ -1,3 +1,7 @@
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
 mod config;
 mod dap;
 #[cfg(test)]

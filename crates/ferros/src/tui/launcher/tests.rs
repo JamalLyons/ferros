@@ -179,6 +179,38 @@ fn path_completion_completes_unique_and_lists_multiple()
 }
 
 #[test]
+fn path_completion_splits_non_ascii_directories_and_shares_whole_chars()
+{
+    let dir = std::env::temp_dir().join(format!("ferros-launcher-utf8-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("日本")).expect("mkdir");
+    fs::write(dir.join("日本").join("éa"), b"").expect("write");
+    fs::write(dir.join("日本").join("éb"), b"").expect("write");
+    fs::write(dir.join("日本").join("ü"), b"").expect("write");
+
+    // The input splits after its last `/`, past a multi-byte directory name.
+    assert_eq!(
+        complete_path("日本/ü", &dir, None, false),
+        PathCompletion::Single("日本/ü".to_owned())
+    );
+    // The shared prefix of `éa` and `éb` ends after `é`, not inside it.
+    assert_eq!(
+        complete_path("日本/é", &dir, None, false),
+        PathCompletion::Multiple {
+            common: "日本/é".to_owned(),
+            candidates: vec!["日本/éa".to_owned(), "日本/éb".to_owned()],
+        }
+    );
+    // `日` and `日本/` share their first char only.
+    assert_eq!(
+        complete_path("日", &dir, None, false),
+        PathCompletion::Single("日本/".to_owned())
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn attach_picker_fuzzy_searches_and_blocks_non_attachable()
 {
     let mut state = LauncherState::new(

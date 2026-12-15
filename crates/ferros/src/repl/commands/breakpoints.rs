@@ -554,7 +554,19 @@ mod tests
     }
 
     #[test]
+    fn break_args_parse_with_non_ascii_locations_and_conditions()
+    {
+        let args = parse_break_args("café.rs:3 if s == \"日本\" hits >= 2 log é {s}").unwrap();
+        assert!(args.condition.is_some());
+        assert!(args.hit_condition.is_some());
+        assert!(args.log_message.is_some());
+        assert!(parse_break_args("日本::é").is_ok());
+        assert!(parse_break_args("é if").is_err());
+    }
+
+    #[test]
     fn first_word_splits_non_ascii()
+
     {
         assert_eq!(first_word("1\u{3000}if  é == 1"), ("1", "if  é == 1"));
         assert_eq!(first_word("é"), ("é", ""));

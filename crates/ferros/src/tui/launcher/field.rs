@@ -191,6 +191,42 @@ mod tests
     }
 
     #[test]
+    fn a_cursor_inside_a_char_moves_without_panicking()
+    {
+        let mut field = TextField::default();
+        field.set("é日");
+        // Never set by the field itself; a stray offset counts the whole text as before it.
+        field.cursor = 1;
+        assert_eq!(field.halves(), ("é日", ""));
+        assert_eq!(field.char_left(), "é".len());
+        assert_eq!(field.char_right(), field.text.len());
+        assert_eq!(field.word_right(), field.text.len());
+        assert_eq!(field.word_left(), 0);
+    }
+
+    #[test]
+    fn halves_split_at_the_cursor()
+    {
+        let mut field = TextField::default();
+        field.set("ü/日本");
+        field.cursor = "ü/".len();
+        assert_eq!(field.halves(), ("ü/", "日本"));
+    }
+
+    #[test]
+    fn visible_window_scrolls_wide_text_to_keep_the_cursor()
+    {
+        // Ten 2-column chars in 6 columns, cursor at the end: the last chars show.
+        let text = "日".repeat(10);
+        let (shown, col) = visible_window(&text, text.len(), 6);
+        assert_eq!(shown, "日日");
+        assert!(col <= 5, "{col}");
+        // Cursor at the start shows the first chars.
+        let (shown, col) = visible_window(&text, 0, 6);
+        assert_eq!((shown.as_str(), col), ("日日日", 0));
+    }
+
+    #[test]
     fn non_ascii_words_move_by_whole_chars()
     {
         let mut field = TextField::default();

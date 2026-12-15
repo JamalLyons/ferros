@@ -553,6 +553,41 @@ mod tests
     }
 
     #[test]
+    fn non_ascii_identifiers_and_literals_tokenize_whole()
+    {
+        let line = "let 日本 = \"é\"; fn ünï() {} // ü";
+        let (tokens, carry) = tokenize_line(line, Carry::Code);
+        assert_eq!(carry, Carry::Code);
+        assert_eq!(
+            texts(line, &tokens),
+            vec![
+                ("let", Role::Keyword),
+                ("\"é\"", Role::String),
+                ("fn", Role::Keyword),
+                ("// ü", Role::Comment),
+            ]
+        );
+        let line = "r#日 é_fn";
+        let (tokens, _) = tokenize_line(line, Carry::Code);
+        assert!(texts(line, &tokens).is_empty(), "{tokens:?}");
+    }
+
+    #[test]
+    fn scanner_helpers_take_an_offset_inside_a_char()
+    {
+        // Offset 1 is inside `é`: nothing starts there, and a bump leaves it.
+        assert!(!ident_start_at("é", 1));
+        assert!(ident_start_at("xé", 1));
+        assert!(!ident_start_at("é", 9));
+        assert_eq!(bump("é", 1), 2);
+        assert_eq!(bump("é日", 0), "é".len());
+        assert_eq!(bump("é日", 2), "é日".len());
+        assert_eq!(bump("é", 2), 2);
+        assert_eq!(ident_end("é日 x", 0), "é日".len());
+        assert_eq!(ident_end("é", 1), 1);
+    }
+
+    #[test]
     fn nested_block_comments_close_at_the_matching_depth()
     {
         let line = "/* a /* b */ a */ let y = 1;";

@@ -369,7 +369,7 @@ impl Counter
         Some(Self {
             ty,
             offset: member.offset?,
-            size: size as usize,
+            size: usize::try_from(size).ok()?,
         })
     }
 

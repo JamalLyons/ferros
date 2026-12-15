@@ -270,7 +270,7 @@ fn split_operator(text: &str) -> Option<(&str, CompareOp, &str)>
         index += len;
     }
     let (at, op, len) = found?;
-    Some((&text[..at], op, &text[at + len..]))
+    Some((text.get(..at)?, op, text.get(at + len..)?))
 }
 
 fn parse_literal(text: &str) -> Result<Literal, String>
@@ -298,9 +298,9 @@ fn parse_literal(text: &str) -> Result<Literal, String>
 fn parse_integer(text: &str) -> Option<u128>
 {
     let (radix, digits) = match text.get(..2) {
-        Some("0x") => (16, &text[2..]),
-        Some("0o") => (8, &text[2..]),
-        Some("0b") => (2, &text[2..]),
+        Some("0x") => (16, text.get(2..)?),
+        Some("0o") => (8, text.get(2..)?),
+        Some("0b") => (2, text.get(2..)?),
         _ => (10, text),
     };
     let digits: String = digits.chars().filter(|&ch| ch != '_').collect();
@@ -318,7 +318,7 @@ fn parse_quoted(text: &str) -> Result<Literal, String>
         return Err(invalid());
     }
     let mut value = String::new();
-    let mut chars = text[1..text.len() - 1].chars();
+    let mut chars = text.get(1..text.len() - 1).ok_or_else(invalid)?.chars();
     while let Some(ch) = chars.next() {
         let ch = match ch {
             '\\' => match chars.next() {
@@ -498,7 +498,10 @@ impl LogMessage
                         .find(|&(_, next)| next == '}')
                         .map(|(end, _)| end)
                         .ok_or_else(|| format!("unclosed `{{` at column {}", start + 1))?;
-                    let inner = text[start + 1..end].trim();
+                    let inner = text
+                        .get(start + 1..end)
+                        .ok_or_else(|| format!("unclosed `{{` at column {}", start + 1))?
+                        .trim();
                     if inner.is_empty() {
                         return Err(format!("empty `{{}}` at column {}", start + 1));
                     }
@@ -647,6 +650,23 @@ mod tests
         assert_eq!(message.to_string(), "i={i}, {{x}} {a.b[0]}!");
         for text in ["{", "}", "{}", "{ 1 }", "a {x"] {
             assert!(LogMessage::parse(text).is_err(), "{text} should be rejected");
+        }
+    }
+
+    #[test]
+    fn multibyte_text_next_to_delimiters_is_parsed_or_rejected_without_panicking()
+    {
+        // Every slice in the parser is char-boundary checked: user text with multibyte
+        // characters beside quotes, braces and operators must come back as Ok or Err.
+        assert_eq!(parsed("λ == 'é'").0, "λ");
+        assert_eq!(parsed("s == \"日本\"").2, Literal::String("日本".to_owned()));
+        for text in ["λ==", "==λ", "x == 'é", "x == \"é", "x == é\"", "x == 0xé", "é<é", "x->é > 1"] {
+            let _ = ValueCondition::parse(text);
+        }
+        let message = LogMessage::parse("é{λ}ü").expect("multibyte template");
+        assert_eq!(message.to_string(), "é{λ}ü");
+        for text in ["{é", "é{", "{é}}", "{{é}"] {
+            let _ = LogMessage::parse(text);
         }
     }
 }

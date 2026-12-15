@@ -373,6 +373,10 @@ fn encode_saved_slots(saved: SavedRegisterSlots) -> u64
     u64::from(saved.mask) | (u64::from(saved.first_offset.cast_unsigned()) << 32)
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "splits the two 32-bit halves encode_saved_slots packed; the truncation is the point"
+)]
 fn decode_saved_slots(value: u64) -> SavedRegisterSlots
 {
     SavedRegisterSlots {

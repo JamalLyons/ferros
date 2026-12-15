@@ -112,5 +112,9 @@ mod tests
         assert_eq!(leading_address("0x"), None);
         assert_eq!(leading_address("0x12g"), None);
         assert_eq!(leading_address("42"), None);
+        assert_eq!(leading_address("0x1f é"), Some(0x1f));
+        assert_eq!(leading_address("0x1fé"), None);
+        assert_eq!(leading_address("0xé"), None);
+        assert_eq!(leading_address("é0x1f"), None);
     }
 }

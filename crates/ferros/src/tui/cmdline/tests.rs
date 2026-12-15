@@ -79,6 +79,36 @@ fn multibyte_characters_are_edited_whole()
 }
 
 #[test]
+fn word_moves_and_deletes_step_over_multibyte_words()
+{
+    let (mut line, history) = typed("p 日本 é");
+    press_with(&mut line, &history, KeyCode::Left, KeyModifiers::CONTROL);
+    assert_eq!(line.cursor(), "p 日本 ".len());
+    press_with(&mut line, &history, KeyCode::Left, KeyModifiers::ALT);
+    assert_eq!(line.cursor(), "p ".len());
+    press(&mut line, &history, KeyCode::Right);
+    assert_eq!(line.cursor(), "p 日".len());
+    press_with(&mut line, &history, KeyCode::Right, KeyModifiers::CONTROL);
+    assert_eq!(line.cursor(), "p 日本".len());
+    press(&mut line, &history, KeyCode::End);
+    press_with(&mut line, &history, KeyCode::Char('w'), KeyModifiers::CONTROL);
+    assert_eq!(line.text(), "p 日本 ");
+}
+
+#[test]
+fn a_cursor_inside_a_char_moves_without_panicking()
+{
+    let mut line = CommandLine::with_text("é日");
+    // Never set by the editor itself; a stray offset counts the whole line as before it.
+    line.cursor = 1;
+    assert_eq!(line.halves(), ("é日", ""));
+    assert_eq!(line.char_left(), "é".len());
+    assert_eq!(line.char_right(), 1);
+    assert_eq!(line.word_left(), 0);
+    assert_eq!(line.word_right(), line.text().len());
+}
+
+#[test]
 fn word_moves_and_deletes_skip_spaces_then_a_word()
 {
     let (mut line, history) = typed("print  foo.bar");
@@ -246,6 +276,36 @@ fn tab_does_not_complete_arguments_or_unknown_names_or_type_a_tab()
     let (mut line, history) = typed("zzz");
     press(&mut line, &history, KeyCode::Tab);
     assert_eq!(line.text(), "zzz");
+}
+
+#[test]
+fn tab_completes_before_non_ascii_arguments()
+{
+    let (mut line, history) = typed("br é");
+    for _ in 0.." é".chars().count() {
+        press(&mut line, &history, KeyCode::Left);
+    }
+    press(&mut line, &history, KeyCode::Tab);
+    assert_eq!((line.text(), line.cursor()), ("break é", "break".len()));
+}
+
+#[test]
+fn tab_after_a_non_ascii_word_completes_nothing()
+{
+    let (mut line, history) = typed("é");
+    press(&mut line, &history, KeyCode::Tab);
+    assert_eq!((line.text(), line.cursor()), ("é", "é".len()));
+}
+
+#[test]
+fn common_prefix_ends_on_a_char_boundary()
+{
+    assert_eq!(common_prefix(&[]), None);
+    assert_eq!(common_prefix(&["日本語", "日本人", "日"]), Some("日"));
+    assert_eq!(common_prefix(&["é", "e"]), Some(""));
+    // `è` and `é` share their first UTF-8 byte but no char.
+    assert_eq!(common_prefix(&["aè", "aé"]), Some("a"));
+    assert_eq!(common_prefix(&["break", "breakpoints"]), Some("break"));
 }
 
 #[test]

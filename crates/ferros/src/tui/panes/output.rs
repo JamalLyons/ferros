@@ -685,6 +685,40 @@ mod tests
     }
 
     #[test]
+    fn a_long_colored_wide_line_is_cut_between_chars_with_its_colors()
+    {
+        let mut model = Model::default();
+        let long = format!("\x1b[32m{}\x1b[0m{}\n", "漢".repeat(5), "字".repeat(50));
+        model.output.push_chunk(OutputStream::Stdout, &long);
+
+        let pane = OutputPane::new();
+        let buf = render_pane(&pane, &model, Theme::color(), &UNICODE, 20, 4);
+        let screen = text(&buf);
+        // Inner width 18, prefix 2: 16 columns hold 5 green and 2 plain wide chars, then `…`.
+        // `text` shows each wide character's second cell as a space.
+        assert!(
+            screen.contains(&format!("  {}{}…", "漢 ".repeat(5), "字 ".repeat(2))),
+            "{screen}"
+        );
+        // The first cell of each wide char carries its color.
+        let at = find(&buf, "漢").expect("green");
+        for cell in 0..5 {
+            assert_style(&buf, Position::new(at.x + 2 * cell, at.y), 1, Style::new().fg(Color::Green));
+        }
+        let at = find(&buf, "字").expect("plain");
+        assert_style(&buf, at, 1, Style::new().fg(Color::Reset));
+    }
+
+    #[test]
+    fn truncate_cells_cuts_after_whole_chars()
+    {
+        assert_eq!(truncate_cells("é日本", 4, "…"), "é日…");
+        assert_eq!(truncate_cells("é日本", 5, "…"), "é日本");
+        assert_eq!(truncate_cells("ü", 1, "…"), "ü");
+        assert_eq!(truncate_cells("üü", 1, "…"), "…");
+    }
+
+    #[test]
     fn follow_mode_tracks_tail_and_scrolling_up_pauses_it()
     {
         let mut model = Model::default();

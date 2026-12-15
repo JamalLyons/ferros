@@ -130,7 +130,10 @@ impl DynMetadata
 fn method_layout<'a>(erased: &'a Type, table: &Type) -> Option<(&'a str, usize)>
 {
     let principal = erased.name.as_deref()?.strip_prefix("dyn ")?;
-    let principal = find_top(principal, " + ").map_or(principal, |end| &principal[..end]);
+    let principal = match find_top(principal, " + ") {
+        Some(end) => principal.get(..end)?,
+        None => principal,
+    };
     let TypeKind::Array(layout) = &table.kind else {
         return None;
     };
@@ -189,13 +192,13 @@ fn method_type(
     let end = group_end(name)?;
     let qualifier = name
         .get(1..end)
-        .filter(|_| name.starts_with('<') && name[end + 1..].starts_with("::"))?;
+        .filter(|_| name.starts_with('<') && name.get(end + 1..).is_some_and(|rest| rest.starts_with("::")))?;
     let separator = find_top(qualifier, " as ")?;
-    if &qualifier[separator + " as ".len()..] != principal {
+    if qualifier.get(separator + " as ".len()..)? != principal {
         return None;
     }
     let types = image.type_table().ok()?;
-    let ty = types.type_named(&qualifier[..separator])?;
+    let ty = types.type_named(qualifier.get(..separator)?)?;
     let concrete = types.get(ty)?;
     (!concrete.declaration && concrete.size == Some(size) && concrete.alignment.is_none_or(|alignment| alignment == align))
         .then(|| (types.clone(), ty))

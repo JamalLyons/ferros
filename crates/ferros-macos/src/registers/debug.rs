@@ -55,9 +55,8 @@ const MDSCR_EL1_SS: u64 = 1;
 /// again before it raises `EXC_BREAKPOINT` with codes `[EXC_ARM_BREAKPOINT, 0]`, which
 /// the exception loop reports as `StopEvent::SingleStep`.
 ///
-/// The thread must be stopped (suspended, or the whole task suspended). When `MDSCR_EL1.SS`
-/// already has the wanted value, nothing is written: setting a set bit or clearing a clear
-/// one costs one `thread_get_state` and no `thread_set_state`.
+/// The thread must be stopped (suspended, or the whole task suspended). Clearing a bit
+/// that is already clear is harmless; the state is written back every time.
 ///
 /// ## Errors
 ///
@@ -96,17 +95,15 @@ pub fn set_single_step(thread: thread_act_t, enabled: bool) -> Result<()>
         }
         super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
 
-        let wanted = if enabled {
-            state.mdscr_el1 | MDSCR_EL1_SS
+        // Written back even when `MDSCR_EL1.SS` already has the wanted value: the write
+        // also resets XNU's step state for the thread (it sets or clears the saved
+        // `PSTATE.SS`, and reloads the debug state). Skipping the write when clearing a bit
+        // the kernel already cleared let a later line step end early (#992).
+        if enabled {
+            state.mdscr_el1 |= MDSCR_EL1_SS;
         } else {
-            state.mdscr_el1 & !MDSCR_EL1_SS
-        };
-        if wanted == state.mdscr_el1 {
-            // Already as asked (the kernel clears the bit when a step completes): writing
-            // the same debug state back would be a wasted IPC (#992).
-            return Ok(());
+            state.mdscr_el1 &= !MDSCR_EL1_SS;
         }
-        state.mdscr_el1 = wanted;
 
         super::note_set_state();
         // SAFETY: `state` is the `ARM_DEBUG_STATE64` buffer read above, readable for the

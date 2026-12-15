@@ -2,7 +2,6 @@
 //!
 //! `MacOSBackend` keeps each thread's registers for the rest of a stop, so repeated
 //! reads cost no `thread_get_state`; a write, a resume, or a delivered stop drops them.
-//! Clearing a single-step bit that is already clear makes no `thread_set_state`.
 //! [`diagnostics::thread_state_calls`] counts the calls; each test runs in its own
 //! process under nextest, so only this test's debugger moves the counts.
 
@@ -105,32 +104,6 @@ fn register_writes_and_resumes_invalidate_the_cache()
     });
 }
 
-/// Clearing a single-step bit that is already clear reads the debug state and writes
-/// nothing; setting it writes once, and clearing it then writes once more.
-#[test]
-fn clearing_a_clear_single_step_bit_makes_no_thread_set_state()
-{
-    harness::run(|t| {
-        let mut d = t.launch_with_args(&fixture!("loop_counter"), &[LONG_LOOP]);
-        let thread = stopped_in_tick(&mut d);
-        let port = u32::try_from(thread.raw()).expect("a thread id is a port name");
-        assert!(!diagnostics::single_step_enabled(thread).expect("MDSCR_EL1.SS"));
-
-        let (calls, ()) = calls_during(|| ferros_macos::registers::set_single_step(port, false).expect("clear"));
-        assert_eq!(calls, (1, 0), "clearing a clear step bit wrote the debug state");
-
-        let (calls, ()) = calls_during(|| ferros_macos::registers::set_single_step(port, true).expect("set"));
-        assert_eq!(calls, (1, 1));
-        assert!(diagnostics::single_step_enabled(thread).expect("MDSCR_EL1.SS"));
-        let (calls, ()) = calls_during(|| ferros_macos::registers::set_single_step(port, true).expect("set again"));
-        assert_eq!(calls, (1, 0), "setting a set step bit wrote the debug state");
-
-        let (calls, ()) = calls_during(|| ferros_macos::registers::set_single_step(port, false).expect("clear"));
-        assert_eq!(calls, (1, 1));
-        assert!(!diagnostics::single_step_enabled(thread).expect("MDSCR_EL1.SS"));
-    });
-}
-
 /// Thread-state calls per instruction step through `Session::step_instruction` with
 /// three register reads per stop (what a front end's stop report does). Prints the
 /// per-step counts for the #992 measurement and asserts the cached bound.
@@ -161,16 +134,13 @@ fn thread_state_calls_per_instruction_step()
                 }
             }
         });
-        eprintln!(
-            "#992 measurement: {STEPPED} steps: thread_get_state {gets} ({:.2}/step), thread_set_state {sets} ({:.2}/step)",
-            gets as f64 / STEPPED as f64,
-            sets as f64 / STEPPED as f64
-        );
+        let report = format!("{STEPPED} steps: thread_get_state {gets}, thread_set_state {sets}");
+        eprintln!("#992 measurement: {report}");
         // Per step with the cache: arm SS (get + set), the exception loop's pc read for
-        // the stop (GPR + NEON), the delivery's check of the step bit the kernel already
-        // cleared (get, no set), and one GPR + NEON read that the other reads reuse. Before
-        // #992 it was 16 gets and 2 sets. Slack for the first stop's extra reads.
+        // the stop (GPR + NEON), the delivery's clear of the step bit (get + set), and one
+        // GPR + NEON read that the other reads reuse. Before #992 it was 16 gets and 2 sets.
+        // Slack for the first stop's extra reads.
         assert!(gets <= STEPPED * 6 + 4, "{gets} thread_get_state calls for {STEPPED} steps");
-        assert!(sets <= STEPPED, "{sets} thread_set_state calls for {STEPPED} steps");
+        assert!(sets <= STEPPED * 2, "{sets} thread_set_state calls for {STEPPED} steps");
     });
 }

@@ -89,7 +89,7 @@ The [walkthrough](/docs/walkthrough/) builds a standalone program outside the re
 
 ## Logs
 
-Ferros never writes logs to the terminal, so they cannot mix with your program's output. They go to a file, `~/.ferros/YYYY-MM-DD-ferros-<pid>.log`, and `ferros find-logs` prints that directory. Logs are useful when reporting a bug.
+Ferros never writes logs to the terminal, so they cannot mix with your program's output. They go to a file, `~/.ferros/YYYY-MM-DD-ferros-<pid>.log`, and `ferros find-logs` prints that directory. When reporting a bug, run `ferros report` (with `--target <binary>` if the problem is specific to one executable) to gather system and permission diagnostics, and attach the relevant log from `ferros find-logs`.
 
 | Flag | Environment variable | What it sets |
 | --- | --- | --- |

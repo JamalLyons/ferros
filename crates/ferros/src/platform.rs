@@ -6,11 +6,12 @@
 //! and stdio-capture construction delegate to `ferros-sdk` (ADR 0002). This module is the
 //! only place in the `ferros` CLI crate that switches on the target operating system.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use std::{fmt, io};
 
 use ferros_controller::StdioCapture;
+use ferros_core::report::{ReportCheck, SystemInfo, TargetInfo};
 use ferros_core::{ProcessId, Session};
 
 use crate::repl::TerminalSignals;
@@ -469,6 +470,79 @@ pub fn list_processes() -> io::Result<Vec<ProcessEntry>>
             "process listing is not supported on {}",
             std::env::consts::OS
         )))
+    }
+}
+
+/// Collect host operating system and hardware facts for `ferros report`.
+#[must_use]
+pub fn probe_report_system() -> SystemInfo
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::report::probe_system()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        SystemInfo {
+            os: std::env::consts::OS.to_owned(),
+            os_version: None,
+            os_build: None,
+            arch: std::env::consts::ARCH.to_owned(),
+            cpu: None,
+            rosetta: None,
+            cpus: std::thread::available_parallelism()
+                .ok()
+                .and_then(|n| u32::try_from(n.get()).ok()),
+            memory_mib: None,
+        }
+    }
+}
+
+/// Probe platform developer tools version for `ferros report`, when available.
+#[must_use]
+pub fn probe_report_developer_tools() -> Option<String>
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::report::probe_developer_tools()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// Collect platform permission and environment checks for `ferros report`.
+#[must_use]
+pub fn probe_report_checks() -> Vec<ReportCheck>
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::report::probe_checks()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Inspect a target executable for `ferros report --target <BINARY>`.
+#[must_use]
+pub fn inspect_report_target(path: &Path) -> TargetInfo
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::report::inspect_target(path)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut info = TargetInfo::unknown(path.display().to_string());
+        info.exists = path.try_exists().ok();
+        info
     }
 }
 

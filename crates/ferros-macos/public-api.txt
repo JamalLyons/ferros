@@ -154,6 +154,11 @@ pub fn ferros_macos::registers::debug::set_single_step(libc::unix::bsd::apple::t
 pub fn ferros_macos::registers::read_registers_arm64(libc::unix::bsd::apple::thread_act_t) -> ferros_core::error::Result<ferros_core::types::registers::Registers>
 pub fn ferros_macos::registers::set_single_step(libc::unix::bsd::apple::thread_act_t, bool) -> ferros_core::error::Result<()>
 pub fn ferros_macos::registers::write_registers_arm64(libc::unix::bsd::apple::thread_act_t, &ferros_core::types::registers::Registers) -> ferros_core::error::Result<()>
+pub mod ferros_macos::report
+pub fn ferros_macos::report::inspect_target(&std::path::Path) -> ferros_core::report::TargetInfo
+pub fn ferros_macos::report::probe_checks() -> alloc::vec::Vec<ferros_core::report::ReportCheck>
+pub fn ferros_macos::report::probe_developer_tools() -> core::option::Option<alloc::string::String>
+pub fn ferros_macos::report::probe_system() -> ferros_core::report::SystemInfo
 pub mod ferros_macos::task
 pub struct ferros_macos::task::MacOSBackend
 impl ferros_macos::task::MacOSBackend

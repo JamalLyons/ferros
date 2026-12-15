@@ -37,6 +37,11 @@ impl ferros_core::backend::capture::StdioCapture for ferros_macos::pty::PtyCaptu
 pub fn ferros_macos::pty::PtyCapture::open(&mut self) -> core::io::error::Result<ferros_core::backend::capture::CaptureEndpoints>
 pub const ferros_macos::pty::DEFAULT_COLUMNS: u16
 pub const ferros_macos::pty::DEFAULT_ROWS: u16
+pub mod ferros_macos::report
+pub fn ferros_macos::report::inspect_target(&std::path::Path) -> ferros_core::report::TargetInfo
+pub fn ferros_macos::report::probe_checks() -> alloc::vec::Vec<ferros_core::report::ReportCheck>
+pub fn ferros_macos::report::probe_developer_tools() -> core::option::Option<alloc::string::String>
+pub fn ferros_macos::report::probe_system() -> ferros_core::report::SystemInfo
 pub mod ferros_macos::terminal
 pub enum ferros_macos::terminal::TerminalInput
 pub ferros_macos::terminal::TerminalInput::HungUp

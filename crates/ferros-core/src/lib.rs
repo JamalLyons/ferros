@@ -111,6 +111,7 @@ pub mod backend;
 pub mod breakpoints;
 pub mod error;
 pub mod objfile;
+pub mod report;
 pub mod runtime;
 pub mod session;
 pub mod symbols;
@@ -161,6 +162,10 @@ pub use backend::{
 pub use breakpoints::{BreakpointId, BreakpointInfo, BreakpointKind, BreakpointState};
 // Re-export commonly used types
 pub use error::{DebuggerError, Result};
+pub use report::{
+    CheckStatus, DiagnosticReport, FerrosInfo, NEW_ISSUE_URL, REPORT_SCHEMA_VERSION, REPORT_TYPE, ReportCheck, SystemInfo,
+    TargetInfo, ToolsInfo,
+};
 pub use session::{
     BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, DisassembledInstruction, HitCondition,
     LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY, ProcessOwnership, ResolvedLocation, SIGKILL,

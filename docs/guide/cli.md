@@ -23,6 +23,7 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 | `ferros rpc launch [options] <PROGRAM> [-- <ARGS>...]` | Launch a program, stopped at its entry; its stdout and stderr become `event/output` notifications |
 | `ferros rpc attach <PID>` | Attach to a running process by PID |
 | `ferros find-logs` | Print the directory that holds the Ferros log files |
+| `ferros report [options] [<CODE>]` | Print system and permission diagnostics for bug reports |
 <!-- END GENERATED: cli-subcommands -->
 
 `ferros tui` takes no program or pid: it opens a dialog to type a program to launch (with arguments, working directory, environment and a list of recent launches) or to pick a running process to attach to, then the terminal UI. See [Pick a target](/docs/tui/#pick-a-target-ferros-tui).
@@ -50,7 +51,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | --- | --- | --- |
 | `--batch <FILE>` | `launch`, `attach` | Run the commands in FILE (one per line; `#` starts a comment), then end the session |
 | `--command <CMD>`, `-c <CMD>` | `launch`, `attach`, `tui` | Run CMD (repeatable; runs after --batch), then end the session. With --tui, run each CMD before the first stop is shown and keep the session open; without it, the TUI does not open |
-| `--json` | `launch`, `attach` | Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or --command, read one JSON request per line on stdin, served while the program runs. On launch it also turns on output capture |
+| `--json` | `launch`, `attach`, `report` | Emit contract v1 JSON lines on stdout instead of plain text. Without --batch or --command, read one JSON request per line on stdin, served while the program runs. On launch it also turns on output capture |
 | `--tui` | `launch`, `attach` | Open the terminal UI, the default when stdin and stdout are both a terminal and no --batch, --command, --json, --terminal or --no-tui is given (config `default_ui = "repl"` turns that default off). Needs a terminal on stdin and stdout. On launch it also turns on output capture, and the program's stdin is /dev/null unless --stdin FILE (or `--stdin tty`) is passed. --command lines run first |
 | `--no-tui` | `launch`, `attach` | Use the line REPL instead of the terminal UI on an interactive terminal |
 | `--color <WHEN>` | `launch`, `attach`, `tui` | In the TUI: when to use color [default: auto]. `auto` uses color unless `NO_COLOR` is set and non-empty; bold, reverse and glyphs carry the meaning without it. Overrides `NO_COLOR` and config `tui.color` |
@@ -64,6 +65,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--cwd <DIR>` | `launch`, `rpc launch` | Run the program with DIR as its working directory |
 | `--env <KEY=VALUE>` | `launch`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
+| `--target <BINARY>` | `report` | Also inspect the target executable you were trying to debug |
 <!-- END GENERATED: cli-subcommand-options -->
 
 [Processes and sessions](/docs/processes/) explains input modes, stdin, Ctrl-C/Ctrl-Z, and terminal handling in detail.

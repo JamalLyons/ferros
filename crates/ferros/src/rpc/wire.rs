@@ -17,7 +17,7 @@
 //! into the shapes of [`ferros_protocol::params`]. A JSON-RPC request without an `id` is a
 //! notification: it runs, and nothing is written for it.
 
-use std::borrow::Cow;
+use std::io::Write as _;
 
 use ferros_protocol::{
     ErrorCode, ErrorEnvelope, ErrorObject, Event, EventData, Message, PROTOCOL_VERSION, Request, RequestArgs, RequestId,
@@ -124,11 +124,15 @@ impl Framing
         match self {
             Self::Lines => Some(Message::from(Response::new(request.id.clone(), command, data)).to_line()),
             Self::JsonRpc if request.notification => None,
-            Self::JsonRpc => Some(format!(
-                r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
-                json(&request.id),
-                versioned(&json(&data))
-            )),
+            Self::JsonRpc => {
+                let mut out = Vec::with_capacity(LINE_CAPACITY);
+                out.extend_from_slice(br#"{"jsonrpc":"2.0","id":"#);
+                write_json(&mut out, &request.id);
+                out.extend_from_slice(br#","result":"#);
+                write_versioned(&mut out, &data);
+                out.push(b'}');
+                Some(into_line(out))
+            }
         }
     }
 
@@ -157,7 +161,13 @@ impl Framing
                     message: &error.message,
                     data,
                 };
-                Some(format!(r#"{{"jsonrpc":"2.0","id":{},"error":{}}}"#, json(&id), json(&object)))
+                let mut out = Vec::with_capacity(LINE_CAPACITY);
+                out.extend_from_slice(br#"{"jsonrpc":"2.0","id":"#);
+                write_json(&mut out, &id);
+                out.extend_from_slice(br#","error":"#);
+                write_json(&mut out, &object);
+                out.push(b'}');
+                Some(into_line(out))
             }
         }
     }
@@ -168,13 +178,7 @@ impl Framing
     {
         match self {
             Self::Lines => Message::from(Event::new(event)).to_line(),
-            Self::JsonRpc => {
-                let (name, params) = event_parts(&event);
-                format!(
-                    r#"{{"jsonrpc":"2.0","method":"event/{name}","params":{}}}"#,
-                    versioned(&params)
-                )
-            }
+            Self::JsonRpc => rpc_event(&event),
         }
     }
 }
@@ -195,45 +199,75 @@ struct RpcErrorData<'a>
     detail: &'a Option<Box<ferros_protocol::ErrorDetail>>,
 }
 
-/// `value` as compact JSON.
-fn json(value: &impl Serialize) -> String
+/// Starting capacity of one JSON-RPC output line: most replies and events fit, so the
+/// line is built in a single allocation.
+const LINE_CAPACITY: usize = 256;
+
+/// Append `value` as compact JSON to `out`.
+fn write_json(out: &mut Vec<u8>, value: &impl Serialize)
 {
-    serde_json::to_string(value).expect("protocol values always serialize")
+    serde_json::to_writer(&mut *out, value).expect("protocol values always serialize");
 }
 
-/// The JSON object `object` with `"version":1` as its first field.
-fn versioned(object: &str) -> String
+/// Room for `"version":N,` on the stack.
+const FIELD_SPACE: usize = 32;
+
+/// Append `value` as compact JSON to `out`, with `"version":1` as its first field when it
+/// is an object (`{}` becomes `{"version":1}`); any other JSON value is appended as is.
+fn write_versioned(out: &mut Vec<u8>, value: &impl Serialize)
 {
-    match object.strip_prefix('{') {
-        Some("}") => format!(r#"{{"version":{PROTOCOL_VERSION}}}"#),
-        Some(rest) => format!(r#"{{"version":{PROTOCOL_VERSION},{rest}"#),
-        None => object.to_owned(),
+    let start = out.len();
+    write_json(out, value);
+    if out.get(start) != Some(&b'{') {
+        return;
     }
+    // `"version":1` and, unless the object is `{}`, the comma before its first field;
+    // formatted on the stack so the line stays one allocation.
+    let separator = if out.len() == start + 2 { "" } else { "," };
+    let mut field = [0_u8; FIELD_SPACE];
+    let mut cursor = &mut field[..];
+    write!(cursor, r#""version":{PROTOCOL_VERSION}{separator}"#).expect("the version field fits in 32 bytes");
+    let written = FIELD_SPACE - cursor.len();
+    let after_brace = start + 1;
+    out.splice(after_brace..after_brace, field[..written].iter().copied());
 }
 
-/// An event's name and its payload as a JSON object.
-fn event_parts(event: &EventData) -> (Cow<'static, str>, String)
+/// The finished line. `serde_json` writes only UTF-8, as do the literal fragments.
+fn into_line(out: Vec<u8>) -> String
 {
+    String::from_utf8(out).expect("JSON output is UTF-8")
+}
+
+/// The JSON-RPC line announcing `event`, built in one buffer.
+fn rpc_event(event: &EventData) -> String
+{
+    fn line(name: &str, params: &impl Serialize) -> String
+    {
+        let mut out = Vec::with_capacity(LINE_CAPACITY);
+        out.extend_from_slice(br#"{"jsonrpc":"2.0","method":"event/"#);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(br#"","params":"#);
+        write_versioned(&mut out, params);
+        out.push(b'}');
+        into_line(out)
+    }
     match event {
-        EventData::Launched(started) => (Cow::Borrowed("launched"), json(started)),
-        EventData::Attached(started) => (Cow::Borrowed("attached"), json(started)),
-        EventData::Stopped(stop) => (Cow::Borrowed("stopped"), json(stop)),
-        EventData::Continued(continued) => (Cow::Borrowed("continued"), json(continued)),
-        EventData::Exited(exited) => (Cow::Borrowed("exited"), json(exited)),
-        EventData::Output(output) => (Cow::Borrowed("output"), json(output)),
-        EventData::OutputDropped(dropped) => (Cow::Borrowed("output_dropped"), json(dropped)),
-        EventData::Breakpoint(breakpoint) => (Cow::Borrowed("breakpoint"), json(breakpoint)),
-        EventData::Log(log) => (Cow::Borrowed("log"), json(log)),
+        EventData::Launched(started) => line("launched", started),
+        EventData::Attached(started) => line("attached", started),
+        EventData::Stopped(stop) => line("stopped", stop),
+        EventData::Continued(continued) => line("continued", continued),
+        EventData::Exited(exited) => line("exited", exited),
+        EventData::Output(output) => line("output", output),
+        EventData::OutputDropped(dropped) => line("output_dropped", dropped),
+        EventData::Breakpoint(breakpoint) => line("breakpoint", breakpoint),
+        EventData::Log(log) => line("log", log),
         // `EventData` is `#[non_exhaustive]`; an event this build has no arm for is split
         // from its serde form (`{"event": name, "data": payload}`).
         _ => {
             let value = serde_json::to_value(event).expect("protocol values always serialize");
-            let name = match value.get("event").and_then(Value::as_str) {
-                Some(name) => Cow::Owned(name.to_owned()),
-                None => Cow::Borrowed("unknown"),
-            };
-            let data = value.get("data").map_or_else(|| "{}".to_owned(), json);
-            (name, data)
+            let name = value.get("event").and_then(Value::as_str).unwrap_or("unknown");
+            let empty = Value::Object(Map::new());
+            line(name, value.get("data").unwrap_or(&empty))
         }
     }
 }
@@ -617,5 +651,119 @@ mod tests
             inputs += 1;
         }
         assert!(inputs > 0, "{} is empty", dir.display());
+    }
+}
+
+/// The one-buffer JSON-RPC lines are byte-for-byte the lines the earlier `format!` framing
+/// wrote (#994).
+#[cfg(test)]
+mod golden
+{
+    use ferros_protocol::payloads::{Continued, Exited, Output, OutputDropped, Quit, QuitAction};
+
+    use super::*;
+
+    /// The earlier `versioned`: `json` re-sliced into a new `String`.
+    fn versioned_before(object: &str) -> String
+    {
+        match object.strip_prefix('{') {
+            Some("}") => format!(r#"{{"version":{PROTOCOL_VERSION}}}"#),
+            Some(rest) => format!(r#"{{"version":{PROTOCOL_VERSION},{rest}"#),
+            None => object.to_owned(),
+        }
+    }
+
+    fn versioned_now(value: &Value) -> String
+    {
+        let mut out = Vec::new();
+        write_versioned(&mut out, value);
+        into_line(out)
+    }
+
+    #[test]
+    fn write_versioned_matches_the_string_splice_for_every_json_shape()
+    {
+        const SHAPES: &[&str] = &[
+            "{}",
+            r#"{"a":1}"#,
+            r#"{"a":{"b":[]},"c":"{}"}"#,
+            "{\"text\":\"é \u{1f980} \\\"quoted\\\" \\n\"}",
+            r#"[1,{"a":2}]"#,
+            "\"{\"",
+            "null",
+            "7",
+        ];
+        for &text in SHAPES {
+            let value: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(serde_json::to_string(&value).unwrap(), text, "canonical input");
+            assert_eq!(versioned_now(&value), versioned_before(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn rpc_lines_are_unchanged()
+    {
+        let framing = Framing::JsonRpc;
+        let request = Incoming {
+            id: Some(RequestId::from("a\"b")),
+            notification: false,
+            command: "quit".to_owned(),
+            args: Args::from(""),
+        };
+        let quit = ResponseData::Quit(Quit {
+            action: QuitAction::Killed,
+            pid: Some(42),
+        });
+        assert_eq!(
+            framing.response(&request, "quit", quit).as_deref(),
+            Some(
+                r#"{"jsonrpc":"2.0","id":"a\"b","result":{"version":1,"type":"quit","data":{"action":"killed","pid":42}}}"#
+            )
+        );
+        let error: ErrorObject = serde_json::from_value(serde_json::json!({
+            "code": "not_running",
+            "message": "not running",
+            "detail": {"pid": 7, "thread_id": 2},
+        }))
+        .unwrap();
+        assert_eq!(
+            framing.error(Some(&RequestId::Number(3)), false, Some("c"), error).as_deref(),
+            Some(
+                r#"{"jsonrpc":"2.0","id":3,"error":{"code":-32004,"message":"not running","data":{"version":1,"code":"not_running","detail":{"pid":7,"thread_id":2}}}}"#
+            )
+        );
+        let events = vec![
+            (
+                EventData::Continued(Continued {
+                    all_threads: false,
+                    thread_id: Some(5),
+                }),
+                r#"{"jsonrpc":"2.0","method":"event/continued","params":{"version":1,"all_threads":false,"thread_id":5}}"#,
+            ),
+            (
+                EventData::Exited(
+                    serde_json::from_value::<Exited>(
+                        serde_json::json!({"reason": "exited", "exit_code": 0, "signal": null}),
+                    )
+                    .unwrap(),
+                ),
+                r#"{"jsonrpc":"2.0","method":"event/exited","params":{"version":1,"reason":"exited","exit_code":0,"signal":null}}"#,
+            ),
+            (
+                EventData::Output(
+                    serde_json::from_value::<Output>(serde_json::json!({"stream": "stdout", "text": "hi\n\u{1f980}"}))
+                        .unwrap(),
+                ),
+                "{\"jsonrpc\":\"2.0\",\"method\":\"event/output\",\"params\":{\"version\":1,\"stream\":\"stdout\",\"text\":\
+                 \"hi\\n\u{1f980}\"}}",
+            ),
+            (
+                EventData::OutputDropped(OutputDropped { bytes: 0 }),
+                r#"{"jsonrpc":"2.0","method":"event/output_dropped","params":{"version":1,"bytes":0}}"#,
+            ),
+        ];
+        for (event, line) in events {
+            assert_eq!(framing.event(event), line);
+        }
     }
 }

@@ -1569,3 +1569,47 @@ fn scopes_propagates_non_no_debug_info_statics_error()
     );
     send(&mut server, "disconnect", Value::Null);
 }
+
+/// The raw frames of a failed request, a response with a queued event, and a later
+/// response are byte-for-byte what the server wrote before `Server::write` stopped cloning
+/// each message to number it (#994). The `initialize` body is checked only for its framing,
+/// so adding a capability does not break this test.
+#[test]
+fn written_frames_are_byte_identical()
+{
+    let output = Shared::default();
+    Server::new(Box::new(output.clone()), engine(&mock(), None))
+        .serve(Cursor::new(requests(vec![
+            ("bogus", Value::Null),
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("threads", Value::Null),
+        ])))
+        .expect("serve");
+    let bytes = output.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let mut reader = Cursor::new(bytes.clone());
+    let mut payloads = Vec::new();
+    while let Some(payload) = read_frame(&mut reader).expect("a frame") {
+        payloads.push(String::from_utf8(payload).expect("UTF-8"));
+    }
+    let mut framed = Vec::new();
+    for payload in &payloads {
+        write!(framed, "Content-Length: {}\r\n\r\n{payload}", payload.len()).unwrap();
+    }
+    assert_eq!(framed, bytes, "every frame is a Content-Length header and its payload");
+    assert_eq!(payloads.len(), 4, "{payloads:#?}");
+    assert_eq!(
+        payloads[0],
+        r#"{"type":"response","seq":1,"request_seq":1,"success":false,"command":"bogus","message":"unsupported request: bogus"}"#
+    );
+    assert!(
+        payloads[1]
+            .starts_with(r#"{"type":"response","seq":2,"request_seq":2,"success":true,"command":"initialize","body":{"#),
+        "{}",
+        payloads[1]
+    );
+    assert_eq!(payloads[2], r#"{"type":"event","seq":3,"event":"initialized"}"#);
+    assert_eq!(
+        payloads[3],
+        r#"{"type":"response","seq":4,"request_seq":3,"success":true,"command":"threads","body":{"threads":[]}}"#
+    );
+}

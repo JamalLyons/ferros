@@ -877,6 +877,24 @@ pub(super) fn set_single_step_while_suspended(thread: thread_act_t, enabled: boo
     }
 }
 
+/// Clear the single-step bit of `thread`, whose completed step waits queued on the
+/// exception port, as the engine clears every step it completes (#940).
+///
+/// XNU clears the bit of a completed step in the thread's saved debug state (it reads
+/// back clear), yet a thread answered at once can take the same step exception again,
+/// as in #1009; an explicit `thread_set_state` of the cleared bit stops that. The
+/// teardown answers this exception after the target's exception ports are restored,
+/// so such a repeat would reach the previous handler (another debugger, as a spurious
+/// `SingleStep`). A standalone probe that set, took and answered 3,000 steps of a
+/// spinning thread saw 99 repeats without this write and none with it.
+#[cfg(target_os = "macos")]
+fn clear_completed_step(thread: thread_act_t)
+{
+    if !set_single_step_while_suspended(thread, false) {
+        warn!("teardown hook: cannot clear the completed single-step bit of thread {thread}");
+    }
+}
+
 /// The test hook of [`ReplyFaultInjector::queue_exception_before_next_teardown`], with
 /// the loop parked: make a running thread of `task` raise a single-step
 /// `EXC_BREAKPOINT` and confirm that its message is queued, unreceived, on
@@ -915,7 +933,10 @@ pub(super) fn queue_single_step_exception(task: mach_port_t, exception_port: mac
             let deadline = std::time::Instant::now() + TEARDOWN_TRAP_WAIT;
             loop {
                 match queued_messages(exception_port) {
-                    Ok(count) if count > baseline => return true,
+                    Ok(count) if count > baseline => {
+                        clear_completed_step(thread);
+                        return true;
+                    }
                     Ok(_) => {}
                     Err(kr) => {
                         error!("teardown hook: cannot read the exception port's queue: {kr}");
@@ -930,7 +951,8 @@ pub(super) fn queue_single_step_exception(task: mach_port_t, exception_port: mac
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
             // It never trapped: clear the bit, so it cannot trap after the teardown,
-            // unless its message arrived meanwhile.
+            // unless its message arrived meanwhile (the clear then also does what
+            // `clear_completed_step` does).
             let cleared = set_single_step_while_suspended(thread, false);
             let late = queued_messages(exception_port).is_ok_and(|count| count > baseline);
             if !late {

@@ -95,7 +95,9 @@ impl Session
 
     /// Render a variable from the current stop: its type name, if known, its text and,
     /// when it could not be read, why. Readable bytes fall back to hex when the type is
-    /// missing.
+    /// missing. A memory-backed variable over the read limit still renders from its
+    /// address when its type can be formatted from a prefix (such as an array), matching
+    /// [`Self::variable_node`].
     pub fn format_variable(&mut self, variable: &Variable, options: FormatOptions) -> FormattedValue
     {
         self.format_variable_with_images(variable, options, &OnceCell::new())
@@ -139,17 +141,10 @@ impl Session
             .get(ty)
             .and_then(|ty| ty.name.clone())
             .or_else(|| variable.type_name.clone());
-        let Ok(bytes) = variable.value.bytes.as_deref() else {
+        let Ok(storage) = variable_storage(variable) else {
             return raw(name);
         };
-        self.format_storage(
-            &image,
-            ty,
-            name,
-            &Storage::Bytes(bytes.to_vec(), memory_address(variable)),
-            options,
-            images_current,
-        )
+        self.format_storage(&image, ty, name, &storage, options, images_current)
     }
 
     /// Evaluate `path` from `root`, the variable named by [`Path::root`], and render the
@@ -264,10 +259,24 @@ impl Session
     }
 }
 
-pub(super) fn memory_address(variable: &Variable) -> Option<Address>
+fn memory_address(variable: &Variable) -> Option<Address>
 {
     match variable.value.location {
         Some(ValueLocation::Memory(address)) => Some(address),
         _ => None,
+    }
+}
+
+/// Storage for formatting, node description, and path evaluation from `variable`.
+///
+/// Only an over-limit memory-backed variable falls back to its address: any other failure
+/// keeps its own reason instead of surfacing as a later read error.
+pub(super) fn variable_storage(variable: &Variable) -> std::result::Result<Storage, &Unavailable>
+{
+    let address = memory_address(variable);
+    match (&variable.value.bytes, address) {
+        (Ok(bytes), _) => Ok(Storage::Bytes(bytes.clone(), address)),
+        (Err(Unavailable::TooLarge), Some(address)) => Ok(Storage::Memory(address)),
+        (Err(reason), _) => Err(reason),
     }
 }

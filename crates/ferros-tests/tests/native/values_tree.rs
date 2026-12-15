@@ -447,3 +447,72 @@ fn a_node_gives_the_address_of_the_data_a_value_refers_to()
         assert_eq!(element.data_address, None, "a scalar refers to nothing: {element:?}");
     });
 }
+
+/// Memory-backed values over the 1 MiB read limit render the same text in
+/// `format_variable`/`format_path` and `variable_node`/`path_node` (issue #1014):
+/// an array summarizes its prefix from memory, while a struct over the limit reports
+/// the read limit as unavailable while remaining expandable.
+#[test]
+fn over_limit_memory_values_agree_between_format_and_node()
+{
+    harness::run(|t| {
+        let fixture = fixture!("values_paths");
+        let mut d = t.launch_with_args(&fixture, &["--large-values"]);
+        d.set_breakpoint(BreakpointLocation::Line {
+            file: "values_paths.rs".to_owned(),
+            line: fixture.marker_line("inspect_large_values"),
+        })
+        .expect("break at inspect_large_values");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+
+        let options = FormatOptions::default();
+
+        // Over-limit static array: both `format_variable` and `variable_node` (and bare-variable
+        // `format_path` / `path_node`) render the prefix from memory.
+        let big = d.static_variable("BIG").expect("static lookup").expect("BIG static");
+        let expected_prefix = "[0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...]";
+        let formatted_big = d.format_variable(&big.variable, options);
+        let node_big = d.variable_node(&big.variable, options).expect("BIG node");
+        assert_eq!(formatted_big.text, expected_prefix);
+        assert_eq!(formatted_big.unavailable, None);
+        assert_eq!(node_big.summary, formatted_big.text);
+        assert_eq!(node_big.unavailable, formatted_big.unavailable);
+        assert_eq!(node_big.type_name, formatted_big.type_name);
+        let big_children = children(&node_big);
+        assert_eq!((big_children.kind, big_children.count), (ChildKind::Elements, 1 << 20));
+
+        let big_path = Path::parse("BIG").expect("BIG path");
+        let formatted_big_path = d.format_path(&big.variable, &big_path, options).expect("format BIG");
+        let node_big_path = d.path_node(&big.variable, &big_path, options).expect("node BIG");
+        assert_eq!(formatted_big_path.text, expected_prefix);
+        assert_eq!(node_big_path.summary, formatted_big_path.text);
+        assert_eq!(node_big_path.unavailable, None);
+
+        // Over-limit local struct: both render `<unavailable: ...>` and agree on the reason.
+        let variables = d.selected_frame_variables().expect("locals");
+        let big_local = variable(&variables, "big_local");
+        let formatted_local = d.format_variable(big_local, options);
+        let node_local = d.variable_node(big_local, options).expect("big_local node");
+        assert_eq!(
+            formatted_local.text,
+            "<unavailable: value exceeds the 1048576-byte read limit>"
+        );
+        assert_eq!(
+            formatted_local.unavailable.as_deref(),
+            Some("value exceeds the 1048576-byte read limit")
+        );
+        assert_eq!(node_local.summary, formatted_local.text);
+        assert_eq!(node_local.unavailable, formatted_local.unavailable);
+        assert_eq!(node_local.type_name, formatted_local.type_name);
+        let local_children = children(&node_local);
+        assert_eq!((local_children.kind, local_children.count), (ChildKind::Fields, 2));
+
+        let local_path = Path::parse("big_local").expect("big_local path");
+        let formatted_local_path = d.format_path(big_local, &local_path, options).expect("format big_local");
+        let node_local_path = d.path_node(big_local, &local_path, options).expect("node big_local");
+        assert_eq!(node_local_path.summary, formatted_local_path.text);
+        assert_eq!(node_local_path.unavailable, formatted_local_path.unavailable);
+    });
+}

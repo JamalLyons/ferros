@@ -123,6 +123,8 @@ impl MacOSBackend
         self.traced = false;
         self.state = BackendState::NoProcess;
         self.pending_interrupt = false;
+        self.last_step = None;
+        self.last_resume = None;
         self.memory_cache.clear();
         self.mapped_uuids.clear();
         *lock_shared(&self.exception_state) = ExceptionSharedState::new();

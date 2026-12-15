@@ -282,6 +282,15 @@ fn process_cpu_type(pid: ProcessId) -> BackendResult<u32>
     })
 }
 
+/// Most completed steps raised again that one `wait` resumes past (see
+/// `MacOSBackend::is_repeated_step`); a further one is reported. With
+/// [`REPEATED_STEP_PAUSE`] doubling each time, the pauses add up to about a quarter second.
+const MAX_REPEATED_STEPS: u32 = 8;
+
+/// The pause before resuming past the first repeated step (see
+/// `MacOSBackend::resume_past_repeated_step`).
+const REPEATED_STEP_PAUSE: Duration = Duration::from_millis(1);
+
 /// Read the registers of `thread` for `architecture`.
 pub(crate) fn read_registers_for_port(architecture: Architecture, thread: thread_act_t) -> Result<Registers>
 {
@@ -447,6 +456,11 @@ pub struct MacOSBackend
     /// Threads whose single-step bit the last resume set (action `Step`); the bit is
     /// cleared when the next stop is delivered and on teardown.
     stepping_threads: Vec<thread_act_t>,
+    /// The thread and pc of the stop `wait` returned last, when it was a completed step
+    /// (`StopEvent::SingleStep`); `None` after any other stop. See `is_repeated_step`.
+    last_step: Option<(thread_act_t, u64)>,
+    /// The request of the last resume, started again past a repeated step.
+    last_resume: Option<ResumeRequest>,
 }
 
 impl MacOSBackend
@@ -557,6 +571,8 @@ impl MacOSBackend
             mapped_uuids: images::MappedUuidCache::default(),
             suspended_threads: Vec::new(),
             stepping_threads: Vec::new(),
+            last_step: None,
+            last_resume: None,
         }
     }
 

@@ -20,7 +20,10 @@ fn at_entry_o_finds_a_function_b_breaks_on_it_and_c_stops_there()
         // A file first: its name is enough, and Enter shows it in Source.
         tui.send_keys(b"o");
         tui.wait_for(r"Open file or function", TIMEOUT);
-        tui.wait_for(r"fn +\S*level_c ", TIMEOUT);
+        // The list is read: the footer counts it. Not a row of it: an empty query lists
+        // files first, and where the program's debug info holds the standard library's
+        // lines (CI) hundreds of files push every function off the screen (#1009).
+        tui.wait_for(r" [1-9]\d* of [1-9]\d* \S+ Enter shows ", TIMEOUT);
         tui.send_keys(b"nested_calls.rs");
         tui.wait_for(r"> nested_calls\.rs", TIMEOUT);
         tui.wait_for(r"file +\S*nested_calls\.rs", TIMEOUT);

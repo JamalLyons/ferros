@@ -1,6 +1,6 @@
 //! Render typed target values, with bounded expansion and target byte order.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::{Display, Write as _};
 use std::sync::Arc;
 
@@ -157,7 +157,7 @@ pub struct ValueFormatter<'a>
     whole_unavailable: Option<String>,
     // Target ranges read ahead of use, served to `read_memory`. A formatter lives within
     // one stop and never writes, so the bytes stay current.
-    cache: Vec<(Address, Vec<u8>)>,
+    cache: BTreeMap<Address, Vec<u8>>,
     cached_bytes: usize,
 }
 
@@ -211,7 +211,7 @@ impl<'a> ValueFormatter<'a>
             in_older_release: false,
             last_unavailable: None,
             whole_unavailable: None,
-            cache: Vec::new(),
+            cache: BTreeMap::new(),
             cached_bytes: 0,
         }
     }
@@ -315,7 +315,7 @@ impl<'a> ValueFormatter<'a>
     /// reads then go to the target as they would have.
     pub(super) fn prefetch(&mut self, address: Address, len: usize, limit: usize)
     {
-        if len > limit || len > MAX_CACHED_BYTES || self.cached(address, len).is_some() {
+        if len == 0 || len > limit || len > MAX_CACHED_BYTES || self.cached(address, len).is_some() {
             return;
         }
         let Ok(bytes) = self.read_memory(address, len) else {
@@ -325,17 +325,30 @@ impl<'a> ValueFormatter<'a>
             self.cache.clear();
             self.cached_bytes = 0;
         }
+        // Drop any cached sub-ranges shadowed by `[address, address + len)` so the
+        // highest start `<= query` in `cached` always covers `query` when any entry does.
+        let end = address.value().saturating_add(len as u64);
+        let shadowed: Vec<Address> = self
+            .cache
+            .range(address..Address::new(end))
+            .filter(|(start, cached)| start.value().saturating_add(cached.len() as u64) <= end)
+            .map(|(start, _)| *start)
+            .collect();
+        for start in shadowed {
+            if let Some(removed) = self.cache.remove(&start) {
+                self.cached_bytes = self.cached_bytes.saturating_sub(removed.len());
+            }
+        }
         self.cached_bytes += len;
-        self.cache.push((address, bytes));
+        self.cache.insert(address, bytes);
     }
 
     /// `len` bytes at `address` from a range read ahead, when one holds them all.
     fn cached(&self, address: Address, len: usize) -> Option<&[u8]>
     {
-        self.cache.iter().rev().find_map(|(start, bytes)| {
-            let offset = usize::try_from(address.value().checked_sub(start.value())?).ok()?;
-            bytes.get(offset..offset.checked_add(len)?)
-        })
+        let (start, bytes) = self.cache.range(..=address).next_back()?;
+        let offset = usize::try_from(address.value().checked_sub(start.value())?).ok()?;
+        bytes.get(offset..offset.checked_add(len)?)
     }
 
     /// Render a value whose bytes are already available.
@@ -794,4 +807,49 @@ fn format_base(encoding: BaseEncoding, name: &str, endian: RunTimeEndian, bytes:
             .ok_or("invalid char")?,
         BaseEncoding::Other(_) => format_raw(Ok(bytes)),
     })
+}
+
+#[cfg(test)]
+mod cache_tests
+{
+    use gimli::write::DwarfUnit;
+    use gimli::{Encoding, Format};
+
+    use super::super::location::tests::synthetic_dwarf;
+    use super::*;
+
+    #[test]
+    fn prefetch_cache_handles_shadowed_and_overlapping_ranges()
+    {
+        let encoding = Encoding {
+            format: Format::Dwarf64,
+            version: 5,
+            address_size: 8,
+        };
+        let types = TypeTable::build(
+            synthetic_dwarf(DwarfUnit::new(encoding), RunTimeEndian::Little),
+            RunTimeEndian::Little,
+        );
+        let mem: Vec<u8> = (0..128u8).collect();
+        let mut reads = Vec::new();
+        let mut read = |addr: Address, len: usize| -> DebuggerResult<Vec<u8>> {
+            reads.push((addr.value(), len));
+            let start = usize::try_from(addr.value() - 0x1000).expect("offset");
+            Ok(mem[start..start + len].to_vec())
+        };
+        let mut formatter = ValueFormatter::reading(&types, RunTimeEndian::Little, FormatOptions::default(), &mut read);
+
+        // Cache a narrow entry, then a wider range that shadows it, then a partial overlap.
+        formatter.prefetch(Address::new(0x1010), 8, 64);
+        formatter.prefetch(Address::new(0x1000), 32, 64);
+        formatter.prefetch(Address::new(0x1018), 32, 64);
+
+        // Every sub-range across both spans must hit the cache with no extra target reads.
+        assert_eq!(formatter.read_memory(Address::new(0x1004), 4).unwrap(), &mem[4..8]);
+        assert_eq!(formatter.read_memory(Address::new(0x1010), 8).unwrap(), &mem[16..24]);
+        assert_eq!(formatter.read_memory(Address::new(0x1018), 16).unwrap(), &mem[24..40]);
+        assert_eq!(formatter.read_memory(Address::new(0x1028), 16).unwrap(), &mem[40..56]);
+        drop(formatter);
+        assert_eq!(reads, [(0x1010, 8), (0x1000, 32), (0x1018, 32)]);
+    }
 }

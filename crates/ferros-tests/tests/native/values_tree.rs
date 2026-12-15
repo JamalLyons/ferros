@@ -516,3 +516,83 @@ fn over_limit_memory_values_agree_between_format_and_node()
         assert_eq!(node_local_path.unavailable, formatted_local_path.unavailable);
     });
 }
+
+#[test]
+fn expanding_a_large_hash_map_page_bulk_prefetches_buckets()
+{
+    use std::io::Cursor;
+    use std::sync::{Arc, Mutex};
+
+    use ferros_core::backend::record::{BackendCall, RecordingBackend, Trace};
+    use ferros_macos::{MacOSBackend, MacOSRuntime, MachOFormat};
+
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Buffer
+    {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize>
+        {
+            self.0.lock().expect("buffer").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()>
+        {
+            Ok(())
+        }
+    }
+
+    harness::run(|t| {
+        let fixture = fixture!("values_paths");
+        let tag = t.tag();
+        let buffer = Buffer::default();
+        let recording = RecordingBackend::new(MacOSBackend::new().expect("backend"), buffer.clone()).expect("recorder");
+        let mut session = Session::new(Box::new(recording), MachOFormat::shared()).with_runtime(MacOSRuntime::shared());
+        let spec = LaunchSpec::new(fixture.path())
+            .arg(tag.as_str())
+            .stdout(ferros_core::backend::StdioSpec::Null)
+            .stderr(ferros_core::backend::StdioSpec::Null);
+        session.launch(&spec).expect("launch values_paths");
+        session
+            .set_breakpoint(BreakpointLocation::Line {
+                file: "values_paths.rs".to_owned(),
+                line: fixture.marker_line("value_tree"),
+            })
+            .expect("break at value_tree");
+        session.resume().expect("resume");
+        let stop = session.wait(Some(Duration::from_secs(5))).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+
+        let variables = session.selected_frame_variables().expect("fixture locals");
+        let options = FormatOptions::default();
+        let big_hash = session
+            .variable_node(variable(&variables, "big_hash"), options)
+            .expect("big_hash");
+        let entries = children(&big_hash);
+
+        let before_count = {
+            let raw = String::from_utf8(buffer.0.lock().expect("buffer").clone()).expect("utf-8 trace");
+            Trace::from_reader(Cursor::new(raw))
+                .expect("trace before expand")
+                .records
+                .len()
+        };
+
+        let page = session.expand_value(entries.handle, 0, 4096).expect("expand big_hash page");
+        assert_eq!(page.len(), 4096);
+        drop(session);
+
+        let raw = String::from_utf8(buffer.0.lock().expect("buffer").clone()).expect("utf-8 trace");
+        let trace = Trace::from_reader(Cursor::new(raw)).expect("trace after expand");
+        let read_memory_calls = trace.records[before_count..]
+            .iter()
+            .filter(|record| matches!(record.call, BackendCall::ReadMemory { .. }))
+            .count();
+        assert!(
+            read_memory_calls < 64,
+            "expanding a 4096-entry HashMap page should bulk-prefetch buckets instead of reading per entry (got \
+             {read_memory_calls} ReadMemory calls)"
+        );
+    });
+}

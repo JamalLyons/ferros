@@ -517,17 +517,48 @@ impl HashTable
     /// `start` are counted from their control bytes, not read.
     fn page(&self, start: u64, count: u64, formatter: &mut ValueFormatter<'_>) -> Result<Vec<Entry>, String>
     {
+        const PREFETCH_CHUNK: usize = 64 * 1024;
+        const MAX_PREFETCH_SPAN: u64 = 512 * 1024;
+
         let mut seen = 0;
         let mut entries = Vec::new();
+        let mut first_bucket = None;
+        let mut last_bucket = None;
         let scan_len = self.buckets.min(MAX_SEEK_CONTROL_BYTES);
         let filled = self.scan(scan_len, SEEK_CHUNK, formatter, &mut |bucket, _| {
             if seen >= start {
+                if first_bucket.is_none() {
+                    first_bucket = Some(bucket);
+                }
+                last_bucket = Some(bucket);
                 entries.push(self.entry(bucket)?);
             }
             seen += 1;
             Ok(entries.len() as u64 == count)
         })?;
         if filled {
+            // Occupied buckets live in one contiguous slab immediately before `self.control`.
+            // Prefetch the span covering this page in chunks so callers don't issue one
+            // memory read per entry.
+            if self.stride > 0
+                && let (Some(first), Some(last)) = (first_bucket, last_bucket)
+                && let Some(span_start) = last
+                    .checked_add(1)
+                    .and_then(|n| n.checked_mul(self.stride))
+                    .and_then(|dist| self.control.checked_sub(dist))
+                && let Some(span_end) = first.checked_mul(self.stride).and_then(|dist| self.control.checked_sub(dist))
+                && let Some(span_len) = span_end.value().checked_sub(span_start.value())
+                && span_len <= MAX_PREFETCH_SPAN
+            {
+                let mut offset = 0u64;
+                while offset < span_len {
+                    let chunk = usize::try_from((span_len - offset).min(PREFETCH_CHUNK as u64)).unwrap_or(0);
+                    if let Some(addr) = span_start.checked_add(offset) {
+                        formatter.prefetch(addr, chunk, PREFETCH_CHUNK);
+                    }
+                    offset += chunk as u64;
+                }
+            }
             Ok(entries)
         } else if scan_len == self.buckets {
             Err("hash table has fewer occupied buckets than its count".to_owned())

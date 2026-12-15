@@ -289,7 +289,7 @@ fn print_selects_fields_and_elements_in_roots_over_the_read_limit()
         "big_local.field: u32 = 73",
         concat!(
             "BIG (static ferros_fixture_values_paths::BIG): [u32; 1048576] = ",
-            "<unavailable: value exceeds the 1048576-byte read limit>",
+            "[0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...]",
         ),
         concat!(
             "big_local: ferros_fixture_values_paths::BigLocal = ",

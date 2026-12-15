@@ -14,12 +14,12 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 
 use super::Session;
-use super::variables::memory_address;
+use super::variables::variable_storage;
 use crate::error::{DebuggerError, Result};
 use crate::symbols::BinaryImage;
 use crate::values::format::{FormatOptions, format_raw};
 use crate::values::location::Unavailable;
-use crate::values::path::{Path, PathError, Place, Storage, evaluate};
+use crate::values::path::{Path, PathError, Place, evaluate};
 use crate::values::scope::Variable;
 use crate::values::tree::{self, Described, ValueChildren, ValueHandle, ValueNode};
 use crate::values::types::DieOffset;
@@ -79,11 +79,8 @@ impl Session
         let Some((image, ty)) = self.variable_type(variable) else {
             return leaf(self);
         };
-        let address = memory_address(variable);
-        let storage = match (&variable.value.bytes, address) {
-            (Ok(bytes), _) => Storage::Bytes(bytes.clone(), address),
-            (Err(Unavailable::TooLarge), Some(address)) => Storage::Memory(address),
-            (Err(_), _) => return leaf(self),
+        let Ok(storage) = variable_storage(variable) else {
+            return leaf(self);
         };
         let place = Place { ty, storage };
         let Some(mut described) = self.with_formatter(&image, options, &images_current, |formatter| {
@@ -209,14 +206,7 @@ impl Session
         let unknown = || PathError::root(path, "type unknown");
         let (image, ty) = self.variable_type(root).ok_or_else(unknown)?;
         let types = image.types().map_err(|_| unknown())?;
-        let address = memory_address(root);
-        // Only an over-limit root falls back to its address: any other failure keeps its
-        // own reason instead of surfacing as a later segment's read error.
-        let storage = match (&root.value.bytes, address) {
-            (Ok(bytes), _) => Storage::Bytes(bytes.clone(), address),
-            (Err(Unavailable::TooLarge), Some(address)) => Storage::Memory(address),
-            (Err(reason), _) => return Err(PathError::root(path, reason.to_string())),
-        };
+        let storage = variable_storage(root).map_err(|reason| PathError::root(path, reason.to_string()))?;
         let root_place = Place { ty, storage };
         let place = {
             let mut read = |address, len| self.read_memory(address, len);

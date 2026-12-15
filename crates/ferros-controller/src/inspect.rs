@@ -101,18 +101,10 @@ impl RenderedValue
 
     /// `variable` rendered once through [`Session::variable_node`], or through
     /// [`Session::format_variable`] with no children when no node can be built.
-    ///
-    /// When the variable's bytes could not be read, the text is
-    /// [`Session::format_variable`]'s, which reports why without reading the target:
-    /// a node over the read limit summarizes a prefix read from memory instead.
     fn variable(session: &mut Session, variable: Variable, origin: ValueOrigin, format: FormatOptions) -> Self
     {
         match session.variable_node(&variable, format) {
-            Ok(node) if variable.value.bytes.is_ok() => Self::from_node(variable.name, node, origin),
-            Ok(node) => {
-                let formatted = session.format_variable(&variable, format);
-                Self::new(variable.name, formatted, origin, node.children)
-            }
+            Ok(node) => Self::from_node(variable.name, node, origin),
             Err(error) => {
                 tracing::debug!("no value node for {}: {error}", variable.name);
                 let formatted = session.format_variable(&variable, format);

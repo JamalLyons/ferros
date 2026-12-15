@@ -1,11 +1,11 @@
 //! `--cwd`, `--env` and `--resign`: how `ferros launch` and `ferros rpc launch` start the
 //! program.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Args;
 
-use crate::{absolute, platform};
+use crate::platform;
 
 /// Working directory and environment overrides for a launched program.
 #[derive(Args, Debug)]
@@ -51,5 +51,15 @@ impl LaunchOptions
         let copy = platform::resigned_copy(&original).map_err(|error| format!("--resign: {error}"))?;
         program.clone_from(&copy);
         Ok(Some((original, copy)))
+    }
+}
+
+/// `program` as an absolute path (the backend spawns it by path).
+pub fn absolute(program: &Path) -> PathBuf
+{
+    if program.is_absolute() {
+        program.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| program.to_path_buf(), |cwd| cwd.join(program))
     }
 }

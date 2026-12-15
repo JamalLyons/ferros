@@ -42,7 +42,7 @@ ferros tui
 ferros tui -c 'break my_app::main' -c continue
 ```
 
-**Launch** has four fields: `Program` (the binary), `Args` (split as a shell splits words, so quotes group), `Cwd` (the working directory; empty means ferros's own) and `Env` (`KEY=VALUE` words). `~` at the start of `Program` or `Cwd` is your home directory. Below them, **Recent** lists the last 20 launches that started, newest first, kept in `recent.json` next to the [config file](#config-file).
+**Launch** has four fields: `Program` (the binary), `Args` (split as a shell splits words, so quotes group), `Cwd` (the working directory; empty means ferros's own) and `Env` (`KEY=VALUE` words). `~` at the start of `Program` or `Cwd` is your home directory. Below them, **Recent** lists the last 20 launches that started, newest first, kept in `recent.json` next to the [config file](#config-file); a relative `Program` or `Cwd` is kept joined to the directory ferros started in, so the entry launches from anywhere.
 
 | Key | Action |
 | --- | --- |

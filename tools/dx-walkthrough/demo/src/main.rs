@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
+    fn isatty(fd: c_int) -> c_int;
     // libdx_shared.dylib (libs/shared.rs), linked by build.rs.
     fn dx_shared_checksum(ptr: *const u8, len: usize) -> u64;
 }
@@ -39,6 +40,7 @@ enum Mode
     CaughtPanic,
     Loop(u64),
     Ansi,
+    Echo,
 }
 
 /// A static for `globals` and `print BANNER`.
@@ -49,7 +51,7 @@ const EXIT_PLUGIN: i32 = 3;
 
 fn usage() -> !
 {
-    eprintln!("usage: dx-demo [--panic | --caught-panic | --loop <SECS> | --ansi]");
+    eprintln!("usage: dx-demo [--panic | --caught-panic | --loop <SECS> | --ansi | --echo]");
     std::process::exit(EXIT_USAGE);
 }
 
@@ -62,6 +64,7 @@ fn parse_args() -> Mode
         ["--caught-panic"] => Mode::CaughtPanic,
         ["--loop", secs] => Mode::Loop(secs.parse().unwrap_or_else(|_| usage())),
         ["--ansi"] => Mode::Ansi,
+        ["--echo"] => Mode::Echo,
         _ => usage(),
     }
 }
@@ -198,6 +201,22 @@ fn run_ansi()
     println!("[dx-demo] ansi done"); // BP-ANSI: every ansi line is in Output
 }
 
+/// `--echo`: say whether stdin is a terminal, then echo each line read until end of file.
+fn run_echo()
+{
+    // SAFETY: isatty only reads the descriptor table.
+    let tty = unsafe { isatty(0) } == 1;
+    println!("[dx-demo] echo stdin tty={tty}");
+    println!("[dx-demo] echo type a line (Ctrl-D ends)");
+    let mut lines = 0_u32;
+    for line in std::io::stdin().lines() {
+        let Ok(line) = line else { break };
+        lines += 1;
+        println!("[dx-demo] echo {lines}: {line}"); // BP-ECHO: after each line read
+    }
+    println!("[dx-demo] echo done lines={lines}");
+}
+
 fn main()
 {
     let mode = parse_args(); // BP-MAIN: first statement of main, where `break dx_demo::main` stops
@@ -208,6 +227,10 @@ fn main()
     }
     if mode == Mode::Ansi {
         run_ansi();
+        return;
+    }
+    if mode == Mode::Echo {
+        run_echo();
         return;
     }
 
@@ -242,6 +265,17 @@ fn main()
     }
     println!("[dx-demo] path: hits running={running}");
 
+    // A closure passed to std's Iterator::map: `step` here enters it.
+    #[rustfmt::skip]
+    let doubled: Vec<u64> = numbers.iter().map(|v| { // BP-CLOSURE-CALL: `step` stops inside the closure
+        v * 2 // BP-CLOSURE-BODY: the closure's body
+    }).collect();
+    let mut counter = 0_u64; // BP-COUNTER-INIT: `counter` is assigned here; set a watchpoint on it from the next line
+    for value in doubled.iter().take(3) {
+        counter += value; // BP-COUNTER: the write a watchpoint on `counter` stops after
+    }
+    println!("[dx-demo] path: closure counter={counter}");
+
     let total = parallel_sum(&numbers); // BP-SCOPE-CALL: `next` over std::thread::scope workers
     println!("[dx-demo] path: scope total={total}"); // BP-AFTER-SCOPE
 
@@ -259,7 +293,7 @@ fn main()
             let caught = std::panic::catch_unwind(|| explode("--caught-panic"));
             println!("[dx-demo] path: caught panic ok={}", caught.is_err());
         }
-        Mode::Default | Mode::Loop(_) | Mode::Ansi => {}
+        Mode::Default | Mode::Loop(_) | Mode::Ansi | Mode::Echo => {}
     }
     println!("[dx-demo] done stock={} numbers={}", stock.len(), numbers.len()); // BP-END
 }

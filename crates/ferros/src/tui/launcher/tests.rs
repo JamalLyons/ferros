@@ -270,3 +270,45 @@ fn render_attach_tab_and_too_small_screen()
     let tiny = render_text(&state, 40, 10);
     assert!(tiny.contains("terminal too small"), "{tiny}");
 }
+
+#[test]
+fn a_relative_program_and_cwd_are_recorded_against_the_working_directory()
+{
+    let file = std::env::temp_dir().join(format!("ferros-recent-relative-{}.json", std::process::id()));
+    let _ = fs::remove_file(&file);
+    let mut state = LauncherState::new(
+        RecentStore::load(Some(file.clone())),
+        PathBuf::from("/work"),
+        Some(PathBuf::from("/home/user")),
+        Theme::monochrome(),
+        &UNICODE,
+    );
+    for ch in "target/debug/app".chars() {
+        state.handle_key(press(KeyCode::Char(ch)));
+    }
+    state.handle_key(press(KeyCode::Down));
+    state.handle_key(press(KeyCode::Down));
+    for ch in "./data".chars() {
+        state.handle_key(press(KeyCode::Char(ch)));
+    }
+    state.record_launch();
+
+    let reloaded = RecentStore::load(Some(file.clone()));
+    let entry = &reloaded.entries()[0];
+    assert_eq!(entry.program, "/work/target/debug/app");
+    assert_eq!(entry.cwd, "/work/data");
+    let _ = fs::remove_file(&file);
+
+    let mut state = LauncherState::new(
+        RecentStore::default(),
+        PathBuf::from("/work"),
+        None,
+        Theme::monochrome(),
+        &UNICODE,
+    );
+    for ch in "~/bin/app".chars() {
+        state.handle_key(press(KeyCode::Char(ch)));
+    }
+    state.record_launch();
+    assert_eq!(state.recent.entries()[0].program, "~/bin/app");
+}

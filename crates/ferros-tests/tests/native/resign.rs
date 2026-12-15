@@ -64,6 +64,28 @@ fn signature(path: &Path) -> String
     tool("/usr/bin/codesign", &["-dv", path.to_str().expect("UTF-8 path")])
 }
 
+/// `lipo -archs` lists `arch` for `path`.
+fn assert_arch(path: &Path, arch: &str)
+{
+    let archs = tool("/usr/bin/lipo", &["-archs", path.to_str().expect("UTF-8 path")]);
+    assert!(
+        archs.split_whitespace().any(|item| item == arch),
+        "{} has slices {archs}, which do not include {arch}",
+        path.display()
+    );
+}
+
+/// `lipo -archs` does not list `arch` for `path`.
+fn assert_no_arch(path: &Path, arch: &str)
+{
+    let archs = tool("/usr/bin/lipo", &["-archs", path.to_str().expect("UTF-8 path")]);
+    assert!(
+        !archs.split_whitespace().any(|item| item == arch),
+        "{} has slices {archs}, which still include {arch}",
+        path.display()
+    );
+}
+
 /// The entitlements embedded in `path`'s signature, as XML.
 #[allow(clippy::large_stack_arrays, reason = "one codesign argument list")]
 fn entitlements(path: &Path) -> String
@@ -215,6 +237,7 @@ fn resign_debugs_a_copy_of_a_hardened_fixture()
 
 /// A copy of `/bin/echo` keeps Apple's platform signature, so a plain launch is refused on
 /// a host that enforces debugging restrictions; `--resign` runs a re-signed copy of it to exit.
+/// The copy is not arm64e: an ad-hoc signature on that slice is killed by AMFI.
 #[test]
 fn resign_debugs_a_copy_of_a_platform_binary()
 {
@@ -225,6 +248,7 @@ fn resign_debugs_a_copy_of_a_platform_binary()
         std::fs::copy("/bin/echo", &echo).expect("copy /bin/echo");
         let original_signature = signature(&echo);
         assert!(original_signature.contains("Platform identifier"), "{original_signature}");
+        assert_arch(&echo, "arm64e");
         // Only the path matters here: launches pass the tag as the last argument.
         let fixture = fixture!("hello").at(&echo);
 
@@ -238,6 +262,7 @@ fn resign_debugs_a_copy_of_a_platform_binary()
 
         let copy = resigned_copy(t, &run, &echo);
         assert_debuggable_copy(&copy, &dir);
+        assert_no_arch(&copy, "arm64e");
         assert_eq!(signature(&echo), original_signature);
     });
 }

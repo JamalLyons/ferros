@@ -163,6 +163,25 @@ expect no-test verdict fail
 score "Closes #1. No engine change."
 expect no-engine-claim R3 review
 
+# --- #1017: R3 names added tests and marks edit-only test files ---------------------
+new_repo r3-evidence
+printf 'pub fn engine() { let _ = 3; }\n' >crates/ferros-core/src/lib.rs
+printf '#[test]\nfn keeps_working() { let _ = 1; }\n\n#[test]\nfn old_check() {}\n' >crates/ferros-tests/tests/native/area.rs
+printf '#[test]\n#[ignore = "slow, #9"]\nfn covers_the_fix() {}\n\nfn helper() {}\n' >crates/ferros-tests/tests/native/fix.rs
+commit_head
+score "$good_body"
+expect r3-evidence R3 pass
+cases=$((cases + 1))
+if printf '%s' "$out" | jq -e '[.rules[] | select(.id == "R3") | .evidence[]] as $e
+    | ($e | any(test("fix.rs: covers_the_fix$")))
+    and ($e | any(test("^edited, no new test: .*area.rs$")))
+    and ($e | all(test("helper|fix.rs$") | not))' >/dev/null; then
+    echo "ok   r3-evidence: R3 names the new test and the edited file"
+else
+    echo "FAIL r3-evidence: R3 evidence"; printf '%s\n' "$out" | jq -c '.rules[] | select(.id == "R3")' | sed 's/^/       /'
+    failures=$((failures + 1))
+fi
+
 # --- A controller change is an engine change (#625) --------------------------------
 new_repo controller
 mkdir -p crates/ferros-controller/src

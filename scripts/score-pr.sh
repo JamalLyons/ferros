@@ -233,7 +233,28 @@ engine=$(grep -E '^crates/ferros-(core|controller|macos)/src/' "$work/files" || 
 if [ -z "$engine" ]; then
     emit R3 "Engine change has an integration test" na "no change under crates/ferros-core/src, crates/ferros-controller/src or crates/ferros-macos/src"
 elif has '^crates/ferros-tests/.*\.rs$'; then
-    emit R3 "Engine change has an integration test" pass "$(grep -E '^crates/ferros-tests/.*\.rs$' "$work/files")"
+    # Name the tests the PR adds, so a reviewer sees which one covers the
+    # engine change; a test file with no new #[test] fn is listed as edited.
+    awk '
+        /^\+\+\+ / { file = substr($0, 7); pending = 0; next }
+        file !~ /^crates\/ferros-tests\// { next }
+        /^\+[ \t]*#\[test\]/ { pending = 1; next }
+        /^\+[ \t]*#\[/ { next }
+        /^\+[ \t]*(pub[^ ]* )?(async )?fn [A-Za-z_0-9]+/ {
+            if (pending) { name = $0; sub(/.*fn /, "", name); sub(/[^A-Za-z_0-9].*/, "", name); print file "\t" name }
+            pending = 0; next
+        }
+        { pending = 0 }
+    ' "$work/rs.diff" >"$work/r3.added"
+    : >"$work/r3"
+    if [ -s "$work/r3.added" ]; then
+        echo "new tests:" >>"$work/r3"
+        awk -F '\t' '{ print "  " $1 ": " $2 }' "$work/r3.added" >>"$work/r3"
+    fi
+    grep -E '^crates/ferros-tests/.*\.rs$' "$work/files" | while read -r f; do
+        awk -F '\t' -v f="$f" '$1 == f { found = 1 } END { exit !found }' "$work/r3.added" || echo "edited, no new test: $f"
+    done >>"$work/r3"
+    emit R3 "Engine change has an integration test" pass "$(cat "$work/r3")"
 elif grep -qi 'no engine change' "$body"; then
     emit R3 "Engine change has an integration test" review "engine files changed but PR body says 'no engine change'; confirm:
 $engine"

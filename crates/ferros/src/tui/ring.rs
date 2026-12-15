@@ -2,16 +2,32 @@
 //!
 //! Design: `docs/design/tui.md`, section 4 ("Program output"). Holds at most [`DEFAULT_MAX_LINES`]
 //! lines and [`DEFAULT_MAX_BYTES`] bytes of text. Partial lines from consecutive chunks of the
-//! same stream are joined; ANSI escape sequences and control characters are stripped so program
-//! output can never inject terminal escapes into the TUI. Only SGR (color and style) sequences
-//! of program output survive, in a line's [`OutputLine::styled`] copy, for the Output pane to
-//! render as styles when program-output colors are on (issue #859). A carriage return (`\r`) restarts that
-//! stream's open partial line: the next text on it replaces the line, so progress output such as
-//! `50%\r60%\r` shows `60%`, while `\r\n` keeps the line.
+//! same stream are joined; ANSI escape sequences and other control characters are stripped so
+//! program output can never inject terminal escapes into the TUI. Only SGR (color and style)
+//! sequences of program output survive, in a line's [`OutputLine::styled`] copy, for the Output
+//! pane to render as styles when program-output colors are on (issue #859). A carriage return
+//! (`\r`) restarts that stream's open partial line: the next text on it replaces the line, so
+//! progress output such as `50%\r60%\r` shows `60%`, while `\r\n` keeps the line. A backspace
+//! (`\u{8}`) moves back one Unicode scalar on that open line, as a terminal does, and the next
+//! scalar overwrites it, so `abx\u{8} \u{8}c` shows `abc`.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Types ----`: `DEFAULT_MAX_LINES`, `DEFAULT_MAX_BYTES`, `OutputKind`, `OutputLine`.
+//! - `---- Ring ----`: `OutputRing`.
+//! - `---- Carriage return ----`: `resolve_carriage_returns`, `format_bytes`.
+//! - `---- ANSI ----`: `strip_ansi`, `AnsiStripper`, `strip_sgr`.
+//! - `---- Backspace ----`: `Rendition`, `apply_backspaces`, `render_glyphs`.
+//! - `---- Truncation ----`: `truncate_styled`, `truncate_utf8`.
+//! - `---- Tests ----`: `tests`.
 
 use std::collections::VecDeque;
 
 use ferros_controller::{LogpointMessage, Output, OutputStream};
+
+// ---- Types ----
 
 /// Default line bound for the output ring buffer.
 pub const DEFAULT_MAX_LINES: usize = 10_000;
@@ -81,6 +97,8 @@ impl OutputLine
     }
 }
 
+// ---- Ring ----
+
 /// Bounded ring buffer of [`OutputLine`]s with partial-line joining and streaming ANSI stripping.
 #[derive(Debug)]
 pub struct OutputRing
@@ -99,6 +117,10 @@ pub struct OutputRing
     /// open partial line instead of extending it.
     cr_stdout: bool,
     cr_stderr: bool,
+    /// Visible index when a backspace left the cursor before the end of that stream's open
+    /// line. `None` appends the next character.
+    cursor_stdout: Option<usize>,
+    cursor_stderr: Option<usize>,
     /// SGR sequences written before the stream's next line had any text, for that line.
     sgr_stdout: String,
     sgr_stderr: String,
@@ -138,6 +160,8 @@ impl OutputRing
             open_stderr: None,
             cr_stdout: false,
             cr_stderr: false,
+            cursor_stdout: None,
+            cursor_stderr: None,
             sgr_stdout: String::new(),
             sgr_stderr: String::new(),
             stdout_ansi: AnsiStripper::for_stream(),
@@ -200,7 +224,8 @@ impl OutputRing
     /// Append one captured output chunk from `stream`, stripping ANSI escapes (all but SGR,
     /// which go to [`OutputLine::styled`]) and joining
     /// partial lines when the previous line is an open partial from the same stream. A `\r`
-    /// makes the next text on that line replace it.
+    /// makes the next text on that line replace it. A backspace (`\u{8}`) moves back one
+    /// character on the open line; the next character overwrites.
     pub fn push_chunk(&mut self, stream: OutputStream, text: &str)
     {
         if text.is_empty() {
@@ -232,17 +257,26 @@ impl OutputRing
             if let Some(seq) = open {
                 if replace {
                     self.clear_line(seq);
+                    self.reset_cursor(stream);
                 }
-                self.append_to(seq, body);
-            } else if !is_blank(body) || ended_with_newline {
+                self.append_to(stream, seq, body);
+            } else if has_glyph(body) || ended_with_newline {
                 let sgr = std::mem::take(self.sgr_mut(stream));
-                if sgr.is_empty() {
-                    self.push_line(kind, body);
-                } else {
-                    self.push_line(kind, &format!("{sgr}{body}"));
-                }
+                self.push_stream_line(stream, kind, &sgr, body);
             } else {
+                // No glyph and no newline: a backspace has no line to edit. SGR in that
+                // same chunk still colors the text that follows (`\x1b[31m\b` then `hi`).
+                let kept = retain_sgr(body);
+                if !kept.is_empty() {
+                    let sgr = self.sgr_mut(stream);
+                    if sgr.len() + kept.len() <= MAX_PENDING_SGR {
+                        sgr.push_str(&kept);
+                    }
+                }
                 continue;
+            }
+            if ended_with_newline {
+                self.reset_cursor(stream);
             }
             let next = (!ended_with_newline).then(|| open.unwrap_or_else(|| self.next_seq_inner() - 1));
             *self.open_mut(stream) = next;
@@ -281,6 +315,34 @@ impl OutputRing
         }
     }
 
+    const fn cursor_mut(&mut self, stream: OutputStream) -> &mut Option<usize>
+    {
+        match stream {
+            OutputStream::Stdout => &mut self.cursor_stdout,
+            OutputStream::Stderr => &mut self.cursor_stderr,
+        }
+    }
+
+    fn cursor(&self, stream: OutputStream) -> Option<usize>
+    {
+        match stream {
+            OutputStream::Stdout => self.cursor_stdout,
+            OutputStream::Stderr => self.cursor_stderr,
+        }
+    }
+
+    fn reset_cursor(&mut self, stream: OutputStream)
+    {
+        *self.cursor_mut(stream) = None;
+    }
+
+    /// `cursor` is before the end of a line of `visible` characters, or at the end.
+    fn note_cursor(&mut self, stream: OutputStream, cursor: usize, visible: usize)
+    {
+        let cursor = cursor.min(visible);
+        *self.cursor_mut(stream) = (cursor < visible).then_some(cursor);
+    }
+
     fn next_seq_inner(&self) -> u64
     {
         self.first_seq + self.lines.len() as u64
@@ -315,22 +377,61 @@ impl OutputRing
         self.push_line(OutputKind::Dropped, &format!("{} dropped", format_bytes(bytes)));
     }
 
+    /// Start a stream line from `body`, interpreting backspaces from column 0.
+    fn push_stream_line(&mut self, stream: OutputStream, kind: OutputKind, sgr: &str, body: &str)
+    {
+        let text = if sgr.is_empty() {
+            body.to_owned()
+        } else {
+            format!("{sgr}{body}")
+        };
+        let (stored, cursor) = if text.contains('\u{8}') {
+            apply_backspaces("", 0, &text)
+        } else {
+            (text, usize::MAX)
+        };
+        self.push_line(kind, &stored);
+        let visible = self.lines.back().map_or(0, |line| line.text.chars().count());
+        self.note_cursor(stream, cursor, visible);
+    }
+
     /// Append `part` to the line numbered `seq`, capping that line's length at `max_bytes`.
-    fn append_to(&mut self, seq: u64, part: &str)
+    ///
+    /// A backspace, or a cursor left before the end by an earlier one, overwrites from that
+    /// cursor. Otherwise `part` is appended.
+    fn append_to(&mut self, stream: OutputStream, seq: u64, part: &str)
     {
         if part.is_empty() {
             return;
         }
-        let Some(last) = usize::try_from(seq - self.first_seq).ok().and_then(|i| self.lines.get_mut(i)) else {
+        let Some(index) = usize::try_from(seq - self.first_seq).ok() else {
+            return;
+        };
+        let rewind = self.cursor(stream);
+        let edit = rewind.is_some() || part.contains('\u{8}');
+        let Some(last) = self.lines.get_mut(index) else {
             return;
         };
         let old = last.cost();
-        let mut body = last.styled.take().unwrap_or_else(|| std::mem::take(&mut last.text));
-        let room = self.max_bytes.saturating_sub(body.len());
-        body.push_str(truncate_styled(part, room));
-        last.set(&body);
-        self.bytes = self.bytes.saturating_sub(old) + last.cost();
+        let cursor_state = if edit {
+            let existing = last.styled.take().unwrap_or_else(|| std::mem::take(&mut last.text));
+            let cursor = rewind.unwrap_or_else(|| strip_sgr(&existing).chars().count());
+            let (edited, new_cursor) = apply_backspaces(&existing, cursor, part);
+            let stored = truncate_styled(&edited, self.max_bytes).to_owned();
+            last.set(&stored);
+            let visible = last.text.chars().count();
+            self.bytes = self.bytes.saturating_sub(old) + last.cost();
+            (new_cursor < visible).then_some(new_cursor.min(visible))
+        } else {
+            let mut body = last.styled.take().unwrap_or_else(|| std::mem::take(&mut last.text));
+            let room = self.max_bytes.saturating_sub(body.len());
+            body.push_str(truncate_styled(part, room));
+            last.set(&body);
+            self.bytes = self.bytes.saturating_sub(old) + last.cost();
+            None
+        };
         self.enforce_bounds();
+        *self.cursor_mut(stream) = cursor_state;
     }
 
     /// Empty the line numbered `seq` (a carriage return followed by new text).
@@ -369,6 +470,8 @@ impl OutputRing
     }
 }
 
+// ---- Carriage return ----
+
 /// Apply carriage returns within one line segment `part` (no `\n`), given whether the stream's
 /// previous text ended in `\r` (`pending`).
 ///
@@ -384,7 +487,9 @@ fn resolve_carriage_returns(part: &str, pending: bool) -> (bool, &str, bool)
         if i > 0 {
             pending = true;
         }
-        if is_blank(piece) {
+        // Backspaces alone after a carriage return are not the replacement text. On the
+        // open line they stay in `body` and move the cursor.
+        if is_blank(piece) || (pending && backspaces_only(piece)) {
             continue;
         }
         if pending {
@@ -420,6 +525,8 @@ pub fn format_bytes(bytes: u64) -> String
     format!("{whole}.{frac} {suffix}")
 }
 
+// ---- ANSI ----
+
 /// Strip ANSI escape sequences and control characters (including `\r`) from a standalone string.
 #[must_use]
 pub fn strip_ansi(input: &str) -> String
@@ -438,11 +545,9 @@ const MAX_SGR_PARAMS: usize = 64;
 struct AnsiStripper
 {
     state: AnsiState,
-    /// Pass `\r` through (for [`OutputRing`]'s line restart) instead of dropping it.
-    keep_cr: bool,
-    /// Pass SGR sequences (`ESC [ <digits ; :> m`) through as `ESC [ ... m`; every other
-    /// escape is still dropped.
-    keep_sgr: bool,
+    /// Program-stream mode: pass `\r`, SGR, and backspace (`\u{8}`) through for the ring to
+    /// interpret. [`strip_ansi`] leaves this off and drops all three.
+    stream: bool,
     /// The current CSI sequence's parameters while they could still be an SGR's.
     sgr: String,
     /// Whether the current CSI sequence can still be a kept SGR.
@@ -478,8 +583,7 @@ impl AnsiStripper
     {
         Self {
             state: AnsiState::Normal,
-            keep_cr: true,
-            keep_sgr: true,
+            stream: true,
             sgr: String::new(),
             sgr_ok: false,
         }
@@ -490,7 +594,7 @@ impl AnsiStripper
     {
         self.state = AnsiState::Csi;
         self.sgr.clear();
-        self.sgr_ok = self.keep_sgr;
+        self.sgr_ok = self.stream;
     }
 
     /// Strip ANSI escapes and control characters from `input`, carrying parser state across chunks.
@@ -517,7 +621,8 @@ impl AnsiStripper
                         out.push(' ');
                     }
                 }
-                '\r' if self.keep_cr => out.push('\r'),
+                '\r' if self.stream => out.push('\r'),
+                '\u{8}' if self.stream => out.push('\u{8}'),
                 c if c.is_control() => {}
                 c => out.push(c),
             },
@@ -616,11 +721,288 @@ fn strip_sgr(text: &str) -> String
     out
 }
 
+// ---- Backspace ----
+
 /// Whether `text` has no character outside its SGR sequences.
 fn is_blank(text: &str) -> bool
 {
     text.is_empty() || (text.starts_with('\x1b') && strip_sgr(text).is_empty())
 }
+
+/// Whether `text` has a visible character. SGR and backspace do not count.
+fn has_glyph(text: &str) -> bool
+{
+    strip_sgr(text).chars().any(|ch| ch != '\u{8}')
+}
+
+/// Whether `text` is one or more backspaces and no other visible character.
+fn backspaces_only(text: &str) -> bool
+{
+    let plain = strip_sgr(text);
+    !plain.is_empty() && plain.chars().all(|ch| ch == '\u{8}')
+}
+
+/// One visible character and the rendition in effect when it was written.
+struct Glyph
+{
+    ch: char,
+    style: Rendition,
+}
+
+/// Bold, dim, italic, and underline. Named foreground lives in [`Rendition::fg`].
+const BOLD: u8 = 1;
+const DIM: u8 = 2;
+const ITALIC: u8 = 4;
+const UNDERLINE: u8 = 8;
+
+/// Graphic rendition built by applying SGR sequences in order.
+///
+/// A later sequence does not erase an earlier one unless it says so (`0` resets, `31` replaces
+/// the foreground, `1` sets bold). Each character keeps the rendition it was written with, so
+/// moving back and writing in a new color does not repaint the characters left in place.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct Rendition
+{
+    flags: u8,
+    fg: Option<u8>,
+}
+
+impl Rendition
+{
+    fn is_default(self) -> bool
+    {
+        self.flags == 0 && self.fg.is_none()
+    }
+
+    /// Apply one CSI SGR sequence (`ESC [ ... m`). An empty parameter list resets.
+    fn apply_sequence(mut self, seq: &str) -> Self
+    {
+        let params = seq.trim_start_matches("\x1b[").trim_end_matches('m');
+        let parts: Vec<&str> = if params.is_empty() {
+            vec![""]
+        } else {
+            params.split(';').collect()
+        };
+        let mut i = 0;
+        while i < parts.len() {
+            if parts[i].is_empty() {
+                self = Self::default();
+                i += 1;
+                continue;
+            }
+            let Ok(code) = parts[i].parse::<u16>() else {
+                i += 1;
+                continue;
+            };
+            match code {
+                0 => self = Self::default(),
+                1 => self.flags |= BOLD,
+                2 => self.flags |= DIM,
+                3 => self.flags |= ITALIC,
+                4 => self.flags |= UNDERLINE,
+                22 => self.flags &= !(BOLD | DIM),
+                23 => self.flags &= !ITALIC,
+                24 => self.flags &= !UNDERLINE,
+                39 => self.fg = None,
+                30..=37 | 90..=97 => self.fg = u8::try_from(code).ok(),
+                // `38` / `48` introduce a 256-color or RGB color the pane drops. Skip those
+                // parameters so a later `1` or `32` in the same sequence is not lost.
+                38 | 48 => {
+                    i += 1;
+                    if parts.get(i).is_some_and(|part| *part == "5") {
+                        i += 2;
+                    } else if parts.get(i).is_some_and(|part| *part == "2") {
+                        i += 4;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        self
+    }
+
+    /// One SGR sequence that sets exactly this rendition, from a reset state.
+    fn emit(self) -> String
+    {
+        let mut codes = Vec::new();
+        if self.flags & BOLD != 0 {
+            codes.push(1);
+        }
+        if self.flags & DIM != 0 {
+            codes.push(2);
+        }
+        if self.flags & ITALIC != 0 {
+            codes.push(3);
+        }
+        if self.flags & UNDERLINE != 0 {
+            codes.push(4);
+        }
+        if let Some(fg) = self.fg {
+            codes.push(u16::from(fg));
+        }
+        let mut params = String::new();
+        for (i, code) in codes.iter().enumerate() {
+            if i > 0 {
+                params.push(';');
+            }
+            params.push_str(&code.to_string());
+        }
+        format!("\x1b[{params}m")
+    }
+}
+
+/// SGR that changes the active rendition from `from` to `to` without leaving `from`'s attributes on.
+fn switch_rendition(from: Rendition, to: Rendition) -> String
+{
+    let mut out = String::new();
+    if !from.is_default() {
+        out.push_str("\x1b[0m");
+    }
+    if !to.is_default() {
+        out.push_str(&to.emit());
+    }
+    out
+}
+
+/// Write `incoming` onto `existing` at visible-character `cursor`.
+///
+/// `\u{8}` moves the cursor back one scalar and leaves that character in place until a later
+/// scalar overwrites it. Each character keeps the rendition it was written with.
+fn apply_backspaces(existing: &str, cursor: usize, incoming: &str) -> (String, usize)
+{
+    if !existing.contains('\x1b') && !incoming.contains('\x1b') {
+        return apply_backspaces_plain(existing, cursor, incoming);
+    }
+    let (mut glyphs, mut style) = glyphs_from(existing);
+    let mut cursor = cursor.min(glyphs.len());
+    let mut rest = incoming;
+    while !rest.is_empty() {
+        if let Some(seq) = sgr_at(rest) {
+            let len = seq.len();
+            style = style.apply_sequence(seq);
+            rest = &rest[len..];
+            continue;
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        rest = &rest[ch.len_utf8()..];
+        if ch == '\u{8}' {
+            cursor = cursor.saturating_sub(1);
+            continue;
+        }
+        let glyph = Glyph { ch, style };
+        if cursor < glyphs.len() {
+            glyphs[cursor] = glyph;
+        } else {
+            glyphs.push(glyph);
+        }
+        cursor += 1;
+    }
+    (render_glyphs(&glyphs, style), cursor)
+}
+
+/// [`apply_backspaces`] for text that has no SGR sequences.
+fn apply_backspaces_plain(existing: &str, mut cursor: usize, incoming: &str) -> (String, usize)
+{
+    let mut chars: Vec<char> = existing.chars().collect();
+    if cursor > chars.len() {
+        cursor = chars.len();
+    }
+    for ch in incoming.chars() {
+        if ch == '\u{8}' {
+            cursor = cursor.saturating_sub(1);
+            continue;
+        }
+        if cursor < chars.len() {
+            chars[cursor] = ch;
+        } else {
+            chars.push(ch);
+        }
+        cursor += 1;
+    }
+    (chars.into_iter().collect(), cursor)
+}
+
+/// Visible characters of `text`, which may hold SGR, and the rendition still in effect.
+fn glyphs_from(text: &str) -> (Vec<Glyph>, Rendition)
+{
+    let mut glyphs = Vec::new();
+    let mut style = Rendition::default();
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(seq) = sgr_at(rest) {
+            let len = seq.len();
+            style = style.apply_sequence(seq);
+            rest = &rest[len..];
+            continue;
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        rest = &rest[ch.len_utf8()..];
+        if ch != '\u{8}' {
+            glyphs.push(Glyph { ch, style });
+        }
+    }
+    (glyphs, style)
+}
+
+/// SGR sequences in `text`, with backspaces and other characters removed.
+fn retain_sgr(text: &str) -> String
+{
+    let mut out = String::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(seq) = sgr_at(rest) {
+            let len = seq.len();
+            out.push_str(seq);
+            rest = &rest[len..];
+            continue;
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
+}
+
+/// The SGR sequence at the start of `text` (`ESC [ ... m`).
+fn sgr_at(text: &str) -> Option<&str>
+{
+    let rest = text.strip_prefix('\x1b')?;
+    if !rest.starts_with('[') {
+        return None;
+    }
+    let end = rest.find('m')?;
+    Some(&text[..=end + 1])
+}
+
+/// `glyphs` in the rendition each was written with, then `trailing` when it still differs.
+///
+/// A change of rendition resets first, so a red character does not leave the next unstyled
+/// character red, and a bold sequence does not stay bold across a later plain color.
+fn render_glyphs(glyphs: &[Glyph], trailing: Rendition) -> String
+{
+    let mut out = String::new();
+    let mut current = Rendition::default();
+    for glyph in glyphs {
+        if glyph.style != current {
+            out.push_str(&switch_rendition(current, glyph.style));
+            current = glyph.style;
+        }
+        out.push(glyph.ch);
+    }
+    if trailing != current {
+        out.push_str(&switch_rendition(current, trailing));
+    }
+    out
+}
+
+// ---- Truncation ----
 
 /// The longest prefix of `text` of at most `max_bytes` bytes that does not end inside an SGR
 /// sequence.
@@ -648,6 +1030,8 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> &str
     }
     &text[..end]
 }
+
+// ---- Tests ----
 
 #[cfg(test)]
 mod tests
@@ -832,6 +1216,100 @@ mod tests
         let mut ring = OutputRing::new();
         ring.push_chunk(OutputStream::Stdout, "long progress text\rok\n");
         assert_eq!(ring.bytes(), 2);
+    }
+
+    #[test]
+    fn backspace_moves_back_one_character_on_the_open_line()
+    {
+        let texts = |ring: &OutputRing| -> Vec<String> {
+            (0..ring.len()).map(|i| ring.get(i).expect("line").text.clone()).collect()
+        };
+
+        // Terminal echo of Backspace is `\b \b`: move back, overwrite with a space, move back.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "abx\u{8} \u{8}c\n");
+        assert_eq!(texts(&ring), vec!["abc"]);
+
+        // The same echo split across reads, including a chunk that is only backspaces.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "abx");
+        ring.push_chunk(OutputStream::Stdout, "\u{8} \u{8}");
+        ring.push_chunk(OutputStream::Stdout, "c");
+        assert_eq!(texts(&ring), vec!["abc"]);
+
+        // Backspace moves the cursor; characters past it stay until overwritten.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "abcd\u{8}\u{8}X\n");
+        assert_eq!(texts(&ring), vec!["abXd"]);
+
+        // Ctrl-D is echoed as `^D` and two backspaces. The next output overwrites them.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "^D");
+        ring.push_chunk(OutputStream::Stdout, "\u{8}\u{8}");
+        ring.push_chunk(OutputStream::Stdout, "[dx-demo] echo done\n");
+        assert_eq!(texts(&ring), vec!["[dx-demo] echo done"]);
+
+        // It does not cross a newline, and stderr keeps its own cursor.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "abx");
+        ring.push_chunk(OutputStream::Stderr, "err\n");
+        ring.push_chunk(OutputStream::Stdout, "\u{8} \u{8}c\n");
+        ring.push_chunk(OutputStream::Stderr, "ab\n\u{8}c\n");
+        assert_eq!(texts(&ring), vec!["abc", "err", "ab", "c"]);
+
+        // Color stays with the characters that had it; the overwritten tail takes the SGR
+        // still in effect (`\x1b[0m` here).
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "\x1b[31mabx\x1b[0m\u{8} \u{8}c\n");
+        assert_eq!(ring.get(0).expect("line").text, "abc");
+        assert_eq!(ring.get(0).expect("line").styled.as_deref(), Some("\x1b[31mab\x1b[0mc"));
+
+        // A new color does not bleed into a character the cursor moved back over and left.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "ab\u{8}\u{8}\x1b[31mX\n");
+        assert_eq!(ring.get(0).expect("line").text, "Xb");
+        assert_eq!(
+            ring.get(0).expect("line").styled.as_deref(),
+            Some("\x1b[31mX\x1b[0mb\x1b[31m")
+        );
+
+        // A reset is not dropped when another SGR follows it, and a second sequence does not
+        // replace the first (`\x1b[1m` then `\x1b[32m` stays bold and green).
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "\x1b[31mA\x1b[0m\x1b[1mBx\u{8} \u{8}C\n");
+        assert_eq!(ring.get(0).expect("line").text, "ABC");
+        assert_eq!(
+            ring.get(0).expect("line").styled.as_deref(),
+            Some("\x1b[31mA\x1b[0m\x1b[1mBC")
+        );
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "\x1b[1m\x1b[32mabx");
+        ring.push_chunk(OutputStream::Stdout, "\u{8} \u{8}c\n");
+        assert_eq!(ring.get(0).expect("line").text, "abc");
+        assert_eq!(ring.get(0).expect("line").styled.as_deref(), Some("\x1b[1;32mabc"));
+
+        // Overwriting an earlier character in a new rendition does not repaint the one left behind.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "\x1b[32mAB\u{8}\u{8}\x1b[1;31mX\n");
+        assert_eq!(ring.get(0).expect("line").text, "XB");
+        assert_eq!(
+            ring.get(0).expect("line").styled.as_deref(),
+            Some("\x1b[1;31mX\x1b[0m\x1b[32mB\x1b[0m\x1b[1;31m")
+        );
+
+        // SGR and a backspace in one chunk, before any text, still color the next chunk.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "\x1b[31m\u{8}");
+        ring.push_chunk(OutputStream::Stdout, "hi\n");
+        assert_eq!(ring.get(0).expect("line").text, "hi");
+        assert_eq!(ring.get(0).expect("line").styled.as_deref(), Some("\x1b[31mhi"));
+
+        // A backspace after a carriage return is not new text, so the line is not cleared.
+        let mut ring = OutputRing::new();
+        ring.push_chunk(OutputStream::Stdout, "50%\r\u{8}");
+        assert_eq!(texts(&ring), vec!["50%"]);
+        ring.push_chunk(OutputStream::Stdout, "60%\n");
+        assert_eq!(texts(&ring), vec!["60%"]);
     }
 
     #[test]

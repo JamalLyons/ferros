@@ -37,7 +37,8 @@ const BOX_NAME: &str = "alloc::boxed::Box<";
 /// [`reads_std_layout`](Self::reads_std_layout).
 pub trait PrettyPrinter: Sync
 {
-    /// Match the name or layout of a type. The first matching printer wins.
+    /// Match the name or layout of a type. The first matching printer wins. Not asked
+    /// about base types (integers, floats, `bool`, `char`), which render generically.
     fn matches(&self, ty: &Type, types: &TypeTable) -> bool;
 
     /// Render the value. Use the formatter to read memory and render children with

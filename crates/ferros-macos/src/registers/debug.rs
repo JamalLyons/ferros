@@ -56,7 +56,7 @@ const MDSCR_EL1_SS: u64 = 1;
 /// the exception loop reports as `StopEvent::SingleStep`.
 ///
 /// The thread must be stopped (suspended, or the whole task suspended). Clearing a bit
-/// that is already clear is harmless.
+/// that is already clear is harmless; the state is written back every time.
 ///
 /// ## Errors
 ///
@@ -76,38 +76,48 @@ pub fn set_single_step(thread: thread_act_t, enabled: bool) -> Result<()>
     }
     #[cfg(target_arch = "aarch64")]
     {
+        let mut state = ArmDebugState64::default();
+        let mut count = constants::ARM_DEBUG_STATE64_COUNT;
+        super::note_get_state();
         // SAFETY: `state` is a correctly sized, writable `ARM_DEBUG_STATE64` buffer of
-        // `count` natural_t words that outlives both calls; `thread` is a thread send
-        // right the caller holds.
-        unsafe {
-            let mut state = ArmDebugState64::default();
-            let mut count = constants::ARM_DEBUG_STATE64_COUNT;
-            let kr = ffi::thread_get_state(
+        // `count` natural_t words that outlives the call; `thread` is a thread send right
+        // the caller holds, and the kernel validates it.
+        let kr = unsafe {
+            ffi::thread_get_state(
                 thread,
                 constants::ARM_DEBUG_STATE64,
                 (&raw mut state).cast::<natural_t>(),
                 &raw mut count,
-            );
-            if kr != KERN_SUCCESS {
-                return Err(mach_failure("thread_get_state", kr).into());
-            }
-            super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
+            )
+        };
+        if kr != KERN_SUCCESS {
+            return Err(mach_failure("thread_get_state", kr).into());
+        }
+        super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
 
-            if enabled {
-                state.mdscr_el1 |= MDSCR_EL1_SS;
-            } else {
-                state.mdscr_el1 &= !MDSCR_EL1_SS;
-            }
+        // Written back even when `MDSCR_EL1.SS` already has the wanted value: the write
+        // also resets XNU's step state for the thread (it sets or clears the saved
+        // `PSTATE.SS`, and reloads the debug state). Skipping the write when clearing a bit
+        // the kernel already cleared let a later line step end early (#992).
+        if enabled {
+            state.mdscr_el1 |= MDSCR_EL1_SS;
+        } else {
+            state.mdscr_el1 &= !MDSCR_EL1_SS;
+        }
 
-            let kr = ffi::thread_set_state(
+        super::note_set_state();
+        // SAFETY: `state` is the `ARM_DEBUG_STATE64` buffer read above, readable for the
+        // call; `thread` is the same thread send right.
+        let kr = unsafe {
+            ffi::thread_set_state(
                 thread,
                 constants::ARM_DEBUG_STATE64,
                 (&raw const state).cast::<natural_t>(),
                 constants::ARM_DEBUG_STATE64_COUNT,
-            );
-            if kr != KERN_SUCCESS {
-                return Err(mach_failure("thread_set_state", kr).into());
-            }
+            )
+        };
+        if kr != KERN_SUCCESS {
+            return Err(mach_failure("thread_set_state", kr).into());
         }
         Ok(())
     }
@@ -223,6 +233,7 @@ pub(crate) fn set_thread_watchpoints(thread: thread_act_t, watchpoints: &[WatchR
         unsafe {
             let mut state = ArmDebugState64::default();
             let mut count = constants::ARM_DEBUG_STATE64_COUNT;
+            super::note_get_state();
             let kr = ffi::thread_get_state(
                 thread,
                 constants::ARM_DEBUG_STATE64,
@@ -234,6 +245,7 @@ pub(crate) fn set_thread_watchpoints(thread: thread_act_t, watchpoints: &[WatchR
             }
             super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
             fill_watchpoints(&mut state, watchpoints);
+            super::note_set_state();
             let kr = ffi::thread_set_state(
                 thread,
                 constants::ARM_DEBUG_STATE64,
@@ -389,5 +401,107 @@ mod tests
         assert!(empty.is_err());
         let full = encode_watchpoints(&[watch(0x1000, 1, WatchAccess::Write); 3], 2).expect_err("over the slots");
         assert!(full.to_string().contains("has 2"), "{full}");
+    }
+
+    /// A thread of this process, parked and `thread_suspend`ed; resumed and joined on drop.
+    #[cfg(target_arch = "aarch64")]
+    struct SuspendedThread
+    {
+        port: libc::thread_act_t,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    impl SuspendedThread
+    {
+        fn new() -> Self
+        {
+            use std::os::unix::thread::JoinHandleExt;
+            use std::sync::Arc;
+            use std::sync::atomic::{AtomicBool, Ordering};
+
+            let stop = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&stop);
+            let handle = std::thread::spawn(move || {
+                while !flag.load(Ordering::Relaxed) {
+                    std::thread::park_timeout(std::time::Duration::from_millis(5));
+                }
+            });
+            // SAFETY: `as_pthread_t` names a live thread until the handle is joined, which
+            // only happens in `drop`, after the last use of the port.
+            let port = unsafe { libc::pthread_mach_thread_np(handle.as_pthread_t()) };
+            // SAFETY: `port` is a thread of this task; the suspend is balanced in `drop`.
+            let kr = unsafe { crate::ffi::thread_suspend(port) };
+            assert_eq!(kr, mach2::kern_return::KERN_SUCCESS, "thread_suspend");
+            Self {
+                port,
+                stop,
+                handle: Some(handle),
+            }
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    impl Drop for SuspendedThread
+    {
+        fn drop(&mut self)
+        {
+            // Never let the thread run with a step bit set.
+            let _ = super::set_single_step(self.port, false);
+            // SAFETY: balances the suspend taken in `new`.
+            let _ = unsafe { crate::ffi::thread_resume(self.port) };
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(handle) = self.handle.take() {
+                handle.thread().unpark();
+                let _ = handle.join();
+            }
+        }
+    }
+
+    /// The thread-state calls `f` makes, as `(gets, sets)`; lower bounds when other tests
+    /// in this process make calls at the same time.
+    #[cfg(target_arch = "aarch64")]
+    fn calls_during(f: impl FnOnce()) -> (u64, u64)
+    {
+        let (gets, sets) = crate::registers::ipc_counts::snapshot();
+        f();
+        let (gets_after, sets_after) = crate::registers::ipc_counts::snapshot();
+        (gets_after - gets, sets_after - sets)
+    }
+
+    /// `set_single_step` sets and clears `MDSCR_EL1.SS`, and writes the debug state on
+    /// every call, even when the bit already has the wanted value: skipping that write let
+    /// a line step end early (#992), so each call is one get and one set.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn set_single_step_toggles_the_bit_and_always_writes()
+    {
+        let thread = SuspendedThread::new();
+        let port = thread.port;
+        assert!(!super::single_step_enabled(port).expect("SS"), "a fresh thread is stepping");
+
+        for (enabled, what) in [
+            (false, "clearing a clear bit"),
+            (true, "setting the bit"),
+            (true, "setting a set bit"),
+            (false, "clearing the bit"),
+        ] {
+            let (gets, sets) = calls_during(|| super::set_single_step(port, enabled).expect(what));
+            assert!(gets >= 1, "{what}: no thread_get_state");
+            assert!(sets >= 1, "{what}: no thread_set_state");
+            assert_eq!(super::single_step_enabled(port).expect("SS"), enabled, "{what}");
+        }
+    }
+
+    /// A port that is not a thread fails in `thread_get_state`, the first call.
+    #[test]
+    fn set_single_step_on_a_non_thread_fails_in_thread_get_state()
+    {
+        let error = super::set_single_step(super::not_a_thread_port(), true).expect_err("not a thread");
+        #[cfg(target_arch = "aarch64")]
+        assert!(error.to_string().contains("thread_get_state"), "{error}");
+        #[cfg(not(target_arch = "aarch64"))]
+        let _ = error;
     }
 }

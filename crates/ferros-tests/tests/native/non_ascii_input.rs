@@ -41,7 +41,7 @@ fn non_ascii_commands_do_not_panic()
         let condition = format!("break values_basic.rs:{line} if é == \"ñandú\"");
         let char_condition = format!("break values_basic.rs:{line} if char_local != 'ü'");
         let log = format!("break values_basic.rs:{line} log \"λ={{char_local}} é={{ü}}\"");
-        let commands = [
+        let commands = vec![
             stop.as_str(),
             "continue",
             "print é",
@@ -84,7 +84,8 @@ fn non_ascii_char_condition_compares_the_char()
         let line = fixture.marker_line("callee_locals");
 
         let equal = format!("break values_basic.rs:{line} if char_local == 'λ'");
-        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &[&equal, "continue", "print char_local", "status"]);
+        let commands = vec![equal.as_str(), "continue", "print char_local", "status"];
+        let run = transcript::launch_batch(&t.tag(), &fixture, &[], &commands);
         assert_no_panic(&run);
         assert!(run.status.success(), "{run:?}");
         // `status` repeats the stop indented; count only the stop itself.

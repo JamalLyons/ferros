@@ -13,3 +13,4 @@ mod birth_policy;
 mod helpers;
 mod new_thread_hold;
 mod real_step;
+mod register_cache;

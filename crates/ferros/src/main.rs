@@ -24,7 +24,7 @@ use ferros_core::{LaunchSpec, ProcessId};
 use ferros_protocol::{ErrorCode, ErrorObject};
 use ferros_utils::{LogFilter, LogFormat, info, log_directory, start_file_logging};
 
-use crate::launch_options::LaunchOptions;
+use crate::launch_options::{LaunchOptions, absolute};
 use crate::platform::create_session;
 use crate::repl::jobs::JobControl;
 use crate::repl::{Debugger, Input, SessionDefaults, Target};
@@ -831,16 +831,6 @@ fn start_error_hint(error: &ferros_core::DebuggerError, launched: bool) -> Optio
              re-signed copy of it",
         ),
         _ => None,
-    }
-}
-
-/// `program` as an absolute path (the backend spawns it by path).
-fn absolute(program: &Path) -> PathBuf
-{
-    if program.is_absolute() {
-        program.to_path_buf()
-    } else {
-        std::env::current_dir().map_or_else(|_| program.to_path_buf(), |cwd| cwd.join(program))
     }
 }
 

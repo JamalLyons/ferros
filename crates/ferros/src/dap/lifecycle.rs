@@ -121,7 +121,7 @@ fn launch_spec(arguments: LaunchArguments) -> LaunchSpec
     let program = PathBuf::from(&arguments.program);
     let program = match &cwd {
         Some(cwd) if program.is_relative() => cwd.join(program),
-        _ => crate::absolute(&program),
+        _ => crate::launch_options::absolute(&program),
     };
     let mut spec = LaunchSpec::new(program)
         .args(arguments.args)

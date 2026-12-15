@@ -19,6 +19,8 @@ use crate::types::Address;
 pub(super) const ELLIPSIS: &str = "...";
 // Depth and per-aggregate limits alone allow exponential expansion of wide, nested values.
 const MAX_NODES: usize = 1024;
+// Bytes a formatter keeps from reads it was asked to make ahead (`prefetch`).
+const MAX_CACHED_BYTES: usize = 1024 * 1024;
 
 /// Limits on rendering one value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +155,10 @@ pub struct ValueFormatter<'a>
     last_unavailable: Option<String>,
     // Why the latest top-level value is unavailable as a whole.
     whole_unavailable: Option<String>,
+    // Target ranges read ahead of use, served to `read_memory`. A formatter lives within
+    // one stop and never writes, so the bytes stay current.
+    cache: Vec<(Address, Vec<u8>)>,
+    cached_bytes: usize,
 }
 
 impl std::fmt::Debug for ValueFormatter<'_>
@@ -205,6 +211,8 @@ impl<'a> ValueFormatter<'a>
             in_older_release: false,
             last_unavailable: None,
             whole_unavailable: None,
+            cache: Vec::new(),
+            cached_bytes: 0,
         }
     }
 
@@ -291,11 +299,43 @@ impl<'a> ValueFormatter<'a>
         if address.checked_add((len - 1) as u64).is_none() {
             return Err(Unavailable::Memory("memory range overflows address space".to_owned()));
         }
+        if let Some(bytes) = self.cached(address, len) {
+            return Ok(bytes.to_vec());
+        }
         let bytes = (self.read)(address, len).map_err(|error| Unavailable::Memory(error.to_string()))?;
         if bytes.len() != len {
             return Err(Unavailable::Memory(format!("expected {len} bytes, read {}", bytes.len())));
         }
         Ok(bytes)
+    }
+
+    /// Read `len` bytes at `address` now, so later [`read_memory`](Self::read_memory)
+    /// calls inside that range use them instead of reading the target again. Nothing is
+    /// kept when the range is longer than `limit`, already kept, or cannot be read: later
+    /// reads then go to the target as they would have.
+    pub(super) fn prefetch(&mut self, address: Address, len: usize, limit: usize)
+    {
+        if len > limit || len > MAX_CACHED_BYTES || self.cached(address, len).is_some() {
+            return;
+        }
+        let Ok(bytes) = self.read_memory(address, len) else {
+            return;
+        };
+        if self.cached_bytes + len > MAX_CACHED_BYTES {
+            self.cache.clear();
+            self.cached_bytes = 0;
+        }
+        self.cached_bytes += len;
+        self.cache.push((address, bytes));
+    }
+
+    /// `len` bytes at `address` from a range read ahead, when one holds them all.
+    fn cached(&self, address: Address, len: usize) -> Option<&[u8]>
+    {
+        self.cache.iter().rev().find_map(|(start, bytes)| {
+            let offset = usize::try_from(address.value().checked_sub(start.value())?).ok()?;
+            bytes.get(offset..offset.checked_add(len)?)
+        })
     }
 
     /// Render a value whose bytes are already available.
@@ -505,6 +545,10 @@ impl<'a> ValueFormatter<'a>
 
     fn printer(&self, ty: &Type) -> Option<&'a dyn PrettyPrinter>
     {
+        // Scalars always render generically; no printer is asked.
+        if matches!(ty.kind, TypeKind::Base(_)) {
+            return None;
+        }
         self.printers
             .iter()
             .copied()

@@ -237,6 +237,8 @@ const CPU_TYPE_ARM64: u32 = 0x0100_000c;
 const CPU_SUBTYPE_ARM64E: u32 = 2;
 /// High byte of a CPU subtype (`CPU_SUBTYPE_MASK`), including the pointer-authentication bit.
 const CPU_SUBTYPE_MASK: u32 = 0xff00_0000;
+/// `CPU_SUBTYPE_PTRAUTH_ABI`: the image uses pointer authentication.
+const CPU_SUBTYPE_PTRAUTH_ABI: u32 = 0x8000_0000;
 /// `FAT_MAGIC`, stored big-endian.
 const FAT_MAGIC: u32 = 0xcafe_babe;
 /// `FAT_MAGIC_64`, stored big-endian.
@@ -263,6 +265,10 @@ fn demote_arm64e(path: &Path) -> io::Result<()>
     if !changed {
         return Ok(());
     }
+    // A dropped slice at the end of the file would be bytes no header describes, and
+    // `codesign` fails strict validation on them.
+    let end = slices_end(&bytes).map_err(|error| with_path(path, error))?;
+    bytes.truncate(end);
     // A copy of `/bin/echo` keeps mode 0555. `codesign` replaces the inode, but this
     // rewrite needs a writable file. Add owner write and leave the other bits as copied.
     let mut permissions = fs::metadata(path).map_err(|error| with_path(path, error))?.permissions();
@@ -388,6 +394,33 @@ fn drop_fat_arches(bytes: &mut [u8], arch_size: usize, count: usize, drop: &[usi
     write_word(bytes, 4, new_count, true)
 }
 
+/// Where the last slice a universal header lists ends (the file's length for a thin image
+/// or when a slice runs past the end).
+fn slices_end(bytes: &[u8]) -> io::Result<usize>
+{
+    let wide = match read_word(bytes, 0, true)? {
+        FAT_MAGIC => false,
+        FAT_MAGIC_64 => true,
+        _ => return Ok(bytes.len()),
+    };
+    let arch_size = if wide { FAT_ARCH_64_SIZE } else { FAT_ARCH_SIZE };
+    let count = usize::try_from(read_word(bytes, 4, true)?).map_err(|_| image_error("too many slices"))?;
+    let mut end = 0u64;
+    for index in 0..count {
+        let at = 8 + index * arch_size;
+        let (offset, size) = if wide {
+            (read_be_u64(bytes, at + 8)?, read_be_u64(bytes, at + 16)?)
+        } else {
+            (
+                u64::from(read_word(bytes, at + 8, true)?),
+                u64::from(read_word(bytes, at + 12, true)?),
+            )
+        };
+        end = end.max(offset.saturating_add(size));
+    }
+    Ok(usize::try_from(end).map_or(bytes.len(), |end| end.min(bytes.len())))
+}
+
 /// Rewrite a 64-bit Mach-O header at `at` from arm64e to arm64. `Ok(false)` when the
 /// header is arm64 (or another architecture) already.
 fn demote_mach_header(bytes: &mut [u8], at: usize) -> io::Result<bool>
@@ -408,9 +441,11 @@ fn demote_mach_header(bytes: &mut [u8], at: usize) -> io::Result<bool>
     Ok(true)
 }
 
+/// An arm64e slice, or a later pointer-authentication variant of it (`arm64e.x1` in
+/// `/usr/bin/true` on macOS 27, subtype `0x8000000c`), which an ad-hoc signature cannot run either.
 fn is_arm64e(cpu: u32, subtype: u32) -> bool
 {
-    cpu == CPU_TYPE_ARM64 && (subtype & !CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E
+    cpu == CPU_TYPE_ARM64 && ((subtype & !CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E || subtype & CPU_SUBTYPE_PTRAUTH_ABI != 0)
 }
 
 fn read_word(bytes: &[u8], at: usize, big_endian: bool) -> io::Result<u32>
@@ -839,6 +874,33 @@ mod tests
         assert_eq!(be_at(&bytes, 12), 0);
         let slice = u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as usize;
         assert_eq!(le_at(&bytes, slice + 8), 0);
+    }
+
+    /// A pointer-authentication variant slice (`arm64e.x1`) is not plain arm64: the real
+    /// arm64e slice becomes arm64 and the variant is dropped.
+    #[test]
+    fn an_arm64e_variant_slice_is_dropped_not_kept_as_arm64()
+    {
+        const ARM64E_X1: u32 = 0x8000_000c;
+        let mut bytes = fat(&[(CPU_TYPE_ARM64, ARM64E), (CPU_TYPE_ARM64, ARM64E_X1)]);
+        assert!(demote_arm64e_image(&mut bytes).unwrap());
+        assert_eq!(be_at(&bytes, 4), 1);
+        assert_eq!(be_at(&bytes, 12), 0);
+        let slice = u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as usize;
+        assert_eq!(le_at(&bytes, slice + 8), 0);
+    }
+
+    /// The dropped slice was last in the file; its bytes are cut so `codesign` sees no
+    /// data the header does not describe.
+    #[test]
+    fn a_dropped_trailing_slice_is_cut_from_the_file()
+    {
+        let mut bytes = fat(&[(CPU_TYPE_ARM64, ARM64E), (CPU_TYPE_ARM64, ARM64E)]);
+        let before = bytes.len();
+        assert_eq!(slices_end(&bytes).unwrap(), before);
+        assert!(demote_arm64e_image(&mut bytes).unwrap());
+        assert_eq!(slices_end(&bytes).unwrap(), before - 32);
+        assert_eq!(slices_end(&thin(CPU_TYPE_ARM64, ARM64E)).unwrap(), 32);
     }
 
     #[test]

@@ -664,4 +664,95 @@ mod tests
             None
         );
     }
+
+    /// A target reader over `regions` that records each read.
+    fn counting_reader<'a>(
+        regions: &'a [(Address, &'a [u8])],
+        reads: &'a mut Vec<(Address, usize)>,
+    ) -> impl FnMut(Address, usize) -> crate::error::Result<Vec<u8>> + 'a
+    {
+        move |address, len| {
+            reads.push((address, len));
+            regions
+                .iter()
+                .find_map(|(start, bytes)| {
+                    let offset = usize::try_from(address.value().checked_sub(start.value())?).ok()?;
+                    bytes.get(offset..offset.checked_add(len)?)
+                })
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| crate::error::DebuggerError::InvalidArgument(format!("no memory at {address}")))
+        }
+    }
+
+    #[test]
+    fn a_tree_node_reads_a_memory_backed_string_once()
+    {
+        use crate::values::format::FormatOptions;
+        use crate::values::path::{Place, Storage};
+        use crate::values::tree::describe;
+
+        let (types, _, string_id, _) = string_type_table();
+        let header = Address::new(0x20_0000);
+        let data = Address::new(0x10_0000);
+        let string = string_bytes(16, data.value(), 6);
+        let regions: [(Address, &[u8]); 2] = [(header, &string), (data, b"boom 7")];
+        let mut reads = Vec::new();
+        let described = {
+            let mut read = counting_reader(&regions, &mut reads);
+            let mut formatter = ValueFormatter::reading(&types, RunTimeEndian::Little, FormatOptions::default(), &mut read);
+            let place = Place {
+                ty: string_id,
+                storage: Storage::Memory(header),
+            };
+            describe("s".to_owned(), place, &mut formatter)
+        };
+        assert_eq!(described.summary, "\"boom 7\"");
+        assert_eq!(described.unavailable, None);
+        assert_eq!(described.data_address, Some(data));
+        assert!(described.children.is_none());
+        // The summary, the (absent) children and the data address once read the header
+        // three times; now they share one read.
+        let header_reads = reads.iter().filter(|(address, _)| *address == header).count();
+        assert_eq!(header_reads, 1, "{reads:x?}");
+        assert_eq!(reads, [(header, 24), (data, 6)]);
+    }
+
+    #[test]
+    fn a_page_of_vec_elements_reads_them_once()
+    {
+        use crate::values::format::FormatOptions;
+        use crate::values::path::{Place, Storage};
+        use crate::values::tree::{children, describe, page};
+
+        let (types, _, _, _) = string_type_table();
+        let vec_id = types.type_named("alloc::vec::Vec<u8>").expect("Vec<u8>");
+        let header = Address::new(0x20_0000);
+        let data = Address::new(0x10_0000);
+        // `Vec<u8>` is `{ buf: { cap, ptr }, len }`, the field order `String` holds.
+        let vec = string_bytes(16, data.value(), 6);
+        let regions: [(Address, &[u8]); 2] = [(header, &vec), (data, &[1, 2, 3, 4, 5, 6])];
+        let mut reads = Vec::new();
+        let (described, elements) = {
+            let mut read = counting_reader(&regions, &mut reads);
+            let mut formatter = ValueFormatter::reading(&types, RunTimeEndian::Little, FormatOptions::default(), &mut read);
+            let place = Place {
+                ty: vec_id,
+                storage: Storage::Memory(header),
+            };
+            let described = describe("v".to_owned(), place.clone(), &mut formatter);
+            let children = children(&place, &mut formatter).expect("vec elements");
+            let elements: Vec<_> = page(children, 0, 6, &mut formatter)
+                .expect("page")
+                .into_iter()
+                .map(|child| describe(child.name, child.place, &mut formatter).summary)
+                .collect();
+            (described, elements)
+        };
+        assert_eq!(described.summary, "[1, 2, 3, 4, 5, 6] (len: 6, capacity: 16)");
+        assert_eq!(described.data_address, Some(data));
+        assert_eq!(elements, ["1", "2", "3", "4", "5", "6"]);
+        // One read of the header; the summary reads the elements, and the page reads them
+        // once for all six nodes instead of once per node.
+        assert_eq!(reads, [(header, 24), (data, 6), (data, 6)], "{reads:x?}");
+    }
 }

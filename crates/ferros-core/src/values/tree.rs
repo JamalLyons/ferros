@@ -309,6 +309,8 @@ pub(crate) struct Described
 pub(crate) fn describe(name: String, place: Place, formatter: &mut ValueFormatter<'_>) -> Described
 {
     let type_name = formatter.types().get(place.ty).and_then(|ty| ty.name.clone());
+    // The summary, children and data address read the same bytes: read them once.
+    prefetch(&place, formatter);
     let summary = summary(&place, formatter);
     // Taken before listing children, which may render other values.
     let unavailable = formatter.whole_unavailable();
@@ -403,15 +405,18 @@ pub(crate) fn page(
             };
             let memory = |index, address| element_place(index, Storage::Memory(address));
             match layout {
-                Elements::Contiguous { data, stride } => (start..end)
-                    .map(|index| {
-                        index
-                            .checked_mul(stride)
-                            .and_then(|offset| data.checked_add(offset))
-                            .map(|address| memory(index, address))
-                            .ok_or_else(|| "element address overflows".to_owned())
-                    })
-                    .collect(),
+                Elements::Contiguous { data, stride } => {
+                    prefetch_elements(data, stride, start, count, formatter);
+                    (start..end)
+                        .map(|index| {
+                            index
+                                .checked_mul(stride)
+                                .and_then(|offset| data.checked_add(offset))
+                                .map(|address| memory(index, address))
+                                .ok_or_else(|| "element address overflows".to_owned())
+                        })
+                        .collect()
+                }
                 Elements::Inline { storage, stride } => (start..end)
                     .map(|index| {
                         index
@@ -443,6 +448,8 @@ pub(crate) fn page(
                 .into_iter()
                 .zip(start..)
                 .map(|(entry, index)| {
+                    // The key's summary and the value's node read one entry.
+                    entry.prefetch(formatter);
                     let key = Place {
                         ty: entry.key.ty,
                         storage: Storage::Memory(entry.key.address),
@@ -575,6 +582,48 @@ fn storage_child(storage: &Storage, offset: u64, size: u64) -> Option<Storage>
             Storage::Bytes(bytes.get(start..end)?.to_vec(), address)
         }
     })
+}
+
+/// The most bytes read ahead at once for a value or a page of elements.
+const MAX_PREFETCH: usize = 64 * 1024;
+
+/// Read a memory-backed `place` ahead, so its summary, children and data address reuse
+/// one read. Not an array, whose summary reads only the elements it shows and whose
+/// children read none.
+fn prefetch(place: &Place, formatter: &mut ValueFormatter<'_>)
+{
+    let Storage::Memory(address) = place.storage else {
+        return;
+    };
+    // At depth zero the summary is `...`, read from nothing.
+    if formatter.options().max_depth == 0 {
+        return;
+    }
+    let types = formatter.types();
+    let array = types
+        .get(types.strip_aliases(place.ty))
+        .is_some_and(|ty| matches!(ty.kind, TypeKind::Array(_)));
+    let Some(Ok(size)) = (!array).then(|| types.get(place.ty).map(|ty| value_size(ty.size))).flatten() else {
+        return;
+    };
+    formatter.prefetch(address, size, MAX_PREFETCH);
+}
+
+/// Read elements `start..start + count`, `stride` bytes apart from `data`, ahead in one
+/// read, as many whole elements as [`MAX_PREFETCH`] allows.
+fn prefetch_elements(data: Address, stride: u64, start: u64, count: u64, formatter: &mut ValueFormatter<'_>)
+{
+    if stride == 0 || formatter.options().max_depth == 0 {
+        return;
+    }
+    let count = count.min(MAX_PREFETCH as u64 / stride);
+    let range = start
+        .checked_mul(stride)
+        .and_then(|offset| data.checked_add(offset))
+        .zip(count.checked_mul(stride).and_then(|len| usize::try_from(len).ok()));
+    if let Some((address, len)) = range {
+        formatter.prefetch(address, len, MAX_PREFETCH);
+    }
 }
 
 /// The whole value's bytes.

@@ -256,7 +256,7 @@
           "min" : 47790459
         }
       },
-      "summary" : "nested_calls: stop at call_a, next, step, next, finish, next, kill"
+      "summary" : "nested_calls: stop at call_a, step, next, step, finish, next, kill"
     },
     {
       "name" : "dwarf-load",

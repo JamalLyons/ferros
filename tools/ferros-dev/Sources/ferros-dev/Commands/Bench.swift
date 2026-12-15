@@ -109,9 +109,12 @@ enum Bench {
                  fixture: "nested_calls", marker: "in_c", commands: ["continue", "kill"]),
         Scenario(name: "backtrace", summary: "nested_calls: stop at in_c, backtrace, locals, images, kill",
                  fixture: "nested_calls", marker: "in_c", commands: ["continue", "backtrace", "locals", "images", "kill"]),
-        Scenario(name: "step", summary: "nested_calls: stop at call_a, next, step, next, finish, next, kill",
+        // Steps stay in user code: `step` enters level_a, `next` reaches call_b, `step` enters
+        // level_b, `finish` returns to level_a. A `finish` from `main` would run the process to
+        // exit, since a step that returns into filtered std code runs on to user code (#1000).
+        Scenario(name: "step", summary: "nested_calls: stop at call_a, step, next, step, finish, next, kill",
                  fixture: "nested_calls", marker: "call_a",
-                 commands: ["continue", "next", "step", "next", "finish", "next", "kill"]),
+                 commands: ["continue", "step", "next", "step", "finish", "next", "kill"]),
         Scenario(name: "dwarf-load", summary: "values_paths: load large DWARF bundle, stop at inspect, kill",
                  fixture: "values_paths", marker: "inspect", commands: ["continue", "kill"]),
         Scenario(name: "deep-backtrace", summary: "recursion(60): stop at bottom, unwind 60+ frames, kill",

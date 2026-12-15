@@ -367,9 +367,19 @@ impl Session
                 mapped_ids.entry(image.load_address.value()).or_insert(id);
             }
         }
-        let mut previous = std::mem::take(&mut self.loaded_images);
+        let previous = std::mem::take(&mut self.loaded_images);
+        // Candidates by load address, in list order, so each reported image finds its
+        // previous entry without scanning the whole list.
+        let mut by_address: HashMap<u64, Vec<usize>> = HashMap::with_capacity(previous.len());
+        for (index, entry) in previous.iter().enumerate() {
+            by_address.entry(entry.descriptor.load_address).or_default().push(index);
+        }
+        let mut previous: Vec<Option<SessionImage>> = previous.into_iter().map(Some).collect();
+        let mut remaining = previous.len();
+        self.loaded_images.reserve(images.len());
         let mut changed = false;
         let mut stack_changed = false;
+        let mut ids_changed = false;
         for image in images {
             let descriptor = ImageDescriptor {
                 path: image.path,
@@ -378,12 +388,19 @@ impl Session
             let build_id = image
                 .build_id
                 .or_later(BuildIdentity::from(mapped_ids.get(&descriptor.load_address).copied()));
-            if let Some(index) = previous.iter().position(|entry| {
-                entry.descriptor.path == descriptor.path
-                    && entry.descriptor.load_address == descriptor.load_address
-                    && same_image(entry.build_id, entry.generation, build_id, self.stop_generation)
-            }) {
-                let mut kept = previous.swap_remove(index);
+            let reused = by_address
+                .get(&descriptor.load_address)
+                .and_then(|candidates| {
+                    candidates.iter().copied().find(|&index| {
+                        previous[index].as_ref().is_some_and(|entry| {
+                            entry.descriptor.path == descriptor.path
+                                && same_image(entry.build_id, entry.generation, build_id, self.stop_generation)
+                        })
+                    })
+                })
+                .and_then(|index| previous[index].take());
+            if let Some(mut kept) = reused {
+                remaining -= 1;
                 let updated_build = kept.build_id.or_later(build_id);
                 if kept.symbols.is_none() && updated_build != kept.build_id {
                     // The known id can select a different part of the same file.
@@ -393,7 +410,9 @@ impl Session
                 kept.build_id = updated_build;
                 kept.role = image.role;
                 kept.slice = kept.slice.map(|slice| slice.or_later(kept.build_id));
-                stack_changed |= self.forget_contradicted_file(&mut kept);
+                let forgot = self.forget_contradicted_file(&mut kept);
+                stack_changed |= forgot;
+                ids_changed |= forgot;
                 self.loaded_images.push(kept);
             } else {
                 changed = true;
@@ -413,16 +432,21 @@ impl Session
                 });
             }
         }
-        if changed || !previous.is_empty() {
+        if changed || remaining != 0 {
             // A name, or the lack of one, may come from an image that is gone or new.
             self.entry_names.clear();
             stack_changed = true;
+            ids_changed = true;
         }
         if stack_changed {
             self.invalidate_stack_cache();
         }
-        self.symbols
-            .retain_ids(&self.loaded_images.iter().filter_map(|image| image.symbols).collect());
+        // The same images with the same symbol ids leave nothing for the cache to drop:
+        // replacing an image's file already dropped the replaced entry.
+        if ids_changed {
+            self.symbols
+                .retain_ids(&self.loaded_images.iter().filter_map(|image| image.symbols).collect());
+        }
         Ok(())
     }
 

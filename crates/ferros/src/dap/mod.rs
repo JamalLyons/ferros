@@ -309,9 +309,9 @@ impl Server
                 Response::failure(seq, request, message)
             }
         };
-        self.write(&ProtocolMessage::Response(response))?;
+        self.write(ProtocolMessage::Response(response))?;
         for event in std::mem::take(&mut self.queued) {
-            self.write(&ProtocolMessage::Event(event))?;
+            self.write(ProtocolMessage::Event(event))?;
         }
         Ok(())
     }
@@ -335,7 +335,7 @@ impl Server
             event: name.to_owned(),
             body: body.map(to_value),
         };
-        self.write(&ProtocolMessage::Event(event))
+        self.write(ProtocolMessage::Event(event))
     }
 
     /// Write `text` to the client's debug console.
@@ -350,10 +350,10 @@ impl Server
         )
     }
 
-    /// Write `message`, numbering it.
-    fn write(&mut self, message: &ProtocolMessage) -> io::Result<()>
+    /// Write `message`, numbering it. Taken by value so numbering an event does not copy
+    /// its body.
+    fn write(&mut self, mut message: ProtocolMessage) -> io::Result<()>
     {
-        let mut message = message.clone();
         match &mut message {
             ProtocolMessage::Event(event) => event.seq = self.next_seq(),
             ProtocolMessage::Response(_) | ProtocolMessage::Request(_) => {}

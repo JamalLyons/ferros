@@ -40,6 +40,8 @@ Calls into the Rust standard library (`std`, `core` and `alloc`, including the h
 
 A skipped call runs to its return. A breakpoint you set inside it still stops the step. A closure of yours that a skipped call invokes, such as the one you pass to `Iterator::map` or `Option::map`, is entered: `step` on `let doubled: Vec<_> = values.iter().map(|v| v * 2).collect();` stops inside the closure, at its first call. Only closures defined in the function you step from are caught this way. A named function you pass instead (`map(double)`) or a closure built elsewhere runs with the skipped call; set a breakpoint in it, use `step-filter off`, or `stepi` into the call. `stepi` is never filtered.
 
+A step that returns out of your code into code the filter skips keeps going until it reaches your code again. `next` or `step` off the end of the closure you passed to `map` returns into the standard library's iterator machinery; instead of stopping there, the step stops at the closure's next call, or, after the last call, on the line after the `collect` (or whatever called into the standard library) in your function. A breakpoint on the way still stops it. When no caller outside the filter is left, as when you step off the end of `main` or of a thread's closure, the step stops in the filtered code, as `step-filter off` always does.
+
 A program that embeds Ferros sets the level with `Session::set_step_filter`, `Controller::set_step_filter`, or `ControllerOptions::step_filter`.
 
 ## Step out: `finish`

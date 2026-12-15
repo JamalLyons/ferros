@@ -15,6 +15,21 @@
 //!   return.
 //! - With [`Session::set_scheduler_locking`] enabled when the step starts, every peer
 //!   remains suspended for the entire step, including the return-breakpoint phase.
+//!
+//! # Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Line plan ----`: `Mode`, `RunTo`, `LinePlan` and its site queries.
+//! - `---- Public steps ----`: `step_over`, `step_into`, `step_out` and their `_for` forms.
+//! - `---- Starting and running ----`: `start_line_step`, `on_stepped_line`, `step_avoids`,
+//!   inline-frame queries, `line_ranges`, `advance_line`, `run_line_to`,
+//!   `run_over_request`, `continue_line_thread`.
+//! - `---- Stops and cleanup ----`: site release, `exit_stepped_in_line`, `run_on`,
+//!   `cancel_line_step`, `retry_line_cleanup`, `finish_line_step`, `stale_trap`,
+//!   `line_stopped`.
+//! - `---- Leaving filtered callers ----`: `leave_filtered`, `returned_past_filtered`
+//!   (issue #1021).
 
 use std::ops::Range;
 
@@ -27,7 +42,9 @@ use crate::backend::{ResumeRequest, StopEvent, ThreadAction};
 use crate::breakpoints::{BreakpointId, BreakpointKind};
 use crate::error::{DebuggerError, Result};
 use crate::symbols::FunctionAddress;
-use crate::types::{Address, FrameOrigin, ThreadId};
+use crate::types::{Address, FrameOrigin, Registers, ThreadId};
+
+// ---- Line plan ----
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode
@@ -74,6 +91,11 @@ pub(super) struct LinePlan
     /// closures (a call the step does not enter can still call one, issue #875).
     catch_closures: bool,
     closures: ClosureTraps,
+    /// The step returned from the function it started in into a caller the step filter
+    /// skips, and runs to the first caller it does not (issue #1021). Holds the starting
+    /// function's post-prologue address, trapped meanwhile: a skipped caller calling it
+    /// again (the next call of a closure) ends the step there.
+    leaving_filtered: Option<Address>,
 }
 
 impl LinePlan
@@ -116,6 +138,8 @@ impl LinePlan
     }
 }
 
+// ---- Public steps ----
+
 impl Session
 {
     /// Advance the selected thread to the next source line, stepping over calls.
@@ -147,6 +171,11 @@ impl Session
     ///   there (reported as `SingleStep`, possibly at code without a source line).
     /// - Inlined callees are stepped over, never entered ([`step_into`](Self::step_into)
     ///   enters them).
+    /// - A step from code the [`step_filter`](Self::step_filter) does not skip that
+    ///   returns into a caller it skips (a closure returning to the standard library's
+    ///   iterator code) runs on: to the starting function's next call (the closure called
+    ///   again), or to the innermost caller the filter does not skip, then to the end of
+    ///   that caller's statement. With no such caller, it stops in the filtered code.
     ///
     /// The selected thread's held signal is discarded once the step starts it; a
     /// deferred or failed start keeps it held. Peers keep their held signals.
@@ -262,6 +291,8 @@ impl Session
         self.start_line_step(thread, Mode::Out)
     }
 
+    // ---- Starting and running ----
+
     #[tracing::instrument(level = "debug", name = "line_step", skip(self), fields(thread = thread.raw()))]
     fn start_line_step(&mut self, thread: ThreadId, mode: Mode) -> Result<()>
     {
@@ -319,6 +350,7 @@ impl Session
             origin: registers.pc,
             catch_closures: false,
             closures: ClosureTraps::default(),
+            leaving_filtered: None,
         };
         let result = if mode == Mode::Out
             && let Some(exit) = self.selected_inline_exit(thread, registers.pc)
@@ -478,6 +510,9 @@ impl Session
             if catch_closures {
                 self.arm_closure_traps(&mut plan.closures, plan.origin)?;
             }
+            if let Some(entry) = plan.leaving_filtered {
+                self.arm_closure_trap_at(&mut plan.closures, entry)?;
+            }
             // start_continue also executes a restored instruction if the call itself is
             // at a user breakpoint (or a running peer is at one), each alone.
             let request = self.run_over_request(plan.thread, plan.lock_peers);
@@ -569,6 +604,8 @@ impl Session
             }
         }
     }
+
+    // ---- Stops and cleanup ----
 
     fn release_line_return(&mut self, plan: &mut LinePlan) -> Result<()>
     {
@@ -840,6 +877,9 @@ impl Session
                     return Ok(Some(StopEvent::SingleStep { thread }));
                 }
                 self.release_line_site(plan)?;
+                if plan.leaving_filtered.take().is_some() {
+                    return self.returned_past_filtered(plan, registers.pc);
+                }
             } else if self.stale_trap(Some(plan.thread), &event)? {
                 self.advance_line(plan)?;
                 return Ok(None);
@@ -941,8 +981,87 @@ impl Session
             // Inlined helpers can have line rows in std while the physical source
             // position is still the original statement. Keep those within this step.
             if position.line.is_some() && position != plan.position {
+                if self.leave_filtered(plan, &registers)? {
+                    return Ok(None);
+                }
                 return Ok(Some(StopEvent::SingleStep { thread: plan.thread }));
             }
+        }
+        self.advance_line(plan)?;
+        Ok(None)
+    }
+
+    // ---- Leaving filtered callers ----
+
+    /// A step that started in code the step filter does not skip has left the function it
+    /// started in for another line, at `registers`. When that line is in a function the
+    /// filter skips (the step returned into the standard library calling a closure), run
+    /// on to the innermost caller the filter does not skip, trapping the starting function
+    /// on the way (issue #1021), and return `true`. Without such a caller (the step left
+    /// `main` or a thread's entry closure) or with the filter off, return `false`: the step
+    /// stops where it is.
+    fn leave_filtered(&mut self, plan: &mut LinePlan, registers: &Registers) -> Result<bool>
+    {
+        let started_in = FrameOrigin::classify(plan.position.function.as_deref(), plan.position.file.as_deref());
+        if plan.mode == Mode::Out || self.step_filter.skips(started_in) {
+            return Ok(false);
+        }
+        let function_at = |session: &Self, pc: Address| {
+            session
+                .symbols
+                .image_for_address(pc)
+                .and_then(|image| image.function_containing(pc).ok().flatten())
+        };
+        let Some(start) = function_at(self, plan.origin) else {
+            return Ok(false);
+        };
+        if function_at(self, registers.pc).is_some_and(|function| function.entry == start.entry) {
+            return Ok(false);
+        }
+        let frames = match self.stack_trace_for(plan.thread, 64) {
+            Ok(frames) => frames,
+            Err(error) => {
+                tracing::debug!("no stack to leave filtered callers by: {error}");
+                return Ok(false);
+            }
+        };
+        let skipped = |origin: FrameOrigin| origin == FrameOrigin::Unknown || self.step_filter.skips(origin);
+        if !frames.first().is_some_and(|frame| skipped(frame.origin())) {
+            return Ok(false);
+        }
+        // The frames the current physical function holds: its inlined frames, then itself.
+        let Some(innermost) = frames.iter().position(|frame| !frame.is_inlined()) else {
+            return Ok(false);
+        };
+        let Some(caller) = frames.iter().skip(innermost + 1).find(|frame| !skipped(frame.origin())) else {
+            tracing::debug!("no caller outside the step filter; the step stops in filtered code");
+            return Ok(false);
+        };
+        let (address, sp) = (caller.pc, caller.sp);
+        tracing::debug!(%address, function = ?caller.symbol, "step returned into filtered code; running to its caller");
+        plan.leaving_filtered = Some(start.after_prologue);
+        self.run_line_to(plan, address, sp)?;
+        Ok(true)
+    }
+
+    /// The run of `leave_filtered` reached its caller, mid-statement at `pc`: step on to
+    /// that statement's end, as the step would from it, unless `pc` starts a statement.
+    fn returned_past_filtered(&mut self, plan: &mut LinePlan, pc: Address) -> Result<Option<StopEvent>>
+    {
+        let position = self.position_at(pc, None);
+        let ranges = self.line_ranges(pc);
+        if position.line.is_none() || ranges.iter().any(|range| range.start == pc) {
+            return Ok(Some(StopEvent::SingleStep { thread: plan.thread }));
+        }
+        // The step now runs in the caller: its closures and its return are the ones to
+        // trap from here on.
+        plan.position = position;
+        plan.ranges = ranges;
+        plan.origin = pc;
+        // Released with the return trap; drop the entries found for the old origin.
+        plan.closures = ClosureTraps::default();
+        if plan.mode == Mode::Into {
+            plan.inline_chain = self.inline_chain_at(pc);
         }
         self.advance_line(plan)?;
         Ok(None)

@@ -97,6 +97,17 @@ impl Session
         Ok(())
     }
 
+    /// Trap `address` as one of `traps`, unless it already is.
+    pub(super) fn arm_closure_trap_at(&mut self, traps: &mut ClosureTraps, address: Address) -> Result<()>
+    {
+        if traps.cleanup_pending || traps.traps.iter().any(|trap| trap.address == address) {
+            return Ok(());
+        }
+        let (id, owner) = self.take_site(address)?;
+        traps.traps.push(Trap { address, id, owner });
+        Ok(())
+    }
+
     /// Attempt every trap's restore, keeping failed ones for retry and returning the first
     /// error.
     pub(super) fn release_closure_traps(&mut self, traps: &mut ClosureTraps) -> Result<()>

@@ -238,6 +238,90 @@ fn step_runs_over_a_standard_library_call_that_calls_no_closure()
     });
 }
 
+/// The display name of the selected thread's innermost frame.
+fn frame_name(session: &mut Session) -> String
+{
+    let frame = session.stack_trace(1).expect("stack").remove(0);
+    frame
+        .symbol
+        .as_ref()
+        .map_or_default(|symbol| symbol.display_name().to_owned())
+}
+
+/// The closure `collect_bumped` passes to `map`.
+const CLOSURE: &str = "ferros_fixture_step_targets::collect_bumped::{closure";
+
+/// Issue #1021: `next` off the closing brace of a closure that `collect` calls returns into the
+/// standard library's iterator frames. With the step filter on, the step runs on through
+/// them to the closure's next call, and after the last call to the line after `collect`.
+#[test]
+fn next_off_a_closure_runs_through_filtered_callers()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "map_closure_end");
+        let thread = thread_before_step(&d);
+        // Three calls: the first is stopped in; two more follow, then `collect` returns.
+        for call in 2..=3 {
+            d.step_over().expect("next off the closure");
+            stepped(&mut d, thread);
+            let name = frame_name(&mut d);
+            assert!(name.starts_with(CLOSURE), "call {call}: stopped in {name:?}");
+            assert_eq!(line(&mut d), fixture.marker_line("in_map_closure"), "call {call}: {name:?}");
+            d.step_over().expect("next in the closure");
+            stepped(&mut d, thread);
+            assert_eq!(line(&mut d), fixture.marker_line("map_closure_last"), "call {call}");
+            d.step_over().expect("next to the closing brace");
+            stepped(&mut d, thread);
+            assert_eq!(line(&mut d), fixture.marker_line("map_closure_end"), "call {call}");
+        }
+        d.step_over().expect("next off the last call");
+        stepped(&mut d, thread);
+        let name = frame_name(&mut d);
+        assert!(name.ends_with("collect_bumped"), "stopped in {name:?}");
+        assert_eq!(line(&mut d), fixture.marker_line("after_collect"), "{name:?}");
+        assert!(d.address_traps().is_empty(), "private trap leaked");
+    });
+}
+
+/// Issue #1021: `step` off the closure's closing brace runs through the standard library the
+/// same way.
+#[test]
+fn step_off_a_closure_runs_through_filtered_callers()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        start(&mut d, &fixture, "map_closure_end");
+        let thread = thread_before_step(&d);
+        d.step_into().expect("step off the closure");
+        stepped(&mut d, thread);
+        let name = frame_name(&mut d);
+        assert!(name.starts_with(CLOSURE), "stopped in {name:?}");
+        assert_eq!(line(&mut d), fixture.marker_line("in_map_closure"), "{name:?}");
+        assert!(d.address_traps().is_empty(), "private trap leaked");
+    });
+}
+
+/// Issue #1021: with the step filter off, `next` off the closure stops in the standard
+/// library, as before.
+#[test]
+fn next_off_a_closure_stops_in_the_standard_library_when_unfiltered()
+{
+    harness::run(|t| {
+        let fixture = fixture!("step_targets");
+        let mut d = t.launch(&fixture);
+        d.set_step_filter(ferros_core::StepFilter::Off);
+        start(&mut d, &fixture, "map_closure_end");
+        let thread = thread_before_step(&d);
+        d.step_over().expect("next off the closure");
+        stepped(&mut d, thread);
+        let frame = d.stack_trace(1).expect("stack").remove(0);
+        assert_eq!(frame.origin(), ferros_core::FrameOrigin::Std, "stopped in {:?}", frame.symbol);
+    });
+}
+
 /// Issue #923: `step` on a call of the inline-only `always_inlined` stops in the inlined
 /// frame, on its body's line, instead of running on to `main`'s next line. The stop names
 /// `always_inlined` (`inline_step_position`), which selects that inlined frame, and `next`

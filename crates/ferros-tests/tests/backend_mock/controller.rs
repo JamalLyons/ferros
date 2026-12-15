@@ -684,6 +684,85 @@ fn unreadable_values_carry_their_reason()
     );
 }
 
+/// Issue #988: `locals`, `globals` and `evaluate` render each value once, so a reference's
+/// pointee is read from the target once per request, not once for the text and again for
+/// the children.
+#[test]
+fn values_are_rendered_with_one_read_of_their_pointee()
+{
+    use ferros_controller::Evaluation;
+    use ferros_core::types::Address;
+    use ferros_core::values::Path;
+    use gimli::write::{Address as DwarfAddress, AttributeValue as Attr, Expression};
+
+    use crate::values::{BASE, dwarf_function, local, session_with, variable};
+
+    let (mut dwarf, function, byte) = dwarf_function(Some("function"));
+    let unit = &mut dwarf.unit;
+    unit.get_mut(byte)
+        .set(gimli::DW_AT_encoding, Attr::Encoding(gimli::DW_ATE_unsigned));
+    let reference = variable(
+        unit,
+        unit.root(),
+        gimli::DW_TAG_pointer_type,
+        Attr::String(b"&u8".to_vec()),
+        byte,
+    );
+    let slot = Address::new(BASE + 0x320);
+    let pointee = Address::new(BASE + 0x330);
+    let mut in_memory = Expression::new();
+    in_memory.op_addr(DwarfAddress::Constant(slot.value()));
+    local(unit, function, "r", reference, in_memory);
+    let global = Address::new(BASE + 0x340);
+    let mut static_location = Expression::new();
+    static_location.op_addr(DwarfAddress::Constant(global.value()));
+    let id = variable(
+        unit,
+        unit.root(),
+        gimli::DW_TAG_variable,
+        Attr::String(b"REF".to_vec()),
+        reference,
+    );
+    unit.get_mut(id).set(gimli::DW_AT_location, Attr::Exprloc(static_location));
+
+    let (mut session, mock, _image) = session_with(&mut dwarf, None, |backend| backend);
+    session.write_memory(slot, &pointee.value().to_le_bytes()).expect("store r");
+    session
+        .write_memory(global, &pointee.value().to_le_bytes())
+        .expect("store REF");
+    session.write_memory(pointee, &[5]).expect("store the pointee");
+    let controller = Controller::spawn(session, ControllerOptions::default()).expect("spawn");
+    let pointee_reads = || {
+        mock.take_calls()
+            .into_iter()
+            .filter(|call| matches!(call, MockCall::ReadMemory { address, .. } if *address == pointee))
+            .count()
+    };
+    pointee_reads();
+
+    let locals = controller.locals().expect("locals");
+    assert_eq!(locals.len(), 1);
+    assert!(locals[0].text.ends_with("-> 5"), "{:?}", locals[0]);
+    assert!(locals[0].children.is_some(), "{:?}", locals[0]);
+    assert_eq!(pointee_reads(), 1, "locals reads r's pointee once");
+
+    // `r` has a fixed address, so it is listed as a static too.
+    let globals = controller.globals(Some("REF".to_owned())).expect("globals");
+    assert_eq!(globals.len(), 1);
+    assert!(globals[0].text.ends_with("-> 5"), "{:?}", globals[0]);
+    assert!(globals[0].children.is_some(), "{:?}", globals[0]);
+    assert_eq!(pointee_reads(), 1, "globals reads REF's pointee once");
+
+    for path in ["r", "REF"] {
+        let Evaluation::Value(value) = controller.evaluate(Path::parse(path).expect("path")).expect("evaluate") else {
+            panic!("{path} evaluates");
+        };
+        assert!(value.text.ends_with("-> 5"), "{value:?}");
+        assert!(value.children.is_some(), "{value:?}");
+        assert_eq!(pointee_reads(), 1, "evaluate {path} reads its pointee once");
+    }
+}
+
 /// A [`StdioCapture`] over in-memory readers: the program's "output" is whatever the
 /// readers hold, and the spec the backend sees names a fake path per stream.
 struct MemoryCapture

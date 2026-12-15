@@ -33,7 +33,7 @@ When a reviewer catches a problem a passing score missed, add a rule here with a
 
 ### R3: Engine change has an integration test
 - Holds when: a change under `crates/ferros-core/src`, `crates/ferros-controller/src` or `crates/ferros-macos/src` comes with a `.rs` change under `crates/ferros-tests`.
-- Evidence: the changed test files. A PR body saying "no engine change" turns a fail into `review`: a reviewer confirms the change is not behavioral (comments, docs, renames).
+- Evidence: the `#[test]` functions the PR adds under `crates/ferros-tests`, by file, then each changed test file that adds none ("edited, no new test"). A PR body saying "no engine change" turns a fail into `review`: a reviewer confirms the change is not behavioral (comments, docs, renames).
 - N/A: no engine source changed.
 - Origin: `AGENTS.md`, Rule.
 

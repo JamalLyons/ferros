@@ -280,6 +280,72 @@ fn stack_scopes_variables_and_evaluate_at_a_breakpoint()
     });
 }
 
+/// The address of a DAP `address` string.
+fn dap_address(value: &Value) -> u64
+{
+    assert_dap_address(value);
+    u64::from_str_radix(&value.as_str().expect("a string")[2..], 16).expect("hex")
+}
+
+/// #1008: `disassemble` at a stop, from a frame's `instructionPointerReference` and a
+/// negative `instructionOffset`, lists the instructions before the pc and the pc's row with
+/// its symbol and source line; unreadable memory is padded with `invalid` rows.
+#[test]
+fn disassemble_lists_instructions_before_the_pc()
+{
+    run(|t| {
+        let tag = t.tag();
+        let fixture = fixture!("values_paths");
+        let mut dap = DapClient::start();
+        let thread = stop_at(&mut dap, &fixture, tag.as_str(), "value_tree");
+        let frame = top_frame(&mut dap, thread);
+        let pc = dap_address(&frame["instructionPointerReference"]);
+
+        let body = ok(
+            &mut dap,
+            "disassemble",
+            json!({
+                "memoryReference": frame["instructionPointerReference"],
+                "instructionOffset": -8,
+                "instructionCount": 16,
+                "resolveSymbols": true,
+            }),
+        );
+        let rows = body["instructions"].as_array().expect("instructions");
+        assert_eq!(rows.len(), 16, "{body}");
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(dap_address(&row["address"]), pc - 32 + 4 * index as u64, "{body}");
+        }
+        let at_pc = &rows[8];
+        assert!(at_pc.get("presentationHint").is_none(), "{at_pc}");
+        assert_eq!(at_pc["instructionBytes"].as_str().map(str::len), Some(11), "{at_pc}");
+        assert_ne!(at_pc["instruction"], "??", "{at_pc}");
+        let symbol = at_pc["symbol"].as_str().expect("a symbol");
+        assert!(symbol.contains("value_tree"), "{at_pc}");
+        let path = at_pc["location"]["path"].as_str().expect("a source path");
+        assert!(path.ends_with("/fixtures/values_paths.rs"), "{at_pc}");
+        assert_eq!(at_pc["line"], frame["line"], "{at_pc}");
+        // The rows before the pc decode too: they are in the same function's code.
+        assert!(rows[..8].iter().all(|row| row.get("presentationHint").is_none()), "{body}");
+
+        // Nothing is mapped at address 0, and two rows fall below it: every row is a
+        // placeholder, and the count is still met.
+        let body = ok(
+            &mut dap,
+            "disassemble",
+            json!({"memoryReference": "0x0", "instructionOffset": -2, "instructionCount": 4}),
+        );
+        let rows = body["instructions"].as_array().expect("instructions");
+        assert_eq!(rows.len(), 4, "{body}");
+        assert!(
+            rows.iter()
+                .all(|row| row["presentationHint"] == "invalid" && row["instruction"] == "??"),
+            "{body}"
+        );
+        assert_eq!(rows[2]["address"], "0x0000000000000000", "{body}");
+    });
+}
+
 /// After a step, every frame id and variablesReference from the previous stop fails with
 /// `stale_handle` instead of answering with the new stop's data.
 #[test]

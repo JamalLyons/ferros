@@ -255,6 +255,7 @@ fn initialize_reports_capabilities_then_initialized()
         json!([{"filter": "rust-panic", "label": "Rust panic"}])
     );
     assert_eq!(initialize["body"]["supportsExceptionInfoRequest"], true);
+    assert_eq!(initialize["body"]["supportsDisassembleRequest"], true);
     assert_eq!(messages[1]["event"], "initialized", "{messages:#?}");
     let seqs: Vec<_> = messages.iter().map(|message| message["seq"].as_i64().unwrap()).collect();
     assert_eq!(seqs, [1, 2]);
@@ -328,6 +329,57 @@ fn launch_runs_at_configuration_done_and_reports_output_then_exit()
     let terminated = position(&messages, |m| m["event"] == "terminated");
     assert!(output_at < exited && exited < terminated, "{messages:#?}");
     assert_eq!(events(&messages, "terminated").len(), 1);
+}
+
+#[test]
+fn disassemble_pads_unreadable_rows_on_both_sides_of_the_mapping()
+{
+    let mock = mock();
+    // The mapping is CODE..CODE + 64: sixteen instructions. Starting four instructions
+    // before CODE + 8 puts two rows below it, and twenty rows end two past it.
+    let messages = serve(
+        engine(&mock, None),
+        requests(vec![
+            ("initialize", json!({"adapterID": "ferros"})),
+            ("launch", json!({"program": "/bin/prog", "stopOnEntry": true})),
+            ("configurationDone", Value::Null),
+            (
+                "disassemble",
+                json!({"memoryReference": format!("{:#018x}", CODE + 8), "instructionOffset": -4, "instructionCount": 20}),
+            ),
+            ("disassemble", json!({"memoryReference": "nowhere", "instructionCount": 1})),
+            ("disconnect", Value::Null),
+        ]),
+    );
+    let body = &response(&messages, "disassemble")["body"];
+    let rows = body["instructions"].as_array().expect("instructions");
+    assert_eq!(rows.len(), 20, "{body}");
+    let addresses: Vec<u64> = rows
+        .iter()
+        .map(|row| u64::from_str_radix(row["address"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap())
+        .collect();
+    let expected: Vec<u64> = (0..20).map(|row| CODE - 8 + row * 4).collect();
+    assert_eq!(addresses, expected);
+    for (index, row) in rows.iter().enumerate() {
+        let readable = (2..18).contains(&index);
+        if readable {
+            assert_eq!(row["instructionBytes"], "00 00 00 00", "{row}");
+            assert!(row.get("presentationHint").is_none(), "{row}");
+        } else {
+            assert_eq!(row["presentationHint"], "invalid", "{row}");
+            assert_eq!(row["instruction"], "??", "{row}");
+        }
+    }
+    let failed = messages
+        .iter()
+        .filter(|message| message["command"] == "disassemble")
+        .nth(1)
+        .expect("a second disassemble response");
+    assert_eq!(failed["success"], false, "{failed}");
+    assert!(
+        failed["message"].as_str().unwrap().contains("invalid memoryReference"),
+        "{failed}"
+    );
 }
 
 #[test]

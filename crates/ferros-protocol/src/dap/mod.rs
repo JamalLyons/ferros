@@ -15,12 +15,14 @@
 //!   and the `breakpoint` event body; `exceptionInfo`.
 //! - [`inspect`]: `stackTrace`, `scopes`, `variables` and `evaluate` arguments and
 //!   response bodies.
+//! - [`disassemble`]: `disassemble` arguments and response body.
 //!
 //! Only fields the server reads or writes are modelled. Unknown fields in a client's
 //! arguments are ignored, as DAP requires (clients send their own launch configuration
 //! keys, such as `type`, `request` and `name`).
 
 pub mod breakpoints;
+pub mod disassemble;
 pub mod events;
 pub mod inspect;
 pub mod message;
@@ -34,6 +36,9 @@ pub use breakpoints::{
     ExceptionInfoArguments, ExceptionInfoResponseBody, FunctionBreakpoint, RUST_PANIC_FILTER, SetBreakpointsArguments,
     SetBreakpointsResponseBody, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments, Source, SourceBreakpoint,
     ThreadArguments,
+};
+pub use disassemble::{
+    DisassembleArguments, DisassembleResponseBody, DisassembledInstruction, DisassembledInstructionPresentationHint,
 };
 pub use events::{
     ContinuedEventBody, ExitedEventBody, OutputCategory, OutputEventBody, StoppedEventBody, StoppedReason, Thread,

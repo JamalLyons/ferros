@@ -37,6 +37,7 @@ All three were tested on macOS arm64 on 2026-12-09 ([results](https://github.com
 | Continue, step over, step in, step out, pause | Yes |
 | Call stack, including inlined frames | Yes |
 | Locals, statics and registers, with large values loaded page by page | Yes |
+| Disassembly view, including the instructions before the pc | Yes (arm64) |
 | Hover, watch and Debug Console evaluation | Yes, for paths such as `point.x` or `numbers[1]`; no function calls or arithmetic |
 | Program output in the Debug Console | Yes. A launched program's stdin is `/dev/null`. |
 
@@ -47,7 +48,7 @@ The panic filter catches panics whether or not `catch_unwind` later recovers the
 ## Details for adapter authors
 
 - **Transport.** `ferros dap` uses stdio by default. `ferros dap --port <PORT>` listens on `127.0.0.1:<PORT>` instead, which helps when debugging the adapter itself.
-- **Requests.** `initialize`, `launch` (`program`, `args`, `cwd`, `env`, `stopOnEntry`), `attach` (`pid`), `configurationDone`, `setBreakpoints`, `setFunctionBreakpoints`, `setExceptionBreakpoints`, `exceptionInfo`, `threads`, `stackTrace` (with `startFrame` and `levels`), `scopes`, `variables` (with `start` and `count`), `evaluate` (`hover`, `watch` and `repl` contexts), `continue`, `next`, `stepIn`, `stepOut`, `pause`, `disconnect` and `terminate` (which sends `SIGKILL`).
+- **Requests.** `initialize`, `launch` (`program`, `args`, `cwd`, `env`, `stopOnEntry`), `attach` (`pid`), `configurationDone`, `setBreakpoints`, `setFunctionBreakpoints`, `setExceptionBreakpoints`, `exceptionInfo`, `threads`, `stackTrace` (with `startFrame` and `levels`), `scopes`, `variables` (with `start` and `count`), `evaluate` (`hover`, `watch` and `repl` contexts), `disassemble` (a negative `instructionOffset` lists the instructions before the address; unreadable memory is padded with `invalid` rows), `continue`, `next`, `stepIn`, `stepOut`, `pause`, `disconnect` and `terminate` (which sends `SIGKILL`).
 - **Exception filters.** The only filter is `rust-panic`. `filters: []` turns it off, and any other filter is rejected. A panic stop has `reason: "exception"`.
 - **Indexing.** `linesStartAt1` and `columnsStartAt1` must both be `true`, which is the default in all three editors.
 - **Unknown launch keys** are ignored.

@@ -602,7 +602,7 @@ Both interactive framings are one loop in `crates/ferros/src/rpc/` (`wire.rs` ho
 | `supportsSetExpression` | `false` | Not in Phase 3. |
 | `supportsRestartRequest` | `false` | Not in Phase 3. |
 | `supportsStepBack` | `false` | No reverse debugging. |
-| `supportsDisassembleRequest` | `false` | Deferred past Phase 3. |
+| `supportsDisassembleRequest` | `true` | Fixed-width backward decoding from `instructionOffset`; unreadable rows are `invalid` placeholders ([#1008](https://github.com/JamalLyons/ferros/issues/1008)). |
 | `supportsReadMemoryRequest` | `false` | Deferred past Phase 3 (available in JSON CLI). |
 | `supportsWriteMemoryRequest` | `false` | Deferred past Phase 3. |
 | `supportsSteppingGranularity` | `false` | Line-level DAP stepping in Phase 3 (`stepi` in CLI/JSON). |
@@ -691,6 +691,12 @@ As implemented ([#460](https://github.com/JamalLyons/ferros/issues/460)):
 - `evaluate` without a `frameId` uses the selected thread and frame.
 - `initialize` refuses `linesStartAt1: false` and `columnsStartAt1: false`.
 
+#### 4. Disassembly ([#1008](https://github.com/JamalLyons/ferros/issues/1008))
+
+- `disassemble` (`crates/ferros/src/dap/disassemble.rs`): the first row is at `memoryReference + offset + instructionOffset * width`, where `width` is the fixed instruction length (4 bytes on arm64; an instruction set without a fixed length is refused), and each row is one `width` further on, so rows before the address need no backward decoding. `memoryReference` is a stack frame's `instructionPointerReference` (hex) or a decimal address.
+- The response always has `instructionCount` rows (at most 16384). A row whose memory cannot be read, or that lies outside the address space, is `{"address", "instruction": "??", "presentationHint": "invalid"}`. Rows are decoded with the controller's `Disassemble` request, 4096 at a time; a range the target cannot read is halved until each unreadable instruction stands alone. Only a backend (read) error makes a placeholder; any other error fails the request.
+- A decoded row has `address` (16 padded hex digits), `instructionBytes` (spaced lowercase hex, trap bytes hidden), `instruction` (mnemonic and operands), `symbol` (the function's display name) and, with debug information, `location`, `line` and `column`.
+
 ---
 
 ## Out of Scope for Phase 3
@@ -701,7 +707,7 @@ The following items are explicitly excluded from Phase 3 ([#362](https://github.
 - **Custom desktop GUI:** Out of scope.
 - **Full Rust expression evaluation:** Operators, function calls, and MIR interpretation wait for the `ferros-mir` epic; Phase 3 evaluates `values::Path` only.
 - **Advanced breakpoints:** Conditional breakpoints, hit-count conditions, logpoints, hardware breakpoints, and data breakpoints/watchpoints.
-- **DAP inspection/mutation extras:** `setVariable`, `setExpression`, `disassemble`, `readMemory`, `writeMemory`, `restart`, and `stepBack`.
+- **DAP inspection/mutation extras:** `setVariable`, `setExpression`, `readMemory`, `writeMemory`, `restart`, and `stepBack`.
 - **Target `stdin` forwarding from editors/RPC:** Launched debuggees in JSON/RPC/DAP modes use `StdioSpec::Null` or `--stdin FILE`; interactive terminal input stays `--terminal` in the plain REPL.
 - **TCP transport for JSON-RPC:** `ferros rpc` is stdio-only (`ferros dap` allows optional `--port` for adapter debugging).
 - **Linux and Windows backends:** `ferros-core` and `ferros-protocol` stay OS-neutral, while macOS remains the only implemented backend in Phase 3.

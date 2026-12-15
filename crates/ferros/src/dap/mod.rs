@@ -20,7 +20,7 @@
 //!
 //! [`Server::dispatch`] looks a request's `command` up in each handler module in turn
 //! ([`lifecycle::handler`], [`breakpoints::handler`], [`execution::handler`],
-//! [`inspect::handler`]); a module answers `Some(handler)` for the commands it owns. A
+//! [`inspect::handler`], [`disassemble::handler`]); a module answers `Some(handler)` for the commands it owns. A
 //! command no module owns gets a failed response naming it.
 //!
 //! ## Handles
@@ -38,6 +38,7 @@
 //! response.
 
 mod breakpoints;
+mod disassemble;
 mod execution;
 mod handles;
 mod inspect;
@@ -116,6 +117,7 @@ fn find_handler(command: &str) -> Option<Handler>
         .or_else(|| breakpoints::handler(command))
         .or_else(|| execution::handler(command))
         .or_else(|| inspect::handler(command))
+        .or_else(|| disassemble::handler(command))
 }
 
 /// What wakes the DAP server loop.

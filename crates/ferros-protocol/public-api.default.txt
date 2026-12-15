@@ -105,6 +105,27 @@ pub struct ferros_protocol::dap::breakpoints::ThreadArguments
 pub ferros_protocol::dap::breakpoints::ThreadArguments::single_thread: core::option::Option<bool>
 pub ferros_protocol::dap::breakpoints::ThreadArguments::thread_id: i64
 pub const ferros_protocol::dap::breakpoints::RUST_PANIC_FILTER: &str
+pub mod ferros_protocol::dap::disassemble
+pub enum ferros_protocol::dap::disassemble::DisassembledInstructionPresentationHint
+pub ferros_protocol::dap::disassemble::DisassembledInstructionPresentationHint::Invalid
+pub ferros_protocol::dap::disassemble::DisassembledInstructionPresentationHint::Normal
+pub struct ferros_protocol::dap::disassemble::DisassembleArguments
+pub ferros_protocol::dap::disassemble::DisassembleArguments::instruction_count: i64
+pub ferros_protocol::dap::disassemble::DisassembleArguments::instruction_offset: core::option::Option<i64>
+pub ferros_protocol::dap::disassemble::DisassembleArguments::memory_reference: alloc::string::String
+pub ferros_protocol::dap::disassemble::DisassembleArguments::offset: core::option::Option<i64>
+pub ferros_protocol::dap::disassemble::DisassembleArguments::resolve_symbols: core::option::Option<bool>
+pub struct ferros_protocol::dap::disassemble::DisassembleResponseBody
+pub ferros_protocol::dap::disassemble::DisassembleResponseBody::instructions: alloc::vec::Vec<ferros_protocol::dap::disassemble::DisassembledInstruction>
+pub struct ferros_protocol::dap::disassemble::DisassembledInstruction
+pub ferros_protocol::dap::disassemble::DisassembledInstruction::address: alloc::string::String
+pub ferros_protocol::dap::disassemble::DisassembledInstruction::column: core::option::Option<i64>
+pub ferros_protocol::dap::disassemble::DisassembledInstruction::instruction: alloc::string::String
+pub ferros_protocol::dap::disassemble::DisassembledInstruction::instruction_bytes: core::option::Option<alloc::string::String>
+pub ferros_protocol::dap::disassemble::DisassembledInstruction::line: core::option::Option<i64>
+pub ferros_protocol::dap::disassemble::DisassembledInstruction::location: core::option::Option<ferros_protocol::dap::breakpoints::Source>
+pub ferros_protocol::dap::disassemble::DisassembledInstruction::presentation_hint: core::option::Option<ferros_protocol::dap::disassemble::DisassembledInstructionPresentationHint>
+pub ferros_protocol::dap::disassemble::DisassembledInstruction::symbol: core::option::Option<alloc::string::String>
 pub mod ferros_protocol::dap::events
 pub enum ferros_protocol::dap::events::OutputCategory
 pub ferros_protocol::dap::events::OutputCategory::Console
@@ -280,6 +301,9 @@ pub enum ferros_protocol::dap::BreakpointEventReason
 pub ferros_protocol::dap::BreakpointEventReason::Changed
 pub ferros_protocol::dap::BreakpointEventReason::New
 pub ferros_protocol::dap::BreakpointEventReason::Removed
+pub enum ferros_protocol::dap::DisassembledInstructionPresentationHint
+pub ferros_protocol::dap::DisassembledInstructionPresentationHint::Invalid
+pub ferros_protocol::dap::DisassembledInstructionPresentationHint::Normal
 pub enum ferros_protocol::dap::ExceptionBreakMode
 pub ferros_protocol::dap::ExceptionBreakMode::Always
 pub ferros_protocol::dap::ExceptionBreakMode::Never
@@ -347,6 +371,23 @@ pub ferros_protocol::dap::ContinueResponseBody::all_threads_continued: bool
 pub struct ferros_protocol::dap::ContinuedEventBody
 pub ferros_protocol::dap::ContinuedEventBody::all_threads_continued: bool
 pub ferros_protocol::dap::ContinuedEventBody::thread_id: i64
+pub struct ferros_protocol::dap::DisassembleArguments
+pub ferros_protocol::dap::DisassembleArguments::instruction_count: i64
+pub ferros_protocol::dap::DisassembleArguments::instruction_offset: core::option::Option<i64>
+pub ferros_protocol::dap::DisassembleArguments::memory_reference: alloc::string::String
+pub ferros_protocol::dap::DisassembleArguments::offset: core::option::Option<i64>
+pub ferros_protocol::dap::DisassembleArguments::resolve_symbols: core::option::Option<bool>
+pub struct ferros_protocol::dap::DisassembleResponseBody
+pub ferros_protocol::dap::DisassembleResponseBody::instructions: alloc::vec::Vec<ferros_protocol::dap::disassemble::DisassembledInstruction>
+pub struct ferros_protocol::dap::DisassembledInstruction
+pub ferros_protocol::dap::DisassembledInstruction::address: alloc::string::String
+pub ferros_protocol::dap::DisassembledInstruction::column: core::option::Option<i64>
+pub ferros_protocol::dap::DisassembledInstruction::instruction: alloc::string::String
+pub ferros_protocol::dap::DisassembledInstruction::instruction_bytes: core::option::Option<alloc::string::String>
+pub ferros_protocol::dap::DisassembledInstruction::line: core::option::Option<i64>
+pub ferros_protocol::dap::DisassembledInstruction::location: core::option::Option<ferros_protocol::dap::breakpoints::Source>
+pub ferros_protocol::dap::DisassembledInstruction::presentation_hint: core::option::Option<ferros_protocol::dap::disassemble::DisassembledInstructionPresentationHint>
+pub ferros_protocol::dap::DisassembledInstruction::symbol: core::option::Option<alloc::string::String>
 pub struct ferros_protocol::dap::DisconnectArguments
 pub ferros_protocol::dap::DisconnectArguments::restart: core::option::Option<bool>
 pub ferros_protocol::dap::DisconnectArguments::suspend_debuggee: core::option::Option<bool>

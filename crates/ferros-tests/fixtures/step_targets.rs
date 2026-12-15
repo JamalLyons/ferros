@@ -30,6 +30,13 @@
 //! `values.len()`, a standard-library call that calls no closure (marker `call_len`):
 //! `step` runs over it to `after_len`.
 //!
+//! `collect_bumped` collects `values.iter().map(..)` through a closure of two lines (first
+//! line `in_map_closure`, last line `map_closure_last`, closing brace `map_closure_end`; the
+//! call is on `call_collect`, its line after `after_collect`). `next` off the closing brace
+//! returns into the
+//! standard library's iterator frames, which the step filter skips: the step goes on to the
+//! closure's next call or, after the last, to `after_collect` (issue #1021).
+//!
 //! `boost` calls the `#[inline(always)]` `scale` (marker `call_scale`, line in the inlined
 //! callee `in_scale`, next line `after_scale`). Its overflow-checked arithmetic leaves, in
 //! a debug build, code without a source line in `boost` right after the inlined body:
@@ -123,6 +130,19 @@ fn total(values: &[u64]) -> u64
 }
 
 #[inline(never)]
+fn collect_bumped(values: &[u64]) -> Vec<u64>
+{
+    let bumped: Vec<u64> = values
+        .iter()
+        .map(|value| {
+            let bumped = std::hint::black_box(*value) + 1; // BREAK: in_map_closure
+            bumped * 2 // BREAK: map_closure_last
+        }) // BREAK: map_closure_end
+        .collect(); // BREAK: call_collect
+    std::hint::black_box(bumped) // BREAK: after_collect
+}
+
+#[inline(never)]
 fn count(values: &[u64]) -> usize
 {
     let doubled = |value: u64| value * 2;
@@ -155,6 +175,7 @@ fn main()
     describe("ferros");
     boost(4);
     total(&[1, 2, 3]);
+    collect_bumped(&[1, 2, 3]);
     count(&[1, 2, 3]);
     #[cfg(target_os = "macos")]
     demangle("_ZN6ferros4stepE");

@@ -23,6 +23,25 @@ impl MacOSBackend
         }
     }
 
+    /// Drop everything cached for the current stop: memory pages and thread registers.
+    /// Called wherever the target may run, a stop is delivered, or thread state changes.
+    pub(super) fn clear_stop_caches(&mut self)
+    {
+        self.memory_cache.clear();
+        self.register_cache.clear();
+    }
+
+    /// The registers of `thread`, from this stop's cache when it was read already.
+    pub(super) fn cached_registers(&mut self, thread: ThreadId, port: thread_act_t) -> BackendResult<Registers>
+    {
+        if let Some(registers) = self.register_cache.get(&thread) {
+            return Ok(registers.clone());
+        }
+        let registers = read_registers_for_port(self.architecture, port).map_err(backend_error)?;
+        self.register_cache.insert(thread, registers.clone());
+        Ok(registers)
+    }
+
     /// The port of `thread`, refreshing the thread list once if it is not known yet.
     pub(super) fn thread_port(&mut self, thread: ThreadId) -> BackendResult<thread_act_t>
     {
@@ -55,9 +74,11 @@ impl MacOSBackend
     pub(super) fn deliver(&mut self, event: StopEvent) -> StopEvent
     {
         self.pending_interrupt = false;
-        self.memory_cache.clear();
+        self.clear_stop_caches();
         if !event.is_terminal() {
             self.undo_thread_actions();
+            // Clearing step bits changes the saved `PSTATE.SS`; nothing read before it stays.
+            self.register_cache.clear();
         }
         if let Some(thread) = event.thread()
             && let Ok(port) = thread_act_t::try_from(thread.raw())
@@ -128,8 +149,9 @@ impl MacOSBackend
     pub(super) fn note_step(&mut self, event: &StopEvent)
     {
         self.last_step = match event {
+            // `deliver` made the backend *Stopped*, so this read is the stop's cached one.
             StopEvent::SingleStep { thread } => thread_act_t::try_from(thread.raw()).ok().and_then(|port| {
-                read_registers_for_port(self.architecture, port)
+                self.cached_registers(*thread, port)
                     .ok()
                     .map(|registers| (port, registers.pc.value()))
             }),

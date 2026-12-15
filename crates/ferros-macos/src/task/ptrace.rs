@@ -125,7 +125,7 @@ impl MacOSBackend
         self.pending_interrupt = false;
         self.last_step = None;
         self.last_resume = None;
-        self.memory_cache.clear();
+        self.clear_stop_caches();
         self.mapped_uuids.clear();
         *lock_shared(&self.exception_state) = ExceptionSharedState::new();
     }

@@ -35,6 +35,51 @@ pub use debug::set_single_step;
 pub(crate) use debug::single_step_enabled;
 pub(crate) use debug::{encode_watchpoints, hardware_watchpoint_slots, set_task_watchpoints, set_thread_watchpoints};
 
+/// Process-wide counts of the `thread_get_state` and `thread_set_state` calls this module
+/// makes, so tests can show how many IPCs a stop costs. Tests only.
+#[cfg(any(test, feature = "test-util"))]
+pub(crate) mod ipc_counts
+{
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static GETS: AtomicU64 = AtomicU64::new(0);
+    static SETS: AtomicU64 = AtomicU64::new(0);
+
+    /// One `thread_get_state` call.
+    pub(crate) fn note_get()
+    {
+        GETS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// One `thread_set_state` call.
+    pub(crate) fn note_set()
+    {
+        SETS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `(thread_get_state, thread_set_state)` calls so far.
+    pub(crate) fn snapshot() -> (u64, u64)
+    {
+        (GETS.load(Ordering::Relaxed), SETS.load(Ordering::Relaxed))
+    }
+}
+
+/// Count one `thread_get_state` call (a no-op outside tests).
+#[inline]
+pub(crate) fn note_get_state()
+{
+    #[cfg(any(test, feature = "test-util"))]
+    ipc_counts::note_get();
+}
+
+/// Count one `thread_set_state` call (a no-op outside tests).
+#[inline]
+pub(crate) fn note_set_state()
+{
+    #[cfg(any(test, feature = "test-util"))]
+    ipc_counts::note_set();
+}
+
 /// Reject a short read from `thread_get_state`.
 #[cfg(target_arch = "aarch64")]
 pub(super) fn check_state_count(
@@ -72,5 +117,32 @@ mod tests
     {
         check_state_count("ARM_THREAD_STATE64", 68, 68).expect("exact count must succeed");
         check_state_count("ARM_THREAD_STATE64", 68, 70).expect("larger count must succeed");
+    }
+
+    /// The counters only grow, and each note moves its own one. Other tests in the same
+    /// process may add calls, so the checks are lower bounds.
+    #[test]
+    fn thread_state_notes_count_gets_and_sets_separately()
+    {
+        let (gets, sets) = super::ipc_counts::snapshot();
+        super::note_get_state();
+        super::note_get_state();
+        let (gets_after, sets_mid) = super::ipc_counts::snapshot();
+        assert!(gets_after >= gets + 2, "two gets moved the count {gets} to {gets_after}");
+        assert!(sets_mid >= sets);
+        super::note_set_state();
+        let (gets_end, sets_after) = super::ipc_counts::snapshot();
+        assert!(sets_after > sets_mid, "a set did not move the count {sets_mid}");
+        assert!(gets_end >= gets_after);
+    }
+
+    #[test]
+    fn ipc_counts_note_get_and_note_set_feed_snapshot()
+    {
+        let before = super::ipc_counts::snapshot();
+        super::ipc_counts::note_get();
+        super::ipc_counts::note_set();
+        let after = super::ipc_counts::snapshot();
+        assert!(after.0 > before.0 && after.1 > before.1, "{before:?} -> {after:?}");
     }
 }

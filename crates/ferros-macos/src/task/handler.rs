@@ -95,7 +95,7 @@ impl MacOSBackend
         }
 
         *lock_shared(&self.exception_state) = ExceptionSharedState::new();
-        self.memory_cache.clear();
+        self.clear_stop_caches();
         self.mapped_uuids.clear();
         self.peeked.clear();
         self.last_step = None;

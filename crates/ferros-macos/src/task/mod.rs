@@ -72,7 +72,7 @@
 //! - [Apple Mach Kernel Programming](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/KernelProgramming/Mach/Mach.html)
 //! - [XNU Kernel Source](https://github.com/apple-oss-distributions/xnu) (for `task_for_pid` and `task_threads` implementation)
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::mem::ManuallyDrop;
 #[cfg(any(test, feature = "test-util"))]
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -447,6 +447,11 @@ pub struct MacOSBackend
     pending_interrupt: bool,
     /// Cached memory pages for repeated reads; cleared whenever the target may run.
     memory_cache: MemoryCache,
+    /// Each thread's registers as first read in this stop, so repeated reads make no
+    /// `thread_get_state` (#992). Cleared with [`Self::memory_cache`] whenever the target
+    /// may run or a stop is delivered, by `write_registers`, and after any step-bit change
+    /// (XNU mirrors `MDSCR_EL1.SS` into the saved `PSTATE.SS`).
+    register_cache: HashMap<ThreadId, Registers>,
     /// Mapped `LC_UUID` values by load address. Headers stay valid while the image stays
     /// mapped, so this survives stops and is cleared when the task goes away (#182).
     mapped_uuids: images::MappedUuidCache,
@@ -587,6 +592,7 @@ impl MacOSBackend
             peeked: VecDeque::new(),
             pending_interrupt: false,
             memory_cache: MemoryCache::new(),
+            register_cache: HashMap::new(),
             mapped_uuids: images::MappedUuidCache::default(),
             suspended_threads: Vec::new(),
             stepping_threads: Vec::new(),

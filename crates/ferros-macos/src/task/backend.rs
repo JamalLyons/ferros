@@ -329,6 +329,12 @@ impl Backend for MacOSBackend
         use tracing::info;
 
         self.require_stopped("resume")?;
+        // Step bits, signals and the run itself change thread state from here on, even
+        // when the resume fails partway, so nothing cached is returned again. The
+        // registers read in this stop still give `prepare_birth_step_off` each pc: no
+        // thread runs before it, and setting a step bit leaves the pc alone.
+        self.memory_cache.clear();
+        let stop_registers = std::mem::take(&mut self.register_cache);
         if lock_shared(&self.exception_state).dead || crate::lifecycle::task_is_dead(self.task) {
             return Err(BackendError::InvalidState(
                 "process death is pending; drain it with wait".into(),
@@ -416,11 +422,11 @@ impl Backend for MacOSBackend
             restore(self);
             return Err(err);
         }
-        if forwarding && let Err(err) = self.prepare_birth_step_off(&suspend) {
+        if forwarding && let Err(err) = self.prepare_birth_step_off(&suspend, &stop_registers) {
             restore(self);
             return Err(err);
         }
-        self.memory_cache.clear();
+        self.clear_stop_caches();
 
         {
             // G8 (#57): the task remains physically suspended, but the exception
@@ -535,7 +541,7 @@ impl Backend for MacOSBackend
         }
 
         if !forwarding {
-            if let Err(err) = self.prepare_birth_step_off(&suspend) {
+            if let Err(err) = self.prepare_birth_step_off(&suspend, &stop_registers) {
                 restore(self);
                 return Err(err);
             }
@@ -657,13 +663,13 @@ impl Backend for MacOSBackend
     fn read_registers(&mut self, thread: ThreadId) -> BackendResult<Registers>
     {
         self.require_stopped("read_registers")?;
-        #[allow(unused_mut, reason = "only the `test-util` fault injection reassigns it")]
-        let mut port = self.thread_port(thread)?;
+        let port = self.thread_port(thread)?;
         #[cfg(any(test, feature = "test-util"))]
         if self.fail_register_read.swap(false, Ordering::Relaxed) {
-            port = mach2::port::MACH_PORT_NULL;
+            // The injected fault reaches the kernel, past the cache.
+            return read_registers_for_port(self.architecture, mach2::port::MACH_PORT_NULL).map_err(backend_error);
         }
-        read_registers_for_port(self.architecture, port).map_err(backend_error)
+        self.cached_registers(thread, port)
     }
 
     fn write_registers(&mut self, thread: ThreadId, registers: &Registers) -> BackendResult<()>
@@ -677,6 +683,8 @@ impl Backend for MacOSBackend
             )));
         }
         let port = self.thread_port(thread)?;
+        // Dropped before the write: a write that fails partway may still change the thread.
+        self.register_cache.clear();
         write_registers_to_port(self.architecture, port, registers).map_err(backend_error)
     }
 

@@ -53,9 +53,9 @@ ferros tui -c 'break my_app::main' -c continue
 | `Enter` | Launch. On a Recent row, launch that entry as it was. In a completion list, insert the selected path. |
 | `Esc` | Close the completion list; otherwise quit. |
 
-A field edits with `←→`, `Home`/`End` (`Ctrl-A`/`Ctrl-E`), `Ctrl-B`/`Ctrl-F`, `Ctrl-Left`/`Ctrl-Right` a word, `Backspace`, `Delete` (`Ctrl-D`), `Ctrl-W` (or `Alt-Backspace`), `Ctrl-U` and `Ctrl-K`, as the [`:` line](#commands) does; a paste goes into the focused field. The launched program's stdin is `/dev/null`.
+A field edits with `←→`, `Home`/`End` (`Ctrl-A`/`Ctrl-E`), `Ctrl-B`/`Ctrl-F`, `Ctrl-Left`/`Ctrl-Right` (or `Alt-Left`/`Alt-Right`) a word, `Backspace`, `Delete` (`Ctrl-D`), `Ctrl-W` (or `Alt-Backspace`), `Ctrl-U` and `Ctrl-K`, as the [`:` line](#commands) does; a paste goes into the focused field. The launched program's stdin is `/dev/null`.
 
-**Attach** lists the running processes with their pid, user, name and path, attachable ones first, then newest first. Type to filter: the query's characters must appear in order, in any case, in the name, pid, path or user. Among the attachable (or the non-attachable) processes, an exact pid comes first, then name matches. A process ferros cannot attach to stays in the list with the reason in brackets (`[current process]`, `[different user]`, `[system protected]`, `[already traced]`, `[unsupported architecture]`), and `Enter` on it explains instead of trying.
+**Attach** lists the running processes with their pid, user, name and path, attachable ones first, then newest first. Type to filter: the query's characters must appear in order, in any case, in the name, pid, path or user. Among the attachable (or the non-attachable) processes, an exact pid comes first, and a name match weighs more than a pid, path or user match. A process ferros cannot attach to stays in the list with the reason in brackets (`[current process]`, `[different user]`, `[system protected]`, `[already traced]`, `[unsupported architecture]`), and `Enter` on it explains instead of trying.
 
 | Key | Action |
 | --- | --- |

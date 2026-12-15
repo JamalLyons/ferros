@@ -232,7 +232,7 @@ These are the commands you type at the `(ferros)` prompt or put in a batch file,
 `disassemble` (`dis`) decodes instructions: at the selected frame's pc with no argument, at an address (`dis 0x100000bf4`), or at a function's entry (`dis my_app::level_b`, any name or path `break` takes). A count after it sets how many (default 16, at most 4096); `dis pc 32` gives a count at the pc. Each instruction is `<address> <symbol+offset>: <mnemonic> <operands>`, `=>` marks the selected frame's pc, and a `file:line` line comes before each run of instructions from one source line. A breakpoint's trap is hidden: the original instruction is shown.
 
 ```text
-(ferros) dis 4
+(ferros) dis pc 4
 src/main.rs:12
 => 0x100000bf4 <my_app::level_b+8>: mov x0, x19
    0x100000bf8 <my_app::level_b+12>: bl 0x100000c40

@@ -8,7 +8,9 @@ use mach2::kern_return::KERN_SUCCESS;
 use mach2::vm::mach_vm_protect;
 use mach2::vm_types::{mach_vm_address_t, mach_vm_size_t};
 
-use super::regions::{ensure_range, protection_to_permissions};
+#[cfg(any(test, feature = "test-util"))]
+use super::regions::ensure_range;
+use super::regions::{RegionInfo, protection_to_permissions};
 use super::{SYSTEM_PAGE_SIZE, page_align_down, range_end, with_context};
 use crate::error::mach_failure;
 
@@ -44,6 +46,17 @@ pub struct MemoryProtectionGuard
 
 impl MemoryProtectionGuard
 {
+    fn inactive(task: mach_port_t) -> Self
+    {
+        Self {
+            task,
+            addr: 0,
+            len: 0,
+            original: 0,
+            active: false,
+        }
+    }
+
     /// Make the specified range writable until the guard is dropped.
     ///
     /// Sets protection to `VM_PROT_READ | VM_PROT_WRITE` when the region's maximum
@@ -55,15 +68,30 @@ impl MemoryProtectionGuard
     /// original protection.
     ///
     /// See: [mach_vm_protect(3) man page](https://developer.apple.com/documentation/kernel/1402149-mach_vm_protect/)
+    #[cfg(any(test, feature = "test-util"))]
     pub fn make_writable(task: mach_port_t, addr: Address, len: usize) -> Result<Self>
     {
-        let max_allows_write = len == 0 || (ensure_range(task, addr, len)?.max_protection & libc::VM_PROT_WRITE as u32) != 0;
+        if len == 0 {
+            return Ok(Self::inactive(task));
+        }
+        let region = ensure_range(task, addr, len)?;
+        Self::make_writable_for_region(task, addr, len, &region)
+    }
+
+    /// Make a range already validated by `ensure_range` writable until the guard is dropped.
+    pub(super) fn make_writable_for_region(task: mach_port_t, addr: Address, len: usize, region: &RegionInfo)
+    -> Result<Self>
+    {
+        if len == 0 {
+            return Ok(Self::inactive(task));
+        }
+        let max_allows_write = (region.max_protection & libc::VM_PROT_WRITE as u32) != 0;
         let protection = if max_allows_write {
             libc::VM_PROT_READ | libc::VM_PROT_WRITE
         } else {
             libc::VM_PROT_READ | libc::VM_PROT_WRITE | VM_PROT_COPY
         };
-        Self::with_protection(task, addr, len, protection)
+        Self::with_protection_for_region(task, addr, len, region, protection)
     }
 
     /// Apply an arbitrary protection mask for the lifetime of the guard.
@@ -73,19 +101,29 @@ impl MemoryProtectionGuard
     /// with `VM_PROT_COPY`.
     ///
     /// See: [mach_vm_protect(3) man page](https://developer.apple.com/documentation/kernel/1402149-mach_vm_protect/)
+    #[cfg(any(test, feature = "test-util"))]
     pub fn with_protection(task: mach_port_t, addr: Address, len: usize, protection: c_int) -> Result<Self>
     {
         if len == 0 {
-            return Ok(Self {
-                task,
-                addr: 0,
-                len: 0,
-                original: 0,
-                active: false,
-            });
+            return Ok(Self::inactive(task));
+        }
+        let region = ensure_range(task, addr, len)?;
+        Self::with_protection_for_region(task, addr, len, &region, protection)
+    }
+
+    /// Apply `protection` to a range already validated by `ensure_range`.
+    pub(super) fn with_protection_for_region(
+        task: mach_port_t,
+        addr: Address,
+        len: usize,
+        region: &RegionInfo,
+        protection: c_int,
+    ) -> Result<Self>
+    {
+        if len == 0 {
+            return Ok(Self::inactive(task));
         }
 
-        let region = ensure_range(task, addr, len)?;
         let (aligned_addr, aligned_len) = aligned_range(addr, len)?;
         let original = region.protection as c_int;
 

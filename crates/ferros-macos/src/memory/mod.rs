@@ -64,7 +64,7 @@ pub use cache::MemoryCache;
 pub use protect::MemoryProtectionGuard;
 use protect::change_protection;
 pub use regions::get_memory_regions;
-use regions::{ensure_range, ensure_readable_span, range_end};
+use regions::{RegionInfo, ensure_range, ensure_readable_span, range_end};
 
 static SYSTEM_PAGE_SIZE: Lazy<usize> = Lazy::new(|| {
     // SAFETY: `sysconf(_SC_PAGESIZE)` has no pointer arguments and is thread-safe.
@@ -222,6 +222,20 @@ fn read_checked_span(
     Ok(total)
 }
 
+/// Read `len` bytes at `addr` from a region already validated by [`ensure_range`].
+fn read_checked_region(task: mach_port_t, addr: Address, len: usize, region: &RegionInfo) -> Result<Vec<u8>>
+{
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    if (region.protection & libc::VM_PROT_READ as u32) == 0 {
+        return Err(BackendError::PermissionDenied(format!("memory at {addr} is not readable")).into());
+    }
+    let mut buffer = vec![0u8; len];
+    read_checked_span(addr, &mut buffer, |cursor, dst| read_overwrite(task, cursor, dst))?;
+    Ok(buffer)
+}
+
 // ---- Writes ----
 /// Write memory to a Mach task
 ///
@@ -282,16 +296,26 @@ pub fn write_memory(task: mach_port_t, addr: Address, data: &[u8]) -> Result<usi
     if data.is_empty() {
         return Ok(0);
     }
-    let Ok(count) = mach_msg_type_number_t::try_from(data.len()) else {
-        return Err(DebuggerError::InvalidArgument(format!(
-            "a write of {} bytes at 0x{:016x} is larger than vm_write accepts",
-            data.len(),
-            addr.value()
-        )));
-    };
-
+    let count = write_count(addr, data.len())?;
     ensure_range(task, addr, data.len())?;
+    write_checked_range(task, addr, data, count)?;
+    Ok(data.len())
+}
 
+fn write_count(addr: Address, len: usize) -> Result<mach_msg_type_number_t>
+{
+    mach_msg_type_number_t::try_from(len).map_err(|_| {
+        DebuggerError::InvalidArgument(format!(
+            "a write of {len} bytes at 0x{:016x} is larger than vm_write accepts",
+            addr.value()
+        ))
+    })
+}
+
+/// Write `data` at `addr` and flush instruction caches, after the caller has already
+/// verified that `[addr, addr + data.len())` lies inside one mapped region.
+fn write_checked_range(task: mach_port_t, addr: Address, data: &[u8], count: mach_msg_type_number_t) -> Result<()>
+{
     // SAFETY: `data` is readable for `count` (`data.len()`) bytes and outlives the call;
     // `vm_write` validates `task` and target address `addr`.
     unsafe {
@@ -307,15 +331,15 @@ pub fn write_memory(task: mach_port_t, addr: Address, data: &[u8]) -> Result<usi
         }
     }
 
-    flush_caches(task, addr, data.len())?;
-    Ok(data.len())
+    flush_caches(task, addr, data.len())
 }
 
 /// Write `data` at `addr`, all or nothing, making a read-only page writable if needed.
 ///
-/// A direct [`write_memory`] is tried first. Code pages are not writable, so if it fails
-/// the range is made writable with a [`MemoryProtectionGuard`], written, and the guard
-/// restores the original protection.
+/// The target region is queried once. Writable pages are written directly (falling back to
+/// [`MemoryProtectionGuard`] if the direct write fails); non-writable pages (such as code
+/// pages) skip the doomed direct write, transition straight to [`MemoryProtectionGuard`]
+/// using the fetched region info, write, and restore the original protection.
 ///
 /// ## All or nothing
 ///
@@ -341,10 +365,44 @@ pub fn write_memory(task: mach_port_t, addr: Address, data: &[u8]) -> Result<usi
 /// executable.
 pub fn write_memory_all_or_nothing(task: mach_port_t, addr: Address, data: &[u8]) -> Result<()>
 {
-    write_restoring(task, addr, data, write_with_protection)
+    write_memory_all_or_nothing_with(task, addr, data, ensure_range, write_checked_range, change_protection)
 }
 
-/// [`write_memory`], retried with the range made writable when the direct write fails.
+fn write_memory_all_or_nothing_with(
+    task: mach_port_t,
+    addr: Address,
+    data: &[u8],
+    mut query_region: impl FnMut(mach_port_t, Address, usize) -> Result<RegionInfo>,
+    mut write_range: impl FnMut(mach_port_t, Address, &[u8], mach_msg_type_number_t) -> Result<()>,
+    mut restore: impl FnMut(mach_port_t, mach_vm_address_t, mach_vm_size_t, c_int) -> Result<()>,
+) -> Result<()>
+{
+    if data.is_empty() {
+        return Ok(());
+    }
+    let region = query_region(task, addr, data.len())?;
+    let snapshot_region = region.clone();
+    let mut initial_region = Some(region);
+    write_restoring_using_snapshot(
+        task,
+        addr,
+        data,
+        |task, addr, len| read_checked_region(task, addr, len, &snapshot_region),
+        |task, addr, data| {
+            let region = match initial_region.take() {
+                Some(region) => region,
+                // Rollback re-queries the region because the failed write may have
+                // left its protection changed (for example, after a failed restore).
+                None => query_region(task, addr, data.len())?,
+            };
+            write_with_protection_for_region_with(task, addr, data, &region, &mut write_range, &mut restore)
+        },
+    )
+}
+
+/// Write `data` at `addr`, making a non-writable region writable for the write and
+/// restoring its original protection afterwards.
+#[cfg(any(test, feature = "test-util"))]
 fn write_with_protection(task: mach_port_t, addr: Address, data: &[u8]) -> Result<()>
 {
     write_with_protection_using(task, addr, data, change_protection)
@@ -352,6 +410,7 @@ fn write_with_protection(task: mach_port_t, addr: Address, data: &[u8]) -> Resul
 
 /// [`write_with_protection`], with `restore` putting back the original protection (a
 /// seam so tests can make the restore fail).
+#[cfg(any(test, feature = "test-util"))]
 fn write_with_protection_using(
     task: mach_port_t,
     addr: Address,
@@ -359,26 +418,49 @@ fn write_with_protection_using(
     restore: impl FnMut(mach_port_t, mach_vm_address_t, mach_vm_size_t, c_int) -> Result<()>,
 ) -> Result<()>
 {
-    match write_memory(task, addr, data) {
-        Ok(_) => Ok(()),
-        Err(first) => {
-            tracing::debug!(
-                "Direct write at 0x{:016x} failed ({first}); retrying with the page made writable",
-                addr.value()
-            );
-            let guard = MemoryProtectionGuard::make_writable(task, addr, data.len())?;
-            let written = write_memory(task, addr, data);
-            match (written, guard.restore_with(restore)) {
-                (Ok(_), Ok(())) => Ok(()),
-                (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-                (Err(error), Err(restore)) => Err(with_context(error, |message| format!("{message}; {restore}"))),
+    if data.is_empty() {
+        return Ok(());
+    }
+    let region = ensure_range(task, addr, data.len())?;
+    write_with_protection_for_region_with(task, addr, data, &region, write_checked_range, restore)
+}
+
+fn write_with_protection_for_region_with(
+    task: mach_port_t,
+    addr: Address,
+    data: &[u8],
+    region: &RegionInfo,
+    mut write_range: impl FnMut(mach_port_t, Address, &[u8], mach_msg_type_number_t) -> Result<()>,
+    restore: impl FnMut(mach_port_t, mach_vm_address_t, mach_vm_size_t, c_int) -> Result<()>,
+) -> Result<()>
+{
+    if data.is_empty() {
+        return Ok(());
+    }
+    let count = write_count(addr, data.len())?;
+    if (region.protection & libc::VM_PROT_WRITE as u32) != 0 {
+        match write_range(task, addr, data, count) {
+            Ok(()) => return Ok(()),
+            Err(first) => {
+                tracing::debug!(
+                    "Direct write at 0x{:016x} failed ({first}); retrying with the page made writable",
+                    addr.value()
+                );
             }
         }
+    }
+    let guard = MemoryProtectionGuard::make_writable_for_region(task, addr, data.len(), region)?;
+    let written = write_range(task, addr, data, count);
+    match (written, guard.restore_with(restore)) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(error), Err(restore)) => Err(with_context(error, |message| format!("{message}; {restore}"))),
     }
 }
 
 /// Run `write`, and if it fails, put back the bytes the range held before it (see
 /// [`write_memory_all_or_nothing`]).
+#[cfg(test)]
 fn write_restoring(
     task: mach_port_t,
     addr: Address,

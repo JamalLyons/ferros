@@ -490,7 +490,7 @@ fn element_index(path: &str, kind: ChildKind, target: &str) -> Option<usize>
         return None;
     }
     let rest = target.strip_prefix(path)?.strip_prefix('[')?;
-    rest[..rest.find(']')?].trim().parse().ok()
+    rest.split_once(']')?.0.trim().parse().ok()
 }
 
 /// Whether `summary` starts with the type's name (a struct or enum prints its own), so the

@@ -448,7 +448,8 @@ fn scan_ident(line: &str, start: usize, sink: &mut impl Sink) -> usize
         return ident_end(line, start + 2);
     }
     let end = ident_end(line, start);
-    if is_keyword(&line[start..end]) {
+    // The scanner only stops on char boundaries, so `get` always finds the identifier.
+    if line.get(start..end).is_some_and(is_keyword) {
         sink.token(start, end, Role::Keyword);
     }
     end
@@ -456,13 +457,15 @@ fn scan_ident(line: &str, start: usize, sink: &mut impl Sink) -> usize
 
 fn ident_start_at(line: &str, index: usize) -> bool
 {
-    line[index..].chars().next().is_some_and(|ch| ch == '_' || ch.is_alphabetic())
+    line.get(index..)
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|ch| ch == '_' || ch.is_alphabetic())
 }
 
 fn ident_end(line: &str, index: usize) -> usize
 {
     let mut end = index;
-    for ch in line[index..].chars() {
+    for ch in line.get(index..).unwrap_or_default().chars() {
         if ch != '_' && !ch.is_alphanumeric() {
             break;
         }
@@ -475,7 +478,14 @@ fn bump(line: &str, index: usize) -> usize
 {
     match line.as_bytes().get(index) {
         Some(byte) if *byte < 128 => index + 1,
-        Some(_) => index + line[index..].chars().next().map_or(1, char::len_utf8),
+        Some(_) => {
+            index
+                + line
+                    .get(index..)
+                    .and_then(|rest| rest.chars().next())
+                    .map_or(1, char::len_utf8)
+        }
+
         None => index,
     }
 }

@@ -34,8 +34,9 @@ pub(super) fn expand_tilde(raw: &str, home: Option<&Path>) -> PathBuf
 #[must_use]
 pub fn complete_path(input: &str, work_dir: &Path, home_dir: Option<&Path>, dirs_only: bool) -> PathCompletion
 {
+    // `/` is one byte, so the split just past it is a char boundary.
     let (display_dir, name_prefix) = match input.rfind('/') {
-        Some(slash) => (&input[..=slash], &input[slash + 1..]),
+        Some(slash) => input.split_at_checked(slash + 1).unwrap_or(("", input)),
         None => ("", input),
     };
 
@@ -117,7 +118,8 @@ fn longest_common_prefix(items: &[String]) -> String
             .sum();
         end = end.min(shared);
     }
-    first[..end].to_owned()
+    // `end` sums whole chars of `first`'s shared prefix, so it is a char boundary.
+    first.get(..end).unwrap_or_default().to_owned()
 }
 
 /// Split a shell-like argument string supporting `'single'`, `"double"`, and `\escape`.

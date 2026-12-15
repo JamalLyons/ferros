@@ -38,21 +38,23 @@ fn shorten(text: &str) -> Option<String>
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         if c.is_alphabetic() || c == '_' {
-            let len = path_len(rest);
-            out.push_str(&short_path(&rest[..len]));
-            rest = &rest[len..];
+            // Every offset below ends a whole char (or an ASCII `<`/`>`), so the checked
+            // splits never fail; were one to, the name is kept as written.
+            let (path, after) = rest.split_at_checked(path_len(rest))?;
+            out.push_str(&short_path(path));
+            rest = after;
         } else if c == '<' {
             let close = matching_close(rest)?;
-            let args = generic_args(&rest[1..close])?;
+            let args = generic_args(rest.get(1..close)?)?;
             if !args.is_empty() {
                 out.push('<');
                 out.push_str(&args.join(", "));
                 out.push('>');
             }
-            rest = &rest[close + 1..];
+            rest = rest.get(close + 1..)?;
         } else {
             out.push(c);
-            rest = &rest[c.len_utf8()..];
+            rest = rest.get(c.len_utf8()..)?;
         }
     }
     Some(out)
@@ -64,9 +66,14 @@ fn path_len(text: &str) -> usize
     let ident = |c: char| c.is_alphanumeric() || c == '_';
     let mut len = 0;
     loop {
-        len += text[len..].find(|c: char| !ident(c)).unwrap_or(text.len() - len);
-        let next = &text[len..];
-        if next.starts_with("::") && next[2..].starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        // `len` only ever ends a char run or an ASCII `::`, so it is a char boundary.
+        let tail = text.get(len..).unwrap_or_default();
+        len += tail.find(|c: char| !ident(c)).unwrap_or(tail.len());
+        let next = text.get(len..).unwrap_or_default();
+        if next
+            .strip_prefix("::")
+            .is_some_and(|after| after.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+        {
             len += 2;
         } else {
             return len;
@@ -133,14 +140,16 @@ fn split_top_level(list: &str) -> Vec<&str>
             '>' if previous != Some('-') => depth -= 1,
             ')' | ']' => depth -= 1,
             ',' if depth == 0 => {
-                parts.push(&list[start..i]);
+                // `start` and `i` come from `char_indices` around an ASCII `,`.
+                parts.push(list.get(start..i).unwrap_or_default());
                 start = i + 1;
             }
             _ => {}
         }
         previous = Some(c);
     }
-    parts.push(&list[start..]);
+    parts.push(list.get(start..).unwrap_or_default());
+
     parts
 }
 
@@ -151,6 +160,10 @@ mod tests
 
     /// Real type names from the `values_*` fixtures and the engine tests, and their short form.
     const CASES: &[(&str, &str)] = &[
+        // Non-ASCII identifiers (target data): cut at char boundaries, never mid-char
+        ("alloc::vec::Vec<crème::Brûlée, alloc::alloc::Global>", "Vec<crème::Brûlée>"),
+        ("core::option::Option<日本::型<é>>", "Option<日本::型<é>>"),
+        ("ünï::Τύπος<(), [é; 2]>", "ünï::Τύπος<(), [é; 2]>"),
         // Vec and other collections
         ("alloc::vec::Vec<u64, alloc::alloc::Global>", "Vec<u64>"),
         ("alloc::vec::Vec<u8>", "Vec<u8>"),

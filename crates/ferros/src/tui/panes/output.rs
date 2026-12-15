@@ -318,7 +318,10 @@ fn body_spans<'a>(entry: &'a OutputLine, base: Style, view: &View<'_>, width: us
         }
         let take = kept.min(span.content.len());
         kept -= take;
-        out.push(Span::styled(span.content[..take].to_owned(), span.style));
+        // The spans split `entry.text` at char boundaries, so `take` is one; flooring it
+        // keeps a stray offset from panicking.
+        let (head, _) = span.content.split_at(span.content.floor_char_boundary(take));
+        out.push(Span::styled(head.to_owned(), span.style));
     }
     out.push(Span::styled(ellipsis, base));
     out
@@ -428,7 +431,9 @@ fn truncate_cells<'a>(text: &'a str, width: usize, ellipsis: &str) -> Cow<'a, st
         let cells = ch.width().unwrap_or(0);
         if column + cells > width {
             let mut out = String::with_capacity(kept + ellipsis.len());
-            out.push_str(&text[..kept]);
+            // `kept` comes from `char_indices`, so it is a char boundary.
+            out.push_str(text.get(..kept).unwrap_or_default());
+
             out.push_str(ellipsis);
             return Cow::Owned(out);
         }

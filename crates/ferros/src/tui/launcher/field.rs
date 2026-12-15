@@ -28,14 +28,22 @@ impl TextField
         self.cursor += clean.len();
     }
 
+    /// The text before the cursor and the text from it on. The cursor is always on a char
+    /// boundary; were it not, the whole text counts as before it rather than panicking.
+    fn halves(&self) -> (&str, &str)
+    {
+        self.text.split_at_checked(self.cursor).unwrap_or((&self.text, ""))
+    }
+
     fn char_left(&self) -> usize
     {
-        self.text[..self.cursor].char_indices().next_back().map_or(0, |(idx, _)| idx)
+        self.halves().0.char_indices().next_back().map_or(0, |(idx, _)| idx)
     }
 
     fn char_right(&self) -> usize
     {
-        self.text[self.cursor..]
+        self.halves()
+            .1
             .chars()
             .next()
             .map_or(self.text.len(), |ch| self.cursor + ch.len_utf8())
@@ -43,8 +51,7 @@ impl TextField
 
     fn word_left(&self) -> usize
     {
-        let before = &self.text[..self.cursor];
-        let trimmed = before.trim_end();
+        let trimmed = self.halves().0.trim_end();
         trimmed
             .rfind(|ch: char| ch.is_whitespace() || ch == '/')
             .map_or(0, |idx| idx + 1)
@@ -54,8 +61,7 @@ impl TextField
     fn word_right(&self) -> usize
     {
         let separator = |ch: char| ch.is_whitespace() || ch == '/';
-        let after = &self.text[self.cursor..];
-        let word = after.trim_start_matches(separator);
+        let word = self.halves().1.trim_start_matches(separator);
         let rest = word.trim_start_matches(|ch: char| !separator(ch));
         self.text.len() - rest.len()
     }
@@ -135,7 +141,8 @@ pub(super) fn visible_window(text: &str, cursor: usize, width: usize) -> (String
     if width == 0 {
         return (String::new(), 0);
     }
-    let before = &text[..cursor.min(text.len())];
+    // A cursor past the end or inside a char counts from the char boundary at or before it.
+    let (before, _) = text.split_at(text.floor_char_boundary(cursor));
     let before_w = before.width();
     if text.width() <= width {
         return (text.to_owned(), before_w);
@@ -153,7 +160,8 @@ pub(super) fn visible_window(text: &str, cursor: usize, width: usize) -> (String
     }
     let mut out = String::new();
     let mut out_w = 0;
-    for ch in text[start_byte..].chars() {
+    // `start_byte` comes from `char_indices`, so it is a char boundary.
+    for ch in text.get(start_byte..).unwrap_or_default().chars() {
         let w = ch.width().unwrap_or(0);
         if out_w + w > width {
             break;
@@ -170,9 +178,35 @@ mod tests
 {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    use super::TextField;
+    use super::{TextField, visible_window};
 
     #[test]
+    fn visible_window_takes_a_cursor_inside_a_char_without_panicking()
+    {
+        // Byte 1 is inside `é`; the window counts from the boundary before it.
+        assert_eq!(visible_window("é/x", 1, 10), ("é/x".to_owned(), 0));
+        assert_eq!(visible_window("é/x", 99, 10), ("é/x".to_owned(), 3));
+        let (_, col) = visible_window("ééééé", 3, 3);
+        assert!(col <= 3);
+    }
+
+    #[test]
+    fn non_ascii_words_move_by_whole_chars()
+    {
+        let mut field = TextField::default();
+        field.set("~/bïn/日本 app");
+        for _ in 0..4 {
+            assert!(field.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL)));
+            assert!(field.text.is_char_boundary(field.cursor));
+        }
+        for _ in 0..4 {
+            assert!(field.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)));
+            assert!(field.text.is_char_boundary(field.cursor));
+        }
+    }
+
+    #[test]
+
     fn ctrl_or_alt_right_moves_to_the_end_of_the_next_word()
     {
         let mut field = TextField::default();

@@ -680,9 +680,9 @@ pub fn roots(model: &Model) -> Vec<PathBuf>
 pub fn display_path(file: &str, roots: &[PathBuf]) -> String
 {
     for marker in ["/library/std/", "/library/core/", "/library/alloc/"] {
-        if let Some(at) = file.find(marker) {
-            let krate = &marker["/library/".len()..];
-            let rest = &file[at + marker.len()..];
+        if let Some((_, rest)) = file.split_once(marker) {
+            let krate = marker.strip_prefix("/library/").unwrap_or(marker);
+
             let rest = rest.strip_prefix("src/").unwrap_or(rest);
             return format!("{krate}{rest}");
         }

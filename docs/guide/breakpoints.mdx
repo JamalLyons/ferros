@@ -152,6 +152,8 @@ stopped: watchpoint 1: counter (thread 5635)
   41          if progress {
 ```
 
+In the [terminal UI](/docs/tui/), `W` on a Variables row sets a write watchpoint on that value; the Breakpoints pane lists each watchpoint (`◉`) with its path, `write`, type and hit count, and `x` deletes it. `:watch` in the TUI adds a watch expression instead, so a `read` or `access` watchpoint needs the line REPL.
+
 In JSON mode the `stop` has `"reason": "watchpoint"` and a `watchpoint` object with `id`, `expression`, `hit_count`, `old` and `new`; DAP clients see a `data breakpoint` stop.
 
 Limits:
@@ -190,5 +192,5 @@ While a breakpoint is enabled, the program's code contains a trap instruction. `
 When you resume from a breakpoint, Ferros steps the stopped thread over it: it restores the original instruction, executes that one instruction with hardware single-step while every other thread stays suspended, writes the trap back, and then resumes normally. You do not need to disable a breakpoint to get past it.
 
 <Aside type="note" title="Not supported">
-There are no hardware breakpoints and no watchpoints. Both are on the [roadmap](/docs/roadmap/).
+There are no hardware breakpoints; every breakpoint is a software trap. Hardware [watchpoints](#watchpoints) are supported. Hardware breakpoints are on the [roadmap](/docs/roadmap/).
 </Aside>

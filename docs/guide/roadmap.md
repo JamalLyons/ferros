@@ -30,6 +30,7 @@ Every area below is covered by tests in `crates/ferros-tests`, most of which deb
 | Process control: launch suspended, attach by pid, resume, detach, timed wait, exit detection, signal pass-through, interrupt, kill | `tests/native/lifecycle/`, `tests/native/smoke.rs` |
 | Mach exception loop: simultaneous stops, port lifecycle, restoring ports on detach | `tests/exceptions.rs` |
 | Software breakpoints: hit counts, enable and disable, trap hiding, step-over on resume, cleanup on detach, conditions, logpoints, panic catchpoints | `tests/native/breakpoints.rs`, `tests/native/source_breakpoints.rs` |
+| Hardware watchpoints | `tests/native/watchpoints.rs` |
 | Hardware single-step and per-thread stepping | `tests/native/single_step/` |
 | Source step over, into, and out | `tests/native/stepping.rs` |
 | Unwinding: compact unwind, DWARF CFI, prologue and epilogue analysis, signal frames, inlined frames | `tests/native/backtrace.rs`, `tests/unwind_eh_frame.rs` |
@@ -50,7 +51,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 - [x] **Software breakpoints:** Software breakpoints (`BRK`), hit counting, enable/disable/toggle, trap hiding in memory reads, cleanup on drop/detach, serial step-over on resume (`tests/native/breakpoints.rs`), source breakpoints by `file:line` and function name (`tests/native/source_breakpoints.rs`), plus hit-count/value conditions, logpoints, and Rust panic catchpoints.
 - [x] **Single-step execution:** Hardware single-step (`MDSCR_EL1.SS`) and per-thread stepping, automatic step-over on resume (`tests/native/single_step/`, `tests/native/breakpoints.rs`), and source-level `next`, `step`, and `finish` (`tests/native/stepping.rs`).
 - [ ] **Hardware breakpoints:** CPU debug-register execution breakpoints (DBGBVR/DBGBCR on ARM64, DR0-DR7 on x86-64). Helpers exist in `ferros-macos`; they are not on `Backend` or `Session` and no test exercises them.
-- [ ] **Watchpoints:** Data watchpoints (read/write/read-write) using CPU debug registers. Unverified helpers in `ferros-macos`; not on `Session`.
+- [x] **Watchpoints:** Hardware data watchpoints (`watch <path> [read|write|access]`) on arm64 macOS, up to 4 at once ([#873](https://github.com/JamalLyons/ferros/issues/873); `tests/native/watchpoints.rs`). The TUI sets write watchpoints with `W` ([#874](https://github.com/JamalLyons/ferros/issues/874)).
 - [x] **Stack unwinding & frame info:** Compact unwind, DWARF CFI (`__eh_frame`, `.eh_frame_hdr`, `.debug_frame`), prologue/epilogue analysis, signal and alternate-stack frames, inlined frames, and `FrameId`s (`tests/native/backtrace.rs`, `tests/unwind_eh_frame.rs`).
 - [x] **Symbol + DWARF ingestion:** Caching symbol layer (Mach-O and dSYM loading, demangling, line tables, function lookup, loaded-image identity), lazy `TypeTable`, and Rust pretty-printers for enums, trait objects, strings, collections, maps, smart pointers, and cells (`tests/native/symbols.rs`, `debuginfo.rs`, `types.rs`, `values_*.rs`). Async state machines are Phase 4.
 - [ ] **Memory APIs:** Reads, writes, region lists, trap hiding, and page caching are tested. Pattern search (`find_pattern`) is unused and untested, and there is no portable pattern-search API.
@@ -71,14 +72,14 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 
 ### Terminal UI
 
-`ferros launch --tui` and `attach --tui` ([guide](/docs/tui/)), in `crates/ferros/src/tui/`. Real-process tests in `tests/native/tui/`.
+`ferros launch --tui`, `attach --tui` and `ferros tui` ([guide](/docs/tui/)), in `crates/ferros/src/tui/`. Real-process tests in `tests/native/tui/`.
 
 - [ ] **Command palette / mini-console:** `:` runs every REPL command with history and completion, and its text goes to the Console pane (`tests/native/tui/console.rs`). No fuzzy palette.
 - [x] **Source + breakpoint view:** Source pane with breakpoint marks, `b`/`F9` and gutter clicks, Rust token coloring, and `o` to find a file or function by fuzzy search before running (`tests/native/tui/source.rs`, `gutter.rs`, `breakpoints.rs`, `open_file.rs`).
 - [x] **Call stack + frame locals:** Stack with folded runtime frames; Variables as a lazy tree kept open by path across stops (`tests/native/tui/stack.rs`, `variables.rs`).
 - [ ] **Thread/task explorer:** Threads pane selects a thread (`tests/native/tui/threads.rs`). No thread names ([#849](https://github.com/JamalLyons/ferros/issues/849)) or async tasks.
 - [x] **Rust value pretty-printing:** The engine's pretty-printers, with shortened standard-library type names in the tree.
-- [ ] **Breakpoint/watchpoint editors:** Breakpoints pane enables, disables, deletes and jumps to source. No watchpoints ([#874](https://github.com/JamalLyons/ferros/issues/874)).
+- [ ] **Breakpoint/watchpoint editors:** Breakpoints pane enables, disables, deletes and jumps to source, and lists and deletes watchpoints set with `W` on a Variables row (`tests/native/tui/watchpoints.rs`). Conditions and log messages are edited with `:break` and `:condition`.
 - [ ] **Timeline/log panel:** Output pane with stdout, stderr, logpoints and dropped markers (`tests/native/tui/output.rs`). Stop history overlay on `H` ([#852](https://github.com/JamalLyons/ferros/issues/852)).
 - [x] **Responsive layouts:** Wide, medium, compact and narrow classes, tab groups, zoom and `:layout` (`crates/ferros/src/tui/layout/tests.rs` snapshots at five sizes).
 

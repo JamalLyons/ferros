@@ -50,6 +50,16 @@ impl TextField
             .map_or(0, |idx| idx + 1)
     }
 
+    /// The end of the word after the cursor; `/` separates words, as in [`Self::word_left`].
+    fn word_right(&self) -> usize
+    {
+        let separator = |ch: char| ch.is_whitespace() || ch == '/';
+        let after = &self.text[self.cursor..];
+        let word = after.trim_start_matches(separator);
+        let rest = word.trim_start_matches(|ch: char| !separator(ch));
+        self.text.len() - rest.len()
+    }
+
     fn delete_to(&mut self, target: usize)
     {
         let (start, end) = if target < self.cursor {
@@ -74,6 +84,7 @@ impl TextField
             KeyCode::Delete => self.delete_to(self.char_right()),
             KeyCode::Left if ctrl || alt => self.cursor = self.word_left(),
             KeyCode::Left => self.cursor = self.char_left(),
+            KeyCode::Right if ctrl || alt => self.cursor = self.word_right(),
             KeyCode::Right => self.cursor = self.char_right(),
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => self.cursor = self.text.len(),
@@ -152,4 +163,34 @@ pub(super) fn visible_window(text: &str, cursor: usize, width: usize) -> (String
     }
     let cursor_col = before_w.saturating_sub(col).min(width.saturating_sub(1));
     (out, cursor_col)
+}
+
+#[cfg(test)]
+mod tests
+{
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    use super::TextField;
+
+    #[test]
+    fn ctrl_or_alt_right_moves_to_the_end_of_the_next_word()
+    {
+        let mut field = TextField::default();
+        field.set("~/bin/my app");
+        field.cursor = 0;
+        for (modifiers, cursor) in [
+            (KeyModifiers::CONTROL, 1),
+            (KeyModifiers::CONTROL, 5),
+            (KeyModifiers::ALT, 8),
+            (KeyModifiers::ALT, 12),
+            (KeyModifiers::CONTROL, 12),
+        ] {
+            assert!(field.handle_key(KeyEvent::new(KeyCode::Right, modifiers)));
+            assert_eq!(field.cursor, cursor, "{modifiers:?}");
+        }
+        assert!(field.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL)));
+        assert_eq!(field.cursor, 9);
+        assert!(field.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)));
+        assert_eq!(field.cursor, 10);
+    }
 }

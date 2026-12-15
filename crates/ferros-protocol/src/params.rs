@@ -12,6 +12,7 @@
 //! | `break` (`b`) | `{"file", "line"}`, `{"function"}` or `{"address"}`, plus optional `hit_condition`, `condition`, `log_message` | [`BreakParams`] |
 //! | `delete` (`d`), `enable`, `disable` | `{"id"}` | [`BreakpointIdParams`] |
 //! | `memory` (`x`) | `{"address", "length"?}` | [`MemoryParams`] |
+//! | `disassemble` (`dis`) | `{"address"?}` or `{"function"?}`, plus optional `count` | [`DisassembleParams`] |
 //! | `backtrace` (`bt`) | `{"limit"?}` | [`BacktraceParams`] |
 //! | `print` | `{"path"}` (or `{"expression"}`) | [`PrintParams`] |
 //! | `expand_value` | `{"handle", "start"?, "count"?}` | [`ExpandValueParams`] |
@@ -237,6 +238,28 @@ pub struct MemoryParams
     /// Bytes to read, 1 to 1 MiB; 64 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length: Option<u64>,
+}
+
+/// `disassemble` arguments: where to start, at most one of `address` and `function`
+/// (the selected frame's pc when neither is given), and how many instructions.
+///
+/// ```json
+/// {"function": "my_crate::parse", "count": 32}
+/// {"address": "0x100003f40"}
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DisassembleParams
+{
+    /// The first instruction's address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<AddressParam>,
+    /// A function to disassemble from its entry, by name or path as `break` takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function: Option<String>,
+    /// Instructions to decode, 1 to 4096; 16 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
 }
 
 /// `backtrace` arguments.

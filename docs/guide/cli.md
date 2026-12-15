@@ -141,7 +141,7 @@ or structured fields:
 {"jsonrpc":"2.0","id":1,"method":"break","params":{"file":"src/main.rs","line":10}}
 ```
 
-Other commands with structured fields include `memory` (`address`, `length`), `backtrace` (`limit`), `delete`, `enable` and `disable` (`id`), `print` (`path`) and `expand_value` (`handle`, `start`, `count`). The interface layer document lists every field.
+Other commands with structured fields include `memory` (`address`, `length`), `disassemble` (`address` or `function`, `count`), `backtrace` (`limit`), `delete`, `enable` and `disable` (`id`), `print` (`path`) and `expand_value` (`handle`, `start`, `count`). The interface layer document lists every field.
 
 A successful response wraps the same payload `--json` prints:
 
@@ -210,6 +210,7 @@ These are the commands you type at the `(ferros)` prompt or put in a batch file,
 | `catch` |  | stop on Rust panics: catch [panic [on\|off]] |
 | `registers` | `regs` | show the selected thread's registers |
 | `memory` | `x` | hexdump memory: memory &lt;address&gt; [len] |
+| `disassemble` | `dis` | list instructions: disassemble [address \| function] [count] |
 | `threads` |  | list the threads; '*' marks the selected one |
 | `thread` |  | select a thread: thread &lt;index \| --id &lt;tid&gt;&gt; (as listed by 'threads') |
 | `backtrace` | `bt` | show the selected thread's stack: backtrace [n] |

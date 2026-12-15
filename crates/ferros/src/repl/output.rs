@@ -14,8 +14,8 @@ use ferros_protocol::payloads::{
     RegisterSet, Started, State, Status, StepFilter, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
-    Breakpoint, BreakpointLocation, BreakpointSite, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop,
-    StopReason, Variable, Watchpoint,
+    Breakpoint, BreakpointLocation, BreakpointSite, Disassembly, Frame, FrameKind, HexAddress, ResponseData, SourcePosition,
+    Stop, StopReason, Variable, Watchpoint,
 };
 
 /// Bytes shown by `memory` when no length is given.
@@ -79,6 +79,7 @@ impl Text<'_>
             }
             ResponseData::Registers(registers) => text.push_str(&format_registers(registers)),
             ResponseData::Memory(memory) => text.push_str(&hexdump_memory(memory)),
+            ResponseData::Disassembly(disassembly) => self::disassembly(&mut text, disassembly),
             ResponseData::ThreadsList(list) => threads(&mut text, list),
             ResponseData::ThreadSelected(selected) => thread(&mut text, args.is_empty(), selected),
             ResponseData::Backtrace(Backtrace { frames, .. }) => {
@@ -517,6 +518,54 @@ fn hexdump_memory(memory: &Memory) -> String
         .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
         .collect();
     hexdump(memory.address.0, &bytes)
+}
+
+/// A `disassemble` listing: one line per instruction, `=>` at the pc, and a `file:line`
+/// line before each run of instructions from one source line.
+///
+/// ```text
+/// /src/main.rs:12
+/// => 0x100000be4 <app::level_b+0>: stp x29, x30, [sp, #-0x10]!
+///    0x100000be8 <app::level_b+4>: mov x29, sp
+/// ```
+fn disassembly(text: &mut String, disassembly: &Disassembly)
+{
+    let mut source = None;
+    for instruction in &disassembly.instructions {
+        let location = instruction
+            .location
+            .as_ref()
+            .map(|location| (location.file.as_str(), location.line));
+        if location != source
+            && let Some((file, line_number)) = location
+        {
+            match line_number {
+                Some(number) => line(text, format_args!("{file}:{number}")),
+                None => line(text, format_args!("{file}")),
+            }
+        }
+        source = location;
+        let marker = if disassembly.pc == Some(instruction.address) {
+            "=>"
+        } else {
+            "  "
+        };
+        let _ = write!(text, "{marker} {}", instruction.address);
+        match (&instruction.symbol, instruction.symbol_offset) {
+            (Some(symbol), Some(offset)) => {
+                let _ = write!(text, " <{symbol}+{offset}>");
+            }
+            (Some(symbol), None) => {
+                let _ = write!(text, " <{symbol}>");
+            }
+            (None, _) => {}
+        }
+        let _ = write!(text, ": {}", instruction.mnemonic);
+        if !instruction.operands.is_empty() {
+            let _ = write!(text, " {}", instruction.operands);
+        }
+        text.push('\n');
+    }
 }
 
 /// A hexdump of `bytes` read at `start`: 16 bytes per row, the row address, the bytes

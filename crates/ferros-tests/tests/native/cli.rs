@@ -939,3 +939,52 @@ fn a_config_error_names_its_key_path_and_the_session_still_runs()
         assert!(stdout.contains("step filter: std"), "{stdout}");
     });
 }
+
+/// `dis` at a breakpoint stop lists instructions from the pc, marked `=>`, under the
+/// stop's `file:line`; `dis level_b 64` lists the function from its entry and marks the
+/// pc where it passes it (issue #867).
+#[test]
+fn disassemble_marks_the_pc_at_a_stop()
+{
+    run(|t| {
+        let fixture = fixture!("nested_calls");
+        let line = fixture.marker_line("in_b");
+        let tag = t.tag();
+        let mut ferros = Interactive::launch(&tag, &fixture, &[]);
+        let reply = ferros.send(&format!("break nested_calls.rs:{line}"));
+        assert!(reply.starts_with("breakpoint 1 at "), "{reply:?}");
+        let reply = ferros.send("continue");
+        assert!(reply.starts_with("stopped: breakpoint 1 at 0x"), "{reply:?}");
+
+        let listing = ferros.send("dis");
+        let mut lines = listing.lines();
+        assert_eq!(
+            lines
+                .next()
+                .map(|first| first.ends_with(&format!("/fixtures/nested_calls.rs:{line}"))),
+            Some(true),
+            "{listing}"
+        );
+        let pc_line = lines.next().unwrap_or_default();
+        assert!(pc_line.starts_with("=> 0x"), "{listing}");
+        assert!(pc_line.contains("::level_b+"), "{listing}");
+        let instructions = listing.lines().filter(|text| text.contains(": ")).count();
+        assert_eq!(instructions, 16, "{listing}");
+
+        let whole = ferros.send("dis level_b 64");
+        let first = whole.lines().find(|text| text.contains(": ")).unwrap_or_default();
+        assert!(first.starts_with("   0x") && first.contains("::level_b+0>: "), "{whole}");
+        let marked: Vec<&str> = whole.lines().filter(|text| text.starts_with("=> ")).collect();
+        assert_eq!(marked, [pc_line], "{whole}");
+
+        let reply = ferros.send("dis no_such_function");
+        assert_eq!(reply, "");
+        assert!(
+            ferros.stderr().contains("error: no function named 'no_such_function'"),
+            "{}",
+            ferros.stderr()
+        );
+        let _ = ferros.send("kill");
+        let _ = ferros.finish();
+    });
+}

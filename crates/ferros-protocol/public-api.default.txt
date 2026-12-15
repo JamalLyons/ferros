@@ -496,6 +496,23 @@ pub ferros_protocol::dap::VariablesArguments::variables_reference: i64
 pub struct ferros_protocol::dap::VariablesResponseBody
 pub ferros_protocol::dap::VariablesResponseBody::variables: alloc::vec::Vec<ferros_protocol::dap::inspect::Variable>
 pub const ferros_protocol::dap::RUST_PANIC_FILTER: &str
+pub mod ferros_protocol::disassembly
+pub struct ferros_protocol::disassembly::Disassembly
+pub ferros_protocol::disassembly::Disassembly::instructions: alloc::vec::Vec<ferros_protocol::disassembly::Instruction>
+pub ferros_protocol::disassembly::Disassembly::pc: core::option::Option<ferros_protocol::hex::HexAddress>
+impl ferros_protocol::disassembly::Disassembly
+pub fn ferros_protocol::disassembly::Disassembly::new(core::option::Option<ferros_core::types::address::Address>, &[ferros_core::session::disassemble::DisassembledInstruction]) -> Self
+pub struct ferros_protocol::disassembly::Instruction
+pub ferros_protocol::disassembly::Instruction::address: ferros_protocol::hex::HexAddress
+pub ferros_protocol::disassembly::Instruction::branch_target: core::option::Option<ferros_protocol::hex::HexAddress>
+pub ferros_protocol::disassembly::Instruction::bytes: alloc::string::String
+pub ferros_protocol::disassembly::Instruction::location: core::option::Option<ferros_protocol::frame::FrameLocation>
+pub ferros_protocol::disassembly::Instruction::mnemonic: alloc::string::String
+pub ferros_protocol::disassembly::Instruction::operands: alloc::string::String
+pub ferros_protocol::disassembly::Instruction::symbol: core::option::Option<alloc::string::String>
+pub ferros_protocol::disassembly::Instruction::symbol_offset: core::option::Option<u64>
+impl core::convert::From<&ferros_core::session::disassemble::DisassembledInstruction> for ferros_protocol::disassembly::Instruction
+pub fn ferros_protocol::disassembly::Instruction::from(&ferros_core::session::disassemble::DisassembledInstruction) -> Self
 pub mod ferros_protocol::envelope
 pub enum ferros_protocol::envelope::ErrorKind
 pub ferros_protocol::envelope::ErrorKind::Error
@@ -543,6 +560,7 @@ pub ferros_protocol::envelope::ResponseData::BreakpointDeleted(ferros_protocol::
 pub ferros_protocol::envelope::ResponseData::BreakpointToggled(ferros_protocol::payloads::BreakpointToggled)
 pub ferros_protocol::envelope::ResponseData::BreakpointsList(ferros_protocol::payloads::BreakpointsList)
 pub ferros_protocol::envelope::ResponseData::Catch(ferros_protocol::payloads::Catch)
+pub ferros_protocol::envelope::ResponseData::Disassembly(ferros_protocol::disassembly::Disassembly)
 pub ferros_protocol::envelope::ResponseData::FrameSelected(ferros_protocol::payloads::FrameSelected)
 pub ferros_protocol::envelope::ResponseData::Globals(ferros_protocol::payloads::Globals)
 pub ferros_protocol::envelope::ResponseData::Help(ferros_protocol::payloads::Help)
@@ -762,6 +780,10 @@ impl ferros_protocol::params::BreakParams
 pub fn ferros_protocol::params::BreakParams::location(&self) -> core::result::Result<ferros_protocol::breakpoint::BreakpointLocation, alloc::string::String>
 pub struct ferros_protocol::params::BreakpointIdParams
 pub ferros_protocol::params::BreakpointIdParams::id: u64
+pub struct ferros_protocol::params::DisassembleParams
+pub ferros_protocol::params::DisassembleParams::address: core::option::Option<ferros_protocol::params::AddressParam>
+pub ferros_protocol::params::DisassembleParams::count: core::option::Option<u64>
+pub ferros_protocol::params::DisassembleParams::function: core::option::Option<alloc::string::String>
 pub struct ferros_protocol::params::ExpandValueParams
 pub ferros_protocol::params::ExpandValueParams::count: core::option::Option<u64>
 pub ferros_protocol::params::ExpandValueParams::handle: u64
@@ -1212,6 +1234,7 @@ pub ferros_protocol::ResponseData::BreakpointDeleted(ferros_protocol::payloads::
 pub ferros_protocol::ResponseData::BreakpointToggled(ferros_protocol::payloads::BreakpointToggled)
 pub ferros_protocol::ResponseData::BreakpointsList(ferros_protocol::payloads::BreakpointsList)
 pub ferros_protocol::ResponseData::Catch(ferros_protocol::payloads::Catch)
+pub ferros_protocol::ResponseData::Disassembly(ferros_protocol::disassembly::Disassembly)
 pub ferros_protocol::ResponseData::FrameSelected(ferros_protocol::payloads::FrameSelected)
 pub ferros_protocol::ResponseData::Globals(ferros_protocol::payloads::Globals)
 pub ferros_protocol::ResponseData::Help(ferros_protocol::payloads::Help)
@@ -1284,6 +1307,11 @@ pub ferros_protocol::BreakpointSite::image: core::option::Option<alloc::string::
 pub ferros_protocol::BreakpointSite::line: core::option::Option<u32>
 impl core::convert::From<&ferros_core::session::location::BreakpointSite> for ferros_protocol::breakpoint::BreakpointSite
 pub fn ferros_protocol::breakpoint::BreakpointSite::from(&ferros_core::session::location::BreakpointSite) -> Self
+pub struct ferros_protocol::Disassembly
+pub ferros_protocol::Disassembly::instructions: alloc::vec::Vec<ferros_protocol::disassembly::Instruction>
+pub ferros_protocol::Disassembly::pc: core::option::Option<ferros_protocol::hex::HexAddress>
+impl ferros_protocol::disassembly::Disassembly
+pub fn ferros_protocol::disassembly::Disassembly::new(core::option::Option<ferros_core::types::address::Address>, &[ferros_core::session::disassemble::DisassembledInstruction]) -> Self
 pub struct ferros_protocol::ErrorDetail
 pub ferros_protocol::ErrorDetail::breakpoint_id: core::option::Option<u64>
 pub ferros_protocol::ErrorDetail::os_code: core::option::Option<i64>
@@ -1375,6 +1403,17 @@ impl serde_core::ser::Serialize for ferros_protocol::hex::HexFrameId
 pub fn ferros_protocol::hex::HexFrameId::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ferros_protocol::hex::HexFrameId
 pub fn ferros_protocol::hex::HexFrameId::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ferros_protocol::Instruction
+pub ferros_protocol::Instruction::address: ferros_protocol::hex::HexAddress
+pub ferros_protocol::Instruction::branch_target: core::option::Option<ferros_protocol::hex::HexAddress>
+pub ferros_protocol::Instruction::bytes: alloc::string::String
+pub ferros_protocol::Instruction::location: core::option::Option<ferros_protocol::frame::FrameLocation>
+pub ferros_protocol::Instruction::mnemonic: alloc::string::String
+pub ferros_protocol::Instruction::operands: alloc::string::String
+pub ferros_protocol::Instruction::symbol: core::option::Option<alloc::string::String>
+pub ferros_protocol::Instruction::symbol_offset: core::option::Option<u64>
+impl core::convert::From<&ferros_core::session::disassemble::DisassembledInstruction> for ferros_protocol::disassembly::Instruction
+pub fn ferros_protocol::disassembly::Instruction::from(&ferros_core::session::disassemble::DisassembledInstruction) -> Self
 pub struct ferros_protocol::Request
 pub ferros_protocol::Request::args: core::option::Option<ferros_protocol::envelope::RequestArgs>
 pub ferros_protocol::Request::command: alloc::string::String

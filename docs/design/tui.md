@@ -311,7 +311,7 @@ Legend: `●` breakpoint, `◐` conditional breakpoint, `◆` logpoint (and a lo
 - **Runtime frames folded.** Frames after the user's `main` (`call_once`, `__rust_begin_short_backtrace`, `lang_start`, `lang_start_internal`, `main`, `start`) and thread start-up frames fold into one `┄ N runtime frames` row. `Enter` unfolds. Classification reuses the engine's existing std/dependency path checks (see #782 below).
 - **Inlined frames** are marked `[inlined]` in Stack (`dx_demo::scale` inside `main` at the `BP-INLINE` stop) and the status bar names the inlined function, as the REPL banner does.
 - **Long type names** are shortened in the tree (`Vec<u64>` for `alloc::vec::Vec<u64, alloc::alloc::Global>`, `HashMap<&str, u32>` without the hasher and allocator); the full name is in a detail line at the bottom of Variables for the selected row and in `:print`. The engine already renders values well; this is display only.
-- **Source not found** (no file on disk, or no line info): Source shows the function name, the address and "no source for this frame; `:frame` / `u` to a frame with source". Disassembly is a later tier.
+- **Source not found** (no file on disk, or no line info): Source shows the function name, the address and "no source for this frame; `:frame` / `u` to a frame with source". Once the frame's disassembly arrives it replaces this view (#868).
 - **Stale vs current.** While the program runs, Source keeps the last stop's file dimmed with the title "program running"; Variables and Stack show a one-line placeholder instead of stale data.
 
 ---
@@ -605,7 +605,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 
 | Feature | Readiness |
 |---|---|
-| Disassembly pane and instruction stepping view | **engine done**: `Request::Disassemble` (#866, decoder per ADR 0003); REPL/JSON `disassemble` done (#867); the TUI pane (#868) to come |
+| Disassembly pane and instruction stepping view | **engine done**: `Request::Disassemble` (#866, decoder per ADR 0003); REPL/JSON `disassemble` done (#867); TUI done (#868): Source shows the disassembly for a frame without source and on `D`, `i` moves `▶`, `b` sets an address breakpoint |
 | Interactive program stdin through a pty | **done**: `launch --tui --stdin tty`, typed from the Output pane's input mode (#870) over `ferros_macos::PtyCapture` and `Requester::write_input` (#869); the pty is the program's controlling terminal (#978) |
 | `ferros tui` with a launch dialog and process picker for attach | **platform**: process listing |
 | Watchpoints | done (#874: `W` on a Variables row sets a write watchpoint over `Request::SetWatchpoint` (#873); the Breakpoints pane lists it with `◉` and `x` deletes it; the status bar shows `watchpoint N: <path> old -> new`) |

@@ -41,4 +41,4 @@ expression: screen
 │                                                   ││                                                    ││                                                   │
 └───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
 
- c/F5 continue  n/F10 next  s/F11 step  f/S-F11 finish  i stepi  j/k move  . back to stop  b/F9 breakpoint  : command  u caller frame  / search  ? help  q quit
+ c/F5 continue  n/F10 next  s/F11 step  f/S-F11 finish  i stepi  j/k move  . back to stop  b/F9 breakpoint  D disassembly  : command  / search  ? help  q quit

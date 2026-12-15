@@ -148,7 +148,10 @@ fn colon_opens_the_line_enter_sends_it_to_the_driver_and_esc_cancels()
     );
     let screen = text(&render(&state, 120, 34));
     assert!(screen.lines().any(|line| line.starts_with(":q")), "{screen}");
-    assert_eq!(state.update(key(KeyCode::Esc)), []);
+    assert_eq!(
+        crate::tui::test_util::without_disassembly(state.update(key(KeyCode::Esc))),
+        []
+    );
     assert_eq!(state.command_line, None);
     assert!(!state.take_flow().quit);
 }

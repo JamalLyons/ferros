@@ -9,20 +9,20 @@ expression: screen
 ┃   ┃ j/k   move                                                          ┃    ┃
 ┃ no┃ .     back to stop                                                  ┃    ┃
 ┃ :f┃ b/F9  breakpoint                                                    ┃    ┃
+┃   ┃ D     disassembly                                                   ┃    ┃
 ┃   ┃                                                                     ┃    ┃
 ┃   ┃Run                                                                  ┃    ┃
 ┃   ┃ c/F5       continue                                                 ┃    ┃
 ┃   ┃ n/F10      next                                                     ┃    ┃
-┃   ┃ s/F11      step                                                     ┃    ┃
-┗━━━┃ f/S-F11    finish                                                   ┃━━━━┛
-┌ 2 ┃ i          stepi                                                    ┃────┐
-│  m┃ Ctrl-C/F6  interrupt                                                ┃:206│
-│  w┃ r          relaunch                                                 ┃:250│
-│▸ S┃                                                                     ┃    │
+┗━━━┃ s/F11      step                                                     ┃━━━━┛
+┌ 2 ┃ f/S-F11    finish                                                   ┃────┐
+│  m┃ i          stepi                                                    ┃:206│
+│  w┃ Ctrl-C/F6  interrupt                                                ┃:250│
+│▸ S┃ r          relaunch                                                 ┃    │
+│   ┃                                                                     ┃    │
 │   ┃Navigate                                                             ┃    │
 │   ┃ Tab    next pane                                                    ┃    │
-│   ┃ S-Tab  previous pane                                                ┃    │
-│usi┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓37 Esc closes ┛    │
+│usi┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓38 Esc closes ┛    │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
 
  ↑↓ scroll  Esc back out  q quit

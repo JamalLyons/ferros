@@ -18,8 +18,8 @@ use std::path::PathBuf;
 
 use crossterm::event::Event;
 use ferros_controller::{
-    FunctionSymbol, LoadedImage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, Output, ResumeMode, SourceFile,
-    StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode, Watchpoint, WatchpointId,
+    DisassembledInstruction, FunctionSymbol, LoadedImage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, Output,
+    ResumeMode, SourceFile, StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode, Watchpoint, WatchpointId,
 };
 use ferros_protocol::payloads::Quit;
 
@@ -110,6 +110,21 @@ pub enum Cmd
         file: PathBuf,
         /// The 1-based line.
         line: u32,
+    },
+    /// Add a breakpoint at an instruction, or remove the ones there (`b`/`F9` in the
+    /// Source pane's disassembly). Answered as [`Cmd::ToggleBreakpoint`] is.
+    ToggleAddressBreakpoint
+    {
+        /// The instruction's address.
+        address: u64,
+    },
+    /// Decode the instructions around `pc`: from the start of its function (when that is
+    /// near) to past it (the Source pane's disassembly). Answered with
+    /// [`Update::Disassembly`]; nothing when the program is not stopped.
+    Disassemble
+    {
+        /// The selected frame's pc.
+        pc: u64,
     },
     /// Which lines of a source window can take a breakpoint (the gutter's dots).
     CodeLines
@@ -341,6 +356,17 @@ pub enum Update
         address: u64,
         /// Each row's bytes, in address order.
         rows: Vec<Option<Vec<u8>>>,
+    },
+    /// The answer to [`Cmd::Disassemble`]: the instructions around `pc`, in address order,
+    /// or why they could not be decoded.
+    Disassembly
+    {
+        /// The stop the listing belongs to.
+        stop_generation: u64,
+        /// The pc it was decoded around.
+        pc: u64,
+        /// The instructions, or the error.
+        instructions: Result<Vec<DisassembledInstruction>, String>,
     },
     /// Show memory at `address` in the Memory pane and focus it: the answer to
     /// [`Cmd::MemoryOf`], and what `:memory <address>` applies.

@@ -65,7 +65,9 @@ fn reads(cmds: &[Cmd]) -> Vec<ThreadId>
 /// `cmds` without the Threads pane's reads.
 fn others(cmds: Vec<Cmd>) -> Vec<Cmd>
 {
-    cmds.into_iter().filter(|cmd| !matches!(cmd, Cmd::ThreadFrames(_))).collect()
+    cmds.into_iter()
+        .filter(|cmd| !matches!(cmd, Cmd::ThreadFrames(_) | Cmd::Disassemble { .. }))
+        .collect()
 }
 
 fn screen(state: &AppState) -> String
@@ -96,8 +98,14 @@ fn every_thread_has_a_row_and_the_stopped_one_carries_the_breakpoint_mark()
     // The worker's frames are not read yet: one read asks for them.
     let worker = row(&shown, &format!("tid {WORKER_THREAD}"));
     assert!(worker.contains("1  tid") && worker.contains('…'), "{worker:?}");
-    assert_eq!(state.wants(), vec![Cmd::ThreadFrames(vec![WORKER_THREAD])]);
-    assert!(state.wants().is_empty(), "a read is asked for once");
+    assert_eq!(
+        crate::tui::test_util::without_disassembly(state.wants()),
+        vec![Cmd::ThreadFrames(vec![WORKER_THREAD])]
+    );
+    assert!(
+        crate::tui::test_util::without_disassembly(state.wants()).is_empty(),
+        "a read is asked for once"
+    );
 
     state.update(Msg::Engine(Update::ThreadFrames {
         stop_generation: 1,
@@ -168,7 +176,10 @@ fn a_thread_read_from_an_earlier_stop_is_dropped_and_a_new_stop_reads_again()
 {
     let mut state = stop_on(MAIN_THREAD, vec![MAIN_THREAD, WORKER_THREAD]);
     let _ = render(&state, 200, 50);
-    assert_eq!(state.wants(), vec![Cmd::ThreadFrames(vec![WORKER_THREAD])]);
+    assert_eq!(
+        crate::tui::test_util::without_disassembly(state.wants()),
+        vec![Cmd::ThreadFrames(vec![WORKER_THREAD])]
+    );
     let Update::Stopped(next) = breakpoint_stop(2, MAIN_THREAD) else {
         unreachable!()
     };
@@ -191,7 +202,10 @@ fn running_and_starting_show_a_placeholder_and_no_threads_says_so()
     let mut state = stop_on(MAIN_THREAD, vec![MAIN_THREAD]);
     state.update(Msg::Engine(Update::Running { thread: None }));
     assert!(screen(&state).contains(RUNNING));
-    assert!(state.wants().is_empty(), "nothing is read while the program runs");
+    assert!(
+        crate::tui::test_util::without_disassembly(state.wants()).is_empty(),
+        "nothing is read while the program runs"
+    );
 
     let state = stop_on(MAIN_THREAD, Vec::new());
     assert!(screen(&state).contains(EMPTY));
@@ -203,7 +217,7 @@ fn only_the_rows_on_screen_are_read_and_scrolling_reads_the_next_ones()
     let threads: Vec<ThreadId> = (0..500).map(|n| ThreadId::new(0x2000 + n)).collect();
     let mut state = stop_on(threads[0], threads.clone());
     let _ = render(&state, 200, 50);
-    let Some(Cmd::ThreadFrames(first)) = state.wants().into_iter().next() else {
+    let Some(Cmd::ThreadFrames(first)) = crate::tui::test_util::without_disassembly(state.wants()).into_iter().next() else {
         panic!("the rows on screen are read")
     };
     assert!(!first.is_empty() && first.len() < 50, "{} rows asked", first.len());
@@ -213,7 +227,10 @@ fn only_the_rows_on_screen_are_read_and_scrolling_reads_the_next_ones()
     let tail = reads(&state.update(key(KeyCode::Char('G'))));
     assert_eq!(tail, threads[500 - visible..], "the last screen is read");
     let _ = render(&state, 200, 50);
-    assert!(state.wants().is_empty(), "the rows on screen are read once");
+    assert!(
+        crate::tui::test_util::without_disassembly(state.wants()).is_empty(),
+        "the rows on screen are read once"
+    );
     assert!(
         reads(&state.update(key(KeyCode::Char('k')))).is_empty(),
         "a row already on screen"
@@ -272,7 +289,7 @@ fn with_500_threads_the_driver_reads_only_the_visible_rows()
     let _ = mock.take_calls();
 
     let _ = render(&state, 200, 50);
-    let wants = state.wants();
+    let wants = crate::tui::test_util::without_disassembly(state.wants());
     assert_eq!(wants.len(), 1, "{wants:?}");
     let Cmd::ThreadFrames(asked) = &wants[0] else {
         panic!("{wants:?}")
@@ -303,7 +320,10 @@ fn with_500_threads_the_driver_reads_only_the_visible_rows()
         frames,
     }));
     let _ = render(&state, 200, 50);
-    assert!(state.wants().is_empty(), "nothing more to read until the rows scroll");
+    assert!(
+        crate::tui::test_util::without_disassembly(state.wants()).is_empty(),
+        "nothing more to read until the rows scroll"
+    );
     drop(driver);
 }
 

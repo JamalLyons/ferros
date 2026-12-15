@@ -28,8 +28,10 @@
 //! - `Enter` on a breakpoint in the Breakpoints pane shows its file with the cursor on its
 //!   line ([`Pane::show`]); `▶` stays on the frame's line when that is the same file. The
 //!   next stop, a frame selection or `.` goes back to the frame's file.
-//! - A frame without a line, or a file that cannot be read, shows the function, the address
-//!   and how to reach a frame with source.
+//! - A frame without a line, or a file that cannot be read, shows its disassembly
+//!   (`super::disasm`) once the listing arrives; until then, or when it cannot be decoded,
+//!   the function, the address and how to reach a frame with source. `D` switches any frame
+//!   between its source and its disassembly.
 //! - `b`/`F9` (a global key, `tui::gutter`) toggles a breakpoint on the cursor line
 //!   ([`Pane::breakpoint_line`]). A click in the gutter (the mark, pointer and line number
 //!   columns) toggles one on the clicked line; a click on the text moves the cursor there. Lines that can take a breakpoint show a dim `·` in the mark
@@ -58,6 +60,7 @@ use super::super::source_cache::{SourceCache, SourceFile};
 use super::super::state::{Model, RunState};
 use super::super::syntax::{self, Token};
 use super::super::theme::Role;
+use super::disasm::DisasmView;
 
 /// Columns a tab advances to the next multiple of.
 pub const TAB_WIDTH: usize = 4;
@@ -75,6 +78,10 @@ const HELP: &[Help] = &[
     Help {
         keys: "b/F9",
         action: "breakpoint",
+    },
+    Help {
+        keys: "D",
+        action: "disassembly",
     },
 ];
 
@@ -110,6 +117,13 @@ pub struct SourcePane
     code: CodeLines,
     /// The file and lines the last draw showed, for [`Pane::wants`].
     window: RefCell<Option<(String, u32, u32)>>,
+    /// The selected frame's disassembly.
+    disasm: DisasmView,
+    /// `D`: show the disassembly even for a frame with source.
+    disasm_mode: bool,
+    /// Whether the last draw wanted the disassembly: [`Pane::wants`] asks for it then, as
+    /// it asks for the code lines of the window drawn.
+    drew_disasm: Cell<bool>,
 }
 
 impl SourcePane
@@ -173,6 +187,29 @@ impl SourcePane
             self.center.set(true);
         }
         *placed = Some(key);
+    }
+
+    /// Whether the selected frame has no source to show: no file, no line, or a file that
+    /// cannot be read.
+    fn source_missing(&self, model: &Model) -> bool
+    {
+        match self.place(model) {
+            Some(place) if place.line.is_some() => self.cache.get(&Self::resolve(model, &place.file)).is_none(),
+            _ => true,
+        }
+    }
+
+    /// Whether the disassembly is wanted for the selected frame: `D` is on, or the frame has
+    /// no source.
+    fn wants_disasm(&self, model: &Model) -> bool
+    {
+        model.run != RunState::Starting && (self.disasm_mode || self.source_missing(model))
+    }
+
+    /// Whether the pane shows the disassembly: wanted, and its listing is here.
+    fn shows_disasm(&self, model: &Model) -> bool
+    {
+        self.wants_disasm(model) && self.disasm.ready(model)
     }
 
     /// The path to read the file from: as named when absolute, else under the program's
@@ -330,7 +367,7 @@ impl SourcePane
 
     /// The no-source view: the frame's function and address, why there is no source, and how
     /// to reach a frame with source.
-    fn render_missing(view: &View<'_>, area: Rect, buf: &mut Buffer, frame: Option<&StackFrame>, reason: &str)
+    fn render_missing(&self, view: &View<'_>, area: Rect, buf: &mut Buffer, frame: Option<&StackFrame>, reason: &str)
     {
         let dim = view.style(Role::Dim);
         let mut lines = Vec::new();
@@ -343,6 +380,9 @@ impl SourcePane
         lines.push(Line::styled(format!(" {reason}"), dim));
         if frame.is_some() {
             lines.push(Line::styled(" :frame / u to a frame with source", dim));
+        }
+        if let Some(error) = self.disasm.error(view.model) {
+            lines.push(Line::styled(format!(" no disassembly: {error}"), dim));
         }
         Paragraph::new(lines).render(area, buf);
     }
@@ -357,12 +397,18 @@ impl Pane for SourcePane
 
     fn detail(&self, view: &View<'_>) -> Option<String>
     {
+        if self.shows_disasm(view.model) {
+            return self.disasm.detail(view);
+        }
         let place = self.place(view.model)?;
         Some(Self::title_detail(view.model, &place, view.glyphs.separator))
     }
 
     fn footer(&self, view: &View<'_>) -> Option<String>
     {
+        if self.shows_disasm(view.model) {
+            return self.disasm.footer(view);
+        }
         let place = self.place(view.model)?;
         let file = self.cache.get(&Self::resolve(view.model, &place.file))?;
         self.sync(view.model);
@@ -390,6 +436,11 @@ impl Pane for SourcePane
             Paragraph::new(Line::styled(" waiting for the program to stop", view.style(Role::Dim))).render(area, buf);
             return;
         }
+        self.drew_disasm.set(self.wants_disasm(model));
+        if self.shows_disasm(model) {
+            self.disasm.render(view, area, buf);
+            return;
+        }
         let frame = model.frame();
         let Some(place) = self.place(model) else {
             let reason = if frame.is_some() {
@@ -397,12 +448,12 @@ impl Pane for SourcePane
             } else {
                 "no frame to show"
             };
-            Self::render_missing(view, area, buf, frame, reason);
+            self.render_missing(view, area, buf, frame, reason);
             return;
         };
         if place.line.is_none() {
             // A file without a line (DWARF line 0): no line to show or move the cursor from.
-            Self::render_missing(view, area, buf, frame, "no line information for this frame");
+            self.render_missing(view, area, buf, frame, "no line information for this frame");
             return;
         }
         let path = Self::resolve(model, &place.file);
@@ -413,7 +464,7 @@ impl Pane for SourcePane
                 "no source for this frame (cannot read {})",
                 display_path(&place.file, &roots(model))
             );
-            Self::render_missing(view, area, buf, frame, &reason);
+            self.render_missing(view, area, buf, frame, &reason);
         }
     }
 
@@ -423,6 +474,14 @@ impl Pane for SourcePane
             return KeyOutcome::Ignored;
         }
         self.sync(model);
+        if key.code == KeyCode::Char('D') {
+            self.disasm_mode = !self.disasm_mode;
+            self.drew_disasm.set(self.wants_disasm(model));
+            return KeyOutcome::Handled(Vec::new());
+        }
+        if self.shows_disasm(model) {
+            return self.disasm.handle_key(key, model);
+        }
         let Some(place) = self.place(model).filter(|place| place.line.is_some()) else {
             return KeyOutcome::Ignored;
         };
@@ -462,7 +521,7 @@ impl Pane for SourcePane
     #[cfg(test)]
     fn footprint(&self) -> usize
     {
-        self.cache.len() + self.code.footprint()
+        self.cache.len() + self.code.footprint() + self.disasm.footprint()
     }
 
     fn help(&self) -> &'static [Help]
@@ -483,6 +542,7 @@ impl Pane for SourcePane
     fn engine(&mut self, update: &Update) -> bool
     {
         match update {
+            Update::Disassembly { .. } => self.disasm.engine(update),
             Update::CodeLines { file, lines, .. } => self.code.answered(file, lines),
             // A pending breakpoint resolved: an image loaded and may add code to a file.
             Update::BreakpointChanged(breakpoint) if breakpoint.pending.is_none() => {
@@ -498,20 +558,29 @@ impl Pane for SourcePane
         if model.run != RunState::Stopped {
             return Vec::new();
         }
+        let mut wants = if self.drew_disasm.get() && self.wants_disasm(model) {
+            self.disasm.wants(model)
+        } else {
+            Vec::new()
+        };
         let window = self.window.borrow().clone();
         let Some((file, start, end)) = window else {
-            return Vec::new();
+            return wants;
         };
         // Only the file still shown: a stale window is asked at the next draw.
         if self.place(model).is_none_or(|place| place.file != file) {
-            return Vec::new();
+            return wants;
         }
-        self.code.want(&file, start, end, model.stop_generation).into_iter().collect()
+        wants.extend(self.code.want(&file, start, end, model.stop_generation));
+        wants
     }
 
     fn click(&mut self, at: Position, model: &Model) -> KeyOutcome
     {
         self.sync(model);
+        if self.shows_disasm(model) {
+            return self.disasm.click(at, model);
+        }
         let window = self.window.borrow().clone();
         // Only a line of the file the last draw showed.
         let Some((file, top, bottom)) = window.filter(|(file, ..)| {
@@ -536,6 +605,15 @@ impl Pane for SourcePane
             return KeyOutcome::Handled(vec![Cmd::ToggleBreakpoint { file: file.into(), line }]);
         }
         KeyOutcome::Handled(Vec::new())
+    }
+
+    fn breakpoint_address(&self, model: &Model) -> Option<u64>
+    {
+        if self.shows_disasm(model) {
+            self.disasm.cursor_address(model)
+        } else {
+            None
+        }
     }
 
     fn breakpoint_line(&self, model: &Model) -> Option<(String, u32)>
@@ -859,7 +937,7 @@ impl Searchable for SourcePane
     /// The shown file's lines; row `n` is line `n + 1`.
     fn search_rows(&self, model: &Model) -> Vec<String>
     {
-        if model.run == RunState::Starting {
+        if model.run == RunState::Starting || self.shows_disasm(model) {
             return Vec::new();
         }
         let Some(place) = self.place(model).filter(|place| place.line.is_some()) else {

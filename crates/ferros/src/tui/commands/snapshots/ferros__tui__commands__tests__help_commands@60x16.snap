@@ -9,12 +9,12 @@ expression: screen
 ┃ ┃ j/k   move                                           ┃ ┃
 ┃ ┃ .     back to stop                                   ┃ ┃
 ┃ ┃ b/F9  breakpoint                                     ┃ ┃
+┃ ┃ D     disassembly                                    ┃ ┃
 ┃ ┃                                                      ┃ ┃
 ┃ ┃Run                                                   ┃ ┃
 ┃ ┃ c/F5       continue                                  ┃ ┃
 ┃ ┃ n/F10      next                                      ┃ ┃
-┃ ┃ s/F11      step                                      ┃ ┃
-┃ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓45 Esc closes ┛ ┃
+┃ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ↓46 Esc closes ┛ ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  ↑↓ scroll  Esc back out  q quit

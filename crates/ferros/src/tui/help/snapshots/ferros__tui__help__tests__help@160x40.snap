@@ -20,7 +20,7 @@ expression: screen
 ┃           ┃ j/k   move            c/F5       continue     Tab    next pane        b/F9  breakpoint     :       command         /  search        ┃ main.rs:206│
 ┃           ┃ .     back to stop    n/F10      next         S-Tab  previous pane    P     catch panic    ?       help            ]  next match    ┃ction.rs:250│
 ┃           ┃ b/F9  breakpoint      s/F11      step         1-7    jump to pane                          H       stop history    [  previous match┃            │
-┃           ┃                       f/S-F11    finish       8/9/0  extra panes                           Esc     back out                         ┃            │
+┃           ┃ D     disassembly     f/S-F11    finish       8/9/0  extra panes                           Esc     back out                         ┃            │
 ┃           ┃                       i          stepi        z      zoom pane                             Ctrl-L  redraw                           ┃            │
 ┃           ┃                       Ctrl-C/F6  interrupt    u      caller frame                          Ctrl-Z  suspend                          ┃────────────┘
 ┃           ┃                       r          relaunch     d      callee frame                          q       quit                             ┃────────────┐

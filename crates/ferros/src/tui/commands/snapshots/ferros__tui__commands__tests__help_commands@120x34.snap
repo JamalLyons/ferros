@@ -9,26 +9,26 @@ expression: screen
 ┃           ┃ j/k   move              b/F9  breakpoint                                                    ┃            │
 ┃ no source ┃ .     back to stop      P     catch panic                                                   ┃            │
 ┃ :frame / u┃ b/F9  breakpoint                                                                            ┃            │
-┃           ┃                        Other                                                                ┃            │
-┃           ┃Run                      :       command                                                     ┃            │
-┃           ┃ c/F5       continue     ?       help                                                        ┃            │
-┃           ┃ n/F10      next         H       stop history                                                ┃            │
-┃           ┃ s/F11      step         Esc     back out                                                    ┃────────────┘
-┃           ┃ f/S-F11    finish       Ctrl-L  redraw                                                      ┃────────────┐
-┃           ┃ i          stepi        Ctrl-Z  suspend                                                     ┃ main.rs:206│
-┃           ┃ Ctrl-C/F6  interrupt    q       quit                                                        ┃ction.rs:250│
-┃           ┃ r          relaunch                                                                         ┃            │
-┃           ┃                        Search                                                               ┃            │
-┃           ┃Navigate                 /  search                                                           ┃            │
-┃           ┃ Tab    next pane        ]  next match                                                       ┃            │
-┃           ┃ S-Tab  previous pane    [  previous match                                                   ┃            │
-┃           ┃ 1-7    jump to pane                                                                         ┃            │
-┃           ┃ 8/9/0  extra panes     Commands                                                             ┃            │
-┗━━━━━━━━━━━┃ z      zoom pane        :mouse on|off                            mouse capture              ┃────────────┘
-┌ [5 Breakpo┃ u      caller frame     :output colors on|off                    program output colors      ┃────────────┐
-│    id  loc┃ d      callee frame     :layout wide|medium|compact|narrow|auto  arrange the panes          ┃        hits│
-│▶ ●  1  mai┃ o      open file/fn     :expand <path>                           open a value in Variables  ┃           1│
-│           ┃                         :watch <path>                            watch a value at every stop┃            │
+┃           ┃ D     disassembly      Other                                                                ┃            │
+┃           ┃                         :       command                                                     ┃            │
+┃           ┃Run                      ?       help                                                        ┃            │
+┃           ┃ c/F5       continue     H       stop history                                                ┃            │
+┃           ┃ n/F10      next         Esc     back out                                                    ┃────────────┘
+┃           ┃ s/F11      step         Ctrl-L  redraw                                                      ┃────────────┐
+┃           ┃ f/S-F11    finish       Ctrl-Z  suspend                                                     ┃ main.rs:206│
+┃           ┃ i          stepi        q       quit                                                        ┃ction.rs:250│
+┃           ┃ Ctrl-C/F6  interrupt                                                                        ┃            │
+┃           ┃ r          relaunch    Search                                                               ┃            │
+┃           ┃                         /  search                                                           ┃            │
+┃           ┃Navigate                 ]  next match                                                       ┃            │
+┃           ┃ Tab    next pane        [  previous match                                                   ┃            │
+┃           ┃ S-Tab  previous pane                                                                        ┃            │
+┃           ┃ 1-7    jump to pane    Commands                                                             ┃            │
+┗━━━━━━━━━━━┃ 8/9/0  extra panes      :mouse on|off                            mouse capture              ┃────────────┘
+┌ [5 Breakpo┃ z      zoom pane        :output colors on|off                    program output colors      ┃────────────┐
+│    id  loc┃ u      caller frame     :layout wide|medium|compact|narrow|auto  arrange the panes          ┃        hits│
+│▶ ●  1  mai┃ d      callee frame     :expand <path>                           open a value in Variables  ┃           1│
+│           ┃ o      open file/fn     :watch <path>                            watch a value at every stop┃            │
 │  catch pan┃                         :unwatch <n>                             remove a watch             ┃            │
 │           ┃                         :memory <address>                        show memory in pane 9      ┃            │
 │           ┃                         :config path|reload                      the config file            ┃            │

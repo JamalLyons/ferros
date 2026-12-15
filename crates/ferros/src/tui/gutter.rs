@@ -22,7 +22,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use ferros_controller::{
-    BreakpointLocation, BreakpointSite, Controller, DebuggerError, LogicalBreakpoint, LogicalBreakpointId, ResolvedLocation,
+    Address, BreakpointLocation, BreakpointSite, Controller, DebuggerError, LogicalBreakpoint, LogicalBreakpointId,
+    ResolvedLocation,
 };
 
 use super::driver::edit_refused;
@@ -83,6 +84,54 @@ pub fn toggle(controller: &Controller, file: &Path, line: u32) -> Vec<Update>
             Some(Ok(added)) => added_message(added, line),
             _ => format!("breakpoint at line {line}"),
         }
+    };
+    match controller.breakpoints() {
+        Ok(breakpoints) => vec![Update::Breakpoints(breakpoints), Update::Message(message)],
+        Err(error) => vec![Update::Message(format!("cannot read breakpoints: {error}"))],
+    }
+}
+
+/// Toggle a breakpoint at the instruction at `address` (the disassembly's `b`/`F9`): remove
+/// every breakpoint with a site there, or add an address breakpoint. Answers as [`toggle`].
+pub fn toggle_address(controller: &Controller, address: u64) -> Vec<Update>
+{
+    let breakpoints = match controller.breakpoints() {
+        Ok(breakpoints) => breakpoints,
+        Err(error) => return vec![Update::Message(format!("cannot read breakpoints: {error}"))],
+    };
+    let here: Vec<LogicalBreakpointId> = breakpoints
+        .iter()
+        .filter(|breakpoint| {
+            breakpoint.sites.iter().any(|site| site.address.value() == address)
+                || matches!(breakpoint.location, BreakpointLocation::Address(at) if at.value() == address)
+        })
+        .map(|breakpoint| breakpoint.id)
+        .collect();
+    let deleting = !here.is_empty();
+    let add = if deleting {
+        Vec::new()
+    } else {
+        vec![BreakpointLocation::Address(Address::new(address))]
+    };
+    let edits = match controller.edit_breakpoints(here.clone(), add) {
+        Ok(edits) => edits,
+        Err(error) => return vec![Update::Message(edit_refused(error, "cannot change breakpoints"))],
+    };
+    let failure = edits
+        .deleted
+        .iter()
+        .flatten()
+        .chain(edits.added.iter().filter_map(|added| added.as_ref().err()))
+        .next();
+    if let Some(error) = failure {
+        return vec![Update::Message(format!(
+            "cannot change the breakpoint at {address:#x}: {error}"
+        ))];
+    }
+    let message = match (deleting, edits.added.first()) {
+        (true, _) => deleted_message(&here, 0, 0),
+        (false, Some(Ok(added))) => format!("breakpoint {} at {address:#x}", added.id),
+        (false, _) => format!("breakpoint at {address:#x}"),
     };
     match controller.breakpoints() {
         Ok(breakpoints) => vec![Update::Breakpoints(breakpoints), Update::Message(message)],

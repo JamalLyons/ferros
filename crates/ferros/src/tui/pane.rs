@@ -258,6 +258,13 @@ pub trait Pane
         None
     }
 
+    /// The instruction `b`/`F9` toggles a breakpoint on, when the pane shows disassembly
+    /// (Source only: its cursor row). Checked before [`breakpoint_line`](Self::breakpoint_line).
+    fn breakpoint_address(&self, _model: &Model) -> Option<u64>
+    {
+        None
+    }
+
     /// `:expand <path>`: open every value on the way to `path` and select it (Variables
     /// only). Pages that are not loaded yet are asked for through [`wants`](Self::wants)
     /// and the walk goes on as they arrive. Returns whether the pane took it.

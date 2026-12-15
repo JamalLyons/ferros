@@ -35,4 +35,4 @@ expression: screen
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
- r relaunch  j/k move  . back to stop  b/F9 breakpoint  Tab next pane  1-7 jump to pane  ? help  q quit
+ r relaunch  j/k move  . back to stop  b/F9 breakpoint  D disassembly  Tab next pane  1-7 jump to pane  ? help  q quit

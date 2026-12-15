@@ -17,20 +17,20 @@ expression: screen
 ┃       ┃ j/k   move              Tab    next pane        :       command         :mouse on|off                            mouse capture              ┃        │
 ┃       ┃ .     back to stop      S-Tab  previous pane    ?       help            :output colors on|off                    program output colors      ┃────────┘
 ┃       ┃ b/F9  breakpoint        1-7    jump to pane     H       stop history    :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────┐
-┃       ┃                         8/9/0  extra panes      Esc     back out        :expand <path>                           open a value in Variables  ┃n.rs:206│
-┃       ┃Run                      z      zoom pane        Ctrl-L  redraw          :watch <path>                            watch a value at every stop┃n.rs:250│
-┃       ┃ c/F5       continue     u      caller frame     Ctrl-Z  suspend         :unwatch <n>                             remove a watch             ┃        │
-┃       ┃ n/F10      next         d      callee frame     q       quit            :memory <address>                        show memory in pane 9      ┃        │
-┃       ┃ s/F11      step         o      open file/fn                             :config path|reload                      the config file            ┃        │
-┃       ┃ f/S-F11    finish                              Search                                                                                       ┃────────┘
-┃       ┃ i          stepi       Breakpoints              /  search                                                                                   ┃────────┐
-┃       ┃ Ctrl-C/F6  interrupt    b/F9  breakpoint        ]  next match                                                                               ┃n.rs:206│
-┃       ┃ r          relaunch     P     catch panic       [  previous match                                                                           ┃        │
+┃       ┃ D     disassembly       8/9/0  extra panes      Esc     back out        :expand <path>                           open a value in Variables  ┃n.rs:206│
+┃       ┃                         z      zoom pane        Ctrl-L  redraw          :watch <path>                            watch a value at every stop┃n.rs:250│
+┃       ┃Run                      u      caller frame     Ctrl-Z  suspend         :unwatch <n>                             remove a watch             ┃        │
+┃       ┃ c/F5       continue     d      callee frame     q       quit            :memory <address>                        show memory in pane 9      ┃        │
+┃       ┃ n/F10      next         o      open file/fn                             :config path|reload                      the config file            ┃        │
+┃       ┃ s/F11      step                                Search                                                                                       ┃────────┘
+┃       ┃ f/S-F11    finish      Breakpoints              /  search                                                                                   ┃────────┐
+┃       ┃ i          stepi        b/F9  breakpoint        ]  next match                                                                               ┃n.rs:206│
+┃       ┃ Ctrl-C/F6  interrupt    P     catch panic       [  previous match                                                                           ┃        │
+┃       ┃ r          relaunch                                                                                                                         ┃        │
 ┃       ┃                                                                                                                                             ┃        │
-┃       ┃Every REPL command works after ':' (:help <command>)                                                                                         ┃        │
-┗━━━━━━━┃Shift-drag selects text while the mouse is on                                                                                                ┃────────┘
-┌ 5 Brea┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛────────┐
-│    id  location     condition / message       hits││(no output yet)                                     ││locals        show the selected frame's arguments a│
+┗━━━━━━━┃Every REPL command works after ':' (:help <command>)                                                                                         ┃────────┘
+┌ 5 Brea┃Shift-drag selects text while the mouse is on                                                                                                ┃────────┐
+│    id ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛uments a│
 │▶ ●  1  main.rs:206                               1││                                                    ││print         show a local or static, or a field, e│
 │                                                   ││                                                    ││expand_value  expand a value's children by handle  │
 │  catch panic: off                                 ││                                                    ││globals       list the main executable's statics an│

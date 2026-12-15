@@ -64,7 +64,7 @@ fn command(state: &mut AppState, line: &str) -> Vec<Cmd>
         cmds.extend(state.update(key(KeyCode::Char(c))));
     }
     cmds.extend(state.update(key(KeyCode::Enter)));
-    cmds
+    crate::tui::test_util::without_disassembly(cmds)
 }
 
 /// Stopped in generation 1 over `counter = 0`, Variables focused.
@@ -108,11 +108,11 @@ fn a_watch_updates_at_each_stop_and_stays_across_them()
     assert_eq!(under(&state, "Locals"), ["counter", "0"], "the local is still shown");
 
     for (generation, value) in [(2, "1"), (3, "2")] {
-        let cmds = state.update(stop(
+        let cmds = crate::tui::test_util::without_disassembly(state.update(stop(
             generation,
             vec![leaf("counter", "u64", value)],
             vec![ok("counter", value)],
-        ));
+        )));
         assert_eq!(cmds, [], "the snapshot carries the watches");
         assert_eq!(under(&state, "Watch"), ["counter", value], "stop {generation}");
     }

@@ -243,7 +243,7 @@ impl MacOSBackend
         // suspends must not outlive this resume.
         self.thaw_birth_freeze()
             .map_err(|message| BackendError::Os { code: -1, message })?;
-        self.memory_cache.clear();
+        self.clear_stop_caches();
         Ok(())
     }
 
@@ -257,18 +257,18 @@ impl MacOSBackend
             // Original instructions are back, so a freeze from a step-off no longer
             // protects an open entry.
             if let Err(err) = self.thaw_birth_freeze() {
-                self.memory_cache.clear();
+                self.clear_stop_caches();
                 return Err(BackendError::Os { code: -1, message: err });
             }
         }
-        self.memory_cache.clear();
+        self.clear_stop_caches();
         result
     }
 
     pub(super) fn rearm_birth_if_active(&mut self)
     {
         lock_shared(&self.exception_state).birth.rearm_all(self.task);
-        self.memory_cache.clear();
+        self.clear_stop_caches();
     }
 
     /// A runnable thread parked on an armed birth trap must execute the original
@@ -277,7 +277,14 @@ impl MacOSBackend
     /// The restored instruction is process-wide. Every other thread is
     /// `thread_suspend`ed until the trap is written back, so a creator running in
     /// the same resume cannot start another thread through the open entry.
-    pub(super) fn prepare_birth_step_off(&mut self, suspend: &[thread_act_t]) -> BackendResult<()>
+    ///
+    /// `stop_registers` are the registers read in the stop before this resume; a thread's
+    /// pc is taken from there when present, saving a `thread_get_state`.
+    pub(super) fn prepare_birth_step_off(
+        &mut self,
+        suspend: &[thread_act_t],
+        stop_registers: &HashMap<ThreadId, Registers>,
+    ) -> BackendResult<()>
     {
         if !lock_shared(&self.exception_state).birth.is_active() {
             return Ok(());
@@ -285,10 +292,13 @@ impl MacOSBackend
         let runnable: Vec<thread_act_t> = self.threads.iter().copied().filter(|port| !suspend.contains(port)).collect();
         let mut leaving = Vec::new();
         for port in runnable {
-            let pc = read_registers_for_port(self.architecture, port)
-                .map_err(backend_error)?
-                .pc
-                .value();
+            let pc = match stop_registers.get(&ThreadId::from(u64::from(port))) {
+                Some(registers) => registers.pc.value(),
+                None => read_registers_for_port(self.architecture, port)
+                    .map_err(backend_error)?
+                    .pc
+                    .value(),
+            };
             if !lock_shared(&self.exception_state).birth.armed_addresses().contains(&pc) {
                 continue;
             }
@@ -326,7 +336,7 @@ impl MacOSBackend
                 shared.birth.freeze(port);
             }
         }
-        self.memory_cache.clear();
+        self.clear_stop_caches();
         Ok(())
     }
 }

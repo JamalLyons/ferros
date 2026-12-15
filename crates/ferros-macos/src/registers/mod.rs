@@ -35,6 +35,51 @@ pub use debug::set_single_step;
 pub(crate) use debug::single_step_enabled;
 pub(crate) use debug::{encode_watchpoints, hardware_watchpoint_slots, set_task_watchpoints, set_thread_watchpoints};
 
+/// Process-wide counts of the `thread_get_state` and `thread_set_state` calls this module
+/// makes, so tests can show how many IPCs a stop costs. Tests only.
+#[cfg(any(test, feature = "test-util"))]
+pub(crate) mod ipc_counts
+{
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static GETS: AtomicU64 = AtomicU64::new(0);
+    static SETS: AtomicU64 = AtomicU64::new(0);
+
+    /// One `thread_get_state` call.
+    pub(crate) fn note_get()
+    {
+        GETS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// One `thread_set_state` call.
+    pub(crate) fn note_set()
+    {
+        SETS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `(thread_get_state, thread_set_state)` calls so far.
+    pub(crate) fn snapshot() -> (u64, u64)
+    {
+        (GETS.load(Ordering::Relaxed), SETS.load(Ordering::Relaxed))
+    }
+}
+
+/// Count one `thread_get_state` call (a no-op outside tests).
+#[inline]
+pub(crate) fn note_get_state()
+{
+    #[cfg(any(test, feature = "test-util"))]
+    ipc_counts::note_get();
+}
+
+/// Count one `thread_set_state` call (a no-op outside tests).
+#[inline]
+pub(crate) fn note_set_state()
+{
+    #[cfg(any(test, feature = "test-util"))]
+    ipc_counts::note_set();
+}
+
 /// Reject a short read from `thread_get_state`.
 #[cfg(target_arch = "aarch64")]
 pub(super) fn check_state_count(

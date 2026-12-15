@@ -55,8 +55,9 @@ const MDSCR_EL1_SS: u64 = 1;
 /// again before it raises `EXC_BREAKPOINT` with codes `[EXC_ARM_BREAKPOINT, 0]`, which
 /// the exception loop reports as `StopEvent::SingleStep`.
 ///
-/// The thread must be stopped (suspended, or the whole task suspended). Clearing a bit
-/// that is already clear is harmless.
+/// The thread must be stopped (suspended, or the whole task suspended). When `MDSCR_EL1.SS`
+/// already has the wanted value, nothing is written: setting a set bit or clearing a clear
+/// one costs one `thread_get_state` and no `thread_set_state`.
 ///
 /// ## Errors
 ///
@@ -76,38 +77,50 @@ pub fn set_single_step(thread: thread_act_t, enabled: bool) -> Result<()>
     }
     #[cfg(target_arch = "aarch64")]
     {
+        let mut state = ArmDebugState64::default();
+        let mut count = constants::ARM_DEBUG_STATE64_COUNT;
+        super::note_get_state();
         // SAFETY: `state` is a correctly sized, writable `ARM_DEBUG_STATE64` buffer of
-        // `count` natural_t words that outlives both calls; `thread` is a thread send
-        // right the caller holds.
-        unsafe {
-            let mut state = ArmDebugState64::default();
-            let mut count = constants::ARM_DEBUG_STATE64_COUNT;
-            let kr = ffi::thread_get_state(
+        // `count` natural_t words that outlives the call; `thread` is a thread send right
+        // the caller holds, and the kernel validates it.
+        let kr = unsafe {
+            ffi::thread_get_state(
                 thread,
                 constants::ARM_DEBUG_STATE64,
                 (&raw mut state).cast::<natural_t>(),
                 &raw mut count,
-            );
-            if kr != KERN_SUCCESS {
-                return Err(mach_failure("thread_get_state", kr).into());
-            }
-            super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
+            )
+        };
+        if kr != KERN_SUCCESS {
+            return Err(mach_failure("thread_get_state", kr).into());
+        }
+        super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
 
-            if enabled {
-                state.mdscr_el1 |= MDSCR_EL1_SS;
-            } else {
-                state.mdscr_el1 &= !MDSCR_EL1_SS;
-            }
+        let wanted = if enabled {
+            state.mdscr_el1 | MDSCR_EL1_SS
+        } else {
+            state.mdscr_el1 & !MDSCR_EL1_SS
+        };
+        if wanted == state.mdscr_el1 {
+            // Already as asked (the kernel clears the bit when a step completes): writing
+            // the same debug state back would be a wasted IPC (#992).
+            return Ok(());
+        }
+        state.mdscr_el1 = wanted;
 
-            let kr = ffi::thread_set_state(
+        super::note_set_state();
+        // SAFETY: `state` is the `ARM_DEBUG_STATE64` buffer read above, readable for the
+        // call; `thread` is the same thread send right.
+        let kr = unsafe {
+            ffi::thread_set_state(
                 thread,
                 constants::ARM_DEBUG_STATE64,
                 (&raw const state).cast::<natural_t>(),
                 constants::ARM_DEBUG_STATE64_COUNT,
-            );
-            if kr != KERN_SUCCESS {
-                return Err(mach_failure("thread_set_state", kr).into());
-            }
+            )
+        };
+        if kr != KERN_SUCCESS {
+            return Err(mach_failure("thread_set_state", kr).into());
         }
         Ok(())
     }
@@ -223,6 +236,7 @@ pub(crate) fn set_thread_watchpoints(thread: thread_act_t, watchpoints: &[WatchR
         unsafe {
             let mut state = ArmDebugState64::default();
             let mut count = constants::ARM_DEBUG_STATE64_COUNT;
+            super::note_get_state();
             let kr = ffi::thread_get_state(
                 thread,
                 constants::ARM_DEBUG_STATE64,
@@ -234,6 +248,7 @@ pub(crate) fn set_thread_watchpoints(thread: thread_act_t, watchpoints: &[WatchR
             }
             super::check_state_count("ARM_DEBUG_STATE64", constants::ARM_DEBUG_STATE64_COUNT, count)?;
             fill_watchpoints(&mut state, watchpoints);
+            super::note_set_state();
             let kr = ffi::thread_set_state(
                 thread,
                 constants::ARM_DEBUG_STATE64,

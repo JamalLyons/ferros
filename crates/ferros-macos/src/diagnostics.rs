@@ -941,3 +941,13 @@ pub fn thread_unique_id(thread: ferros_core::ThreadId) -> Result<u64>
     }
     Ok(info[0])
 }
+
+/// `(thread_get_state, thread_set_state)` calls the backend's register code has made in
+/// this process so far (general, NEON, and debug state). Process-wide: take the difference
+/// of two readings while no other debugger in the process is working. Tests only.
+#[doc(hidden)]
+#[must_use]
+pub fn thread_state_calls() -> (u64, u64)
+{
+    crate::registers::ipc_counts::snapshot()
+}

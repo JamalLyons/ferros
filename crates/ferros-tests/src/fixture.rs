@@ -137,6 +137,17 @@ impl Fixture
         Self { name, path }
     }
 
+    /// The same fixture (name, sources and markers) at another executable path, such as a
+    /// copy a test made and signed differently.
+    #[must_use]
+    pub fn at(&self, path: impl Into<PathBuf>) -> Self
+    {
+        Self {
+            name: self.name,
+            path: path.into(),
+        }
+    }
+
     /// Returns the short name of the fixture (e.g. `"hello"`).
     #[must_use]
     pub fn name(&self) -> &str

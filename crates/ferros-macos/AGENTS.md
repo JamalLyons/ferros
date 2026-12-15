@@ -5,7 +5,7 @@ macOS `Backend`, runtime, and all Mach-O knowledge. The only crate that allows `
 Open first: `src/lib.rs` (`new_session` pairs `MachOFormat` with `MacOSBackend`; launch, stops, resume, permissions), then `src/task/mod.rs`.
 
 ## Modules (`src/`)
-- `lib.rs`: `new_session`, and the public surface: `session_with`, `MacOSBackend`, `MachOFormat`, `DebugInfoOptions`, `MacOSRuntime`, `PipeCapture`, `PtyCapture`, `entitlement`, `processes`, `terminal`. Other modules are `pub(crate)`; the ones `ferros-tests` needs are `pub` only with the `test-util` feature. Snapshots: `public-api.default.txt` and `public-api.txt`.
+- `lib.rs`: `new_session`, and the public surface: `session_with`, `MacOSBackend`, `MachOFormat`, `DebugInfoOptions`, `MacOSRuntime`, `PipeCapture`, `PtyCapture`, `entitlement`, `processes`, `report`, `resign`, `terminal`. Other modules are `pub(crate)`; the ones `ferros-tests` needs are `pub` only with the `test-util` feature. Snapshots: `public-api.default.txt` and `public-api.txt`.
 - `task/`: `MacOSBackend`. `mod.rs`: struct and inherent API; `backend.rs`: `Backend` impl and `Drop`; `handler.rs`, `thread_actions.rs`, `ptrace.rs`, `state.rs`: helpers. Mach task ports and exception messages live here; `posix_spawn` is `launch.rs`. `Backend::images` is `images.rs` (the dyld image list, not only the main executable).
 - `exception/`: the Mach exception loop. `run.rs`: loop and release of held exceptions; `messages.rs`: exception-port messages and replies; `stops.rs`: exceptions to stop records; `event.rs`: exception to `StopEvent`; `suspend.rs`: batches held behind a failed `task_suspend`; `fault_injector.rs`: test-only faults.
 - `birth/`: holds threads born during a resume (pthread entry traps). `mod.rs`: `BirthPolicy`, trap patches, `stp` emulation; `sites.rs`: trap site resolution and the `libsystem_pthread` slice and `LC_UUID`/`LC_MAIN` parsing; `tests.rs`: unit tests.
@@ -16,6 +16,7 @@ Open first: `src/lib.rs` (`new_session` pairs `MachOFormat` with `MacOSBackend`;
 - `registers/`: thread-state access (`arm64.rs`, `debug.rs` for single-step and watchpoint debug state).
 - `launch.rs`: `posix_spawn` and `PipeCapture`. `pty.rs`: `PtyCapture`, a launch on a pseudo-terminal whose input the controller writes. `lifecycle.rs`: death notification and reaping. `threads.rs`: thread listing.
 - `guards.rs`: RAII guards. `terminal.rs`: job control for the CLI.
+- `resign.rs`: `resigned_copy`, a copy of a hardened or platform program ad-hoc signed with only `get-task-allow` (`ferros launch --resign`).
 - `ffi.rs`, `constants.rs`, `types.rs`, `error.rs`, `diagnostics.rs`, `entitlement.rs`, `file_identity.rs`: bindings and support. `entitlement.rs` checks whether this process holds `com.apple.security.cs.debugger`.
 
 ## Loop

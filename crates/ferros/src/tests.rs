@@ -3,12 +3,13 @@
 use super::*;
 
 #[test]
-fn only_a_refused_attach_suggests_ferros_launch()
+fn a_refused_attach_suggests_launch_and_a_refused_launch_suggests_resign()
 {
     let denied = ferros_core::DebuggerError::PermissionDenied("no".into());
     let hint = start_error_hint(&denied, false).expect("attach hint");
     assert!(hint.contains("ferros launch <program>"), "{hint}");
-    assert_eq!(start_error_hint(&denied, true), None);
+    let hint = start_error_hint(&denied, true).expect("launch hint");
+    assert!(hint.contains("ferros launch --resign <program>"), "{hint}");
     let other = ferros_core::DebuggerError::InvalidArgument("x".into());
     assert_eq!(start_error_hint(&other, false), None);
 }
@@ -377,4 +378,25 @@ fn tui_subcommand_parses_with_no_program_and_look_flags()
 
     assert!(Cli::try_parse_from(["ferros", "tui", "--json"]).is_err());
     assert!(Cli::try_parse_from(["ferros", "tui", "/bin/true"]).is_err());
+}
+
+/// Issue #1024: `--resign` is a launch option of `ferros launch` and `ferros rpc launch`;
+/// without it the program path is left alone.
+#[test]
+fn resign_is_a_launch_option_and_off_by_default()
+{
+    let cli = Cli::try_parse_from(vec!["ferros", "launch", "--resign", "/bin/echo", "--", "hi"]).expect("parse");
+    assert!(matches!(&cli.command, Commands::Launch { launch, .. } if launch.resign));
+    let cli = Cli::try_parse_from(vec!["ferros", "rpc", "launch", "--resign", "/bin/echo"]).expect("parse");
+    assert!(matches!(
+        &cli.command,
+        Commands::Rpc {
+            target: RpcTarget::Launch { launch, .. }
+        } if launch.resign
+    ));
+    assert!(Cli::try_parse_from(vec!["ferros", "attach", "--resign", "1"]).is_err());
+
+    let mut cli = Cli::try_parse_from(vec!["ferros", "launch", "/bin/echo"]).expect("parse");
+    assert_eq!(resign_program(&mut cli.command), Ok(()));
+    assert!(matches!(&cli.command, Commands::Launch { program, .. } if program == Path::new("/bin/echo")));
 }

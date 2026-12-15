@@ -26,6 +26,11 @@ fn alt(ch: char) -> KeyEvent
     KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT)
 }
 
+fn ctrl(ch: char) -> KeyEvent
+{
+    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+}
+
 fn sample_processes() -> Vec<ProcessEntry>
 {
     vec![
@@ -122,6 +127,7 @@ fn launch_form_submits_program_args_cwd_and_env()
             args: vec!["--flag".to_owned(), "hi there".to_owned()],
             cwd: Some(PathBuf::from("/home/user/proj")),
             env: vec![("FOO".to_owned(), "bar".to_owned()), ("BAZ".to_owned(), "1 2".to_owned()),],
+            resign: false,
         }))
     );
 }
@@ -207,6 +213,73 @@ fn attach_picker_fuzzy_searches_and_blocks_non_attachable()
             .as_ref()
             .is_some_and(|b| b.error && b.text.contains("system protected"))
     );
+}
+
+/// Issue #1024: a `[system protected]` row with a path offers a re-signed launch of its
+/// program (`Ctrl-O`); Enter's error and the row say so, and any other row refuses it.
+#[test]
+fn ctrl_o_on_a_system_protected_row_launches_a_resigned_copy()
+{
+    let mut state = LauncherState::new(
+        RecentStore::default(),
+        PathBuf::from("/work"),
+        None,
+        Theme::monochrome(),
+        &UNICODE,
+    );
+    state.handle_key(alt('2'));
+    state.set_processes(sample_processes());
+
+    // The first row is attachable: Ctrl-O refuses it.
+    assert_eq!(state.handle_key(ctrl('o')), LauncherAction::Redraw);
+    assert!(
+        state
+            .banner
+            .as_ref()
+            .is_some_and(|b| b.error && b.text.contains("only of a [system protected] process")),
+        "{:?}",
+        state.banner
+    );
+
+    state.filter.set("launchd");
+    state.refilter_processes();
+    let screen = render_text(&state, 140, 24);
+    assert!(
+        screen.contains("[system protected] Ctrl-O: launch re-signed copy of /sbin/launchd"),
+        "{screen}"
+    );
+    assert!(screen.contains("Ctrl-O launch re-signed copy"), "{screen}");
+
+    assert_eq!(state.handle_key(press(KeyCode::Enter)), LauncherAction::Redraw);
+    assert!(
+        state
+            .banner
+            .as_ref()
+            .is_some_and(|b| b.error && b.text.contains("Ctrl-O launches a re-signed copy")),
+        "{:?}",
+        state.banner
+    );
+    assert_eq!(
+        state.handle_key(ctrl('o')),
+        LauncherAction::Submit(Choice::Launch(LaunchRequest {
+            program: PathBuf::from("/sbin/launchd"),
+            args: Vec::new(),
+            cwd: None,
+            env: Vec::new(),
+            resign: true,
+        }))
+    );
+
+    // Without a path there is nothing to copy.
+    let mut pathless = sample_processes();
+    pathless[0].path = None;
+    state.set_processes(pathless);
+    state.filter.set("launchd");
+    state.refilter_processes();
+    assert_eq!(state.handle_key(ctrl('o')), LauncherAction::Redraw);
+    let screen = render_text(&state, 140, 24);
+    assert!(!screen.contains("Ctrl-O: launch"), "{screen}");
+    assert!(!screen.contains("Ctrl-O launch re-signed copy"), "{screen}");
 }
 
 #[test]

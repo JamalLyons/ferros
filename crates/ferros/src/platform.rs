@@ -115,6 +115,39 @@ pub fn pty_capture() -> io::Result<Box<dyn StdioCapture>>
     }
 }
 
+/// Environment variable naming the directory `launch --resign` keeps its re-signed copies in
+/// (default: `ferros-resign` under the per-user temporary directory).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only macOS re-signs"))]
+pub const RESIGN_DIR_ENV: &str = "FERROS_RESIGN_DIR";
+
+/// A copy of `program` the debugger may control, for `launch --resign`: on macOS a copy
+/// ad-hoc signed with only `com.apple.security.get-task-allow`
+/// (`ferros_macos::resign::resigned_copy`), kept in [`RESIGN_DIR_ENV`] or the default
+/// cache directory. `program` is never modified.
+///
+/// # Errors
+///
+/// The copy or its signing failed, or the operating system has no re-signing support.
+pub fn resigned_copy(program: &Path) -> io::Result<PathBuf>
+{
+    #[cfg(target_os = "macos")]
+    {
+        let cache = std::env::var_os(RESIGN_DIR_ENV)
+            .filter(|value| !value.is_empty())
+            .map_or_else(ferros_macos::resign::default_cache_directory, PathBuf::from);
+        ferros_macos::resign::resigned_copy(program, &cache)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = program;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("--resign is not supported on {}", std::env::consts::OS),
+        ))
+    }
+}
+
 /// Classify the current operating system's terminal signals for the command loop.
 pub fn terminal_signals() -> TerminalSignals
 {

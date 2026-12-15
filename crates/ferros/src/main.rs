@@ -2,6 +2,7 @@ mod config;
 mod dap;
 #[cfg(test)]
 mod docs_gen;
+mod launch_options;
 mod platform;
 mod repl;
 mod report;
@@ -19,6 +20,7 @@ use ferros_core::{LaunchSpec, ProcessId};
 use ferros_protocol::{ErrorCode, ErrorObject};
 use ferros_utils::{LogFilter, LogFormat, info, log_directory, start_file_logging};
 
+use crate::launch_options::LaunchOptions;
 use crate::platform::create_session;
 use crate::repl::jobs::JobControl;
 use crate::repl::{Debugger, Input, SessionDefaults, Target};
@@ -173,30 +175,6 @@ struct TuiOptions
     /// config `tui.mouse`)
     #[arg(long)]
     no_mouse: bool,
-}
-
-/// Working directory and environment overrides for a launched program.
-#[derive(Args, Debug)]
-struct LaunchOptions
-{
-    /// Run the program with DIR as its working directory
-    #[arg(long, value_name = "DIR")]
-    cwd: Option<PathBuf>,
-    /// Set or override an environment variable (KEY=VALUE, repeatable)
-    #[arg(long, value_name = "KEY=VALUE", value_parser = parse_env_var)]
-    env: Vec<(String, String)>,
-}
-
-/// Parse a `KEY=VALUE` argument for `--env`.
-fn parse_env_var(text: &str) -> Result<(String, String), String>
-{
-    let Some((key, value)) = text.split_once('=') else {
-        return Err(format!("expected KEY=VALUE, got '{text}'"));
-    };
-    if key.is_empty() {
-        return Err("environment variable name cannot be empty".to_owned());
-    }
-    Ok((key.to_owned(), value.to_owned()))
 }
 
 /// Where a launched program's standard streams go.
@@ -388,12 +366,7 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     }
     let terminals = io::stdin().is_terminal() && io::stdout().is_terminal();
     choose_ui(&mut cli.command, terminals, loaded.config.default_ui);
-    // The wire format of stdout: contract v1 JSON lines for `--json`, JSON-RPC for `rpc`.
-    let wire = match &cli.command {
-        Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
-        Commands::Rpc { .. } => Some(Framing::JsonRpc),
-        Commands::Tui { .. } | Commands::FindLogs | Commands::Report { .. } | Commands::Dap { .. } => None,
-    };
+    let wire = wire_format(&cli.command);
     let json = wire.is_some();
 
     let (level, format, log_file) = match parse_logging(&cli, &loaded.config.log) {
@@ -403,6 +376,11 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
             return ExitCode::FAILURE;
         }
     };
+
+    if let Err(error) = resign_program(&mut cli.command) {
+        report_error(wire, ErrorCode::IoError, error);
+        return ExitCode::FAILURE;
+    }
 
     let stdin_is_terminal = io::stdin().is_terminal();
     let (script, mut target, mut stdin_file, give_terminal, capture_output) = match cli.command {
@@ -638,6 +616,38 @@ fn session_parts(
     }
 }
 
+/// The wire format of stdout: contract v1 JSON lines for `--json`, JSON-RPC for `rpc`.
+fn wire_format(command: &Commands) -> Option<Framing>
+{
+    match command {
+        Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
+        Commands::Rpc { .. } => Some(Framing::JsonRpc),
+        Commands::Tui { .. } | Commands::FindLogs | Commands::Report { .. } | Commands::Dap { .. } => None,
+    }
+}
+
+/// With `--resign`, point a `launch` or `rpc launch` at a re-signed copy of its program and
+/// name both on stderr.
+fn resign_program(command: &mut Commands) -> Result<(), String>
+{
+    match command {
+        Commands::Launch { program, launch, .. }
+        | Commands::Rpc {
+            target: RpcTarget::Launch { program, launch, .. },
+        } => {
+            if let Some((original, copy)) = launch.resign_program(program)? {
+                eprintln!(
+                    "note: debugging a re-signed copy of {}: {}",
+                    original.display(),
+                    copy.display()
+                );
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Start file logging; when it fails, say so on stderr if `warn`.
 fn start_logging(
     level: Option<&LogFilter>,
@@ -736,7 +746,13 @@ fn start_launcher_choice(choice: tui::launcher::Choice, defaults: SessionDefault
 {
     let (target, capture) = match choice {
         tui::launcher::Choice::Launch(req) => {
-            let mut spec = LaunchSpec::new(absolute(&req.program))
+            let program = if req.resign {
+                platform::resigned_copy(&absolute(&req.program))
+                    .map_err(|error| format!("re-signed copy of {}: {error}", req.program.display()))?
+            } else {
+                absolute(&req.program)
+            };
+            let mut spec = LaunchSpec::new(program)
                 .args(req.args)
                 .process_group(ProcessGroup::New)
                 .stdin(StdioSpec::Null);
@@ -806,6 +822,10 @@ fn start_error_hint(error: &ferros_core::DebuggerError, launched: bool) -> Optio
         ferros_core::DebuggerError::PermissionDenied(_) if !launched => {
             Some("hint: to start a new process under the debugger instead, use `ferros launch <program>`")
         }
+        ferros_core::DebuggerError::PermissionDenied(_) => Some(
+            "hint: if the program is hardened or an Apple system binary, `ferros launch --resign <program>` debugs a \
+             re-signed copy of it",
+        ),
         _ => None,
     }
 }

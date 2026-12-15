@@ -55,13 +55,14 @@ ferros tui -c 'break my_app::main' -c continue
 
 A field edits with `←→`, `Home`/`End` (`Ctrl-A`/`Ctrl-E`), `Ctrl-B`/`Ctrl-F`, `Ctrl-Left`/`Ctrl-Right` (or `Alt-Left`/`Alt-Right`) a word, `Backspace`, `Delete` (`Ctrl-D`), `Ctrl-W` (or `Alt-Backspace`), `Ctrl-U` and `Ctrl-K`, as the [`:` line](#commands) does; a paste goes into the focused field. The launched program's stdin is `/dev/null`.
 
-**Attach** lists the running processes with their pid, user, name and path, attachable ones first, then newest first. Type to filter: the query's characters must appear in order, in any case, in the name, pid, path or user. Among the attachable (or the non-attachable) processes, an exact pid comes first, and a name match weighs more than a pid, path or user match. A process ferros cannot attach to stays in the list with the reason in brackets (`[current process]`, `[different user]`, `[system protected]`, `[already traced]`, `[unsupported architecture]`), and `Enter` on it explains instead of trying.
+**Attach** lists the running processes with their pid, user, name and path, attachable ones first, then newest first. Type to filter: the query's characters must appear in order, in any case, in the name, pid, path or user. Among the attachable (or the non-attachable) processes, an exact pid comes first, and a name match weighs more than a pid, path or user match. A process ferros cannot attach to stays in the list with the reason in brackets (`[current process]`, `[different user]`, `[system protected]`, `[already traced]`, `[unsupported architecture]`), and `Enter` on it explains instead of trying. macOS refuses every debugger a `[system protected]` process (a hardened app or an Apple system binary such as `/bin/zsh`), so its row offers the one thing that works: `Ctrl-O` launches a re-signed copy of its program, with no arguments, as `ferros launch --resign` does ([Hardened and system programs](/docs/signing/#hardened-and-system-programs)). The running original is not touched, and such a launch is not added to Recent.
 
 | Key | Action |
 | --- | --- |
 | type | Filter the list. |
 | `↑↓` (`Ctrl-P`/`Ctrl-N`), `PgUp`/`PgDn` | Select a process. |
 | `Enter` | Attach to the selected process. |
+| `Ctrl-O` | On a `[system protected]` process with a known path: launch a re-signed copy of its program. |
 | `Ctrl-R` / `F5` | Read the process list again. |
 | `Tab` | Back to Launch. |
 | `Esc` | Quit. |

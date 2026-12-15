@@ -64,6 +64,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--no-capture-output` | `launch` | Share ferros's stdout and stderr with the program even when config `launch.capture_output` is true (--json and the TUI still capture) |
 | `--cwd <DIR>` | `launch`, `rpc launch` | Run the program with DIR as its working directory |
 | `--env <KEY=VALUE>` | `launch`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |
+| `--resign` | `launch`, `rpc launch` | Debug a re-signed copy of the program instead of the program itself, for one macOS will not let a debugger control (Hardened Runtime without get-task-allow, or an Apple platform binary such as /bin/zsh). The copy is ad-hoc signed with only get-task-allow and kept under $TMPDIR/ferros-resign (`FERROS_RESIGN_DIR` overrides); the program itself is not changed. An app bundle is copied whole |
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
 | `--target <BINARY>` | `report` | Also inspect the target executable you were trying to debug |
 <!-- END GENERATED: cli-subcommand-options -->
@@ -80,6 +81,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `FERROS_LOG_FILE` | Log file path, when `--log-file` is not given. |
 | `NO_COLOR` | Set and non-empty: `--tui` draws without color (bold, reverse and glyphs remain), unless `--color always` is given. See [no-color.org](https://no-color.org/). |
 | `FERROS_ASCII` | Set to anything but empty or `0`: `--tui` draws ASCII glyphs and `+-\|` borders, like `--ascii`. |
+| `FERROS_RESIGN_DIR` | Directory `launch --resign` keeps its re-signed copies in. Default `ferros-resign` under the per-user temporary directory (`$TMPDIR`). See [Hardened and system programs](/docs/signing/#hardened-and-system-programs). |
 | `FERROS_RECORD_TRACE` | When set to a file path, records every low-level debugger operation to that file (JSON lines) so a session can be replayed later. Useful for bug reports. Read only by `ferros`; a `ferros-sdk` embedder records with `RecordingBackend` instead ([`crates/ferros-sdk/README.md`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-sdk/README.md#recording-a-trace)). |
 
 ## Machine interfaces (`--json`, `ferros rpc`, `ferros dap`)

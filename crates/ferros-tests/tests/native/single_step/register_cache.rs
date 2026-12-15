@@ -1,4 +1,4 @@
-//! The per-stop register cache and the step-bit short cut (#992).
+//! The per-stop register cache (#992).
 //!
 //! `MacOSBackend` keeps each thread's registers for the rest of a stop, so repeated
 //! reads cost no `thread_get_state`; a write, a resume, or a delivered stop drops them.
@@ -6,7 +6,7 @@
 //! process under nextest, so only this test's debugger moves the counts.
 
 use ferros_core::{BreakpointLocation, ResumeRequest, StopEvent, ThreadId};
-use ferros_macos::diagnostics;
+use ferros_macos::{MacOSBackend, diagnostics};
 use ferros_tests::harness::Debuggee;
 use ferros_tests::symbols::function_address;
 use ferros_tests::{fixture, harness};
@@ -101,6 +101,85 @@ fn register_writes_and_resumes_invalidate_the_cache()
         ));
         let (calls, _) = calls_during(|| backend(&mut d).read_registers(thread).expect("registers"));
         assert!(calls.0 > 0, "the read after a continue came from the cache");
+    });
+}
+
+/// The one-shot register-read fault reaches the kernel even when the thread's registers
+/// are cached, and the read after it is served again.
+#[test]
+fn register_read_fault_bypasses_the_cache()
+{
+    harness::run(|t| {
+        let debugger = MacOSBackend::new().expect("backend");
+        let fail_read = debugger.register_read_fault_injector();
+        let mut d = t.launch_with_backend(&fixture!("loop_counter"), &[LONG_LOOP], debugger);
+        let thread = stopped_in_tick(&mut d);
+        let cached = backend(&mut d).read_registers(thread).expect("registers");
+
+        fail_read();
+        let error = backend(&mut d)
+            .read_registers(thread)
+            .expect_err("the armed fault was answered from the cache");
+        assert!(error.to_string().contains("thread_get_state"), "{error}");
+
+        let (calls, again) = calls_during(|| backend(&mut d).read_registers(thread).expect("registers"));
+        assert_eq!(calls, (0, 0), "the fault dropped the cached registers");
+        assert_eq!(again.pc, cached.pc);
+    });
+}
+
+/// A resume that fails after arming its step leaves the target stopped where it was, and
+/// the next read asks the kernel again instead of returning what was cached before it.
+#[test]
+fn failed_resume_drops_the_cached_registers()
+{
+    harness::run(|t| {
+        let debugger = MacOSBackend::new().expect("backend");
+        let faults = debugger.reply_fault_injector();
+        let mut d = t.launch_with_backend(&fixture!("loop_counter"), &[LONG_LOOP], debugger);
+        let thread = stopped_in_tick(&mut d);
+        let before = backend(&mut d).read_registers(thread).expect("registers");
+
+        faults.fail_next_task_resume();
+        let failed = backend(&mut d).resume(&ResumeRequest::step(thread));
+        assert!(failed.is_err(), "the injected task_resume failure was ignored: {failed:?}");
+
+        let (calls, after) = calls_during(|| backend(&mut d).read_registers(thread).expect("registers"));
+        assert!(calls.0 > 0, "the read after a failed resume came from the cache");
+        assert_eq!(after.pc, before.pc, "the thread ran although the resume failed");
+        assert!(
+            !diagnostics::single_step_enabled(thread).expect("MDSCR_EL1.SS"),
+            "the failed resume left the step armed"
+        );
+
+        // The target still steps normally afterwards.
+        assert_eq!(step(&mut d, thread), StopEvent::SingleStep { thread });
+        assert_ne!(pc_of(&mut d, thread), before.pc, "the step after the failure did not move");
+    });
+}
+
+/// A stop delivered after a step clears the step bit, which changes the saved `PSTATE`:
+/// the first read after the stop asks the kernel, the rest come from the cache.
+#[test]
+fn a_delivered_stop_is_read_once_from_the_kernel()
+{
+    harness::run(|t| {
+        let mut d = t.launch_with_args(&fixture!("loop_counter"), &[LONG_LOOP]);
+        let thread = stopped_in_tick(&mut d);
+        backend(&mut d).read_registers(thread).expect("registers");
+        for n in 1..=4 {
+            assert_eq!(step(&mut d, thread), StopEvent::SingleStep { thread }, "step {n}");
+            assert!(
+                !diagnostics::single_step_enabled(thread).expect("MDSCR_EL1.SS"),
+                "step {n}: the delivered stop left the step bit set"
+            );
+            let (first, read) = calls_during(|| backend(&mut d).read_registers(thread).expect("registers"));
+            let (again, reread) = calls_during(|| backend(&mut d).read_registers(thread).expect("registers"));
+            // `wait` already read the completed step's registers into the cache.
+            assert_eq!(first, (0, 0), "step {n}: the stop's registers were not cached by wait");
+            assert_eq!(again, (0, 0), "step {n}");
+            assert_eq!(read.pc, reread.pc);
+        }
     });
 }
 

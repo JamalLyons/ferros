@@ -68,6 +68,48 @@ fn held_new_thread_runs_original_instruction_under_suspend()
     });
 }
 
+/// The same step off the birth trap after every thread's registers were read in the
+/// stop: `resume` takes the newborn's pc from those registers (#992), finds it on the trap,
+/// and still steps it off, so the new thread runs and no stop is reported.
+#[test]
+fn held_new_thread_steps_off_with_registers_read_in_the_stop()
+{
+    harness::run(|t| {
+        let fixture = fixture!("spawn_thread");
+        let (mut d, _control) = launch_spawn_thread(t, &fixture, None, &["spawn"]);
+        let (_creator, suspended, newborn) = hold_new_thread(&mut d, &fixture);
+        let threads = backend(&mut d).threads().expect("threads");
+        for &thread in &threads {
+            backend(&mut d).read_registers(thread).expect("registers");
+        }
+        let (gets, _) = diagnostics::thread_state_calls();
+        backend(&mut d)
+            .resume(&ResumeRequest::all(ThreadAction::Suspend).with_thread(newborn, ThreadAction::Continue))
+            .expect("continue the newborn");
+        let (gets_after, _) = diagnostics::thread_state_calls();
+        assert!(
+            gets_after > gets,
+            "arming the step off the trap read no debug state ({gets} -> {gets_after})"
+        );
+        assert!(
+            d.wait_for_stdout("new worker ran", STOP_TIMEOUT),
+            "stepping off the birth trap did not run the new thread, stdout: {}",
+            d.stdout()
+        );
+        assert_eq!(
+            backend(&mut d).wait(Some(Duration::from_millis(50))).expect("wait"),
+            None,
+            "stepping off the birth trap reported a stop"
+        );
+        backend(&mut d).interrupt().expect("interrupt");
+        assert!(matches!(
+            backend(&mut d).wait(Some(STOP_TIMEOUT)).expect("stop"),
+            Some(StopEvent::Interrupted { .. })
+        ));
+        assert_suspended_still(&mut d, &suspended);
+    });
+}
+
 /// A requested single-step of the held thread executes the original `stp` and stops on
 /// the following `bl`, with the birth trap armed again.
 #[test]

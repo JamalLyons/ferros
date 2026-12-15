@@ -951,3 +951,20 @@ pub fn thread_state_calls() -> (u64, u64)
 {
     crate::registers::ipc_counts::snapshot()
 }
+
+#[cfg(test)]
+mod thread_state_call_tests
+{
+    /// `thread_state_calls` reports the register module's counts, gets first.
+    #[test]
+    fn thread_state_calls_reports_the_register_counters()
+    {
+        let (gets, sets) = super::thread_state_calls();
+        crate::registers::note_get_state();
+        let (gets_after, _) = super::thread_state_calls();
+        crate::registers::note_set_state();
+        let (_, sets_after) = super::thread_state_calls();
+        assert!(gets_after > gets, "a get did not reach thread_state_calls");
+        assert!(sets_after > sets, "a set did not reach thread_state_calls");
+    }
+}

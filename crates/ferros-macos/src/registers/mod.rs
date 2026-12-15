@@ -118,4 +118,31 @@ mod tests
         check_state_count("ARM_THREAD_STATE64", 68, 68).expect("exact count must succeed");
         check_state_count("ARM_THREAD_STATE64", 68, 70).expect("larger count must succeed");
     }
+
+    /// The counters only grow, and each note moves its own one. Other tests in the same
+    /// process may add calls, so the checks are lower bounds.
+    #[test]
+    fn thread_state_notes_count_gets_and_sets_separately()
+    {
+        let (gets, sets) = super::ipc_counts::snapshot();
+        super::note_get_state();
+        super::note_get_state();
+        let (gets_after, sets_mid) = super::ipc_counts::snapshot();
+        assert!(gets_after >= gets + 2, "two gets moved the count {gets} to {gets_after}");
+        assert!(sets_mid >= sets);
+        super::note_set_state();
+        let (gets_end, sets_after) = super::ipc_counts::snapshot();
+        assert!(sets_after > sets_mid, "a set did not move the count {sets_mid}");
+        assert!(gets_end >= gets_after);
+    }
+
+    #[test]
+    fn ipc_counts_note_get_and_note_set_feed_snapshot()
+    {
+        let before = super::ipc_counts::snapshot();
+        super::ipc_counts::note_get();
+        super::ipc_counts::note_set();
+        let after = super::ipc_counts::snapshot();
+        assert!(after.0 > before.0 && after.1 > before.1, "{before:?} -> {after:?}");
+    }
 }

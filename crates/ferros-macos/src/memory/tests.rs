@@ -246,6 +246,167 @@ fn successful_write_changes_memory_once()
     assert_eq!(target.bytes(), [5, 6, 7, 8]);
 }
 
+/// A non-writable executable (`r-x`) page of this process, matching code pages where
+/// software breakpoints are planted.
+struct CodePage
+{
+    base: *mut libc::c_void,
+    len: usize,
+}
+
+impl CodePage
+{
+    fn new() -> Self
+    {
+        let len = *SYSTEM_PAGE_SIZE;
+        // SAFETY: a fresh anonymous private mapping; nothing else refers to it.
+        let base = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_ANON | libc::MAP_PRIVATE,
+                -1,
+                0,
+            )
+        };
+        assert_ne!(base, libc::MAP_FAILED);
+        // SAFETY: the mapping is `len` bytes owned by this value.
+        unsafe {
+            base.cast::<[u8; 4]>().write_volatile([1, 2, 3, 4]);
+            assert_eq!(libc::mprotect(base, len, libc::PROT_READ | libc::PROT_EXEC), 0);
+        }
+        Self { base, len }
+    }
+
+    fn address(&self) -> Address
+    {
+        Address::from(self.base as u64)
+    }
+
+    fn bytes(&self) -> [u8; 4]
+    {
+        // SAFETY: the mapping stays readable for the lifetime of `self`.
+        unsafe { self.base.cast::<[u8; 4]>().read_volatile() }
+    }
+
+    fn protection(&self) -> u32
+    {
+        region_for_address(task(), self.address()).unwrap().unwrap().protection
+    }
+}
+
+impl Drop for CodePage
+{
+    fn drop(&mut self)
+    {
+        // SAFETY: unmaps the mapping this value created and nothing else uses.
+        unsafe { libc::munmap(self.base, self.len) };
+    }
+}
+
+#[test]
+fn non_writable_code_page_queries_region_once_and_skips_doomed_write()
+{
+    let page = CodePage::new();
+    let rx = (libc::VM_PROT_READ | libc::VM_PROT_EXECUTE) as u32;
+    assert_eq!(page.protection(), rx);
+
+    let region_queries = Cell::new(0);
+    let write_calls = Cell::new(0);
+    write_memory_all_or_nothing_with(
+        task(),
+        page.address(),
+        &[5, 6, 7, 8],
+        |task, addr, len| {
+            region_queries.set(region_queries.get() + 1);
+            ensure_range(task, addr, len)
+        },
+        |task, addr, data, count| {
+            write_calls.set(write_calls.get() + 1);
+            write_checked_range(task, addr, data, count)
+        },
+        change_protection,
+    )
+    .unwrap();
+
+    assert_eq!(region_queries.get(), 1);
+    assert_eq!(write_calls.get(), 1);
+    assert_eq!(page.bytes(), [5, 6, 7, 8]);
+    assert_eq!(page.protection(), rx);
+}
+
+#[test]
+fn non_writable_code_page_rolls_back_and_restores_protection_on_failed_write()
+{
+    let page = CodePage::new();
+    let rx = (libc::VM_PROT_READ | libc::VM_PROT_EXECUTE) as u32;
+    assert_eq!(page.protection(), rx);
+
+    let write_calls = Cell::new(0);
+    let result = write_memory_all_or_nothing_with(
+        task(),
+        page.address(),
+        &[9; 4],
+        ensure_range,
+        |task, addr, data, count| {
+            let call = write_calls.get() + 1;
+            write_calls.set(call);
+            write_checked_range(task, addr, data, count)?;
+            if call == 1 { Err(failure()) } else { Ok(()) }
+        },
+        change_protection,
+    );
+
+    let message = result.unwrap_err().to_string();
+    assert!(message.contains("injected failure"), "{message}");
+    assert!(!message.contains("partly written"), "{message}");
+    assert_eq!(write_calls.get(), 2);
+    assert_eq!(page.bytes(), [1, 2, 3, 4]);
+    assert_eq!(page.protection(), rx);
+}
+
+#[test]
+fn write_across_protection_boundary_fails_without_modifying_memory()
+{
+    let page = *SYSTEM_PAGE_SIZE;
+    // SAFETY: a fresh anonymous private mapping of two pages owned by this test.
+    let base = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            2 * page,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_ANON | libc::MAP_PRIVATE,
+            -1,
+            0,
+        )
+    };
+    assert_ne!(base, libc::MAP_FAILED);
+    let boundary = base as usize + page;
+    // SAFETY: both pages lie in the mapping above; we unmap them before returning.
+    unsafe {
+        ((boundary - 2) as *mut [u8; 4]).write_volatile([1, 2, 3, 4]);
+        assert_eq!(libc::mprotect(base, page, libc::PROT_READ | libc::PROT_EXEC), 0);
+        assert_eq!(libc::mprotect(boundary as *mut libc::c_void, page, libc::PROT_READ), 0);
+    }
+
+    let straddle = Address::from((boundary - 2) as u64);
+    let error =
+        write_memory_all_or_nothing(task(), straddle, &[9; 4]).expect_err("write crossing a protection boundary must fail");
+    assert!(
+        matches!(error, DebuggerError::Backend(BackendError::Unsupported(_))),
+        "{error:?}"
+    );
+    // SAFETY: both pages are still readable.
+    let after = unsafe { ((boundary - 2) as *const [u8; 4]).read_volatile() };
+    assert_eq!(after, [1, 2, 3, 4]);
+
+    // SAFETY: unmaps the two pages created above.
+    unsafe {
+        assert_eq!(libc::munmap(base, 2 * page), 0);
+    }
+}
+
 // Issue #244: the read failures that only a map changing between the range check and
 // `mach_vm_read_overwrite` produces. No real process can be made to unmap memory in
 // that window deterministically (the target is suspended while the debugger reads, and

@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use ferros_core::{Address, StopEvent};
 use ferros_macos::images::{
-    invalidate_mapped_uuid_cache, mapped_uuid_header_reads, reread_mapped_uuids, reset_mapped_uuid_header_reads,
-    without_mapped_uuid_reads,
+    invalidate_mapped_uuid_cache, mapped_uuid_header_reads, reread_mapped_uuids, reset_image_path_reads,
+    reset_mapped_uuid_header_reads, without_mapped_uuid_reads,
 };
 use ferros_tests::symbols::marker_address;
 use ferros_tests::{fixture, harness};
@@ -170,6 +170,61 @@ fn second_images_call_does_not_reread_known_headers()
             "an unchanged image list re-read mapped headers {warm_reads} times"
         );
         assert_eq!(second, first, "the cached UUIDs differ from the headers just read");
+    });
+}
+
+/// A second `images()` call with dyld's `infoArrayChangeTimestamp` unchanged returns the
+/// list it read before without reading any image path from the target, and a `dlopen`
+/// that changes the list is read in full again, with the new library listed (#990).
+#[test]
+fn an_unchanged_image_list_is_not_read_again_and_dlopen_rereads_it()
+{
+    harness::run(|t| {
+        let fixture = fixture!("dlopen_lib");
+        let mut d = t.launch(&fixture);
+        let before = d
+            .set_breakpoint(ferros_core::BreakpointLocation::Line {
+                file: "dlopen_lib/main.rs".into(),
+                line: fixture.marker_line_in("dlopen_lib/main.rs", "before_dlopen"),
+            })
+            .expect("breakpoint before dlopen");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(STOP_TIMEOUT)).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "{stop:?}");
+        d.delete_breakpoint(before).expect("delete breakpoint");
+
+        invalidate_mapped_uuid_cache();
+        reset_image_path_reads();
+        let first = d.images().expect("images");
+        let cold = reset_image_path_reads();
+        assert!(cold > 0, "a cold images() call read no paths: {first:#?}");
+
+        let second = d.images().expect("images again");
+        let warm = reset_image_path_reads();
+        assert_eq!(warm, 0, "an unchanged image list read {warm} paths again");
+        assert_eq!(second, first, "the cached list differs from the one just read");
+        assert!(
+            !first.iter().any(|image| image.path.ends_with("libdlopen_lib.dylib")),
+            "the library is listed before dlopen: {first:#?}"
+        );
+
+        d.set_breakpoint(ferros_core::BreakpointLocation::Line {
+            file: "dlopen_lib/main.rs".into(),
+            line: fixture.marker_line_in("dlopen_lib/main.rs", "after_dlopen"),
+        })
+        .expect("breakpoint after dlopen");
+        d.resume().expect("resume past dlopen");
+        let stop = d.wait(Some(STOP_TIMEOUT)).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "{stop:?}");
+
+        reset_image_path_reads();
+        let after = d.images().expect("images after dlopen");
+        let reread = reset_image_path_reads();
+        assert!(
+            after.iter().any(|image| image.path.ends_with("libdlopen_lib.dylib")),
+            "the dlopened library is missing: {after:#?}"
+        );
+        assert!(reread > 0, "the list changed by dlopen was not read again");
     });
 }
 

@@ -52,6 +52,13 @@
 //! that field is absent, when the path and address list changes, so a different image at the
 //! same address is read again. A failed read is not cached.
 //!
+//! The resolved list itself is kept too (#990). While `dyld_all_image_infos` stays at the
+//! same address and the prefix read from it (array header, `infoArrayChangeTimestamp`,
+//! dyld's own address and path, `uuidArray`) is unchanged with a nonzero timestamp,
+//! `images()` returns that list without reading each image's path again. A zero or absent
+//! timestamp, a list rejected by the stability check, a new task, and the test hooks
+//! below all drop it.
+//!
 //! #170 added those two remote reads for every image the UUID array omits, on every
 //! `images()` call (`Session::load_images` does that for each backtrace, address mapping,
 //! and step-out). The integration test `measure_mapped_uuid_and_backtrace_cost` times
@@ -80,11 +87,11 @@
 //!   `absolutize_main_path`, `finish_image_list`, `image_load_notifier`, `main_entry_address`, `main_entry_offset`.
 //! - `---- Measurement hooks ----`: thread-local hooks for integration tests (`UuidLookupGuard`,
 //!   `without_mapped_uuid_reads`, `reread_mapped_uuids`, `invalidate_mapped_uuid_cache`,
-//!   `mapped_uuid_header_reads`).
+//!   `mapped_uuid_header_reads`, `reset_image_path_reads`).
 //! - `---- Tests ----`: unit tests in `mod tests`.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -450,6 +457,23 @@ pub(crate) struct MappedUuidCache
     paths: Vec<(u64, PathBuf)>,
     /// [`invalidate_mapped_uuid_cache`] generation last applied to `entries`.
     test_epoch: u64,
+    /// The last complete list, returned again while dyld reports the same structure.
+    list: Option<CachedImageList>,
+}
+
+/// A resolved image list and the `dyld_all_image_infos` it was read from.
+///
+/// The key is the structure's address and the prefix read from it: the array header
+/// (count and pointer), `infoArrayChangeTimestamp`, dyld's own address and path, and
+/// `uuidArray`. dyld bumps the timestamp whenever the list changes, so an equal prefix
+/// with a nonzero timestamp is the same list, without reading each image's path again.
+/// A zero or absent timestamp is never cached: such a structure cannot tell a changed
+/// list from an unchanged one.
+struct CachedImageList
+{
+    info_address: Address,
+    infos: Vec<u8>,
+    images: Vec<LoadedImage>,
 }
 
 impl MappedUuidCache
@@ -461,6 +485,26 @@ impl MappedUuidCache
         self.entries.clear();
         self.timestamp = None;
         self.paths.clear();
+        self.list = None;
+    }
+
+    /// The list last read from `infos` at `info_address`, when dyld still reports that
+    /// exact prefix with a nonzero `infoArrayChangeTimestamp` ([`CachedImageList`]).
+    fn cached_list(&self, info_address: Address, infos: &[u8]) -> Option<Vec<LoadedImage>>
+    {
+        let list = self.list.as_ref()?;
+        (list.info_address == info_address && list.infos == infos && cacheable_timestamp(infos)).then(|| list.images.clone())
+    }
+
+    /// Keep `images`, read from `infos` at `info_address`, for the next call. A prefix
+    /// without a nonzero timestamp drops any list kept before.
+    fn remember_list(&mut self, info_address: Address, infos: Vec<u8>, images: &[LoadedImage])
+    {
+        self.list = cacheable_timestamp(&infos).then(|| CachedImageList {
+            info_address,
+            infos,
+            images: images.to_vec(),
+        });
     }
 
     /// Remember `images` as the current list. A new timestamp, or a different path and
@@ -506,10 +550,17 @@ impl MappedUuidCache
         self.entries.insert(address, CachedUuid { path, uuid });
     }
 
-    fn retain(&mut self, addresses: &[u64])
+    fn retain(&mut self, addresses: &HashSet<u64>)
     {
         self.entries.retain(|address, _| addresses.contains(address));
     }
+}
+
+/// Whether `infos` records a nonzero `infoArrayChangeTimestamp`, so an equal prefix
+/// later means an unchanged list.
+fn cacheable_timestamp(infos: &[u8]) -> bool
+{
+    image_list_timestamp(infos).is_some_and(|timestamp| timestamp != 0)
 }
 
 /// Read only the mapped header and load commands, with the read cap in `read_target`.
@@ -598,7 +649,7 @@ fn assign_cached_uuids(
             &mut read_mapped,
         ));
     }
-    let addresses: Vec<u64> = images.iter().map(|image| image.load_address.value()).collect();
+    let addresses: HashSet<u64> = images.iter().map(|image| image.load_address.value()).collect();
     cache.retain(&addresses);
 }
 
@@ -747,16 +798,25 @@ pub(crate) fn loaded_images_with(
         return Err(invalid("unsupported image-info format"));
     }
     let address = Address::new(info.all_image_info_addr);
-    let before = read_target(task, address, 16)?;
-    let (length, array) = array_header(&before)?;
-    // The fields past the array header, up to dyld's path, as far as the target's
-    // structure reaches. A failed read only leaves dyld unlisted.
+    // The array header and the fields past it, up to dyld's path, as far as the target's
+    // structure reaches, in one read. If that fails, the array header alone is enough;
+    // only dyld then goes unlisted.
     let prefix =
         usize::try_from(info.all_image_info_size).map_or(ALL_IMAGE_INFOS_PREFIX, |size| size.min(ALL_IMAGE_INFOS_PREFIX));
-    let infos = read_target(task, address, prefix).unwrap_or_else(|error| {
-        tracing::debug!("dyld's own image fields: {error}");
-        before.clone()
-    });
+    let infos = match read_target(task, address, prefix) {
+        Ok(infos) => infos,
+        Err(error) => {
+            tracing::debug!("dyld's own image fields: {error}");
+            read_target(task, address, 16)?
+        }
+    };
+    let before = &infos[..16];
+    let (length, array) = array_header(before)?;
+    if lookup == UuidLookup::Cache
+        && let Some(images) = cache.cached_list(address, &infos)
+    {
+        return Ok(images);
+    }
     if length == 0 {
         return bootstrap_images(task, pid, Some(&infos), cache, lookup);
     }
@@ -779,6 +839,7 @@ pub(crate) fn loaded_images_with(
         if load_address == 0 {
             return Err(invalid("null image load address"));
         }
+        note_image_path_read();
         let path = remote_path(task, word(record, 8))?;
         images.push(LoadedImage {
             path,
@@ -811,7 +872,11 @@ pub(crate) fn loaded_images_with(
         }
         return Err(invalid("image list changed while reading"));
     }
-    finish_image_list(images)
+    let images = finish_image_list(images)?;
+    if lookup == UuidLookup::Cache {
+        cache.remember_list(address, infos, &images);
+    }
+    Ok(images)
 }
 
 /// dyld records the main executable under the exec path as typed, which is relative to
@@ -933,6 +998,12 @@ thread_local! {
     static UUID_LOOKUP: Cell<UuidLookup> = const { Cell::new(UuidLookup::Cache) };
     static UUID_CACHE_EPOCH: Cell<u64> = const { Cell::new(0) };
     static MAPPED_UUID_HEADER_READS: Cell<u64> = const { Cell::new(0) };
+    static IMAGE_PATH_READS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn note_image_path_read()
+{
+    IMAGE_PATH_READS.with(|cell| cell.set(cell.get().saturating_add(1)));
 }
 
 fn note_mapped_uuid_header_read()
@@ -1018,6 +1089,15 @@ pub fn invalidate_mapped_uuid_cache()
 pub fn mapped_uuid_header_reads() -> u64
 {
     MAPPED_UUID_HEADER_READS.with(Cell::get)
+}
+
+#[cfg(any(test, feature = "test-util"))]
+/// Zero the count of image paths read from dyld's image array on this thread, and return
+/// the previous count. A list returned from the cache reads none.
+#[doc(hidden)]
+pub fn reset_image_path_reads() -> u64
+{
+    IMAGE_PATH_READS.with(|cell| cell.replace(0))
 }
 
 #[cfg(any(test, feature = "test-util"))]
@@ -1325,5 +1405,49 @@ mod tests
         images[0].path = PathBuf::from("/tmp/replaced.dylib");
         assign_cached_uuids(&mut images, &HashMap::new(), &mut cache, None, &mut read);
         assert_eq!(reads.borrow().as_slice(), &[0x1000, 0x2000, 0x1000, 0x2000]);
+    }
+
+    /// A version-15 prefix with `timestamp` and dyld at `dyld`.
+    fn stamped(timestamp: u64, dyld: u64) -> Vec<u8>
+    {
+        let mut bytes = infos(15, ALL_IMAGE_INFOS_PREFIX, dyld, 0);
+        bytes[INFO_ARRAY_CHANGE_TIMESTAMP_OFFSET..INFO_ARRAY_CHANGE_TIMESTAMP_OFFSET + 8]
+            .copy_from_slice(&timestamp.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn the_list_is_reused_only_for_the_same_structure_and_timestamp()
+    {
+        let images = vec![listed("/usr/lib/libSystem.B.dylib", 0x1000)];
+        let at = Address::new(0x8000);
+        let mut cache = MappedUuidCache::default();
+        assert_eq!(cache.cached_list(at, &stamped(7, 0x5000)), None);
+
+        cache.remember_list(at, stamped(7, 0x5000), &images);
+        assert_eq!(cache.cached_list(at, &stamped(7, 0x5000)), Some(images.clone()));
+        // A new timestamp, another structure address, or any other field changed.
+        assert_eq!(cache.cached_list(at, &stamped(8, 0x5000)), None);
+        assert_eq!(cache.cached_list(Address::new(0x9000), &stamped(7, 0x5000)), None);
+        assert_eq!(cache.cached_list(at, &stamped(7, 0x6000)), None);
+
+        cache.clear();
+        assert_eq!(cache.cached_list(at, &stamped(7, 0x5000)), None);
+    }
+
+    #[test]
+    fn a_list_without_a_nonzero_timestamp_is_not_reused()
+    {
+        let images = vec![listed("/usr/lib/libSystem.B.dylib", 0x1000)];
+        let at = Address::new(0x8000);
+        let mut cache = MappedUuidCache::default();
+        cache.remember_list(at, stamped(7, 0x5000), &images);
+        // Remembering an unstamped list also drops the stamped one kept before.
+        cache.remember_list(at, stamped(0, 0x5000), &images);
+        assert_eq!(cache.cached_list(at, &stamped(0, 0x5000)), None);
+        assert_eq!(cache.cached_list(at, &stamped(7, 0x5000)), None);
+        let old = infos(14, ALL_IMAGE_INFOS_PREFIX, 0x5000, 0);
+        cache.remember_list(at, old.clone(), &images);
+        assert_eq!(cache.cached_list(at, &old), None);
     }
 }

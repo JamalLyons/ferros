@@ -713,7 +713,7 @@ fn thread_id_selects_by_thread_id_and_keeps_index_form()
 
         let _ = ferros.send("thread --id 999999999");
         assert!(
-            ferros.stderr().contains("error: No thread with id 999999999\n"),
+            ferros.wait_for_stderr("error: No thread with id 999999999\n", transcript::COMMAND_TIMEOUT),
             "stderr: {:?}",
             ferros.stderr()
         );
@@ -984,7 +984,7 @@ fn disassemble_marks_the_pc_at_a_stop()
         let reply = ferros.send("dis no_such_function");
         assert_eq!(reply, "");
         assert!(
-            ferros.stderr().contains("error: no function named 'no_such_function'"),
+            ferros.wait_for_stderr("error: no function named 'no_such_function'", transcript::COMMAND_TIMEOUT),
             "{}",
             ferros.stderr()
         );

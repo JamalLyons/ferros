@@ -195,6 +195,17 @@ mod tests
         );
     }
 
+    #[test]
+    fn a_non_ascii_static_name_prints_whole()
+    {
+        assert_eq!(printable("Statics[app::日本]").as_deref(), Some("app::日本"));
+        assert_eq!(
+            printable("é(*Statics[ü::Ñ<[é; 2]>]).0").as_deref(),
+            Some("é(*ü::Ñ<[é; 2]>).0")
+        );
+        assert_eq!(printable("Statics[日本"), None, "an unclosed name prints nothing");
+    }
+
     fn names(statics: &Statics) -> Vec<String>
     {
         statics

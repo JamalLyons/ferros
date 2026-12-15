@@ -156,7 +156,24 @@ fn split_top_level(list: &str) -> Vec<&str>
 #[cfg(test)]
 mod tests
 {
-    use super::short;
+    use super::{path_len, short, split_top_level};
+
+    #[test]
+    fn path_len_stops_at_whole_chars()
+    {
+        assert_eq!(path_len("日本::型<é>"), "日本::型".len());
+        assert_eq!(path_len("é::"), "é".len(), "`::` not followed by a name ends the path");
+        assert_eq!(path_len("é::<ü>"), "é".len());
+        assert_eq!(path_len("ünï"), "ünï".len());
+    }
+
+    #[test]
+    fn top_level_commas_split_non_ascii_arguments()
+    {
+        assert_eq!(split_top_level("é, 日<a, b>, ü"), ["é", " 日<a, b>", " ü"]);
+        assert_eq!(split_top_level("(é, ü)"), ["(é, ü)"]);
+        assert_eq!(split_top_level("é"), ["é"]);
+    }
 
     /// Real type names from the `values_*` fixtures and the engine tests, and their short form.
     const CASES: &[(&str, &str)] = &[

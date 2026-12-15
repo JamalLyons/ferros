@@ -1051,6 +1051,40 @@ mod tests
     }
 
     #[test]
+    fn sgr_helpers_keep_multibyte_text_whole()
+    {
+        assert_eq!(strip_sgr("\x1b[31mé日\x1b[0m本"), "é日本");
+        assert_eq!(strip_sgr("ü\x1b[3"), "ü", "an unterminated sequence drops the rest");
+        assert_eq!(retain_sgr("é\x1b[1m日\u{8}本\x1b[0m"), "\x1b[1m\x1b[0m");
+        assert_eq!(sgr_at("\x1b[1mé"), Some("\x1b[1m"));
+        assert_eq!(sgr_at("é\x1b[1m"), None);
+        let (glyphs, _) = glyphs_from("\x1b[31mé\u{8}日");
+        assert_eq!(glyphs.iter().map(|glyph| glyph.ch).collect::<String>(), "é日");
+    }
+
+    #[test]
+    fn backspaces_overwrite_multibyte_chars_with_and_without_sgr()
+    {
+        let (plain, cursor) = apply_backspaces("é日", 2, "\u{8}本");
+        assert_eq!((plain.as_str(), cursor), ("é本", 2));
+        let (styled, cursor) = apply_backspaces("é日", 2, "\u{8}\x1b[1m本");
+        assert_eq!((strip_sgr(&styled).as_str(), cursor), ("é本", 2));
+        let (styled, cursor) = apply_backspaces("\x1b[32mé日\x1b[0m", 2, "\u{8}\u{8}ü");
+        assert_eq!((strip_sgr(&styled).as_str(), cursor), ("ü日", 1));
+    }
+
+    #[test]
+    fn truncation_never_cuts_a_char_or_a_sequence()
+    {
+        assert_eq!(truncate_utf8("é日", 1), "");
+        assert_eq!(truncate_utf8("é日", 3), "é");
+        assert_eq!(truncate_utf8("é日", 99), "é日");
+        assert_eq!(truncate_styled("é\x1b[31m日", 4), "é", "a cut inside a sequence drops it");
+        assert_eq!(truncate_styled("é\x1b[31m日", 7), "é\x1b[31m");
+        assert_eq!(truncate_styled("é\x1b[31m日", 99), "é\x1b[31m日");
+    }
+
+    #[test]
     fn partial_lines_are_joined_within_the_same_stream()
     {
         let mut ring = OutputRing::new();

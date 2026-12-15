@@ -161,16 +161,24 @@ impl CommandLine
         self.cursor = start;
     }
 
+    /// The text before the cursor and the text from it on. The cursor is always on a char
+    /// boundary; were it not, the whole line counts as before it rather than panicking.
+    fn halves(&self) -> (&str, &str)
+    {
+        self.text.split_at_checked(self.cursor).unwrap_or((&self.text, ""))
+    }
+
     /// The boundary of the character before the cursor.
     fn char_left(&self) -> usize
     {
-        self.text[..self.cursor].char_indices().next_back().map_or(0, |(at, _)| at)
+        self.halves().0.char_indices().next_back().map_or(0, |(at, _)| at)
     }
 
     /// The boundary of the character after the cursor.
     fn char_right(&self) -> usize
     {
-        self.text[self.cursor..]
+        self.halves()
+            .1
             .chars()
             .next()
             .map_or(self.cursor, |c| self.cursor + c.len_utf8())
@@ -179,15 +187,14 @@ impl CommandLine
     /// The start of the word before the cursor: skip whitespace, then the word.
     fn word_left(&self) -> usize
     {
-        let before = self.text[..self.cursor].trim_end();
+        let before = self.halves().0.trim_end();
         before.trim_end_matches(|c: char| !c.is_whitespace()).len()
     }
 
     /// The end of the word after the cursor: skip whitespace, then the word.
     fn word_right(&self) -> usize
     {
-        let after = &self.text[self.cursor..];
-        let word = after.trim_start();
+        let word = self.halves().1.trim_start();
         let rest = word.trim_start_matches(|c: char| !c.is_whitespace());
         self.text.len() - rest.len()
     }
@@ -229,21 +236,22 @@ impl CommandLine
     /// `Tab`: complete the command name the cursor ends, when it is the line's first word.
     fn complete(&mut self) -> Edit
     {
-        let before = &self.text[..self.cursor];
+        let (before, after) = self.halves();
         let prefix = before.trim_start();
         if prefix.contains(char::is_whitespace) {
             return Edit::Edited;
         }
         // Only at the end of the name: completing inside a word would split it.
-        if self.text[self.cursor..].starts_with(|c: char| !c.is_whitespace()) {
+        if after.starts_with(|c: char| !c.is_whitespace()) {
             return Edit::Edited;
         }
         let names = command_names(prefix);
         let Some(common) = common_prefix(&names) else {
             return Edit::Edited;
         };
-        let mut insert = common[prefix.len()..].to_owned();
-        if names.len() == 1 && !self.text[self.cursor..].starts_with(' ') {
+        // Every name starts with `prefix`, so their common prefix does too.
+        let mut insert = common.strip_prefix(prefix).unwrap_or_default().to_owned();
+        if names.len() == 1 && !after.starts_with(' ') {
             insert.push(' ');
         }
         self.text.insert_str(self.cursor, &insert);
@@ -275,14 +283,17 @@ pub fn command_names(prefix: &str) -> Vec<&'static str>
 fn common_prefix<'a>(names: &[&'a str]) -> Option<&'a str>
 {
     let (first, rest) = names.split_first()?;
-    let len = rest.iter().fold(first.len(), |len, name| {
-        first[..len]
+    // Each step narrows to a char boundary of `first`: where a char differs, or where the
+    // shorter of the two ends (both prefixes of each other up to there).
+    let shared = rest.iter().fold(*first, |shared, name| {
+        let len = shared
             .char_indices()
             .zip(name.chars())
             .find(|((_, a), b)| a != b)
-            .map_or_else(|| len.min(name.len()), |((at, _), _)| at)
+            .map_or_else(|| shared.len().min(name.len()), |((at, _), _)| at);
+        shared.get(..len).unwrap_or_default()
     });
-    Some(&first[..len])
+    Some(shared)
 }
 
 /// The command lines run before, oldest first, shared with the REPL through its history file.

@@ -88,10 +88,12 @@ fn leading_address(text: &str) -> Option<u64>
 {
     let hex = text.strip_prefix("0x")?;
     let end = hex.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(hex.len());
-    if end == 0 || !(hex[end..].is_empty() || hex[end..].starts_with(' ')) {
+    // `end` follows ASCII hex digits, so it is a char boundary.
+    let (digits, rest) = hex.split_at_checked(end)?;
+    if digits.is_empty() || !(rest.is_empty() || rest.starts_with(' ')) {
         return None;
     }
-    u64::from_str_radix(&hex[..end], 16).ok()
+    u64::from_str_radix(digits, 16).ok()
 }
 
 #[cfg(test)]

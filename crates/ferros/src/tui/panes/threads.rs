@@ -515,7 +515,9 @@ fn short_name(name: &str) -> String
             b'<' => depth += 1,
             b'>' => depth = depth.saturating_sub(1),
             b':' if depth == 0 && bytes.get(at + 1) == Some(&b':') => {
-                segments.push(&name[start..at]);
+                // `start` and `at` sit at or just past ASCII `::`, so both are char
+                // boundaries.
+                segments.push(name.get(start..at).unwrap_or_default());
                 at += 2;
                 start = at;
                 continue;
@@ -524,7 +526,8 @@ fn short_name(name: &str) -> String
         }
         at += 1;
     }
-    segments.push(&name[start..]);
+    segments.push(name.get(start..).unwrap_or_default());
+
     let last = segments.len() - 1;
     let is_type = |segment: &str| segment.starts_with(|ch: char| ch.is_ascii_uppercase() || ch == '<');
     if last > 0 && is_type(segments[last - 1]) {

@@ -36,7 +36,9 @@ pub fn printable(path: &str) -> Option<String>
     let name_start = start + prefix.len();
     // The name's closing `]`: its own brackets (`<[u8; 4]>`) are balanced.
     let mut depth = 0usize;
-    let end = path[name_start..].char_indices().find_map(|(i, c)| match c {
+    // `name_start` follows the ASCII prefix and `end` is at an ASCII `]`: both are char
+    // boundaries, so the `get`s below never miss.
+    let end = path.get(name_start..)?.char_indices().find_map(|(i, c)| match c {
         '[' => {
             depth += 1;
             None
@@ -48,8 +50,9 @@ pub fn printable(path: &str) -> Option<String>
         }
         _ => None,
     })?;
-    let name = &path[name_start..end];
-    (!name.is_empty()).then(|| format!("{}{name}{}", &path[..start], &path[end + 1..]))
+    let name = path.get(name_start..end)?;
+    let (before, after) = (path.get(..start)?, path.get(end + 1..)?);
+    (!name.is_empty()).then(|| format!("{before}{name}{after}"))
 }
 
 /// The Statics section.

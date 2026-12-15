@@ -278,8 +278,7 @@ fn parse_codesign_details(stderr: &str) -> CodeSignInfo
             && info.authority.is_none()
         {
             info.authority = Some(auth.trim().to_owned());
-        } else if let Some(flags_pos) = trimmed.find("flags=0x") {
-            let after = &trimmed[flags_pos + "flags=0x".len()..];
+        } else if let Some((_, after)) = trimmed.split_once("flags=0x") {
             let hex: String = after.chars().take_while(char::is_ascii_hexdigit).collect();
             if let Ok(value) = u32::from_str_radix(&hex, 16) {
                 // CS_RUNTIME = 0x10000
@@ -461,16 +460,16 @@ fn parse_taskport_plist(xml: &str) -> Option<TaskportRule>
 fn plist_after_key<'a>(xml: &'a str, key: &str) -> Option<&'a str>
 {
     let needle = format!("<key>{key}</key>");
-    let pos = xml.find(&needle)?;
-    Some(xml[pos + needle.len()..].trim_start())
+    let (_, after) = xml.split_once(needle.as_str())?;
+    Some(after.trim_start())
 }
 
 fn plist_string_value(xml: &str, key: &str) -> Option<String>
 {
     let after = plist_after_key(xml, key)?;
     let rest = after.strip_prefix("<string>")?;
-    let end = rest.find("</string>")?;
-    Some(rest[..end].to_owned())
+    let (value, _) = rest.split_once("</string>")?;
+    Some(value.to_owned())
 }
 
 fn plist_bool_value(xml: &str, key: &str) -> Option<bool>
@@ -491,22 +490,20 @@ fn plist_rule_values(xml: &str) -> Vec<String>
         return Vec::new();
     };
     if let Some(rest) = after.strip_prefix("<string>")
-        && let Some(end) = rest.find("</string>")
+        && let Some((value, _)) = rest.split_once("</string>")
     {
-        return vec![rest[..end].to_owned()];
+        return vec![value.to_owned()];
     }
-    if let Some(mut rest) = after.strip_prefix("<array>")
-        && let Some(array_end) = rest.find("</array>")
+    if let Some(rest) = after.strip_prefix("<array>")
+        && let Some((mut rest, _)) = rest.split_once("</array>")
     {
-        rest = &rest[..array_end];
         let mut out = Vec::new();
-        while let Some(start) = rest.find("<string>") {
-            rest = &rest[start + "<string>".len()..];
-            let Some(end) = rest.find("</string>") else {
+        while let Some((_, from_start)) = rest.split_once("<string>") {
+            let Some((value, after_end)) = from_start.split_once("</string>") else {
                 break;
             };
-            out.push(rest[..end].to_owned());
-            rest = &rest[end + "</string>".len()..];
+            out.push(value.to_owned());
+            rest = after_end;
         }
         return out;
     }
@@ -816,6 +813,45 @@ mod tests
         let deny_xml = r#"<plist><dict><key>class</key><string>deny</string></dict></plist>"#;
         let deny = parse_taskport_plist(deny_xml).expect("parse deny");
         assert_eq!(evaluate_taskport_rule(Some(&deny), true).status, CheckStatus::Fail);
+    }
+
+    #[test]
+    fn parse_codesign_details_keeps_non_ascii_text_around_flags()
+    {
+        // Paths and authorities are user data: multibyte text next to the markers parses
+        // instead of slicing inside a character.
+        let details = "Executable=/tmp/é\nCodeDirectory v=20500 flags=0x10000(runtime)é\nAuthority=Développeur ✓\n";
+        let info = parse_codesign_details(details);
+        assert_eq!(info.hardened_runtime, Some(true));
+        assert_eq!(info.authority.as_deref(), Some("Développeur ✓"));
+
+        let info = parse_codesign_details("flags=0xé\n");
+        assert_eq!(info.hardened_runtime, None);
+    }
+
+    #[test]
+    fn parse_taskport_plist_keeps_non_ascii_values()
+    {
+        let user = "<plist><dict>é<key>class</key><string>user</string><key>group</key><string>dév✓</string></dict></plist>";
+        assert_eq!(
+            parse_taskport_plist(user),
+            Some(TaskportRule::User {
+                group: Some("dév✓".to_owned()),
+                authenticate: true,
+            })
+        );
+
+        let rules =
+            "<key>class</key><string>rule</string><key>rule</key><array>é<string>ü</string>✓<string>allow</string></array>";
+        assert_eq!(plist_rule_values(rules), vec!["ü".to_owned(), "allow".to_owned()]);
+        assert_eq!(
+            parse_taskport_plist(rules),
+            Some(TaskportRule::Other("class rule, rule ü,allow".to_owned()))
+        );
+
+        // Unterminated values are absent, not a panic.
+        assert_eq!(plist_string_value("<key>class</key><string>é", "class"), None);
+        assert!(plist_rule_values("<key>rule</key><array><string>é").is_empty());
     }
 
     #[test]

@@ -58,6 +58,14 @@ pub struct SuspendCatcher
     previous: libc::sigaction,
 }
 
+impl std::fmt::Debug for SuspendCatcher
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("SuspendCatcher").finish_non_exhaustive()
+    }
+}
+
 impl SuspendCatcher
 {
     /// Catch `SIGTSTP` from now on. A request from before this call is forgotten.
@@ -180,6 +188,18 @@ pub struct Foreground
     own_group: libc::pid_t,
     own_attributes: libc::termios,
     program_attributes: Option<libc::termios>,
+}
+
+impl std::fmt::Debug for Foreground
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("Foreground")
+            .field("fd", &self.fd)
+            .field("own_group", &self.own_group)
+            .field("program_attributes_saved", &self.program_attributes.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Foreground

@@ -170,7 +170,9 @@ impl TargetRuntime for MacOSRuntime
         let fp = frame.fp?;
         // Little-endian: the low half of the word at `pc - 4` is the call instruction.
         let call = memory.read_u64(Address::new(frame.pc.value().checked_sub(4)?)).ok()?;
-        if !Arm64::is_indirect_call(call as u32) {
+        #[allow(clippy::cast_possible_truncation, reason = "the low half of the word is the instruction")]
+        let instruction = call as u32;
+        if !Arm64::is_indirect_call(instruction) {
             return None;
         }
         let start = fp.value().checked_add(16)?;
@@ -453,7 +455,7 @@ mod tests
         bytes[..4].copy_from_slice(b"ZTUM");
         bytes[12..16].copy_from_slice(&0x20a0_u32.to_le_bytes());
         bytes[20..24].copy_from_slice(b"ZTUM");
-        let skew = (address.next_multiple_of(8) - address) as usize;
+        let skew = usize::try_from(address.next_multiple_of(8) - address).expect("skew below 8");
         bytes[24 + skew..32 + skew].copy_from_slice(&tid.to_le_bytes());
         bytes[32 + skew..36 + skew].copy_from_slice(&lgenval.to_le_bytes());
         bytes[48..56].copy_from_slice(&(!address).to_le_bytes());

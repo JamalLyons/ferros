@@ -565,7 +565,7 @@ fn open_reads_unwind_info_and_eh_frame_sections()
 {
     let unwind_info = crate::macho::compact_unwind::tests::section();
     // The table's DWARF-mode entry for 0x2000 names an FDE at 0x158: room for it.
-    let eh_frame: Vec<u8> = (0..0x180_u32).map(|i| i as u8).collect();
+    let eh_frame: Vec<u8> = (0..0x180_u32).map(|i| i.to_le_bytes()[0]).collect();
     let eh_frame_hdr = [1_u8, 0x1b, 0x03, 0x3b, 9, 8, 7, 6];
     let sections = [
         ("__debug_info", &[0][..]),

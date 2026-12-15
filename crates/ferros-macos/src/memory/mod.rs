@@ -43,7 +43,7 @@ use std::cmp::min;
 use ferros_core::BackendError;
 use ferros_core::error::{DebuggerError, Result};
 use ferros_core::types::Address;
-use libc::{c_int, mach_port_t, vm_address_t, vm_map_t, vm_offset_t};
+use libc::{c_int, mach_port_t, vm_map_t, vm_offset_t};
 use mach2::kern_return::KERN_SUCCESS;
 use mach2::message::mach_msg_type_number_t;
 use mach2::vm::{mach_vm_machine_attribute, mach_vm_read_overwrite};
@@ -69,7 +69,7 @@ use regions::{RegionInfo, ensure_range, ensure_readable_span, range_end};
 static SYSTEM_PAGE_SIZE: Lazy<usize> = Lazy::new(|| {
     // SAFETY: `sysconf(_SC_PAGESIZE)` has no pointer arguments and is thread-safe.
     let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if size <= 0 { 4096 } else { size as usize }
+    usize::try_from(size).ok().filter(|&size| size > 0).unwrap_or(4096)
 });
 
 fn page_align_down(value: u64, page_size: usize) -> u64
@@ -215,7 +215,7 @@ fn read_checked_span(
             .into());
         }
 
-        total += actual as usize;
+        total += crate::conv::usize_from_u64(actual);
         cursor += actual;
     }
 
@@ -321,7 +321,7 @@ fn write_checked_range(task: mach_port_t, addr: Address, data: &[u8], count: mac
     unsafe {
         let result = ffi::vm_write(
             task as vm_map_t,
-            addr.value() as vm_address_t,
+            crate::conv::usize_from_u64(addr.value()),
             data.as_ptr() as vm_offset_t,
             count,
         );

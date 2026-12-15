@@ -170,7 +170,9 @@ fn remote_path(task: mach_port_t, mut address: u64) -> Result<PathBuf>
     let mut path = Vec::new();
     while path.len() < MAX_PATH {
         // Do not cross a page boundary just to read a short string at a page's end.
-        let size = (4096 - address as usize % 4096).min(256).min(MAX_PATH - path.len());
+        let size = (4096 - crate::conv::usize_from_u64(address % 4096))
+            .min(256)
+            .min(MAX_PATH - path.len());
         let bytes = read_target(task, Address::new(address), size)
             .map_err(|error| invalid(&format!("path at {address:#x} size {size}: {error}")))?;
         if let Some(end) = bytes.iter().position(|&byte| byte == 0) {
@@ -1037,6 +1039,15 @@ pub(crate) fn sync_test_epoch(cache: &mut MappedUuidCache)
 pub struct UuidLookupGuard
 {
     previous: UuidLookup,
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl std::fmt::Debug for UuidLookupGuard
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("UuidLookupGuard").field("previous", &self.previous).finish()
+    }
 }
 
 #[cfg(any(test, feature = "test-util"))]

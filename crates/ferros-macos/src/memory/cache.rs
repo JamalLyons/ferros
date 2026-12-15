@@ -16,6 +16,19 @@ pub struct MemoryCache
     pub(super) pages: RwLock<HashMap<u64, Arc<Vec<u8>>>>,
 }
 
+/// Reports the page size and how many pages are cached, never their bytes.
+impl std::fmt::Debug for MemoryCache
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        let cached_pages = self.pages.read().map_or(0, |pages| pages.len());
+        f.debug_struct("MemoryCache")
+            .field("page_size", &self.page_size)
+            .field("cached_pages", &cached_pages)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for MemoryCache
 {
     fn default() -> Self
@@ -107,7 +120,7 @@ impl MemoryCache
         while output.len() < len {
             let absolute = addr.value() + output.len() as u64;
             let page_base = page_align_down(absolute, self.page_size);
-            let page_offset = (absolute - page_base) as usize;
+            let page_offset = crate::conv::usize_from_u64(absolute - page_base);
             // Never zero: `page_offset < page_size` and `output.len() < len`.
             let chunk = (len - output.len()).min(self.page_size - page_offset);
             match self.fetch_page(task, page_base) {

@@ -198,9 +198,14 @@
 // A debugger must not take its target down with it: return errors instead. Tests may
 // still unwrap and panic, since a failed test is the point.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::panic))]
+// Target data is untrusted: no silent narrowing casts, and no byte-index string
+// slicing that panics off a char boundary (production code only).
+#![warn(clippy::cast_possible_truncation, missing_debug_implementations)]
+#![cfg_attr(not(test), warn(clippy::string_slice))]
 
 mod birth;
 pub(crate) mod constants;
+mod conv;
 #[cfg(any(test, feature = "test-util"))]
 pub mod diagnostics;
 pub mod entitlement;

@@ -37,7 +37,7 @@ unsafe extern "C" {
 
 /// Why a following `task_for_pid` will or will not be refused for lack of the debugger entitlement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DebuggerAccess
+pub(crate) enum DebuggerAccess
 {
     /// Effective uid is 0, so the kernel allows `task_for_pid` without the entitlement.
     Root,
@@ -48,7 +48,7 @@ enum DebuggerAccess
 }
 
 /// This process's debugger access: root, the entitlement, or neither.
-fn debugger_access() -> DebuggerAccess
+pub(crate) fn debugger_access() -> DebuggerAccess
 {
     // SAFETY: `geteuid` only reads the calling process's credentials.
     if unsafe { libc::geteuid() } == 0 {

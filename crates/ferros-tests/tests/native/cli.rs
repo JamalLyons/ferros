@@ -474,7 +474,11 @@ fn help_lists_no_stub_subcommands()
         .lines()
         .filter_map(|line| line.split_whitespace().next())
         .collect();
-    assert_eq!(commands.join(" "), "launch attach tui dap rpc find-logs help", "{help}");
+    assert_eq!(
+        commands.join(" "),
+        "launch attach tui dap rpc find-logs report help",
+        "{help}"
+    );
 }
 
 /// Issue #451: the command loop's controller. A real running debuggee is interrupted from a

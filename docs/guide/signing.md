@@ -53,6 +53,8 @@ The program you debug needs no signature or special build settings. The entitlem
 
 ## Troubleshooting
 
+If you are running an installed `ferros` binary and hit a bug or permission error, run `ferros report` (pass `--target <binary>` to inspect the program you were debugging, or `--json` for machine-readable output). It checks the running binary's signature and debugger entitlement, Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing anything, redacts your home directory as `~`, and prints a prefilled GitHub issue link.
+
 If you have a clone of the repository, run `just doctor` first. It checks the debugger's signature and entitlement, Developer Mode, the macOS authorization rule that controls debugging, your `_developer` group membership, and your toolchains. It needs no sudo and changes nothing, and for each problem it prints the command that fixes it.
 
 ### `task_for_pid` was denied

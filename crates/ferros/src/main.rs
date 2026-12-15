@@ -4,6 +4,7 @@ mod dap;
 mod docs_gen;
 mod platform;
 mod repl;
+mod report;
 mod rpc;
 mod tui;
 
@@ -104,6 +105,25 @@ enum Commands
     },
     /// Print the directory that holds the Ferros log files
     FindLogs,
+    /// Print system and permission diagnostics for bug reports
+    ///
+    /// Collects version, OS, toolchain, code-signature, entitlement, Developer Tools,
+    /// taskport authorization, and SIP facts without using sudo or writing files.
+    /// Home-directory paths are redacted as `~` and no environment variables are printed.
+    /// With `--json`, prints one JSON object (`type: "report"`, `schema: 1`; omits the
+    /// prefilled issue URL).
+    Report
+    {
+        /// Print one JSON object instead of human-readable text
+        #[arg(long)]
+        json: bool,
+        /// Also inspect the target executable you were trying to debug
+        #[arg(long, value_name = "BINARY")]
+        target: Option<PathBuf>,
+        /// Optional stable error code from a failure (for example `permission_denied`)
+        #[arg(value_name = "CODE")]
+        code: Option<String>,
+    },
 }
 
 /// What `ferros rpc` debugs.
@@ -306,16 +326,24 @@ fn choose_ui(command: &mut Commands, terminals: bool, default_ui: Option<config:
             script.tui = script.opens_tui(streams.terminal, terminals, default_ui);
         }
         Commands::Attach { script, .. } => script.tui = script.opens_tui(false, terminals, default_ui),
-        Commands::Tui { .. } | Commands::Rpc { .. } | Commands::Dap { .. } | Commands::FindLogs => {}
+        Commands::Tui { .. }
+        | Commands::Rpc { .. }
+        | Commands::Dap { .. }
+        | Commands::FindLogs
+        | Commands::Report { .. } => {}
     }
 }
 
 fn main() -> ExitCode
 {
+    let cli = Cli::parse();
+    if let Commands::Report { json, target, code } = cli.command {
+        return report::run(json, target.as_deref(), code.as_deref());
+    }
     // The logging session owns the log worker. It lives until `main` returns, so the
     // records written just before exit (the last one is below) reach the file.
     let mut logging = None;
-    let code = run(&mut logging);
+    let code = run(cli, &mut logging);
     info!("ferros exiting");
     code
 }
@@ -351,9 +379,8 @@ fn parse_logging(cli: &Cli, log: &config::Log) -> Result<(Option<LogFilter>, Log
     Ok((level, format, file))
 }
 
-fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
+fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 {
-    let mut cli = Cli::parse();
     // Read once, before any UI opens; its errors and the moved-file notice go to stderr.
     let loaded = config::load_from_env();
     if let Some(report) = loaded.report() {
@@ -365,7 +392,7 @@ fn run(logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
     let wire = match &cli.command {
         Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
         Commands::Rpc { .. } => Some(Framing::JsonRpc),
-        Commands::Tui { .. } | Commands::FindLogs | Commands::Dap { .. } => None,
+        Commands::Tui { .. } | Commands::FindLogs | Commands::Report { .. } | Commands::Dap { .. } => None,
     };
     let json = wire.is_some();
 
@@ -605,7 +632,7 @@ fn session_parts(
                 RpcTarget::Attach { pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
             }
         }
-        Commands::Tui { .. } | Commands::FindLogs | Commands::Dap { .. } => {
+        Commands::Tui { .. } | Commands::FindLogs | Commands::Report { .. } | Commands::Dap { .. } => {
             unreachable!("handled before a session is started")
         }
     }

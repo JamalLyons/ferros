@@ -1537,6 +1537,70 @@ pub trait ferros_core::objfile::UnwindHints: core::marker::Send + core::marker::
 pub fn ferros_core::objfile::UnwindHints::lookup(&self, ferros_core::Address) -> core::option::Option<ferros_core::objfile::FunctionUnwind>
 pub fn ferros_core::objfile::same_build(ferros_core::BuildIdentity, ferros_core::BuildIdentity) -> bool
 pub type ferros_core::objfile::FileIdentityReader = fn(&std::fs::Metadata) -> core::option::Option<ferros_core::objfile::FileIdentity>
+pub mod ferros_core::report
+pub enum ferros_core::report::CheckStatus
+pub ferros_core::report::CheckStatus::Fail
+pub ferros_core::report::CheckStatus::Pass
+pub ferros_core::report::CheckStatus::Unknown
+pub ferros_core::report::CheckStatus::Warn
+impl ferros_core::report::CheckStatus
+pub const fn ferros_core::report::CheckStatus::as_str(self) -> &'static str
+impl core::fmt::Display for ferros_core::report::CheckStatus
+pub fn ferros_core::report::CheckStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::report::DiagnosticReport
+pub ferros_core::report::DiagnosticReport::checks: alloc::vec::Vec<ferros_core::report::ReportCheck>
+pub ferros_core::report::DiagnosticReport::code: core::option::Option<alloc::string::String>
+pub ferros_core::report::DiagnosticReport::code_known: core::option::Option<bool>
+pub ferros_core::report::DiagnosticReport::ferros: ferros_core::report::FerrosInfo
+pub ferros_core::report::DiagnosticReport::logs: core::option::Option<alloc::string::String>
+pub ferros_core::report::DiagnosticReport::system: ferros_core::report::SystemInfo
+pub ferros_core::report::DiagnosticReport::target: core::option::Option<ferros_core::report::TargetInfo>
+pub ferros_core::report::DiagnosticReport::tools: ferros_core::report::ToolsInfo
+impl ferros_core::report::DiagnosticReport
+pub fn ferros_core::report::DiagnosticReport::github_issue_url(&self) -> alloc::string::String
+pub fn ferros_core::report::DiagnosticReport::redact(&mut self, core::option::Option<&std::path::Path>)
+pub fn ferros_core::report::DiagnosticReport::render_body(&self) -> alloc::string::String
+pub fn ferros_core::report::DiagnosticReport::render_text(&self) -> alloc::string::String
+pub struct ferros_core::report::FerrosInfo
+pub ferros_core::report::FerrosInfo::commit: core::option::Option<alloc::string::String>
+pub ferros_core::report::FerrosInfo::profile: alloc::string::String
+pub ferros_core::report::FerrosInfo::version: alloc::string::String
+pub struct ferros_core::report::ReportCheck
+pub ferros_core::report::ReportCheck::detail: alloc::string::String
+pub ferros_core::report::ReportCheck::fix: core::option::Option<alloc::string::String>
+pub ferros_core::report::ReportCheck::id: alloc::string::String
+pub ferros_core::report::ReportCheck::label: alloc::string::String
+pub ferros_core::report::ReportCheck::status: ferros_core::report::CheckStatus
+impl ferros_core::report::ReportCheck
+pub fn ferros_core::report::ReportCheck::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, ferros_core::report::CheckStatus, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ferros_core::report::ReportCheck::with_fix(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub struct ferros_core::report::SystemInfo
+pub ferros_core::report::SystemInfo::arch: alloc::string::String
+pub ferros_core::report::SystemInfo::cpu: core::option::Option<alloc::string::String>
+pub ferros_core::report::SystemInfo::cpus: core::option::Option<u32>
+pub ferros_core::report::SystemInfo::memory_mib: core::option::Option<u64>
+pub ferros_core::report::SystemInfo::os: alloc::string::String
+pub ferros_core::report::SystemInfo::os_build: core::option::Option<alloc::string::String>
+pub ferros_core::report::SystemInfo::os_version: core::option::Option<alloc::string::String>
+pub ferros_core::report::SystemInfo::rosetta: core::option::Option<bool>
+pub struct ferros_core::report::TargetInfo
+pub ferros_core::report::TargetInfo::debug_info: core::option::Option<alloc::string::String>
+pub ferros_core::report::TargetInfo::executable: core::option::Option<bool>
+pub ferros_core::report::TargetInfo::exists: core::option::Option<bool>
+pub ferros_core::report::TargetInfo::hardened_runtime: core::option::Option<bool>
+pub ferros_core::report::TargetInfo::path: alloc::string::String
+pub ferros_core::report::TargetInfo::signature: core::option::Option<alloc::string::String>
+impl ferros_core::report::TargetInfo
+pub fn ferros_core::report::TargetInfo::unknown(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct ferros_core::report::ToolsInfo
+pub ferros_core::report::ToolsInfo::cargo: core::option::Option<alloc::string::String>
+pub ferros_core::report::ToolsInfo::developer_tools: core::option::Option<alloc::string::String>
+pub ferros_core::report::ToolsInfo::rustc: core::option::Option<alloc::string::String>
+pub const ferros_core::report::NEW_ISSUE_URL: &str
+pub const ferros_core::report::REPORT_SCHEMA_VERSION: u32
+pub const ferros_core::report::REPORT_TYPE: &str
+pub fn ferros_core::report::redact_home(&str, core::option::Option<&std::path::Path>) -> alloc::string::String
+pub fn ferros_core::report::redact_path(&std::path::Path, core::option::Option<&std::path::Path>) -> alloc::string::String
 pub mod ferros_core::runtime
 pub mod ferros_core::runtime::mock
 pub struct ferros_core::runtime::mock::MockRuntime
@@ -2761,6 +2825,15 @@ pub fn ferros_core::backend::record::TraceBuildIdentity::from(ferros_core::Build
 impl core::convert::TryFrom<ferros_core::backend::record::TraceBuildIdentity> for ferros_core::BuildIdentity
 pub type ferros_core::BuildIdentity::Error = alloc::string::String
 pub fn ferros_core::BuildIdentity::try_from(ferros_core::backend::record::TraceBuildIdentity) -> core::result::Result<Self, Self::Error>
+pub enum ferros_core::CheckStatus
+pub ferros_core::CheckStatus::Fail
+pub ferros_core::CheckStatus::Pass
+pub ferros_core::CheckStatus::Unknown
+pub ferros_core::CheckStatus::Warn
+impl ferros_core::report::CheckStatus
+pub const fn ferros_core::report::CheckStatus::as_str(self) -> &'static str
+impl core::fmt::Display for ferros_core::report::CheckStatus
+pub fn ferros_core::report::CheckStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::ChildKind
 pub ferros_core::ChildKind::Elements
 pub ferros_core::ChildKind::Entries
@@ -3080,6 +3153,20 @@ pub struct ferros_core::CapturedStream
 pub ferros_core::CapturedStream::probe: core::option::Option<alloc::boxed::Box<dyn ferros_core::backend::StreamProbe>>
 pub ferros_core::CapturedStream::reader: alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>
 pub ferros_core::CapturedStream::spec: ferros_core::StdioSpec
+pub struct ferros_core::DiagnosticReport
+pub ferros_core::DiagnosticReport::checks: alloc::vec::Vec<ferros_core::report::ReportCheck>
+pub ferros_core::DiagnosticReport::code: core::option::Option<alloc::string::String>
+pub ferros_core::DiagnosticReport::code_known: core::option::Option<bool>
+pub ferros_core::DiagnosticReport::ferros: ferros_core::report::FerrosInfo
+pub ferros_core::DiagnosticReport::logs: core::option::Option<alloc::string::String>
+pub ferros_core::DiagnosticReport::system: ferros_core::report::SystemInfo
+pub ferros_core::DiagnosticReport::target: core::option::Option<ferros_core::report::TargetInfo>
+pub ferros_core::DiagnosticReport::tools: ferros_core::report::ToolsInfo
+impl ferros_core::report::DiagnosticReport
+pub fn ferros_core::report::DiagnosticReport::github_issue_url(&self) -> alloc::string::String
+pub fn ferros_core::report::DiagnosticReport::redact(&mut self, core::option::Option<&std::path::Path>)
+pub fn ferros_core::report::DiagnosticReport::render_body(&self) -> alloc::string::String
+pub fn ferros_core::report::DiagnosticReport::render_text(&self) -> alloc::string::String
 #[non_exhaustive] pub struct ferros_core::DisassembledInstruction
 pub ferros_core::DisassembledInstruction::address: ferros_core::Address
 pub ferros_core::DisassembledInstruction::branch_target: core::option::Option<ferros_core::Address>
@@ -3098,6 +3185,10 @@ impl core::convert::From<ferros_core::backend::record::TraceEnvironment> for fer
 pub fn ferros_core::Environment::from(ferros_core::backend::record::TraceEnvironment) -> Self
 impl core::default::Default for ferros_core::Environment
 pub fn ferros_core::Environment::default() -> Self
+pub struct ferros_core::FerrosInfo
+pub ferros_core::FerrosInfo::commit: core::option::Option<alloc::string::String>
+pub ferros_core::FerrosInfo::profile: alloc::string::String
+pub ferros_core::FerrosInfo::version: alloc::string::String
 pub struct ferros_core::FloatingPointState
 pub ferros_core::FloatingPointState::fpcr: core::option::Option<u32>
 pub ferros_core::FloatingPointState::fpsr: core::option::Option<u32>
@@ -3308,6 +3399,15 @@ pub type ferros_core::Registers::Error = alloc::string::String
 pub fn ferros_core::Registers::try_from(ferros_core::backend::record::TraceRegisters) -> core::result::Result<Self, Self::Error>
 impl core::default::Default for ferros_core::Registers
 pub fn ferros_core::Registers::default() -> Self
+pub struct ferros_core::ReportCheck
+pub ferros_core::ReportCheck::detail: alloc::string::String
+pub ferros_core::ReportCheck::fix: core::option::Option<alloc::string::String>
+pub ferros_core::ReportCheck::id: alloc::string::String
+pub ferros_core::ReportCheck::label: alloc::string::String
+pub ferros_core::ReportCheck::status: ferros_core::report::CheckStatus
+impl ferros_core::report::ReportCheck
+pub fn ferros_core::report::ReportCheck::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, ferros_core::report::CheckStatus, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ferros_core::report::ReportCheck::with_fix(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ferros_core::ResumeRequest
 pub ferros_core::ResumeRequest::default_action: ferros_core::ThreadAction
 pub ferros_core::ResumeRequest::signals: alloc::vec::Vec<(ferros_core::ThreadId, i32)>
@@ -3515,6 +3615,24 @@ pub fn ferros_core::SymbolName::fmt(&self, &mut core::fmt::Formatter<'_>) -> cor
 pub struct ferros_core::Symbolication
 pub ferros_core::Symbolication::frames: alloc::vec::Vec<ferros_core::SymbolFrame>
 pub ferros_core::Symbolication::image_id: ferros_core::symbols::ImageId
+pub struct ferros_core::SystemInfo
+pub ferros_core::SystemInfo::arch: alloc::string::String
+pub ferros_core::SystemInfo::cpu: core::option::Option<alloc::string::String>
+pub ferros_core::SystemInfo::cpus: core::option::Option<u32>
+pub ferros_core::SystemInfo::memory_mib: core::option::Option<u64>
+pub ferros_core::SystemInfo::os: alloc::string::String
+pub ferros_core::SystemInfo::os_build: core::option::Option<alloc::string::String>
+pub ferros_core::SystemInfo::os_version: core::option::Option<alloc::string::String>
+pub ferros_core::SystemInfo::rosetta: core::option::Option<bool>
+pub struct ferros_core::TargetInfo
+pub ferros_core::TargetInfo::debug_info: core::option::Option<alloc::string::String>
+pub ferros_core::TargetInfo::executable: core::option::Option<bool>
+pub ferros_core::TargetInfo::exists: core::option::Option<bool>
+pub ferros_core::TargetInfo::hardened_runtime: core::option::Option<bool>
+pub ferros_core::TargetInfo::path: alloc::string::String
+pub ferros_core::TargetInfo::signature: core::option::Option<alloc::string::String>
+impl ferros_core::report::TargetInfo
+pub fn ferros_core::report::TargetInfo::unknown(impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ferros_core::ThreadId(_)
 impl ferros_core::ThreadId
 pub const fn ferros_core::ThreadId::new(u64) -> Self
@@ -3530,6 +3648,10 @@ pub ferros_core::ThreadStopReason::breakpoint: core::option::Option<ferros_core:
 pub ferros_core::ThreadStopReason::event: ferros_core::StopEvent
 pub ferros_core::ThreadStopReason::queued: bool
 pub ferros_core::ThreadStopReason::thread: ferros_core::ThreadId
+pub struct ferros_core::ToolsInfo
+pub ferros_core::ToolsInfo::cargo: core::option::Option<alloc::string::String>
+pub ferros_core::ToolsInfo::developer_tools: core::option::Option<alloc::string::String>
+pub ferros_core::ToolsInfo::rustc: core::option::Option<alloc::string::String>
 pub struct ferros_core::ValueChildren
 pub ferros_core::ValueChildren::count: u64
 pub ferros_core::ValueChildren::handle: ferros_core::ValueHandle
@@ -3588,6 +3710,9 @@ pub fn ferros_core::WatchpointId::fmt(&self, &mut core::fmt::Formatter<'_>) -> c
 pub const ferros_core::DROP_STOP_TIMEOUT: core::time::Duration
 pub const ferros_core::MAX_DISASSEMBLY: usize
 pub const ferros_core::MAX_PAGE: usize
+pub const ferros_core::NEW_ISSUE_URL: &str
+pub const ferros_core::REPORT_SCHEMA_VERSION: u32
+pub const ferros_core::REPORT_TYPE: &str
 pub const ferros_core::SIGKILL: i32
 pub type ferros_core::BackendResult<T> = core::result::Result<T, ferros_core::BackendError>
 pub type ferros_core::Result<T> = core::result::Result<T, ferros_core::error::DebuggerError>

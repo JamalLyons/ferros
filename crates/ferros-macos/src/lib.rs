@@ -239,6 +239,7 @@ pub mod pty;
 pub mod registers;
 #[cfg(not(feature = "test-util"))]
 pub(crate) mod registers;
+pub mod report;
 pub(crate) mod runtime;
 #[cfg(feature = "test-util")]
 pub mod task;

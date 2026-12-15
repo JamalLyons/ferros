@@ -205,6 +205,9 @@
 //! - Values: `Path`, `PathError`, `ValueHandle`, `ValueNode`, `ValueChildren`, `ChildKind`,
 //!   `FormatOptions`, and `MAX_PAGE` (the most children one [`Request::ExpandValue`]
 //!   returns).
+//! - Diagnostics (`ferros report`): `DiagnosticReport`, `FerrosInfo`, `SystemInfo`,
+//!   `ToolsInfo`, `TargetInfo`, `ReportCheck`, `CheckStatus`, `REPORT_TYPE`,
+//!   `REPORT_SCHEMA_VERSION`, `NEW_ISSUE_URL`.
 //!
 //! All of these but `RecordingBackend` (behind `ferros-core`'s `record` feature) are
 //! re-exported here.
@@ -249,14 +252,15 @@ pub use ferros_core::backend::{CaptureEndpoints, CapturedInput, CapturedStream, 
 // embedder needs no direct `ferros_core` import (#651). Kept in step with the "Core types
 // in this API" list above.
 pub use ferros_core::{
-    Address, Architecture, BackendError, BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, ChildKind,
-    CompareOp, DebuggerError, DetachMode, DisassembledInstruction, Environment, FaultKind, FormatOptions, FormattedValue,
-    FrameId, FrameKind, FrameOrigin, FrameRegisters, FunctionSymbol, HitCondition, ImageRole, LaunchSpec, LoadedImage,
-    LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY, MAX_PAGE, MemoryPermissions,
-    MemoryRegion, MemoryRegionId, Path, PathError, ProcessGroup, ProcessId, ProcessOwnership, Registers, ResolvedLocation,
+    Address, Architecture, BackendError, BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, CheckStatus,
+    ChildKind, CompareOp, DebuggerError, DetachMode, DiagnosticReport, DisassembledInstruction, Environment, FaultKind,
+    FerrosInfo, FormatOptions, FormattedValue, FrameId, FrameKind, FrameOrigin, FrameRegisters, FunctionSymbol,
+    HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage,
+    MAX_DISASSEMBLY, MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, Path, PathError,
+    ProcessGroup, ProcessId, ProcessOwnership, REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation,
     Result, Session, SessionState, SourceFile, SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent,
-    SymbolFrame, Symbolication, ThreadId, ValueChildren, ValueCondition, ValueHandle, ValueNode, WatchAccess, Watchpoint,
-    WatchpointHit, WatchpointId,
+    SymbolFrame, Symbolication, SystemInfo, TargetInfo, ThreadId, ToolsInfo, ValueChildren, ValueCondition, ValueHandle,
+    ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

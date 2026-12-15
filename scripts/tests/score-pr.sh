@@ -111,6 +111,18 @@ expect check-other-sha R2 review
 score "Closes #1. just check passed on \`$(printf %.7s "$head")\`."
 expect check-head-sha R2 pass
 
+# --- #1017: 8-char and full SHA, and the SHA not only after "at"/"on" ----------
+score "Closes #1. \`just check\` passed on $(printf %.8s "$head")."
+expect check-8char R2 pass
+score "Closes #1. On commit $head, \`just check\` passed."
+expect check-full-sha R2 pass
+score "Closes #1. just check-boundary passed at $(printf %.7s "$head")."
+expect check-boundary-not-check R2 review
+
+# --- #1017: "without the fix it failed" is failing-before evidence -------------
+score "Closes #1. Without the fix it failed 3/3 at idle; with the fix it passed 5/5."
+expect without-the-fix R6 pass
+
 # --- A failing CI job beats a local-check claim (#625) -----------------------------
 checks macos:SUCCESS integration-macos:FAILURE
 score "Closes #1. just check passed at $(printf %.7s "$head")." "" "$work/checks.json"

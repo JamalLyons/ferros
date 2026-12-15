@@ -116,10 +116,30 @@ emit() {
 }
 
 short=$(printf %.7s "$head")
-# Evidence of a local `just check` on this exact head.
+# Evidence of a local `just check` on this exact head: the same sentence names
+# `just check` (not `just check-boundary`) and this head's short or full SHA.
+# Backticks are ignored, so "`just check` passed on e6281c87" counts. A SHA in
+# a later sentence does not.
 local_check=0
-# "just check passed at abc1234": the SHA follows "at" or "on" in the same sentence.
-if grep -qiE "just check([^-a-z_.][^.]*)?[[:space:]](at|on)[[:space:]]+[\`]?$short" "$body"; then local_check=1; fi
+tr '[:upper:]' '[:lower:]' <"$body" | tr -d '`' >"$work/body.lc"
+if awk -v short="$(printf '%s' "$short" | tr '[:upper:]' '[:lower:]')" \
+    -v full="$(printf '%s' "$head" | tr '[:upper:]' '[:lower:]')" '
+    function cites(s,    rest, p, c) {
+        rest = s
+        while (1) {
+            p = index(rest, "just check")
+            if (!p) return 0
+            c = substr(rest, p + 10, 1)
+            if (c == "" || c !~ /[-a-z_.]/) return index(s, short) || index(s, full)
+            rest = substr(rest, p + 10)
+        }
+    }
+    {
+        n = split($0, parts, ".")
+        for (i = 1; i <= n; i++) if (cites(parts[i])) found = 1
+    }
+    END { exit found ? 0 : 1 }
+' "$work/body.lc"; then local_check=1; fi
 
 # CI conclusion of one job on the head: SUCCESS, FAILURE, PENDING or empty.
 ci() {
@@ -272,13 +292,14 @@ fi
 tests=$(grep -E '^crates/ferros-tests/|/tests/|tests\.rs$' "$work/files" || true)
 # Failing-before evidence in the body: the non-blank lines under a "Failing
 # before" heading (an empty template section is not evidence), else a line that
-# says a test fails before or without the change, or names a just mutants run.
+# says a test fails before or without the change (either order: "fails
+# without" or "without the fix it failed"), or names a just mutants run.
 awk '
     /^#+[ \t]*Fail(s|ed|ing)?[ \t]+(before|without)/ { on = 1; next }
     /^#/ { on = 0 }
     on && NF { print }
 ' "$body" >"$work/r6.ev"
-[ -s "$work/r6.ev" ] || grep -iE '(^|[^#])fail(s|ed|ing)?[[:space:]]+(before|without)|just mutants' "$body" | grep -v '^#' >"$work/r6.ev" || true
+[ -s "$work/r6.ev" ] || grep -iE 'just mutants|fail(s|ed|ing)?([^[:alpha:]][^.]{0,80})?(before|without)|(before|without)([^.]{0,80})fail(s|ed|ing)?([^[:alpha:]]|$)' "$body" | grep -v '^#' >"$work/r6.ev" || true
 if [ -z "$engine" ] && [ -z "$tests" ]; then
     emit R6 "Fail-then-pass evidence" na "no engine or test change"
 elif [ "$mutants" = 1 ]; then

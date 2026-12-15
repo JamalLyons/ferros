@@ -36,6 +36,11 @@ impl HandlerReturn
     {
         self.address
     }
+
+    pub(super) fn matches(&self, thread: ThreadId, address: Address) -> bool
+    {
+        self.thread == thread && self.address == address
+    }
 }
 
 /// The next move after a stop of a pending handler return's exit traps.
@@ -492,6 +497,9 @@ impl Session
         self.handler_return = None;
         loop {
             if let Some(event) = self.pending_event()? {
+                if self.swallow_queued_breakpoint(&event)? {
+                    continue;
+                }
                 tracing::debug!(?event, "retaining a queued stop instead of stepping");
                 self.deferred = Some(event);
                 return self.enter_running();
@@ -500,10 +508,14 @@ impl Session
             self.retry_handler_cleanup()?;
             match self.step_thread(thread) {
                 // A stop arrived after the drain and nothing ran: report it, or step again
-                // if it was one `pending_event` drops. If none comes in time the target
-                // died: the session runs, and a later `wait` takes its terminal event.
+                // if it was one `pending_event` drops or a swallowed breakpoint. If none
+                // comes in time the target died: the session runs, and a later `wait`
+                // takes its terminal event.
                 Err(error) if is_stop_pending(&error) => match self.refusal()? {
                     Refusal::Stop(event) => {
+                        if self.swallow_queued_breakpoint(&event)? {
+                            continue;
+                        }
                         self.deferred = Some(event);
                         return self.enter_running();
                     }

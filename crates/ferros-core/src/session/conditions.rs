@@ -22,6 +22,7 @@
 use super::breakpoints::HitCondition;
 use super::breakpoints::LogicalBreakpointId;
 use super::{Session, SessionState, frames};
+use crate::backend::StopEvent;
 use crate::error::Result;
 use crate::types::{Address, ThreadId};
 use crate::values::condition::LogPiece;
@@ -91,6 +92,12 @@ impl Session
     /// [`Session::breakpoint_hit`].
     pub(super) fn swallow_breakpoint_hit(&mut self, thread: ThreadId, address: Address) -> bool
     {
+        // A queued stop judged when a step started and then deferred comes back through
+        // `wait` at the same `stop_generation`: keep the earlier stop verdict without
+        // re-evaluating conditions or logging a co-located logpoint twice.
+        if self.judged_hit(thread, address).0.is_some() {
+            return false;
+        }
         if self.panic_trap_enabled_at(address) {
             return false;
         }
@@ -125,6 +132,42 @@ impl Session
         self.breakpoints.record_hit(address);
         self.record_logical_hit(address);
         true
+    }
+
+    /// Judge a queued breakpoint stop when starting or continuing a step: if it is purely
+    /// an internal image-load hook or a conditional breakpoint / logpoint whose conditions
+    /// do not stop, consume it (counting the hit and queueing any logpoint message) and
+    /// return `Ok(true)` so the step proceeds instead of deferring a stop that `wait`
+    /// would auto-resume without a step plan (#926).
+    ///
+    /// The thread stays suspended at the trap address until a later continue or step lets
+    /// it run, which steps it over the trap via `start_continue` / `step_thread`.
+    pub(super) fn swallow_queued_breakpoint(&mut self, event: &StopEvent) -> Result<bool>
+    {
+        let StopEvent::Breakpoint { thread, pc } = *event else {
+            return Ok(false);
+        };
+        let address = self.arch()?.pc_after_trap(pc);
+        if self
+            .handler_return
+            .as_ref()
+            .is_some_and(|pending| pending.matches(thread, address))
+        {
+            return Ok(false);
+        }
+        if self.swallow_image_load_hit(thread, address) || self.swallow_breakpoint_hit(thread, address) {
+            tracing::debug!(
+                thread = thread.raw(),
+                %address,
+                "swallowed a queued breakpoint stop instead of deferring a step"
+            );
+            if !self.threads.contains(&thread) {
+                let threads = self.backend.threads()?;
+                self.update_threads(threads);
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// The breakpoint the judgement of the last stop chose, and why its condition could

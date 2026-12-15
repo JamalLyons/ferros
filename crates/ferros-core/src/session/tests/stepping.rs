@@ -833,3 +833,139 @@ fn hit_condition_zero_modulo_is_rejected()
         Err(DebuggerError::InvalidArgument(_))
     ));
 }
+
+#[test]
+fn line_step_and_step_instruction_swallow_queued_false_condition_peer_breakpoint()
+{
+    for mode in ["step_into", "step_over", "step_instruction"] {
+        let mock = process();
+        let mut session = launched(&mock);
+        let bp = session
+            .set_breakpoint_with_condition(BreakpointLocation::Address(Address::new(BP)), Some(HitCondition::Equal(1)))
+            .expect("set conditional bp");
+
+        // T1 hits BP (hit 1 == 1 -> stops) while T2 simultaneously has a queued stop at
+        // the same BP (hit 2 != 1 -> false condition).
+        mock.script_simultaneous([
+            MockStop::new(StopEvent::Breakpoint {
+                thread: T1,
+                pc: Address::new(BP),
+            })
+            .set_pc(T1, Address::new(BP))
+            .set_pc(T2, Address::new(BP)),
+            MockStop::new(StopEvent::Breakpoint {
+                thread: T2,
+                pc: Address::new(BP),
+            }),
+        ]);
+
+        session.resume().expect("resume");
+        assert_eq!(
+            session.wait(None).expect("wait"),
+            Some(StopEvent::Breakpoint {
+                thread: T1,
+                pc: Address::new(BP),
+            }),
+            "{mode}: T1 should stop on hit 1"
+        );
+        assert_eq!(session.breakpoints().iter().find(|b| b.id == bp).unwrap().hit_count, 1);
+
+        // Stepping T1 must swallow T2's queued false-condition hit and step T1 instead
+        // of deferring T2's hit and auto-resuming all threads to exit (#926).
+        step(&mock, T1, BP + 4, ResumeRequest::step(T1));
+        match mode {
+            "step_into" => session.step_into().expect("step_into"),
+            "step_over" => session.step_over().expect("step_over"),
+            "step_instruction" => session.step_instruction(T1).expect("step_instruction"),
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            session.wait(None).expect("wait step"),
+            Some(StopEvent::SingleStep { thread: T1 }),
+            "{mode}: expected T1 to complete its step"
+        );
+        assert_eq!(
+            session.breakpoints().iter().find(|b| b.id == bp).unwrap().hit_count,
+            2,
+            "{mode}: T2's swallowed queued hit must be counted"
+        );
+        assert_eq!(peek(&mock, BP), TRAP);
+
+        // Resuming later steps T2 over the trap cleanly and continues to exit without
+        // counting another hit.
+        step(&mock, T2, BP + 4, ResumeRequest::step(T2));
+        mock.script(MockStop::new(StopEvent::Exited { code: 0 }).expect_resume(ResumeRequest::continue_all()));
+        session.resume().expect("resume to exit");
+        assert_eq!(session.wait(None).expect("wait exit"), Some(StopEvent::Exited { code: 0 }));
+    }
+}
+
+#[test]
+fn line_step_swallows_false_condition_then_defers_matching_queued_hit_once()
+{
+    let mock = process();
+    let mut session = launched(&mock);
+    let bp1 = session
+        .set_breakpoint_with_condition(BreakpointLocation::Address(Address::new(BP)), Some(HitCondition::Equal(1)))
+        .expect("set conditional bp1");
+    let bp2 = session
+        .set_breakpoint(BreakpointLocation::Address(Address::new(BP2)))
+        .expect("set unconditional bp2");
+    let log_bp = session
+        .set_breakpoint(BreakpointLocation::Address(Address::new(BP2)))
+        .expect("set co-located logpoint");
+    session
+        .set_breakpoint_log_message(
+            log_bp,
+            Some(crate::values::LogMessage::parse("hit bp2").expect("log message")),
+        )
+        .expect("set log message");
+
+    // T1 stops on BP (hit 1 == 1), while T2 has a queued false-condition hit on BP
+    // (hit 2 != 1) followed by a matching hit on BP2 (co-located with a logpoint).
+    mock.script_simultaneous([
+        MockStop::new(StopEvent::Breakpoint {
+            thread: T1,
+            pc: Address::new(BP),
+        })
+        .set_pc(T1, Address::new(BP))
+        .set_pc(T2, Address::new(BP2)),
+        MockStop::new(StopEvent::Breakpoint {
+            thread: T2,
+            pc: Address::new(BP),
+        }),
+        MockStop::new(StopEvent::Breakpoint {
+            thread: T2,
+            pc: Address::new(BP2),
+        }),
+    ]);
+
+    session.resume().expect("resume");
+    assert_eq!(
+        session.wait(None).expect("wait T1"),
+        Some(StopEvent::Breakpoint {
+            thread: T1,
+            pc: Address::new(BP),
+        })
+    );
+
+    let _ = mock.take_calls();
+    session.step_into().expect("step_into defers BP2");
+    assert_eq!(
+        session.wait(None).expect("wait deferred BP2"),
+        Some(StopEvent::Breakpoint {
+            thread: T2,
+            pc: Address::new(BP2),
+        })
+    );
+    assert!(
+        !mock.calls().iter().any(|call| matches!(call, MockCall::Resume(_))),
+        "step_into must not resume the target when a matching queued hit remains"
+    );
+    let list = session.breakpoints();
+    assert_eq!(list.iter().find(|b| b.id == bp1).unwrap().hit_count, 2);
+    assert_eq!(list.iter().find(|b| b.id == bp2).unwrap().hit_count, 1);
+    let logs = session.take_logpoint_messages();
+    assert_eq!(logs.len(), 1, "co-located logpoint must fire once, not twice: {logs:?}");
+    assert_eq!(logs[0].text, "hit bp2");
+}

@@ -254,7 +254,7 @@ Build an out-of-tree program (a fresh `cargo new` outside the repository, depend
 | S8 | Controller drop cleans up | AGENTS.md "Key interfaces" (`Controller` drop kills a launch) | drop the controller mid-session | `pgrep -fl dx-demo` prints nothing afterwards | | |
 | S9 | Leftover processes | AGENTS.md | after S1-S8 | `pgrep -fl dx-demo` prints nothing | | |
 
-## 10. Terminal UI (epic #803 C4, C12; epic #845 C1-C7, C9)
+## 10. Terminal UI (epic #803 C4, C12; epic #845 C1-C7, C9; epic #864 C1-C6)
 
 Follow only [tui.mdx](../../docs/guide/tui.mdx) (`docs/guide/tui.mdx`) and the CLI reference it links; a key or behaviour that page does not describe is a finding. Run every U check first in one terminal (Ghostty or Terminal.app), then the matrix in the rest. Epic [#803](https://github.com/JamalLyons/ferros/issues/803) criteria: C4 workflows U1-U8 end to end, C12 this walkthrough on the terminal matrix plus owner sign-off, which unblocks the Homebrew tap (#756). The workflows are U1-U8 of [docs/design/tui.md](../../docs/design/tui.md) section 1.
 
@@ -291,6 +291,18 @@ U11-U20 cover the second release's features (epic #845 C1-C7). `C` is a config f
 | U18 | Config file (#845 C5) | tui.mdx "Config file", "Commands" (`:config`) | `C` with `[tui] layout = "compact"`, `mouse = false`, `[tui.keys] step_over = ["N", "F10"]`, `continue = "Ctrl-G"`, `[tui.theme] error = "light_red"`, `current_line = "blue"`; `XDG_CONFIG_HOME=… T`; `Ctrl-G`, `N`, `n`; `:config path`; a conflicting `C` (`step_over = "j"`) then `:config reload`; a fixed `C` and `:config reload`; a broken `C` (`[tui] bogus = 1`) at start; a relative `XDG_CONFIG_HOME` | Compact layout, mouse off, `Ctrl-G` continues, `N` steps, `n` does nothing; hints show the rebound keys; current line blue, errors light red; `:config path` names the file; the conflict is an error naming both and changes nothing; the fixed file applies; a broken file at start leaves the defaults, keeps the first error on the message line and prints every error to stderr after quitting; a relative `XDG_CONFIG_HOME` is ignored (`~/.config/ferros/tui.toml`) | | |
 | U19 | Open file / go to function (#845 C6) | tui.mdx "Keys" "Breakpoints" (`o`) | `T`; at the entry stop `o`, type `describe`, `Enter`, `b`, `c` | `dx_demo::describe  src/main.rs:79` first; `Enter` shows it in Source with the cursor on it; `b` adds `breakpoint 1 at line 79`; `c` stops in `describe` | | |
 | U20 | Program output colors (#845 C7) | tui.mdx "Program output and stdin", "Commands" (`:output colors`) | `T -- --ansi`, `c`, `6`, `z`; `:output colors off`; `NO_COLOR=1 T -- --ansi` | `red green blue bright-magenta` in their colors, `bold dim italic underline` styled; RGB, 256-color, background and blink dropped; clear, title, link and bell stripped (no screen change); `10%\r50%\r100%` shows `100%`; stderr marked `!`; `off` shows it plain; `NO_COLOR` keeps the styles only | | |
+
+#### Third release (epic [#864](https://github.com/JamalLyons/ferros/issues/864))
+
+U21-U25 cover the third release (epic #864 C1-C5). Run them with the throwaway `XDG_CONFIG_HOME` of U18, so `ferros tui`'s `recent.json` lands there too.
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| U21 | Disassembly (#864 C1) | tui.mdx "Disassembly", "Pane keys" (Source `D`); cli.md `disassemble` | `T`: at the entry stop `i`, `j` to a later instruction, `b`, `c`; `:break dx_demo::main`, `c`, `D`, `i`, `D`; `:dis pc 4` | The entry stop (`_dyld_start`) shows its instructions in Source with `(disassembly)` in the title and `▶` on the pc; `i` moves `▶` one instruction (`step`); `b` says `breakpoint N at 0x…`, `●` in the gutter, `c` stops there; `D` in `main` lists it from `+0` with `main.rs:<L:MAIN>` on the bottom border, `D` again shows the source | | |
+| U22 | Interactive stdin (#864 C2) | tui.mdx "Program output and stdin" (`--stdin tty`), "Pane keys" (Output `Enter`) | `T --stdin tty -- --echo`, `c`, `6`, `Enter`, type a line, `Enter`; `Esc`, `:break main.rs:<L:ECHO>`, `6`, `Enter`, type `abx` `Backspace` `c` `Enter`; `Esc`, `c`; `Ctrl-D` on an empty line; `ferros launch --no-tui --stdin tty $BIN` | `echo stdin tty=true`; border `INPUT (Esc leaves)`; the typed line echoed and `echo 1: <line>`; the program reads `abc` and stops at `BP-ECHO`; `Ctrl-D` ends it (`echo done`, exit 0); without the TUI: `--stdin tty needs --tui`, exit 1 | | |
+| U23 | `ferros tui` (#864 C3) | tui.mdx "Pick a target: `ferros tui`" | `ferros tui`: `Program` `tools/dx-walk` `Tab`, `demo/target/debug/dx-d` `Tab`, `Enter`, `Env` `DXW=1`, `Enter`, `q`; `ferros tui` again from another directory, `Down` to Recent, `Enter`; `ferros tui`, `F2`, filter `dx-demo` (a `--loop 120` running), `Enter`, `c`, `:break main.rs:<L:TICK>`, `q`, `y`; `F2`, filter a system process, `Enter`; `ferros tui -c 'break dx_demo::describe' -c continue`, launch | `Tab` completes (a completion list for several matches); the launch opens the debugging screen; Recent lists it and relaunches it from any directory; Attach lists dx-demo first, attaches (`attached`), stops at `BP-TICK`, detaches leaving it running; a protected process says why (`system protected`) and the dialog stays; `-c` lines run after the dialog's launch (`breakpoint 1` in `describe`) | | |
+| U24 | Watchpoints (#864 C4) | tui.mdx "Pane keys" (Variables `W`, Breakpoints `x`), "Breakpoint marks" (`◉`); breakpoints.mdx "Watchpoints" | `T -c 'break main.rs:<L:COUNTER>-1' -c continue`; `2`, `W` on `counter`, `c`; `5`, `x` on the watchpoint; again: `W` on `numbers`, `mode`, then on four scalars and a fifth | `watchpoint 1: counter (8 bytes, write)`; the stop's status bar `watchpoint 1: counter 0 -> 2`; Breakpoints row `◉ 1 counter write u64 1`; `x`: `watchpoint 1 deleted`; a value over 8 bytes refused with its size; the fifth: `all 4 hardware watchpoint slots are in use` | | |
+| U25 | Step into a closure through std (#864 C5) | stepping.mdx "The step filter"; tui.mdx "Known limits" | `T -c 'break main.rs:<L:CLOSURE-CALL>+2' -c continue`; `s`; `n`, `n` | `s` stops at `BP-CLOSURE-BODY` in `dx_demo::main::{closure#1}` with `v` = `1`; stepping on returns to the next call of the closure or to `main` | | |
 
 ### Terminal matrix
 
@@ -331,6 +343,7 @@ Run the M checks in each column: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, 
 |---|---|---|---|---|---|---|
 | T1 | Owner sign-off | epic #803 C12 | the filled run file `results/<date>-tui.md` posted on #803 | Owner signs off on the epic; every failure has an issue; unblocks #756 | | |
 | T2 | Owner sign-off of the second release | epic #845 C9 | the filled run file posted on #845 | Owner signs off on #863; every failure has an issue blocking it | | |
+| T3 | Owner sign-off of the third release | epic #864 C6 | the filled run file posted on #877 | Owner signs off on #877; every failure has an issue blocking it | | |
 
 ## Coverage map
 
@@ -368,3 +381,9 @@ Every epic criterion and Phase 3.5 feature, and the checks that cover it.
 | #845 C6 open file / go to function | U19, M12 |
 | #845 C7 program output colors | U20, M13 |
 | #845 C9 walkthrough of the second release | U1-U20, M1-M14 per terminal, T2 |
+| #864 C1 disassembly | U21 |
+| #864 C2 interactive stdin | U22 |
+| #864 C3 `ferros tui` launcher and process picker | U23 |
+| #864 C4 watchpoints | U24 |
+| #864 C5 step through std into user closures | U25 |
+| #864 C6 walkthrough of the third release | U1-U25, T3 |

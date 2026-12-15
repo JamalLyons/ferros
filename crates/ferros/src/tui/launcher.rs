@@ -28,7 +28,7 @@ mod tests;
 
 use std::cell::Cell;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -246,19 +246,33 @@ impl LauncherState
         self.refilter_processes();
     }
 
-    /// Record a successful launch in the recent list.
+    /// Record a successful launch in the recent list. A relative `Program` or `Cwd` is stored
+    /// joined to ferros's working directory, so the entry still launches from another one.
     pub fn record_launch(&mut self)
     {
         let program = self.program.text.trim();
         if program.is_empty() {
             return;
         }
+        let program = self.anchored(program);
+        let cwd = self.anchored(self.cwd.text.trim());
         self.recent.record(RecentEntry {
-            program: program.to_owned(),
+            program,
             args: self.args.text.trim().to_owned(),
-            cwd: self.cwd.text.trim().to_owned(),
+            cwd,
             env: self.env.text.trim().to_owned(),
         });
+    }
+
+    /// `raw` joined to the working directory when it is a relative path; empty, absolute and
+    /// `~` paths unchanged.
+    fn anchored(&self, raw: &str) -> String
+    {
+        if raw.is_empty() || raw.starts_with('~') || Path::new(raw).is_absolute() {
+            return raw.to_owned();
+        }
+        let relative = raw.strip_prefix("./").unwrap_or(raw);
+        self.work_dir.join(relative).to_string_lossy().into_owned()
     }
 
     /// Handle one crossterm event.

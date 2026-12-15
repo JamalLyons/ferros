@@ -42,7 +42,7 @@ ferros tui
 ferros tui -c 'break my_app::main' -c continue
 ```
 
-**Launch** has four fields: `Program` (the binary), `Args` (split as a shell splits words, so quotes group), `Cwd` (the working directory; empty means ferros's own) and `Env` (`KEY=VALUE` words). `~` at the start of `Program` or `Cwd` is your home directory. Below them, **Recent** lists the last 20 launches that started, newest first, kept in `recent.json` next to the [config file](#config-file).
+**Launch** has four fields: `Program` (the binary), `Args` (split as a shell splits words, so quotes group), `Cwd` (the working directory; empty means ferros's own) and `Env` (`KEY=VALUE` words). `~` at the start of `Program` or `Cwd` is your home directory. Below them, **Recent** lists the last 20 launches that started, newest first, kept in `recent.json` next to the [config file](#config-file); a relative `Program` or `Cwd` is kept joined to the directory ferros started in, so the entry launches from anywhere.
 
 | Key | Action |
 | --- | --- |
@@ -352,7 +352,7 @@ On launch the TUI always captures the program's stdout and stderr, so nothing th
 
 The launched program's stdin is `/dev/null`, or the file given with `--stdin FILE`. It cannot read the terminal while the TUI owns it, so `--terminal` is rejected with `--tui` and opens the line REPL without it.
 
-With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its stdin, stdout and stderr are that terminal (`isatty` is true), and everything it writes shows in the Output pane as stdout. Focus Output (`6`) and press `Enter` to type to it: the border shows `INPUT (Esc leaves)`, and every key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` goes to the program as a terminal sends it (`Enter` ends the line, `Backspace` erases, `Ctrl-D` is end of file). The terminal echoes what you type, so it shows in the pane. `Esc` leaves input mode and gives the keys back to the TUI. You can type while the program runs or while it is stopped; it reads the input when it next runs. `--stdin tty` needs `--tui`. The terminal is also the program's controlling terminal, so `/dev/tty` opens in the program.
+With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its stdin, stdout and stderr are that terminal (`isatty` is true), and everything it writes shows in the Output pane as stdout. Focus Output (`6`) and press `Enter` to type to it: the border shows `INPUT (Esc leaves)`, and every key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` goes to the program as a terminal sends it (`Enter` ends the line, `Backspace` erases, `Ctrl-D` is end of file). The terminal echoes what you type, so it shows in the pane. `Esc` leaves input mode and gives the keys back to the TUI; so does the program's exit. You can type while the program runs or while it is stopped; it reads the input when it next runs. `--stdin tty` needs `--tui`. The terminal is also the program's controlling terminal, so `/dev/tty` opens in the program.
 
 ## Errors, exits and suspend
 

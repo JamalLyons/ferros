@@ -480,8 +480,8 @@ mod tests
             for (offset, value) in [
                 (0, 0x0100_000c),
                 (4, if index == 0 { 0 } else { 2 }),
-                (8, offsets[index] as u32),
-                (12, data.len() as u32),
+                (8, u32::try_from(offsets[index]).expect("small offset")),
+                (12, u32::try_from(data.len()).expect("small image")),
                 (16, 3),
             ] {
                 fat[header + offset..header + offset + 4].copy_from_slice(&value.to_be_bytes());
@@ -517,7 +517,12 @@ mod tests
         fat[4..8].copy_from_slice(&2_u32.to_be_bytes());
         let entries = [
             (0x0100_0007, 3, 0x7fff_0000, 0x1000),
-            (0x0100_000c, 0, offset as u32, matching.len() as u32),
+            (
+                0x0100_000c,
+                0,
+                u32::try_from(offset).expect("small offset"),
+                u32::try_from(matching.len()).expect("small image"),
+            ),
         ];
         for (index, (cpu_type, cpu_subtype, start, size)) in entries.into_iter().enumerate() {
             let header = 8 + index * 20;

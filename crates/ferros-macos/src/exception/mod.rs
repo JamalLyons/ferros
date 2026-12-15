@@ -159,8 +159,7 @@ use mach2::message::{
     MACH_MSG_SUCCESS, MACH_MSG_TIMEOUT_NONE, MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_MSGH_BITS,
     MACH_MSGH_BITS_COMPLEX, MACH_RCV_INVALID_NAME, MACH_RCV_MSG, MACH_RCV_PORT_DIED, MACH_RCV_TIMEOUT,
     MACH_SEND_INVALID_DEST, MACH_SEND_MSG, MACH_SEND_TIMED_OUT, MACH_SEND_TIMEOUT, mach_msg, mach_msg_body_t,
-    mach_msg_destroy, mach_msg_header_t, mach_msg_port_descriptor_t, mach_msg_return_t, mach_msg_size_t,
-    mach_msg_type_number_t,
+    mach_msg_destroy, mach_msg_header_t, mach_msg_port_descriptor_t, mach_msg_return_t, mach_msg_type_number_t,
 };
 #[cfg(target_os = "macos")]
 use mach2::ndr::NDR_record;

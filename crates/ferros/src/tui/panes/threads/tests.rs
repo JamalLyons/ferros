@@ -463,3 +463,13 @@ fn the_drivers_snapshot_names_threads_and_marks_both_threads_of_a_simultaneous_s
     assert!(!row(&shown, &format!("tid {main}")).contains("bp"), "{shown}");
     drop(driver);
 }
+
+#[test]
+fn non_ascii_names_split_at_their_double_colons()
+{
+    use super::short_name;
+    assert_eq!(short_name("app::Wörk::ü"), "Wörk::ü");
+    assert_eq!(short_name("日本::Τύπος::é"), "é");
+    assert_eq!(short_name("é"), "é");
+    assert_eq!(short_name("ü::<日 as é::T>::f"), "<日 as é::T>::f");
+}

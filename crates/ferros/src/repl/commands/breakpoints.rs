@@ -63,6 +63,14 @@ struct Clauses<'a>
 
 const CLAUSE_WORDS: [&str; 3] = ["hits", "if", "log"];
 
+/// The first whitespace-separated word of `text` and the trimmed rest (empty when there is
+/// none).
+fn first_word(text: &str) -> (&str, &str)
+{
+    text.split_once(char::is_whitespace)
+        .map_or((text, ""), |(word, rest)| (word, rest.trim()))
+}
+
 /// Split `text` at its clause keywords: a whole word `hits`, `if` or `log` outside quotes,
 /// preceded by whitespace. Returns the text before the first keyword and the clauses.
 fn split_clauses(text: &str) -> Result<(&str, Clauses<'_>), CommandError>
@@ -91,16 +99,18 @@ fn split_clauses(text: &str) -> Result<(&str, Clauses<'_>), CommandError>
         }
         for word in CLAUSE_WORDS {
             let end = index + word.len();
-            if text[index..].starts_with(word) && (end == bytes.len() || bytes[end].is_ascii_whitespace()) {
+            if bytes[index..].starts_with(word.as_bytes()) && (end == bytes.len() || bytes[end].is_ascii_whitespace()) {
                 marks.push((index, word));
             }
         }
     }
-    let head = marks.first().map_or(text, |&(index, _)| &text[..index]).trim();
+    // Every mark follows an ASCII whitespace byte and starts an ASCII word, so each index
+    // and each index past its word is a char boundary; `get` keeps that from panicking.
+    let head = marks.first().map_or(text, |&(index, _)| text.get(..index).unwrap_or(text)).trim();
     let mut clauses = Clauses::default();
     for (position, &(index, word)) in marks.iter().enumerate() {
         let end = marks.get(position + 1).map_or(text.len(), |&(next, _)| next);
-        let body = text[index + word.len()..end].trim();
+        let body = text.get(index + word.len()..end).unwrap_or_default().trim();
         let slot = match word {
             "hits" => &mut clauses.hits,
             "if" => &mut clauses.condition,
@@ -378,15 +388,10 @@ impl ReplCommand for Condition
         if args.is_empty() {
             return Err(CommandError::invalid(CONDITION_USAGE));
         }
-        let (id_text, rest) = match args.find(char::is_whitespace) {
-            Some(idx) => (&args[..idx], args[idx..].trim()),
-            None => (args, ""),
-        };
+        let (id_text, rest) = first_word(args);
         let id = LogicalBreakpointId::new(parse_number(id_text)?);
-        let (word, body) = match rest.find(char::is_whitespace) {
-            Some(idx) => (&rest[..idx], rest[idx..].trim()),
-            None => (rest, ""),
-        };
+        let (word, body) = first_word(rest);
+
         let controller = ctx.controller();
         let breakpoint = match (word, body) {
             ("" | "none", "") | ("clear", "" | "hit" | "hits") => controller.set_breakpoint_hit_condition(id, None)?,
@@ -535,7 +540,42 @@ mod tests
     use super::*;
 
     #[test]
+    fn clauses_split_around_non_ascii_text()
+    {
+        let (head, clauses) = split_clauses("café.rs:3 if name == \"naïve ü\" log é {x} hits 2").unwrap();
+        assert_eq!(head, "café.rs:3");
+        assert_eq!(clauses.condition, Some("name == \"naïve ü\""));
+        assert_eq!(clauses.log, Some("é {x}"));
+        assert_eq!(clauses.hits, Some("2"));
+        // A keyword-like word after a multi-byte char without whitespace is not a clause.
+        let (head, clauses) = split_clauses("éif\u{3000}if x").unwrap();
+        assert_eq!(head, "éif\u{3000}if x");
+        assert_eq!(clauses.condition, None);
+    }
+
+    #[test]
+    fn break_args_parse_with_non_ascii_locations_and_conditions()
+    {
+        let args = parse_break_args("café.rs:3 if s == \"日本\" hits >= 2 log é {s}").unwrap();
+        assert!(args.condition.is_some());
+        assert!(args.hit_condition.is_some());
+        assert!(args.log_message.is_some());
+        assert!(parse_break_args("日本::é").is_ok());
+        assert!(parse_break_args("é if").is_err());
+    }
+
+    #[test]
+    fn first_word_splits_non_ascii()
+
+    {
+        assert_eq!(first_word("1\u{3000}if  é == 1"), ("1", "if  é == 1"));
+        assert_eq!(first_word("é"), ("é", ""));
+        assert_eq!(first_word("if\té"), ("if", "é"));
+    }
+
+    #[test]
     fn locations_parse()
+
     {
         assert_eq!(
             parse_location("*0x10"),

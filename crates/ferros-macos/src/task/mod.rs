@@ -263,7 +263,7 @@ fn process_cpu_type(pid: ProcessId) -> BackendResult<u32>
     // result (CPU type followed by CPU subtype). libc does not expose either.
     const PROC_PIDARCHINFO: c_int = 19;
     let mut info = [0_u32; 2];
-    let size = std::mem::size_of_val(&info) as c_int;
+    let size = crate::conv::size_of_c_int::<[u32; 2]>();
     // SAFETY: `info` is aligned for both native 32-bit words and writable for `size` bytes.
     let written = unsafe { libc::proc_pidinfo(pid.raw() as c_int, PROC_PIDARCHINFO, 0, info.as_mut_ptr().cast(), size) };
     if written == size {
@@ -461,6 +461,25 @@ pub struct MacOSBackend
     last_step: Option<(thread_act_t, u64)>,
     /// The request of the last resume, started again past a repeated step.
     last_resume: Option<ResumeRequest>,
+}
+
+/// Reports the target's identity and contract state; leaves out the memory cache,
+/// channels, and thread handles.
+impl std::fmt::Debug for MacOSBackend
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("MacOSBackend")
+            .field("task", &self.task)
+            .field("pid", &self.pid)
+            .field("architecture", &self.architecture)
+            .field("state", &self.state)
+            .field("launched", &self.launched)
+            .field("traced", &self.traced)
+            .field("threads", &self.threads.len())
+            .field("memory_cache", &self.memory_cache)
+            .finish_non_exhaustive()
+    }
 }
 
 impl MacOSBackend

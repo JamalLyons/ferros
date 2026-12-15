@@ -712,10 +712,9 @@ fn strip_sgr(text: &str) -> String
 {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find('\x1b') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        rest = rest.find('m').map_or("", |end| &rest[end + 1..]);
+    while let Some((plain, escape)) = rest.split_once('\x1b') {
+        out.push_str(plain);
+        rest = escape.split_once('m').map_or("", |(_, after)| after);
     }
     out.push_str(rest);
     out
@@ -882,13 +881,15 @@ fn apply_backspaces(existing: &str, cursor: usize, incoming: &str) -> (String, u
         if let Some(seq) = sgr_at(rest) {
             let len = seq.len();
             style = style.apply_sequence(seq);
-            rest = &rest[len..];
+            // `seq` is a prefix of `rest`, so `len` is a char boundary.
+            rest = rest.get(len..).unwrap_or_default();
             continue;
         }
-        let Some(ch) = rest.chars().next() else {
+        let mut chars = rest.chars();
+        let Some(ch) = chars.next() else {
             break;
         };
-        rest = &rest[ch.len_utf8()..];
+        rest = chars.as_str();
         if ch == '\u{8}' {
             cursor = cursor.saturating_sub(1);
             continue;
@@ -936,13 +937,15 @@ fn glyphs_from(text: &str) -> (Vec<Glyph>, Rendition)
         if let Some(seq) = sgr_at(rest) {
             let len = seq.len();
             style = style.apply_sequence(seq);
-            rest = &rest[len..];
+            // `seq` is a prefix of `rest`, so `len` is a char boundary.
+            rest = rest.get(len..).unwrap_or_default();
             continue;
         }
-        let Some(ch) = rest.chars().next() else {
+        let mut chars = rest.chars();
+        let Some(ch) = chars.next() else {
             break;
         };
-        rest = &rest[ch.len_utf8()..];
+        rest = chars.as_str();
         if ch != '\u{8}' {
             glyphs.push(Glyph { ch, style });
         }
@@ -959,13 +962,15 @@ fn retain_sgr(text: &str) -> String
         if let Some(seq) = sgr_at(rest) {
             let len = seq.len();
             out.push_str(seq);
-            rest = &rest[len..];
+            // `seq` is a prefix of `rest`, so `len` is a char boundary.
+            rest = rest.get(len..).unwrap_or_default();
             continue;
         }
-        let Some(ch) = rest.chars().next() else {
+        let mut chars = rest.chars();
+        if chars.next().is_none() {
             break;
-        };
-        rest = &rest[ch.len_utf8()..];
+        }
+        rest = chars.as_str();
     }
     out
 }
@@ -978,7 +983,8 @@ fn sgr_at(text: &str) -> Option<&str>
         return None;
     }
     let end = rest.find('m')?;
-    Some(&text[..=end + 1])
+    // One byte of ESC, then through the `m`: ASCII, so a char boundary.
+    text.get(..=end + 1)
 }
 
 /// `glyphs` in the rendition each was written with, then `trailing` when it still differs.
@@ -1012,8 +1018,8 @@ fn truncate_styled(text: &str, max_bytes: usize) -> &str
     if cut.len() == text.len() {
         return cut;
     }
-    match cut.rfind('\x1b') {
-        Some(at) if !cut[at..].contains('m') => &cut[..at],
+    match cut.rsplit_once('\x1b') {
+        Some((before, sequence)) if !sequence.contains('m') => before,
         _ => cut,
     }
 }
@@ -1024,11 +1030,7 @@ fn truncate_utf8(text: &str, max_bytes: usize) -> &str
     if text.len() <= max_bytes {
         return text;
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    text.split_at(text.floor_char_boundary(max_bytes)).0
 }
 
 // ---- Tests ----
@@ -1046,6 +1048,40 @@ mod tests
             stream,
             text: text.to_owned(),
         }
+    }
+
+    #[test]
+    fn sgr_helpers_keep_multibyte_text_whole()
+    {
+        assert_eq!(strip_sgr("\x1b[31mé日\x1b[0m本"), "é日本");
+        assert_eq!(strip_sgr("ü\x1b[3"), "ü", "an unterminated sequence drops the rest");
+        assert_eq!(retain_sgr("é\x1b[1m日\u{8}本\x1b[0m"), "\x1b[1m\x1b[0m");
+        assert_eq!(sgr_at("\x1b[1mé"), Some("\x1b[1m"));
+        assert_eq!(sgr_at("é\x1b[1m"), None);
+        let (glyphs, _) = glyphs_from("\x1b[31mé\u{8}日");
+        assert_eq!(glyphs.iter().map(|glyph| glyph.ch).collect::<String>(), "é日");
+    }
+
+    #[test]
+    fn backspaces_overwrite_multibyte_chars_with_and_without_sgr()
+    {
+        let (plain, cursor) = apply_backspaces("é日", 2, "\u{8}本");
+        assert_eq!((plain.as_str(), cursor), ("é本", 2));
+        let (styled, cursor) = apply_backspaces("é日", 2, "\u{8}\x1b[1m本");
+        assert_eq!((strip_sgr(&styled).as_str(), cursor), ("é本", 2));
+        let (styled, cursor) = apply_backspaces("\x1b[32mé日\x1b[0m", 2, "\u{8}\u{8}ü");
+        assert_eq!((strip_sgr(&styled).as_str(), cursor), ("ü日", 1));
+    }
+
+    #[test]
+    fn truncation_never_cuts_a_char_or_a_sequence()
+    {
+        assert_eq!(truncate_utf8("é日", 1), "");
+        assert_eq!(truncate_utf8("é日", 3), "é");
+        assert_eq!(truncate_utf8("é日", 99), "é日");
+        assert_eq!(truncate_styled("é\x1b[31m日", 4), "é", "a cut inside a sequence drops it");
+        assert_eq!(truncate_styled("é\x1b[31m日", 7), "é\x1b[31m");
+        assert_eq!(truncate_styled("é\x1b[31m日", 99), "é\x1b[31m日");
     }
 
     #[test]

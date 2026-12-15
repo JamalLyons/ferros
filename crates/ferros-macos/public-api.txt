@@ -34,6 +34,8 @@ pub struct ferros_macos::guards::ThreadSuspendGuard
 impl ferros_macos::guards::ThreadSuspendGuard
 pub fn ferros_macos::guards::ThreadSuspendGuard::new(libc::unix::bsd::apple::thread_act_t) -> ferros_core::error::Result<Self>
 pub fn ferros_macos::guards::ThreadSuspendGuard::resume(self) -> ferros_core::error::Result<()>
+impl core::fmt::Debug for ferros_macos::guards::ThreadSuspendGuard
+pub fn ferros_macos::guards::ThreadSuspendGuard::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_macos::guards::ThreadSuspendGuard
 pub fn ferros_macos::guards::ThreadSuspendGuard::drop(&mut self)
 pub mod ferros_macos::images
@@ -99,11 +101,15 @@ pub fn ferros_macos::memory::MemoryCache::read_u64(&self, libc::unix::bsd::apple
 pub fn ferros_macos::memory::MemoryCache::with_page_size(usize) -> Self
 impl core::default::Default for ferros_macos::memory::MemoryCache
 pub fn ferros_macos::memory::MemoryCache::default() -> Self
+impl core::fmt::Debug for ferros_macos::memory::MemoryCache
+pub fn ferros_macos::memory::MemoryCache::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_macos::memory::MemoryProtectionGuard
 impl ferros_macos::memory::MemoryProtectionGuard
 pub fn ferros_macos::memory::MemoryProtectionGuard::make_writable(libc::unix::bsd::apple::mach_port_t, ferros_core::types::address::Address, usize) -> ferros_core::error::Result<Self>
 pub fn ferros_macos::memory::MemoryProtectionGuard::restore(self) -> ferros_core::error::Result<()>
 pub fn ferros_macos::memory::MemoryProtectionGuard::with_protection(libc::unix::bsd::apple::mach_port_t, ferros_core::types::address::Address, usize, core::ffi::primitives::c_int) -> ferros_core::error::Result<Self>
+impl core::fmt::Debug for ferros_macos::memory::MemoryProtectionGuard
+pub fn ferros_macos::memory::MemoryProtectionGuard::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_macos::memory::MemoryProtectionGuard
 pub fn ferros_macos::memory::MemoryProtectionGuard::drop(&mut self)
 pub fn ferros_macos::memory::get_memory_regions(libc::unix::bsd::apple::mach_port_t) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::types::process::MemoryRegion>>
@@ -169,6 +175,8 @@ impl ferros_macos::task::MacOSBackend
 pub fn ferros_macos::task::MacOSBackend::has_debugging_permissions(&self) -> ferros_core::error::Result<bool>
 pub fn ferros_macos::task::MacOSBackend::new() -> ferros_core::error::Result<Self>
 pub fn ferros_macos::task::MacOSBackend::thread_ports(&self) -> &[libc::unix::bsd::apple::thread_act_t]
+impl core::fmt::Debug for ferros_macos::task::MacOSBackend
+pub fn ferros_macos::task::MacOSBackend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_macos::task::MacOSBackend
 pub fn ferros_macos::task::MacOSBackend::drop(&mut self)
 impl ferros_core::backend::Backend for ferros_macos::task::MacOSBackend
@@ -207,10 +215,14 @@ impl ferros_macos::terminal::Foreground
 pub fn ferros_macos::terminal::Foreground::give(&mut self, ferros_core::types::process::ProcessId) -> core::io::error::Result<()>
 pub fn ferros_macos::terminal::Foreground::new() -> core::io::error::Result<Self>
 pub fn ferros_macos::terminal::Foreground::take_back(&mut self) -> core::io::error::Result<()>
+impl core::fmt::Debug for ferros_macos::terminal::Foreground
+pub fn ferros_macos::terminal::Foreground::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_macos::terminal::SuspendCatcher
 impl ferros_macos::terminal::SuspendCatcher
 pub fn ferros_macos::terminal::SuspendCatcher::install() -> core::io::error::Result<Self>
 pub fn ferros_macos::terminal::SuspendCatcher::requested(&self) -> bool
+impl core::fmt::Debug for ferros_macos::terminal::SuspendCatcher
+pub fn ferros_macos::terminal::SuspendCatcher::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_macos::terminal::SuspendCatcher
 pub fn ferros_macos::terminal::SuspendCatcher::drop(&mut self)
 pub fn ferros_macos::terminal::suspend_process_group() -> core::io::error::Result<()>
@@ -226,6 +238,8 @@ impl ferros_macos::task::MacOSBackend
 pub fn ferros_macos::task::MacOSBackend::has_debugging_permissions(&self) -> ferros_core::error::Result<bool>
 pub fn ferros_macos::task::MacOSBackend::new() -> ferros_core::error::Result<Self>
 pub fn ferros_macos::task::MacOSBackend::thread_ports(&self) -> &[libc::unix::bsd::apple::thread_act_t]
+impl core::fmt::Debug for ferros_macos::task::MacOSBackend
+pub fn ferros_macos::task::MacOSBackend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for ferros_macos::task::MacOSBackend
 pub fn ferros_macos::task::MacOSBackend::drop(&mut self)
 impl ferros_core::backend::Backend for ferros_macos::task::MacOSBackend

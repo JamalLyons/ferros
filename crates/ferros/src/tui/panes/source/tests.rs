@@ -660,6 +660,14 @@ fn paths_are_shown_relative_to_the_workspace_or_as_std()
     assert_eq!(display_path("/work/lib/src/lib.rs", &roots), "lib/src/lib.rs");
     assert_eq!(display_path("/elsewhere/x.rs", &roots), "/elsewhere/x.rs");
     assert_eq!(display_path("/rustc/abc123/library/std/src/rt.rs", &roots), "std/rt.rs");
+    assert_eq!(display_path("/hömé/日本/library/alloc/src/é.rs", &[]), "alloc/é.rs");
+    assert_eq!(display_path("/hömé/library/core/ü.rs", &[]), "core/ü.rs");
+    assert_eq!(
+        display_path("/wörk/日本/src/é.rs", &[PathBuf::from("/wörk")]),
+        "日本/src/é.rs"
+    );
+    assert_eq!(display_path("/日本/é.rs", &roots), "/日本/é.rs");
+
     assert_eq!(
         display_path(
             "/Users/me/.rustup/toolchains/x/lib/rustlib/src/rust/library/core/src/fmt/mod.rs",

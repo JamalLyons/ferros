@@ -62,6 +62,17 @@ pub struct ThreadSuspendGuard
     active: bool,
 }
 
+impl std::fmt::Debug for ThreadSuspendGuard
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("ThreadSuspendGuard")
+            .field("thread_port", &self.thread_port)
+            .field("active", &self.active)
+            .finish()
+    }
+}
+
 impl ThreadSuspendGuard
 {
     /// Create a new guard that suspends the specified thread.

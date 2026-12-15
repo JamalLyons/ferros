@@ -448,7 +448,8 @@ fn scan_ident(line: &str, start: usize, sink: &mut impl Sink) -> usize
         return ident_end(line, start + 2);
     }
     let end = ident_end(line, start);
-    if is_keyword(&line[start..end]) {
+    // The scanner only stops on char boundaries, so `get` always finds the identifier.
+    if line.get(start..end).is_some_and(is_keyword) {
         sink.token(start, end, Role::Keyword);
     }
     end
@@ -456,13 +457,15 @@ fn scan_ident(line: &str, start: usize, sink: &mut impl Sink) -> usize
 
 fn ident_start_at(line: &str, index: usize) -> bool
 {
-    line[index..].chars().next().is_some_and(|ch| ch == '_' || ch.is_alphabetic())
+    line.get(index..)
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|ch| ch == '_' || ch.is_alphabetic())
 }
 
 fn ident_end(line: &str, index: usize) -> usize
 {
     let mut end = index;
-    for ch in line[index..].chars() {
+    for ch in line.get(index..).unwrap_or_default().chars() {
         if ch != '_' && !ch.is_alphanumeric() {
             break;
         }
@@ -475,7 +478,14 @@ fn bump(line: &str, index: usize) -> usize
 {
     match line.as_bytes().get(index) {
         Some(byte) if *byte < 128 => index + 1,
-        Some(_) => index + line[index..].chars().next().map_or(1, char::len_utf8),
+        Some(_) => {
+            index
+                + line
+                    .get(index..)
+                    .and_then(|rest| rest.chars().next())
+                    .map_or(1, char::len_utf8)
+        }
+
         None => index,
     }
 }
@@ -540,6 +550,41 @@ mod tests
             .iter()
             .map(|token| (&line[token.start..token.end], token.role))
             .collect()
+    }
+
+    #[test]
+    fn non_ascii_identifiers_and_literals_tokenize_whole()
+    {
+        let line = "let 日本 = \"é\"; fn ünï() {} // ü";
+        let (tokens, carry) = tokenize_line(line, Carry::Code);
+        assert_eq!(carry, Carry::Code);
+        assert_eq!(
+            texts(line, &tokens),
+            vec![
+                ("let", Role::Keyword),
+                ("\"é\"", Role::String),
+                ("fn", Role::Keyword),
+                ("// ü", Role::Comment),
+            ]
+        );
+        let line = "r#日 é_fn";
+        let (tokens, _) = tokenize_line(line, Carry::Code);
+        assert!(texts(line, &tokens).is_empty(), "{tokens:?}");
+    }
+
+    #[test]
+    fn scanner_helpers_take_an_offset_inside_a_char()
+    {
+        // Offset 1 is inside `é`: nothing starts there, and a bump leaves it.
+        assert!(!ident_start_at("é", 1));
+        assert!(ident_start_at("xé", 1));
+        assert!(!ident_start_at("é", 9));
+        assert_eq!(bump("é", 1), 2);
+        assert_eq!(bump("é日", 0), "é".len());
+        assert_eq!(bump("é日", 2), "é日".len());
+        assert_eq!(bump("é", 2), 2);
+        assert_eq!(ident_end("é日 x", 0), "é日".len());
+        assert_eq!(ident_end("é", 1), 1);
     }
 
     #[test]

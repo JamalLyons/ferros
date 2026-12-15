@@ -44,6 +44,20 @@ pub struct MemoryProtectionGuard
     active: bool,
 }
 
+impl std::fmt::Debug for MemoryProtectionGuard
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("MemoryProtectionGuard")
+            .field("task", &self.task)
+            .field("addr", &format_args!("{:#x}", self.addr))
+            .field("len", &self.len)
+            .field("original", &self.original)
+            .field("active", &self.active)
+            .finish()
+    }
+}
+
 impl MemoryProtectionGuard
 {
     fn inactive(task: mach_port_t) -> Self

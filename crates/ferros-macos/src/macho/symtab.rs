@@ -152,7 +152,7 @@ impl SymtabLayout
                             })
                             .and_then(|offset| load_address.checked_add(offset))
                             .filter(|at| at.checked_add(size).is_some())
-                            .map(|at| (Address::new(at), size as usize));
+                            .map(|at| (Address::new(at), crate::conv::usize_from_u64(size)));
                     }
                     if flags.intersects(S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)
                         && let Ok(index) = u8::try_from(index)

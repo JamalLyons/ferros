@@ -654,6 +654,17 @@ impl Interactive
         self.stdout.wait_for(needle, self.cursor, timeout).is_some()
     }
 
+    /// Wait up to `timeout` for `needle` to appear anywhere on stderr.
+    ///
+    /// Stdout and stderr are read by separate threads, so a command's error line can be
+    /// captured after the prompt that [`Interactive::send`] waited for (#1016). Wait with
+    /// this before asserting on [`Interactive::stderr`].
+    #[must_use]
+    pub fn wait_for_stderr(&self, needle: &str, timeout: Duration) -> bool
+    {
+        self.stderr.wait_for(needle, 0, timeout).is_some()
+    }
+
     /// Everything `ferros` printed on stderr so far.
     #[must_use]
     pub fn stderr(&self) -> String

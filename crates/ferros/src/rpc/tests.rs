@@ -521,6 +521,7 @@ const ERRORS: &[(u64, &str)] = &[
     (11, "takes no structured arguments"),
     (12, "unknown field `args`"),
     (13, "at least 1"),
+    (15, "not both"),
 ];
 
 /// #664: structured arguments run the same commands as their CLI strings; an unknown
@@ -547,6 +548,8 @@ fn structured_arguments_run_the_typed_command()
         r#"{"jsonrpc":"2.0","id":11,"method":"status","params":{"verbose":true}}"#,
         r#"{"jsonrpc":"2.0","id":12,"method":"memory","params":{"args":"0x20000","length":2}}"#,
         r#"{"jsonrpc":"2.0","id":13,"method":"backtrace","params":{"limit":0}}"#,
+        r#"{"jsonrpc":"2.0","id":14,"method":"dis","params":{"address":"0x10000","count":1}}"#,
+        r#"{"jsonrpc":"2.0","id":15,"method":"disassemble","params":{"address":16,"function":"f"}}"#,
         "",
     ]
     .join("\n");
@@ -574,6 +577,10 @@ fn structured_arguments_run_the_typed_command()
     assert_eq!(reply(4)["result"]["data"], serde_json::json!({"id": 1, "enabled": false}));
     assert_eq!(reply(5)["result"]["data"], serde_json::json!({"id": 1, "enabled": true}));
     assert_eq!(reply(6)["result"]["type"], "breakpoint_deleted");
+    let listing = &reply(14)["result"];
+    assert_eq!(listing["type"], "disassembly", "{listing}");
+    assert_eq!(listing["data"]["instructions"][0]["address"], "0x10000", "{listing}");
+    assert_eq!(listing["data"]["instructions"][0]["bytes"], "00000000", "{listing}");
     for &(id, needle) in ERRORS {
         let error = &reply(id)["error"];
         assert_eq!(error["data"]["code"], "invalid_argument", "{id}: {error}");

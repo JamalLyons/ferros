@@ -203,6 +203,31 @@ fn memory_prints_a_hexdump_of_64_bytes_by_default()
 }
 
 #[test]
+fn disassemble_marks_the_pc_and_lists_from_an_address()
+{
+    let mock = mock();
+    let t = batch(&mock, &["dis pc 4", &format!("disassemble *{:#x} 2", CODE + 4)]);
+    assert!(t.ok, "{}", t.err);
+    let lines: Vec<&str> = t.out.lines().filter(|line| line.contains(": ")).collect();
+    assert_eq!(lines.len(), 6, "{}", t.out);
+    assert!(lines[0].starts_with(&format!("=> {CODE:#x}")), "{}", t.out);
+    assert!(lines[1].starts_with(&format!("   {:#x}", CODE + 4)), "{}", t.out);
+    // A listing that does not start at the pc marks nothing.
+    assert!(lines[4].starts_with(&format!("   {:#x}", CODE + 4)), "{}", t.out);
+    assert!(!lines[4..].iter().any(|line| line.starts_with("=>")), "{}", t.out);
+}
+
+#[test]
+fn disassemble_rejects_a_bad_count_and_extra_words()
+{
+    let mock = mock();
+    let t = batch(&mock, &["dis pc 5000"]);
+    assert!(t.err.contains("the count must be between 1 and 4096"), "{}", t.err);
+    let t = batch(&mock, &["dis pc 1 2"]);
+    assert!(t.err.contains("usage: disassemble"), "{}", t.err);
+}
+
+#[test]
 fn memory_read_failure_is_an_error()
 {
     let mock = mock();
@@ -812,6 +837,17 @@ fn every_command_returns_its_structured_payload()
     assert!(matches!(ok(run("interrupt")), Data::Status(_)));
     assert!(matches!(ok(run("registers")), Data::Registers(registers) if registers.pc.0 == PC && registers.thread_id == 7));
     assert!(matches!(ok(run(&format!("memory {LIMIT:#x} 2"))), Data::Memory(memory) if memory.hex == "2a00"));
+    assert!(matches!(
+        ok(run("dis")),
+        Data::Disassembly(listing) if listing.pc.map(|pc| pc.0) == Some(PC)
+            && listing.instructions.len() == 16
+            && listing.instructions[0].address.0 == PC
+    ));
+    assert!(matches!(
+        ok(run(&format!("disassemble {LIMIT:#x} 1"))),
+        Data::Disassembly(listing) if listing.instructions.len() == 1 && listing.instructions[0].bytes == "2a000000"
+    ));
+    assert_eq!(run("dis pc 0").map_err(|error| error.0.code), Err(ErrorCode::InvalidArgument));
     assert!(matches!(ok(run("threads")), Data::ThreadsList(list) if list.threads.len() == 1));
     assert!(matches!(ok(run("thread")), Data::ThreadSelected(selected) if selected.thread_id == Some(7)));
     assert!(matches!(ok(run("thread 0")), Data::ThreadSelected(selected) if selected.index == Some(0)));

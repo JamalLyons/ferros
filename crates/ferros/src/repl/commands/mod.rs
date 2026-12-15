@@ -202,6 +202,7 @@ registry! {
     watchpoints: [Watch, Unwatch, Watchpoints],
     catch: [Catch],
     inspect: [Registers, Memory],
+    disassemble: [Disassemble],
     threads: [Threads, Thread],
     stack: [Backtrace],
     frame: [Frame, Up, Down],

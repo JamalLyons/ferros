@@ -6,7 +6,8 @@ use super::golden;
 use crate::breakpoint::{BreakpointLocation, HitCondition};
 use crate::hex::HexAddress;
 use crate::params::{
-    AddressParam, BacktraceParams, BreakParams, BreakpointIdParams, ExpandValueParams, MemoryParams, PrintParams, decode,
+    AddressParam, BacktraceParams, BreakParams, BreakpointIdParams, DisassembleParams, ExpandValueParams, MemoryParams,
+    PrintParams, decode,
 };
 
 fn object(value: &Value) -> &serde_json::Map<String, Value>
@@ -137,6 +138,16 @@ fn other_params()
     golden(&BreakpointIdParams { id: 2 }, r#"{"id":2}"#);
     golden(&BacktraceParams { limit: Some(8) }, r#"{"limit":8}"#);
     golden(&BacktraceParams::default(), "{}");
+    golden(
+        &DisassembleParams {
+            function: Some("app::parse".into()),
+            count: Some(32),
+            ..DisassembleParams::default()
+        },
+        r#"{"function":"app::parse","count":32}"#,
+    );
+    golden(&DisassembleParams::default(), "{}");
+    assert!(decode::<DisassembleParams>(object(&json!({"length": 4}))).is_err());
     golden(&PrintParams { path: "v[2]".into() }, r#"{"path":"v[2]"}"#);
     let expression: PrintParams = decode(object(&json!({"expression": "point.x"}))).unwrap();
     assert_eq!(expression.path, "point.x");

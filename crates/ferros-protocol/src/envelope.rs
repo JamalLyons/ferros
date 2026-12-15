@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::PROTOCOL_VERSION;
 use crate::breakpoint::Breakpoint;
+use crate::disassembly::Disassembly;
 use crate::error::{ErrorCode, ErrorObject};
 use crate::payloads::{
     Backtrace, BreakpointDeleted, BreakpointEvent, BreakpointToggled, BreakpointsList, Catch, Continued, Exited,
@@ -215,6 +216,8 @@ pub enum ResponseData
     WatchpointDeleted(WatchpointDeleted),
     /// Every watchpoint (added after v1 shipped).
     WatchpointsList(WatchpointsList),
+    /// Decoded instructions (added after v1 shipped).
+    Disassembly(Disassembly),
 }
 
 /// The answer to one command.

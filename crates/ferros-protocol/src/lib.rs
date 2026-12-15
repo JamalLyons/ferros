@@ -75,6 +75,7 @@
 
 pub mod breakpoint;
 pub mod dap;
+pub mod disassembly;
 pub mod envelope;
 pub mod error;
 pub mod frame;
@@ -89,6 +90,7 @@ pub mod watchpoint;
 mod tests;
 
 pub use breakpoint::{Breakpoint, BreakpointLocation, BreakpointSite, HitCondition};
+pub use disassembly::{Disassembly, Instruction};
 pub use envelope::{
     ErrorEnvelope, ErrorKind, Event, EventData, EventKind, Message, Request, RequestArgs, RequestId, Response, ResponseData,
     ResponseKind,

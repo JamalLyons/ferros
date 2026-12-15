@@ -17,7 +17,7 @@
 //!   `--stdin tty`): every key but `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` goes to the program as
 //!   a terminal would send it ([`Cmd::WriteInput`]), `Enter` as a carriage return. The
 //!   terminal echoes what is typed, so it shows up as output. The bottom border says
-//!   `INPUT (Esc leaves)`, and `Esc` leaves.
+//!   `INPUT (Esc leaves)`, and `Esc` leaves; so does the program's exit.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -31,7 +31,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget as _};
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
-use super::super::msg::Cmd;
+use super::super::msg::{Cmd, Update};
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use super::super::ring::{OutputKind, OutputLine, OutputRing};
 use super::super::search::Searchable;
@@ -162,6 +162,17 @@ impl Pane for OutputPane
     fn captures_text(&self) -> bool
     {
         self.input
+    }
+
+    /// The program's end closes its terminal: leave input mode, so the next key is the
+    /// TUI's again (`q` quits, `r` relaunches) instead of a write that fails.
+    fn engine(&mut self, update: &Update) -> bool
+    {
+        if matches!(update, Update::Exited(_)) && self.input {
+            self.input = false;
+            return true;
+        }
+        false
     }
 
     fn render(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
@@ -898,5 +909,25 @@ mod tests
         );
         assert_eq!(sent(&mut pane, KeyEvent::from(KeyCode::F(5))), Vec::new());
         assert!(pane.is_typing(), "only Esc leaves");
+    }
+
+    #[test]
+    fn the_programs_exit_leaves_input_mode()
+    {
+        let mut pane = OutputPane::new();
+        let model = Model {
+            program_input: true,
+            ..Model::default()
+        };
+        pane.handle_key(KeyEvent::from(KeyCode::Enter), &model);
+        assert!(pane.is_typing());
+        assert!(!pane.engine(&Update::Running { thread: None }));
+        assert!(pane.is_typing(), "a resume keeps it");
+        assert!(pane.engine(&Update::Exited(ferros_controller::StopEvent::Exited { code: 0 })));
+        assert!(!pane.is_typing() && !pane.captures_text());
+        assert_eq!(
+            pane.handle_key(KeyEvent::from(KeyCode::Char('q')), &model),
+            KeyOutcome::Ignored
+        );
     }
 }

@@ -105,6 +105,10 @@
 // still unwrap and panic, since a failed test is the point.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::panic))]
 #![forbid(unsafe_code)]
+// Target data is untrusted: no silent narrowing casts, and no byte-index string
+// slicing that panics off a char boundary (production code only).
+#![warn(clippy::cast_possible_truncation, missing_debug_implementations)]
+#![cfg_attr(not(test), warn(clippy::string_slice))]
 
 pub mod arch;
 pub mod backend;

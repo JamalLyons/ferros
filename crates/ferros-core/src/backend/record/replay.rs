@@ -436,6 +436,21 @@ pub struct ReplayBackend
     state: Arc<Mutex<ReplayState>>,
 }
 
+impl std::fmt::Debug for ReplayBackend
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        // The trace can be large: show the position in it, not the records.
+        let state = lock(&self.state);
+        f.debug_struct("ReplayBackend")
+            .field("architecture", &self.architecture)
+            .field("next", &state.next)
+            .field("len", &state.records.len())
+            .field("divergence", &state.divergence)
+            .finish()
+    }
+}
+
 impl ReplayBackend
 {
     /// Replay `trace`.

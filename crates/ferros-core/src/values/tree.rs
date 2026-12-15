@@ -110,6 +110,29 @@ pub struct Children
     inner: Inner,
 }
 
+impl std::fmt::Debug for Children
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        // Map entries carry the raw bytes of the map: show their count, not the bytes.
+        match &self.inner {
+            Inner::Fields(fields) => f.debug_struct("Children").field("fields", &fields.len()).finish(),
+            Inner::Elements { len, element, .. } => f
+                .debug_struct("Children")
+                .field("elements", len)
+                .field("element", element)
+                .finish_non_exhaustive(),
+            Inner::Entries { len, ty, bytes, .. } => f
+                .debug_struct("Children")
+                .field("entries", len)
+                .field("ty", ty)
+                .field("bytes", &bytes.len())
+                .finish_non_exhaustive(),
+            Inner::Pointee(place) => f.debug_struct("Children").field("pointee", place).finish(),
+        }
+    }
+}
+
 enum Inner
 {
     Fields(Vec<Child>),

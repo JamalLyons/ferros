@@ -232,6 +232,20 @@ pub struct BinaryImage
     extension: OnceCell<Box<dyn Any + Send + Sync>>,
 }
 
+impl std::fmt::Debug for BinaryImage
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        // Section bytes and lazily built indexes are large: show the identity only.
+        f.debug_struct("BinaryImage")
+            .field("id", &self.executable.id)
+            .field("path", &self.executable.path)
+            .field("architecture", &self.executable.architecture)
+            .field("debug", &self.debug.as_ref().map(|_| ()))
+            .finish_non_exhaustive()
+    }
+}
+
 struct ExecutableImage
 {
     id: ImageId,

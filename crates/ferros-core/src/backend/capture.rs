@@ -37,6 +37,17 @@ pub struct CapturedStream
     pub probe: Option<Box<dyn StreamProbe>>,
 }
 
+impl std::fmt::Debug for CapturedStream
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("CapturedStream")
+            .field("spec", &self.spec)
+            .field("probe", &self.probe.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// A launched program's stdin when the platform connects it to a terminal the debugger
 /// writes to ([`CaptureEndpoints::stdin`]).
 pub struct CapturedInput
@@ -55,6 +66,17 @@ pub struct CapturedInput
     /// spec's. A terminal becomes the program's controlling terminal only in a session of
     /// its own ([`ProcessGroup::NewSession`]).
     pub process_group: Option<ProcessGroup>,
+}
+
+impl std::fmt::Debug for CapturedInput
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("CapturedInput")
+            .field("spec", &self.spec)
+            .field("process_group", &self.process_group)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A view of a captured stream's buffer, from the platform: what lets the worker settle
@@ -101,6 +123,19 @@ pub struct CaptureEndpoints
     /// debugger exits. `None`: the streams are read only while the debugger runs, so a
     /// detached program's writes fail once it exits.
     pub handoff: Option<Box<dyn OutputHandoff>>,
+}
+
+impl std::fmt::Debug for CaptureEndpoints
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        f.debug_struct("CaptureEndpoints")
+            .field("stdout", &self.stdout)
+            .field("stderr", &self.stderr)
+            .field("stdin", &self.stdin)
+            .field("handoff", &self.handoff.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Keeps a detached program's captured streams read once the debugger no longer reads

@@ -1053,8 +1053,13 @@ impl Session
         if position.line.is_none() || ranges.iter().any(|range| range.start == pc) {
             return Ok(Some(StopEvent::SingleStep { thread: plan.thread }));
         }
+        // The step now runs in the caller: its closures and its return are the ones to
+        // trap from here on.
         plan.position = position;
         plan.ranges = ranges;
+        plan.origin = pc;
+        // Released with the return trap; drop the entries found for the old origin.
+        plan.closures = ClosureTraps::default();
         if plan.mode == Mode::Into {
             plan.inline_chain = self.inline_chain_at(pc);
         }

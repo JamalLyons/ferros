@@ -42,6 +42,7 @@ mod process_list;
 mod recording;
 mod repl_pty;
 mod replay;
+mod resign;
 mod sdk;
 mod shared_lib_breakpoints;
 mod signal_tracing;

@@ -51,6 +51,31 @@ codesign --entitlements crates/ferros-macos/ferros.entitlements --force --sign -
 
 The program you debug needs no signature or special build settings. The entitlement goes on the debugger, not the target. Ferros either launches the program itself, paused before its first instruction, or attaches to a process you already started.
 
+### Hardened and system programs
+
+Two kinds of program refuse every debugger while System Integrity Protection is on, even one with the entitlement, and even under `sudo`:
+
+- a program signed with the Hardened Runtime and without the `com.apple.security.get-task-allow` entitlement (most notarized apps, such as terminal emulators and editors you download), and
+- an Apple platform binary, such as `/bin/zsh`, `/bin/bash` or `/bin/echo`.
+
+Launching one fails with `Permission denied: task_for_pid() failed`, and the TUI's Attach list marks a running one `[system protected]`. No entitlement Ferros can hold changes that, and Ferros never turns SIP off.
+
+What does work is debugging a copy. `ferros launch --resign <program>` (also `ferros rpc launch --resign`) copies the program, signs the copy ad hoc with only `get-task-allow`, and launches the copy:
+
+```sh
+ferros launch --resign /bin/zsh -- -c 'echo hi'
+ferros launch --resign /Applications/Ghostty.app
+```
+
+- The original is only read, never changed. Ferros prints `note: debugging a re-signed copy of <program>: <copy>` on stderr, and the program sees the copy's path as its own.
+- Copies live in `ferros-resign` under the per-user temporary directory (`FERROS_RESIGN_DIR` overrides it), one per program path and version: launching an unchanged program again reuses its copy, and a rebuilt one gets a new copy. Ferros does not delete old copies; remove the directory when you like.
+- A `<program>.dSYM` next to the program is copied too, so the copy keeps its debug information.
+- An app bundle (`X.app`, or the executable in its `Contents/MacOS`) is copied whole, so the copy still finds its frameworks and resources. Only the bundle's main executable is re-signed; helper programs it starts keep their own signatures and still refuse debuggers.
+- The copy has none of the original's other entitlements and no Hardened Runtime. Library validation is off in the copy, so libraries signed by the original's team still load. A program that depends on a restricted entitlement (an app group, a keychain group, an Apple-private one) may lose that capability or refuse to start.
+- A running process cannot be re-signed. To debug a `[system protected]` program, launch a copy of it; the running original stays out of reach.
+
+In the TUI launcher, `Ctrl-O` on a `[system protected]` Attach row launches a re-signed copy of that process's program ([Pick a target](/docs/tui/#pick-a-target-ferros-tui)).
+
 ## Troubleshooting
 
 If you are running an installed `ferros` binary and hit a bug or permission error, run `ferros report` (pass `--target <binary>` to inspect the program you were debugging, or `--json` for machine-readable output). It checks the running binary's signature and debugger entitlement, Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing anything, redacts your home directory as `~`, and prints a prefilled GitHub issue link.

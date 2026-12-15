@@ -240,6 +240,7 @@ pub mod registers;
 #[cfg(not(feature = "test-util"))]
 pub(crate) mod registers;
 pub mod report;
+pub mod resign;
 pub(crate) mod runtime;
 #[cfg(feature = "test-util")]
 pub mod task;

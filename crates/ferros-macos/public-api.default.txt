@@ -42,6 +42,10 @@ pub fn ferros_macos::report::inspect_target(&std::path::Path) -> ferros_core::re
 pub fn ferros_macos::report::probe_checks() -> alloc::vec::Vec<ferros_core::report::ReportCheck>
 pub fn ferros_macos::report::probe_developer_tools() -> core::option::Option<alloc::string::String>
 pub fn ferros_macos::report::probe_system() -> ferros_core::report::SystemInfo
+pub mod ferros_macos::resign
+pub const ferros_macos::resign::GET_TASK_ALLOW_ENTITLEMENT: &str
+pub fn ferros_macos::resign::default_cache_directory() -> std::path::PathBuf
+pub fn ferros_macos::resign::resigned_copy(&std::path::Path, &std::path::Path) -> core::io::error::Result<std::path::PathBuf>
 pub mod ferros_macos::terminal
 pub enum ferros_macos::terminal::TerminalInput
 pub ferros_macos::terminal::TerminalInput::HungUp

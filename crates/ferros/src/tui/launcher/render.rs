@@ -8,6 +8,7 @@ use unicode_width::UnicodeWidthStr as _;
 
 use super::super::layout::MIN;
 use super::super::theme::Role;
+use super::attach::resignable;
 use super::field::{TextField, scroll_window, truncate, visible_window};
 use super::{HitAreas, LaunchField, LauncherState, Tab};
 use crate::platform::Attachability;
@@ -376,7 +377,10 @@ impl LauncherState
                 let marker = if selected { self.glyphs.current } else { " " };
                 let detail = match entry.attachability {
                     Attachability::Attachable => entry.path.as_ref().map_or_else(String::new, |p| p.display().to_string()),
-                    Attachability::NotAttachable(reason) => format!("[{reason}]"),
+                    Attachability::NotAttachable(reason) => match resignable(entry) {
+                        Some(program) => format!("[{reason}] Ctrl-O: launch re-signed copy of {}", program.display()),
+                        None => format!("[{reason}]"),
+                    },
                 };
                 let user = truncate(&entry.user, 12, self.glyphs.ellipsis);
                 let name = truncate(&entry.name, 30, self.glyphs.ellipsis);
@@ -418,6 +422,14 @@ impl LauncherState
                 " ↑↓/jk select  Enter launch  Space/Tab edit  Alt-2 attach  Esc quit"
             }
             Tab::Launch => " Tab complete path  ↑↓ field  Enter launch  Alt-2/F2 attach  Esc quit",
+            Tab::Attach
+                if self
+                    .filtered
+                    .get(self.process_selected)
+                    .is_some_and(|&index| resignable(&self.processes[index]).is_some()) =>
+            {
+                " type to filter  ↑↓ select  Ctrl-O launch re-signed copy  Ctrl-R refresh  Alt-1/F1 launch  Esc quit"
+            }
             Tab::Attach => " type to filter  ↑↓ select  Enter attach  Ctrl-R refresh  Alt-1/F1 launch  Esc quit",
         };
         let truncated = truncate(hints, usize::from(area.width), self.glyphs.ellipsis);

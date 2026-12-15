@@ -8,17 +8,20 @@
 //!   recent launches; or
 //! - **Attach** to a running process by fuzzy-searching the host process list
 //!   ([`platform::list_processes`]), with non-attachable processes explicitly marked and
-//!   explained rather than hidden.
+//!   explained rather than hidden. A `[system protected]` process with a known path can
+//!   instead be launched as a re-signed copy (`Ctrl-O`, as `ferros launch --resign`); the
+//!   running original stays out of reach.
 //!
 //! Once a target is chosen and started, the dialog hands off its terminal directly to the
 //! debugging TUI without leaving the alternate screen. If starting the target fails, the
 //! error is shown inline and the dialog stays open so the user can fix the input or pick
 //! another target.
 //!
-//! Submodules: `complete` (path completion and shell-word parsing), `field` (single-line
+//! Submodules: `attach` (process scoring and the re-signed launch offer), `complete` (path completion and shell-word parsing), `field` (single-line
 //! text editor and viewport helpers), `recent` (persisted recent launches), `render`
 //! (ratatui drawing).
 
+mod attach;
 mod complete;
 mod field;
 mod recent;
@@ -35,16 +38,17 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, Mous
 use ferros_core::ProcessId;
 use ratatui::layout::{Position, Rect};
 
+use self::attach::{resignable, score_process};
 use self::complete::{PathCompletion, complete_path, expand_tilde, split_shell_words};
 use self::field::TextField;
 use self::recent::{RecentEntry, RecentStore};
+use super::Settings;
 use super::glyphs::Glyphs;
 use super::input::InputThread;
 use super::msg::Msg;
 use super::signals::Signal;
 use super::terminal::Tui;
 use super::theme::Theme;
-use super::{Settings, picker};
 use crate::platform::{self, Attachability, ProcessEntry};
 use crate::repl::Debugger;
 
@@ -110,6 +114,9 @@ pub struct LaunchRequest
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, String)>,
+    /// Launch a re-signed copy of `program` (`ferros launch --resign`), chosen with `Ctrl-O`
+    /// on a `[system protected]` Attach row. Such a launch is not recorded as recent.
+    pub resign: bool,
 }
 
 /// What an input event asks the launcher loop to do.
@@ -623,7 +630,13 @@ impl LauncherState
             }
             env.push((key.to_owned(), value.to_owned()));
         }
-        LauncherAction::Submit(Choice::Launch(LaunchRequest { program, args, cwd, env }))
+        LauncherAction::Submit(Choice::Launch(LaunchRequest {
+            program,
+            args,
+            cwd,
+            env,
+            resign: false,
+        }))
     }
 
     fn handle_attach_key(&mut self, key: KeyEvent) -> LauncherAction
@@ -660,6 +673,7 @@ impl LauncherState
                 return LauncherAction::Redraw;
             }
             KeyCode::Enter => return self.submit_attach(),
+            KeyCode::Char('o') if ctrl => return self.submit_resigned_launch(),
             _ => {}
         }
 
@@ -695,10 +709,40 @@ impl LauncherState
         match entry.attachability {
             Attachability::Attachable => LauncherAction::Submit(Choice::Attach(entry.pid)),
             Attachability::NotAttachable(reason) => {
-                self.set_error(format!("cannot attach to {} (pid {}): {reason}", entry.name, entry.pid.raw()));
+                let mut message = format!("cannot attach to {} (pid {}): {reason}", entry.name, entry.pid.raw());
+                if resignable(entry).is_some() {
+                    message.push_str("; Ctrl-O launches a re-signed copy of its program instead");
+                }
+                self.set_error(message);
                 LauncherAction::Redraw
             }
         }
+    }
+
+    /// `Ctrl-O` on the Attach tab: launch a re-signed copy of the selected
+    /// `[system protected]` process's program, with no arguments.
+    fn submit_resigned_launch(&mut self) -> LauncherAction
+    {
+        let Some(&index) = self.filtered.get(self.process_selected) else {
+            self.set_error("no matching process selected");
+            return LauncherAction::Redraw;
+        };
+        let entry = &self.processes[index];
+        let Some(program) = resignable(entry) else {
+            self.set_error(format!(
+                "Ctrl-O launches a re-signed copy only of a [system protected] process with a known path, not {} (pid {})",
+                entry.name,
+                entry.pid.raw()
+            ));
+            return LauncherAction::Redraw;
+        };
+        LauncherAction::Submit(Choice::Launch(LaunchRequest {
+            program: program.to_path_buf(),
+            args: Vec::new(),
+            cwd: None,
+            env: Vec::new(),
+            resign: true,
+        }))
     }
 
     fn refilter_processes(&mut self)
@@ -908,7 +952,8 @@ where
                 dirty = true;
             }
             LauncherAction::Submit(choice) => {
-                let is_launch = matches!(choice, Choice::Launch(_));
+                // A re-signed launch comes from the Attach tab, not the Launch fields.
+                let is_launch = matches!(&choice, Choice::Launch(request) if !request.resign);
                 match start_target(choice) {
                     Ok((debugger, started)) => {
                         if is_launch {
@@ -941,32 +986,4 @@ where
             Err(error)
         }
     }
-}
-
-/// Fuzzy-score one process against a lowercased query.
-fn score_process(entry: &ProcessEntry, query: &[u8]) -> Option<i32>
-{
-    let name_lower = entry.name.as_bytes().to_ascii_lowercase();
-    let mut best = picker::score(&name_lower, query).map(|s| s + 1_000);
-
-    let pid_text = entry.pid.raw().to_string();
-    if pid_text.as_bytes() == query {
-        best = Some(best.map_or(5_000, |current| current.max(5_000)));
-    } else if let Some(s) = picker::score(pid_text.as_bytes(), query) {
-        best = Some(best.map_or(s + 500, |current| current.max(s + 500)));
-    }
-
-    if let Some(path) = &entry.path {
-        let path_lower = path.to_string_lossy().as_bytes().to_ascii_lowercase();
-        if let Some(s) = picker::score(&path_lower, query) {
-            best = Some(best.map_or(s, |current| current.max(s)));
-        }
-    }
-
-    let user_lower = entry.user.as_bytes().to_ascii_lowercase();
-    if let Some(s) = picker::score(&user_lower, query) {
-        best = Some(best.map_or(s, |current| current.max(s)));
-    }
-
-    best
 }

@@ -5,6 +5,11 @@
 //! scripted, in-memory backend. They therefore need no `harness::run`, no fixtures and no
 //! debugger entitlement, and they are not limited to macOS.
 
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
+
 mod build_ids;
 mod carried_signals;
 mod controller;

@@ -5,6 +5,11 @@
 //! `ferros-macos`'s process-wide mapped UUID cache and header-read counter, which every
 //! other test that lists images also uses. Under plain `cargo test` those would share one
 //! process and race (issue #530).
+
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
 #![cfg(target_os = "macos")]
 
 use std::fs;

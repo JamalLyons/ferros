@@ -16,6 +16,11 @@
 //! Like `backend_mock/`, this launches no process: it needs no `harness::run`, no fixture
 //! and no debugger entitlement, and is not limited to macOS.
 
+#![cfg_attr(
+    test,
+    allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
+)]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 

@@ -69,3 +69,31 @@ fn frame_1_selects_the_caller_in_the_stack_and_an_error_shows_on_the_message_lin
         assert!(tui.wait_exit().success(), "{}", tui.dump());
     });
 }
+
+/// A command line of multi-byte characters wider than the screen scrolls, moves and
+/// deletes by character, and its error reaches the message line: nothing slices inside a
+/// character (#930).
+#[test]
+fn non_ascii_command_line_edits_scroll_and_report_an_error()
+{
+    run(|t| {
+        let tag = t.tag();
+        let mut tui = in_tick(&tag);
+
+        // 150 two- and three-byte characters: wider than the 120-column screen.
+        let wide = "éλ€".repeat(50);
+        tui.send_keys(format!(":print {wide}").as_bytes());
+        // Left arrow ten times, backspace twice, Home, End: each moves by whole characters.
+        for _ in 0..10 {
+            tui.send_keys(b"\x1b[D");
+        }
+        tui.send_keys(b"\x7f\x7f\x1b[H\x1b[F\r");
+        tui.wait_for(r"\(ferros\) print éλ€", TIMEOUT);
+        tui.wait_for(r"^ error: ", TIMEOUT);
+
+        tui.send_keys(b":print counter\r");
+        tui.wait_for(r"counter: u64 = 0", TIMEOUT);
+        tui.send_keys(b":quit\r");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}

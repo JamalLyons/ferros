@@ -14,6 +14,7 @@ use crate::Fixture;
 /// The copy lives in a fresh directory under `parent`; pass the test target directory
 /// (`env!("CARGO_TARGET_TMPDIR")`), where `just kill-fixtures` finds a leaked process.
 /// Dropping the value removes that directory.
+#[derive(Debug)]
 pub struct StrippedFixture
 {
     /// The directory holding the copy, removed on drop. Tests may put more files in it.

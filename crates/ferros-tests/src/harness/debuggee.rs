@@ -30,6 +30,18 @@ pub struct Debuggee
     pub(super) shared: Arc<Shared>,
 }
 
+impl std::fmt::Debug for Debuggee
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        // The session and captured output can be large: show the identifying fields only.
+        f.debug_struct("Debuggee")
+            .field("pid", &self.pid)
+            .field("tag", &self.entry.tag)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Debuggee
 {
     /// Process id of the debuggee.

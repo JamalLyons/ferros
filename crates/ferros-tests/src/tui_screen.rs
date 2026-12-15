@@ -154,6 +154,19 @@ pub struct TuiScreen
     status: Option<ExitStatus>,
 }
 
+impl std::fmt::Debug for TuiScreen
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        // The screen and raw output can be large: show the process and terminal only.
+        f.debug_struct("TuiScreen")
+            .field("pid", &self.child.process_id())
+            .field("tty", &self.tty)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
 impl TuiScreen
 {
     /// Start `ferros launch --tui <fixture> -- <tag>` on a new pty.
@@ -454,8 +467,8 @@ impl TuiScreen
     {
         let rows = rows(&self.lock().parser);
         rows.iter().enumerate().find_map(|(row, line)| {
-            let byte = line.find(text)?;
-            let col = line[..byte].chars().count();
+            let (before, _) = line.split_once(text)?;
+            let col = before.chars().count();
             Some((u16::try_from(row).ok()?, u16::try_from(col).ok()?))
         })
     }
@@ -643,10 +656,10 @@ impl TuiScreen
     pub fn terminal_modes(&self) -> TerminalModes
     {
         let raw = self.raw_output();
-        let Some(at) = raw.rfind(EXIT_MARKER) else {
+        let Some((_, report)) = raw.rsplit_once(EXIT_MARKER) else {
             panic!("no terminal report after ferros exited; output:\n{raw}\n{}", self.dump());
         };
-        TerminalModes(raw[at + EXIT_MARKER.len()..].to_owned())
+        TerminalModes(report.to_owned())
     }
 }
 

@@ -11,7 +11,7 @@ use super::demangle::make_symbol_name;
 use super::functions::unit_without_lines;
 use super::lines::{LineSequence, read_sequences, render_file};
 use super::{OwnedDwarf, OwnedReader};
-use crate::types::{FrameKind, SourceLocation, SymbolSource};
+use crate::types::{FrameKind, SourceLocation, SymbolName, SymbolSource};
 
 type Unit<'a> = gimli::UnitRef<'a, OwnedReader>;
 type Die<'a, 'b> = gimli::DebuggingInformationEntry<'a, 'b, OwnedReader>;
@@ -187,7 +187,9 @@ impl FrameIndex
                 };
                 frames.push(FunctionFrame {
                     offset,
-                    name: self.function_name(unit, &die)?,
+                    symbol: self
+                        .function_name(unit, &die)?
+                        .map(|name| make_symbol_name(name, SymbolSource::DebugInfo)),
                     call_site,
                 });
                 children.push(Vec::new());
@@ -321,6 +323,8 @@ pub(crate) fn safe_unit(
     header: gimli::UnitHeader<OwnedReader>,
 ) -> gimli::Result<gimli::Unit<OwnedReader>>
 {
+    // Parse the abbreviation table once and hand it to the unit, rather than letting
+    // `Dwarf::unit` look it up again (a reparse whenever the cache does not hold it).
     let abbrevs = dwarf.abbreviations(&header)?;
     let mut cursor = header.entries(&abbrevs);
     if cursor.next_dfs()?.is_some()
@@ -341,7 +345,7 @@ pub(crate) fn safe_unit(
             }
         }
     }
-    dwarf.unit(header)
+    gimli::Unit::new_with_abbreviations(dwarf, header, abbrevs)
 }
 
 /// Guard against `gimli::DebugStrOffsets::get_str_offset` overflowing `index * word_size`
@@ -545,7 +549,8 @@ impl Functions
 struct FunctionFrame
 {
     offset: UnitOffset<usize>,
-    name: Option<String>,
+    /// Demangled once when the subprogram's frames are indexed, not on every lookup.
+    symbol: Option<SymbolName>,
     call_site: Option<CallSite>,
 }
 
@@ -582,7 +587,7 @@ impl DwarfFrames<'_>
 {
     pub(crate) fn scope(&self, kind: FrameKind) -> Option<UnitOffset<usize>>
     {
-        let named = self.frames.iter().filter(|frame| frame.name.is_some());
+        let named = self.frames.iter().filter(|frame| frame.symbol.is_some());
         match kind {
             // The outermost named entry appears as physical, even if its DIE is inline.
             FrameKind::Physical => Some(named.map(|frame| frame.offset).next().unwrap_or(self.owner)),
@@ -601,7 +606,7 @@ impl DwarfFrames<'_>
                 let current = location.take();
                 location = frame.call_site.as_ref().and_then(|call| lines.location(call));
                 Some(SymbolFrame {
-                    symbol: make_symbol_name(frame.name.clone()?, SymbolSource::DebugInfo),
+                    symbol: frame.symbol.clone()?,
                     location: current,
                     parameters: Vec::new(),
                 })

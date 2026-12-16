@@ -24,9 +24,12 @@ The formula builds Ferros from source with Homebrew's `rust` formula (no `rustup
 ```sh
 brew upgrade ferros                        # upgrade to a newer release
 brew install --HEAD jamallyons/tap/ferros  # build from trunk instead of the release tag
+ferros clean                               # optional: remove logs, caches, and session state (keeps config.toml)
 brew uninstall ferros                      # uninstall Ferros
 brew untap jamallyons/tap                  # optional: remove the tap
 ```
+
+Pass `ferros clean --include-config` to remove `config.toml` as well, or `ferros clean --dry-run` to preview what would be deleted.
 
 The current release is `0.1.0-beta.1`, a pre-release. `trunk` moves ahead of it; to build exactly that release from a clone, run `git checkout 0.1.0-beta.1` after cloning. What changed is in the [changelog](https://github.com/JamalLyons/ferros/blob/trunk/CHANGELOG.md).
 
@@ -58,7 +61,9 @@ If you build from a clone instead of using Homebrew, you also need:
    just install
    ```
 
-   This builds a release binary, signs it with the debugger entitlement macOS requires, and copies it to `~/.cargo/bin/ferros`. It does not need `sudo`. To install somewhere else, pass a path (`just install /other/path/ferros`) or set `FERROS_INSTALL_PATH`.
+   This builds a release binary, signs it with the debugger entitlement macOS requires, and copies it to `~/.cargo/bin/ferros`. It does not need `sudo`. To install somewhere else, pass a path (`just install /other/path/ferros`) or set `FERROS_INSTALL_PATH`. If another `ferros` (such as a Homebrew install) is already on your `PATH`, `just install` prints a warning; `ferros report` also flags duplicate installs on `PATH`.
+
+   To remove a source install, run `just uninstall` (or `just uninstall /other/path/ferros`). To clear logs, caches, and saved session state while keeping `config.toml`, run `ferros clean` (add `--include-config` to remove `config.toml` too, or `--dry-run` to preview).
 
    When an editor asks for the path to `ferros`, give it the full path, which `echo ~/.cargo/bin/ferros` prints. Editor settings do not expand `~`.
 

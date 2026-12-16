@@ -120,6 +120,70 @@ pub fn pty_capture() -> io::Result<Box<dyn StdioCapture>>
 #[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only macOS re-signs"))]
 pub const RESIGN_DIR_ENV: &str = "FERROS_RESIGN_DIR";
 
+/// Directory where `launch --resign` stores re-signed copies on this host, when supported.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "returns None on operating systems without re-signing support"
+)]
+#[must_use]
+pub fn resign_cache_directory() -> Option<PathBuf>
+{
+    #[cfg(target_os = "macos")]
+    {
+        Some(
+            std::env::var_os(RESIGN_DIR_ENV)
+                .filter(|value| !value.is_empty())
+                .map_or_else(ferros_macos::resign::default_cache_directory, PathBuf::from),
+        )
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// Directory where companion DWARF / debuginfo files are cached on this host.
+#[must_use]
+pub fn debuginfo_cache_directory() -> PathBuf
+{
+    #[cfg(target_os = "macos")]
+    {
+        ferros_macos::DebugInfoOptions::default().cache_directory
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let root = std::env::var_os("XDG_CACHE_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+            .unwrap_or_else(std::env::temp_dir);
+        root.join("ferros").join("debuginfo")
+    }
+}
+
+/// Whether `path` resolves to an existing regular executable file on this host.
+#[must_use]
+pub fn is_executable_file(path: &Path) -> bool
+{
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// A copy of `program` the debugger may control, for `launch --resign`: on macOS a copy
 /// ad-hoc signed with only `com.apple.security.get-task-allow`
 /// (`ferros_macos::resign::resigned_copy`), kept in [`RESIGN_DIR_ENV`] or the default
@@ -132,9 +196,7 @@ pub fn resigned_copy(program: &Path) -> io::Result<PathBuf>
 {
     #[cfg(target_os = "macos")]
     {
-        let cache = std::env::var_os(RESIGN_DIR_ENV)
-            .filter(|value| !value.is_empty())
-            .map_or_else(ferros_macos::resign::default_cache_directory, PathBuf::from);
+        let cache = resign_cache_directory().unwrap_or_else(ferros_macos::resign::default_cache_directory);
         ferros_macos::resign::resigned_copy(program, &cache)
     }
 

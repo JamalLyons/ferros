@@ -82,6 +82,7 @@ Without Homebrew, install a signed copy from the clone to use Ferros outside the
 
 ```bash
 just install    # builds a release binary and installs it to ~/.cargo/bin/ferros
+just uninstall  # removes that installed binary (run `ferros clean` to also clear logs and caches)
 ```
 
 macOS only lets a program debug another one if it is signed with a debugger entitlement. Homebrew, `cargo run` and `just install` take care of that for you. If you run `target/debug/ferros` directly, sign it first with `just sign-debugger target/debug/ferros`; [Signing and permissions](./docs/guide/signing.md) explains why.

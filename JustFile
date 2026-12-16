@@ -759,6 +759,77 @@ install DEST=env_var_or_default("FERROS_INSTALL_PATH", env_var("HOME") + "/.carg
     fi
     just sign-debugger "$dest"
     echo "Installed signed ferros to $dest"
+    # Warn if another ferros binary exists on PATH (for example a Homebrew install).
+    first_on_path=""
+    other=""
+    old_ifs=$IFS
+    IFS=:
+    for dir in ${PATH:-}; do
+        [ -n "$dir" ] || continue
+        cand="$dir/ferros"
+        if [ -f "$cand" ] && [ -x "$cand" ]; then
+            [ -n "$first_on_path" ] || first_on_path=$cand
+            if ! [ "$cand" -ef "$dest" ] && [ -z "$other" ]; then
+                other=$cand
+            fi
+        fi
+    done
+    IFS=$old_ifs
+    if [ -n "$other" ]; then
+        if [ -n "$first_on_path" ] && ! [ "$first_on_path" -ef "$dest" ]; then
+            echo "warning: $first_on_path comes before $dest on PATH, so 'ferros' will run $first_on_path instead." >&2
+        else
+            echo "warning: another ferros is also on PATH at $other (shadowed by $dest)." >&2
+        fi
+        target=$(readlink "$other" 2>/dev/null || true)
+        case "$other:$target" in
+            /opt/homebrew/*|/usr/local/Cellar/*|*Cellar/ferros*)
+                echo "  To remove the Homebrew install: brew uninstall ferros" >&2
+                ;;
+        esac
+        echo "  To remove this install instead: just uninstall" >&2
+    fi
+
+# Remove a ferros binary installed by `just install` (refuses Homebrew-managed paths).
+# Usage: just uninstall [DEST]
+# DEST defaults to $FERROS_INSTALL_PATH, or ~/.cargo/bin/ferros when that is unset.
+# A positional DEST wins over FERROS_INSTALL_PATH.
+uninstall DEST=env_var_or_default("FERROS_INSTALL_PATH", env_var("HOME") + "/.cargo/bin/ferros"):
+    #!/usr/bin/env sh
+    set -eu
+    dest={{quote(DEST)}}
+    if [ -z "$dest" ]; then
+        echo "uninstall: destination is empty" >&2
+        exit 1
+    fi
+    case $dest in
+        */)
+            echo "uninstall: destination is a directory: $dest" >&2
+            exit 1
+            ;;
+    esac
+    if [ -d "$dest" ]; then
+        echo "uninstall: destination is a directory: $dest (give the file path, e.g. $dest/ferros)" >&2
+        exit 1
+    fi
+    target=$(readlink "$dest" 2>/dev/null || true)
+    case "$dest:$target" in
+        /opt/homebrew/*|/usr/local/Cellar/*|*Cellar/ferros*)
+            echo "uninstall: $dest is managed by Homebrew; run 'brew uninstall ferros' instead" >&2
+            exit 1
+            ;;
+    esac
+    if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+        echo "uninstall: nothing installed at $dest"
+        exit 0
+    fi
+    rm -f -- "$dest"
+    echo "Removed $dest"
+    active=$(command -v ferros 2>/dev/null || true)
+    if [ -n "$active" ]; then
+        echo "Note: 'ferros' now resolves to $active"
+    fi
+    echo "Tip: run 'ferros clean' (or 'ferros clean --include-config') to remove logs, caches, and saved state."
 
 # Sign debugger binary with entitlements (macOS only)
 # Usage: just sign-debugger [BINARY_PATH]

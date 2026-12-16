@@ -194,3 +194,64 @@ fn unsigned_copy_reports_missing_debugger_entitlement()
         "{entitlement}"
     );
 }
+
+#[test]
+fn report_detects_single_and_duplicate_installs_on_path()
+{
+    let (home, _cleanup) = scratch("install-path");
+    let first_dir = home.join("bin_a");
+    let second_dir = home.join("bin_b");
+    std::fs::create_dir_all(&first_dir).unwrap();
+    std::fs::create_dir_all(&second_dir).unwrap();
+
+    let first_bin = first_dir.join("ferros");
+    let second_bin = second_dir.join("ferros");
+    for fake in [&first_bin, &second_bin] {
+        std::fs::write(fake, "#!/bin/sh\n").unwrap();
+        let status = Command::new("chmod").args(["+x"]).arg(fake).status().expect("chmod +x");
+        assert!(status.success());
+    }
+
+    let bin = Path::new(env!("CARGO_BIN_EXE_ferros"));
+
+    // Duplicate PATH entries pointing to the same binary still pass.
+    let same_path = std::env::join_paths([&first_dir, &first_dir]).unwrap();
+    let single = Command::new(bin)
+        .args(["report", "--json"])
+        .env("HOME", &home)
+        .env("PATH", &same_path)
+        .output()
+        .expect("run ferros report");
+    assert!(single.status.success());
+    let value: Value = serde_json::from_slice(&single.stdout).expect("valid json");
+    let check = value["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "install-path")
+        .expect("install-path check");
+    assert_eq!(check["status"], "pass", "{check}");
+    assert_eq!(check["detail"], "~/bin_a/ferros");
+
+    // Two distinct binaries on PATH trigger a warn check with redacted paths and a fix hint.
+    let dup_path = std::env::join_paths([&first_dir, &second_dir]).unwrap();
+    let dup = Command::new(bin)
+        .args(["report", "--json"])
+        .env("HOME", &home)
+        .env("PATH", &dup_path)
+        .output()
+        .expect("run ferros report");
+    assert!(dup.status.success());
+    let value: Value = serde_json::from_slice(&dup.stdout).expect("valid json");
+    let check = value["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "install-path")
+        .expect("install-path check");
+    assert_eq!(check["status"], "warn", "{check}");
+    let detail = check["detail"].as_str().unwrap();
+    assert!(detail.contains("~/bin_a/ferros (active)"), "{detail}");
+    assert!(detail.contains("~/bin_b/ferros (shadowed)"), "{detail}");
+    assert!(check["fix"].as_str().is_some(), "expected fix hint: {check}");
+}

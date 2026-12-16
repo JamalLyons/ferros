@@ -1,4 +1,11 @@
 //! Lazy DWARF type resolution into [`TypeTable`].
+//!
+//! # Map of this file
+//!
+//! - `---- TypeTable ----`: `TypeTable::build`, the lookups (`get`, `type_at`, `type_of`,
+//!   `type_named`, `strip_aliases`), then resolution: `resolve`, `read_entry`, `composite`,
+//!   `variant_part`, `member`, `scalar_info`.
+//! - `---- Tests ----`: a synthetic DWARF unit builder, then `mod tests`.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -6,8 +13,9 @@ use std::sync::{Arc, PoisonError, RwLock};
 use gimli::{DwTag, RunTimeEndian, UnitOffset, constants};
 
 use super::dwarf::{
-    base_encoding, derive_name, derive_size, die_ref, discriminant_list, flag, index_unit, is_type_tag, member_location,
-    own_name, pointer_kind, qualified, raw_bits, type_ref, udata, unit_release, unreadable, variant_template_params,
+    base_encoding, decl_location, derive_name, derive_size, die_ref, discriminant_list, flag, index_unit, is_type_tag,
+    member_location, own_name, pointer_kind, qualified, raw_bits, type_ref, udata, unit_release, unreadable,
+    variant_template_params,
 };
 use super::model::{
     ArrayType, BaseEncoding, Composite, DieOffset, Discriminant, DiscriminantRange, Enumeration, Enumerator, FunctionType,
@@ -532,17 +540,22 @@ impl TypeTable
                 constants::DW_TAG_variant => {
                     let entry = child.entry().clone();
                     let mut members = Vec::new();
+                    let mut source = None;
                     let mut fields = child.children();
                     while let Some(field) = fields.next()? {
                         let field = field.entry();
                         if field.tag() == constants::DW_TAG_member {
                             members.push(self.member(unit, field, intern)?);
+                            if source.is_none() {
+                                source = decl_location(&self.dwarf, &unit.unit, field)?;
+                            }
                         }
                     }
                     raw_variants.push((
                         entry.attr_value(constants::DW_AT_discr_value)?,
                         entry.attr_value(constants::DW_AT_discr_list)?,
                         members,
+                        source,
                     ));
                 }
                 _ => {}
@@ -551,7 +564,7 @@ impl TypeTable
         let (size, signed) = info;
         let variants = raw_variants
             .into_iter()
-            .map(|(value, list, members)| {
+            .map(|(value, list, members, source)| {
                 let discriminant = match (value, list) {
                     (Some(value), _) => Discriminant::Values(
                         raw_bits(&value, size, self.endian)
@@ -566,6 +579,7 @@ impl TypeTable
                     name: members.iter().find_map(|member| member.name.clone()),
                     discriminant,
                     members,
+                    source,
                 }
             })
             .collect();

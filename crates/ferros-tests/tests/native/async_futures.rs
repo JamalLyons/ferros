@@ -1,11 +1,12 @@
 //! Coroutine state machines (`async fn`, `async` blocks) render their state, live fields
-//! and awaited futures, and expand in value trees (issue #1075).
+//! and awaited futures, and expand in value trees (issue #1075); a suspended future
+//! unwinds into a logical async call chain with each `.await`'s source line (issue #1076).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
 
 use ferros_core::values::{ChildKind, FormatOptions, Path, ValueChildren, ValueNode, Variable};
-use ferros_core::{Session, StopEvent};
+use ferros_core::{AsyncFrame, Session, StopEvent};
 use ferros_tests::{fixture, harness};
 
 const FIXTURE: &str = "ferros_fixture_async_futures";
@@ -226,5 +227,193 @@ fn a_boxed_dyn_future_expands_to_its_coroutine()
                 ("seed", "9"),
             ]
         );
+    });
+}
+
+/// `(function, state, .await line)` of each frame, and that every `.await` is in the
+/// fixture's source file.
+fn frame_summaries(frames: &[AsyncFrame]) -> Vec<(&str, &str, Option<u32>)>
+{
+    frames
+        .iter()
+        .map(|frame| {
+            if let Some(location) = &frame.await_location {
+                assert!(
+                    location.file.ends_with("async_futures/main.rs"),
+                    "{} awaits in {}",
+                    frame.function,
+                    location.file
+                );
+                assert_eq!(location.column, None, "DWARF records no column");
+            }
+            let line = frame.await_location.as_ref().and_then(|location| location.line);
+            (frame.function.as_str(), frame.state.as_str(), line)
+        })
+        .collect()
+}
+
+#[test]
+fn a_nested_chain_unwinds_to_one_frame_per_awaited_coroutine()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_futures");
+        let (mut d, variables) = stop_at_inspect(t);
+        let options = FormatOptions::default();
+        let frames = d.async_frames(variable(&variables, "nested"), options).expect("async frames");
+        assert_eq!(
+            frame_summaries(&frames),
+            vec![
+                (
+                    format!("{FIXTURE}::leaf").as_str(),
+                    "Suspend0",
+                    Some(fixture.marker_line("leaf_await"))
+                ),
+                (
+                    format!("{FIXTURE}::middle").as_str(),
+                    "Suspend0",
+                    Some(fixture.marker_line("middle_first_await"))
+                ),
+                (
+                    format!("{FIXTURE}::outer").as_str(),
+                    "Suspend0",
+                    Some(fixture.marker_line("outer_await"))
+                ),
+            ]
+        );
+        let indexes: Vec<_> = frames.iter().map(|frame| frame.suspend_index).collect();
+        assert_eq!(indexes, vec![Some(0); 3]);
+        let types: Vec<_> = frames.iter().map(|frame| frame.coroutine_type.as_str()).collect();
+        assert_eq!(
+            types,
+            vec![
+                format!("{FIXTURE}::leaf::{{async_fn_env#0}}").as_str(),
+                format!("{FIXTURE}::middle::{{async_fn_env#0}}").as_str(),
+                format!("{FIXTURE}::outer::{{async_fn_env#0}}").as_str(),
+            ]
+        );
+
+        // Each frame's awaited future: the innermost awaits a plain future, every other
+        // frame awaits the next frame's coroutine.
+        let awaitees: Vec<_> = frames
+            .iter()
+            .map(|frame| frame.awaitee.as_ref().expect("a suspended frame awaits").summary.as_str())
+            .collect();
+        assert_eq!(
+            awaitees,
+            vec![
+                format!("{FIXTURE}::YieldOnce {{ yielded: true }}").as_str(),
+                leaf_suspended(8, 4).as_str(),
+                format!("Suspend0 {{ __awaitee: {}, base: 4 }}", leaf_suspended(8, 4)).as_str(),
+            ]
+        );
+    });
+}
+
+#[test]
+fn each_async_frame_exposes_its_live_locals_and_upvars()
+{
+    harness::run(|t| {
+        let (mut d, variables) = stop_at_inspect(t);
+        let options = FormatOptions::default();
+        let frames = d.async_frames(variable(&variables, "nested"), options).expect("async frames");
+        let fields = |nodes: &[ValueNode]| -> Vec<(String, String)> {
+            nodes.iter().map(|node| (node.name.clone(), node.summary.clone())).collect()
+        };
+        let owned = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|&(name, summary)| (name.to_owned(), summary.to_owned()))
+                .collect()
+        };
+        let [leaf, middle, outer] = frames.as_slice() else {
+            panic!("three frames: {frames:?}");
+        };
+        assert_eq!(fields(&leaf.locals), owned(&[("doubled", "8")]));
+        assert_eq!(fields(&leaf.upvars), owned(&[("seed", "4")]));
+        assert_eq!(fields(&middle.locals), owned(&[]));
+        assert_eq!(fields(&middle.upvars), owned(&[("base", "4")]));
+        assert_eq!(fields(&outer.locals), owned(&[("offset", "104")]));
+        assert_eq!(fields(&outer.upvars), owned(&[("start", "4")]));
+
+        // The awaited future expands like any value node.
+        let awaitee = outer.awaitee.as_ref().expect("outer awaits middle");
+        assert_eq!(
+            summaries(&expand_all(&mut d, awaitee)).first().map(|&(name, _)| name),
+            Some("__awaitee")
+        );
+
+        // At `middle`'s second `.await` the first result is a live local, and the line is
+        // the second `.await`'s.
+        let fixture = fixture!("async_futures");
+        let frames = d
+            .async_frames(variable(&variables, "second_await"), options)
+            .expect("async frames");
+        let [leaf, middle] = frames.as_slice() else {
+            panic!("two frames: {frames:?}");
+        };
+        assert_eq!((middle.state.as_str(), middle.suspend_index), ("Suspend1", Some(1)));
+        assert_eq!(
+            middle.await_location.as_ref().and_then(|location| location.line),
+            Some(fixture.marker_line("middle_second_await"))
+        );
+        assert_eq!(fields(&middle.locals), owned(&[("first", "11")]));
+        assert_eq!(fields(&leaf.locals), owned(&[("doubled", "22")]));
+        assert_eq!(fields(&leaf.upvars), owned(&[("seed", "11")]));
+    });
+}
+
+#[test]
+fn async_chains_follow_boxed_dyn_futures_and_stop_at_unsuspended_ones()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_futures");
+        let (mut d, variables) = stop_at_inspect(t);
+        let options = FormatOptions::default();
+        let mut chain = |name: &str| {
+            let frames = d.async_frames(variable(&variables, name), options).expect(name);
+            frame_summaries(&frames)
+                .into_iter()
+                .map(|(function, state, line)| (function.to_owned(), state.to_owned(), line))
+                .collect::<Vec<_>>()
+        };
+        let frame =
+            |function: &str, state: &str, line: Option<u32>| (format!("{FIXTURE}::{function}"), state.to_owned(), line);
+
+        // `dynamic` awaits a `Pin<Box<dyn Future>>` holding `leaf`.
+        assert_eq!(
+            chain("awaits_dyn"),
+            vec![
+                frame("leaf", "Suspend0", Some(fixture.marker_line("leaf_await"))),
+                frame("dynamic", "Suspend0", Some(fixture.marker_line("dynamic_await"))),
+            ]
+        );
+        // The root itself behind a `Pin<Box<dyn Future>>`.
+        assert_eq!(
+            chain("boxed"),
+            vec![
+                frame("leaf", "Suspend0", Some(fixture.marker_line("leaf_await"))),
+                frame("middle", "Suspend0", Some(fixture.marker_line("middle_first_await"))),
+            ]
+        );
+        // A coroutine that is not suspended is one frame with no `.await`.
+        assert_eq!(chain("unresumed"), vec![frame("middle", "Unresumed", None)]);
+        assert_eq!(chain("finished"), vec![frame("leaf", "Returned", None)]);
+        // An `async` block names its enclosing function and its own index, which rustc
+        // assigns.
+        let block = chain("block");
+        let [(function, state, line)] = block.as_slice() else {
+            panic!("one frame: {block:?}");
+        };
+        let index = function
+            .strip_prefix(&format!("{FIXTURE}::main::{{async_block#"))
+            .and_then(|rest| rest.strip_suffix('}'))
+            .unwrap_or_else(|| panic!("an async block's function: {function}"));
+        assert!(index.parse::<u32>().is_ok(), "{function}");
+        assert_eq!(
+            (state.as_str(), *line),
+            ("Suspend0", Some(fixture.marker_line("block_await")))
+        );
+        // A value that holds no coroutine has no chain.
+        assert_eq!(chain("label"), vec![]);
     });
 }

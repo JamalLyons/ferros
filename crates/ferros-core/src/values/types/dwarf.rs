@@ -8,8 +8,9 @@ use super::model::{
     BaseEncoding, DieOffset, DiscriminantRange, PointerKind, Qualifier, TemplateParam, Type, TypeId, TypeKind, Variant,
 };
 use super::{Entry, IndexedUnit, Unit};
-use crate::symbols::lines::SkippedDebugInfo;
+use crate::symbols::lines::{SkippedDebugInfo, unit_file_path};
 use crate::symbols::{OwnedDwarf, OwnedReader};
+use crate::types::SourceLocation;
 use crate::values::release::RustRelease;
 
 // ---- Name and vtable indexing ----
@@ -268,6 +269,32 @@ pub(super) fn own_name(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>) -
         )),
         None => Ok(None),
     }
+}
+
+/// The file and line `entry` is declared at (`DW_AT_decl_file`, `DW_AT_decl_line`), when
+/// it names a file of `unit`'s line program.
+pub(super) fn decl_location(dwarf: &OwnedDwarf, unit: &Unit, entry: &Entry<'_, '_>)
+-> gimli::Result<Option<SourceLocation>>
+{
+    let file_index = match entry.attr_value(constants::DW_AT_decl_file)? {
+        Some(AttributeValue::FileIndex(index)) => index,
+        Some(value) => match value.udata_value() {
+            Some(index) => index,
+            None => return Ok(None),
+        },
+        None => return Ok(None),
+    };
+    let Some(file) = unit_file_path(dwarf, unit, file_index)? else {
+        return Ok(None);
+    };
+    let line = udata(entry, constants::DW_AT_decl_line)?
+        .and_then(|line| u32::try_from(line).ok())
+        .filter(|&line| line != 0);
+    Ok(Some(SourceLocation {
+        file,
+        line,
+        column: None,
+    }))
 }
 
 pub(super) fn udata(entry: &Entry<'_, '_>, name: gimli::DwAt) -> gimli::Result<Option<u64>>

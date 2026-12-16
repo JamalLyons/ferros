@@ -27,7 +27,14 @@ dlopen_lib call_loaded_entry
 dlopen_lib in_loaded
 dlopen_lib symbol_name
 
+# `.await` lines the logical async call chain test (#1076) reads by marker.
+async_futures block_await
+async_futures dynamic_await
 async_futures inspect
+async_futures leaf_await
+async_futures middle_first_await
+async_futures middle_second_await
+async_futures outer_await
 
 caught_panic after_catch
 caught_panic call_inner

@@ -11,8 +11,10 @@ use std::sync::Arc;
 
 use super::PrettyPrinter;
 use super::enums::{VariantPayload, active_variant};
+use crate::types::SourceLocation;
 use crate::values::format::{ValueFormatter, ValueView};
-use crate::values::tree::{self, Children};
+use crate::values::path::Place;
+use crate::values::tree::{self, Child, Children};
 use crate::values::types::{RustEnum, Type, TypeId, TypeKind, TypeTable, Variant};
 
 /// The suffix of a coroutine's payload struct for the state before its first poll.
@@ -145,6 +147,178 @@ fn active_state<'t>(
     Some(coroutine_state(variant, name, types).ok_or_else(|| "coroutine state unknown".to_owned()))
 }
 
+// ---- Async call chains ----
+/// The most coroutines [`coroutine_chain`] walks: a bound on malformed or cyclic chains.
+const MAX_CHAIN: usize = 256;
+
+/// The most pointers [`coroutine_chain`] follows from one awaited future to the coroutine
+/// it holds (`Pin<Box<dyn Future>>`, `&mut F`, ...).
+const MAX_INDIRECTION: usize = 8;
+
+/// The name rustc gives an awaited future inside a suspended coroutine's state.
+const AWAITEE: &str = "__awaitee";
+
+/// What a field of a suspended coroutine's state holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldRole
+{
+    /// A local live across the suspension point.
+    Local,
+    /// A captured upvar (an argument of an `async fn`, a capture of an `async` block): a
+    /// field the `Unresumed` state also holds.
+    Upvar,
+    /// The future the coroutine awaits (`__awaitee`).
+    Awaitee,
+}
+
+/// One coroutine of a chain of awaited futures, as [`coroutine_chain`] reads it.
+pub(crate) struct CoroutineFrame
+{
+    /// The coroutine's type name (`crate::f::{async_fn_env#0}`).
+    pub(crate) type_name: String,
+    /// The source function the coroutine runs: see [`coroutine_function`].
+    pub(crate) function: String,
+    /// The name of its state (`Unresumed`, `Suspend0`, ...).
+    pub(crate) state_name: String,
+    /// For a suspended coroutine, which suspension point (`n` of `Suspendn`).
+    pub(crate) suspend_index: Option<u32>,
+    /// Where DWARF declares the state: for a suspended coroutine, the `.await`.
+    pub(crate) source: Option<SourceLocation>,
+    /// The live fields of the state, in DWARF order, with what each holds. Empty for a
+    /// finished or panicked coroutine.
+    pub(crate) fields: Vec<(Child, FieldRole)>,
+}
+
+/// The chain of coroutines `root` holds, outermost first: `root` itself (through any
+/// pointers to it), then the coroutine its `__awaitee` holds, and so on while each is
+/// suspended. Empty when `root` holds no coroutine.
+pub(crate) fn coroutine_chain(root: Place, formatter: &mut ValueFormatter<'_>) -> Vec<CoroutineFrame>
+{
+    let mut chain = Vec::new();
+    let mut next = Some(root);
+    while let Some(place) = next.take()
+        && chain.len() < MAX_CHAIN
+    {
+        let Some(place) = coroutine_place(place, formatter) else {
+            break;
+        };
+        let Some(frame) = coroutine_frame(&place, formatter) else {
+            break;
+        };
+        next = frame
+            .fields
+            .iter()
+            .find(|(_, role)| *role == FieldRole::Awaitee)
+            .map(|(child, _)| child.place.clone());
+        chain.push(frame);
+    }
+    chain
+}
+
+/// The function a coroutine named `type_name` runs: the `async fn` itself for an
+/// `async fn`'s coroutine (`crate::f::{async_fn_env#0}` is `crate::f`), and for any other
+/// kind the enclosing function and the coroutine's own segment without `_env`
+/// (`crate::main::{async_block_env#1}` is `crate::main::{async_block#1}`). Generic
+/// arguments after the segment are kept. A name of no known kind is returned as is.
+pub(crate) fn coroutine_function(type_name: &str) -> String
+{
+    // The innermost coroutine segment: an `async` block inside an `async fn` names both.
+    let found = ENV_KINDS
+        .iter()
+        .filter_map(|kind| Some((type_name.rfind(&format!("::{{{kind}#"))?, *kind)))
+        .max_by_key(|&(at, _)| at);
+    let Some((at, kind)) = found else {
+        return type_name.to_owned();
+    };
+    let (parent, rest) = type_name.split_at(at);
+    let Some(close) = rest.find('}') else {
+        return type_name.to_owned();
+    };
+    let (env, generics) = rest.split_at(close + 1);
+    if kind.ends_with("fn_env") {
+        format!("{parent}{generics}")
+    } else {
+        format!("{parent}{}{generics}", env.replacen("_env#", "#", 1))
+    }
+}
+
+/// `place` when its type is a coroutine, else the coroutine it points to through at most
+/// [`MAX_INDIRECTION`] pointers.
+fn coroutine_place(mut place: Place, formatter: &mut ValueFormatter<'_>) -> Option<Place>
+{
+    for _ in 0..=MAX_INDIRECTION {
+        let types = formatter.types();
+        let id = types.strip_aliases(place.ty);
+        let ty = types.get(id)?;
+        if let (TypeKind::Enum(layout), Some(name)) = (&ty.kind, ty.name.as_deref())
+            && is_coroutine(layout, name, types)
+        {
+            place.ty = id;
+            return Some(place);
+        }
+        place = tree::children(&place, formatter)?.into_pointee()?;
+    }
+    None
+}
+
+/// The state, source location and live fields of the coroutine at `place`.
+fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<CoroutineFrame>
+{
+    let ty = formatter.types().get(place.ty)?;
+    let TypeKind::Enum(layout) = &ty.kind else {
+        return None;
+    };
+    let type_name = ty.name.clone()?;
+    let bytes = tree::load(place, formatter)?;
+    let view = ValueView {
+        ty: place.ty,
+        bytes: &bytes,
+        address: tree::address(place),
+    };
+    let types = formatter.types();
+    let variant = active_variant(view, layout, types, formatter.endian()).ok()?;
+    let (state, payload) = coroutine_state(variant, &type_name, types)?;
+    let state_name = payload.name().unwrap_or("?").to_owned();
+    let upvars: Vec<String> = layout
+        .variants
+        .iter()
+        .filter_map(|variant| coroutine_state(variant, &type_name, types))
+        .find(|(state, _)| *state == State::Unresumed)
+        .map(|(_, unresumed)| unresumed.fields().iter().filter_map(|field| field.name.clone()).collect())
+        .unwrap_or_default();
+    let suspended = matches!(state, State::Suspend(_));
+    let fields = if state.is_live() {
+        tree::fields(place, payload.fields(), payload.member.offset?, types)
+            .into_iter()
+            .map(|child| {
+                let role = if suspended && child.name == AWAITEE {
+                    FieldRole::Awaitee
+                } else if upvars.contains(&child.name) {
+                    FieldRole::Upvar
+                } else {
+                    FieldRole::Local
+                };
+                (child, role)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let suspend_index = match state {
+        State::Suspend(index) => Some(index),
+        _ => None,
+    };
+    Some(CoroutineFrame {
+        function: coroutine_function(&type_name),
+        type_name,
+        state_name,
+        suspend_index,
+        source: variant.source.clone(),
+        fields,
+    })
+}
+
+// ---- Printer ----
 pub(super) struct CoroutinePrinter;
 
 impl PrettyPrinter for CoroutinePrinter
@@ -211,6 +385,29 @@ mod tests
         assert_eq!(State::parse("Suspend"), None);
         assert_eq!(State::parse("Suspend-1"), None);
         assert_eq!(State::parse("Some"), None);
+    }
+
+    #[test]
+    fn names_the_function_a_coroutine_runs()
+    {
+        assert_eq!(coroutine_function("app::leaf::{async_fn_env#0}"), "app::leaf");
+        assert_eq!(
+            coroutine_function("app::Foo::run::{async_fn_env#0}<u32>"),
+            "app::Foo::run<u32>"
+        );
+        assert_eq!(
+            coroutine_function("app::main::{async_block_env#2}"),
+            "app::main::{async_block#2}"
+        );
+        assert_eq!(
+            coroutine_function("app::main::{closure#0}::{async_closure_env#0}"),
+            "app::main::{closure#0}::{async_closure#0}"
+        );
+        assert_eq!(
+            coroutine_function("app::f::{async_fn_env#0}::{async_block_env#1}"),
+            "app::f::{async_fn_env#0}::{async_block#1}"
+        );
+        assert_eq!(coroutine_function("app::Plain"), "app::Plain");
     }
 
     #[test]

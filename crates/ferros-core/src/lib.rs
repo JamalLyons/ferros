@@ -171,7 +171,7 @@ pub use report::{
     TargetInfo, ToolsInfo,
 };
 pub use session::{
-    BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, DisassembledInstruction, HitCondition,
+    AsyncFrame, BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, DisassembledInstruction, HitCondition,
     LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY, ProcessOwnership, ResolvedLocation, SIGKILL,
     Session, SessionState, SourcePosition, ThreadStopReason, Watchpoint, WatchpointHit, WatchpointId,
 };

@@ -1,5 +1,7 @@
 //! The DWARF type model: identities, type kinds, composite members, and enums.
 
+use crate::types::SourceLocation;
+
 // ---- Identities ----
 /// The offset of a debugging information entry in its image's `.debug_info` section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -237,6 +239,10 @@ pub struct Variant
     /// The variant's members. rustc emits one, named after the variant, whose type is a
     /// struct holding the variant's fields at their offsets in the whole enum.
     pub members: Vec<Member>,
+    /// Where the source declares the variant: the `DW_AT_decl_file` and `DW_AT_decl_line`
+    /// of its member. For a coroutine's `SuspendN` state rustc gives the line of the
+    /// `.await` (or `yield`) it is suspended at. `None` when DWARF records no file.
+    pub source: Option<SourceLocation>,
 }
 
 /// The discriminant values that select a [`Variant`], as raw bits of the discriminant

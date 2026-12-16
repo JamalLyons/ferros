@@ -5,7 +5,15 @@ description: Requirements, building Ferros from source, and running a first sess
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-Ferros is not on crates.io yet, so you build it from a clone of the repository. This page covers what you need, how to build and install it, and a first session.
+Install Ferros with Homebrew, or build it from a clone of the repository. It is not on crates.io yet. This page covers both, then a first session.
+
+## Homebrew
+
+```sh
+brew install jamallyons/tap/ferros
+```
+
+The formula builds Ferros from source with Homebrew's Rust, then signs it with the debugger entitlement macOS requires ([Signing and permissions](/docs/signing/)). It does not need `sudo`. The binary is `/opt/homebrew/bin/ferros`; give editors that full path. `brew upgrade ferros` installs a newer release, and `brew install --HEAD jamallyons/tap/ferros` builds `trunk`. You still need Developer Mode (below).
 
 The current release is `0.1.0-beta.1`, a pre-release. `trunk` moves ahead of it; to build exactly that release, run `git checkout 0.1.0-beta.1` after cloning. What changed is in the [changelog](https://github.com/JamalLyons/ferros/blob/trunk/CHANGELOG.md).
 
@@ -18,7 +26,7 @@ The current release is `0.1.0-beta.1`, a pre-release. `trunk` moves ahead of it;
 
 To install a signed binary you also need [`just`](https://github.com/casey/just) (`brew install just`). Contributors need [`just`](https://github.com/casey/just), [`cargo-nextest`](https://nexte.st), [`cargo-public-api`](https://github.com/cargo-public-api/cargo-public-api), and a nightly toolchain with `rustfmt`. The list is in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md).
 
-## Build
+## Build from source
 
 <Steps>
 

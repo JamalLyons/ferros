@@ -10,14 +10,14 @@ There is no Ferros extension on the VS Code marketplace yet. VS Code only starts
 ## 1. Install a signed `ferros`
 
 ```sh
-just install
+brew install jamallyons/tap/ferros
 ```
 
-This puts a signed copy at `~/.cargo/bin/ferros`. [Editor integrations](/docs/editors/#before-you-start) explains why editors should use this copy and not `target/debug/ferros`.
+This puts a signed copy at `/opt/homebrew/bin/ferros`. From a clone, `just install` puts one at `~/.cargo/bin/ferros` instead; use that path below. [Editor integrations](/docs/editors/#before-you-start) explains why editors should use this copy and not `target/debug/ferros`.
 
 ## 2. Install a minimal local extension
 
-Create a folder named `~/.vscode/extensions/ferros-dap/` (or create it elsewhere and symlink it there) and put this `package.json` in it. Replace `/Users/you` with your home directory; VS Code does not expand `~`:
+Create a folder named `~/.vscode/extensions/ferros-dap/` (or create it elsewhere and symlink it there) and put this `package.json` in it. Use the full path; VS Code does not expand `~`:
 
 ```json
 {
@@ -31,7 +31,7 @@ Create a folder named `~/.vscode/extensions/ferros-dap/` (or create it elsewhere
       {
         "type": "ferros",
         "label": "Ferros",
-        "program": "/Users/you/.cargo/bin/ferros",
+        "program": "/opt/homebrew/bin/ferros",
         "args": ["dap"]
       }
     ]

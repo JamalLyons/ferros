@@ -54,9 +54,18 @@ The [walkthrough](./docs/guide/walkthrough.md) builds this program and runs the 
 
 ## Quick start
 
-Ferros is not on crates.io yet, so build it from a clone. You need macOS on Apple Silicon and the Xcode command-line tools. The repository pins Rust 1.100.0 in [`rust-toolchain.toml`](./rust-toolchain.toml), so `cargo` picks the right version for you.
+Install with Homebrew on macOS on Apple Silicon:
 
-Try it on one of the test programs that ship with the repository:
+```bash
+brew install jamallyons/tap/ferros
+ferros launch target/debug/my_app
+```
+
+The formula builds Ferros from source and signs it with the debugger entitlement macOS requires, so it can debug your programs without `sudo`. It installs to `/opt/homebrew/bin/ferros`. Ferros is not on crates.io yet.
+
+### From a clone
+
+You need the Xcode command-line tools. The repository pins Rust 1.100.0 in [`rust-toolchain.toml`](./rust-toolchain.toml), so `cargo` picks the right version for you. Try it on one of the test programs that ship with the repository:
 
 ```bash
 git clone https://github.com/JamalLyons/ferros.git
@@ -67,13 +76,13 @@ cargo run -p ferros -- launch target/debug/ferros-fixture-nested_calls
 
 On a terminal that opens the [terminal UI](#terminal-ui) with the program stopped at its first instruction. `--no-tui` opens the line REPL's `(ferros)` prompt instead. Type `help` to see the commands, or start with `break level_a`, `continue`, `bt`, `next`, `step` and `finish`.
 
-To use Ferros outside the repository, or from an editor, install a signed copy:
+Without Homebrew, install a signed copy from the clone to use Ferros outside the repository or from an editor:
 
 ```bash
 just install    # builds a release binary and installs it to ~/.cargo/bin/ferros
 ```
 
-macOS only lets a program debug another one if it is signed with a debugger entitlement. `cargo run` and `just install` take care of that for you. If you run `target/debug/ferros` directly, sign it first with `just sign-debugger target/debug/ferros`; [Signing and permissions](./docs/guide/signing.md) explains why.
+macOS only lets a program debug another one if it is signed with a debugger entitlement. Homebrew, `cargo run` and `just install` take care of that for you. If you run `target/debug/ferros` directly, sign it first with `just sign-debugger target/debug/ferros`; [Signing and permissions](./docs/guide/signing.md) explains why.
 
 ## Terminal UI
 

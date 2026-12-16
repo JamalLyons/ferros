@@ -15,13 +15,7 @@ All three were tested on macOS arm64 on 2026-12-09 ([results](https://github.com
 
 ## Before you start
 
-1. **Install a signed `ferros`.** From a clone of the repository, run:
-
-   ```sh
-   just install
-   ```
-
-   This installs a signed release build at `~/.cargo/bin/ferros`. Editors need the full path, which `echo ~/.cargo/bin/ferros` prints, because they do not expand `~`. Use this copy rather than `target/debug/ferros`, which loses its signature every time you rebuild. [Signing and permissions](/docs/signing/) explains why.
+1. **Install a signed `ferros`.** Run `brew install jamallyons/tap/ferros`, which installs `/opt/homebrew/bin/ferros`. From a clone of the repository, `just install` installs `~/.cargo/bin/ferros` instead. Editors need the full path because they do not expand `~`; `command -v ferros` prints it. Use this copy rather than `target/debug/ferros`, which loses its signature every time you rebuild. [Signing and permissions](/docs/signing/) explains why.
 
 2. **Build your program with debug information.** Cargo's default `dev` profile already includes it. Adding `split-debuginfo = "packed"` under `[profile.dev]` in your `Cargo.toml` keeps the debug information in a `.dSYM` bundle next to the executable, which Ferros reads.
 

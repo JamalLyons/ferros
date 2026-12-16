@@ -10,21 +10,21 @@ nvim-dap can start `ferros dap` directly, so no extra plugin is needed.
 ## 1. Install a signed `ferros`
 
 ```sh
-just install
+brew install jamallyons/tap/ferros
 ```
 
-This puts a signed copy at `~/.cargo/bin/ferros`. [Editor integrations](/docs/editors/#before-you-start) explains why editors should use this copy and not `target/debug/ferros`.
+This puts a signed copy at `/opt/homebrew/bin/ferros`. From a clone, `just install` puts one at `~/.cargo/bin/ferros` instead; use that path below. [Editor integrations](/docs/editors/#before-you-start) explains why editors should use this copy and not `target/debug/ferros`.
 
 ## 2. Configure `nvim-dap`
 
-Add this to your Neovim configuration. Replace `/Users/you` with your home directory; a `~` in `command` is not expanded:
+Add this to your Neovim configuration. Use the full path; a `~` in `command` is not expanded:
 
 ```lua
 local dap = require("dap")
 
 dap.adapters.ferros = {
   type = "executable",
-  command = "/Users/you/.cargo/bin/ferros",
+  command = "/opt/homebrew/bin/ferros",
   args = { "dap" },
 }
 

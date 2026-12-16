@@ -153,9 +153,26 @@ fn active_state<'t>(
 /// The most coroutines [`coroutine_chain`] walks: a bound on malformed or cyclic chains.
 const MAX_CHAIN: usize = 256;
 
-/// The most pointers [`coroutine_chain`] follows from one awaited future to the coroutine
-/// it holds (`Pin<Box<dyn Future>>`, `&mut F`, ...).
-const MAX_INDIRECTION: usize = 8;
+/// The most pointers and wrappers [`coroutine_chain`] steps through from one awaited
+/// future to the coroutine it holds (`Pin<Box<dyn Future>>`, `&mut F`,
+/// `UnsafeCell<ManuallyDrop<F>>`, ...).
+const MAX_INDIRECTION: usize = 16;
+
+/// Standard library wrappers that hold a value inline, with no pointer and nothing to
+/// read before it: type path with the `<` its generic arguments open, every field of the
+/// struct, and the one that holds the value. A struct of that name with other fields is
+/// not followed, and a user struct of one field is never a wrapper: only these types are
+/// known to hold the value as is.
+static TRANSPARENT: [(&str, &[&str], &str); 5] = [
+    ("core::mem::manually_drop::ManuallyDrop<", &["value"], "value"),
+    // Rust 1.94 to 1.99 wrap a `ManuallyDrop`'s value in this tuple struct.
+    ("core::mem::maybe_dangling::MaybeDangling<", &["__0"], "__0"),
+    ("core::cell::UnsafeCell<", &["value"], "value"),
+    // `Cell { value: UnsafeCell<T> }`.
+    ("core::cell::Cell<", &["value"], "value"),
+    // `RefCell { borrow: Cell<isize>, value: UnsafeCell<T> }`.
+    ("core::cell::RefCell<", &["borrow", "value"], "value"),
+];
 
 /// The name rustc gives an awaited future inside a suspended coroutine's state.
 const AWAITEE: &str = "__awaitee";
@@ -192,8 +209,8 @@ pub(crate) struct CoroutineFrame
 }
 
 /// The chain of coroutines `root` holds, outermost first: `root` itself (through any
-/// pointers to it), then the coroutine its `__awaitee` holds, and so on while each is
-/// suspended. Empty when `root` holds no coroutine. A coroutine met twice (a pointer
+/// pointers and [`TRANSPARENT`] wrappers to it), then the coroutine its `__awaitee`
+/// holds, and so on while each is suspended. Empty when `root` holds no coroutine. A coroutine met twice (a pointer
 /// cycle) ends the chain.
 pub(crate) fn coroutine_chain(root: Place, formatter: &mut ValueFormatter<'_>) -> Vec<CoroutineFrame>
 {
@@ -268,8 +285,9 @@ fn last_top(text: &str, needle: &str) -> Option<usize>
     last
 }
 
-/// `place` when its type is a coroutine, else the coroutine it points to through at most
-/// [`MAX_INDIRECTION`] pointers.
+/// `place` when its type is a coroutine, else the coroutine it holds through at most
+/// [`MAX_INDIRECTION`] pointers and [`TRANSPARENT`] wrappers, in any order
+/// (`Pin<Box<ManuallyDrop<F>>>`, `RefCell<Pin<Box<F>>>`, `UnsafeCell<F>`).
 fn coroutine_place(mut place: Place, formatter: &mut ValueFormatter<'_>) -> Option<Place>
 {
     for _ in 0..=MAX_INDIRECTION {
@@ -282,9 +300,35 @@ fn coroutine_place(mut place: Place, formatter: &mut ValueFormatter<'_>) -> Opti
             place.ty = id;
             return Some(place);
         }
-        place = tree::children(&place, formatter)?.into_pointee()?;
+        // A wrapper's children are those of the value it wraps: for a coroutine its fields,
+        // not a pointee, so a wrapper is stepped into before children are listed.
+        place = match wrapped(&place, &ty, types) {
+            Some(inner) => inner,
+            None => tree::children(&place, formatter)?.into_pointee()?,
+        };
     }
     None
+}
+
+/// The value `ty`, the type of `place`, holds when it is one of the [`TRANSPARENT`]
+/// wrappers with exactly that wrapper's fields.
+fn wrapped(place: &Place, ty: &Type, types: &TypeTable) -> Option<Place>
+{
+    let TypeKind::Struct(layout) = &ty.kind else {
+        return None;
+    };
+    if ty.declaration {
+        return None;
+    }
+    let name = ty.name.as_deref()?;
+    let (_, fields, value) = TRANSPARENT.iter().find(|(path, ..)| name.starts_with(path))?;
+    let exact = layout.members.len() == fields.len() && fields.iter().all(|field| layout.member(field).is_some());
+    if !exact {
+        return None;
+    }
+    let member = layout.member(value)?;
+    let [child] = tree::fields(place, std::slice::from_ref(member), 0, types).try_into().ok()?;
+    Some(child.place)
 }
 
 /// The variant of the enum `layout` at `place`, read from its discriminant's bytes alone:
@@ -641,6 +685,24 @@ mod tests
     /// are mapped.
     fn self_awaiting_chain(bytes: u32) -> Vec<(String, String)>
     {
+        chain_from("app::f::{async_fn_env#0}", bytes)
+    }
+
+    /// Structs that hold the coroutine of [`self_awaiting_chain`] at offset 0, by name and
+    /// fields (the coroutine is the last one), for [`chain_from`].
+    static HOLDERS: [(&str, &[&str]); 4] = [
+        ("core::cell::RefCell<app::f::{async_fn_env#0}>", &["borrow", "value"]),
+        ("core::mem::manually_drop::ManuallyDrop<app::f::{async_fn_env#0}>", &["value"]),
+        // Named like a `RefCell` without its borrow flag: not a known layout.
+        ("core::cell::RefCell<app::f::{async_fn_env#1}>", &["value"]),
+        // A user struct of one field is not a wrapper.
+        ("app::Holder", &["value"]),
+    ];
+
+    /// The chain of the value of type `root` at `0x1000`: the coroutine of
+    /// [`self_awaiting_chain`] or one of the [`HOLDERS`] around it.
+    fn chain_from(root_name: &str, bytes: u32) -> Vec<(String, String)>
+    {
         let mut dwarf = DwarfUnit::new(encoding(4));
         let unit = &mut dwarf.unit;
         let at = |offset: u8| (DW_AT_data_member_location, W::Data1(offset));
@@ -704,8 +766,35 @@ mod tests
                 vec![name(&index.to_string()), (DW_AT_type, W::UnitRef(state)), at(0)],
             );
         }
+        for (holder, fields) in HOLDERS {
+            let id = add(
+                unit,
+                root,
+                DW_TAG_structure_type,
+                vec![name(holder), (DW_AT_byte_size, W::Udata(u64::from(bytes) + 8))],
+            );
+            let (value, rest) = fields.split_last().expect("a field");
+            add(
+                unit,
+                id,
+                DW_TAG_member,
+                vec![name(value), (DW_AT_type, W::UnitRef(coroutine)), at(0)],
+            );
+            for field in rest {
+                add(
+                    unit,
+                    id,
+                    DW_TAG_member,
+                    vec![
+                        name(field),
+                        (DW_AT_type, W::UnitRef(u8_ty)),
+                        (DW_AT_data_member_location, W::Udata(bytes.into())),
+                    ],
+                );
+            }
+        }
         let types = TypeTable::build(synthetic_dwarf(dwarf, ENDIAN), ENDIAN);
-        let ty = types.type_named("app::f::{async_fn_env#0}").expect("coroutine type");
+        let ty = types.type_named(root_name).expect("root type");
 
         let address = Address::new(0x1000);
         let mut bytes = 0x1000_u64.to_le_bytes().to_vec();
@@ -739,6 +828,20 @@ mod tests
             self_awaiting_chain(2 << 20),
             vec![("app::f".to_owned(), "Suspend0".to_owned())]
         );
+    }
+
+    #[test]
+    fn known_wrappers_hold_the_coroutine_and_look_alikes_do_not()
+    {
+        let frame = vec![("app::f".to_owned(), "Suspend0".to_owned())];
+        assert_eq!(chain_from("core::cell::RefCell<app::f::{async_fn_env#0}>", 16), frame);
+        assert_eq!(
+            chain_from("core::mem::manually_drop::ManuallyDrop<app::f::{async_fn_env#0}>", 16),
+            frame
+        );
+        for holder in ["core::cell::RefCell<app::f::{async_fn_env#1}>", "app::Holder"] {
+            assert_eq!(chain_from(holder, 16), vec![], "{holder}");
+        }
     }
 
     #[test]

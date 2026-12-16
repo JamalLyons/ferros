@@ -17,7 +17,25 @@ ferros report
 
 The formula builds Ferros from source with Homebrew's `rust` formula (no `rustup` required) and ad-hoc signs it with the `com.apple.security.cs.debugger` entitlement macOS requires ([Signing and permissions](/docs/signing/)). It does not need `sudo`. The binary installs to `/opt/homebrew/bin/ferros`; give editors that full path.
 
-`ferros --version` confirms the binary is on your `PATH`. `ferros report` checks the binary's signature and debugger entitlement, macOS Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing files, and prints a fix command if anything is missing.
+`ferros --version` confirms the binary is on your `PATH`. `ferros report` checks the binary's signature and debugger entitlement, macOS Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing files, and prints a fix command if anything is missing. On a working install every line under `checks:` says `pass`.
+
+Then prove it can debug a program. This builds a new project and stops at its `main`:
+
+```sh
+cargo new hello && cd hello && cargo build
+ferros launch --no-tui -c 'break main' -c continue -c bt -c quit target/debug/hello
+```
+
+The output includes:
+
+```text
+(ferros) continue
+stopped: breakpoint 1 at 0x100cc4998 (thread 6403)
+  hello::main at .../hello/src/main.rs:2
+  2      println!("Hello, world!");
+```
+
+The first time, macOS may ask you to approve **Developer Tools Access**; see [Troubleshooting](#troubleshooting) if the launch seems to hang.
 
 ### Upgrade and uninstall
 
@@ -129,6 +147,8 @@ The [walkthrough](/docs/walkthrough/) builds a standalone program outside the re
 
 If launching or attaching fails with a permission error, start with `ferros report` (pass `--target <binary>` to inspect the program you were debugging, or `--json` for machine-readable output). It checks the running binary's signature and debugger entitlement, Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing files, and prints a fix hint for any failing check.
 
+- **`ferros: command not found` after `brew install`.** Homebrew's `bin` directory is not on your `PATH`. Run `eval "$(/opt/homebrew/bin/brew shellenv)"` and add that line to your shell profile, or run `/opt/homebrew/bin/ferros` directly.
+- **`brew install` fails while building.** The formula compiles Ferros from source and needs the Xcode command-line tools (`xcode-select --install`). Re-run with `brew install --verbose jamallyons/tap/ferros` and include the output and `brew config` in a bug report.
 - **Missing debugger entitlement (`task_for_pid` denied).** Check the installed binary with `codesign -d --entitlements - /opt/homebrew/bin/ferros` and confirm `com.apple.security.cs.debugger` is present. For a Homebrew install, run `brew reinstall ferros` to rebuild and re-sign it. For a debug binary built from a clone, run `just sign-debugger target/debug/ferros` or install a stable copy with `just install`.
 - **Developer Mode is off.** Run `DevToolsSecurity -status`. If it reports disabled, enable it with `sudo DevToolsSecurity -enable`.
 - **macOS permission prompt (`Developer Tools Access`).** The first time you debug a process, macOS may show a **Developer Tools Access** dialog (sometimes hidden behind other windows). Approve it once; if a launch appears to hang or times out waiting for the session, check for that dialog.

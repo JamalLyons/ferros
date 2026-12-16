@@ -8,6 +8,7 @@ import { integrationTests, testAreas, unitTests } from '../data/tests';
 const title = 'Ferros: a debugger for Rust, written in Rust';
 const description = 'A debugger for Rust, written in Rust, from the syscall up.';
 const repo = 'https://github.com/JamalLyons/ferros';
+const testimonialForm = `${repo}/issues/new?template=testimonial.yml`;
 
 // The stack, bottom to top. Each layer is code in this repository except the kernel.
 const layers = [
@@ -289,31 +290,42 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
         <p class="aside">Further out: MIR debugging, borrow visualization.{' '}<a href="/docs/roadmap/">Full roadmap</a></p>
       </section>
 
-      <!--
-        MOCK DATA: the quotes below are invented placeholders for layout. Replace them with real,
-        attributed quotes before launch. Tracked in issue #508.
-      -->
       <section class="voices" aria-labelledby="voices-h">
         <h2 id="voices-h">From people debugging with it</h2>
-        <ul class="quotes">
-          {
-            testimonials.map((t) => (
-              <li>
-                <blockquote>
-                  <p>{t.quote}</p>
-                </blockquote>
-                <p class="who">
-                  <span class="initial" aria-hidden="true">{t.name[0]}</span>
-                  <span>
-                    <b>{t.name}</b>
-                    {t.role}
-                  </span>
-                </p>
-              </li>
-            ))
-          }
-        </ul>
-        <p class="aside">Sample quotes shown while Ferros is in early development.</p>
+        {
+          testimonials.length > 0 ? (
+            <ul class="quotes">
+              {testimonials.map((t) => (
+                <li>
+                  <blockquote cite={t.source}>
+                    <p>{t.quote}</p>
+                  </blockquote>
+                  <p class="who">
+                    <span class="initial" aria-hidden="true">
+                      {t.name[0]}
+                    </span>
+                    <span>
+                      <b>{t.name}</b>
+                      {t.role}
+                    </span>
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div class="voices-empty">
+              <p>No quotes yet. Be the first to share how you use ferros.</p>
+              <a class="btn" href={testimonialForm}>
+                Add your testimonial
+              </a>
+            </div>
+          )
+        }
+        {testimonials.length > 0 && (
+          <p class="aside">
+            Using ferros? <a href={testimonialForm}>Add your testimonial</a>
+          </p>
+        )}
       </section>
 
       <section class="faq" id="faq" aria-labelledby="faq-h">

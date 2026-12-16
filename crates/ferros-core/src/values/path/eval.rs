@@ -17,7 +17,7 @@ use crate::values::format::{FormatOptions, ValueFormatter, ValueView, unsigned};
 use crate::values::location::value_size;
 use crate::values::pretty::{
     CollectionKind, MapKind, SharedPointee, SharedTarget, fat_pointer, follow_shared, heap_layout, list_layout, ring_layout,
-    variant_for_tag, variant_payload, vec_layout,
+    variant_for_tag, variant_label, variant_payload, vec_layout,
 };
 use crate::values::types::{Member, PointerKind, RustEnum, TypeId, TypeKind, TypeTable, Variant};
 
@@ -347,7 +347,7 @@ impl Evaluator<'_>
             let base = base.ok_or_else(|| PathError::at(expr, "field layout unknown"))?;
             return self.member_place(expr, &place, &member, base);
         }
-        let variant_name = |variant: &Variant| variant.name.clone().unwrap_or_else(|| "?".to_owned());
+        let variant_name = |variant: &Variant| variant_label(variant, enum_name, self.types);
         let others: Vec<_> = layout
             .variants
             .iter()

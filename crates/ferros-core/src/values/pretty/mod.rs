@@ -3,6 +3,7 @@
 mod collections;
 mod dyn_trait;
 mod enums;
+mod futures;
 mod maps;
 mod newtypes;
 mod shared;
@@ -13,7 +14,7 @@ mod vec;
 use gimli::RunTimeEndian;
 
 pub(super) use self::collections::{CollectionKind, List, Ring, heap_layout, list_layout, ring_layout};
-pub(super) use self::enums::{variant_for_tag, variant_payload};
+pub(super) use self::enums::{variant_for_tag, variant_label, variant_payload};
 pub(super) use self::maps::{MapKind, map_entries};
 pub(super) use self::shared::{Pointee as SharedPointee, SharedTarget, follow_shared};
 pub(crate) use self::strings::decode_string;
@@ -66,6 +67,7 @@ pub trait PrettyPrinter: Sync
 
 /// Built-in printers in matching order. Unmatched types use the generic formatter.
 pub(crate) static PRINTERS: &[&dyn PrettyPrinter] = &[
+    &futures::CoroutinePrinter,
     &enums::EnumPrinter,
     &strings::StringPrinter,
     &strings::ByteStringPrinter,

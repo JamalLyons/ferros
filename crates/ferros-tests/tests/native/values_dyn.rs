@@ -26,6 +26,8 @@ fn print_resolves_concrete_types_through_vtables()
                 .lines()
                 .find_map(|line| line.strip_prefix(name)?.split_once(" = ").map(|(_, value)| value))
                 .unwrap_or_else(|| panic!("missing {name} in:\n{}", run.stdout));
+            // A trait object expands to its concrete value, so `print` names a handle.
+            let value = value.rsplit_once(" #").map_or(value, |(value, _)| value);
             value.strip_suffix(" (type inferred from vtable methods)").unwrap_or(value)
         };
         assert_eq!(rendered("debug: "), "ferros_fixture_values_dyn::Reading { count: 11 }");

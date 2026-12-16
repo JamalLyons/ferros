@@ -27,6 +27,8 @@ dlopen_lib call_loaded_entry
 dlopen_lib in_loaded
 dlopen_lib symbol_name
 
+async_futures inspect
+
 caught_panic after_catch
 caught_panic call_inner
 caught_panic in_inner

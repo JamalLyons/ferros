@@ -140,8 +140,20 @@ pub(in crate::values) struct VariantPayload<'v>
     ty: Arc<Type>,
 }
 
-impl VariantPayload<'_>
+impl<'v> VariantPayload<'v>
 {
+    pub(super) const fn new(member: &'v Member, ty: Arc<Type>) -> Self
+    {
+        Self { member, ty }
+    }
+
+    /// The payload struct's last name segment (`Some`, or a coroutine's `Suspend0`).
+    pub(super) fn name(&self) -> Option<&str>
+    {
+        let name = self.ty.name.as_deref()?;
+        Some(name.rsplit_once("::").map_or(name, |(_, last)| last))
+    }
+
     /// The payload struct's fields, at offsets from [`member`](Self::member).
     pub(in crate::values) fn fields(&self) -> &[Member]
     {
@@ -162,6 +174,10 @@ pub(in crate::values) fn variant_payload<'v>(
     let ([member], Some(enum_name)) = (variant.members.as_slice(), enum_name) else {
         return None;
     };
+    // A coroutine names its variants by index and its payload structs by state.
+    if let Some((_, payload)) = super::futures::coroutine_state(variant, enum_name, types) {
+        return Some(payload);
+    }
     let ty = types.get(member.ty?)?;
     let qualified = ty.name.as_deref()?;
     if qualified.strip_prefix(enum_name)?.strip_prefix("::") != Some(variant.name.as_deref()?) || ty.declaration {
@@ -171,6 +187,17 @@ pub(in crate::values) fn variant_payload<'v>(
         return None;
     }
     Some(VariantPayload { member, ty })
+}
+
+/// The name `variant` is shown by: its own, or a coroutine's state (`Suspend0`) for a
+/// variant rustc names by index.
+pub(in crate::values) fn variant_label(variant: &Variant, enum_name: Option<&str>, types: &TypeTable) -> String
+{
+    enum_name
+        .and_then(|enum_name| super::futures::coroutine_state(variant, enum_name, types))
+        .and_then(|(_, payload)| payload.name().map(str::to_owned))
+        .or_else(|| variant.name.clone())
+        .unwrap_or_else(|| "?".to_owned())
 }
 
 fn format_variant(

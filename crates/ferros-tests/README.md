@@ -243,6 +243,9 @@ directory, so the table does not list it).
 - `ferros-fixture-stdio_streams`: Writes to stdout and stderr, stops at marker
   `after_first_lines`, then writes a burst and exits with status 3, for output that arrives
   just before exit.
+- `ferros-fixture-async_futures` (`fixtures/async_futures/main.rs`): `async fn` and `async`
+  block futures polled by hand into every coroutine state, including a `Pin<Box<dyn Future>>`,
+  at marker `inspect`. Used by `tests/native/async_futures.rs` (issue #1075).
 - Value fixtures, one per value-formatter area, each read by the `tests/native/values_*.rs`
   module of the same name (and `types.rs` for `values_types`): `values_basic` (scalars,
   structs, references; also links `fixtures/c/values_registers.c`), `values_collections`,

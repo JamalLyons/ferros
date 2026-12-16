@@ -221,6 +221,11 @@ path = "fixtures/values_types.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-async_futures"
+path = "fixtures/async_futures/main.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-values_enums"
 path = "fixtures/values_enums.rs"
 test = false

@@ -43,7 +43,7 @@ Every item below links to the documentation, test, or open issue that backs it. 
 
 ## Async debugging
 
-- **Async debugging is not supported in the 0.1 beta.** Ferros does not yet map async state machines back to `.await` points, list parked Tokio tasks, or step across `.await` suspension points ([Introduction](/docs/), [Roadmap](/docs/roadmap/)).
+- **Async debugging is limited in the 0.1 beta.** Futures print their state and live fields, but Ferros does not yet map async state machines back to `.await` points, list parked Tokio tasks, or step across `.await` suspension points ([Introduction](/docs/), [Roadmap](/docs/roadmap/)).
 - **Planned for Phase 4.** Tokio 1.x task discovery, await-aware backtraces and stepping, and DAP/TUI support are tracked in epic [#1074](https://github.com/JamalLyons/ferros/issues/1074) ([Roadmap](/docs/roadmap/)).
 
 ## Open issues

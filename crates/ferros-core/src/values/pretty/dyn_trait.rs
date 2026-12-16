@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use gimli::RunTimeEndian;
 
+use super::futures::coroutine_for_resume;
 use super::{BOX_NAME, PrettyPrinter, field, raw_layout, thin_pointer, word};
 use crate::symbols::functions::{find_top, group_end};
 use crate::types::Address;
 use crate::values::format::{ELLIPSIS, ValueFormatter, ValueView};
+use crate::values::tree::Children;
 use crate::values::types::{Type, TypeId, TypeKind, TypeTable};
 
 pub(super) struct DynTraitPrinter;
@@ -31,7 +33,21 @@ impl PrettyPrinter for DynTraitPrinter
         };
         metadata.format_at(data, erased, formatter)
     }
+
+    // The concrete value, when its type is in the table the tree's places are read with.
+    fn children(&self, value: ValueView<'_>, formatter: &mut ValueFormatter<'_>) -> Option<Children>
+    {
+        let (data, erased, metadata) = DynMetadata::from_pointer(value, formatter.types(), formatter.endian())?;
+        let (types, ty, _) = metadata.concrete(data, erased, formatter)?;
+        if !std::ptr::eq(Arc::as_ptr(&types), formatter.types()) {
+            return None;
+        }
+        Children::pointee(ty, data)
+    }
 }
+
+/// The trait whose futures rustc implements with a coroutine's resume function.
+const FUTURE_TRAIT: &str = "core::future::future::Future";
 
 /// Metadata shared by a trait object pointer and pointers to structs with a trait object tail.
 pub(super) struct DynMetadata
@@ -75,21 +91,25 @@ impl DynMetadata
         align.is_power_of_two().then_some(align)
     }
 
-    pub(super) fn format_at(self, data: Address, erased: TypeId, formatter: &mut ValueFormatter<'_>) -> String
+    /// The concrete type of the object at `data`, the table it is in, and whether it was
+    /// inferred from the vtable's methods rather than read from the vtable's debug info.
+    fn concrete(
+        &self,
+        data: Address,
+        erased: TypeId,
+        formatter: &mut ValueFormatter<'_>,
+    ) -> Option<(Arc<TypeTable>, TypeId, bool)>
     {
         let Self {
             address: vtable,
             ty: table_type,
             width,
-        } = self;
-        let fallback = || format!("dyn {{ data: {data}, vtable: {vtable} }}");
+        } = *self;
         if data == Address::ZERO || vtable == Address::ZERO {
-            return fallback();
+            return None;
         }
-        let Some(image) = formatter.image_at(vtable) else {
-            return fallback();
-        };
-        let concrete = image
+        let image = formatter.image_at(vtable)?;
+        image
             .type_table()
             .ok()
             .and_then(|types| {
@@ -103,9 +123,14 @@ impl DynMetadata
                 let table_type = types.get(types.strip_aliases(table_type))?;
                 let (principal, entries) = method_layout(&erased, &table_type)?;
                 from_methods(formatter, vtable, width, entries, principal).map(|(types, ty)| (types, ty, true))
-            });
-        let Some((types, ty, inferred)) = concrete else {
-            return fallback();
+            })
+    }
+
+    pub(super) fn format_at(self, data: Address, erased: TypeId, formatter: &mut ValueFormatter<'_>) -> String
+    {
+        let Some((types, ty, inferred)) = self.concrete(data, erased, formatter) else {
+            let vtable = self.address;
+            return format!("dyn {{ data: {data}, vtable: {vtable} }}");
         };
         let concrete = types.get(ty);
         let rendered = formatter.format_at_in(types, ty, data);
@@ -189,6 +214,16 @@ fn method_type(
 {
     let image = formatter.image_at(address)?;
     let name = image.function_name_at(address)?;
+    let types = image.type_table().ok()?;
+    let ty = impl_type(name, principal, types).or_else(|| resume_type(name, principal, types))?;
+    let concrete = types.get(ty)?;
+    (!concrete.declaration && concrete.size == Some(size) && concrete.alignment.is_none_or(|alignment| alignment == align))
+        .then(|| (types.clone(), ty))
+}
+
+/// The implementing type of `name`, a method `<T as Principal>::method`.
+fn impl_type(name: &str, principal: &str, types: &TypeTable) -> Option<TypeId>
+{
     let end = group_end(name)?;
     let qualifier = name
         .get(1..end)
@@ -197,9 +232,17 @@ fn method_type(
     if qualifier.get(separator + " as ".len()..)? != principal {
         return None;
     }
-    let types = image.type_table().ok()?;
-    let ty = types.type_named(qualifier.get(..separator)?)?;
-    let concrete = types.get(ty)?;
-    (!concrete.declaration && concrete.size == Some(size) && concrete.alignment.is_none_or(|alignment| alignment == align))
-        .then(|| (types.clone(), ty))
+    types.type_named(qualifier.get(..separator)?)
+}
+
+/// The coroutine whose resume function `name` is, when the vtable is a `dyn Future`'s: an
+/// `async fn` or `async` block's vtable holds its resume function (`f::{closure#0}`), not
+/// a `<T as Future>::poll` method.
+fn resume_type(name: &str, principal: &str, types: &TypeTable) -> Option<TypeId>
+{
+    let trait_path = principal.split_once('<').map_or(principal, |(path, _)| path);
+    if trait_path != FUTURE_TRAIT {
+        return None;
+    }
+    coroutine_for_resume(name, types)
 }

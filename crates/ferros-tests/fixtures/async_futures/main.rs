@@ -1,0 +1,115 @@
+//! Async fn and async block state machines for the coroutine formatter test (#1075).
+//!
+//! Polls each future by hand with a no-op waker, so every coroutine state is on the stack
+//! at the marker: one never polled (`Unresumed`), ones suspended at an `.await` (`Suspend0`,
+//! `Suspend1`), one finished (`Returned`), and one whose poll panicked (`Panicked`).
+
+use std::future::Future;
+use std::hint::black_box;
+use std::panic::{self, AssertUnwindSafe};
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
+
+/// Pending on its first poll, ready on the next.
+struct YieldOnce
+{
+    yielded: bool,
+}
+
+impl Future for YieldOnce
+{
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()>
+    {
+        if self.yielded {
+            Poll::Ready(())
+        } else {
+            self.yielded = true;
+            Poll::Pending
+        }
+    }
+}
+
+fn yield_once() -> YieldOnce
+{
+    YieldOnce { yielded: false }
+}
+
+#[inline(never)]
+async fn leaf(seed: u32) -> u32
+{
+    let doubled = seed * 2;
+    yield_once().await;
+    doubled + 1
+}
+
+#[inline(never)]
+async fn middle(base: u32) -> u32
+{
+    let first = leaf(base).await;
+    let second = leaf(first).await;
+    first + second
+}
+
+/// Awaits a boxed trait object, so its `__awaitee` is a `Pin<Box<dyn Future>>`.
+#[inline(never)]
+async fn dynamic(seed: u32) -> u32
+{
+    let inner: Pin<Box<dyn Future<Output = u32>>> = Box::pin(leaf(seed));
+    inner.await + 1
+}
+
+#[inline(never)]
+async fn explode(fuse: u32) -> u32
+{
+    yield_once().await;
+    assert!(black_box(fuse) == 0, "fuse lit");
+    fuse
+}
+
+fn poll_once<F: Future + ?Sized>(future: Pin<&mut F>) -> Poll<F::Output>
+{
+    future.poll(&mut Context::from_waker(Waker::noop()))
+}
+
+fn main()
+{
+    let unresumed = middle(3);
+
+    // Suspended in `leaf(5)`'s `yield_once().await`, inside `middle`'s first `.await`.
+    let mut first_await = Box::pin(middle(5));
+    let _ = poll_once(first_await.as_mut());
+
+    // Suspended at `middle`'s second `.await`: the first leaf returned 11.
+    let mut second_await = Box::pin(middle(5));
+    let _ = poll_once(second_await.as_mut());
+    let _ = poll_once(second_await.as_mut());
+
+    let mut boxed: Pin<Box<dyn Future<Output = u32>>> = Box::pin(middle(7));
+    let _ = poll_once(boxed.as_mut());
+
+    let mut awaits_dyn = Box::pin(dynamic(9));
+    let _ = poll_once(awaits_dyn.as_mut());
+
+    let mut finished = Box::pin(leaf(1));
+    while poll_once(finished.as_mut()).is_pending() {}
+
+    let mut panicked = Box::pin(explode(1));
+    let _ = poll_once(panicked.as_mut());
+    panic::set_hook(Box::new(|_| {}));
+    let _ = panic::catch_unwind(AssertUnwindSafe(|| poll_once(panicked.as_mut())));
+    let _ = panic::take_hook();
+
+    let label = black_box(40_u32);
+    let mut block = Box::pin(async move {
+        let inner = label + 2;
+        yield_once().await;
+        inner
+    });
+    let _ = poll_once(block.as_mut());
+
+    let futures = (&unresumed, &first_await, &second_await, &boxed, &awaits_dyn);
+    let finished_futures = (&finished, &panicked, &block);
+    black_box((futures, finished_futures)); // BREAK: inspect
+}

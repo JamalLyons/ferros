@@ -69,6 +69,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `pretty/sync.rs`: lock, cell, atomic, and `Pin` printers.
 - `pretty/newtypes.rs`: newtype printers.
 - `pretty/dyn_trait.rs`: `dyn` trait printers.
+- `pretty/futures.rs`: coroutine (`async fn`, `async` block) state printer.
 
 ## `src/backend/`
 - `mod.rs`: `Backend` trait.

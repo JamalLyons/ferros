@@ -35,7 +35,7 @@ Everything below is covered by automated tests, most of which debug real process
 - No hardware breakpoints. Hardware watchpoints (`watch`) are supported.
 - No support for Intel Macs, Linux, or Windows.
 - No understanding of ownership, lifetimes, or the compiler's MIR. Those are long-term goals.
-- No async-aware debugging. That is Phase 4 on the [roadmap](/docs/roadmap/).
+- No async-aware stepping or task listing; futures only print their state and live fields. The rest is Phase 4 on the [roadmap](/docs/roadmap/).
 
 See [Known issues and limitations](/docs/known-issues/) for the full list of platform, signing, and feature limits, and how to report problems with `ferros report`.
 

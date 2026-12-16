@@ -14,6 +14,7 @@
     allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
 )]
 
+mod async_futures;
 mod backtrace;
 mod breakpoints;
 mod cli;

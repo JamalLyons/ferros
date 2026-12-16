@@ -247,6 +247,15 @@ impl Children
         })
     }
 
+    /// The one value a pointer's children are, or `None` for other children.
+    pub(crate) fn into_pointee(self) -> Option<Place>
+    {
+        match self.inner {
+            Inner::Pointee(place) => Some(place),
+            _ => None,
+        }
+    }
+
     pub(crate) fn kind(&self) -> ChildKind
     {
         match self.inner {
@@ -559,7 +568,7 @@ pub(in crate::values) fn children_of(view: ValueView<'_>, formatter: &mut ValueF
     children(&place_of(view), formatter)
 }
 
-fn address(place: &Place) -> Option<Address>
+pub(in crate::values) fn address(place: &Place) -> Option<Address>
 {
     match &place.storage {
         Storage::Bytes(_, address) => *address,
@@ -627,7 +636,7 @@ fn prefetch_elements(data: Address, stride: u64, start: u64, count: u64, formatt
 }
 
 /// The whole value's bytes.
-fn load(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<Vec<u8>>
+pub(in crate::values) fn load(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<Vec<u8>>
 {
     match &place.storage {
         Storage::Bytes(bytes, _) => Some(bytes.clone()),

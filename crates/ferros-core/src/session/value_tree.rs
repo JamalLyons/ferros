@@ -187,7 +187,7 @@ impl Session
     }
 
     /// The image and type of `variable`, when its debug information describes one.
-    fn variable_type(&self, variable: &Variable) -> Option<(Arc<BinaryImage>, crate::values::types::TypeId)>
+    pub(super) fn variable_type(&self, variable: &Variable) -> Option<(Arc<BinaryImage>, crate::values::types::TypeId)>
     {
         let image = self.symbols.image_by_id(variable.image_id)?;
         let ty = variable
@@ -216,7 +216,7 @@ impl Session
     }
 
     /// Name `described`'s children with a handle in the current stop.
-    fn node(&mut self, image: &Arc<BinaryImage>, options: FormatOptions, described: Described) -> ValueNode
+    pub(super) fn node(&mut self, image: &Arc<BinaryImage>, options: FormatOptions, described: Described) -> ValueNode
     {
         let children = described.children.and_then(|(place, kind, count)| {
             let handles = &mut self.value_handles;

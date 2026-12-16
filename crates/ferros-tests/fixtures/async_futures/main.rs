@@ -2,7 +2,10 @@
 //!
 //! Polls each future by hand with a no-op waker, so every coroutine state is on the stack
 //! at the marker: one never polled (`Unresumed`), ones suspended at an `.await` (`Suspend0`,
-//! `Suspend1`), one finished (`Returned`), and one whose poll panicked (`Panicked`).
+//! `Suspend1`), one finished (`Returned`), and one whose poll panicked (`Panicked`). `nested`
+//! is a three-deep chain of awaited coroutines for the logical async call chain test
+//! (#1076); the `.await` lines carry markers. `shadowed` is suspended in a coroutine whose
+//! local shadows its parameter.
 
 use std::future::Future;
 use std::hint::black_box;
@@ -40,16 +43,25 @@ fn yield_once() -> YieldOnce
 async fn leaf(seed: u32) -> u32
 {
     let doubled = seed * 2;
-    yield_once().await;
+    yield_once().await; // BREAK: leaf_await
     doubled + 1
 }
 
 #[inline(never)]
 async fn middle(base: u32) -> u32
 {
-    let first = leaf(base).await;
-    let second = leaf(first).await;
+    let first = leaf(base).await; // BREAK: middle_first_await
+    let second = leaf(first).await; // BREAK: middle_second_await
     first + second
+}
+
+/// The outermost of a three-deep chain: `outer` awaits `middle`, which awaits `leaf`.
+#[inline(never)]
+async fn outer(start: u32) -> u32
+{
+    let offset = start + 100;
+    let value = middle(start).await; // BREAK: outer_await
+    value + offset
 }
 
 /// Awaits a boxed trait object, so its `__awaitee` is a `Pin<Box<dyn Future>>`.
@@ -57,7 +69,16 @@ async fn middle(base: u32) -> u32
 async fn dynamic(seed: u32) -> u32
 {
     let inner: Pin<Box<dyn Future<Output = u32>>> = Box::pin(leaf(seed));
-    inner.await + 1
+    inner.await + 1 // BREAK: dynamic_await
+}
+
+/// Shadows its parameter with a local that is live across the `.await`.
+#[inline(never)]
+async fn shadow(id: u32) -> u32
+{
+    let id = id + 1;
+    yield_once().await; // BREAK: shadow_await
+    id
 }
 
 #[inline(never)]
@@ -89,8 +110,16 @@ fn main()
     let mut boxed: Pin<Box<dyn Future<Output = u32>>> = Box::pin(middle(7));
     let _ = poll_once(boxed.as_mut());
 
+    // Three coroutines deep: `outer` at its `.await` of `middle`, `middle` at its first
+    // `.await`, `leaf` at its `yield_once().await`.
+    let mut nested = Box::pin(outer(4));
+    let _ = poll_once(nested.as_mut());
+
     let mut awaits_dyn = Box::pin(dynamic(9));
     let _ = poll_once(awaits_dyn.as_mut());
+
+    let mut shadowed = Box::pin(shadow(20));
+    let _ = poll_once(shadowed.as_mut());
 
     let mut finished = Box::pin(leaf(1));
     while poll_once(finished.as_mut()).is_pending() {}
@@ -104,12 +133,12 @@ fn main()
     let label = black_box(40_u32);
     let mut block = Box::pin(async move {
         let inner = label + 2;
-        yield_once().await;
+        yield_once().await; // BREAK: block_await
         inner
     });
     let _ = poll_once(block.as_mut());
 
-    let futures = (&unresumed, &first_await, &second_await, &boxed, &awaits_dyn);
-    let finished_futures = (&finished, &panicked, &block);
+    let futures = (&unresumed, &first_await, &second_await, &boxed, &awaits_dyn, &nested);
+    let finished_futures = (&finished, &panicked, &block, &shadowed);
     black_box((futures, finished_futures)); // BREAK: inspect
 }

@@ -7,13 +7,17 @@
 //! across it, the awaited future as `__awaitee`, and the upvars). This module renders the
 //! state by name with the fields that are live in it, instead of the raw discriminant.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::PrettyPrinter;
-use super::enums::{VariantPayload, active_variant};
+use super::enums::{VariantPayload, active_variant, variant_for_tag};
+use crate::symbols::functions::find_top;
+use crate::types::{Address, SourceLocation};
 use crate::values::format::{ValueFormatter, ValueView};
-use crate::values::tree::{self, Children};
-use crate::values::types::{RustEnum, Type, TypeId, TypeKind, TypeTable, Variant};
+use crate::values::path::Place;
+use crate::values::tree::{self, Child, Children};
+use crate::values::types::{Member, RustEnum, Type, TypeId, TypeKind, TypeTable, Variant};
 
 /// The suffix of a coroutine's payload struct for the state before its first poll.
 const UNRESUMED: &str = "Unresumed";
@@ -145,6 +149,260 @@ fn active_state<'t>(
     Some(coroutine_state(variant, name, types).ok_or_else(|| "coroutine state unknown".to_owned()))
 }
 
+// ---- Async call chains ----
+/// The most coroutines [`coroutine_chain`] walks: a bound on malformed or cyclic chains.
+const MAX_CHAIN: usize = 256;
+
+/// The most pointers [`coroutine_chain`] follows from one awaited future to the coroutine
+/// it holds (`Pin<Box<dyn Future>>`, `&mut F`, ...).
+const MAX_INDIRECTION: usize = 8;
+
+/// The name rustc gives an awaited future inside a suspended coroutine's state.
+const AWAITEE: &str = "__awaitee";
+
+/// What a field of a suspended coroutine's state holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldRole
+{
+    /// A local live across the suspension point.
+    Local,
+    /// A captured upvar (an argument of an `async fn`, a capture of an `async` block): a
+    /// field the `Unresumed` state also holds.
+    Upvar,
+    /// The future the coroutine awaits (`__awaitee`).
+    Awaitee,
+}
+
+/// One coroutine of a chain of awaited futures, as [`coroutine_chain`] reads it.
+pub(crate) struct CoroutineFrame
+{
+    /// The coroutine's type name (`crate::f::{async_fn_env#0}`).
+    pub(crate) type_name: String,
+    /// The source function the coroutine runs: see [`coroutine_function`].
+    pub(crate) function: String,
+    /// The name of its state (`Unresumed`, `Suspend0`, ...).
+    pub(crate) state_name: String,
+    /// For a suspended coroutine, which suspension point (`n` of `Suspendn`).
+    pub(crate) suspend_index: Option<u32>,
+    /// Where DWARF declares the state: for a suspended coroutine, the `.await`.
+    pub(crate) source: Option<SourceLocation>,
+    /// The live fields of the state, in DWARF order, with what each holds. Empty for a
+    /// finished or panicked coroutine.
+    pub(crate) fields: Vec<(Child, FieldRole)>,
+}
+
+/// The chain of coroutines `root` holds, outermost first: `root` itself (through any
+/// pointers to it), then the coroutine its `__awaitee` holds, and so on while each is
+/// suspended. Empty when `root` holds no coroutine. A coroutine met twice (a pointer
+/// cycle) ends the chain.
+pub(crate) fn coroutine_chain(root: Place, formatter: &mut ValueFormatter<'_>) -> Vec<CoroutineFrame>
+{
+    let mut chain = Vec::new();
+    // An inline awaitee at offset 0 shares its parent's address, so a coroutine is its
+    // address and type together.
+    let mut visited: HashSet<(Address, TypeId)> = HashSet::new();
+    let mut next = Some(root);
+    while let Some(place) = next.take()
+        && chain.len() < MAX_CHAIN
+    {
+        let Some(place) = coroutine_place(place, formatter) else {
+            break;
+        };
+        if let Some(address) = tree::address(&place)
+            && !visited.insert((address, place.ty))
+        {
+            break;
+        }
+        let Some(frame) = coroutine_frame(&place, formatter) else {
+            break;
+        };
+        next = frame
+            .fields
+            .iter()
+            .find(|(_, role)| *role == FieldRole::Awaitee)
+            .map(|(child, _)| child.place.clone());
+        chain.push(frame);
+    }
+    chain
+}
+
+/// The function a coroutine named `type_name` runs: the `async fn` itself for an
+/// `async fn`'s coroutine (`crate::f::{async_fn_env#0}` is `crate::f`), and for any other
+/// kind the enclosing function and the coroutine's own segment without `_env`
+/// (`crate::main::{async_block_env#1}` is `crate::main::{async_block#1}`). Generic
+/// arguments after the segment are kept, and only a segment outside them counts: in
+/// `crate::f::{async_fn_env#0}<crate::g::{async_fn_env#0}>` the coroutine is `f`'s. A
+/// name of no known kind is returned as is.
+pub(crate) fn coroutine_function(type_name: &str) -> String
+{
+    // The innermost coroutine segment: an `async` block inside an `async fn` names both.
+    let found = ENV_KINDS
+        .iter()
+        .filter_map(|kind| Some((last_top(type_name, &format!("::{{{kind}#"))?, *kind)))
+        .max_by_key(|&(at, _)| at);
+    let Some((at, kind)) = found else {
+        return type_name.to_owned();
+    };
+    let (parent, rest) = type_name.split_at(at);
+    let Some(close) = rest.find('}') else {
+        return type_name.to_owned();
+    };
+    let (env, generics) = rest.split_at(close + 1);
+    if kind.ends_with("fn_env") {
+        format!("{parent}{generics}")
+    } else {
+        format!("{parent}{}{generics}", env.replacen("_env#", "#", 1))
+    }
+}
+
+/// Byte index of the last `needle` in `text` outside brackets.
+fn last_top(text: &str, needle: &str) -> Option<usize>
+{
+    let mut last = None;
+    let mut from = 0;
+    // Each match starts outside brackets, so the search resumes at depth zero.
+    while let Some(at) = text.get(from..).and_then(|rest| find_top(rest, needle)) {
+        last = Some(from + at);
+        from += at + needle.len();
+    }
+    last
+}
+
+/// `place` when its type is a coroutine, else the coroutine it points to through at most
+/// [`MAX_INDIRECTION`] pointers.
+fn coroutine_place(mut place: Place, formatter: &mut ValueFormatter<'_>) -> Option<Place>
+{
+    for _ in 0..=MAX_INDIRECTION {
+        let types = formatter.types();
+        let id = types.strip_aliases(place.ty);
+        let ty = types.get(id)?;
+        if let (TypeKind::Enum(layout), Some(name)) = (&ty.kind, ty.name.as_deref())
+            && is_coroutine(layout, name, types)
+        {
+            place.ty = id;
+            return Some(place);
+        }
+        place = tree::children(&place, formatter)?.into_pointee()?;
+    }
+    None
+}
+
+/// The variant of the enum `layout` at `place`, read from its discriminant's bytes alone:
+/// a coroutine can be larger than a whole value read allows, and the walk only needs its
+/// state.
+fn variant_at<'l>(place: &Place, layout: &'l RustEnum, formatter: &mut ValueFormatter<'_>) -> Option<&'l Variant>
+{
+    let tag = match &layout.discriminant {
+        Some(discriminant) => {
+            let [tag] = tree::fields(place, std::slice::from_ref(discriminant), 0, formatter.types())
+                .try_into()
+                .ok()?;
+            Some(tree::load(&tag.place, formatter)?)
+        }
+        None => None,
+    };
+    variant_for_tag(layout, tag.as_deref(), formatter.endian()).ok()
+}
+
+/// What each of `members`, the fields of a coroutine's state at `base` bytes into the
+/// coroutine, holds, given `unresumed`, the `Unresumed` state's fields at
+/// `unresumed_base`: `None` for a field that repeats an earlier one.
+///
+/// rustc lists a suspended state's own locals, then its `__awaitee`, then the upvars. A
+/// field is an upvar when an `Unresumed` field has its name, type and offset in the
+/// coroutine; each `Unresumed` field marks one. An upvar the body moves into a local
+/// (an `async fn` binds each argument to a local of its name, and a `let` can shadow it)
+/// is no longer stored: rustc then lists the upvar at that local's offset, so it repeats
+/// the local and is dropped. Only a field that is not an upvar is the `__awaitee`.
+fn field_roles(
+    members: &[Member],
+    base: u64,
+    unresumed: &[Member],
+    unresumed_base: u64,
+    suspended: bool,
+) -> Vec<Option<FieldRole>>
+{
+    let at = |member: &Member, base: u64| member.offset.and_then(|offset| offset.checked_add(base));
+    let mut upvars: Vec<Option<&Member>> = unresumed.iter().map(Some).collect();
+    let mut seen: Vec<(Option<&str>, Option<TypeId>, Option<u64>)> = Vec::new();
+    members
+        .iter()
+        .map(|member| {
+            let key = (member.name.as_deref(), member.ty, at(member, base));
+            if seen.contains(&key) {
+                return None;
+            }
+            seen.push(key);
+            let upvar = upvars.iter_mut().find(|slot| {
+                slot.is_some_and(|upvar| {
+                    (upvar.name.as_deref(), upvar.ty, at(upvar, unresumed_base)) == key && key.2.is_some()
+                })
+            });
+            Some(if let Some(slot) = upvar {
+                *slot = None;
+                FieldRole::Upvar
+            } else if suspended && member.name.as_deref() == Some(AWAITEE) {
+                FieldRole::Awaitee
+            } else {
+                FieldRole::Local
+            })
+        })
+        .collect()
+}
+
+/// The state, source location and live fields of the coroutine at `place`.
+fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<CoroutineFrame>
+{
+    let ty = formatter.types().get(place.ty)?;
+    let TypeKind::Enum(layout) = &ty.kind else {
+        return None;
+    };
+    let type_name = ty.name.clone()?;
+    let variant = variant_at(place, layout, formatter)?;
+    let types = formatter.types();
+    let (state, payload) = coroutine_state(variant, &type_name, types)?;
+    let state_name = payload.name().unwrap_or("?").to_owned();
+    let fields = if state.is_live() {
+        let base = payload.member.offset?;
+        let unresumed = layout
+            .variants
+            .iter()
+            .filter_map(|variant| coroutine_state(variant, &type_name, types))
+            .find(|(state, _)| *state == State::Unresumed);
+        let (unresumed, unresumed_base) = match &unresumed {
+            Some((_, payload)) => (payload.fields(), payload.member.offset.unwrap_or(0)),
+            None => (&[][..], 0),
+        };
+        let members = payload.fields();
+        let roles = field_roles(members, base, unresumed, unresumed_base, matches!(state, State::Suspend(_)));
+        members
+            .iter()
+            .zip(roles)
+            .filter_map(|(member, role)| {
+                let [child] = tree::fields(place, std::slice::from_ref(member), base, types)
+                    .try_into()
+                    .ok()?;
+                Some((child, role?))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let suspend_index = match state {
+        State::Suspend(index) => Some(index),
+        _ => None,
+    };
+    Some(CoroutineFrame {
+        function: coroutine_function(&type_name),
+        type_name,
+        state_name,
+        suspend_index,
+        source: variant.source.clone(),
+        fields,
+    })
+}
+
+// ---- Printer ----
 pub(super) struct CoroutinePrinter;
 
 impl PrettyPrinter for CoroutinePrinter
@@ -198,7 +456,48 @@ impl PrettyPrinter for CoroutinePrinter
 #[cfg(test)]
 mod tests
 {
+    use gimli::constants::*;
+    use gimli::write::{AttributeValue as W, DwarfUnit, Unit, UnitEntryId};
+
     use super::*;
+    use crate::backend::Backend;
+    use crate::backend::mock::MockBackend;
+    use crate::types::ProcessId;
+    use crate::values::format::FormatOptions;
+    use crate::values::location::tests::{encoding, synthetic_dwarf};
+    use crate::values::path::Storage;
+
+    const ENDIAN: gimli::RunTimeEndian = gimli::RunTimeEndian::Little;
+
+    fn add(unit: &mut Unit, parent: UnitEntryId, tag: DwTag, attributes: Vec<(DwAt, W)>) -> UnitEntryId
+    {
+        let id = unit.add(parent, tag);
+        for (name, value) in attributes {
+            unit.get_mut(id).set(name, value);
+        }
+        id
+    }
+
+    fn name(text: &str) -> (DwAt, W)
+    {
+        (DW_AT_name, W::String(text.as_bytes().to_vec()))
+    }
+
+    fn size(bytes: u8) -> (DwAt, W)
+    {
+        (DW_AT_byte_size, W::Data1(bytes))
+    }
+
+    fn base(unit: &mut Unit, text: &str, bytes: u8) -> UnitEntryId
+    {
+        let root = unit.root();
+        add(
+            unit,
+            root,
+            DW_TAG_base_type,
+            vec![name(text), size(bytes), (DW_AT_encoding, W::Encoding(DW_ATE_unsigned))],
+        )
+    }
 
     #[test]
     fn parses_every_state_name()
@@ -211,6 +510,235 @@ mod tests
         assert_eq!(State::parse("Suspend"), None);
         assert_eq!(State::parse("Suspend-1"), None);
         assert_eq!(State::parse("Some"), None);
+    }
+
+    #[test]
+    fn names_the_function_a_coroutine_runs()
+    {
+        assert_eq!(coroutine_function("app::leaf::{async_fn_env#0}"), "app::leaf");
+        assert_eq!(
+            coroutine_function("app::Foo::run::{async_fn_env#0}<u32>"),
+            "app::Foo::run<u32>"
+        );
+        assert_eq!(
+            coroutine_function("app::main::{async_block_env#2}"),
+            "app::main::{async_block#2}"
+        );
+        assert_eq!(
+            coroutine_function("app::main::{closure#0}::{async_closure_env#0}"),
+            "app::main::{closure#0}::{async_closure#0}"
+        );
+        assert_eq!(
+            coroutine_function("app::f::{async_fn_env#0}::{async_block_env#1}"),
+            "app::f::{async_fn_env#0}::{async_block#1}"
+        );
+        assert_eq!(coroutine_function("app::Plain"), "app::Plain");
+    }
+
+    #[test]
+    fn a_coroutine_type_argument_does_not_name_the_function()
+    {
+        assert_eq!(
+            coroutine_function("app::run_future::{async_fn_env#0}<app::leaf::{async_fn_env#0}>"),
+            "app::run_future<app::leaf::{async_fn_env#0}>"
+        );
+        assert_eq!(
+            coroutine_function("app::run::{async_fn_env#0}<app::main::{async_block_env#3}>"),
+            "app::run<app::main::{async_block_env#3}>"
+        );
+        assert_eq!(
+            coroutine_function("app::main::{async_block_env#1}<app::Wrap<app::leaf::{async_fn_env#0}>>"),
+            "app::main::{async_block#1}<app::Wrap<app::leaf::{async_fn_env#0}>>"
+        );
+        assert_eq!(
+            coroutine_function("app::Foo<app::g::{async_fn_env#0}>::run::{async_fn_env#0}"),
+            "app::Foo<app::g::{async_fn_env#0}>::run"
+        );
+        assert_eq!(last_top("a::{x}<b::{x}>::{x}", "::{x"), Some(14));
+        assert_eq!(last_top("a<b::{x}>", "::{x"), None);
+    }
+
+    /// Three distinct type ids: `u8`, `u32` and `u64`.
+    fn type_ids() -> [TypeId; 3]
+    {
+        let mut dwarf = DwarfUnit::new(encoding(4));
+        for (text, bytes) in [("u8", 1), ("u32", 4), ("u64", 8)] {
+            base(&mut dwarf.unit, text, bytes);
+        }
+        let types = TypeTable::build(synthetic_dwarf(dwarf, ENDIAN), ENDIAN);
+        ["u8", "u32", "u64"].map(|text| types.type_named(text).expect("base type"))
+    }
+
+    fn member(name: &str, ty: usize, offset: u64) -> Member
+    {
+        Member {
+            name: Some(name.to_owned()),
+            ty: Some(type_ids()[ty]),
+            offset: Some(offset),
+            bit_offset: None,
+            bit_size: None,
+            artificial: false,
+        }
+    }
+
+    use FieldRole::{Awaitee, Local, Upvar};
+
+    #[test]
+    fn upvars_match_unresumed_fields_by_name_type_and_offset()
+    {
+        // `async fn leaf(seed: u32) { let doubled = seed * 2; x.await; doubled }`.
+        let unresumed = [member("seed", 1, 0)];
+        let suspend = [member("doubled", 1, 4), member(AWAITEE, 2, 8), member("seed", 1, 0)];
+        assert_eq!(
+            field_roles(&suspend, 0, &unresumed, 0, true),
+            vec![Some(Local), Some(Awaitee), Some(Upvar)]
+        );
+        // Before the first poll every field is an upvar, `__awaitee` included.
+        let unresumed = [member("__0", 1, 0), member(AWAITEE, 2, 8)];
+        assert_eq!(
+            field_roles(&unresumed, 0, &unresumed, 0, false),
+            vec![Some(Upvar), Some(Upvar)]
+        );
+        // A positional upvar keeps its raw name here, and an upvar named `__awaitee` is not
+        // the awaited future.
+        let suspend = [member(AWAITEE, 0, 16), member("__0", 1, 0), member(AWAITEE, 2, 8)];
+        assert_eq!(
+            field_roles(&suspend, 0, &unresumed, 0, true),
+            vec![Some(Awaitee), Some(Upvar), Some(Upvar)]
+        );
+        // Offsets are from the coroutine's start: each state's payload base counts.
+        let suspend = [member("seed", 1, 0)];
+        assert_eq!(field_roles(&suspend, 8, &[member("seed", 1, 8)], 0, true), vec![Some(Upvar)]);
+        assert_eq!(field_roles(&suspend, 0, &[member("seed", 1, 0)], 8, true), vec![Some(Local)]);
+        // A field of the upvar's name but another type is a local.
+        assert_eq!(field_roles(&suspend, 0, &[member("seed", 2, 0)], 0, true), vec![Some(Local)]);
+    }
+
+    #[test]
+    fn an_upvar_moved_into_a_local_is_listed_once_as_the_local()
+    {
+        // `async fn shadow(id: u32) { let id = id + 1; x.await; id }`: rustc lists the
+        // upvar at the local's offset, not at the `Unresumed` one.
+        let unresumed = [member("id", 1, 0)];
+        let suspend = [member("id", 1, 4), member(AWAITEE, 2, 8), member("id", 1, 4)];
+        assert_eq!(
+            field_roles(&suspend, 0, &unresumed, 0, true),
+            vec![Some(Local), Some(Awaitee), None]
+        );
+        // Each `Unresumed` field marks one upvar: a second at its offset repeats it.
+        let suspend = [member("id", 1, 0), member("id", 1, 0)];
+        assert_eq!(field_roles(&suspend, 0, &unresumed, 0, true), vec![Some(Upvar), None]);
+        // Two locals of one name at distinct offsets are both kept.
+        let suspend = [member("id", 1, 4), member("id", 1, 12), member("id", 1, 0)];
+        assert_eq!(
+            field_roles(&suspend, 0, &unresumed, 0, true),
+            vec![Some(Local), Some(Local), Some(Upvar)]
+        );
+    }
+
+    /// The chain of a coroutine `app::f::{async_fn_env#0}` of `bytes` bytes at `0x1000`
+    /// whose `Suspend0` state awaits through a pointer to itself. Only its first 16 bytes
+    /// are mapped.
+    fn self_awaiting_chain(bytes: u32) -> Vec<(String, String)>
+    {
+        let mut dwarf = DwarfUnit::new(encoding(4));
+        let unit = &mut dwarf.unit;
+        let at = |offset: u8| (DW_AT_data_member_location, W::Data1(offset));
+        let u8_ty = base(unit, "u8", 1);
+        let root = unit.root();
+        let app = add(unit, root, DW_TAG_namespace, vec![name("app")]);
+        let f = add(unit, app, DW_TAG_namespace, vec![name("f")]);
+        let coroutine = add(
+            unit,
+            f,
+            DW_TAG_structure_type,
+            vec![name("{async_fn_env#0}"), (DW_AT_byte_size, W::Udata(bytes.into()))],
+        );
+        let pointer = add(
+            unit,
+            root,
+            DW_TAG_pointer_type,
+            vec![
+                name("*mut app::f::{async_fn_env#0}"),
+                size(8),
+                (DW_AT_type, W::UnitRef(coroutine)),
+            ],
+        );
+        let unresumed = add(
+            unit,
+            coroutine,
+            DW_TAG_structure_type,
+            vec![name("Unresumed"), (DW_AT_byte_size, W::Udata(bytes.into()))],
+        );
+        let suspend = add(
+            unit,
+            coroutine,
+            DW_TAG_structure_type,
+            vec![name("Suspend0"), (DW_AT_byte_size, W::Udata(bytes.into()))],
+        );
+        add(
+            unit,
+            suspend,
+            DW_TAG_member,
+            vec![name(AWAITEE), (DW_AT_type, W::UnitRef(pointer)), at(0)],
+        );
+        let part = add(unit, coroutine, DW_TAG_variant_part, vec![]);
+        let tag = add(
+            unit,
+            part,
+            DW_TAG_member,
+            vec![
+                name("__state"),
+                (DW_AT_type, W::UnitRef(u8_ty)),
+                at(8),
+                (DW_AT_artificial, W::Flag(true)),
+            ],
+        );
+        unit.get_mut(part).set(DW_AT_discr, W::UnitRef(tag));
+        for (index, state) in [(0_u8, unresumed), (3, suspend)] {
+            let variant = add(unit, part, DW_TAG_variant, vec![(DW_AT_discr_value, W::Data1(index))]);
+            add(
+                unit,
+                variant,
+                DW_TAG_member,
+                vec![name(&index.to_string()), (DW_AT_type, W::UnitRef(state)), at(0)],
+            );
+        }
+        let types = TypeTable::build(synthetic_dwarf(dwarf, ENDIAN), ENDIAN);
+        let ty = types.type_named("app::f::{async_fn_env#0}").expect("coroutine type");
+
+        let address = Address::new(0x1000);
+        let mut bytes = 0x1000_u64.to_le_bytes().to_vec();
+        bytes.extend([3, 0, 0, 0, 0, 0, 0, 0]);
+        let mut backend = MockBackend::new().with_region(address, "r--", bytes);
+        backend.attach(ProcessId::new(1)).expect("stop mock target");
+        let mut read = |address, len| Ok(backend.read_memory(address, len)?);
+        let mut formatter = ValueFormatter::reading(&types, ENDIAN, FormatOptions::default(), &mut read);
+        let root = Place {
+            ty,
+            storage: Storage::Memory(address),
+        };
+        coroutine_chain(root, &mut formatter)
+            .into_iter()
+            .map(|frame| (frame.function, frame.state_name))
+            .collect()
+    }
+
+    #[test]
+    fn a_coroutine_that_awaits_itself_is_one_frame()
+    {
+        assert_eq!(self_awaiting_chain(16), vec![("app::f".to_owned(), "Suspend0".to_owned())]);
+    }
+
+    #[test]
+    fn a_coroutine_larger_than_a_value_read_still_has_a_frame()
+    {
+        // Larger than a whole value read allows, and unmapped past its first 16 bytes: the
+        // walk reads only the state's discriminant and the fields it follows.
+        assert_eq!(
+            self_awaiting_chain(2 << 20),
+            vec![("app::f".to_owned(), "Suspend0".to_owned())]
+        );
     }
 
     #[test]

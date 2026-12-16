@@ -42,7 +42,7 @@
 //!   `crate::error` and re-exported by `symbols`).
 //! - `---- Results ----`: `LineAddresses`, `AddressLine`.
 //! - `---- LineIndex ----`: `LineIndex` (`LineRow`, `LineSequence`), built by `LineIndex::build`; `row_at`.
-//! - `---- Path rendering and normalization ----`: `render_file` (path normalization and the
+//! - `---- Path rendering and normalization ----`: `render_file`, `unit_file_path` (path normalization and the
 //!   dependency-source test are in `crate::types::origin`).
 //! - `---- impl BinaryImage ----`: `line_index`, `skipped_debug_info`, `line_addresses`,
 //!   `line_at_address`, `statement_at_address`; then the skip helpers `merge_skipped`,
@@ -742,6 +742,26 @@ pub(super) fn render_file(
     }
     push_path(&mut path, &attr_string(dwarf, unit, file.path_name())?);
     Ok(path)
+}
+
+/// The normalized path of file `file_index` in `unit`'s line program, as a
+/// `DW_AT_decl_file` names it, keyed the way the line index keys files. `None` when the
+/// unit has no line program or no such file, and for index 0 before DWARF 5, which means
+/// "no file".
+pub(crate) fn unit_file_path(dwarf: &OwnedDwarf, unit: &Unit<OwnedReader>, file_index: u64)
+-> gimli::Result<Option<String>>
+{
+    if file_index == 0 && unit.header.version() < 5 {
+        return Ok(None);
+    }
+    let Some(program) = unit.line_program.as_ref() else {
+        return Ok(None);
+    };
+    let header = program.header();
+    let Some(file) = header.file(file_index) else {
+        return Ok(None);
+    };
+    Ok(Some(normalize_path(&render_file(dwarf, unit, file, header)?)))
 }
 
 fn attr_string(dwarf: &OwnedDwarf, unit: &Unit<OwnedReader>, value: AttributeValue<OwnedReader>) -> gimli::Result<String>

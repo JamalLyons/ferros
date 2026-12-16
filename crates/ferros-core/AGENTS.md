@@ -29,6 +29,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `exits.rs`: non-local exits for step-out (`TargetRuntime`).
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
+- `async_frames.rs`: `Session::async_frames` and `AsyncFrame`: a future's logical async call chain, with each `.await`'s file and line.
 - `watchpoints.rs`: hardware watchpoints (`Session::set_watchpoint`), and stepping a thread over the access a watchpoint stop reports.
 - `tests.rs`: shared `Session` unit-test helpers on `MockBackend`.
 - `tests/breakpoints.rs`: breakpoint unit tests.
@@ -69,7 +70,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `pretty/sync.rs`: lock, cell, atomic, and `Pin` printers.
 - `pretty/newtypes.rs`: newtype printers.
 - `pretty/dyn_trait.rs`: `dyn` trait printers.
-- `pretty/futures.rs`: coroutine (`async fn`, `async` block) state printer.
+- `pretty/futures.rs`: coroutine (`async fn`, `async` block) state printer, and `coroutine_chain` (the awaited coroutines `Session::async_frames` reports).
 
 ## `src/backend/`
 - `mod.rs`: `Backend` trait.
@@ -103,7 +104,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `mod.rs`: DWARF and symbol module root.
 - `image.rs`: `BinaryImage` through `ObjectFormat`, and its opaque extension slot (`BinaryImage::extension`). `symbols` never names `values` (`tests/core_layers.rs`).
 - `cache.rs`: per-session symbol cache and address symbolication.
-- `lines.rs`: line tables (`file:line` to addresses and back).
+- `lines.rs`: line tables (`file:line` to addresses and back), and `unit_file_path` (a `DW_AT_decl_file` index to a path).
 - `functions.rs`: function name to entry and post-prologue address.
 - `listing.rs`: `SourceFile` and `FunctionSymbol`: one image's source files and functions with line information.
 - `frames.rs`: compilation unit and logical frames for a lookup.

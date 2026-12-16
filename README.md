@@ -120,7 +120,7 @@ Ferros is early and under active development. Everything listed as working below
 - Reading values: `locals`, `print` with paths like `point.x`, `numbers[1]` or `ages["ada"]`, and `globals` for statics.
 - An interactive prompt, a terminal UI (`--tui`), batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
 
-**Not yet:** hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows.
+**Not yet:** hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows. See [Known issues and limitations](./docs/guide/known-issues.md) for the full list and how to report problems.
 
 **Milestones:**
 

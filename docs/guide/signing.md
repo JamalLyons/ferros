@@ -84,11 +84,12 @@ If you have a clone of the repository, run `just doctor` first. It checks the de
 
 ### `task_for_pid` was denied
 
-- **The binary is not signed.** This usually means `target/debug/ferros` was rebuilt. Sign it with `just sign-debugger target/debug/ferros`, run it through `cargo run`, or use the copy from `just install`.
-- **Developer Mode is off.** Check it:
+- **The binary is not signed with the debugger entitlement.** Run `ferros report` or `codesign -d --entitlements - "$(command -v ferros)"` to confirm `com.apple.security.cs.debugger` is present. For a Homebrew install, `brew reinstall ferros` rebuilds and re-signs `/opt/homebrew/bin/ferros`. From a clone, `target/debug/ferros` loses its signature on every rebuild; sign it with `just sign-debugger target/debug/ferros`, run it through `cargo run`, or use the copy from `just install`.
+- **Developer Mode is off.** Check it and enable it if disabled:
 
   ```sh
   DevToolsSecurity -status
+  sudo DevToolsSecurity -enable
   ```
 
 ### Launch does not return within 5 seconds

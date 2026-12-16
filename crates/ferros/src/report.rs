@@ -1,11 +1,13 @@
 //! `ferros report`: collect system and permission diagnostics for bug reports.
 
+use std::ffi::OsStr;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use ferros_core::report::{
-    DiagnosticReport, FerrosInfo, REPORT_SCHEMA_VERSION, REPORT_TYPE, ReportCheck, SystemInfo, TargetInfo, ToolsInfo,
+    CheckStatus, DiagnosticReport, FerrosInfo, REPORT_SCHEMA_VERSION, REPORT_TYPE, ReportCheck, SystemInfo, TargetInfo,
+    ToolsInfo,
 };
 use ferros_protocol::ErrorCode;
 use serde::Serialize;
@@ -27,7 +29,11 @@ pub fn collect(target: Option<&Path>, code: Option<&str>) -> DiagnosticReport
         rustc: probe_tool_version("rustc"),
         cargo: probe_tool_version("cargo"),
     };
-    let checks = platform::probe_report_checks();
+    let mut checks = platform::probe_report_checks();
+    checks.push(probe_install_path_check(
+        std::env::var_os("PATH").as_deref(),
+        std::env::current_exe().ok().as_deref(),
+    ));
     let logs = Some(ferros_utils::log_directory().display().to_string());
     let target = target.map(platform::inspect_report_target);
     let code_known = code.map(is_known_error_code);
@@ -254,6 +260,96 @@ fn parse_tool_version(tool: &str, stdout: &str) -> Option<String>
         Some(version.to_owned())
     } else {
         None
+    }
+}
+
+struct PathInstall
+{
+    path: PathBuf,
+    canonical: PathBuf,
+}
+
+fn probe_install_path_check(path_env: Option<&OsStr>, current_exe: Option<&Path>) -> ReportCheck
+{
+    let mut found: Vec<PathInstall> = Vec::new();
+    if let Some(path_env) = path_env {
+        for dir in std::env::split_paths(path_env) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            let candidate = dir.join("ferros");
+            if !platform::is_executable_file(&candidate) {
+                continue;
+            }
+            let canonical = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+            if found.iter().any(|existing| existing.canonical == canonical) {
+                continue;
+            }
+            found.push(PathInstall {
+                path: candidate,
+                canonical,
+            });
+        }
+    }
+
+    match found.as_slice() {
+        [] => {
+            let detail = current_exe.map_or_else(
+                || "not on PATH".to_owned(),
+                |exe| format!("not on PATH (running {})", exe.display()),
+            );
+            ReportCheck::new("install-path", "install path", CheckStatus::Pass, detail)
+        }
+        [only] => ReportCheck::new(
+            "install-path",
+            "install path",
+            CheckStatus::Pass,
+            format_install_entry(only, None),
+        ),
+        [first, rest @ ..] => {
+            let mut entries = Vec::with_capacity(found.len());
+            entries.push(format_install_entry(first, Some("active")));
+            for shadowed in rest {
+                entries.push(format_install_entry(shadowed, Some("shadowed")));
+            }
+            let has_homebrew = found.iter().any(is_homebrew_install);
+            let has_non_homebrew = found.iter().any(|entry| !is_homebrew_install(entry));
+            let fix = if has_homebrew && has_non_homebrew {
+                "keep one install: run 'brew uninstall ferros' or 'just uninstall'"
+            } else {
+                "remove the duplicate ferros binary so only one install is on PATH"
+            };
+            ReportCheck::new(
+                "install-path",
+                "install path",
+                CheckStatus::Warn,
+                format!("multiple installs on PATH: {}", entries.join(", ")),
+            )
+            .with_fix(fix)
+        }
+    }
+}
+
+fn is_homebrew_install(entry: &PathInstall) -> bool
+{
+    let path = entry.path.to_string_lossy();
+    let canonical = entry.canonical.to_string_lossy();
+    canonical.contains("/Cellar/ferros/") || path.starts_with("/opt/homebrew/") || path.starts_with("/usr/local/Cellar/")
+}
+
+fn format_install_entry(entry: &PathInstall, role: Option<&str>) -> String
+{
+    let mut tags = Vec::new();
+    if is_homebrew_install(entry) {
+        tags.push("Homebrew");
+    }
+    if let Some(role) = role {
+        tags.push(role);
+    }
+    if tags.is_empty() {
+        entry.path.display().to_string()
+    } else {
+        format!("{} ({})", entry.path.display(), tags.join(", "))
     }
 }
 

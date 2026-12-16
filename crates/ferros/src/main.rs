@@ -1,7 +1,21 @@
+//! The `ferros` CLI entry point: argument parsing, subcommand dispatch, session startup,
+//! and mode selection (TUI, REPL, JSON-lines, JSON-RPC, DAP).
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- CLI arguments ----`: `Cli`, `Commands`, `RpcTarget`, `TuiOptions`, `Streams`, `Script`.
+//! - `---- Entry point and dispatch ----`: `choose_ui`, `main`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
+//! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resign_program`, `start_logging`.
+//! - `---- Subcommand runners ----`: `run_tui_command`, `run_tui_launcher`, `start_launcher_choice`, `run_dap`, `print_log_directory`, `start_error_hint`.
+//! - `---- Session execution ----`: `Mode`, `debuggee_stdin`, `Start`, `run_session`.
+
 #![cfg_attr(
     test,
     allow(clippy::string_slice, reason = "tests slice text they built; a panic fails the test")
 )]
+mod clean;
 mod config;
 mod dap;
 #[cfg(test)]
@@ -29,6 +43,8 @@ use crate::platform::create_session;
 use crate::repl::jobs::JobControl;
 use crate::repl::{Debugger, Input, SessionDefaults, Target};
 use crate::rpc::wire::Framing;
+
+// ---- CLI arguments ----
 
 /// A Rust debugger for macOS arm64.
 #[derive(Parser, Debug)]
@@ -111,6 +127,20 @@ enum Commands
     },
     /// Print the directory that holds the Ferros log files
     FindLogs,
+    /// Remove Ferros logs, caches, and saved session state
+    ///
+    /// Removes log files (`~/.ferros`), companion DWARF caches (`~/.cache/ferros/debuginfo`),
+    /// re-signed target copies (`$TMPDIR/ferros-resign`), recent TUI launches, and REPL/TUI
+    /// command history. Keeps `config.toml` unless `--include-config` is passed.
+    Clean
+    {
+        /// Print what would be removed without deleting anything
+        #[arg(long, short = 'n')]
+        dry_run: bool,
+        /// Also remove `config.toml` (kept by default)
+        #[arg(long)]
+        include_config: bool,
+    },
     /// Print system and permission diagnostics for bug reports
     ///
     /// Collects version, OS, toolchain, code-signature, entitlement, Developer Tools,
@@ -298,6 +328,8 @@ impl Script
     }
 }
 
+// ---- Entry point and dispatch ----
+
 /// Set `--tui` on a `launch` or `attach` that opens the TUI: without `--tui` or `--no-tui`,
 /// an interactive terminal (`terminals`) opens it unless config `default_ui` is `repl`
 /// (decision 2).
@@ -312,6 +344,7 @@ fn choose_ui(command: &mut Commands, terminals: bool, default_ui: Option<config:
         | Commands::Rpc { .. }
         | Commands::Dap { .. }
         | Commands::FindLogs
+        | Commands::Clean { .. }
         | Commands::Report { .. } => {}
     }
 }
@@ -321,6 +354,9 @@ fn main() -> ExitCode
     let cli = Cli::parse();
     if let Commands::Report { json, target, code } = cli.command {
         return report::run(json, target.as_deref(), code.as_deref());
+    }
+    if let Commands::Clean { dry_run, include_config } = cli.command {
+        return clean::run(clean::Options { dry_run, include_config });
     }
     // The logging session owns the log worker. It lives until `main` returns, so the
     // records written just before exit (the last one is below) reach the file.
@@ -477,6 +513,8 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     }
 }
 
+// ---- Session preparation ----
+
 /// The `--stdin` value that runs the program on a terminal of its own (with `--tui`).
 const STDIN_TTY: &str = "tty";
 
@@ -614,7 +652,11 @@ fn session_parts(
                 RpcTarget::Attach { pid } => (script, Target::Attach(ProcessId::from(pid)), None, false, false),
             }
         }
-        Commands::Tui { .. } | Commands::FindLogs | Commands::Report { .. } | Commands::Dap { .. } => {
+        Commands::Tui { .. }
+        | Commands::FindLogs
+        | Commands::Clean { .. }
+        | Commands::Report { .. }
+        | Commands::Dap { .. } => {
             unreachable!("handled before a session is started")
         }
     }
@@ -626,7 +668,11 @@ fn wire_format(command: &Commands) -> Option<Framing>
     match command {
         Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.json.then_some(Framing::Lines),
         Commands::Rpc { .. } => Some(Framing::JsonRpc),
-        Commands::Tui { .. } | Commands::FindLogs | Commands::Report { .. } | Commands::Dap { .. } => None,
+        Commands::Tui { .. }
+        | Commands::FindLogs
+        | Commands::Clean { .. }
+        | Commands::Report { .. }
+        | Commands::Dap { .. } => None,
     }
 }
 
@@ -668,6 +714,8 @@ fn start_logging(
         })
         .ok()
 }
+
+// ---- Subcommand runners ----
 
 /// Check terminal requirements, start logging, and run `ferros tui`.
 fn run_tui_command(
@@ -833,6 +881,8 @@ fn start_error_hint(error: &ferros_core::DebuggerError, launched: bool) -> Optio
         _ => None,
     }
 }
+
+// ---- Session execution ----
 
 /// Where the commands come from.
 #[derive(Debug, PartialEq)]

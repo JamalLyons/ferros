@@ -23,6 +23,7 @@ ferros [--log-level <FILTER>] [--log-format <FORMAT>] [--log-file <PATH>] <COMMA
 | `ferros rpc launch [options] <PROGRAM> [-- <ARGS>...]` | Launch a program, stopped at its entry; its stdout and stderr become `event/output` notifications |
 | `ferros rpc attach <PID>` | Attach to a running process by PID |
 | `ferros find-logs` | Print the directory that holds the Ferros log files |
+| `ferros clean [options]` | Remove Ferros logs, caches, and saved session state |
 | `ferros report [options] [<CODE>]` | Print system and permission diagnostics for bug reports |
 <!-- END GENERATED: cli-subcommands -->
 
@@ -66,6 +67,8 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--env <KEY=VALUE>` | `launch`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |
 | `--resign` | `launch`, `rpc launch` | Debug a re-signed copy of the program instead of the program itself, for one macOS will not let a debugger control (Hardened Runtime without get-task-allow, or an Apple platform binary such as /bin/zsh). The copy is ad-hoc signed with only get-task-allow and kept under $TMPDIR/ferros-resign (`FERROS_RESIGN_DIR` overrides); the program itself is not changed. An app bundle is copied whole |
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
+| `--dry-run`, `-n` | `clean` | Print what would be removed without deleting anything |
+| `--include-config` | `clean` | Also remove `config.toml` (kept by default) |
 | `--target <BINARY>` | `report` | Also inspect the target executable you were trying to debug |
 <!-- END GENERATED: cli-subcommand-options -->
 

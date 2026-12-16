@@ -480,7 +480,7 @@ fn help_lists_no_stub_subcommands()
         .collect();
     assert_eq!(
         commands.join(" "),
-        "launch attach tui dap rpc find-logs report help",
+        "launch attach tui dap rpc find-logs clean report help",
         "{help}"
     );
 }

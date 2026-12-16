@@ -1,6 +1,7 @@
 //! Coroutine state machines (`async fn`, `async` blocks) render their state, live fields
 //! and awaited futures, and expand in value trees (issue #1075); a suspended future
-//! unwinds into a logical async call chain with each `.await`'s source line (issue #1076).
+//! unwinds into a logical async call chain with each `.await`'s source line (issue #1076),
+//! also through `ManuallyDrop`, `UnsafeCell`, `Cell` and `RefCell` (issue #1097).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
@@ -481,5 +482,45 @@ fn async_chains_follow_boxed_dyn_futures_and_stop_at_unsuspended_ones()
         );
         // A value that holds no coroutine has no chain.
         assert_eq!(chain("label"), vec![]);
+    });
+}
+
+#[test]
+fn async_chains_follow_transparent_wrappers_to_the_coroutine()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_futures");
+        let (mut d, variables) = stop_at_inspect(t);
+        let options = FormatOptions::default();
+        let mut chain = |name: &str| {
+            let frames = d.async_frames(variable(&variables, name), options).expect(name);
+            frame_summaries(&frames)
+                .into_iter()
+                .map(|(function, state, line)| (function.to_owned(), state.to_owned(), line))
+                .collect::<Vec<_>>()
+        };
+        let frame =
+            |function: &str, state: &str, line: Option<u32>| (format!("{FIXTURE}::{function}"), state.to_owned(), line);
+
+        // `Pin<Box<ManuallyDrop<F>>>`: a wrapper inside a pointer.
+        assert_eq!(chain("in_manually_drop"), vec![frame("leaf", "Unresumed", None)]);
+        // `UnsafeCell<F>` and `Cell<F>` (`Cell { value: UnsafeCell<F> }`) at the root.
+        assert_eq!(chain("in_unsafe_cell"), vec![frame("middle", "Unresumed", None)]);
+        assert_eq!(chain("in_cell"), vec![frame("leaf", "Unresumed", None)]);
+        // `RefCell<ManuallyDrop<F>>`: nested wrappers past the `RefCell`'s borrow flag.
+        assert_eq!(chain("in_ref_cell"), vec![frame("middle", "Unresumed", None)]);
+        // `RefCell<Pin<Box<F>>>`: a suspended chain behind a wrapper and a pointer.
+        assert_eq!(
+            chain("in_ref_cell_box"),
+            vec![
+                frame("leaf", "Suspend0", Some(fixture.marker_line("leaf_await"))),
+                frame("middle", "Suspend0", Some(fixture.marker_line("middle_first_await"))),
+                frame("outer", "Suspend0", Some(fixture.marker_line("outer_await"))),
+            ]
+        );
+        // A user struct of one field is not a wrapper, even around a coroutine.
+        assert_eq!(chain("in_user_struct"), vec![]);
+        // A wrapper around a value that is not a future has no chain.
+        assert_eq!(chain("not_a_future"), vec![]);
     });
 }

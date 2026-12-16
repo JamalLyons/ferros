@@ -3,8 +3,9 @@
 //!
 //! A suspended `async fn` or `async` block is a coroutine whose state (`Suspend0`,
 //! `Suspend1`, ...) holds the future it awaits as `__awaitee`. When that future is itself a
-//! coroutine (directly, or behind a `Pin<Box<_>>`, a `Box<dyn Future>` or a reference) it
-//! is suspended too, and so on down to a leaf future that is not a coroutine.
+//! coroutine (directly, or behind a `Pin<Box<_>>`, a `Box<dyn Future>`, a reference, or a
+//! `ManuallyDrop`, `UnsafeCell`, `Cell` or `RefCell` holding it inline) it is suspended
+//! too, and so on down to a leaf future that is not a coroutine.
 //! [`Session::async_frames`] walks that chain and reports one [`AsyncFrame`] per
 //! coroutine, innermost first, as a backtrace lists frames.
 //!
@@ -61,7 +62,8 @@ impl Session
 {
     /// The logical async call chain of `future`, a variable from the current stop holding
     /// a coroutine (an `async fn`'s or `async` block's future, directly or behind
-    /// pointers such as `Pin<Box<_>>` or `Pin<Box<dyn Future>>`): one frame per coroutine
+    /// pointers such as `Pin<Box<_>>` or `Pin<Box<dyn Future>>`, and inside `ManuallyDrop`,
+    /// `UnsafeCell`, `Cell` or `RefCell`, nested in any order): one frame per coroutine
     /// it awaits, innermost first, ending with `future`'s own coroutine. A coroutine that
     /// is not suspended ends the chain. Value nodes use `options`, and their handles
     /// expand until the target resumes, as [`Self::variable_node`]'s do.

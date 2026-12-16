@@ -5,13 +5,25 @@
 //! `Suspend1`), one finished (`Returned`), and one whose poll panicked (`Panicked`). `nested`
 //! is a three-deep chain of awaited coroutines for the logical async call chain test
 //! (#1076); the `.await` lines carry markers. `shadowed` is suspended in a coroutine whose
-//! local shadows its parameter.
+//! local shadows its parameter. The `in_*` futures sit inside standard library wrappers
+//! (`ManuallyDrop`, `UnsafeCell`, `Cell`, `RefCell`) for the wrapper-following test
+//! (#1097); safe code cannot poll a future through a wrapper, so those held inline are
+//! never polled.
 
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::future::Future;
 use std::hint::black_box;
+use std::mem::ManuallyDrop;
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
+
+/// A user struct of one field: not a wrapper the async chain walk sees through.
+#[expect(dead_code, reason = "the debugger reads this field; the program does not")]
+struct Holder<F>
+{
+    value: F,
+}
 
 /// Pending on its first poll, ready on the next.
 struct YieldOnce
@@ -138,7 +150,30 @@ fn main()
     });
     let _ = poll_once(block.as_mut());
 
+    // Coroutines inline in wrappers, nested, and inside a pointer.
+    let in_manually_drop = Box::pin(ManuallyDrop::new(leaf(31)));
+    let in_unsafe_cell = UnsafeCell::new(middle(32));
+    let in_cell = Cell::new(leaf(33));
+    let in_ref_cell = RefCell::new(ManuallyDrop::new(middle(34)));
+    // A suspended chain behind a wrapper around its pointer.
+    let mut polled = Box::pin(outer(6));
+    let _ = poll_once(polled.as_mut());
+    let in_ref_cell_box = RefCell::new(polled);
+    // A user struct of one field around a coroutine.
+    let in_user_struct = Holder { value: leaf(35) };
+    // A wrapper that holds no coroutine.
+    let not_a_future = RefCell::new(ManuallyDrop::new(label));
+
+    let wrapped = (
+        &in_manually_drop,
+        &in_unsafe_cell,
+        &in_cell,
+        &in_ref_cell,
+        &in_ref_cell_box,
+        &in_user_struct,
+        &not_a_future,
+    );
     let futures = (&unresumed, &first_await, &second_await, &boxed, &awaits_dyn, &nested);
     let finished_futures = (&finished, &panicked, &block, &shadowed);
-    black_box((futures, finished_futures)); // BREAK: inspect
+    black_box((futures, finished_futures, wrapped)); // BREAK: inspect
 }

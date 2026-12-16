@@ -27,7 +27,7 @@ website/
   astro.config.mjs            # Starlight, sitemap, sidebar
   src/content.config.ts       # Loads ../docs/guide via Astro's glob loader
   src/pages/index.astro       # Landing page. Not a Starlight page.
-  src/data/landing.ts         # Landing copy: comparison table, testimonials (mock, #508), FAQ
+  src/data/landing.ts         # Landing copy: comparison table, testimonials (approved only), FAQ
   src/data/compare-sources.md # Internal: a source for every comparison cell (not published)
   src/data/tests.ts           # Counts #[test]s in ../crates at build time for the test chart
 ```
@@ -35,6 +35,15 @@ website/
 The docs are whatever is deployed from `trunk`.
 
 `docs/guide/` is the single canonical source of truth for user and public architecture documentation. Starlight loads those files directly via `website/src/content.config.ts` with no copy or sync script. Internal engineering docs (`docs/adr/`, `docs/design/`, `docs/reviews/`) stay outside `docs/guide/` and are not published to the website.
+
+## Testimonials
+
+The landing page shows only real quotes. A quote goes on the site only after both:
+
+1. The person consented to show it, with the name and role used. The [testimonial issue form](../.github/ISSUE_TEMPLATE/testimonial.yml) has a required consent checkbox; a quote from anywhere else (Discord #showcase, email) needs the same consent in writing.
+2. Jamal approved it.
+
+Then add it to `testimonials` in `src/data/landing.ts`, with `source` linking to the consent. Never invent a quote or a name, even as a layout placeholder. With no approved quotes, the section shows an empty state and the "Add your testimonial" link to the form. If someone withdraws consent, remove their quote.
 
 ## Versions
 

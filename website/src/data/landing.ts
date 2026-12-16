@@ -99,28 +99,12 @@ export const compareRows: { label: string; cells: Cell[] }[] = [
   },
 ];
 
-// MOCK DATA. These people and quotes are invented to show the section's layout.
-// Replace them with real, attributed quotes before launch: issue #508.
-export const testimonials = [
-  {
-    quote:
-      'I opened the engine to see why a step landed where it did, and the answer was forty lines of Rust I could actually follow.',
-    name: 'Priya Natarajan',
-    role: 'Systems engineer',
-  },
-  {
-    quote:
-      'Printing a HashMap and getting the map back, not a wall of raw buckets, is the thing I didn’t know I was missing.',
-    name: 'Tomás Ferreira',
-    role: 'Backend developer',
-  },
-  {
-    quote:
-      'Every engine change ships with a test against a real process. That is why I trust it with my own crashes.',
-    name: 'Hannah Okafor',
-    role: 'Embedded Rust contributor',
-  },
-];
+export type Testimonial = { quote: string; name: string; role?: string; source: string };
+
+// Real quotes only. A quote goes here after its author consented through the
+// testimonial issue form (or in writing elsewhere) and Jamal approved it.
+// `source` links that consent. See website/README.md, "Testimonials".
+export const testimonials: Testimonial[] = [];
 
 export const faq: { q: string; a: string }[] = [
   {

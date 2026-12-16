@@ -169,9 +169,13 @@ The full documentation is published at [ferros.jamallyons.com/docs](https://ferr
 - [Editor setup](./docs/guide/editors/index.md)
 - [Roadmap](./docs/guide/roadmap.md)
 
+## Community
+
+Ask questions and follow releases on [Discord](https://discord.gg/THJnqmUSuC). Report bugs on [GitHub Issues](https://github.com/JamalLyons/ferros/issues) and attach the archive from `ferros report`.
+
 ## Contributing
 
-Contributions are welcome. [CONTRIBUTING.md](./CONTRIBUTING.md) covers setup, running the tests and opening a pull request. Bug reports go to [GitHub Issues](https://github.com/jamallyons/ferros/issues).
+Contributions are welcome. [CONTRIBUTING.md](./CONTRIBUTING.md) covers setup, running the tests and opening a pull request. Bug reports go to [GitHub Issues](https://github.com/JamalLyons/ferros/issues).
 
 ## Acknowledgments
 

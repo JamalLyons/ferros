@@ -8,6 +8,7 @@ import { integrationTests, testAreas, unitTests } from '../data/tests';
 const title = 'Ferros: a debugger for Rust, written in Rust';
 const description = 'A debugger for Rust, written in Rust, from the syscall up.';
 const repo = 'https://github.com/JamalLyons/ferros';
+const discord = 'https://discord.gg/THJnqmUSuC';
 const testimonialForm = `${repo}/issues/new?template=testimonial.yml`;
 
 // The stack, bottom to top. Each layer is code in this repository except the kernel.
@@ -86,6 +87,7 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
         <a href="#compare">Compare</a>
         <a href="#faq">FAQ</a>
         <a href={repo}>GitHub</a>
+        <a href={discord}>Discord</a>
       </nav>
     </header>
 
@@ -385,6 +387,7 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
       <nav aria-label="Follow">
         <h3>Follow</h3>
         <a href="https://x.com/ferros_rs">X</a>
+        <a href={discord}>Discord</a>
       </nav>
     </footer>
   </body>

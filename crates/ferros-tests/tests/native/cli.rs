@@ -485,6 +485,25 @@ fn help_lists_no_stub_subcommands()
     );
 }
 
+/// Issue #1055: the `ferros --help` footer names the Discord invite and where to report bugs.
+#[test]
+fn help_footer_links_discord_and_bug_reports()
+{
+    let output = transcript::ferros_command()
+        .arg("--help")
+        .output()
+        .expect("run ferros --help");
+    assert!(output.status.success());
+    let help = String::from_utf8_lossy(&output.stdout);
+    let footer = help.split("Options:").nth(1).expect("an Options section");
+    assert!(footer.contains("Community: https://discord.gg/THJnqmUSuC"), "{help}");
+    assert!(
+        footer.contains("Bug reports: https://github.com/JamalLyons/ferros/issues"),
+        "{help}"
+    );
+    assert!(footer.contains("ferros report"), "{help}");
+}
+
 /// Issue #451: the command loop's controller. A real running debuggee is interrupted from a
 /// second thread through the controller handle while the client thread waits for the stop
 /// event, and the session answers again afterwards; dropping the handle kills it.

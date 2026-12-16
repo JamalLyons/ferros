@@ -45,6 +45,7 @@ export default defineConfig({
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/JamalLyons/ferros' },
         { icon: 'x.com', label: 'X', href: 'https://x.com/ferros_rs' },
+        { icon: 'discord', label: 'Discord', href: 'https://discord.gg/THJnqmUSuC' },
       ],
       editLink: {
         // Starlight resolves `new URL(baseUrl + entry.filePath)` where `entry.filePath` is

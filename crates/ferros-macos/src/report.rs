@@ -3,10 +3,28 @@
 //! Every probe is read-only, never invokes `sudo`, and degrades to `unknown` when a tool
 //! or system query is unavailable. Pure parsers are separated from OS calls so unit tests
 //! can verify them without depending on the host's configuration.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Constants and FFI ----`: Security framework constants, `TASKPORT_RIGHT`,
+//!   `BREW_REINSTALL_FIX`, and `SessionGetInfo`.
+//! - `---- Public probes ----`: `probe_system`, `probe_developer_tools`, `probe_checks`,
+//!   `inspect_target`, and `inspect_macho_bytes`.
+//! - `---- Code signing and self checks ----`: `CodeSignInfo`, `probe_codesign`,
+//!   `parse_codesign_details`, Homebrew install detection (`is_homebrew_install`,
+//!   `signature_fix_hint`, `entitlement_fix_hint`), `probe_self_signature`,
+//!   `evaluate_self_signature`, `probe_self_entitlement`, and `evaluate_self_entitlement`.
+//! - `---- Host policy probes ----`: `DevToolsSecurity`, `system.privilege.taskport`
+//!   authorization rule parsing and evaluation, and `csrutil` SIP status.
+//! - `---- System and subprocess helpers ----`: developer tools version parsers,
+//!   `has_graphic_access`, `probe_rosetta`, `sysctl_*`, and `run_quiet*`.
+//! - `---- Tests ----`: unit tests for parsers, hint selection, and host probes.
 
 use std::ffi::{CStr, CString, c_int, c_void};
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::{Command, Stdio};
 
 use ferros_core::report::{CheckStatus, ReportCheck, SystemInfo, TargetInfo};
@@ -16,6 +34,8 @@ use crate::entitlement::{DEBUGGER_ENTITLEMENT, DebuggerAccess, debugger_access};
 use crate::macho::debuginfo::{
     CompanionSearch, DebugInfoOptions, discover_companion, has_debug_map, has_dwarf, universal_slices,
 };
+
+// ---- Constants and FFI ----
 
 /// `callerSecuritySession` from `<Security/AuthSession.h>`.
 const CALLER_SECURITY_SESSION: u32 = u32::MAX;
@@ -27,10 +47,15 @@ const ERR_SESSION_SUCCESS: i32 = 0;
 /// Authorization right controlling `task_for_pid`.
 const TASKPORT_RIGHT: &str = "system.privilege.taskport";
 
+/// Fix hint for Homebrew-managed `ferros` binaries.
+const BREW_REINSTALL_FIX: &str = "brew reinstall ferros";
+
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
     fn SessionGetInfo(session: u32, session_id: *mut u32, attributes: *mut u32) -> i32;
 }
+
+// ---- Public probes ----
 
 /// Collect macOS operating system and hardware facts.
 #[must_use]
@@ -94,7 +119,9 @@ pub fn probe_developer_tools() -> Option<String>
 #[must_use]
 pub fn probe_checks() -> Vec<ReportCheck>
 {
-    let exe = std::env::current_exe().ok();
+    let exe = std::env::current_exe()
+        .ok()
+        .map(|path| fs::canonicalize(&path).unwrap_or(path));
     vec![
         probe_self_signature(exe.as_deref()),
         probe_self_entitlement(exe.as_deref()),
@@ -192,6 +219,8 @@ fn inspect_macho_bytes(path: &Path, bytes: &[u8], info: &mut TargetInfo)
         info.debug_info = Some("none".to_owned());
     }
 }
+
+// ---- Code signing and self checks ----
 
 /// Parsed summary of `codesign --verify` and `codesign -dv --verbose=2`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +321,51 @@ fn parse_codesign_details(stderr: &str) -> CodeSignInfo
     info
 }
 
+/// Returns `true` when `exe` looks like a Homebrew-managed `ferros` binary.
+///
+/// Matches either a `Cellar/ferros` path-component pair (covering custom Homebrew
+/// prefixes after symlink canonicalization) or the standard Homebrew prefixes
+/// `/opt/homebrew`, `/usr/local/Cellar`, and `/home/linuxbrew/.linuxbrew`.
+fn is_homebrew_install(exe: &Path) -> bool
+{
+    if exe.starts_with("/opt/homebrew")
+        || exe.starts_with("/usr/local/Cellar")
+        || exe.starts_with("/home/linuxbrew/.linuxbrew")
+    {
+        return true;
+    }
+    let mut prev_cellar = false;
+    for component in exe.components() {
+        if let Component::Normal(name) = component {
+            if prev_cellar && name == "ferros" {
+                return true;
+            }
+            prev_cellar = name == "Cellar";
+        } else {
+            prev_cellar = false;
+        }
+    }
+    false
+}
+
+fn signature_fix_hint(exe: &Path) -> String
+{
+    if is_homebrew_install(exe) {
+        BREW_REINSTALL_FIX.to_owned()
+    } else {
+        format!("just sign-debugger {}", exe.display())
+    }
+}
+
+fn entitlement_fix_hint(exe: Option<&Path>) -> String
+{
+    match exe {
+        Some(path) if is_homebrew_install(path) => BREW_REINSTALL_FIX.to_owned(),
+        Some(path) => format!("just install (or `just sign-debugger {}`)", path.display()),
+        None => "just install".to_owned(),
+    }
+}
+
 fn probe_self_signature(exe: Option<&Path>) -> ReportCheck
 {
     let id = "debugger-signature";
@@ -302,7 +376,14 @@ fn probe_self_signature(exe: Option<&Path>) -> ReportCheck
     let Some(sig) = probe_codesign(exe) else {
         return ReportCheck::new(id, label, CheckStatus::Unknown, "codesign unavailable");
     };
-    let fix = format!("just sign-debugger {}", exe.display());
+    evaluate_self_signature(exe, sig)
+}
+
+fn evaluate_self_signature(exe: &Path, sig: CodeSignInfo) -> ReportCheck
+{
+    let id = "debugger-signature";
+    let label = "signature";
+    let fix = signature_fix_hint(exe);
     if sig.unsigned {
         return ReportCheck::new(id, label, CheckStatus::Fail, "not signed").with_fix(fix);
     }
@@ -330,20 +411,24 @@ fn probe_self_signature(exe: Option<&Path>) -> ReportCheck
 
 fn probe_self_entitlement(exe: Option<&Path>) -> ReportCheck
 {
+    evaluate_self_entitlement(debugger_access(), exe)
+}
+
+fn evaluate_self_entitlement(access: DebuggerAccess, exe: Option<&Path>) -> ReportCheck
+{
     let id = "debugger-entitlement";
     let label = "debugger entitlement";
-    match debugger_access() {
+    match access {
         DebuggerAccess::Root => ReportCheck::new(id, label, CheckStatus::Pass, "running as root"),
         DebuggerAccess::Entitled => ReportCheck::new(id, label, CheckStatus::Pass, format!("has {DEBUGGER_ENTITLEMENT}")),
         DebuggerAccess::Missing => {
-            let fix = match exe {
-                Some(path) => format!("just install (or `just sign-debugger {}`)", path.display()),
-                None => "just install".to_owned(),
-            };
+            let fix = entitlement_fix_hint(exe);
             ReportCheck::new(id, label, CheckStatus::Fail, format!("missing {DEBUGGER_ENTITLEMENT}")).with_fix(fix)
         }
     }
 }
+
+// ---- Host policy probes ----
 
 fn probe_devtools_security() -> ReportCheck
 {
@@ -602,6 +687,8 @@ fn evaluate_sip(output: Option<&str>, status: i32) -> ReportCheck
     }
 }
 
+// ---- System and subprocess helpers ----
+
 fn parse_xcodebuild_version(output: &str) -> Option<String>
 {
     let mut version = None;
@@ -750,6 +837,8 @@ fn run_quiet_path(program: &str, args: &[&str], path: &Path) -> Option<std::proc
         .output()
         .ok()
 }
+
+// ---- Tests ----
 
 #[cfg(test)]
 mod tests
@@ -901,5 +990,85 @@ mod tests
         assert!(sys.os_version.is_some());
         assert!(sys.cpus.is_some_and(|n| n > 0));
         assert!(sys.memory_mib.is_some_and(|m| m > 0));
+    }
+
+    #[test]
+    fn is_homebrew_install_detects_prefixes_and_cellar_paths()
+    {
+        assert!(is_homebrew_install(Path::new("/opt/homebrew/bin/ferros")));
+        assert!(is_homebrew_install(Path::new("/opt/homebrew/Cellar/ferros/0.1.0/bin/ferros")));
+        assert!(is_homebrew_install(Path::new("/usr/local/Cellar/ferros/0.1.0/bin/ferros")));
+        assert!(is_homebrew_install(Path::new(
+            "/home/linuxbrew/.linuxbrew/Cellar/ferros/0.1.0/bin/ferros"
+        )));
+        assert!(is_homebrew_install(Path::new(
+            "/Users/alice/homebrew/Cellar/ferros/0.1.0/bin/ferros"
+        )));
+
+        assert!(!is_homebrew_install(Path::new("/Users/alice/ferros/target/debug/ferros")));
+        assert!(!is_homebrew_install(Path::new("/Users/alice/.cargo/bin/ferros")));
+        assert!(!is_homebrew_install(Path::new("/usr/local/bin/ferros")));
+        assert!(!is_homebrew_install(Path::new("/opt/homebrew-custom/bin/ferros")));
+    }
+
+    #[test]
+    fn self_signature_and_entitlement_hints_choose_brew_or_just()
+    {
+        let brew_exe = Path::new("/opt/homebrew/Cellar/ferros/0.1.0/bin/ferros");
+        let repo_exe = Path::new("/Users/alice/ferros/target/debug/ferros");
+
+        let unsigned = CodeSignInfo {
+            valid: Some(false),
+            unsigned: true,
+            adhoc: false,
+            authority: None,
+            hardened_runtime: Some(false),
+            invalid_reason: None,
+        };
+        let invalid = CodeSignInfo {
+            valid: Some(false),
+            unsigned: false,
+            adhoc: true,
+            authority: None,
+            hardened_runtime: Some(false),
+            invalid_reason: Some("modified".to_owned()),
+        };
+
+        let brew_unsigned = evaluate_self_signature(brew_exe, unsigned.clone());
+        assert_eq!(brew_unsigned.status, CheckStatus::Fail);
+        assert_eq!(brew_unsigned.fix.as_deref(), Some("brew reinstall ferros"));
+
+        let brew_invalid = evaluate_self_signature(brew_exe, invalid.clone());
+        assert_eq!(brew_invalid.status, CheckStatus::Fail);
+        assert_eq!(brew_invalid.fix.as_deref(), Some("brew reinstall ferros"));
+
+        let repo_unsigned = evaluate_self_signature(repo_exe, unsigned);
+        assert_eq!(repo_unsigned.status, CheckStatus::Fail);
+        assert_eq!(
+            repo_unsigned.fix.as_deref(),
+            Some("just sign-debugger /Users/alice/ferros/target/debug/ferros")
+        );
+
+        let repo_invalid = evaluate_self_signature(repo_exe, invalid);
+        assert_eq!(repo_invalid.status, CheckStatus::Fail);
+        assert_eq!(
+            repo_invalid.fix.as_deref(),
+            Some("just sign-debugger /Users/alice/ferros/target/debug/ferros")
+        );
+
+        let brew_ent = evaluate_self_entitlement(DebuggerAccess::Missing, Some(brew_exe));
+        assert_eq!(brew_ent.status, CheckStatus::Fail);
+        assert_eq!(brew_ent.fix.as_deref(), Some("brew reinstall ferros"));
+
+        let repo_ent = evaluate_self_entitlement(DebuggerAccess::Missing, Some(repo_exe));
+        assert_eq!(repo_ent.status, CheckStatus::Fail);
+        assert_eq!(
+            repo_ent.fix.as_deref(),
+            Some("just install (or `just sign-debugger /Users/alice/ferros/target/debug/ferros`)")
+        );
+
+        let none_ent = evaluate_self_entitlement(DebuggerAccess::Missing, None);
+        assert_eq!(none_ent.status, CheckStatus::Fail);
+        assert_eq!(none_ent.fix.as_deref(), Some("just install"));
     }
 }

@@ -18,6 +18,13 @@ use std::panic::{self, AssertUnwindSafe};
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
+/// A user struct of one field: not a wrapper the async chain walk sees through.
+#[expect(dead_code, reason = "the debugger reads this field; the program does not")]
+struct Holder<F>
+{
+    value: F,
+}
+
 /// Pending on its first poll, ready on the next.
 struct YieldOnce
 {
@@ -152,6 +159,8 @@ fn main()
     let mut polled = Box::pin(outer(6));
     let _ = poll_once(polled.as_mut());
     let in_ref_cell_box = RefCell::new(polled);
+    // A user struct of one field around a coroutine.
+    let in_user_struct = Holder { value: leaf(35) };
     // A wrapper that holds no coroutine.
     let not_a_future = RefCell::new(ManuallyDrop::new(label));
 
@@ -161,6 +170,7 @@ fn main()
         &in_cell,
         &in_ref_cell,
         &in_ref_cell_box,
+        &in_user_struct,
         &not_a_future,
     );
     let futures = (&unresumed, &first_await, &second_await, &boxed, &awaits_dyn, &nested);

@@ -518,6 +518,8 @@ fn async_chains_follow_transparent_wrappers_to_the_coroutine()
                 frame("outer", "Suspend0", Some(fixture.marker_line("outer_await"))),
             ]
         );
+        // A user struct of one field is not a wrapper, even around a coroutine.
+        assert_eq!(chain("in_user_struct"), vec![]);
         // A wrapper around a value that is not a future has no chain.
         assert_eq!(chain("not_a_future"), vec![]);
     });

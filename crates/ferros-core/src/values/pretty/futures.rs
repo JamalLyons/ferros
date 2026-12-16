@@ -162,8 +162,8 @@ const MAX_INDIRECTION: usize = 16;
 /// read before it: type path with the `<` its generic arguments open, every field of the
 /// struct, and the one that holds the value. A struct of that name with other fields is
 /// not followed, and a user struct of one field is never a wrapper: only these types are
-/// known to hold the value as is.
-static TRANSPARENT: [(&str, &[&str], &str); 5] = [
+/// known to hold the value as is. A type with more than one known layout has a row each.
+static TRANSPARENT: [(&str, &[&str], &str); 6] = [
     ("core::mem::manually_drop::ManuallyDrop<", &["value"], "value"),
     // Rust 1.94 to 1.99 wrap a `ManuallyDrop`'s value in this tuple struct.
     ("core::mem::maybe_dangling::MaybeDangling<", &["__0"], "__0"),
@@ -172,6 +172,8 @@ static TRANSPARENT: [(&str, &[&str], &str); 5] = [
     ("core::cell::Cell<", &["value"], "value"),
     // `RefCell { borrow: Cell<isize>, value: UnsafeCell<T> }`.
     ("core::cell::RefCell<", &["borrow", "value"], "value"),
+    // A standard library built with `debug_refcell` records where the borrow was taken.
+    ("core::cell::RefCell<", &["borrow", "borrowed_at", "value"], "value"),
 ];
 
 /// The name rustc gives an awaited future inside a suspended coroutine's state.
@@ -321,11 +323,11 @@ fn wrapped(place: &Place, ty: &Type, types: &TypeTable) -> Option<Place>
         return None;
     }
     let name = ty.name.as_deref()?;
-    let (_, fields, value) = TRANSPARENT.iter().find(|(path, ..)| name.starts_with(path))?;
-    let exact = layout.members.len() == fields.len() && fields.iter().all(|field| layout.member(field).is_some());
-    if !exact {
-        return None;
-    }
+    let (.., value) = TRANSPARENT.iter().find(|(path, fields, _)| {
+        name.starts_with(path)
+            && layout.members.len() == fields.len()
+            && fields.iter().all(|field| layout.member(field).is_some())
+    })?;
     let member = layout.member(value)?;
     let [child] = tree::fields(place, std::slice::from_ref(member), 0, types).try_into().ok()?;
     Some(child.place)
@@ -690,9 +692,12 @@ mod tests
 
     /// Structs that hold the coroutine of [`self_awaiting_chain`] at offset 0, by name and
     /// fields (the coroutine is the last one), for [`chain_from`].
-    static HOLDERS: [(&str, &[&str]); 4] = [
+    static HOLDERS: [(&str, &[&str]); 6] = [
         ("core::cell::RefCell<app::f::{async_fn_env#0}>", &["borrow", "value"]),
         ("core::mem::manually_drop::ManuallyDrop<app::f::{async_fn_env#0}>", &["value"]),
+        ("core::mem::maybe_dangling::MaybeDangling<app::f::{async_fn_env#0}>", &["__0"]),
+        // A `RefCell` of a standard library built with `debug_refcell`.
+        ("core::cell::RefCell<app::Debug>", &["borrow", "borrowed_at", "value"]),
         // Named like a `RefCell` without its borrow flag: not a known layout.
         ("core::cell::RefCell<app::f::{async_fn_env#1}>", &["value"]),
         // A user struct of one field is not a wrapper.
@@ -835,10 +840,13 @@ mod tests
     {
         let frame = vec![("app::f".to_owned(), "Suspend0".to_owned())];
         assert_eq!(chain_from("core::cell::RefCell<app::f::{async_fn_env#0}>", 16), frame);
-        assert_eq!(
-            chain_from("core::mem::manually_drop::ManuallyDrop<app::f::{async_fn_env#0}>", 16),
-            frame
-        );
+        for holder in [
+            "core::mem::manually_drop::ManuallyDrop<app::f::{async_fn_env#0}>",
+            "core::mem::maybe_dangling::MaybeDangling<app::f::{async_fn_env#0}>",
+            "core::cell::RefCell<app::Debug>",
+        ] {
+            assert_eq!(chain_from(holder, 16), frame, "{holder}");
+        }
         for holder in ["core::cell::RefCell<app::f::{async_fn_env#1}>", "app::Holder"] {
             assert_eq!(chain_from(holder, 16), vec![], "{holder}");
         }

@@ -1,0 +1,43 @@
+class Ferros < Formula
+  desc "Standalone source-level debugger for Rust programs on macOS"
+  homepage "https://ferros.jamallyons.com"
+  url "https://github.com/JamalLyons/ferros/archive/refs/tags/0.1.0-beta.1.tar.gz"
+  sha256 "5652fba6da7120804bd0e74a4413430cdf6be0424d2eeeb1f4a91a7eef7f1a03"
+  license "Apache-2.0"
+  head "https://github.com/JamalLyons/ferros.git", branch: "trunk"
+
+  depends_on "rust" => :build
+  depends_on arch: :arm64
+  depends_on :macos
+
+  def install
+    # rust-toolchain.toml pins the exact toolchain for contributors; Homebrew's rust
+    # satisfies the workspace rust-version, so build with it instead.
+    rm "rust-toolchain.toml"
+    system "cargo", "install", *std_cargo_args(path: "crates/ferros")
+
+    # macOS only lets a process debug another when it holds this entitlement. The binary is
+    # built locally, so it has no quarantine flag and an ad-hoc signature is enough.
+    system "codesign", "--force", "--sign", "-",
+           "--entitlements", "crates/ferros-macos/ferros.entitlements",
+           bin/"ferros"
+  end
+
+  def caveats
+    <<~EOS
+      ferros needs Developer Mode to debug other processes. Check it with:
+        DevToolsSecurity -status
+      Editors need the absolute path to the binary for DAP:
+        #{opt_bin}/ferros
+      To remove logs, caches, and saved session state before uninstalling:
+        ferros clean                  # keeps ~/.config/ferros/config.toml
+        ferros clean --include-config # also removes config.toml
+    EOS
+  end
+
+  test do
+    assert_equal "ferros #{version}\n", shell_output("#{bin}/ferros --version")
+    entitlements = shell_output("codesign -d --entitlements - #{bin}/ferros 2>&1")
+    assert_match "com.apple.security.cs.debugger", entitlements
+  end
+end

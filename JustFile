@@ -575,6 +575,7 @@ test-scripts:
     @sh scripts/tests/dwarfdump.sh
     @sh scripts/tests/mutants-cargo.sh
     @sh scripts/tests/demo.sh
+    @sh scripts/tests/update-homebrew-formula.sh
 
 # Run the pre-commit checks from AGENTS.md (changes no tracked file; step logs
 # go to target/check-logs/; use `just fmt` to format). test-tools (Swift) runs on macOS only.

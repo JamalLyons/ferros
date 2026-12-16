@@ -12,7 +12,7 @@ So Ferros has to be signed with that entitlement before it can debug anything. T
 | How you run Ferros | What to do |
 | --- | --- |
 | `cargo run -p ferros -- ...` from the repository | Nothing. Cargo signs it for you. |
-| An installed binary, for example from an editor | Run `just install` once. It installs a signed copy to `~/.cargo/bin/ferros`. |
+| An installed binary, for example from an editor | Nothing after `brew install jamallyons/tap/ferros`: the formula signs it. From a clone, run `just install` once; it installs a signed copy to `~/.cargo/bin/ferros`. |
 | `target/debug/ferros` directly | Run `just sign-debugger target/debug/ferros` after every build. |
 
 You never need `sudo`.
@@ -21,7 +21,7 @@ You never need `sudo`.
 
 `cargo build` and `cargo run` rewrite `target/debug/ferros` every time they rebuild it, and the new file has no entitlement. `cargo run` still works because it does not run that file: the repository's Cargo runner signs a private copy and runs the copy instead. Starting `target/debug/ferros` yourself after a rebuild fails with `task_for_pid() failed with KERN_FAILURE`.
 
-That is why editors should point at the binary from `just install`. A later debug build never replaces it.
+That is why editors should point at an installed binary, from Homebrew or `just install`. A later debug build never replaces it.
 
 ## Binaries Cargo runs are signed for you
 

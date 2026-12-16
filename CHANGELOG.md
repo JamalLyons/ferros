@@ -6,6 +6,10 @@ Every crate in the workspace shares one version, set in `[workspace.package]` in
 
 ## [Unreleased]
 
+### Added
+
+- Homebrew tap: `brew install jamallyons/tap/ferros` builds Ferros from source and signs it with the debugger entitlement ([#756](https://github.com/JamalLyons/ferros/issues/756)). The editor guides now use `/opt/homebrew/bin/ferros`.
+
 ## [0.1.0-beta.1] - 2026-12-16
 
 The first public release, a pre-release. Ferros is a standalone source-level debugger for Rust programs on macOS on Apple Silicon. It does not wrap LLDB or GDB. Everything listed under "Works" is covered by automated tests that debug real processes; the [roadmap](docs/guide/roadmap.md) maps each area to its tests.

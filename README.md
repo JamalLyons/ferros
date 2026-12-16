@@ -58,10 +58,12 @@ Install with Homebrew on macOS on Apple Silicon:
 
 ```bash
 brew install jamallyons/tap/ferros
+ferros --version
+ferros report
 ferros launch target/debug/my_app
 ```
 
-The formula builds Ferros from source and signs it with the debugger entitlement macOS requires, so it can debug your programs without `sudo`. It installs to `/opt/homebrew/bin/ferros`. Ferros is not on crates.io yet.
+The formula builds Ferros from source using Homebrew's Rust and ad-hoc signs it with the `com.apple.security.cs.debugger` entitlement macOS requires, so it can debug your programs without `sudo`. It installs to `/opt/homebrew/bin/ferros`. `ferros report` checks the binary's signature, entitlement, and macOS Developer Mode (`DevToolsSecurity -status`); on your first debug session, approve the **Developer Tools Access** prompt once. Upgrade with `brew upgrade ferros` and uninstall with `brew uninstall ferros` (optionally `brew untap jamallyons/tap`). Ferros is not on crates.io yet. See [Install and build](./docs/guide/installation.mdx) and [Signing and permissions](./docs/guide/signing.md) for troubleshooting.
 
 ### From a clone
 

@@ -1,6 +1,6 @@
 ---
 title: Install and build
-description: Requirements, building Ferros from source, and running a first session on macOS arm64.
+description: Install Ferros with Homebrew or build it from source, verify permissions, and run a first session on macOS arm64.
 ---
 
 import { Aside, Steps } from '@astrojs/starlight/components';
@@ -11,20 +11,35 @@ Install Ferros with Homebrew, or build it from a clone of the repository. It is 
 
 ```sh
 brew install jamallyons/tap/ferros
+ferros --version
+ferros report
 ```
 
-The formula builds Ferros from source with Homebrew's Rust, then signs it with the debugger entitlement macOS requires ([Signing and permissions](/docs/signing/)). It does not need `sudo`. The binary is `/opt/homebrew/bin/ferros`; give editors that full path. `brew upgrade ferros` installs a newer release, and `brew install --HEAD jamallyons/tap/ferros` builds `trunk`. You still need Developer Mode (below).
+The formula builds Ferros from source with Homebrew's `rust` formula (no `rustup` required) and ad-hoc signs it with the `com.apple.security.cs.debugger` entitlement macOS requires ([Signing and permissions](/docs/signing/)). It does not need `sudo`. The binary installs to `/opt/homebrew/bin/ferros`; give editors that full path.
 
-The current release is `0.1.0-beta.1`, a pre-release. `trunk` moves ahead of it; to build exactly that release, run `git checkout 0.1.0-beta.1` after cloning. What changed is in the [changelog](https://github.com/JamalLyons/ferros/blob/trunk/CHANGELOG.md).
+`ferros --version` confirms the binary is on your `PATH`. `ferros report` checks the binary's signature and debugger entitlement, macOS Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing files, and prints a fix command if anything is missing.
+
+### Upgrade and uninstall
+
+```sh
+brew upgrade ferros                        # upgrade to a newer release
+brew install --HEAD jamallyons/tap/ferros  # build from trunk instead of the release tag
+brew uninstall ferros                      # uninstall Ferros
+brew untap jamallyons/tap                  # optional: remove the tap
+```
+
+The current release is `0.1.0-beta.1`, a pre-release. `trunk` moves ahead of it; to build exactly that release from a clone, run `git checkout 0.1.0-beta.1` after cloning. What changed is in the [changelog](https://github.com/JamalLyons/ferros/blob/trunk/CHANGELOG.md).
 
 ## Requirements
 
 - **macOS on Apple Silicon.** This is the platform CI and development use, and the only one with a backend.
-- **Rust 1.100.0**, Edition 2024. [`rust-toolchain.toml`](https://github.com/JamalLyons/ferros/blob/trunk/rust-toolchain.toml) selects it automatically when you run `cargo` in the repository.
 - **Xcode command-line tools**, which provide `codesign` and the linker. Install them with `xcode-select --install`.
-- **Developer Mode** enabled, so macOS allows debugging. Check it with `DevToolsSecurity -status`.
+- **Developer Mode** enabled, so macOS allows debugging. Check it with `DevToolsSecurity -status` (and enable it with `sudo DevToolsSecurity -enable` if disabled).
 
-To install a signed binary you also need [`just`](https://github.com/casey/just) (`brew install just`). Contributors need [`just`](https://github.com/casey/just), [`cargo-nextest`](https://nexte.st), [`cargo-public-api`](https://github.com/cargo-public-api/cargo-public-api), and a nightly toolchain with `rustfmt`. The list is in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md).
+If you build from a clone instead of using Homebrew, you also need:
+
+- **Rust 1.100.0**, Edition 2024. [`rust-toolchain.toml`](https://github.com/JamalLyons/ferros/blob/trunk/rust-toolchain.toml) selects it automatically when you run `cargo` in the repository.
+- **[`just`](https://github.com/casey/just)** (`brew install just`) to install a signed binary with `just install`. Contributors also need [`cargo-nextest`](https://nexte.st), [`cargo-public-api`](https://github.com/cargo-public-api/cargo-public-api), and a nightly toolchain with `rustfmt`. The full list is in [`CONTRIBUTING.md`](https://github.com/JamalLyons/ferros/blob/trunk/CONTRIBUTING.md).
 
 ## Build from source
 
@@ -59,7 +74,15 @@ To install a signed binary you also need [`just`](https://github.com/casey/just)
 
 ## A first session
 
-The repository ships small fixture programs for its tests. `nested_calls` has a three-level call chain, which makes it a quick target:
+With Homebrew, launch any Rust binary built with debug information:
+
+```sh
+ferros launch target/debug/my_app
+```
+
+On a terminal that opens the [terminal UI](/docs/tui/) stopped at the program's entry (`--no-tui` opens the line REPL instead). The [walkthrough](/docs/walkthrough/) builds a standalone program and walks through a complete session.
+
+From a clone of the repository, you can also debug one of the small fixture programs that ship with the tests. `nested_calls` has a three-level call chain, which makes it a quick target:
 
 ```sh
 cargo build -p ferros-tests --bin ferros-fixture-nested_calls
@@ -96,6 +119,16 @@ On a terminal the session opens in the [terminal UI](/docs/tui/) with the progra
 <Aside type="tip">
 The [walkthrough](/docs/walkthrough/) builds a standalone program outside the repository and runs a full session, including `locals`, `print`, and `globals`.
 </Aside>
+
+## Troubleshooting
+
+If launching or attaching fails with a permission error, start with `ferros report` (pass `--target <binary>` to inspect the program you were debugging, or `--json` for machine-readable output). It checks the running binary's signature and debugger entitlement, Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing files, and prints a fix hint for any failing check.
+
+- **Missing debugger entitlement (`task_for_pid` denied).** Check the installed binary with `codesign -d --entitlements - /opt/homebrew/bin/ferros` and confirm `com.apple.security.cs.debugger` is present. For a Homebrew install, run `brew reinstall ferros` to rebuild and re-sign it. For a debug binary built from a clone, run `just sign-debugger target/debug/ferros` or install a stable copy with `just install`.
+- **Developer Mode is off.** Run `DevToolsSecurity -status`. If it reports disabled, enable it with `sudo DevToolsSecurity -enable`.
+- **macOS permission prompt (`Developer Tools Access`).** The first time you debug a process, macOS may show a **Developer Tools Access** dialog (sometimes hidden behind other windows). Approve it once; if a launch appears to hang or times out waiting for the session, check for that dialog.
+
+See [Signing and permissions](/docs/signing/#troubleshooting) for hardened or Apple system binaries (`--resign`), headless/SSH sessions, and contributor diagnostics (`just doctor`).
 
 ## Logs
 

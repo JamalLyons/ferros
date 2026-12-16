@@ -106,11 +106,12 @@ Ferros is early and under active development. Everything listed as working below
 - Launching a program or attaching to a running one, then resuming, interrupting, detaching or killing it.
 - Breakpoints by `file:line`, function name or address, with conditions, hit counts, logpoints and a `catch panic` breakpoint.
 - Stepping by source line (`next`, `step`, `finish`) and by instruction (`stepi`).
+- Hardware watchpoints on a value (`watch <path> [read|write|access]`), up to 4 at once.
 - Backtraces with demangled names, source lines and inlined frames.
 - Reading values: `locals`, `print` with paths like `point.x`, `numbers[1]` or `ages["ada"]`, and `globals` for statics.
 - An interactive prompt, a terminal UI (`--tui`), batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
 
-**Not yet:** watchpoints, hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows.
+**Not yet:** hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows.
 
 **Milestones:**
 

@@ -63,7 +63,7 @@ Concrete work toward feature parity with production debuggers such as LLDB, GDB,
 ### `ferros` (CLI experience)
 
 - [x] **Persistent session manager:** `ferros launch` and `attach` open a line-oriented REPL (interactive, piped, `--batch`/`--command`, `--json`, `ferros rpc`, and `ferros dap`).
-- [ ] **LLDB/GDB-compatible commands:** Verified: `break`, `condition`, `catch`, `run`, `continue`, `detach`, `step`, `next`, `finish`, `stepi`, `backtrace`, `frame`, `up`, `down`, `locals`, `print`, `globals`, `threads`, `thread`, `registers`, `memory`, `images`. Not done: `watch`.
+- [ ] **LLDB/GDB-compatible commands:** Verified: `break`, `condition`, `catch`, `run`, `continue`, `detach`, `step`, `next`, `finish`, `stepi`, `backtrace`, `frame`, `up`, `down`, `locals`, `print`, `globals`, `threads`, `thread`, `registers`, `memory`, `images`, `watch`.
 - [ ] **Expression evaluation:** `print <path>` reads locals and statics and follows fields, `.0`, enum variant fields, indexes, map keys, and `*`. Not done: `expr`, function calls, operators, and MIR evaluation.
 - [ ] **Configuration & scripting:** `.ferrosrc`, user-defined aliases, macro commands, and scripting hooks.
 - [ ] **Cargo integration:** `ferros run` / `ferros test` wrappers that build with debug info and launch the resulting binary automatically.

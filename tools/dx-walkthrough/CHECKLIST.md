@@ -16,7 +16,7 @@ Conventions used below:
 | I1 | Requirements hold | installation.mdx "Requirements" | `sw_vers`, `uname -m`, `rustc --version` (in repo), `xcode-select -p`, `DevToolsSecurity -status` | arm64 macOS, Rust 1.100.0, CLT present, Developer Mode enabled | | |
 | I2 | `just install` | installation.mdx "Build" step 2; walkthrough.md intro | repo root | Release build signed and copied to `~/.cargo/bin/ferros`; no sudo prompt | | |
 | I3 | Installed binary has the entitlement | signing.md; installation.mdx step 2 | `codesign -d --entitlements - ~/.cargo/bin/ferros` | Lists `com.apple.security.cs.debugger` | | |
-| I4 | `ferros --version` and `ferros --help` | cli.md "Subcommands" | installed binary | Version `0.1.0-alpha.0`; help lists launch, attach, dap, rpc, find-logs | | |
+| I4 | `ferros --version` and `ferros --help` | cli.md "Subcommands" | installed binary | Version matches `[workspace.package]` in `Cargo.toml`; help lists launch, attach, dap, rpc, find-logs | | |
 | I5 | Install path override | installation.mdx step 2 | `just install /tmp/dx-ferros/ferros`, then `FERROS_INSTALL_PATH=/tmp/dx-ferros/f2 just install` | Both paths written and signed; remove `/tmp/dx-ferros` afterwards | | |
 | I6 | Debug build loses the entitlement as documented | installation.mdx step 3; walkthrough.md intro | `cargo build -p ferros && target/debug/ferros launch $BIN` | Fails with `task_for_pid() failed with KERN_FAILURE` (or the documented message); `just sign-debugger target/debug/ferros` fixes it | | |
 | I7 | First session on a fixture | installation.mdx "A first session" | `ferros-fixture-nested_calls`, commands as written | `break level_a`, `bt`, `next`, `step`, `finish` behave as described; exit 0 | | |

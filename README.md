@@ -171,7 +171,7 @@ The full documentation is published at [ferros.jamallyons.com/docs](https://ferr
 
 ## Community
 
-Ask questions and follow releases on [Discord](https://discord.gg/THJnqmUSuC). Report bugs on [GitHub Issues](https://github.com/JamalLyons/ferros/issues) and attach the archive from `ferros report`.
+Ask questions and follow releases on [Discord](https://discord.gg/THJnqmUSuC). Report bugs on [GitHub Issues](https://github.com/JamalLyons/ferros/issues) and paste the output of `ferros report`.
 
 ## Contributing
 

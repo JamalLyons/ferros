@@ -10,8 +10,8 @@
 //!
 //! Each frame's `.await` location comes from DWARF: rustc gives the member of each
 //! `SuspendN` variant the `DW_AT_decl_file` and `DW_AT_decl_line` of the `.await` (or
-//! `yield`) it stands for. DWARF records no column, so two `.await`s on one line share a
-//! location.
+//! `yield`) it stands for. rustc emits no `DW_AT_decl_column` on these members, so two
+//! `.await`s on one line share a location.
 
 use std::cell::OnceCell;
 
@@ -48,10 +48,12 @@ pub struct AsyncFrame
     /// Locals live across the suspension point, in DWARF order.
     pub locals: Vec<ValueNode>,
     /// Captured upvars (the arguments of an `async fn`, the captures of an `async`
-    /// block), in DWARF order.
+    /// block), in DWARF order. An upvar the body moved into a local of its own (an
+    /// argument rebound or shadowed by a `let`) is no longer stored and is not listed;
+    /// the local is.
     pub upvars: Vec<ValueNode>,
-    /// The future the coroutine awaits (`__awaitee`). For every frame but the innermost,
-    /// it holds the next frame's coroutine.
+    /// The future the coroutine awaits (`__awaitee`). For every frame but the innermost
+    /// (the first), it holds the previous frame's coroutine: the one it awaits.
     pub awaitee: Option<ValueNode>,
 }
 

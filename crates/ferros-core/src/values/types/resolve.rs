@@ -520,7 +520,7 @@ impl TypeTable
         let mut discriminant = None;
         // (size, signed) of the discriminant member's type.
         let mut info = (None, false);
-        // (DW_AT_discr_value, DW_AT_discr_list, members) of each variant.
+        // (DW_AT_discr_value, DW_AT_discr_list, members, source) of each variant.
         let mut raw_variants = Vec::new();
         let mut children = node.children();
         while let Some(child) = children.next()? {
@@ -546,8 +546,9 @@ impl TypeTable
                         let field = field.entry();
                         if field.tag() == constants::DW_TAG_member {
                             members.push(self.member(unit, field, intern)?);
+                            // A malformed declaration file loses the location, not the enum.
                             if source.is_none() {
-                                source = decl_location(&self.dwarf, &unit.unit, field)?;
+                                source = decl_location(&self.dwarf, &unit.unit, field).ok().flatten();
                             }
                         }
                     }

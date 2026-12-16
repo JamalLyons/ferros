@@ -35,6 +35,7 @@ async_futures leaf_await
 async_futures middle_first_await
 async_futures middle_second_await
 async_futures outer_await
+async_futures shadow_await
 
 caught_panic after_catch
 caught_panic call_inner

@@ -4,7 +4,8 @@
 //! at the marker: one never polled (`Unresumed`), ones suspended at an `.await` (`Suspend0`,
 //! `Suspend1`), one finished (`Returned`), and one whose poll panicked (`Panicked`). `nested`
 //! is a three-deep chain of awaited coroutines for the logical async call chain test
-//! (#1076); the `.await` lines carry markers.
+//! (#1076); the `.await` lines carry markers. `shadowed` is suspended in a coroutine whose
+//! local shadows its parameter.
 
 use std::future::Future;
 use std::hint::black_box;
@@ -71,6 +72,15 @@ async fn dynamic(seed: u32) -> u32
     inner.await + 1 // BREAK: dynamic_await
 }
 
+/// Shadows its parameter with a local that is live across the `.await`.
+#[inline(never)]
+async fn shadow(id: u32) -> u32
+{
+    let id = id + 1;
+    yield_once().await; // BREAK: shadow_await
+    id
+}
+
 #[inline(never)]
 async fn explode(fuse: u32) -> u32
 {
@@ -108,6 +118,9 @@ fn main()
     let mut awaits_dyn = Box::pin(dynamic(9));
     let _ = poll_once(awaits_dyn.as_mut());
 
+    let mut shadowed = Box::pin(shadow(20));
+    let _ = poll_once(shadowed.as_mut());
+
     let mut finished = Box::pin(leaf(1));
     while poll_once(finished.as_mut()).is_pending() {}
 
@@ -126,6 +139,6 @@ fn main()
     let _ = poll_once(block.as_mut());
 
     let futures = (&unresumed, &first_await, &second_await, &boxed, &awaits_dyn, &nested);
-    let finished_futures = (&finished, &panicked, &block);
+    let finished_futures = (&finished, &panicked, &block, &shadowed);
     black_box((futures, finished_futures)); // BREAK: inspect
 }

@@ -293,7 +293,7 @@ fn a_nested_chain_unwinds_to_one_frame_per_awaited_coroutine()
         );
 
         // Each frame's awaited future: the innermost awaits a plain future, every other
-        // frame awaits the next frame's coroutine.
+        // frame awaits the previous (inner) frame's coroutine.
         let awaitees: Vec<_> = frames
             .iter()
             .map(|frame| frame.awaitee.as_ref().expect("a suspended frame awaits").summary.as_str())
@@ -359,6 +359,72 @@ fn each_async_frame_exposes_its_live_locals_and_upvars()
         assert_eq!(fields(&middle.locals), owned(&[("first", "11")]));
         assert_eq!(fields(&leaf.locals), owned(&[("doubled", "22")]));
         assert_eq!(fields(&leaf.upvars), owned(&[("seed", "11")]));
+
+        // An `async` block's local and its captured upvar.
+        let frames = d.async_frames(variable(&variables, "block"), options).expect("async frames");
+        let [block] = frames.as_slice() else {
+            panic!("one frame: {frames:?}");
+        };
+        assert_eq!(fields(&block.locals), owned(&[("inner", "42")]));
+        assert_eq!(fields(&block.upvars), owned(&[("label", "40")]));
+
+        // Before its first poll a coroutine holds its upvars and awaits nothing.
+        let frames = d
+            .async_frames(variable(&variables, "unresumed"), options)
+            .expect("async frames");
+        let [unresumed] = frames.as_slice() else {
+            panic!("one frame: {frames:?}");
+        };
+        assert_eq!(fields(&unresumed.locals), owned(&[]));
+        assert_eq!(fields(&unresumed.upvars), owned(&[("base", "3")]));
+        assert!(unresumed.awaitee.is_none(), "{unresumed:?}");
+
+        // A finished coroutine holds nothing live.
+        let frames = d
+            .async_frames(variable(&variables, "finished"), options)
+            .expect("async frames");
+        let [finished] = frames.as_slice() else {
+            panic!("one frame: {frames:?}");
+        };
+        assert_eq!(fields(&finished.locals), owned(&[]));
+        assert_eq!(fields(&finished.upvars), owned(&[]));
+        assert!(finished.awaitee.is_none(), "{finished:?}");
+    });
+}
+
+#[test]
+fn a_local_that_shadows_a_parameter_is_one_local()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_futures");
+        let (mut d, variables) = stop_at_inspect(t);
+        let options = FormatOptions::default();
+        let frames = d
+            .async_frames(variable(&variables, "shadowed"), options)
+            .expect("async frames");
+        let [shadow] = frames.as_slice() else {
+            panic!("one frame: {frames:?}");
+        };
+        assert_eq!(
+            frame_summaries(&frames),
+            vec![(
+                format!("{FIXTURE}::shadow").as_str(),
+                "Suspend0",
+                Some(fixture.marker_line("shadow_await"))
+            )]
+        );
+        let fields = |nodes: &[ValueNode]| -> Vec<(String, String)> {
+            nodes.iter().map(|node| (node.name.clone(), node.summary.clone())).collect()
+        };
+        // `let id = id + 1` is the local, 21. rustc stores the parameter (20) only until
+        // that `let`: its `Suspend0` lists the upvar `id` again at the local's offset, so
+        // the parameter is not live there and is listed nowhere, and the local once.
+        assert_eq!(fields(&shadow.locals), vec![("id".to_owned(), "21".to_owned())]);
+        assert_eq!(fields(&shadow.upvars), vec![]);
+        assert_eq!(
+            shadow.awaitee.as_ref().map(|awaitee| awaitee.summary.as_str()),
+            Some(format!("{FIXTURE}::YieldOnce {{ yielded: true }}").as_str())
+        );
     });
 }
 

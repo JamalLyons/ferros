@@ -3,3 +3,4 @@ dist
 .astro
 *.log
 .DS_Store
+/public/llms-full.txt

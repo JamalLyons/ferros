@@ -12,12 +12,14 @@ on:
       - 'website/**'
       - 'docs/guide/**'
       - 'Cargo.toml'
+      - 'scripts/gen-llms.mjs'
       - '.github/workflows/website.yml'
   pull_request:
     paths:
       - 'website/**'
       - 'docs/guide/**'
       - 'Cargo.toml'
+      - 'scripts/gen-llms.mjs'
       - '.github/workflows/website.yml'
   workflow_dispatch:
 

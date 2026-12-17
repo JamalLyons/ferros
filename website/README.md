@@ -30,7 +30,12 @@ website/
   src/data/landing.ts         # Landing copy: comparison table, testimonials (approved only), FAQ
   src/data/compare-sources.md # Internal: a source for every comparison cell (not published)
   src/data/tests.ts           # Counts #[test]s in ../crates at build time for the test chart
+  public/llms.txt             # Hand-written index for LLM tools (llmstxt.org)
+  public/llms-full.txt        # Generated, gitignored: every guide page as markdown
+scripts/gen-llms.mjs          # Writes llms-full.txt and checks every llms.txt link
 ```
+
+`pnpm dev` and `pnpm build` run `scripts/gen-llms.mjs` first, so `llms-full.txt` always matches `docs/guide/`; never edit it by hand. `pnpm check` fails if a link in `llms.txt` names a guide page, public file, or repository file that does not exist. When you add a guide page an agent needs, add it to `llms.txt` too.
 
 The docs are whatever is deployed from `trunk`.
 

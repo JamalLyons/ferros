@@ -8,9 +8,9 @@
     "node": ">=26"
   },
   "scripts": {
-    "check": "ASTRO_TELEMETRY_DISABLED=1 astro sync && tsc --noEmit",
-    "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
-    "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
+    "check": "ASTRO_TELEMETRY_DISABLED=1 astro sync && tsc --noEmit && node ../scripts/gen-llms.mjs --check",
+    "dev": "node ../scripts/gen-llms.mjs && ASTRO_TELEMETRY_DISABLED=1 astro dev",
+    "build": "node ../scripts/gen-llms.mjs && ASTRO_TELEMETRY_DISABLED=1 astro build",
     "preview": "astro preview"
   },
   "dependencies": {

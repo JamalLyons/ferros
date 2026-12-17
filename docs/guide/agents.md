@@ -46,4 +46,8 @@ Replace `my_crate::parse` and `./target/debug/my_app` with a function and binary
 
 Each command answers with one line. With `--json`, a resume command (`continue`, `next`, `step`, `finish`) answers with a `stop` whose `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and whose `data.location` names the function, file and line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol. In `ferros rpc`, a resume command answers `"state":"running"` at once and the stop follows as an `event/stopped` notification. The [command reference](/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap) describes `--json` and `ferros rpc`, and the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) lists every message and error code.
 
+## Docs for agents
+
+The site publishes [`/llms.txt`](https://ferros.jamallyons.com/llms.txt), an index of the pages an agent needs (install, `--json`, `ferros rpc`, `ferros dap`, error codes, the skill and known issues), and [`/llms-full.txt`](https://ferros.jamallyons.com/llms-full.txt), every guide page as one markdown file. Point an agent that reads llms.txt at the site root, or give it `llms-full.txt` when it should read the whole guide at once. The site build regenerates `llms-full.txt` from these pages, so it matches what the site shows.
+
 The agent's shell runs Ferros as you, so the first session may show the macOS **Developer Tools Access** prompt; approve it once. [Signing and permissions](/docs/signing/) covers the rest.

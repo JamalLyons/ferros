@@ -1,6 +1,7 @@
 //! The core object shapes: `stop`, `error`, `breakpoint`, `frame`, `variable`, `output`.
 
 use super::golden;
+use crate::async_task::{AsyncBacktrace, AsyncFrame, AsyncTask, AsyncTaskState, AsyncTasksList, CoroutineState, TaskFuture};
 use crate::breakpoint::{Breakpoint, BreakpointLocation, BreakpointSite};
 use crate::error::{ErrorCode, ErrorDetail, ErrorObject};
 use crate::frame::{Frame, FrameKind, FrameLocation, FrameOrigin, FrameStatus, SymbolLanguage, SymbolSource};
@@ -356,4 +357,103 @@ fn hex_rejects_bad_input()
     assert_eq!(upper, HexAddress(0xabc));
     let id: HexFrameId = serde_json::from_str(r#""0xffffffffffffffffffffffffffffffff""#).unwrap();
     assert_eq!(id, HexFrameId(u128::MAX));
+}
+
+#[test]
+fn async_task_and_frame_objects()
+{
+    for (state, name) in [
+        (AsyncTaskState::Running, "running"),
+        (AsyncTaskState::Scheduled, "scheduled"),
+        (AsyncTaskState::Idle, "idle"),
+        (AsyncTaskState::Complete, "complete"),
+        (AsyncTaskState::Other, "other"),
+    ] {
+        golden(&state, &format!(r#""{name}""#));
+    }
+
+    let running = AsyncTask {
+        id: 1,
+        state: AsyncTaskState::Running,
+        thread_id: Some(259),
+        address: HexAddress(0x6000_0001_0000),
+        future: Some(TaskFuture {
+            type_name: "app::serve::{async_fn_env#0}".into(),
+            function: "app::serve".into(),
+            address: HexAddress(0x6000_0001_0040),
+        }),
+        name: None,
+        spawn_location: None,
+    };
+    golden(
+        &running,
+        r#"{"id":1,"state":"running","thread_id":259,"address":"0x600000010000","future":{"type_name":"app::serve::{async_fn_env#0}","function":"app::serve","address":"0x600000010040"}}"#,
+    );
+
+    let named = AsyncTask {
+        id: 2,
+        state: AsyncTaskState::Idle,
+        thread_id: None,
+        address: HexAddress(0x6000_0002_0000),
+        future: None,
+        name: Some("worker".into()),
+        spawn_location: Some(FrameLocation {
+            file: "/app/src/main.rs".into(),
+            line: Some(12),
+            column: Some(5),
+        }),
+    };
+    golden(
+        &named,
+        r#"{"id":2,"state":"idle","thread_id":null,"address":"0x600000020000","future":null,"name":"worker","spawn_location":{"file":"/app/src/main.rs","line":12,"column":5}}"#,
+    );
+
+    golden(
+        &AsyncTasksList {
+            runtime: Some("tokio".into()),
+            tasks: vec![running],
+            diagnostic: None,
+        },
+        r#"{"runtime":"tokio","tasks":[{"id":1,"state":"running","thread_id":259,"address":"0x600000010000","future":{"type_name":"app::serve::{async_fn_env#0}","function":"app::serve","address":"0x600000010040"}}]}"#,
+    );
+    golden(
+        &AsyncTasksList {
+            runtime: None,
+            tasks: Vec::new(),
+            diagnostic: Some("no supported async runtime is linked into the program (supported: tokio)".into()),
+        },
+        r#"{"runtime":null,"tasks":[],"diagnostic":"no supported async runtime is linked into the program (supported: tokio)"}"#,
+    );
+
+    golden(&CoroutineState::Unresumed, r#"{"kind":"unresumed"}"#);
+    golden(&CoroutineState::Returned, r#"{"kind":"returned"}"#);
+    golden(&CoroutineState::Panicked, r#"{"kind":"panicked"}"#);
+    golden(&CoroutineState::Suspended { index: 2 }, r#"{"kind":"suspended","index":2}"#);
+    golden(&CoroutineState::Other, r#"{"kind":"other"}"#);
+    assert_eq!(CoroutineState::Suspended { index: 2 }.suspend_index(), Some(2));
+    assert_eq!(CoroutineState::Unresumed.suspend_index(), None);
+
+    let frame = AsyncFrame {
+        index: 0,
+        function: "app::leaf".into(),
+        coroutine_type: "app::leaf::{async_fn_env#0}".into(),
+        state: CoroutineState::Suspended { index: 0 },
+        await_location: Some(FrameLocation {
+            file: "/app/src/main.rs".into(),
+            line: Some(42),
+            column: None,
+        }),
+        address: Some(HexAddress(0x6000_0001_0080)),
+    };
+    golden(
+        &frame,
+        r#"{"index":0,"function":"app::leaf","coroutine_type":"app::leaf::{async_fn_env#0}","state":{"kind":"suspended","index":0},"await_location":{"file":"/app/src/main.rs","line":42,"column":null},"address":"0x600000010080"}"#,
+    );
+    golden(
+        &AsyncBacktrace {
+            task_id: 7,
+            frames: vec![frame],
+        },
+        r#"{"task_id":7,"frames":[{"index":0,"function":"app::leaf","coroutine_type":"app::leaf::{async_fn_env#0}","state":{"kind":"suspended","index":0},"await_location":{"file":"/app/src/main.rs","line":42,"column":null},"address":"0x600000010080"}]}"#,
+    );
 }

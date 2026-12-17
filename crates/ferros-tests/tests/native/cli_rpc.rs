@@ -817,3 +817,102 @@ fn status_after_attach_is_not_at_entry()
         assert!(status.success(), "status {status}");
     });
 }
+
+/// #1081: `tasks` and `async_backtrace` return contract v1 payloads over both JSON-RPC
+/// (`ferros rpc`) and interactive JSON-lines (`launch --json`) against a live Tokio
+/// fixture.
+fn async_tasks_and_backtrace_scenario(t: &TestContext, framing: Framing)
+{
+    const FIXTURE: &str = "ferros_fixture_async_tokio";
+    let fixture = fixture!("async_tokio");
+    let task_running = fixture.marker_line("task_running");
+    let leaf_line = fixture.marker_line("leaf_await");
+    let outer_line = fixture.marker_line("outer_await");
+    let mut client = Client::launch(t, framing, &fixture, &["multi"]);
+    client.expect_event("launched");
+
+    let (kind, _) = client.request("break", &format!("{}:{task_running}", fixture.source_path().display()));
+    assert_eq!(kind, "breakpoint");
+    let (kind, _) = client.request("continue", "");
+    assert_eq!(kind, "status");
+    let stop = client.expect_event("stopped");
+    assert_eq!(stop["reason"], "breakpoint", "{stop}");
+    let stop_thread = stop["thread_id"].as_u64().expect("stop thread_id");
+
+    let (kind, list) = client.request("tasks", "");
+    assert_eq!(kind, "async_tasks_list", "{list}");
+    assert_eq!(list["runtime"], "tokio", "{list}");
+    assert!(list.get("diagnostic").is_none(), "no diagnostic expected: {list}");
+    let tasks = list["tasks"].as_array().expect("tasks array");
+    assert_eq!(tasks.len(), 5, "three parked, the running one and its spawn: {list}");
+
+    let running = tasks
+        .iter()
+        .find(|task| task["future"]["function"] == format!("{FIXTURE}::running_task"))
+        .unwrap_or_else(|| panic!("running task missing: {list}"));
+    assert_eq!(running["state"], "running", "{running}");
+    assert_eq!(running["thread_id"], json!(stop_thread), "{running}");
+    let running_id = running["id"].as_u64().expect("running task id");
+
+    let parked: Vec<&Value> = tasks
+        .iter()
+        .filter(|task| task["future"]["function"] == format!("{FIXTURE}::parked_outer"))
+        .collect();
+    assert_eq!(parked.len(), 3, "three parked tasks: {list}");
+    let parked_task = parked[0];
+    assert_eq!(parked_task["state"], "idle", "{parked_task}");
+    assert_eq!(parked_task["thread_id"], Value::Null, "{parked_task}");
+    let parked_id = parked_task["id"].as_u64().expect("parked task id");
+
+    // Structured params for `async_backtrace` on a parked task.
+    let id = client.send_structured("async_backtrace", &json!({"task_id": parked_id}));
+    let (kind, bt) = client.expect_response(&id);
+    assert_eq!(kind, "async_backtrace", "{bt}");
+    assert_eq!(bt["task_id"], json!(parked_id), "{bt}");
+    let frames = bt["frames"].as_array().expect("frames array");
+    assert_eq!(frames.len(), 2, "{bt}");
+    assert_eq!(frames[0]["index"], 0, "{bt}");
+    assert_eq!(frames[0]["function"], format!("{FIXTURE}::parked_leaf"), "{bt}");
+    assert_eq!(frames[0]["state"], json!({"kind": "suspended", "index": 0}), "{bt}");
+    assert_eq!(frames[0]["await_location"]["line"], json!(leaf_line), "{bt}");
+    assert_eq!(frames[1]["index"], 1, "{bt}");
+    assert_eq!(frames[1]["function"], format!("{FIXTURE}::parked_outer"), "{bt}");
+    assert_eq!(frames[1]["state"], json!({"kind": "suspended", "index": 0}), "{bt}");
+    assert_eq!(frames[1]["await_location"]["line"], json!(outer_line), "{bt}");
+    assert_eq!(frames[1]["address"], parked_task["future"]["address"], "{bt}");
+
+    // Text args for `async_backtrace` on the running task.
+    let (kind, running_bt) = client.request("async_backtrace", &running_id.to_string());
+    assert_eq!(kind, "async_backtrace", "{running_bt}");
+    assert_eq!(running_bt["task_id"], json!(running_id), "{running_bt}");
+    let running_frames = running_bt["frames"].as_array().expect("running frames");
+    assert_eq!(running_frames.len(), 1, "{running_bt}");
+    assert_eq!(
+        running_frames[0]["function"],
+        format!("{FIXTURE}::running_task"),
+        "{running_bt}"
+    );
+
+    // Unknown task id returns `invalid_argument`.
+    let bad = client.send_structured("async_backtrace", &json!({"task_id": u64::MAX}));
+    let (code, message) = client.expect_error(&bad);
+    assert_eq!(code, "invalid_argument", "{message}");
+
+    let (kind, _) = client.request("quit", "");
+    assert_eq!(kind, "quit");
+    let (status, rest) = client.session.finish();
+    assert!(status.success(), "status {status}");
+    assert!(rest.is_empty(), "lines after quit: {rest:?}");
+}
+
+#[test]
+fn json_rpc_serves_async_tasks_and_backtrace()
+{
+    run(|t| async_tasks_and_backtrace_scenario(t, Framing::JsonRpc));
+}
+
+#[test]
+fn json_lines_serve_async_tasks_and_backtrace()
+{
+    run(|t| async_tasks_and_backtrace_scenario(t, Framing::Lines));
+}

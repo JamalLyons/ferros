@@ -619,3 +619,71 @@ fn step_filter_is_served_over_both_framings()
     assert_eq!(lines[1]["result"]["data"]["step_filter"], "off");
     assert_eq!(lines[2]["error"]["data"]["code"], "invalid_argument");
 }
+
+/// Issue #1081: `tasks` and `async_backtrace` are served over both JSON-lines and JSON-RPC,
+/// validating text and structured arguments and returning contract v1 payloads.
+#[test]
+fn async_tasks_and_backtrace_are_served_over_both_framings()
+{
+    let (ok, lines) = serve(
+        &mock(),
+        Framing::Lines,
+        concat!(
+            "{\"id\":1,\"command\":\"tasks\"}\n",
+            "{\"id\":2,\"command\":\"tasks\",\"args\":\"extra\"}\n",
+            "{\"id\":3,\"command\":\"tasks\",\"args\":{\"verbose\":true}}\n",
+            "{\"id\":4,\"command\":\"async_backtrace\"}\n",
+            "{\"id\":5,\"command\":\"async_backtrace\",\"args\":\"7\"}\n",
+            "{\"id\":6,\"command\":\"async_backtrace\",\"args\":{\"task_id\":7}}\n",
+            "{\"id\":7,\"command\":\"async_backtrace\",\"args\":{\"id\":7}}\n",
+            "{\"id\":8,\"command\":\"async_backtrace\",\"args\":{\"task\":7}}\n",
+        ),
+    );
+    assert!(ok);
+    let reply = |id: u64| {
+        lines
+            .iter()
+            .find(|line| line["id"] == id)
+            .unwrap_or_else(|| panic!("no reply {id}: {lines:#?}"))
+    };
+    assert_eq!(reply(1)["command"], "tasks");
+    assert_eq!(reply(1)["type"], "async_tasks_list");
+    assert_eq!(reply(1)["data"]["runtime"], Value::Null);
+    assert_eq!(reply(1)["data"]["tasks"], serde_json::json!([]));
+    assert!(reply(1)["data"]["diagnostic"].as_str().is_some_and(|d| d.contains("tokio")));
+
+    assert_eq!(reply(2)["error"]["code"], "invalid_argument");
+    assert_eq!(reply(3)["error"]["code"], "invalid_argument");
+    assert_eq!(reply(4)["error"]["code"], "invalid_argument");
+    assert_eq!(reply(5)["error"]["code"], "invalid_argument");
+    assert!(reply(5)["error"]["message"].as_str().unwrap().contains("no async task 7"));
+    assert_eq!(reply(6)["error"]["code"], "invalid_argument");
+    assert!(reply(6)["error"]["message"].as_str().unwrap().contains("no async task 7"));
+    assert_eq!(reply(7)["error"]["code"], "invalid_argument");
+    assert!(reply(7)["error"]["message"].as_str().unwrap().contains("no async task 7"));
+    assert_eq!(reply(8)["error"]["code"], "invalid_argument");
+    assert!(
+        reply(8)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown field `task`")
+    );
+
+    let (ok, lines) = serve(
+        &mock(),
+        Framing::JsonRpc,
+        concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"async_backtrace\",\"params\":{\"task_id\":7}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"async_backtrace\",\"params\":[\"0x7\"]}\n",
+        ),
+    );
+    assert!(ok);
+    assert_eq!(lines[0]["result"]["version"], 1);
+    assert_eq!(lines[0]["result"]["type"], "async_tasks_list");
+    assert_eq!(lines[0]["result"]["data"]["tasks"], serde_json::json!([]));
+    assert_eq!(lines[1]["error"]["data"]["code"], "invalid_argument");
+    assert!(lines[1]["error"]["message"].as_str().unwrap().contains("no async task 7"));
+    assert_eq!(lines[2]["error"]["data"]["code"], "invalid_argument");
+    assert!(lines[2]["error"]["message"].as_str().unwrap().contains("no async task 7"));
+}

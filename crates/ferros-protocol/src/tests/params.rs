@@ -6,8 +6,8 @@ use super::golden;
 use crate::breakpoint::{BreakpointLocation, HitCondition};
 use crate::hex::HexAddress;
 use crate::params::{
-    AddressParam, BacktraceParams, BreakParams, BreakpointIdParams, DisassembleParams, ExpandValueParams, MemoryParams,
-    PrintParams, decode,
+    AddressParam, AsyncBacktraceParams, BacktraceParams, BreakParams, BreakpointIdParams, DisassembleParams,
+    ExpandValueParams, MemoryParams, PrintParams, decode,
 };
 
 fn object(value: &Value) -> &serde_json::Map<String, Value>
@@ -118,6 +118,14 @@ fn unknown_fields_and_wrong_types_are_rejected()
             decode::<ExpandValueParams>(object(&json!({"handle": 1, "page": 2}))).unwrap_err(),
             "unknown field `page`",
         ),
+        (
+            decode::<AsyncBacktraceParams>(object(&json!({"task": 1}))).unwrap_err(),
+            "unknown field `task`",
+        ),
+        (
+            decode::<AsyncBacktraceParams>(object(&json!({}))).unwrap_err(),
+            "missing field `task_id`",
+        ),
     ] {
         assert!(error.contains(needle), "{error}");
     }
@@ -159,4 +167,7 @@ fn other_params()
         },
         r#"{"handle":4,"start":2}"#,
     );
+    golden(&AsyncBacktraceParams { task_id: 7 }, r#"{"task_id":7}"#);
+    let aliased: AsyncBacktraceParams = decode(object(&json!({"id": 9}))).unwrap();
+    assert_eq!(aliased, AsyncBacktraceParams { task_id: 9 });
 }

@@ -14,6 +14,7 @@
 //! | `memory` (`x`) | `{"address", "length"?}` | [`MemoryParams`] |
 //! | `disassemble` (`dis`) | `{"address"?}` or `{"function"?}`, plus optional `count` | [`DisassembleParams`] |
 //! | `backtrace` (`bt`) | `{"limit"?}` | [`BacktraceParams`] |
+//! | `async_backtrace` | `{"task_id"}` (or `{"id"}`) | [`AsyncBacktraceParams`] |
 //! | `print` | `{"path"}` (or `{"expression"}`) | [`PrintParams`] |
 //! | `expand_value` | `{"handle", "start"?, "count"?}` | [`ExpandValueParams`] |
 //!
@@ -307,4 +308,18 @@ pub struct ExpandValueParams
     /// Children to return; the page limit when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u64>,
+}
+
+/// `async_backtrace` arguments: the async task id whose logical call chain to read.
+///
+/// ```json
+/// {"task_id": 1}
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AsyncBacktraceParams
+{
+    /// The task's id, as `tasks` reports it; `id` is accepted as another name for it.
+    #[serde(alias = "id")]
+    pub task_id: u64,
 }

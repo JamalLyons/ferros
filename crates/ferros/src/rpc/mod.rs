@@ -53,8 +53,9 @@ use std::thread;
 
 use ferros_controller::ControllerEvent;
 use ferros_core::{DebuggerError, StopEvent};
+use ferros_protocol::params::AsyncBacktraceParams;
 use ferros_protocol::payloads::{Exited, State};
-use ferros_protocol::{ErrorCode, ErrorObject, EventData, ResponseData, Stop};
+use ferros_protocol::{AsyncBacktrace, AsyncTasksList, ErrorCode, ErrorObject, EventData, ResponseData, Stop};
 use ferros_utils::warn;
 
 use self::wire::{Args, Framing, Incoming};
@@ -264,7 +265,33 @@ impl<'a> Loop<'a>
                 return false;
             }
         };
-        let Some(command) = commands::find(&request.command) else {
+        let args = match &request.args {
+            Args::Text(text) => Args::Text(text.trim().to_owned()),
+            structured @ Args::Structured(_) => structured.clone(),
+        };
+
+        let (name, result, quit) = if let Some(command) = commands::find(&request.command) {
+            let name = command.names()[0];
+            let mut sink = io::sink();
+            let mut err = io::sink();
+            let flag = AtomicBool::new(false);
+            let mut jobs = NoJobControl;
+            let mut ctx = Ctx {
+                debugger: self.debugger,
+                out: &mut sink,
+                err: &mut err,
+                interrupt: &flag,
+                jobs: &mut jobs,
+                suspend: None,
+                quit: false,
+                format: OutputFormat::Rpc,
+            };
+            let result = run_request(&mut ctx, command, &args);
+            (name, result, ctx.quit)
+        } else if let Some(rpc_command) = RpcCommand::find(&request.command) {
+            let result = rpc_command.run(self.debugger, &args).map(|data| Answer::Now(Box::new(data)));
+            (rpc_command.name(), result, false)
+        } else {
             let error = ErrorObject::new(
                 ErrorCode::UnknownCommand,
                 format!("unknown command '{}' (try 'help')", request.command),
@@ -272,28 +299,6 @@ impl<'a> Loop<'a>
             self.write_error(Some(&request), None, error);
             return false;
         };
-        let name = command.names()[0];
-        let args = match &request.args {
-            Args::Text(text) => Args::Text(text.trim().to_owned()),
-            structured @ Args::Structured(_) => structured.clone(),
-        };
-
-        let mut sink = io::sink();
-        let mut err = io::sink();
-        let flag = AtomicBool::new(false);
-        let mut jobs = NoJobControl;
-        let mut ctx = Ctx {
-            debugger: self.debugger,
-            out: &mut sink,
-            err: &mut err,
-            interrupt: &flag,
-            jobs: &mut jobs,
-            suspend: None,
-            quit: false,
-            format: OutputFormat::Rpc,
-        };
-        let result = run_request(&mut ctx, command, &args);
-        let quit = ctx.quit;
         // A notification gets no reply, so it cannot carry the stop or exit it caused:
         // that is written as an event.
         let replied = !request.notification;
@@ -338,6 +343,68 @@ fn edit_during_step(name: &str, error: ErrorObject) -> ErrorObject
     ErrorObject {
         message: format!("cannot '{name}' while a step runs; wait for its stop or send 'interrupt' first"),
         ..error
+    }
+}
+
+/// Commands served by the JSON-lines and JSON-RPC request loop that are not in the REPL
+/// command registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RpcCommand
+{
+    /// `tasks`: list the live tasks of the program's async runtime.
+    Tasks,
+    /// `async_backtrace`: read a task's logical async call chain.
+    AsyncBacktrace,
+}
+
+impl RpcCommand
+{
+    fn find(name: &str) -> Option<Self>
+    {
+        match name {
+            "tasks" => Some(Self::Tasks),
+            "async_backtrace" => Some(Self::AsyncBacktrace),
+            _ => None,
+        }
+    }
+
+    const fn name(self) -> &'static str
+    {
+        match self {
+            Self::Tasks => "tasks",
+            Self::AsyncBacktrace => "async_backtrace",
+        }
+    }
+
+    fn run(self, debugger: &mut Debugger, args: &Args) -> commands::CommandResult
+    {
+        match self {
+            Self::Tasks => {
+                match args {
+                    Args::Text(text) => commands::no_args("tasks", text)?,
+                    Args::Structured(_) => {
+                        return Err(CommandError::invalid(
+                            "'tasks' takes no structured arguments; send {\"args\": \"\"} or omit args",
+                        ));
+                    }
+                }
+                let tasks = debugger.controller.async_tasks()?;
+                Ok(ResponseData::AsyncTasksList(AsyncTasksList::from(&tasks)))
+            }
+            Self::AsyncBacktrace => {
+                let task_id = match args {
+                    Args::Text(text) => {
+                        if text.is_empty() {
+                            return Err(CommandError::invalid("usage: async_backtrace <task_id>"));
+                        }
+                        commands::parse_number(text)?
+                    }
+                    Args::Structured(map) => commands::decode::<AsyncBacktraceParams>("async_backtrace", map)?.task_id,
+                };
+                let frames = debugger.controller.async_backtrace(task_id)?;
+                Ok(ResponseData::AsyncBacktrace(AsyncBacktrace::new(task_id, &frames)))
+            }
+        }
     }
 }
 

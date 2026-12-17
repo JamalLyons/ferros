@@ -11,25 +11,36 @@
 //! - `cancel`: awaits a `oneshot` that never fires so the debugger can interrupt and verify
 //!   continuation-trap cleanup.
 
+#[cfg(target_os = "macos")]
 use std::future::Future;
+#[cfg(target_os = "macos")]
 use std::hint::black_box;
+#[cfg(target_os = "macos")]
 use std::pin::Pin;
+#[cfg(target_os = "macos")]
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(target_os = "macos")]
 use std::task::{Context, Poll};
+#[cfg(target_os = "macos")]
 use std::thread::ThreadId;
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
 use tokio::sync::oneshot;
 
 /// Wraps a future and sets `yielded` the first time its poll returns `Poll::Pending`, so
 /// drivers never send the wakeup before the task has actually suspended.
+#[cfg(target_os = "macos")]
 struct TrackPending<F>
 {
     inner: F,
     yielded: Arc<AtomicBool>,
 }
 
+#[cfg(target_os = "macos")]
 impl<F> TrackPending<F>
 {
     fn new(inner: F, yielded: Arc<AtomicBool>) -> Self
@@ -38,6 +49,7 @@ impl<F> TrackPending<F>
     }
 }
 
+#[cfg(target_os = "macos")]
 impl<F: Future + Unpin> Future for TrackPending<F>
 {
     type Output = F::Output;
@@ -54,6 +66,7 @@ impl<F: Future + Unpin> Future for TrackPending<F>
     }
 }
 
+#[cfg(target_os = "macos")]
 async fn wait_until(flag: &AtomicBool)
 {
     while !flag.load(Ordering::Acquire) {
@@ -62,6 +75,7 @@ async fn wait_until(flag: &AtomicBool)
     }
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn await_oneshot(tag: u32, yielded: Arc<AtomicBool>, rx: oneshot::Receiver<u32>) -> u32
 {
@@ -71,6 +85,7 @@ async fn await_oneshot(tag: u32, yielded: Arc<AtomicBool>, rx: oneshot::Receiver
     black_box(total)
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn step_oneshot(tag: u32, started: Arc<AtomicBool>, rx: oneshot::Receiver<u32>) -> u32
 {
@@ -81,6 +96,7 @@ async fn step_oneshot(tag: u32, started: Arc<AtomicBool>, rx: oneshot::Receiver<
     black_box(total)
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn steal_task(
     tag: u32,
@@ -97,6 +113,7 @@ async fn steal_task(
     black_box(prefix + received)
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn shared_worker(task_id: u32, yielded: Option<Arc<AtomicBool>>, rx: oneshot::Receiver<u32>) -> u32
 {
@@ -107,6 +124,7 @@ async fn shared_worker(task_id: u32, yielded: Option<Arc<AtomicBool>>, rx: onesh
     black_box(result)
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn inner_awaited(tag: u32, yielded: Arc<AtomicBool>, rx: oneshot::Receiver<u32>) -> u32
 {
@@ -115,6 +133,7 @@ async fn inner_awaited(tag: u32, yielded: Arc<AtomicBool>, rx: oneshot::Receiver
     scaled + val
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn outer_awaiter(tag: u32, yielded: Arc<AtomicBool>, rx: oneshot::Receiver<u32>) -> u32
 {
@@ -123,6 +142,7 @@ async fn outer_awaiter(tag: u32, yielded: Arc<AtomicBool>, rx: oneshot::Receiver
     black_box(final_val)
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn never_wakes(rx: oneshot::Receiver<u32>) -> u32
 {
@@ -131,6 +151,7 @@ async fn never_wakes(rx: oneshot::Receiver<u32>) -> u32
     black_box(tag + val)
 }
 
+#[cfg(target_os = "macos")]
 async fn run_next()
 {
     let yielded = Arc::new(AtomicBool::new(false));
@@ -143,6 +164,7 @@ async fn run_next()
     black_box(target.await.unwrap_or(0));
 }
 
+#[cfg(target_os = "macos")]
 async fn run_step()
 {
     let started = Arc::new(AtomicBool::new(false));
@@ -155,6 +177,7 @@ async fn run_step()
     black_box(target.await.unwrap_or(0));
 }
 
+#[cfg(target_os = "macos")]
 async fn run_work_steal()
 {
     let (first_tx, first_rx) = oneshot::channel::<ThreadId>();
@@ -193,6 +216,7 @@ async fn run_work_steal()
     black_box(value);
 }
 
+#[cfg(target_os = "macos")]
 async fn run_concurrent()
 {
     let yielded = Arc::new(AtomicBool::new(false));
@@ -227,6 +251,7 @@ async fn run_concurrent()
     black_box(target.await.unwrap_or(0));
 }
 
+#[cfg(target_os = "macos")]
 async fn run_finish()
 {
     let yielded = Arc::new(AtomicBool::new(false));
@@ -238,6 +263,7 @@ async fn run_finish()
     black_box(target.await.unwrap_or(0));
 }
 
+#[cfg(target_os = "macos")]
 async fn run_cancel()
 {
     let (_tx, rx) = oneshot::channel::<u32>();
@@ -245,6 +271,7 @@ async fn run_cancel()
     black_box(value);
 }
 
+#[cfg(target_os = "macos")]
 fn main()
 {
     let mode = std::env::args().nth(1).unwrap_or_else(|| "next".to_owned());
@@ -262,3 +289,6 @@ fn main()
         other => panic!("unknown mode: {other}"),
     }
 }
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}

@@ -9,6 +9,7 @@ Every crate in the workspace shares one version, set in `[workspace.package]` in
 ### Added
 
 - Homebrew tap: `brew install jamallyons/tap/ferros` builds Ferros from source and signs it with the debugger entitlement ([#756](https://github.com/JamalLyons/ferros/issues/756)). The editor guides now use `/opt/homebrew/bin/ferros`.
+- `ferros-debug` agent skill (`skills/ferros-debug/SKILL.md`) and an AGENTS.md snippet for your own project, on the new [Coding agents](docs/guide/agents.md) page ([#1056](https://github.com/JamalLyons/ferros/issues/1056)).
 
 ## [0.1.0-beta.1] - 2026-12-16
 

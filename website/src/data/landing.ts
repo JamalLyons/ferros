@@ -80,7 +80,7 @@ export const compareRows: { label: string; cells: Cell[] }[] = [
   {
     label: 'Watchpoints',
     cells: [
-      { text: 'Not yet', tone: 'gap' },
+      { text: 'Yes, in hardware', tone: 'good' },
       { text: 'Yes', tone: 'good' },
       { text: 'Yes, where GDB runs', tone: 'good' },
       { text: 'Yes', tone: 'good' },
@@ -116,12 +116,16 @@ export const faq: { q: string; a: string }[] = [
     a: 'Not yet. Ferros is verified on macOS with Apple Silicon. The engine has no OS code in it, which CI enforces, so Linux and Windows backends can be added without touching it. Intel Mac code is carried but untested.',
   },
   {
+    q: 'How do I install it?',
+    a: 'On an Apple Silicon Mac, run `brew install jamallyons/tap/ferros`, then `ferros report`, which checks the signature and Developer Mode and prints a fix for anything that fails. The formula builds from source and signs the binary for you.',
+  },
+  {
     q: 'Do I need sudo?',
     a: 'No. macOS lets a process debug another only if it is signed with the debugger entitlement. When you build with Cargo, the repository signs the binary for you; for a binary you copied elsewhere, signing is one command.',
   },
   {
     q: 'Can I use it from my editor?',
-    a: '`ferros dap` is a Debug Adapter Protocol server. Launch, attach, breakpoints, stepping, the stack and variables views, and hovers work today. There is no published VS Code extension yet.',
+    a: '`ferros dap` is a Debug Adapter Protocol server. Launch, attach, breakpoints, stepping, the stack and variables views, and hovers work today, with setups for VS Code, Zed and Neovim in the docs. There is no published VS Code extension yet.',
   },
   {
     q: 'Can it evaluate expressions?',
@@ -133,7 +137,7 @@ export const faq: { q: string; a: string }[] = [
   },
   {
     q: 'Can I debug async code?',
-    a: 'You can break and step in it like any code. Seeing pending tasks and stepping across an `.await` is planned after the editor integration.',
+    a: 'You can break and step in it like any code today. Listing Tokio tasks, await-aware backtraces and stepping across an `.await` are planned: they are Phase 4, in progress and not in the beta.',
   },
   {
     q: 'How do I contribute?',

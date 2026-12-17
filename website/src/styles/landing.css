@@ -273,6 +273,23 @@ h2 {
   font-size: 0.9rem;
 }
 
+.status a {
+  color: var(--dim);
+}
+
+.status a:hover {
+  color: var(--ink);
+}
+
+/* The install command, above the fold. */
+.cmd.hero-cmd {
+  display: block;
+  width: fit-content;
+  margin: 2rem 0 0;
+  line-height: 1.6;
+  font-size: 0.9rem;
+}
+
 .hero-mark {
   position: relative;
   justify-self: center;
@@ -483,7 +500,7 @@ h2 {
   margin: 3.5rem 0 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(var(--n, 5), 1fr);
   position: relative;
 }
 
@@ -494,7 +511,7 @@ h2 {
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, var(--copper) 0 60%, var(--rule) 60%);
+  background: linear-gradient(90deg, var(--copper) 0 var(--done, 60%), var(--rule) var(--done, 60%));
 }
 
 .track a {
@@ -1018,7 +1035,7 @@ h2 {
     right: auto;
     width: 2px;
     height: auto;
-    background: linear-gradient(180deg, var(--copper) 0 55%, var(--rule) 55%);
+    background: linear-gradient(180deg, var(--copper) 0 var(--done, 55%), var(--rule) var(--done, 55%));
   }
 
   .track a {
@@ -1036,7 +1053,8 @@ h2 {
 
 @media (max-width: 480px) {
   .bar nav a:nth-child(2),
-  .bar nav a:nth-child(3) {
+  .bar nav a:nth-child(3),
+  .bar nav a:nth-child(4) {
     display: none;
   }
 

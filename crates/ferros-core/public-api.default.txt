@@ -609,14 +609,17 @@ pub ferros_core::session::SessionState::NotStarted
 pub ferros_core::session::SessionState::Running
 pub ferros_core::session::SessionState::Stopped
 #[non_exhaustive] pub struct ferros_core::session::AsyncFrame
+pub ferros_core::session::AsyncFrame::address: core::option::Option<ferros_core::Address>
 pub ferros_core::session::AsyncFrame::await_location: core::option::Option<ferros_core::SourceLocation>
-pub ferros_core::session::AsyncFrame::awaitee: core::option::Option<ferros_core::ValueNode>
 pub ferros_core::session::AsyncFrame::coroutine_type: alloc::string::String
 pub ferros_core::session::AsyncFrame::function: alloc::string::String
-pub ferros_core::session::AsyncFrame::locals: alloc::vec::Vec<ferros_core::ValueNode>
-pub ferros_core::session::AsyncFrame::state: alloc::string::String
-pub ferros_core::session::AsyncFrame::suspend_index: core::option::Option<u32>
-pub ferros_core::session::AsyncFrame::upvars: alloc::vec::Vec<ferros_core::ValueNode>
+pub ferros_core::session::AsyncFrame::state: ferros_core::CoroutineState
+impl ferros_core::AsyncFrame
+pub const fn ferros_core::AsyncFrame::suspend_index(&self) -> core::option::Option<u32>
+#[non_exhaustive] pub struct ferros_core::session::AsyncFrameVariables
+pub ferros_core::session::AsyncFrameVariables::awaitee: core::option::Option<ferros_core::ValueNode>
+pub ferros_core::session::AsyncFrameVariables::locals: alloc::vec::Vec<ferros_core::ValueNode>
+pub ferros_core::session::AsyncFrameVariables::upvars: alloc::vec::Vec<ferros_core::ValueNode>
 pub struct ferros_core::session::BreakpointHit
 pub ferros_core::session::BreakpointHit::condition_error: core::option::Option<alloc::string::String>
 pub ferros_core::session::BreakpointHit::id: ferros_core::LogicalBreakpointId
@@ -689,7 +692,8 @@ pub fn ferros_core::session::Session::write_memory(&mut self, ferros_core::Addre
 pub fn ferros_core::session::Session::write_registers(&mut self, &ferros_core::Registers) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::write_registers_for(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::async_frames(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
+pub fn ferros_core::session::Session::async_frame_variables(&mut self, &ferros_core::AsyncFrame, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::AsyncFrameVariables>
+pub fn ferros_core::session::Session::async_frames(&mut self, &ferros_core::Variable) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::attach(&mut self, ferros_core::ProcessId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::detach(&mut self) -> ferros_core::error::Result<()>
@@ -1312,6 +1316,15 @@ impl ferros_core::CompareOp
 pub const fn ferros_core::CompareOp::as_str(self) -> &'static str
 impl core::fmt::Display for ferros_core::CompareOp
 pub fn ferros_core::CompareOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ferros_core::values::CoroutineState
+pub ferros_core::values::CoroutineState::Panicked
+pub ferros_core::values::CoroutineState::Returned
+pub ferros_core::values::CoroutineState::Suspend(u32)
+pub ferros_core::values::CoroutineState::Unresumed
+impl ferros_core::CoroutineState
+pub const fn ferros_core::CoroutineState::suspend_index(self) -> core::option::Option<u32>
+impl core::fmt::Display for ferros_core::CoroutineState
+pub fn ferros_core::CoroutineState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_core::values::Unavailable
 pub ferros_core::values::Unavailable::CfaUnknown
 pub ferros_core::values::Unavailable::FrameBaseUnknown
@@ -1478,6 +1491,15 @@ impl ferros_core::CompareOp
 pub const fn ferros_core::CompareOp::as_str(self) -> &'static str
 impl core::fmt::Display for ferros_core::CompareOp
 pub fn ferros_core::CompareOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ferros_core::CoroutineState
+pub ferros_core::CoroutineState::Panicked
+pub ferros_core::CoroutineState::Returned
+pub ferros_core::CoroutineState::Suspend(u32)
+pub ferros_core::CoroutineState::Unresumed
+impl ferros_core::CoroutineState
+pub const fn ferros_core::CoroutineState::suspend_index(self) -> core::option::Option<u32>
+impl core::fmt::Display for ferros_core::CoroutineState
+pub fn ferros_core::CoroutineState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum ferros_core::DebuggerError
 pub ferros_core::DebuggerError::AlreadyAttached
 pub ferros_core::DebuggerError::Backend(ferros_core::BackendError)
@@ -1695,14 +1717,17 @@ impl core::ops::arith::Sub<u64> for ferros_core::Address
 pub type ferros_core::Address::Output = ferros_core::Address
 pub fn ferros_core::Address::sub(self, u64) -> Self::Output
 #[non_exhaustive] pub struct ferros_core::AsyncFrame
+pub ferros_core::AsyncFrame::address: core::option::Option<ferros_core::Address>
 pub ferros_core::AsyncFrame::await_location: core::option::Option<ferros_core::SourceLocation>
-pub ferros_core::AsyncFrame::awaitee: core::option::Option<ferros_core::ValueNode>
 pub ferros_core::AsyncFrame::coroutine_type: alloc::string::String
 pub ferros_core::AsyncFrame::function: alloc::string::String
-pub ferros_core::AsyncFrame::locals: alloc::vec::Vec<ferros_core::ValueNode>
-pub ferros_core::AsyncFrame::state: alloc::string::String
-pub ferros_core::AsyncFrame::suspend_index: core::option::Option<u32>
-pub ferros_core::AsyncFrame::upvars: alloc::vec::Vec<ferros_core::ValueNode>
+pub ferros_core::AsyncFrame::state: ferros_core::CoroutineState
+impl ferros_core::AsyncFrame
+pub const fn ferros_core::AsyncFrame::suspend_index(&self) -> core::option::Option<u32>
+#[non_exhaustive] pub struct ferros_core::AsyncFrameVariables
+pub ferros_core::AsyncFrameVariables::awaitee: core::option::Option<ferros_core::ValueNode>
+pub ferros_core::AsyncFrameVariables::locals: alloc::vec::Vec<ferros_core::ValueNode>
+pub ferros_core::AsyncFrameVariables::upvars: alloc::vec::Vec<ferros_core::ValueNode>
 pub struct ferros_core::BreakpointHit
 pub ferros_core::BreakpointHit::condition_error: core::option::Option<alloc::string::String>
 pub ferros_core::BreakpointHit::id: ferros_core::LogicalBreakpointId
@@ -2025,7 +2050,8 @@ pub fn ferros_core::session::Session::write_memory(&mut self, ferros_core::Addre
 pub fn ferros_core::session::Session::write_registers(&mut self, &ferros_core::Registers) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::write_registers_for(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
-pub fn ferros_core::session::Session::async_frames(&mut self, &ferros_core::Variable, ferros_core::FormatOptions) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
+pub fn ferros_core::session::Session::async_frame_variables(&mut self, &ferros_core::AsyncFrame, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::AsyncFrameVariables>
+pub fn ferros_core::session::Session::async_frames(&mut self, &ferros_core::Variable) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::attach(&mut self, ferros_core::ProcessId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::detach(&mut self) -> ferros_core::error::Result<()>

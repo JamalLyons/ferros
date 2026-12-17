@@ -34,9 +34,12 @@ static ENV_KINDS: [&str; 6] = [
     "coroutine_env",
 ];
 
-/// The state a coroutine is in: the payload struct name of its active variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::values) enum State
+/// The state a coroutine (the future of an `async fn` or `async` block) is in: the
+/// payload struct name of its active variant. [`Display`](std::fmt::Display) prints that
+/// name (`Unresumed`, `Suspend0`, ...).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CoroutineState
 {
     /// Created but not polled yet: holds its captured upvars.
     Unresumed,
@@ -48,8 +51,32 @@ pub(in crate::values) enum State
     Suspend(u32),
 }
 
-impl State
+impl std::fmt::Display for CoroutineState
 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        match self {
+            Self::Unresumed => f.write_str(UNRESUMED),
+            Self::Returned => f.write_str("Returned"),
+            Self::Panicked => f.write_str("Panicked"),
+            Self::Suspend(index) => write!(f, "Suspend{index}"),
+        }
+    }
+}
+
+impl CoroutineState
+{
+    /// Which suspension point a suspended coroutine waits at (`n` of `Suspendn`), counted
+    /// from zero in source order; `None` in any other state.
+    #[must_use]
+    pub const fn suspend_index(self) -> Option<u32>
+    {
+        match self {
+            Self::Suspend(index) => Some(index),
+            _ => None,
+        }
+    }
+
     fn parse(name: &str) -> Option<Self>
     {
         match name {
@@ -81,7 +108,7 @@ pub(in crate::values) fn coroutine_state<'v>(
     variant: &'v Variant,
     enum_name: &str,
     types: &TypeTable,
-) -> Option<(State, VariantPayload<'v>)>
+) -> Option<(CoroutineState, VariantPayload<'v>)>
 {
     let [member] = variant.members.as_slice() else {
         return None;
@@ -90,7 +117,7 @@ pub(in crate::values) fn coroutine_state<'v>(
     if ty.declaration || !matches!(ty.kind, TypeKind::Struct(_)) {
         return None;
     }
-    let state = State::parse(ty.name.as_deref()?.strip_prefix(enum_name)?.strip_prefix("::")?)?;
+    let state = CoroutineState::parse(ty.name.as_deref()?.strip_prefix(enum_name)?.strip_prefix("::")?)?;
     Some((state, VariantPayload::new(member, ty)))
 }
 
@@ -103,10 +130,9 @@ fn is_coroutine(layout: &RustEnum, enum_name: &str, types: &TypeTable) -> bool
             .variants
             .iter()
             .all(|variant| coroutine_state(variant, enum_name, types).is_some())
-        && layout
-            .variants
-            .iter()
-            .any(|variant| coroutine_state(variant, enum_name, types).is_some_and(|(state, _)| state == State::Unresumed))
+        && layout.variants.iter().any(|variant| {
+            coroutine_state(variant, enum_name, types).is_some_and(|(state, _)| state == CoroutineState::Unresumed)
+        })
 }
 
 /// The coroutine type whose resume function `function`, a demangled symbol
@@ -135,7 +161,7 @@ fn active_state<'t>(
     value: ValueView<'_>,
     ty: &'t Type,
     formatter: &ValueFormatter<'_>,
-) -> Option<Result<(State, VariantPayload<'t>), String>>
+) -> Option<Result<(CoroutineState, VariantPayload<'t>), String>>
 {
     let TypeKind::Enum(layout) = &ty.kind else {
         return None;
@@ -199,10 +225,12 @@ pub(crate) struct CoroutineFrame
     pub(crate) type_name: String,
     /// The source function the coroutine runs: see [`coroutine_function`].
     pub(crate) function: String,
-    /// The name of its state (`Unresumed`, `Suspend0`, ...).
-    pub(crate) state_name: String,
-    /// For a suspended coroutine, which suspension point (`n` of `Suspendn`).
-    pub(crate) suspend_index: Option<u32>,
+    /// The coroutine itself: its type and where its bytes are.
+    pub(crate) place: Place,
+    /// Its state.
+    pub(crate) state: CoroutineState,
+    /// Where the coroutine is in target memory; `None` when it is in registers.
+    pub(crate) address: Option<Address>,
     /// Where DWARF declares the state: for a suspended coroutine, the `.await`.
     pub(crate) source: Option<SourceLocation>,
     /// The live fields of the state, in DWARF order, with what each holds. Empty for a
@@ -397,7 +425,7 @@ fn field_roles(
 }
 
 /// The state, source location and live fields of the coroutine at `place`.
-fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<CoroutineFrame>
+pub(crate) fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<CoroutineFrame>
 {
     let ty = formatter.types().get(place.ty)?;
     let TypeKind::Enum(layout) = &ty.kind else {
@@ -407,20 +435,25 @@ fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<
     let variant = variant_at(place, layout, formatter)?;
     let types = formatter.types();
     let (state, payload) = coroutine_state(variant, &type_name, types)?;
-    let state_name = payload.name().unwrap_or("?").to_owned();
     let fields = if state.is_live() {
         let base = payload.member.offset?;
         let unresumed = layout
             .variants
             .iter()
             .filter_map(|variant| coroutine_state(variant, &type_name, types))
-            .find(|(state, _)| *state == State::Unresumed);
+            .find(|(state, _)| *state == CoroutineState::Unresumed);
         let (unresumed, unresumed_base) = match &unresumed {
             Some((_, payload)) => (payload.fields(), payload.member.offset.unwrap_or(0)),
             None => (&[][..], 0),
         };
         let members = payload.fields();
-        let roles = field_roles(members, base, unresumed, unresumed_base, matches!(state, State::Suspend(_)));
+        let roles = field_roles(
+            members,
+            base,
+            unresumed,
+            unresumed_base,
+            matches!(state, CoroutineState::Suspend(_)),
+        );
         members
             .iter()
             .zip(roles)
@@ -434,15 +467,12 @@ fn coroutine_frame(place: &Place, formatter: &mut ValueFormatter<'_>) -> Option<
     } else {
         Vec::new()
     };
-    let suspend_index = match state {
-        State::Suspend(index) => Some(index),
-        _ => None,
-    };
     Some(CoroutineFrame {
         function: coroutine_function(&type_name),
         type_name,
-        state_name,
-        suspend_index,
+        place: place.clone(),
+        state,
+        address: tree::address(place),
         source: variant.source.clone(),
         fields,
     })
@@ -548,14 +578,24 @@ mod tests
     #[test]
     fn parses_every_state_name()
     {
-        assert_eq!(State::parse("Unresumed"), Some(State::Unresumed));
-        assert_eq!(State::parse("Returned"), Some(State::Returned));
-        assert_eq!(State::parse("Panicked"), Some(State::Panicked));
-        assert_eq!(State::parse("Suspend0"), Some(State::Suspend(0)));
-        assert_eq!(State::parse("Suspend12"), Some(State::Suspend(12)));
-        assert_eq!(State::parse("Suspend"), None);
-        assert_eq!(State::parse("Suspend-1"), None);
-        assert_eq!(State::parse("Some"), None);
+        assert_eq!(CoroutineState::parse("Unresumed"), Some(CoroutineState::Unresumed));
+        assert_eq!(CoroutineState::parse("Returned"), Some(CoroutineState::Returned));
+        assert_eq!(CoroutineState::parse("Panicked"), Some(CoroutineState::Panicked));
+        assert_eq!(CoroutineState::parse("Suspend0"), Some(CoroutineState::Suspend(0)));
+        assert_eq!(CoroutineState::parse("Suspend12"), Some(CoroutineState::Suspend(12)));
+        assert_eq!(CoroutineState::parse("Suspend"), None);
+        assert_eq!(CoroutineState::parse("Suspend-1"), None);
+        assert_eq!(CoroutineState::parse("Some"), None);
+        for state in [
+            CoroutineState::Unresumed,
+            CoroutineState::Returned,
+            CoroutineState::Panicked,
+            CoroutineState::Suspend(7),
+        ] {
+            assert_eq!(CoroutineState::parse(&state.to_string()), Some(state), "{state}");
+        }
+        assert_eq!(CoroutineState::Suspend(7).suspend_index(), Some(7));
+        assert_eq!(CoroutineState::Unresumed.suspend_index(), None);
     }
 
     #[test]
@@ -814,7 +854,12 @@ mod tests
         };
         coroutine_chain(root, &mut formatter)
             .into_iter()
-            .map(|frame| (frame.function, frame.state_name))
+            .inspect(|frame| {
+                if root_name == "app::f::{async_fn_env#0}" {
+                    assert_eq!(frame.address, Some(address), "the root coroutine's own address");
+                }
+            })
+            .map(|frame| (frame.function, frame.state.to_string()))
             .collect()
     }
 
@@ -855,9 +900,9 @@ mod tests
     #[test]
     fn only_unresumed_and_suspended_states_are_live()
     {
-        assert!(State::Unresumed.is_live());
-        assert!(State::Suspend(3).is_live());
-        assert!(!State::Returned.is_live());
-        assert!(!State::Panicked.is_live());
+        assert!(CoroutineState::Unresumed.is_live());
+        assert!(CoroutineState::Suspend(3).is_live());
+        assert!(!CoroutineState::Returned.is_live());
+        assert!(!CoroutineState::Panicked.is_live());
     }
 }

@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use ferros_core::values::{ChildKind, FormatOptions, Path, ValueChildren, ValueNode, Variable};
-use ferros_core::{AsyncFrame, Session, StopEvent};
+use ferros_core::{AsyncFrame, AsyncFrameVariables, CoroutineState, DebuggerError, Session, StopEvent};
 use ferros_tests::{fixture, harness};
 
 const FIXTURE: &str = "ferros_fixture_async_futures";
@@ -231,9 +231,22 @@ fn a_boxed_dyn_future_expands_to_its_coroutine()
     });
 }
 
+/// The variables of each of `frames`, read in the stop they were made in.
+fn frame_variables(session: &mut Session, frames: &[AsyncFrame]) -> Vec<AsyncFrameVariables>
+{
+    frames
+        .iter()
+        .map(|frame| {
+            session
+                .async_frame_variables(frame, FormatOptions::default())
+                .expect("frame variables")
+        })
+        .collect()
+}
+
 /// `(function, state, .await line)` of each frame, and that every `.await` is in the
 /// fixture's source file.
-fn frame_summaries(frames: &[AsyncFrame]) -> Vec<(&str, &str, Option<u32>)>
+fn frame_summaries(frames: &[AsyncFrame]) -> Vec<(&str, CoroutineState, Option<u32>)>
 {
     frames
         .iter()
@@ -248,7 +261,7 @@ fn frame_summaries(frames: &[AsyncFrame]) -> Vec<(&str, &str, Option<u32>)>
                 assert_eq!(location.column, None, "DWARF records no column");
             }
             let line = frame.await_location.as_ref().and_then(|location| location.line);
-            (frame.function.as_str(), frame.state.as_str(), line)
+            (frame.function.as_str(), frame.state, line)
         })
         .collect()
 }
@@ -259,29 +272,28 @@ fn a_nested_chain_unwinds_to_one_frame_per_awaited_coroutine()
     harness::run(|t| {
         let fixture = fixture!("async_futures");
         let (mut d, variables) = stop_at_inspect(t);
-        let options = FormatOptions::default();
-        let frames = d.async_frames(variable(&variables, "nested"), options).expect("async frames");
+        let frames = d.async_frames(variable(&variables, "nested")).expect("async frames");
         assert_eq!(
             frame_summaries(&frames),
             vec![
                 (
                     format!("{FIXTURE}::leaf").as_str(),
-                    "Suspend0",
+                    CoroutineState::Suspend(0),
                     Some(fixture.marker_line("leaf_await"))
                 ),
                 (
                     format!("{FIXTURE}::middle").as_str(),
-                    "Suspend0",
+                    CoroutineState::Suspend(0),
                     Some(fixture.marker_line("middle_first_await"))
                 ),
                 (
                     format!("{FIXTURE}::outer").as_str(),
-                    "Suspend0",
+                    CoroutineState::Suspend(0),
                     Some(fixture.marker_line("outer_await"))
                 ),
             ]
         );
-        let indexes: Vec<_> = frames.iter().map(|frame| frame.suspend_index).collect();
+        let indexes: Vec<_> = frames.iter().map(AsyncFrame::suspend_index).collect();
         assert_eq!(indexes, vec![Some(0); 3]);
         let types: Vec<_> = frames.iter().map(|frame| frame.coroutine_type.as_str()).collect();
         assert_eq!(
@@ -295,7 +307,8 @@ fn a_nested_chain_unwinds_to_one_frame_per_awaited_coroutine()
 
         // Each frame's awaited future: the innermost awaits a plain future, every other
         // frame awaits the previous (inner) frame's coroutine.
-        let awaitees: Vec<_> = frames
+        let variables = frame_variables(&mut d, &frames);
+        let awaitees: Vec<_> = variables
             .iter()
             .map(|frame| frame.awaitee.as_ref().expect("a suspended frame awaits").summary.as_str())
             .collect();
@@ -315,8 +328,8 @@ fn each_async_frame_exposes_its_live_locals_and_upvars()
 {
     harness::run(|t| {
         let (mut d, variables) = stop_at_inspect(t);
-        let options = FormatOptions::default();
-        let frames = d.async_frames(variable(&variables, "nested"), options).expect("async frames");
+        let frames = d.async_frames(variable(&variables, "nested")).expect("async frames");
+        let read = frame_variables(&mut d, &frames);
         let fields = |nodes: &[ValueNode]| -> Vec<(String, String)> {
             nodes.iter().map(|node| (node.name.clone(), node.summary.clone())).collect()
         };
@@ -326,7 +339,7 @@ fn each_async_frame_exposes_its_live_locals_and_upvars()
                 .map(|&(name, summary)| (name.to_owned(), summary.to_owned()))
                 .collect()
         };
-        let [leaf, middle, outer] = frames.as_slice() else {
+        let [leaf, middle, outer] = read.as_slice() else {
             panic!("three frames: {frames:?}");
         };
         assert_eq!(fields(&leaf.locals), owned(&[("doubled", "8")]));
@@ -346,34 +359,39 @@ fn each_async_frame_exposes_its_live_locals_and_upvars()
         // At `middle`'s second `.await` the first result is a live local, and the line is
         // the second `.await`'s.
         let fixture = fixture!("async_futures");
-        let frames = d
-            .async_frames(variable(&variables, "second_await"), options)
-            .expect("async frames");
-        let [leaf, middle] = frames.as_slice() else {
+        let frames = d.async_frames(variable(&variables, "second_await")).expect("async frames");
+        let [_, middle_frame] = frames.as_slice() else {
             panic!("two frames: {frames:?}");
         };
-        assert_eq!((middle.state.as_str(), middle.suspend_index), ("Suspend1", Some(1)));
         assert_eq!(
-            middle.await_location.as_ref().and_then(|location| location.line),
+            (middle_frame.state, middle_frame.suspend_index()),
+            (CoroutineState::Suspend(1), Some(1))
+        );
+        assert_eq!(
+            middle_frame.await_location.as_ref().and_then(|location| location.line),
             Some(fixture.marker_line("middle_second_await"))
         );
+        let read = frame_variables(&mut d, &frames);
+        let [leaf, middle] = read.as_slice() else {
+            panic!("two frames: {frames:?}");
+        };
         assert_eq!(fields(&middle.locals), owned(&[("first", "11")]));
         assert_eq!(fields(&leaf.locals), owned(&[("doubled", "22")]));
         assert_eq!(fields(&leaf.upvars), owned(&[("seed", "11")]));
 
         // An `async` block's local and its captured upvar.
-        let frames = d.async_frames(variable(&variables, "block"), options).expect("async frames");
-        let [block] = frames.as_slice() else {
+        let frames = d.async_frames(variable(&variables, "block")).expect("async frames");
+        let read = frame_variables(&mut d, &frames);
+        let [block] = read.as_slice() else {
             panic!("one frame: {frames:?}");
         };
         assert_eq!(fields(&block.locals), owned(&[("inner", "42")]));
         assert_eq!(fields(&block.upvars), owned(&[("label", "40")]));
 
         // Before its first poll a coroutine holds its upvars and awaits nothing.
-        let frames = d
-            .async_frames(variable(&variables, "unresumed"), options)
-            .expect("async frames");
-        let [unresumed] = frames.as_slice() else {
+        let frames = d.async_frames(variable(&variables, "unresumed")).expect("async frames");
+        let read = frame_variables(&mut d, &frames);
+        let [unresumed] = read.as_slice() else {
             panic!("one frame: {frames:?}");
         };
         assert_eq!(fields(&unresumed.locals), owned(&[]));
@@ -381,10 +399,9 @@ fn each_async_frame_exposes_its_live_locals_and_upvars()
         assert!(unresumed.awaitee.is_none(), "{unresumed:?}");
 
         // A finished coroutine holds nothing live.
-        let frames = d
-            .async_frames(variable(&variables, "finished"), options)
-            .expect("async frames");
-        let [finished] = frames.as_slice() else {
+        let frames = d.async_frames(variable(&variables, "finished")).expect("async frames");
+        let read = frame_variables(&mut d, &frames);
+        let [finished] = read.as_slice() else {
             panic!("one frame: {frames:?}");
         };
         assert_eq!(fields(&finished.locals), owned(&[]));
@@ -399,18 +416,16 @@ fn a_local_that_shadows_a_parameter_is_one_local()
     harness::run(|t| {
         let fixture = fixture!("async_futures");
         let (mut d, variables) = stop_at_inspect(t);
-        let options = FormatOptions::default();
-        let frames = d
-            .async_frames(variable(&variables, "shadowed"), options)
-            .expect("async frames");
-        let [shadow] = frames.as_slice() else {
+        let frames = d.async_frames(variable(&variables, "shadowed")).expect("async frames");
+        let read = frame_variables(&mut d, &frames);
+        let [shadow] = read.as_slice() else {
             panic!("one frame: {frames:?}");
         };
         assert_eq!(
             frame_summaries(&frames),
             vec![(
                 format!("{FIXTURE}::shadow").as_str(),
-                "Suspend0",
+                CoroutineState::Suspend(0),
                 Some(fixture.marker_line("shadow_await"))
             )]
         );
@@ -435,36 +450,43 @@ fn async_chains_follow_boxed_dyn_futures_and_stop_at_unsuspended_ones()
     harness::run(|t| {
         let fixture = fixture!("async_futures");
         let (mut d, variables) = stop_at_inspect(t);
-        let options = FormatOptions::default();
         let mut chain = |name: &str| {
-            let frames = d.async_frames(variable(&variables, name), options).expect(name);
+            let frames = d.async_frames(variable(&variables, name)).expect(name);
             frame_summaries(&frames)
                 .into_iter()
-                .map(|(function, state, line)| (function.to_owned(), state.to_owned(), line))
+                .map(|(function, state, line)| (function.to_owned(), state, line))
                 .collect::<Vec<_>>()
         };
         let frame =
-            |function: &str, state: &str, line: Option<u32>| (format!("{FIXTURE}::{function}"), state.to_owned(), line);
+            |function: &str, state: CoroutineState, line: Option<u32>| (format!("{FIXTURE}::{function}"), state, line);
 
         // `dynamic` awaits a `Pin<Box<dyn Future>>` holding `leaf`.
         assert_eq!(
             chain("awaits_dyn"),
             vec![
-                frame("leaf", "Suspend0", Some(fixture.marker_line("leaf_await"))),
-                frame("dynamic", "Suspend0", Some(fixture.marker_line("dynamic_await"))),
+                frame("leaf", CoroutineState::Suspend(0), Some(fixture.marker_line("leaf_await"))),
+                frame(
+                    "dynamic",
+                    CoroutineState::Suspend(0),
+                    Some(fixture.marker_line("dynamic_await"))
+                ),
             ]
         );
         // The root itself behind a `Pin<Box<dyn Future>>`.
         assert_eq!(
             chain("boxed"),
             vec![
-                frame("leaf", "Suspend0", Some(fixture.marker_line("leaf_await"))),
-                frame("middle", "Suspend0", Some(fixture.marker_line("middle_first_await"))),
+                frame("leaf", CoroutineState::Suspend(0), Some(fixture.marker_line("leaf_await"))),
+                frame(
+                    "middle",
+                    CoroutineState::Suspend(0),
+                    Some(fixture.marker_line("middle_first_await"))
+                ),
             ]
         );
         // A coroutine that is not suspended is one frame with no `.await`.
-        assert_eq!(chain("unresumed"), vec![frame("middle", "Unresumed", None)]);
-        assert_eq!(chain("finished"), vec![frame("leaf", "Returned", None)]);
+        assert_eq!(chain("unresumed"), vec![frame("middle", CoroutineState::Unresumed, None)]);
+        assert_eq!(chain("finished"), vec![frame("leaf", CoroutineState::Returned, None)]);
         // An `async` block names its enclosing function and its own index, which rustc
         // assigns.
         let block = chain("block");
@@ -477,8 +499,8 @@ fn async_chains_follow_boxed_dyn_futures_and_stop_at_unsuspended_ones()
             .unwrap_or_else(|| panic!("an async block's function: {function}"));
         assert!(index.parse::<u32>().is_ok(), "{function}");
         assert_eq!(
-            (state.as_str(), *line),
-            ("Suspend0", Some(fixture.marker_line("block_await")))
+            (*state, *line),
+            (CoroutineState::Suspend(0), Some(fixture.marker_line("block_await")))
         );
         // A value that holds no coroutine has no chain.
         assert_eq!(chain("label"), vec![]);
@@ -491,36 +513,97 @@ fn async_chains_follow_transparent_wrappers_to_the_coroutine()
     harness::run(|t| {
         let fixture = fixture!("async_futures");
         let (mut d, variables) = stop_at_inspect(t);
-        let options = FormatOptions::default();
         let mut chain = |name: &str| {
-            let frames = d.async_frames(variable(&variables, name), options).expect(name);
+            let frames = d.async_frames(variable(&variables, name)).expect(name);
             frame_summaries(&frames)
                 .into_iter()
-                .map(|(function, state, line)| (function.to_owned(), state.to_owned(), line))
+                .map(|(function, state, line)| (function.to_owned(), state, line))
                 .collect::<Vec<_>>()
         };
         let frame =
-            |function: &str, state: &str, line: Option<u32>| (format!("{FIXTURE}::{function}"), state.to_owned(), line);
+            |function: &str, state: CoroutineState, line: Option<u32>| (format!("{FIXTURE}::{function}"), state, line);
 
         // `Pin<Box<ManuallyDrop<F>>>`: a wrapper inside a pointer.
-        assert_eq!(chain("in_manually_drop"), vec![frame("leaf", "Unresumed", None)]);
+        assert_eq!(
+            chain("in_manually_drop"),
+            vec![frame("leaf", CoroutineState::Unresumed, None)]
+        );
         // `UnsafeCell<F>` and `Cell<F>` (`Cell { value: UnsafeCell<F> }`) at the root.
-        assert_eq!(chain("in_unsafe_cell"), vec![frame("middle", "Unresumed", None)]);
-        assert_eq!(chain("in_cell"), vec![frame("leaf", "Unresumed", None)]);
+        assert_eq!(
+            chain("in_unsafe_cell"),
+            vec![frame("middle", CoroutineState::Unresumed, None)]
+        );
+        assert_eq!(chain("in_cell"), vec![frame("leaf", CoroutineState::Unresumed, None)]);
         // `RefCell<ManuallyDrop<F>>`: nested wrappers past the `RefCell`'s borrow flag.
-        assert_eq!(chain("in_ref_cell"), vec![frame("middle", "Unresumed", None)]);
+        assert_eq!(chain("in_ref_cell"), vec![frame("middle", CoroutineState::Unresumed, None)]);
         // `RefCell<Pin<Box<F>>>`: a suspended chain behind a wrapper and a pointer.
         assert_eq!(
             chain("in_ref_cell_box"),
             vec![
-                frame("leaf", "Suspend0", Some(fixture.marker_line("leaf_await"))),
-                frame("middle", "Suspend0", Some(fixture.marker_line("middle_first_await"))),
-                frame("outer", "Suspend0", Some(fixture.marker_line("outer_await"))),
+                frame("leaf", CoroutineState::Suspend(0), Some(fixture.marker_line("leaf_await"))),
+                frame(
+                    "middle",
+                    CoroutineState::Suspend(0),
+                    Some(fixture.marker_line("middle_first_await"))
+                ),
+                frame("outer", CoroutineState::Suspend(0), Some(fixture.marker_line("outer_await"))),
             ]
         );
         // A user struct of one field is not a wrapper, even around a coroutine.
         assert_eq!(chain("in_user_struct"), vec![]);
         // A wrapper around a value that is not a future has no chain.
         assert_eq!(chain("not_a_future"), vec![]);
+    });
+}
+
+#[test]
+fn async_frames_are_metadata_whose_variables_read_on_demand_in_their_stop()
+{
+    harness::run(|t| {
+        let (mut d, variables) = stop_at_inspect(t);
+        let nested = variable(&variables, "nested");
+        let frames = d.async_frames(nested).expect("async frames");
+        let [leaf, middle, outer] = frames.as_slice() else {
+            panic!("three frames: {frames:?}");
+        };
+
+        // The outermost coroutine is the one the variable's `Pin<Box<_>>` points at, and
+        // each frame has its own address.
+        let boxed = d.variable_node(nested, FormatOptions::default()).expect("nested");
+        assert!(boxed.data_address.is_some(), "{boxed:?}");
+        assert_eq!(outer.address, boxed.data_address);
+        let addresses: Vec<_> = frames.iter().map(|frame| frame.address.expect("in memory")).collect();
+        assert!(
+            addresses
+                .iter()
+                .enumerate()
+                .all(|(at, address)| !addresses[..at].contains(address)),
+            "distinct addresses: {addresses:?}"
+        );
+        assert_eq!(
+            [leaf.state, middle.state, outer.state].map(|state| state.to_string()),
+            ["Suspend0"; 3].map(str::to_owned)
+        );
+
+        // The same frame formats with whatever options the caller passes, at read time.
+        let full = d.async_frame_variables(outer, FormatOptions::default()).expect("variables");
+        let shallow = FormatOptions {
+            max_depth: 1,
+            ..FormatOptions::default()
+        };
+        let short = d.async_frame_variables(outer, shallow).expect("variables");
+        let summary = |read: &AsyncFrameVariables| read.awaitee.as_ref().expect("awaits").summary.clone();
+        assert!(summary(&full).contains("YieldOnce"), "{full:?}");
+        assert!(!summary(&short).contains("YieldOnce"), "{short:?}");
+        assert_eq!(short.upvars.len(), full.upvars.len());
+
+        // A frame's variables are read in the stop the frame was made in.
+        d.step_over().expect("next");
+        let stepped = d.wait(Some(Duration::from_secs(5))).expect("wait step");
+        assert!(matches!(stepped, Some(StopEvent::SingleStep { .. })), "got {stepped:?}");
+        let error = d
+            .async_frame_variables(outer, FormatOptions::default())
+            .expect_err("a frame from an earlier stop");
+        assert!(matches!(error, DebuggerError::StaleHandle), "got {error:?}");
     });
 }

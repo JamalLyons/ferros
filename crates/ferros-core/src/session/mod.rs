@@ -105,7 +105,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub use self::async_frames::AsyncFrame;
+pub use self::async_frames::{AsyncFrame, AsyncFrameVariables};
 pub use self::breakpoints::{BreakpointHit, HitCondition, LogicalBreakpoint, LogicalBreakpointId};
 pub use self::conditions::LogpointMessage;
 pub use self::disassemble::{DisassembledInstruction, MAX_DISASSEMBLY};

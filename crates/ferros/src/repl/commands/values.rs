@@ -2,7 +2,7 @@
 
 use ferros_controller::{Evaluation, MAX_PAGE, SessionState};
 use ferros_core::DebuggerError;
-use ferros_core::values::Path;
+use ferros_core::values::{ChildKind, Path, ValueHandle, ValueNode};
 use ferros_protocol::params::{ExpandValueParams, PrintParams};
 use ferros_protocol::payloads::{Locals as LocalsData, Print as PrintData, ValueChildrenPage};
 use ferros_protocol::{ResponseData, Variable};
@@ -35,6 +35,30 @@ impl ReplCommand for Locals
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
         no_args("locals", args)?;
+        let status = ctx.status()?;
+        if let Some(task) = ctx.debugger.selected_task(status.stop_generation) {
+            let frame_index = task.frame_index;
+            let Some(frame) = task.frames.get(frame_index).cloned() else {
+                return Ok(ResponseData::Locals(LocalsData {
+                    frame_index,
+                    variables: Vec::new(),
+                }));
+            };
+            let stamped = ctx.controller().async_frame_variables_stamped(frame)?;
+            ctx.debugger.sync_value_handles(stamped.stop_generation);
+            // Present upvars first, then locals, each in DWARF order (matching DAP #1098).
+            let variables = stamped
+                .value
+                .upvars
+                .iter()
+                .chain(&stamped.value.locals)
+                .map(|node| {
+                    let handle = ctx.debugger.register_value_children(node.children);
+                    Variable::from_node(node, handle)
+                })
+                .collect();
+            return Ok(ResponseData::Locals(LocalsData { frame_index, variables }));
+        }
         let values = ctx.controller().locals()?;
         let status = ctx.status()?;
         ctx.debugger.sync_value_handles(status.stop_generation);
@@ -98,13 +122,32 @@ impl ReplCommand for Print
     }
 }
 
-/// Evaluate the path `args` in the selected frame.
+/// Evaluate the path `args` in the selected frame (or selected async task frame).
 fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
 {
     if args.is_empty() {
         return Err(CommandError::invalid("usage: print <path>"));
     }
     let path = Path::parse(args).map_err(|error| CommandError::invalid(format!("invalid path '{args}': {error}")))?;
+    let status = ctx.status()?;
+    if let Some(task) = ctx.debugger.selected_task(status.stop_generation) {
+        let Some(frame) = task.frames.get(task.frame_index).cloned() else {
+            return Err(CommandError::invalid(format!(
+                "no variable named '{}' in the selected async frame",
+                path.root()
+            )));
+        };
+        let (node, stop_generation) = evaluate_async(ctx, frame, args, &path)?;
+        ctx.debugger.sync_value_handles(stop_generation);
+        let handle = ctx.debugger.register_value_children(node.children);
+        let variable = Variable::from_node(&node, handle);
+        return Ok(ResponseData::Print(PrintData {
+            path: path.to_string(),
+            is_static: false,
+            static_name: None,
+            variable,
+        }));
+    }
     let value = match ctx.controller().evaluate(path.clone())? {
         Evaluation::Value(value) => value,
         Evaluation::NotFound => {
@@ -121,6 +164,79 @@ fn print(ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     let mut data = PrintData::new(path.to_string(), &value);
     data.variable = data.variable.with_children_handle(handle);
     Ok(ResponseData::Print(data))
+}
+
+/// Evaluate `expression` (parsed as `path`) in an async frame: looks up a variable name
+/// (or a dotted field path rooted at one) in the frame's upvars and locals.
+fn evaluate_async(
+    ctx: &Ctx<'_>,
+    frame: ferros_core::AsyncFrame,
+    expression: &str,
+    path: &Path,
+) -> Result<(ValueNode, u64), CommandError>
+{
+    let stamped = ctx.controller().async_frame_variables_stamped(frame)?;
+    let stop_generation = stamped.stop_generation;
+    let mut node = stamped
+        .value
+        .upvars
+        .into_iter()
+        .chain(stamped.value.locals)
+        .find(|candidate| candidate.name == path.root())
+        .ok_or_else(|| CommandError::invalid(format!("no variable named '{}' in the selected async frame", path.root())))?;
+    if path.is_variable() {
+        return Ok((node, stop_generation));
+    }
+    if expression.contains(['*', '[', ']', '(', ')', '"']) {
+        return Err(CommandError::invalid(format!(
+            "cannot evaluate '{path}' in an async frame: only local names and field paths are supported"
+        )));
+    }
+    for field in expression.split('.').skip(1) {
+        let Some(children) = node.children else {
+            return Err(CommandError::invalid(format!(
+                "cannot evaluate '{path}': '{}' has no fields",
+                node.name
+            )));
+        };
+        if !matches!(children.kind, ChildKind::Fields | ChildKind::Pointee) {
+            return Err(CommandError::invalid(format!(
+                "cannot evaluate '{path}': '{}' has no field '{field}'",
+                node.name
+            )));
+        }
+        node = find_child_node(ctx, stop_generation, children.handle, children.count, field)?
+            .ok_or_else(|| CommandError::invalid(format!("cannot evaluate '{path}': no field '{field}'")))?;
+    }
+    Ok((node, stop_generation))
+}
+
+/// Find a child named `name` among the `total` children of `handle` within `stop_generation`.
+fn find_child_node(
+    ctx: &Ctx<'_>,
+    stop_generation: u64,
+    handle: ValueHandle,
+    total: u64,
+    name: &str,
+) -> Result<Option<ValueNode>, CommandError>
+{
+    let mut next = 0;
+    while next < total {
+        let want = usize::try_from(total - next).unwrap_or(usize::MAX).min(MAX_PAGE);
+        let stamped = ctx.controller().expand_value_stamped(handle, next, want)?;
+        if stamped.stop_generation != stop_generation {
+            return Err(DebuggerError::StaleHandle.into());
+        }
+        let nodes = stamped.value;
+        if nodes.is_empty() {
+            break;
+        }
+        next = next.saturating_add(u64::try_from(nodes.len()).unwrap_or(u64::MAX));
+        if let Some(found) = nodes.into_iter().find(|node| node.name == name) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 /// `expand_value <handle> [start [count]]`: expand a page of a value's children by handle.

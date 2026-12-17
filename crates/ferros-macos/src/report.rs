@@ -45,7 +45,7 @@ const SESSION_HAS_GRAPHIC_ACCESS: u32 = 0x0010;
 const ERR_SESSION_SUCCESS: i32 = 0;
 
 /// Authorization right controlling `task_for_pid`.
-const TASKPORT_RIGHT: &str = "system.privilege.taskport";
+pub(crate) const TASKPORT_RIGHT: &str = "system.privilege.taskport";
 
 /// Fix hint for Homebrew-managed `ferros` binaries.
 const BREW_REINSTALL_FIX: &str = "brew reinstall ferros";
@@ -481,7 +481,7 @@ fn evaluate_devtools_security(output: Option<&str>, status: i32) -> ReportCheck
 /// Classification of the `system.privilege.taskport` authorization rule, matching
 /// `ferros-dev doctor`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum TaskportRule
+pub(crate) enum TaskportRule
 {
     Allow,
     Deny,
@@ -493,17 +493,28 @@ enum TaskportRule
     Other(String),
 }
 
-fn probe_taskport_rule() -> ReportCheck
+impl TaskportRule
 {
-    let Some(output) = run_quiet("security", &["authorizationdb", "read", TASKPORT_RIGHT]) else {
-        return evaluate_taskport_rule(None, has_graphic_access());
-    };
+    /// Whether this rule requires interactive user authentication (`authenticate-user`).
+    pub(crate) const fn requires_user_auth(&self) -> bool
+    {
+        matches!(self, Self::User { authenticate: true, .. })
+    }
+}
+
+pub(crate) fn read_taskport_rule() -> Option<TaskportRule>
+{
+    let output = run_quiet("security", &["authorizationdb", "read", TASKPORT_RIGHT])?;
     if !output.status.success() {
-        return evaluate_taskport_rule(None, has_graphic_access());
+        return None;
     }
     let xml = String::from_utf8_lossy(&output.stdout);
-    let rule = parse_taskport_plist(&xml);
-    evaluate_taskport_rule(rule.as_ref(), has_graphic_access())
+    parse_taskport_plist(&xml)
+}
+
+fn probe_taskport_rule() -> ReportCheck
+{
+    evaluate_taskport_rule(read_taskport_rule().as_ref(), has_graphic_access())
 }
 
 fn parse_taskport_plist(xml: &str) -> Option<TaskportRule>
@@ -721,7 +732,7 @@ fn parse_cltools_pkg_info(output: &str) -> Option<String>
     None
 }
 
-fn has_graphic_access() -> bool
+pub(crate) fn has_graphic_access() -> bool
 {
     let mut session: u32 = 0;
     let mut attrs: u32 = 0;

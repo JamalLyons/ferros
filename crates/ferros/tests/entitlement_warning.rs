@@ -90,7 +90,10 @@ fn unsigned_ferros_warns_before_task_for_pid_fails()
     assert!(warning_line.contains("`just install`"), "{warning_line}");
     assert!(warning_line.contains("just sign-debugger"), "{warning_line}");
     assert!(warning_line.contains(&dest.display().to_string()), "{warning_line}");
-    assert!(stderr.contains("task_for_pid"), "{stderr}");
+    let error_line = stderr[error_at..].lines().next().unwrap_or("");
+    assert!(error_line.contains("task_for_pid"), "{error_line}");
+    assert!(error_line.contains("Sign the executable that hosts ferros"), "{error_line}");
+    assert!(error_line.contains("just sign-debugger"), "{error_line}");
     assert!(!output.status.success(), "unsigned launch succeeded: {stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(

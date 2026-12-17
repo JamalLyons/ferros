@@ -91,6 +91,13 @@ If you have a clone of the repository, run `just doctor` first. It checks the de
   DevToolsSecurity -status
   sudo DevToolsSecurity -enable
   ```
+- **Running over SSH (no graphic session).** Even with a valid signature and Developer Mode enabled, macOS's default `system.privilege.taskport` rule requires approving a **Developer Tools Access** dialog, which cannot be shown without a desktop session. Either run Ferros once from a desktop session to approve the dialog, or allow headless debugging:
+
+  ```sh
+  sudo security authorizationdb write system.privilege.taskport allow
+  ```
+
+  Run `ferros report` to confirm the `taskport rule` check.
 
 ### Launch does not return within 5 seconds
 

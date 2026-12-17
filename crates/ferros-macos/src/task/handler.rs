@@ -54,7 +54,7 @@ impl MacOSBackend
                     if process_exists {
                         return Err(DebuggerError::PermissionDenied(format!(
                             "task_for_pid() failed with KERN_FAILURE, but process {pid} exists. {}",
-                            crate::entitlement::sign_host_hint()
+                            crate::entitlement::task_for_pid_hint()
                         )));
                     }
 
@@ -66,7 +66,7 @@ impl MacOSBackend
                 if result == libc::KERN_PROTECTION_FAILURE {
                     return Err(DebuggerError::PermissionDenied(format!(
                         "task_for_pid() failed with KERN_PROTECTION_FAILURE for process {pid}. {}",
-                        crate::entitlement::sign_host_hint()
+                        crate::entitlement::task_for_pid_hint()
                     )));
                 }
 

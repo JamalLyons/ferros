@@ -694,6 +694,7 @@ impl ferros_protocol::error::ErrorCode
 pub const ferros_protocol::error::ErrorCode::ALL: [Self; 28]
 pub fn ferros_protocol::error::ErrorCode::as_str(self) -> &'static str
 pub fn ferros_protocol::error::ErrorCode::json_rpc_code(self) -> i32
+pub fn ferros_protocol::error::ErrorCode::remedy(self) -> core::option::Option<&'static str>
 impl core::fmt::Display for ferros_protocol::error::ErrorCode
 pub fn ferros_protocol::error::ErrorCode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ferros_protocol::error::ErrorDetail
@@ -711,6 +712,7 @@ pub ferros_protocol::error::ErrorObject::detail: core::option::Option<alloc::box
 pub ferros_protocol::error::ErrorObject::message: alloc::string::String
 impl ferros_protocol::error::ErrorObject
 pub fn ferros_protocol::error::ErrorObject::new(ferros_protocol::error::ErrorCode, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ferros_protocol::error::ErrorObject::remedy(&self) -> core::option::Option<&str>
 pub fn ferros_protocol::error::ErrorObject::with_detail(self, ferros_protocol::error::ErrorDetail) -> Self
 impl core::convert::From<&ferros_core::error::DebuggerError> for ferros_protocol::error::ErrorObject
 pub fn ferros_protocol::error::ErrorObject::from(&ferros_core::error::DebuggerError) -> Self
@@ -1191,6 +1193,7 @@ impl ferros_protocol::error::ErrorCode
 pub const ferros_protocol::error::ErrorCode::ALL: [Self; 28]
 pub fn ferros_protocol::error::ErrorCode::as_str(self) -> &'static str
 pub fn ferros_protocol::error::ErrorCode::json_rpc_code(self) -> i32
+pub fn ferros_protocol::error::ErrorCode::remedy(self) -> core::option::Option<&'static str>
 impl core::fmt::Display for ferros_protocol::error::ErrorCode
 pub fn ferros_protocol::error::ErrorCode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ferros_protocol::ErrorKind
@@ -1378,6 +1381,7 @@ pub ferros_protocol::ErrorObject::detail: core::option::Option<alloc::boxed::Box
 pub ferros_protocol::ErrorObject::message: alloc::string::String
 impl ferros_protocol::error::ErrorObject
 pub fn ferros_protocol::error::ErrorObject::new(ferros_protocol::error::ErrorCode, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ferros_protocol::error::ErrorObject::remedy(&self) -> core::option::Option<&str>
 pub fn ferros_protocol::error::ErrorObject::with_detail(self, ferros_protocol::error::ErrorDetail) -> Self
 impl core::convert::From<&ferros_core::error::DebuggerError> for ferros_protocol::error::ErrorObject
 pub fn ferros_protocol::error::ErrorObject::from(&ferros_core::error::DebuggerError) -> Self

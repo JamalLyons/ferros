@@ -36,15 +36,15 @@ Stop where a panic happens, with that frame's locals:
 ferros launch --json -c 'catch panic' -c continue -c 'bt 12' -c locals -c quit ./target/debug/my_app
 ```
 
-An `error` line's `code` says what failed; for `permission_denied`, run `ferros report`
-and follow its `fix:` lines. Never use sudo. Docs: https://ferros.jamallyons.com/docs/agents/
+An `error` line's `code` says what failed and its `detail.remedy` what to do next; for
+`permission_denied`, run `ferros report` and follow its `fix:` lines. Never use sudo. Docs: https://ferros.jamallyons.com/docs/agents/
 ````
 
 Replace `my_crate::parse` and `./target/debug/my_app` with a function and binary from your project.
 
 ## What the agent sees
 
-Each command answers with one line. With `--json`, a resume command (`continue`, `next`, `step`, `finish`) answers with a `stop` whose `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and whose `data.location` names the function, file and line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol. In `ferros rpc`, a resume command answers `"state":"running"` at once and the stop follows as an `event/stopped` notification. The [command reference](/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap) describes `--json` and `ferros rpc`, and the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) lists every message and error code.
+Each command answers with one line. With `--json`, a resume command (`continue`, `next`, `step`, `finish`) answers with a `stop` whose `data.reason` is `breakpoint`, `panic`, `exited` or another stop reason, and whose `data.location` names the function, file and line. The program's own stdout and stderr arrive as `output` events, so they never mix with the protocol. In `ferros rpc`, a resume command answers `"state":"running"` at once and the stop follows as an `event/stopped` notification. The [command reference](/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap) describes `--json` and `ferros rpc`, [Error codes](/docs/error-codes/) lists every error code with the next step Ferros puts in `detail.remedy`, and the [interface layer document](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md) lists every message.
 
 ## Docs for agents
 

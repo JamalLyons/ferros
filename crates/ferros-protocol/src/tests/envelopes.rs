@@ -159,11 +159,11 @@ fn error_envelope()
     );
     golden(
         &error,
-        r#"{"version":1,"kind":"error","id":8,"command":"delete","error":{"code":"breakpoint_not_found","message":"No breakpoint with id 99","detail":{"breakpoint_id":99}}}"#,
+        r#"{"version":1,"kind":"error","id":8,"command":"delete","error":{"code":"breakpoint_not_found","message":"No breakpoint with id 99","detail":{"breakpoint_id":99,"remedy":"Run `breakpoints` to list the breakpoint ids."}}}"#,
     );
     golden(
-        &ErrorEnvelope::new(None, None, ErrorObject::new(ErrorCode::ParseError, "bad")),
-        r#"{"version":1,"kind":"error","id":null,"command":null,"error":{"code":"parse_error","message":"bad","detail":null}}"#,
+        &ErrorEnvelope::new(None, None, ErrorObject::new(ErrorCode::InvalidRequest, "bad")),
+        r#"{"version":1,"kind":"error","id":null,"command":null,"error":{"code":"invalid_request","message":"bad","detail":null}}"#,
     );
 }
 

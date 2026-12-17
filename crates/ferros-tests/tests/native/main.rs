@@ -33,6 +33,7 @@ mod debuginfo;
 mod disassemble;
 mod dlopen_breakpoints;
 mod error_codes;
+mod error_remedies;
 mod exit_watcher;
 mod fixture_staging;
 mod fixtures;

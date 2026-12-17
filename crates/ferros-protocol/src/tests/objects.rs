@@ -97,7 +97,7 @@ fn error_object()
 {
     golden(
         &ErrorObject::new(ErrorCode::NotStopped, "Process must be stopped for this operation"),
-        r#"{"code":"not_stopped","message":"Process must be stopped for this operation","detail":null}"#,
+        r#"{"code":"not_stopped","message":"Process must be stopped for this operation","detail":{"remedy":"The program is running. Send `interrupt`, or wait for a `stopped` event, then retry the command."}}"#,
     );
     let with_detail = ErrorObject::new(ErrorCode::BreakpointNotFound, "No breakpoint with id 99").with_detail(ErrorDetail {
         breakpoint_id: Some(99),
@@ -105,8 +105,18 @@ fn error_object()
     });
     golden(
         &with_detail,
-        r#"{"code":"breakpoint_not_found","message":"No breakpoint with id 99","detail":{"breakpoint_id":99}}"#,
+        r#"{"code":"breakpoint_not_found","message":"No breakpoint with id 99","detail":{"breakpoint_id":99,"remedy":"Run `breakpoints` to list the breakpoint ids."}}"#,
     );
+    // A code without a remedy and no other detail is `null`; an explicit remedy wins.
+    golden(
+        &ErrorObject::new(ErrorCode::InvalidArgument, "bad"),
+        r#"{"code":"invalid_argument","message":"bad","detail":null}"#,
+    );
+    let explicit = ErrorObject::new(ErrorCode::NotStopped, "m").with_detail(ErrorDetail {
+        remedy: Some("wait".into()),
+        ..ErrorDetail::default()
+    });
+    assert_eq!(explicit.remedy(), Some("wait"));
     let all = ErrorDetail {
         pid: Some(1),
         breakpoint_id: Some(2),

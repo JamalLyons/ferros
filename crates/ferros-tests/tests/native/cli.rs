@@ -210,7 +210,14 @@ fn unknown_command_is_an_error_and_the_session_continues()
         let tag = t.tag();
         let run = transcript::launch_batch(&tag, &fixture!("hello"), &[], &["frobnicate", "status"]);
         assert_eq!(run.status.code(), Some(1), "{run:?}");
-        assert_eq!(run.stderr, "error: unknown command 'frobnicate' (try 'help')\n", "{run:?}");
+        assert_eq!(
+            run.stderr,
+            format!(
+                "error: unknown command 'frobnicate' (try 'help')\nhint: {}\n",
+                ferros_protocol::ErrorCode::UnknownCommand.remedy().expect("a remedy")
+            ),
+            "{run:?}"
+        );
         golden::assert_golden(
             "cli/unknown_command_continues.txt",
             &golden::normalize_transcript(&run.stdout),
@@ -486,6 +493,8 @@ fn help_lists_no_stub_subcommands()
 }
 
 /// Issue #1055: the `ferros --help` footer names the Discord invite and the issue tracker.
+/// Issue #1058: it also points scripts and coding agents at `--json`, the agents page and
+/// the error-code page.
 #[test]
 fn help_footer_links_discord_and_bug_reports()
 {
@@ -499,6 +508,15 @@ fn help_footer_links_discord_and_bug_reports()
     assert!(footer.contains("Community: https://discord.gg/THJnqmUSuC"), "{help}");
     assert!(
         footer.contains("Bug reports: https://github.com/JamalLyons/ferros/issues"),
+        "{help}"
+    );
+    assert!(footer.contains("Scripts and coding agents: add --json"), "{help}");
+    assert!(
+        footer.contains("Agents: https://ferros.jamallyons.com/docs/agents/"),
+        "{help}"
+    );
+    assert!(
+        footer.contains("Error codes: https://ferros.jamallyons.com/docs/error-codes/"),
         "{help}"
     );
 }

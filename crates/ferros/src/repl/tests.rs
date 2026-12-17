@@ -129,7 +129,10 @@ fn unknown_command_reports_an_error_and_the_next_command_runs()
     let mock = mock();
     let t = batch(&mock, &["frobnicate", "status"]);
     assert!(!t.ok);
-    assert_eq!(t.err, "error: unknown command 'frobnicate' (try 'help')\n");
+    assert_eq!(
+        t.err,
+        "error: unknown command 'frobnicate' (try 'help')\nhint: Run `help` to list the commands.\n"
+    );
     assert!(
         t.out
             .contains("(ferros) frobnicate\n(ferros) status\nstatus: stopped (pid 42, thread 7)\n"),
@@ -296,7 +299,10 @@ fn thread_selects_by_id_and_rejects_bad_ids()
 
     let t = batch(&mock, &["thread --id 999"]);
     assert!(!t.ok);
-    assert_eq!(t.err, "error: No thread with id 999\n");
+    assert_eq!(
+        t.err,
+        "error: No thread with id 999\nhint: Run `threads` to list the live thread ids.\n"
+    );
 
     let bad_commands = vec!["thread --id", "thread --id=", "thread --id 7 8", "thread --bogus"];
     for bad in bad_commands {

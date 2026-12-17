@@ -46,9 +46,13 @@ use crate::rpc::wire::Framing;
 
 // ---- CLI arguments ----
 
-/// Footer of `ferros --help`: where to ask questions and report bugs.
-const AFTER_HELP: &str =
-    "Community: https://discord.gg/THJnqmUSuC\nBug reports: https://github.com/JamalLyons/ferros/issues";
+/// Footer of `ferros --help`: how scripts and coding agents drive Ferros, then where to
+/// ask questions and report bugs.
+const AFTER_HELP: &str = "Scripts and coding agents: add --json to launch or attach for one JSON object per line \
+                          (or use `ferros rpc`); an error's `code` is stable and its `detail.remedy` says what to \
+                          do next.\nAgents: https://ferros.jamallyons.com/docs/agents/\nError codes: \
+                          https://ferros.jamallyons.com/docs/error-codes/\n\nCommunity: \
+                          https://discord.gg/THJnqmUSuC\nBug reports: https://github.com/JamalLyons/ferros/issues";
 
 /// A Rust debugger for macOS arm64.
 #[derive(Parser, Debug)]
@@ -995,6 +999,9 @@ fn run_session(
                 write_wire_error(framing, &mut out, ErrorObject::from(&error));
             } else {
                 let _ = writeln!(err, "error: {error}");
+                if let Some(remedy) = ErrorObject::from(&error).remedy() {
+                    let _ = writeln!(err, "hint: {remedy}");
+                }
                 if let Some(hint) = start_error_hint(&error, launched) {
                     let _ = writeln!(err, "{hint}");
                 }

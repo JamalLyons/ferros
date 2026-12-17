@@ -15,6 +15,12 @@
 //! (they are global). A `… more` row, when the stop was read at the stack limit, sends
 //! [`Cmd::MoreFrames`].
 //!
+//! While an async task is inspected (the Threads pane's Async Tasks view, [`Model::task`]),
+//! the pane lists the task's await chain instead, innermost first, titled `task <id>`:
+//! each coroutine's function, its state (`[suspended #0]`) and the file and line of the
+//! `.await` it waits at. `j`/`k` move, `Enter` (or the global `u`/`d`) selects a frame
+//! ([`Cmd::SelectAsyncFrame`]).
+//!
 //! While the program runs, or before the first stop, the pane shows one line instead of
 //! frames from an earlier stop. After the program exits the last stop's frames stay, dimmed.
 
@@ -24,14 +30,14 @@ use std::ops::Range;
 use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ferros_controller::{FrameOrigin, StackFrame};
+use ferros_controller::{CoroutineState, FrameOrigin, StackFrame};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget as _, Wrap};
 
 use super::super::driver::STACK_LIMIT;
-use super::super::msg::{Cmd, Update};
+use super::super::msg::{AwaitFrame, Cmd, Update};
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
 use super::super::search::Searchable;
 use super::super::state::{Model, RunState};
@@ -120,6 +126,10 @@ pub struct StackPane
     truncated: Cell<bool>,
     /// The stop the pane is showing. A read of another stop is dropped.
     generation: Cell<u64>,
+    /// The row under the cursor in an inspected task's await chain.
+    task_cursor: Cell<usize>,
+    /// The task and frame the task cursor was last placed on.
+    task_followed: Cell<Option<(u64, u64, usize)>>,
 }
 
 impl Default for StackPane
@@ -134,6 +144,8 @@ impl Default for StackPane
             followed: Cell::new(None),
             truncated: Cell::new(false),
             generation: Cell::new(0),
+            task_cursor: Cell::new(0),
+            task_followed: Cell::new(None),
         }
     }
 }
@@ -278,6 +290,156 @@ impl StackPane
     }
 }
 
+impl StackPane
+{
+    /// Put the task cursor on the inspected frame when the task or its frame changed.
+    fn sync_task(&self, model: &Model)
+    {
+        let Some(task) = &model.task else {
+            return;
+        };
+        let key = (model.stop_generation, task.id, task.frame);
+        if self.task_followed.get() != Some(key) {
+            self.task_followed.set(Some(key));
+            self.task_cursor.set(task.frame);
+        }
+        let last = task.frames.len().saturating_sub(1);
+        if self.task_cursor.get() > last {
+            self.task_cursor.set(last);
+        }
+    }
+
+    /// Draw the inspected task's await chain.
+    fn render_task(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
+    {
+        let model = view.model;
+        let Some(task) = &model.task else {
+            return;
+        };
+        self.sync_task(model);
+        let height = usize::from(area.height).max(1);
+        self.height.set(height);
+        let cursor = self.task_cursor.get();
+        // The task's rows scroll with the stack's `top`; the thread's cursor is placed again
+        // when the thread is shown.
+        self.cursor.set(cursor);
+        let top = self.top_for(height);
+        let width = usize::from(area.width);
+        let index_width = task.frames.len().saturating_sub(1).to_string().len();
+        let mut lines: Vec<Line<'static>> = task
+            .frames
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(height)
+            .map(|(index, frame)| {
+                let current = index == task.frame;
+                let pointer = if current {
+                    view.glyphs.current
+                } else if index == cursor {
+                    view.glyphs.cursor
+                } else {
+                    " "
+                };
+                let text = async_frame_text(view, frame, index, width, index_width, pointer);
+                let role = if index == cursor {
+                    Role::Selection
+                } else if model.run == RunState::Exited {
+                    Role::Dim
+                } else {
+                    Role::Normal
+                };
+                let mut line = Line::styled(text, view.style(role));
+                if current && index != cursor {
+                    line = line.patch_style(view.style(Role::CurrentLine));
+                }
+                line
+            })
+            .collect();
+        lines.resize(height, Line::default());
+        Paragraph::new(lines).render(area, buf);
+    }
+
+    /// A key while a task is inspected.
+    fn task_key(&self, key: KeyEvent, model: &Model) -> KeyOutcome
+    {
+        let Some(task) = &model.task else {
+            return KeyOutcome::Ignored;
+        };
+        self.sync_task(model);
+        let last = task.frames.len().saturating_sub(1);
+        let page = self.height.get().max(1);
+        let cursor = self.task_cursor.get();
+        let next = match key.code {
+            KeyCode::Up | KeyCode::Char('k') => cursor.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => cursor + 1,
+            KeyCode::PageUp => cursor.saturating_sub(page),
+            KeyCode::PageDown => cursor.saturating_add(page),
+            KeyCode::Home | KeyCode::Char('g') => 0,
+            KeyCode::End | KeyCode::Char('G') => last,
+            KeyCode::Enter => return KeyOutcome::Handled(Self::select_async(model, cursor)),
+            _ => return KeyOutcome::Ignored,
+        };
+        self.task_cursor.set(next.min(last));
+        // `top_for` keeps the cursor on screen from the stack cursor's `top`.
+        self.cursor.set(self.task_cursor.get());
+        KeyOutcome::Handled(Vec::new())
+    }
+
+    /// `Enter` on await frame `index`: select it when it is not selected already.
+    fn select_async(model: &Model, index: usize) -> Vec<Cmd>
+    {
+        match &model.task {
+            Some(task) if model.run == RunState::Stopped && task.frame != index && index < task.frames.len() => {
+                vec![Cmd::SelectAsyncFrame(index)]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// `▶ 0  app::parked_leaf [suspended #0]  main.rs:69`, the file name on the right when it fits.
+fn async_frame_text(
+    view: &View<'_>,
+    frame: &AwaitFrame,
+    index: usize,
+    width: usize,
+    index_width: usize,
+    pointer: &str,
+) -> String
+{
+    let prefix = format!("{pointer} {}  ", pad(&index.to_string(), index_width));
+    let state = match frame.state {
+        CoroutineState::Suspend(index) => format!(" [suspended #{index}]"),
+        CoroutineState::Unresumed => " [unresumed]".to_owned(),
+        CoroutineState::Returned => " [returned]".to_owned(),
+        CoroutineState::Panicked => " [panicked]".to_owned(),
+        _ => String::new(),
+    };
+    let location = frame.await_location.as_ref().map_or_default(|location| {
+        let name = Path::new(&location.file)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(location.file.as_str());
+        match location.line {
+            Some(line) => format!("{name}:{line}"),
+            None => name.to_owned(),
+        }
+    });
+    let suffix = if location.is_empty() {
+        state.clone()
+    } else {
+        format!("{state}  {location}")
+    };
+    let name_width = width.saturating_sub(prefix.chars().count() + suffix.chars().count());
+    let left = format!("{prefix}{}{state}", cut(&frame.function, name_width, view.glyphs.ellipsis));
+    if location.is_empty() {
+        return cut(&left, width, view.glyphs.ellipsis);
+    }
+    let gap = width.saturating_sub(left.chars().count() + location.chars().count()).max(2);
+    cut(&format!("{left}{}{location}", " ".repeat(gap)), width, view.glyphs.ellipsis)
+}
+
 impl Pane for StackPane
 {
     fn id(&self) -> PaneId
@@ -288,6 +450,10 @@ impl Pane for StackPane
     fn render(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
     {
         let model = view.model;
+        if model.task.is_some() && matches!(model.run, RunState::Stopped | RunState::Exited) {
+            self.render_task(view, area, buf);
+            return;
+        }
         self.sync(model);
         if let Some(text) = placeholder(model) {
             Paragraph::new(Line::styled(text, view.style(Role::Dim)))
@@ -321,6 +487,9 @@ impl Pane for StackPane
         {
             return KeyOutcome::Ignored;
         }
+        if model.task.is_some() {
+            return self.task_key(key, model);
+        }
         self.sync(model);
         self.clamp(model);
         let last = self.rows(model).len().saturating_sub(1);
@@ -351,6 +520,11 @@ impl Pane for StackPane
         HELP
     }
 
+    fn detail(&self, view: &View<'_>) -> Option<String>
+    {
+        view.model.task.as_ref().map(|task| format!("task {}", task.id))
+    }
+
     fn searchable(&self) -> Option<&dyn Searchable>
     {
         Some(self)
@@ -367,6 +541,15 @@ impl Pane for StackPane
     {
         if !matches!(model.run, RunState::Stopped | RunState::Exited) {
             return KeyOutcome::Handled(Vec::new());
+        }
+        if let Some(task) = &model.task {
+            self.sync_task(model);
+            let row = self.top.get() + usize::from(at.y);
+            if row >= task.frames.len() {
+                return KeyOutcome::Handled(Vec::new());
+            }
+            self.task_cursor.set(row);
+            return KeyOutcome::Handled(Self::select_async(model, row));
         }
         self.sync(model);
         let row = self.top.get() + usize::from(at.y);
@@ -614,6 +797,14 @@ impl Searchable for StackPane
     /// Each row's frame index, function and location; a folded run and `more` as drawn.
     fn search_rows(&self, model: &Model) -> Vec<String>
     {
+        if let Some(task) = &model.task {
+            return task
+                .frames
+                .iter()
+                .enumerate()
+                .map(|(index, frame)| format!("{index}  {}", frame.function))
+                .collect();
+        }
         if placeholder(model).is_some() {
             return Vec::new();
         }
@@ -633,12 +824,21 @@ impl Searchable for StackPane
 
     fn search_origin(&self, model: &Model) -> Option<usize>
     {
+        if model.task.is_some() {
+            self.sync_task(model);
+            return Some(self.task_cursor.get());
+        }
         self.sync(model);
         Some(self.cursor.get())
     }
 
     fn reveal(&mut self, row: usize, model: &Model)
     {
+        if let Some(task) = &model.task {
+            self.task_cursor.set(row.min(task.frames.len().saturating_sub(1)));
+            self.cursor.set(self.task_cursor.get());
+            return;
+        }
         self.sync(model);
         self.move_to(model, row);
     }

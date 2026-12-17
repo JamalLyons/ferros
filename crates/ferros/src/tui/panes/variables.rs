@@ -30,6 +30,9 @@
 //! closed `Statics` row that opens to the main executable's statics, each opening like a
 //! local. It is shown in a frame with no values too, after the line saying so.
 //!
+//! While an async task is inspected ([`Model::task`]), the top level is the selected await
+//! frame's upvars, then its locals.
+//!
 //! While the program runs, or before the first stop, the pane shows one line instead of
 //! values from an earlier stop. An unavailable value shows its reason in the dim role.
 
@@ -690,7 +693,9 @@ impl Pane for Variables
                 self.target = None;
                 false
             }
-            Update::Frame { stop_generation, .. } => self.tree.frame(*stop_generation),
+            Update::Frame { stop_generation, .. }
+            | Update::TaskSelected { stop_generation, .. }
+            | Update::AsyncFrame { stop_generation, .. } => self.tree.frame(*stop_generation),
             Update::ChildrenFailed { path, start, .. } => self.tree.failed(path, *start) | self.statics.failed(path, *start),
             Update::StaticChildren {
                 stop_generation,

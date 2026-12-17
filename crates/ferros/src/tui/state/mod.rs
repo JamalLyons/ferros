@@ -807,13 +807,16 @@ impl AppState
         self.answer_pending(&update);
         let panes: &[PaneId] = match &update {
             Update::Stopped(_) => &[Source, Variables, Stack, Threads, Breakpoints],
-            // A read of another frame also moves the Source and Stack selection.
-            Update::Frame { index, .. } if *index != self.model.selected_frame => &[Source, Variables, Stack],
+            // A read of another frame (a thread's or an async task's) also moves the Source and
+            // Stack selection.
+            Update::Frame { .. } | Update::TaskSelected { .. } | Update::AsyncFrame { .. } if self.moves_frame(&update) => {
+                &[Source, Variables, Stack]
+            }
             Update::Frame { .. } | Update::Children { .. } | Update::StaticChildren { .. } | Update::Watches { .. } => {
                 &[Variables]
             }
             Update::Stack { .. } => &[Stack],
-            Update::ThreadFrames { .. } => &[Threads],
+            Update::ThreadFrames { .. } | Update::AsyncTasks { .. } => &[Threads],
             Update::Breakpoints(_) | Update::BreakpointChanged(_) | Update::BreakOnPanic(_) => &[Breakpoints, Source],
             Update::Watchpoints(_) => &[Breakpoints],
             Update::Program(_) => &[Breakpoints, Source, PaneId::Images],
@@ -837,6 +840,16 @@ impl AppState
             self.layout.changed(panes, self.focus);
         }
         self.flow.redraw |= changed;
+    }
+
+    /// Whether a frame read selects another frame than the one shown: another of the thread's,
+    /// the thread's again after an async task, or a task's.
+    fn moves_frame(&self, update: &Update) -> bool
+    {
+        match update {
+            Update::Frame { index, .. } => *index != self.model.selected_frame || self.model.task.is_some(),
+            _ => true,
+        }
     }
 
     /// Take a stop: the model, the stop history and, at a panic, the message line.
@@ -894,11 +907,9 @@ impl AppState
                 self.message = Some(Message::info(format!("catch panic: {}", if enabled { "on" } else { "off" })));
                 true
             }
-            Update::Frame {
-                stop_generation,
-                index,
-                nodes,
-            } => self.model.frame_read(stop_generation, index, nodes),
+            update @ (Update::Frame { .. } | Update::TaskSelected { .. } | Update::AsyncFrame { .. }) => {
+                self.model.frame_update(update)
+            }
             Update::Watches { stop_generation, values } => self.model.watches_read(stop_generation, values),
             Update::Stack {
                 stop_generation, frames, ..
@@ -956,6 +967,7 @@ impl AppState
             Update::Children { .. }
             | Update::StaticChildren { .. }
             | Update::ThreadFrames { .. }
+            | Update::AsyncTasks { .. }
             | Update::Registers { .. }
             | Update::DebugInfoImages { .. }
             | Update::CodeLines { .. }

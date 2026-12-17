@@ -72,6 +72,7 @@ impl ReplCommand for Thread
             let tid = parse_number(tid_text)?;
             let thread = ThreadId::new(tid);
             ctx.controller().select_thread(thread)?;
+            ctx.debugger.clear_selected_task();
             let index = threads.iter().position(|t| *t == thread);
             return Ok(ResponseData::ThreadSelected(ThreadSelected {
                 index,
@@ -84,6 +85,7 @@ impl ReplCommand for Thread
             .and_then(|index| threads.get(index).map(|thread| (index, *thread)))
             .ok_or_else(|| CommandError::invalid(format!("no thread with index {number} (the process has {})", threads.len())))?;
         ctx.controller().select_thread(thread)?;
+        ctx.debugger.clear_selected_task();
         Ok(ResponseData::ThreadSelected(ThreadSelected {
             index: Some(index),
             thread_id: Some(thread.raw()),

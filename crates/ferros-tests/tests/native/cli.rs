@@ -1032,3 +1032,154 @@ fn disassemble_marks_the_pc_at_a_stop()
         let _ = ferros.finish();
     });
 }
+
+/// Verify `task <id>`, `bt`, `locals`, `print`, `up`/`down`, and returning to OS threads
+/// via `thread 0` on a parked Tokio task.
+fn inspect_selected_parked_task(ferros: &mut Interactive, fixture_crate: &str, parked_id: u64)
+{
+    let selected = ferros.send(&format!("task {parked_id}"));
+    assert!(selected.starts_with(&format!("selected task {parked_id}\n")), "{selected}");
+    assert!(
+        selected.contains(&format!("#0 * in {fixture_crate}::parked_leaf")),
+        "{selected}"
+    );
+
+    // `tasks` marks the selected task with `*`; `task` with no argument reports it.
+    let list_after = ferros.send("tasks");
+    assert!(
+        list_after
+            .lines()
+            .any(|line| line.starts_with(&format!("* task {parked_id} "))),
+        "expected '*' on selected task {parked_id}:\n{list_after}"
+    );
+    let current_task = ferros.send("task");
+    assert!(current_task.starts_with(&format!("task {parked_id}\n")), "{current_task}");
+
+    // `bt` inspects the selected task's await frames with `*` on frame 0.
+    let task_bt = ferros.send("bt");
+    assert!(
+        task_bt.contains(&format!("#0 * in {fixture_crate}::parked_leaf")),
+        "{task_bt}"
+    );
+    assert!(task_bt.contains(&format!("#1 in {fixture_crate}::parked_outer")), "{task_bt}");
+
+    // `locals` and `print` inspect suspension-point locals of frame 0 (`parked_leaf`).
+    let locals_leaf = ferros.send("locals");
+    assert!(locals_leaf.contains("scaled: u32 = "), "{locals_leaf}");
+    let printed_scaled = ferros.send("print scaled");
+    let scaled_val: u32 = printed_scaled
+        .trim()
+        .strip_prefix("scaled: u32 = ")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| panic!("expected `scaled: u32 = <n>`, got {printed_scaled:?}"));
+    assert!(matches!(scaled_val, 0 | 10 | 20), "unexpected scaled={scaled_val}");
+
+    // `up` moves to frame 1 (`parked_outer`), where `index` equals `scaled / 10`.
+    let moved_up = ferros.send("up");
+    assert!(
+        moved_up.contains(&format!("#1 * in {fixture_crate}::parked_outer")),
+        "{moved_up}"
+    );
+    let printed_index = ferros.send("print index");
+    assert_eq!(
+        printed_index.trim(),
+        format!("index: u32 = {}", scaled_val / 10),
+        "{printed_index:?}"
+    );
+    let moved_down = ferros.send("down");
+    assert!(
+        moved_down.contains(&format!("#0 * in {fixture_crate}::parked_leaf")),
+        "{moved_down}"
+    );
+
+    // Selecting an OS thread clears the async task selection and restores OS `bt`.
+    let switched = ferros.send("thread 0");
+    assert!(switched.starts_with("selected thread 0 "), "{switched:?}");
+    assert_eq!(ferros.send("task"), "no async task is selected\n");
+    assert!(ferros.send("bt").starts_with("#0 0x"));
+}
+
+/// Issue #1083: `tasks` lists live Tokio tasks with ID, state, and current await point;
+/// `bt --async` shows the logical async call chain while `bt` stays the OS backtrace;
+/// `task <id>` selects a task so `bt`, `frame`/`up`/`down`, `locals`, and `print` inspect
+/// its await frames and suspension-point locals; `thread 0` returns to OS thread inspection.
+#[test]
+fn async_tasks_task_selection_and_bt_async_on_tokio()
+{
+    const FIXTURE: &str = "ferros_fixture_async_tokio";
+    run(|t| {
+        let fixture = fixture!("async_tokio");
+        let task_running = fixture.marker_line("task_running");
+        let leaf_line = fixture.marker_line("leaf_await");
+        let outer_line = fixture.marker_line("outer_await");
+        let tag = t.tag();
+        let mut ferros = Interactive::launch(&tag, &fixture, &["multi"]);
+
+        let reply = ferros.send(&format!("break {}:{task_running}", fixture.source_path().display()));
+        assert!(reply.starts_with("breakpoint 1 at "), "{reply:?}");
+        let reply = ferros.send("continue");
+        assert!(reply.starts_with("stopped: breakpoint 1 at 0x"), "{reply:?}");
+
+        // `tasks` lists all 5 live tasks with ID, state, and current await point.
+        let list = ferros.send("tasks");
+        let task_lines: Vec<&str> = list.lines().collect();
+        assert_eq!(task_lines.len(), 5, "expected 5 Tokio tasks:\n{list}");
+        let parked_line = task_lines
+            .iter()
+            .copied()
+            .find(|line| line.contains(" idle ") && line.contains(&format!("{FIXTURE}::parked_leaf")))
+            .unwrap_or_else(|| panic!("expected idle parked_leaf task with await point:\n{list}"));
+        assert!(
+            parked_line.contains(&format!("main.rs:{leaf_line}")),
+            "expected leaf await line {leaf_line} in:\n{parked_line}"
+        );
+        let running_line = task_lines
+            .iter()
+            .copied()
+            .find(|line| line.contains(" running ") && line.contains(&format!("{FIXTURE}::running_task")))
+            .unwrap_or_else(|| panic!("expected running task:\n{list}"));
+        assert!(
+            running_line.contains("(thread "),
+            "expected polling thread in:\n{running_line}"
+        );
+
+        let parked_id: u64 = parked_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|word| word.parse().ok())
+            .unwrap_or_else(|| panic!("failed to parse task id from {parked_line:?}"));
+
+        // `bt` remains the OS thread backtrace when no async task is selected.
+        let os_bt = ferros.send("bt");
+        assert!(os_bt.starts_with("#0 0x"), "expected OS frames with PCs:\n{os_bt}");
+        assert!(os_bt.contains(&format!("{FIXTURE}::task_running")), "{os_bt}");
+
+        // `bt --async` without an argument shows the running task's logical async call chain.
+        let running_async_bt = ferros.send("bt --async");
+        assert!(
+            running_async_bt.contains(&format!("{FIXTURE}::running_task")),
+            "{running_async_bt}"
+        );
+        assert!(!running_async_bt.starts_with("#0 0x"), "{running_async_bt}");
+
+        // `bt --async <id>` shows the named parked task's 2-frame await chain without selecting it.
+        let parked_async_bt = ferros.send(&format!("bt --async {parked_id}"));
+        assert!(
+            parked_async_bt.contains(&format!("#0 in {FIXTURE}::parked_leaf"))
+                && parked_async_bt.contains(&format!("main.rs:{leaf_line}"))
+                && parked_async_bt.contains("[suspended #0]"),
+            "{parked_async_bt}"
+        );
+        assert!(
+            parked_async_bt.contains(&format!("#1 in {FIXTURE}::parked_outer"))
+                && parked_async_bt.contains(&format!("main.rs:{outer_line}")),
+            "{parked_async_bt}"
+        );
+        assert!(ferros.send("bt").starts_with("#0 0x"));
+
+        inspect_selected_parked_task(&mut ferros, FIXTURE, parked_id);
+
+        let _ = ferros.send("kill");
+        let _ = ferros.finish();
+    });
+}

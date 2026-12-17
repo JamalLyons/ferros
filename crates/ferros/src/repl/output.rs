@@ -6,7 +6,24 @@
 //! output is deterministic and greppable. Addresses print as `0x` followed by lowercase
 //! hex without padding, except in the register list, the backtrace, `globals` and the
 //! hexdump, which pad to 16 digits.
+//!
+//! ## Map of this file
+//!
+//! In source order:
+//!
+//! - `---- Renderer ----`: `AsyncRenderContext`, `Text`.
+//! - `---- Process and breakpoints ----`: `line`, `released`, `relaunched`, `requested`,
+//!   `condition_updated`, `conditions_suffix`, `added`, `breakpoints`, `site_line`,
+//!   `describe_position`, `describe_stop`, `watchpoints`, `fault_name`, `with_position`,
+//!   `source_text`.
+//! - `---- Registers, memory and disassembly ----`: `format_registers`, `hexdump_memory`,
+//!   `disassembly`, `hexdump`.
+//! - `---- Threads, async tasks and frames ----`: `threads`, `thread`,
+//!   `async_task_state_name`, `async_tasks`, `async_backtrace`, `format_async_frame`,
+//!   `format_frame`, `images`, `help`.
+//! - `---- Values ----`: `variable_line`, `push_handle`, `locals`, `print`, `globals`.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use ferros_protocol::payloads::{
@@ -14,8 +31,9 @@ use ferros_protocol::payloads::{
     RegisterSet, Started, State, Status, StepFilter, ThreadSelected, ThreadsList,
 };
 use ferros_protocol::{
-    Breakpoint, BreakpointLocation, BreakpointSite, Disassembly, Frame, FrameKind, HexAddress, ResponseData, SourcePosition,
-    Stop, StopReason, Variable, Watchpoint,
+    AsyncBacktrace, AsyncFrame, AsyncTaskState, AsyncTasksList, Breakpoint, BreakpointLocation, BreakpointSite,
+    CoroutineState, Disassembly, Frame, FrameKind, HexAddress, ResponseData, SourcePosition, Stop, StopReason, Variable,
+    Watchpoint,
 };
 
 /// Bytes shown by `memory` when no length is given.
@@ -23,6 +41,20 @@ pub const DEFAULT_MEMORY_LEN: usize = 64;
 
 /// Bytes per hexdump row.
 pub const HEXDUMP_ROW: usize = 16;
+
+// ---- Renderer ----
+
+/// Extra REPL-local context for rendering async task payloads (`tasks`, `task`,
+/// `backtrace`, `frame`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AsyncRenderContext<'a>
+{
+    /// The selected async `(task_id, frame_index)` for the current stop, if any.
+    pub selected_async_frame: Option<(u64, usize)>,
+    /// Innermost async frame per task id from the latest `tasks` call, used to show each
+    /// task's current await point.
+    pub task_await_points: Option<&'a HashMap<u64, AsyncFrame>>,
+}
 
 /// Renders command payloads as the REPL's plain text.
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +71,20 @@ impl Text<'_>
     /// ran with. Every line ends with a newline; a payload with nothing to say is empty.
     #[must_use]
     pub fn render(&self, command: &str, args: &str, data: &ResponseData) -> String
+    {
+        self.render_with_async(command, args, data, &AsyncRenderContext::default())
+    }
+
+    /// Like [`render`](Self::render), with REPL-local async selection and await-point
+    /// context for rendering `tasks`, `task`, and async backtraces.
+    #[must_use]
+    pub fn render_with_async(
+        &self,
+        command: &str,
+        args: &str,
+        data: &ResponseData,
+        async_ctx: &AsyncRenderContext<'_>,
+    ) -> String
     {
         let mut text = String::new();
         match data {
@@ -98,6 +144,8 @@ impl Text<'_>
                     variable_line(&mut text, &child.name, child);
                 }
             }
+            ResponseData::AsyncTasksList(list) => async_tasks(&mut text, list, async_ctx),
+            ResponseData::AsyncBacktrace(bt) => async_backtrace(&mut text, command, args, bt, async_ctx),
             // `ResponseData` is `#[non_exhaustive]`; a payload this build cannot render
             // prints nothing.
             _ => {}
@@ -147,6 +195,8 @@ impl Text<'_>
         }
     }
 }
+
+// ---- Process and breakpoints ----
 
 /// Append `args` and a newline.
 fn line(text: &mut String, args: std::fmt::Arguments<'_>)
@@ -485,6 +535,8 @@ pub fn source_text(position: &ferros_core::SourcePosition) -> Option<String>
     Some(source.trim_end().to_owned())
 }
 
+// ---- Registers, memory and disassembly ----
+
 /// The registers of one thread, one per line: `pc`, `sp`, `fp`, `lr` (arm64), the status
 /// register (`cpsr` or `flags`), then the general registers (`x0`..`x28` on arm64, `r0`..
 /// otherwise).
@@ -602,6 +654,8 @@ pub fn hexdump(start: u64, bytes: &[u8]) -> String
     text
 }
 
+// ---- Threads, async tasks and frames ----
+
 /// `threads`: `<marker> <index> thread <tid>[ "<name>"]`, the marker `*` for the
 /// selected thread, the name quoted as a Rust string literal when the thread has one.
 fn threads(text: &mut String, list: &ThreadsList)
@@ -624,6 +678,117 @@ fn thread(text: &mut String, shown: bool, selected: &ThreadSelected)
         (Some(index), Some(thread)) => line(text, format_args!("selected thread {index} (thread {thread})")),
         _ => text.push_str("no thread is selected\n"),
     }
+}
+
+/// Display name of an [`AsyncTaskState`].
+fn async_task_state_name(state: AsyncTaskState) -> &'static str
+{
+    match state {
+        AsyncTaskState::Running => "running",
+        AsyncTaskState::Scheduled => "scheduled",
+        AsyncTaskState::Idle => "idle",
+        AsyncTaskState::Complete => "complete",
+        _ => "other",
+    }
+}
+
+/// `tasks`: `<marker> task <id> <state>[ (thread <tid>)][ "<name>"][ <function>[ at <file>:<line>]]`.
+fn async_tasks(text: &mut String, list: &AsyncTasksList, async_ctx: &AsyncRenderContext<'_>)
+{
+    if list.tasks.is_empty() {
+        match &list.diagnostic {
+            Some(diagnostic) => line(text, format_args!("{diagnostic}")),
+            None => text.push_str("no async tasks\n"),
+        }
+        return;
+    }
+    let selected_task = async_ctx.selected_async_frame.map(|(task_id, _)| task_id);
+    for task in &list.tasks {
+        let marker = if selected_task == Some(task.id) { '*' } else { ' ' };
+        let state = async_task_state_name(task.state);
+        let _ = write!(text, "{marker} task {} {state}", task.id);
+        if let Some(tid) = task.thread_id {
+            let _ = write!(text, " (thread {tid})");
+        }
+        if let Some(name) = task.name.as_deref().filter(|name| !name.is_empty()) {
+            let _ = write!(text, " {name:?}");
+        }
+        if let Some(frame) = async_ctx.task_await_points.and_then(|map| map.get(&task.id)) {
+            let _ = write!(text, " {}", frame.function);
+            if let Some(location) = &frame.await_location {
+                let _ = write!(text, " at {}", location.file);
+                if let Some(number) = location.line {
+                    let _ = write!(text, ":{number}");
+                }
+            }
+        } else if let Some(future) = &task.future {
+            let _ = write!(text, " {}", future.function);
+        }
+        text.push('\n');
+    }
+    if let Some(diagnostic) = &list.diagnostic {
+        line(text, format_args!("note: {diagnostic}"));
+    }
+}
+
+/// `task`, `backtrace`, `frame`, `up`, `down`, or `async_backtrace` for an async task.
+fn async_backtrace(text: &mut String, command: &str, args: &str, bt: &AsyncBacktrace, async_ctx: &AsyncRenderContext<'_>)
+{
+    if command == "task" {
+        if args.is_empty() {
+            if let Some((_, frame_index)) = async_ctx.selected_async_frame {
+                line(text, format_args!("task {}", bt.task_id));
+                if let Some(frame) = bt.frames.get(frame_index) {
+                    line(text, format_args!("{}", format_async_frame(frame, true)));
+                }
+            } else {
+                text.push_str("no async task is selected\n");
+            }
+            return;
+        }
+        line(text, format_args!("selected task {}", bt.task_id));
+        if let Some(frame) = bt.frames.first() {
+            line(text, format_args!("{}", format_async_frame(frame, true)));
+        }
+        return;
+    }
+    if bt.frames.is_empty() {
+        line(text, format_args!("no async frames for task {}", bt.task_id));
+        return;
+    }
+    for frame in &bt.frames {
+        let selected = async_ctx.selected_async_frame == Some((bt.task_id, frame.index));
+        line(text, format_args!("{}", format_async_frame(frame, selected)));
+    }
+}
+
+/// `#<index>[ *] in <function>[ at <file>:<line>][ [<state>]]`.
+#[must_use]
+pub fn format_async_frame(frame: &AsyncFrame, selected: bool) -> String
+{
+    let mut line = format!("#{}", frame.index);
+    if selected {
+        line.push_str(" *");
+    }
+    line.push_str(" in ");
+    line.push_str(&frame.function);
+    if let Some(location) = &frame.await_location {
+        line.push_str(" at ");
+        line.push_str(&location.file);
+        if let Some(number) = location.line {
+            let _ = write!(line, ":{number}");
+        }
+    }
+    match frame.state {
+        CoroutineState::Suspended { index } => {
+            let _ = write!(line, " [suspended #{index}]");
+        }
+        CoroutineState::Unresumed => line.push_str(" [unresumed]"),
+        CoroutineState::Returned => line.push_str(" [returned]"),
+        CoroutineState::Panicked => line.push_str(" [panicked]"),
+        _ => {}
+    }
+    line
 }
 
 /// `#<index> <pc>[ *] in <function> at <file>:<line>[ [inlined]]`.
@@ -675,6 +840,8 @@ fn help(text: &mut String, help: &Help)
         line(text, format_args!("{:<width$}  {}", entry.name, entry.summary));
     }
 }
+
+// ---- Values ----
 
 /// `<name>: <type> = <value>`, `?` for an unknown type, then ` #<handle>` when the value
 /// has children `expand_value <handle>` can page through.
@@ -936,5 +1103,156 @@ mod tests
         let mut bare = Stop::new(StopReason::Panic);
         bare.thread_id = Some(9);
         assert_eq!(describe_stop(&bare), "stopped: panic (thread 9)");
+    }
+
+    #[test]
+    fn async_tasks_render_with_state_marker_and_await_point()
+    {
+        let text = Text { background_io: &[] };
+        let empty = AsyncTasksList {
+            runtime: None,
+            tasks: Vec::new(),
+            diagnostic: Some("no supported async runtime (tokio) found".into()),
+        };
+        assert_eq!(
+            text.render("tasks", "", &ResponseData::AsyncTasksList(empty)),
+            "no supported async runtime (tokio) found\n"
+        );
+
+        let empty_plain = AsyncTasksList {
+            runtime: Some("tokio".into()),
+            tasks: Vec::new(),
+            diagnostic: None,
+        };
+        assert_eq!(
+            text.render("tasks", "", &ResponseData::AsyncTasksList(empty_plain)),
+            "no async tasks\n"
+        );
+
+        let list = AsyncTasksList {
+            runtime: Some("tokio".into()),
+            tasks: vec![
+                ferros_protocol::AsyncTask {
+                    id: 1,
+                    state: AsyncTaskState::Idle,
+                    thread_id: None,
+                    address: HexAddress(0x1000),
+                    future: Some(ferros_protocol::TaskFuture {
+                        type_name: "app::outer::{async_fn_env#0}".into(),
+                        function: "app::outer".into(),
+                        address: HexAddress(0x1040),
+                    }),
+                    name: None,
+                    spawn_location: None,
+                },
+                ferros_protocol::AsyncTask {
+                    id: 2,
+                    state: AsyncTaskState::Running,
+                    thread_id: Some(77),
+                    address: HexAddress(0x2000),
+                    future: Some(ferros_protocol::TaskFuture {
+                        type_name: "app::worker::{async_fn_env#0}".into(),
+                        function: "app::worker".into(),
+                        address: HexAddress(0x2040),
+                    }),
+                    name: Some("bg".into()),
+                    spawn_location: None,
+                },
+            ],
+            diagnostic: None,
+        };
+        let mut await_points = HashMap::new();
+        await_points.insert(
+            1,
+            AsyncFrame {
+                index: 0,
+                function: "app::leaf".into(),
+                coroutine_type: "app::leaf::{async_fn_env#0}".into(),
+                state: CoroutineState::Suspended { index: 0 },
+                await_location: Some(ferros_protocol::FrameLocation {
+                    file: "/w/src/main.rs".into(),
+                    line: Some(69),
+                    column: None,
+                }),
+                address: Some(HexAddress(0x1080)),
+            },
+        );
+        let ctx = AsyncRenderContext {
+            selected_async_frame: Some((1, 0)),
+            task_await_points: Some(&await_points),
+        };
+        let rendered = text.render_with_async("tasks", "", &ResponseData::AsyncTasksList(list), &ctx);
+        assert_eq!(
+            rendered,
+            "* task 1 idle app::leaf at /w/src/main.rs:69\n  task 2 running (thread 77) \"bg\" app::worker\n"
+        );
+    }
+
+    #[test]
+    fn async_backtrace_and_task_render_frames_and_selection()
+    {
+        let text = Text { background_io: &[] };
+        let bt = AsyncBacktrace {
+            task_id: 3,
+            frames: vec![
+                AsyncFrame {
+                    index: 0,
+                    function: "app::leaf".into(),
+                    coroutine_type: "app::leaf::{async_fn_env#0}".into(),
+                    state: CoroutineState::Suspended { index: 0 },
+                    await_location: Some(ferros_protocol::FrameLocation {
+                        file: "/w/main.rs".into(),
+                        line: Some(10),
+                        column: None,
+                    }),
+                    address: Some(HexAddress(0x1000)),
+                },
+                AsyncFrame {
+                    index: 1,
+                    function: "app::outer".into(),
+                    coroutine_type: "app::outer::{async_fn_env#0}".into(),
+                    state: CoroutineState::Suspended { index: 1 },
+                    await_location: Some(ferros_protocol::FrameLocation {
+                        file: "/w/main.rs".into(),
+                        line: Some(20),
+                        column: None,
+                    }),
+                    address: Some(HexAddress(0x2000)),
+                },
+            ],
+        };
+
+        // `task` with no selection.
+        assert_eq!(
+            text.render(
+                "task",
+                "",
+                &ResponseData::AsyncBacktrace(AsyncBacktrace {
+                    task_id: 0,
+                    frames: Vec::new(),
+                })
+            ),
+            "no async task is selected\n"
+        );
+
+        // `task 3` prints confirmation and frame 0.
+        let selected_ctx = AsyncRenderContext {
+            selected_async_frame: Some((3, 0)),
+            task_await_points: None,
+        };
+        assert_eq!(
+            text.render_with_async("task", "3", &ResponseData::AsyncBacktrace(bt.clone()), &selected_ctx),
+            "selected task 3\n#0 * in app::leaf at /w/main.rs:10 [suspended #0]\n"
+        );
+
+        // `backtrace` marks frame 1 when selected.
+        let frame1_ctx = AsyncRenderContext {
+            selected_async_frame: Some((3, 1)),
+            task_await_points: None,
+        };
+        assert_eq!(
+            text.render_with_async("backtrace", "", &ResponseData::AsyncBacktrace(bt), &frame1_ctx),
+            "#0 in app::leaf at /w/main.rs:10 [suspended #0]\n#1 * in app::outer at /w/main.rs:20 [suspended #1]\n"
+        );
     }
 }

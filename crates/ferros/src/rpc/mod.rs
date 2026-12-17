@@ -55,7 +55,7 @@ use ferros_controller::ControllerEvent;
 use ferros_core::{DebuggerError, StopEvent};
 use ferros_protocol::params::AsyncBacktraceParams;
 use ferros_protocol::payloads::{Exited, State};
-use ferros_protocol::{AsyncBacktrace, AsyncTasksList, ErrorCode, ErrorObject, EventData, ResponseData, Stop};
+use ferros_protocol::{AsyncBacktrace, ErrorCode, ErrorObject, EventData, ResponseData, Stop};
 use ferros_utils::warn;
 
 use self::wire::{Args, Framing, Incoming};
@@ -351,8 +351,6 @@ fn edit_during_step(name: &str, error: ErrorObject) -> ErrorObject
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RpcCommand
 {
-    /// `tasks`: list the live tasks of the program's async runtime.
-    Tasks,
     /// `async_backtrace`: read a task's logical async call chain.
     AsyncBacktrace,
 }
@@ -362,7 +360,6 @@ impl RpcCommand
     fn find(name: &str) -> Option<Self>
     {
         match name {
-            "tasks" => Some(Self::Tasks),
             "async_backtrace" => Some(Self::AsyncBacktrace),
             _ => None,
         }
@@ -371,7 +368,6 @@ impl RpcCommand
     const fn name(self) -> &'static str
     {
         match self {
-            Self::Tasks => "tasks",
             Self::AsyncBacktrace => "async_backtrace",
         }
     }
@@ -379,18 +375,6 @@ impl RpcCommand
     fn run(self, debugger: &mut Debugger, args: &Args) -> commands::CommandResult
     {
         match self {
-            Self::Tasks => {
-                match args {
-                    Args::Text(text) => commands::no_args("tasks", text)?,
-                    Args::Structured(_) => {
-                        return Err(CommandError::invalid(
-                            "'tasks' takes no structured arguments; send {\"args\": \"\"} or omit args",
-                        ));
-                    }
-                }
-                let tasks = debugger.controller.async_tasks()?;
-                Ok(ResponseData::AsyncTasksList(AsyncTasksList::from(&tasks)))
-            }
             Self::AsyncBacktrace => {
                 let task_id = match args {
                     Args::Text(text) => {

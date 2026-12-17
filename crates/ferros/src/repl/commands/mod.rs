@@ -204,6 +204,7 @@ registry! {
     inspect: [Registers, Memory],
     disassemble: [Disassemble],
     threads: [Threads, Thread],
+    tasks: [Tasks, Task],
     stack: [Backtrace],
     frame: [Frame, Up, Down],
     images: [Images],

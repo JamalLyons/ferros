@@ -68,6 +68,7 @@ export default defineConfig({
             { label: 'Breakpoints', slug: 'docs/breakpoints' },
             { label: 'Stepping', slug: 'docs/stepping' },
             { label: 'Inspecting values', slug: 'docs/values' },
+            { label: 'Async debugging', slug: 'docs/async' },
             { label: 'Processes and sessions', slug: 'docs/processes' },
             { label: 'Terminal UI', slug: 'docs/tui' },
             { label: 'Coding agents', slug: 'docs/agents' },

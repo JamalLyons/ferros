@@ -43,13 +43,14 @@ Every item below links to the documentation, test, or open issue that backs it. 
 
 ## Async debugging
 
-- **Async debugging is limited in the 0.1 beta.** Futures print their state and live fields, but Ferros does not yet map async state machines back to `.await` points, list parked Tokio tasks, or step across `.await` suspension points ([Introduction](/docs/), [Roadmap](/docs/roadmap/)).
-- **Planned for Phase 4.** Tokio 1.x task discovery, await-aware backtraces and stepping, and DAP/TUI support are tracked in epic [#1074](https://github.com/JamalLyons/ferros/issues/1074) ([Roadmap](/docs/roadmap/)).
+- **Tokio 1.x only for task discovery.** Phase 4 async debugging (future state machines, Tokio 1.x task discovery, await-aware backtraces and stepping, REPL `tasks`/`task`/`bt --async`, JSON/RPC, DAP parked-task threads, and the TUI Async Tasks view) is implemented on `trunk` ([Async debugging](/docs/async/), [Roadmap](/docs/roadmap/)). Other executors (`async-std`, `smol`) are not yet discovered by `tasks`, though coroutine pretty-printing and await-aware stepping work for any Rust `async fn` or `async` block.
+- **No Tokio task names, and spawn locations require `--cfg tokio_unstable`.** Tokio 1.x does not store task names in task memory (`task::Builder::name` goes only to a `tracing` span), and spawn locations are recorded only when the target is built with `--cfg tokio_unstable` ([`tests/native/async_tokio_unstable.rs`](https://github.com/JamalLyons/ferros/blob/trunk/crates/ferros-tests/tests/native/async_tokio_unstable.rs)).
+- **Parked tasks cannot be stepped directly.** In DAP and the REPL, stepping acts on a running OS thread; stepping a parked task returns an error ([Async debugging](/docs/async/#editors-ferros-dap)).
 
 ## Open issues
 
 - **Live bug tracker.** Check [open bug issues](https://github.com/JamalLyons/ferros/issues?q=is%3Aissue+is%3Aopen+label%3Abug) on GitHub for newly reported bugs; none are currently open against the 0.1 beta.
-- **Tracked gaps and epics.** Major missing features are tracked on GitHub: Phase 4 async debugging ([#1074](https://github.com/JamalLyons/ferros/issues/1074)), hardware execution breakpoints ([#1088](https://github.com/JamalLyons/ferros/issues/1088)), notarized macOS release binaries ([#757](https://github.com/JamalLyons/ferros/issues/757)), crates.io publishing ([#1089](https://github.com/JamalLyons/ferros/issues/1089)), and the overall milestone tracker ([#41](https://github.com/JamalLyons/ferros/issues/41)).
+- **Tracked gaps and epics.** Major missing features are tracked on GitHub: Phase 4 async debugging sign-off ([#1074](https://github.com/JamalLyons/ferros/issues/1074)), hardware execution breakpoints ([#1088](https://github.com/JamalLyons/ferros/issues/1088)), notarized macOS release binaries ([#757](https://github.com/JamalLyons/ferros/issues/757)), crates.io publishing ([#1089](https://github.com/JamalLyons/ferros/issues/1089)), and the overall milestone tracker ([#41](https://github.com/JamalLyons/ferros/issues/41)).
 
 ## Reporting problems
 

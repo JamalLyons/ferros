@@ -359,6 +359,23 @@ Run the M checks in each column: Terminal.app, iTerm2, Ghostty, kitty, WezTerm, 
 | T2 | Owner sign-off of the second release | epic #845 C9 | the filled run file posted on #845 | Owner signs off on #863; every failure has an issue blocking it | | |
 | T3 | Owner sign-off of the third release | epic #864 C6 | the filled run file posted on #877 | Owner signs off on #877; every failure has an issue blocking it | | |
 
+## 11. Async debugging — Tokio 1.x (epic #1074 C1–C9)
+
+Build `async-demo` first: `cargo build --manifest-path tools/dx-walkthrough/async-demo/Cargo.toml`. Set `ABIN=tools/dx-walkthrough/async-demo/target/debug/dx-async-demo`. Find line numbers with `rg -n 'BP-ASYNC-' tools/dx-walkthrough/async-demo`. Every check follows [`docs/guide/async.mdx`](../../docs/guide/async.mdx).
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| A1 | REPL `tasks` and `bt --async` | async.mdx "REPL commands" | `ferros launch --no-tui $ABIN`, `break main.rs:<L:ASYNC-RUNNING>`, `continue`, `tasks`, `bt --async` | `tasks` lists 3 live Tokio tasks: 2 `idle` in `parked_leaf` at `BP-ASYNC-LEAF` and 1 `running` (with `(thread <tid>)`) in `running_task`; `bt --async` prints the running task's async frame | | |
+| A2 | REPL `task <id>`, `bt`, `locals`, `up`, `thread` | async.mdx "REPL commands" | continuing A1: `task <parked_id>`, `bt`, `locals`, `up`, `locals`, `thread 1`, `bt` | `task <id>` selects the parked task (`*` in `tasks`); `bt` shows `#0` `parked_leaf` at `BP-ASYNC-LEAF` and `#1` `parked_outer` at `BP-ASYNC-OUTER`; `locals` in `#0` shows `index` and `scaled` (`0` or `10`); `up` moves to `#1`; `thread 1` returns `bt` to the OS call stack | | |
+| A3 | Await-aware `next` across pending `.await` | async.mdx "Await-aware stepping" | `ferros launch --no-tui $ABIN`, `break main.rs:<L:ASYNC-STEP-BEFORE>`, `continue`, `next` to `BP-ASYNC-STEP-AWAIT`, `next` again | Stops on `BP-ASYNC-STEP-AFTER` inside `step_across_await` after the oneshot wakes; `locals` shows `seed = 10` and `received = 42` | | |
+| A4 | Await-aware `finish` out of awaited `async fn` | async.mdx "Await-aware stepping" | `ferros launch --no-tui $ABIN`, `break main.rs:<L:ASYNC-FINISH-IN>`, `continue`, `finish`, `next` | `finish` stops back in `outer_caller` at `BP-ASYNC-FINISH-CALL`; the following `next` stops on `BP-ASYNC-FINISH-AFTER` with `result = 11` | | |
+| A5 | `--json` and `ferros rpc` async payloads (`tokio_unstable` optional) | async.mdx "Scripts and agents", "Requirements and Tokio support" | `ferros rpc` (or `--json`) stopped at `BP-ASYNC-RUNNING`: `tasks`, then `async_backtrace` with `{"task_id": <parked_id>}`; optionally rebuild with `RUSTFLAGS="--cfg tokio_unstable"` and re-run `tasks` | `tasks` returns `async_tasks_list` with `runtime: "tokio"` and 3 tasks; `async_backtrace` returns the 2-frame chain; under `--cfg tokio_unstable`, each task includes a non-null `spawn_location` | | |
+| A6 | TUI Async Tasks view | async.mdx "Terminal UI", tui.mdx "Panes" (4) | `ferros launch --tui -c 'break main.rs:<L:ASYNC-RUNNING>' -c continue $ABIN`: press `4`, `a`, move to an `idle` task, `Enter`, check Source/Variables/Stack (`3`), press `u`, then `4`, `a`, `Enter` | `[4 Threads] async tasks 3` lists the tasks; `Enter` shows `[3 Stack] task <id>`, Source at `BP-ASYNC-LEAF`, Variables with `scaled`; `u` moves to `parked_outer` at `BP-ASYNC-OUTER`; `4`, `a`, `Enter` returns to the OS thread | | |
+| A7 | Editor DAP (`ferros dap`) | async.mdx "Editors (`ferros dap`)" | Open `tools/dx-walkthrough/async-demo` in Zed, VS Code, or nvim-dap with a breakpoint at `BP-ASYNC-RUNNING`, launch, inspect Call Stack / Threads | Parked tasks appear beside OS threads as `task #<id>: dx_async_demo::parked_outer [idle]`; clicking one shows its 2-frame await stack and `Locals` (`index`, `scaled`); stepping a parked task returns a clear error | | |
+| A8 | Non-Tokio diagnostic | async.mdx "Requirements and Tokio support" | `ferros launch --no-tui $BIN` (`dx-demo`), `break main.rs:<L:MAIN>`, `continue`, `tasks` | Succeeds with no error and prints the no-supported-runtime diagnostic | | |
+| A9 | No leftover async-demo processes | README "Recording results" | `pgrep -fl dx-async-demo` | Prints nothing (exit 1) | | |
+| T4 | Owner sign-off of Phase 4 async debugging | epic #1074 C9 | the filled run file `results/<date>-async.md` posted on #1074 | Owner signs off on #1074; every failure has an issue | | |
+
 ## Coverage map
 
 Every epic criterion and Phase 3.5 feature, and the checks that cover it.
@@ -401,3 +418,4 @@ Every epic criterion and Phase 3.5 feature, and the checks that cover it.
 | #864 C4 watchpoints | U24 |
 | #864 C5 step through std into user closures | U25 |
 | #864 C6 walkthrough of the third release | U1-U25, T3 |
+| #1074 C1-C9 Phase 4 async debugging (Tokio 1.x, await-aware stepping, REPL/JSON/RPC, DAP, TUI) | A1-A9, T4 |

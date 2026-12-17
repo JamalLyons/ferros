@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::PROTOCOL_VERSION;
+use crate::async_task::{AsyncBacktrace, AsyncTasksList};
 use crate::breakpoint::Breakpoint;
 use crate::disassembly::Disassembly;
 use crate::error::{ErrorCode, ErrorObject};
@@ -218,6 +219,10 @@ pub enum ResponseData
     WatchpointsList(WatchpointsList),
     /// Decoded instructions (added after v1 shipped).
     Disassembly(Disassembly),
+    /// Live async runtime tasks (added after v1 shipped).
+    AsyncTasksList(AsyncTasksList),
+    /// A task's logical async call chain (added after v1 shipped).
+    AsyncBacktrace(AsyncBacktrace),
 }
 
 /// The answer to one command.

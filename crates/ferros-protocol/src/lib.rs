@@ -14,7 +14,7 @@
 //!   [`ErrorEnvelope`], [`Message`]), each tagged with [`PROTOCOL_VERSION`].
 //! - [`stop`]: the `stop` object built from a `StopEvent`.
 //! - [`error`]: the `error` object and its stable [`ErrorCode`]s.
-//! - [`breakpoint`], [`frame`], [`variable`]: the other core object shapes.
+//! - [`breakpoint`], [`frame`], [`variable`], [`async_task`]: the other core object shapes.
 //! - [`payloads`]: every other response and event payload.
 //! - [`params`]: the structured request arguments commands take in place of their CLI
 //!   argument string.
@@ -73,6 +73,7 @@
     reason = "serde's `Deserialize` derive emits a `FIELDS: &[&str]` table per struct, inside the macro expansion"
 )]
 
+pub mod async_task;
 pub mod breakpoint;
 pub mod dap;
 pub mod disassembly;
@@ -89,6 +90,7 @@ pub mod watchpoint;
 #[cfg(test)]
 mod tests;
 
+pub use async_task::{AsyncBacktrace, AsyncFrame, AsyncTask, AsyncTaskState, AsyncTasksList, CoroutineState, TaskFuture};
 pub use breakpoint::{Breakpoint, BreakpointLocation, BreakpointSite, HitCondition};
 pub use disassembly::{Disassembly, Instruction};
 pub use envelope::{

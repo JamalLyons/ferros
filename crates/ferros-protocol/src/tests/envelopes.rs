@@ -413,9 +413,28 @@ fn every_response_type()
             "value_children",
             format!(r#"{{"handle":4,"start":0,"total":null,"children":[{VARIABLE_JSON}]}}"#),
         ),
+        (
+            "tasks",
+            ResponseData::AsyncTasksList(crate::async_task::AsyncTasksList {
+                runtime: Some("tokio".into()),
+                tasks: Vec::new(),
+                diagnostic: None,
+            }),
+            "async_tasks_list",
+            r#"{"runtime":"tokio","tasks":[]}"#.into(),
+        ),
+        (
+            "async_backtrace",
+            ResponseData::AsyncBacktrace(crate::async_task::AsyncBacktrace {
+                task_id: 7,
+                frames: Vec::new(),
+            }),
+            "async_backtrace",
+            r#"{"task_id":7,"frames":[]}"#.into(),
+        ),
     ];
     let tags: std::collections::HashSet<_> = cases.iter().map(|case| case.2).collect();
-    assert_eq!(tags.len(), 22, "one case per ResponseData variant");
+    assert_eq!(tags.len(), 24, "one case per ResponseData variant");
     for (command, data, type_name, json) in cases {
         golden(
             &Response::new(Some(RequestId::Number(1)), command, data),

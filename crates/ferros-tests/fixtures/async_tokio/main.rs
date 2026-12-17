@@ -8,22 +8,32 @@
 //! the current-thread runtime, and `running_task` stops at `task_running` on the thread
 //! that polls it.
 
+#[cfg(target_os = "macos")]
 use std::future::Future;
+#[cfg(target_os = "macos")]
 use std::hint::black_box;
+#[cfg(target_os = "macos")]
 use std::pin::Pin;
+#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
 use std::task::{Context, Poll};
 
+#[cfg(target_os = "macos")]
 use tokio::sync::{mpsc, oneshot};
+#[cfg(target_os = "macos")]
 use tokio::task::JoinHandle;
 
 /// How many parked tasks the program spawns.
+#[cfg(target_os = "macos")]
 const PARKED: u32 = 3;
 
 /// Whether tasks are spawned on the `LocalSet` instead of the runtime.
+#[cfg(target_os = "macos")]
 static LOCAL: AtomicBool = AtomicBool::new(false);
 
 /// Spawn `future` on the `LocalSet` or the runtime.
+#[cfg(target_os = "macos")]
 fn spawn<F>(future: F) -> JoinHandle<F::Output>
 where
     F: Future + Send + 'static,
@@ -37,8 +47,10 @@ where
 }
 
 /// Pending forever, and never wakes its task.
+#[cfg(target_os = "macos")]
 struct Never;
 
+#[cfg(target_os = "macos")]
 impl Future for Never
 {
     type Output = ();
@@ -49,6 +61,7 @@ impl Future for Never
     }
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn parked_leaf(index: u32, wake: oneshot::Receiver<u32>) -> u32
 {
@@ -57,6 +70,7 @@ async fn parked_leaf(index: u32, wake: oneshot::Receiver<u32>) -> u32
     scaled + woken
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn parked_outer(index: u32, ready: mpsc::UnboundedSender<u32>, wake: oneshot::Receiver<u32>) -> u32
 {
@@ -65,18 +79,21 @@ async fn parked_outer(index: u32, ready: mpsc::UnboundedSender<u32>, wake: onesh
     value + 1
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 async fn pending_forever()
 {
     Never.await;
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 fn task_running(tag: u32) -> u32
 {
     black_box(tag) // BREAK: task_running
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 #[expect(clippy::unused_async, reason = "a task's root future: the test reads its coroutine")]
 async fn running_task(tag: u32) -> u32
@@ -89,6 +106,7 @@ async fn running_task(tag: u32) -> u32
     seen
 }
 
+#[cfg(target_os = "macos")]
 async fn run()
 {
     let (ready, mut started) = mpsc::unbounded_channel();
@@ -116,6 +134,7 @@ async fn run()
     black_box(total);
 }
 
+#[cfg(target_os = "macos")]
 fn main()
 {
     let mode = std::env::args().nth(1);
@@ -131,3 +150,6 @@ fn main()
         runtime.block_on(run());
     }
 }
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}

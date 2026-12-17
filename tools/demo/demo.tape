@@ -58,7 +58,7 @@ Sleep 1.5s
 
 # Step into the `#[inline(always)]` apply_discount on one order: Stack marks the inlined
 # frame. The breakpoint goes first, so other workers on that line do not stop the step.
-# Finish back out to the rayon closure.
+# Finish back out to price_order, the inlined call's caller.
 Type ":b pricing.rs:{{LINE:src/pricing.rs:apply discount}} if order.id == 1003"
 Enter
 Sleep 400ms
@@ -72,7 +72,7 @@ Type "s"
 Wait+Screen /STOPPED +step .*apply_discount/
 Sleep 2.5s
 Type "f"
-Wait+Screen /STOPPED +step .*price_all/
+Wait+Screen /STOPPED +step .*price_order/
 Sleep 1.5s
 
 # Continue: the batch finishes with the logpoints streaming into Output, the plugin loads,

@@ -10,10 +10,16 @@ const description = 'A debugger for Rust, written in Rust, from the syscall up.'
 const repo = 'https://github.com/JamalLyons/ferros';
 const discord = 'https://discord.gg/THJnqmUSuC';
 const testimonialForm = `${repo}/issues/new?template=testimonial.yml`;
+const install = 'brew install jamallyons/tap/ferros';
+const release = '0.1.0-beta.1';
+const site = 'https://ferros.jamallyons.com';
+// assets/social-preview/social-preview.png, copied to public/. Re-copy after re-rendering it.
+const shareImage = `${site}/social-preview.png`;
 
 // The stack, bottom to top. Each layer is code in this repository except the kernel.
 const layers = [
-  { name: 'ferros', what: 'CLI and REPL: launch, attach, break, step, print' },
+  { name: 'ferros', what: 'Front ends: terminal UI, REPL, JSON-RPC, and a DAP server for editors' },
+  { name: 'ferros-controller', what: 'A worker thread that owns the session. Every front end drives it.' },
   { name: 'ferros-core', what: 'Portable engine. Breakpoints, stepping, DWARF, unwinding, values. No unsafe.' },
   { name: 'ferros-macos', what: 'Mach exception ports, Mach-O, dyld image list' },
   { name: 'XNU', what: 'The kernel. Ferros talks to it directly.', kernel: true },
@@ -30,13 +36,18 @@ const locals = [
   ['boxed', 'Box<i32>', '-1'],
 ];
 
+// Mirrors the phase table in docs/guide/roadmap.md. A phase is `done` only when that table says so.
 const roadmap = [
-  { phase: 'Engine and CLI', state: 'done', issue: 26 },
-  { phase: 'Reliable stops and stacks', state: 'done', issue: 210 },
-  { phase: 'Value inspection', state: 'done', issue: 380 },
-  { phase: 'Debug Adapter Protocol', state: 'next', issue: 362 },
-  { phase: 'Async tasks', state: 'planned', issue: 41 },
+  { phase: 'Engine, CLI and reliable stops', state: 'done', href: `${repo}/issues/26` },
+  { phase: 'Value inspection', state: 'done', href: `${repo}/issues/380` },
+  { phase: 'Editors over DAP, JSON-RPC', state: 'done', href: `${repo}/issues/362` },
+  { phase: 'Terminal UI, three releases', state: 'done', href: `${repo}/issues/803` },
+  { phase: 'Hardware watchpoints', state: 'done', href: `${repo}/issues/873` },
+  { phase: 'Performance pass', state: 'done', href: `${repo}/issues/982` },
+  { phase: `${release} on Homebrew`, state: 'done', href: `${repo}/releases/tag/${release}` },
+  { phase: 'Async tasks (Tokio)', state: 'next', href: `${repo}/issues/1074` },
 ];
+const roadDone = roadmap.filter((r) => r.state === 'done').length;
 
 const maxArea = Math.max(...testAreas.map((a) => a.n));
 // FAQ answers mark code with backticks; escape the text, then wrap those spans.
@@ -66,13 +77,19 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
     <meta property="og:url" content="https://ferros.jamallyons.com/" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:image" content="https://ferros.jamallyons.com/Ferros_Logo_v3.png" />
-    <meta property="og:image:width" content="1254" />
-    <meta property="og:image:height" content="1254" />
-    <meta property="og:image:alt" content="The Ferros logo: a brushed-steel crab with a copper ring" />
-    <!-- The share image is square, so the small card shows it whole instead of cropping it. -->
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content={shareImage} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta
+      property="og:image:alt"
+      content="The Ferros logo and name beside a screenshot of its terminal UI stopped in a Rust program"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@ferros_rs" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={shareImage} />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -86,6 +103,7 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
         <a href="/docs/">Docs</a>
         <a href="#compare">Compare</a>
         <a href="#faq">FAQ</a>
+        <a href="/docs/known-issues/">Known issues</a>
         <a href={repo}>GitHub</a>
         <a href={discord}>Discord</a>
       </nav>
@@ -99,11 +117,15 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
           <p class="sub">
             No LLDB. No GDB. No debugserver. Every layer above the kernel is Rust you can read.
           </p>
+          <pre class="cmd hero-cmd" tabindex="0" aria-label="Install command"><code><span class="prompt">$</span> {install}</code></pre>
           <div class="actions">
-            <a class="btn primary" href="/docs/">Get started</a>
+            <a class="btn primary" href="/docs/installation/">Install guide</a>
             <a class="btn" href={repo}>Source on GitHub</a>
           </div>
-          <p class="status">Early development. Runs on macOS, Apple Silicon.</p>
+          <p class="status">
+            Beta, <a href={`${repo}/releases/tag/${release}`}>{release}</a>. macOS on Apple Silicon.{' '}
+            <a href="/docs/known-issues/">Known issues</a> · <a href={discord}>Discord</a>
+          </p>
         </div>
         <div class="hero-mark" aria-hidden="true">
           <div class="halo"></div>
@@ -167,7 +189,8 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
           }
         </ol>
         <p class="aside">
-          The engine has no OS code in it, and CI checks that. Linux and Windows backends are planned.{' '}
+          The engine has no OS code in it, and CI checks that. Linux and Windows backends are planned, not
+          built.{' '}
           <a href="/docs/architecture/">How it fits together</a>
         </p>
       </section>
@@ -276,20 +299,26 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
 
       <section class="road" aria-labelledby="road-h">
         <h2 id="road-h">Where it is going</h2>
-        <ol class="track">
+        <ol
+          class="track"
+          style={`--n:${roadmap.length};--done:${((roadDone + 0.5) / roadmap.length) * 100}%`}
+        >
           {
             roadmap.map((r) => (
               <li class={r.state}>
-                <a href={`${repo}/issues/${r.issue}`}>
+                <a href={r.href}>
                   <span class="dot" />
                   <span class="label">{r.phase}</span>
-                  <span class="state">{r.state === 'done' ? 'Shipped' : r.state === 'next' ? 'Next' : 'Planned'}</span>
+                  <span class="state">{r.state === 'done' ? 'Shipped' : r.state === 'next' ? 'In progress' : 'Planned'}</span>
                 </a>
               </li>
             ))
           }
         </ol>
-        <p class="aside">Further out: MIR debugging, borrow visualization.{' '}<a href="/docs/roadmap/">Full roadmap</a></p>
+        <p class="aside">
+          Planned, not built: Linux and Windows, expressions with operators and calls, MIR debugging, borrow
+          visualization.{' '}<a href="/docs/roadmap/">Full roadmap</a>
+        </p>
       </section>
 
       <section class="voices" aria-labelledby="voices-h">
@@ -346,12 +375,13 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
 
       <section class="build" aria-labelledby="build-h">
         <h2 id="build-h">Try it on your own program</h2>
-        <pre class="cmd" tabindex="0" aria-label="Build commands"><code><span class="prompt">$</span> git clone {repo}
-<span class="prompt">$</span> cd ferros
-<span class="prompt">$</span> cargo run -p ferros -- launch ./your-program</code></pre>
+        <pre class="cmd" tabindex="0" aria-label="Install and run commands"><code><span class="prompt">$</span> {install}
+<span class="prompt">$</span> ferros report      <span class="dim"># every check should say "pass"</span>
+<span class="prompt">$</span> ferros launch target/debug/your-program</code></pre>
         <p>
-          Not on crates.io yet. Debugging another process needs a signed binary;{' '}
-          <a href="/docs/signing/">signing takes one command</a>.
+          The formula builds from source and signs the binary, so you do not need <code>sudo</code>. Not on
+          crates.io yet. Something broken? Check the <a href="/docs/known-issues/">known issues</a> or ask in{' '}
+          <a href={discord}>Discord</a>.
         </p>
         <div class="actions center">
           <a class="btn primary" href="/docs/installation/">Install guide</a>
@@ -383,6 +413,7 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
         <a href="/docs/known-issues/">Known issues</a>
         <a href={`${repo}/issues`}>Issues</a>
         <a href={`${repo}/blob/trunk/CONTRIBUTING.md`}>Contributing</a>
+        <a href={testimonialForm}>Add a testimonial</a>
       </nav>
       <nav aria-label="Follow">
         <h3>Follow</h3>

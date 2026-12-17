@@ -15,4 +15,11 @@ Re-render after changing the HTML (any Chromium browser works):
   "file://$PWD/assets/social-preview/social-preview.html"
 ```
 
+The website uses the same image for link previews (`og:image`, `twitter:image`) from
+`website/public/social-preview.png`. After re-rendering, copy it there too:
+
+```sh
+cp assets/social-preview/social-preview.png website/public/social-preview.png
+```
+
 GitHub has no API for this image; upload it by hand in the repo settings.

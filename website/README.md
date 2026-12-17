@@ -31,6 +31,8 @@ website/
   src/data/compare-sources.md # Internal: a source for every comparison cell (not published)
   src/data/tests.ts           # Counts #[test]s in ../crates at build time for the test chart
   public/llms.txt             # Hand-written index for LLM tools (llmstxt.org)
+  public/social-preview.png   # Link-preview image (og:image); a copy of assets/social-preview/social-preview.png
+  public/demo.webm, demo-poster.jpg # TUI demo video and poster; refresh with tools/demo/README.md
   public/llms-full.txt        # Generated, gitignored: every guide page as markdown
 scripts/gen-llms.mjs          # Writes llms-full.txt and checks every llms.txt link
 ```

@@ -15,13 +15,13 @@ Run as a macOS user account that has never had Ferros, a Ferros clone, or `~/.fe
 
 | # | Check | Follows | Target | Expected | Result | Issue |
 |---|---|---|---|---|---|---|
-| H1 | Install | README.md "Quick start"; installation.mdx "Homebrew" | `brew install jamallyons/tap/ferros` | Builds and installs `/opt/homebrew/bin/ferros`; no sudo prompt | | |
+| H1 | Install | README.md "Quick start"; installation.mdx "Homebrew" | `brew install jamallyons/tap/ferros` | Builds and installs `/opt/homebrew/bin/ferros`; no sudo prompt (Homebrew 7 asks once to trust the tap: answer `y`) | | |
 | H2 | On `PATH` | installation.mdx "Homebrew" | `ferros --version` | Prints the current release version | | |
 | H3 | Report | installation.mdx "Homebrew" | `ferros report` | Every line under `checks:` says `pass`, or a failing one prints a fix that works | | |
 | H4 | First debug session | README.md "Quick start"; installation.mdx "Homebrew" | `cargo new hello`, then the `ferros launch --no-tui -c ...` line as written | Stops at `hello::main at .../hello/src/main.rs:2` and prints a backtrace; note whether the **Developer Tools Access** dialog appeared | | |
 | H5 | Walkthrough with the installed binary | walkthrough.md "Launch, break, inspect and step", from the home directory | the doc's `$FERROS_DEMO` project | Same output as I8 | | |
 | H6 | Editor path | editors/index.md "Before you start"; one editor guide | `/opt/homebrew/bin/ferros dap` | The editor starts a session and stops at a line breakpoint | | |
-| H7 | Uninstall | installation.mdx "Upgrade and uninstall" | `ferros clean` (on `0.1.0-beta.1`, the documented `rm` instead), `brew uninstall ferros`, `brew untap jamallyons/tap` | `command -v ferros` prints nothing; `~/.ferros` and `~/.ferros_history` are gone; `~/.config/ferros/config.toml` stays if one was written | | |
+| H7 | Uninstall | installation.mdx "Upgrade and uninstall" | `ferros clean` (on `0.1.0-beta.1`, the documented `rm` instead), `brew uninstall ferros`, `brew untap jamallyons/tap` | `command -v ferros` prints nothing; `~/.ferros`, `~/.ferros_history` and `~/.cache/ferros` are gone; `~/.config/ferros/config.toml` stays if one was written | | |
 
 ## 1. Install (C1)
 

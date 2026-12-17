@@ -16,8 +16,12 @@ Work is planned in phases. Each phase is a GitHub epic, and [#41](https://github
 | 2 ([#380](https://github.com/JamalLyons/ferros/issues/380)) | Inspecting values: `frame`, `up`, `down`, `locals`, `print <path>`, `globals`, the DWARF type layer, and pretty-printers for standard library types | Done |
 | 3 ([#362](https://github.com/JamalLyons/ferros/issues/362)) | Front ends: the shared session `Controller`, JSON output (`--json`), JSON-RPC (`ferros rpc`), the Debug Adapter Protocol server (`ferros dap`), and conditional and panic breakpoints. Smoke-tested in Zed, VS Code and nvim-dap | Done |
 | 3.6 ([#758](https://github.com/JamalLyons/ferros/issues/758)) | A second real-use walkthrough on real projects, to find and fix rough edges before the TUI | Done |
-| TUI ([#803](https://github.com/JamalLyons/ferros/issues/803)) | The [terminal UI](/docs/tui/) (`--tui`): seven panes, single-key run control, mouse, search, size classes, `NO_COLOR` and ASCII. Later releases: [#845](https://github.com/JamalLyons/ferros/issues/845), [#864](https://github.com/JamalLyons/ferros/issues/864) | First release in progress |
-| 4 | Async debugging | Planned |
+| TUI ([#803](https://github.com/JamalLyons/ferros/issues/803)) | The [terminal UI](/docs/tui/) (`--tui`): seven panes, single-key run control, mouse, search, size classes, `NO_COLOR` and ASCII | Done |
+| TUI 2 ([#845](https://github.com/JamalLyons/ferros/issues/845)) | Watch expressions, registers, memory, statics and images views, stop history, thread names, the config file, open-file and go-to-function, and the TUI as the default UI on a terminal | Done |
+| TUI 3 ([#864](https://github.com/JamalLyons/ferros/issues/864)) | Disassembly, interactive program stdin, `ferros tui` with a launcher and process picker, hardware watchpoints, and stepping through std into user closures | Done |
+| Perf ([#982](https://github.com/JamalLyons/ferros/issues/982)) | Runtime performance: faster DWARF function and line indexing, image loading, line stepping and value rendering, with no change in behavior | Done |
+| 0.1 beta | `ferros report` diagnostics ([#928](https://github.com/JamalLyons/ferros/issues/928)), `launch --resign` for hardened and system programs ([#1024](https://github.com/JamalLyons/ferros/issues/1024)), the Homebrew tap; `0.1.0-beta.1` released | Done, 2026-12-16 |
+| 4 ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) | Async debugging: future state machines, Tokio task discovery, await-aware backtraces and stepping, async tasks in the REPL, DAP and TUI | In progress |
 
 The first owner walkthrough ([#40](https://github.com/JamalLyons/ferros/issues/40)) is done. The design behind Phase 3 is in [`docs/design/interface-layer.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md).
 
@@ -38,6 +42,8 @@ Every area below is covered by tests in `crates/ferros-tests`, most of which deb
 | REPL and machine front ends: interactive, piped, batch, `--json`, `ferros rpc`, `ferros dap` | `tests/native/cli.rs`, `tests/native/cli_json.rs`, `tests/native/cli_rpc.rs`, `tests/native/dap*.rs`, `tests/native/repl_pty.rs`, `crates/ferros/src/repl/tests.rs` |
 | Terminal UI: panes, run keys, breakpoints from the gutter, mouse, terminal restore, workflows over a pty | `tests/native/tui/`, `crates/ferros/src/tui/` (unit and snapshot tests) |
 | Frames, locals, `print` paths, statics, types, pretty-printers, the release window | `tests/native/frames.rs`, `tests/native/values*.rs`, `tests/native/types.rs` |
+| Async: future state machines, Tokio task discovery, `tokio_unstable` spawn locations | `tests/native/async_futures.rs`, `tests/native/async_tokio.rs`, `tests/native/async_tokio_unstable.rs` |
+| Re-signed copies of hardened programs (`launch --resign`), `ferros report` | `tests/native/resign.rs`, `crates/ferros/src/report.rs` (unit tests) |
 | Platform boundary and core layering | `scripts/check-boundary.sh`, `crates/ferros-lints/tests/platform_boundary.rs`, `crates/ferros-lints/tests/core_layers.rs` |
 
 ## Subsystem checklist

@@ -48,6 +48,11 @@
 //! ([`Cmd::SetWatchpoint`], [`Cmd::DeleteWatchpoint`]) are in `watchpoints.rs`; the Source
 //! pane's disassembly ([`Cmd::Disassemble`]) is in `disasm.rs`.
 //!
+//! The Threads pane's Async Tasks view ([`Cmd::AsyncTasks`]) and inspecting a task
+//! ([`Cmd::SelectTask`], [`Cmd::SelectAsyncFrame`], and [`Cmd::Expand`] of its frame's values)
+//! are in `tasks.rs`. A snapshot, [`Cmd::SelectThread`] and [`Cmd::SelectFrame`] end the
+//! inspection.
+//!
 //! `:` lines ([`Cmd::RunCommand`]) run through the REPL's command registry here
 //! (`commands.rs`); their text becomes [`Update::Console`].
 //!
@@ -61,6 +66,7 @@ mod disasm;
 mod listing;
 mod memory;
 mod startup;
+mod tasks;
 mod watchpoints;
 
 use std::collections::HashMap;
@@ -78,7 +84,7 @@ use ferros_controller::{
 use ferros_protocol::payloads::Quit;
 use ferros_utils::debug;
 
-use super::msg::{Cmd, Msg, StopSnapshot, ThreadStop, Update};
+use super::msg::{AwaitFrame, Cmd, Msg, StopSnapshot, ThreadStop, Update};
 use super::panes::{registers, statics};
 use super::watch::WatchValue;
 use super::{gutter, tree};
@@ -86,6 +92,10 @@ use crate::repl::Debugger;
 
 /// The message for a breakpoint edit refused while a step runs (`docs/design/tui.md`, R5).
 pub const STEP_EDIT_REFUSED: &str = "a step is running: Ctrl-C to stop it, then edit";
+
+/// The message for `W` or `m` on a value while an async task is inspected: both name a value
+/// in a thread's frame.
+pub const TASK_VALUE_REFUSED: &str = "select a thread's frame first: W and m read a thread's frame, not an async task's";
 
 /// The most frames a stop snapshot reads for the selected thread.
 pub const STACK_LIMIT: usize = 64;
@@ -167,6 +177,7 @@ impl Driver
             console_stop: false,
             released: None,
             watches: Vec::new(),
+            task: None,
         };
         let handle = thread::Builder::new()
             .name("ferros-tui-driver".to_owned())
@@ -263,6 +274,8 @@ struct Serve
     statics_generation: u64,
     /// The watch expressions, as [`Cmd::SetWatches`] last sent them.
     watches: Vec<String>,
+    /// The async task inspected in place of the selected thread ([`Cmd::SelectTask`]).
+    task: Option<tasks::Inspected>,
 }
 
 impl Serve
@@ -363,8 +376,9 @@ impl Serve
     /// answering fails the snapshot.
     fn snapshot(&mut self, event: Option<StopEvent>) -> Result<StopSnapshot, DebuggerError>
     {
-        // A new stop starts paging from the first page again.
+        // A new stop starts paging from the first page again, with the thread inspected.
         self.stack_limit = STACK_LIMIT;
+        self.task = None;
         let controller = &self.debugger.controller;
         let status = controller.status()?;
         let details = match &event {
@@ -490,6 +504,9 @@ impl Serve
             Cmd::RunCommand(line) => self.run_command(&line),
             Cmd::Relaunch => self.relaunch(),
             Cmd::SelectFrame(index) => self.select_frame(index),
+            Cmd::SetWatchpoint(_) | Cmd::MemoryOf(_) if self.task.is_some() => {
+                vec![Update::Message(TASK_VALUE_REFUSED.to_owned())]
+            }
             Cmd::SetWatchpoint(path) => watchpoints::set(controller, &path),
             Cmd::DeleteWatchpoint(id) => watchpoints::delete(controller, id),
             Cmd::SetWatches(watches) => {
@@ -544,6 +561,24 @@ impl Serve
             Cmd::Registers { thread, frame } => Some(self.registers(thread, frame)),
             Cmd::DebugInfoImages => self.debug_info_images(),
             Cmd::Listing => Some(listing::read(&self.debugger.controller)),
+            Cmd::AsyncTasks => Some(tasks::list(&self.debugger.controller)),
+            Cmd::SelectTask(id) => Some(match tasks::select(&self.debugger.controller, id) {
+                Ok((task, nodes)) => {
+                    let update = Update::TaskSelected {
+                        stop_generation: task.stop_generation,
+                        task: id,
+                        frames: task.frames.iter().map(AwaitFrame::from).collect(),
+                        nodes,
+                    };
+                    self.task = Some(task);
+                    update
+                }
+                Err(message) => Update::Message(message),
+            }),
+            Cmd::SelectAsyncFrame(index) => Some(match self.task.as_mut() {
+                Some(task) => tasks::select_frame(&self.debugger.controller, task, index),
+                None => Update::Message("no async task is inspected".to_owned()),
+            }),
             Cmd::ReadMemory { address, len } => memory::read(&self.debugger.controller, address, len),
             Cmd::Disassemble { pc } => disasm::read(&self.debugger.controller, pc),
             Cmd::MemoryOf(path) => Some(memory::address_of(&self.debugger.controller, self.thread, self.frame, &path)),
@@ -681,6 +716,7 @@ impl Serve
         match read {
             Ok(read) => {
                 self.frame = index;
+                self.task = None;
                 let frame = Update::Frame {
                     stop_generation: read.stop_generation,
                     index,
@@ -695,8 +731,13 @@ impl Serve
     /// Read a page of the children of the value at `path` in the selected frame. Values are
     /// named by path, not by a handle the UI keeps (`docs/design/tui.md`, decision on #779),
     /// so an expansion can be asked again after a step.
-    fn expand(&self, path: String, start: usize, count: usize) -> Update
+    fn expand(&mut self, path: String, start: usize, count: usize) -> Update
     {
+        if let Some(task) = self.task.as_mut()
+            && let Some(page) = tasks::expand(&self.debugger.controller, task, &path, start, count)
+        {
+            return page;
+        }
         let fail = |error: &dyn std::fmt::Display| Update::ChildrenFailed {
             path: path.clone(),
             start,

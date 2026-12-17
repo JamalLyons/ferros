@@ -19,9 +19,9 @@
 //! out (`docs/design/tui.md`, "Terminal restore").
 //!
 //! Map: `mod.rs` (entry and UI loop), `terminal.rs` (setup and restore), `input.rs` (the input
-//! thread), `driver.rs` (the driver thread; `driver/commands.rs` runs `:` lines), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`), `signals.rs` (process signals and the forced
+//! thread), `driver.rs` (the driver thread; `driver/commands.rs` runs `:` lines, `driver/tasks.rs` reads async tasks), `msg.rs` (`Msg`, `Cmd`, `Update`, `StopSnapshot`), `signals.rs` (process signals and the forced
 //! test panic),
-//! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane), `ring.rs` (the
+//! `state/` (`AppState`, the `Model`, drawing), `pane.rs` (the `Pane` trait and registry), `panes/` (one module per pane; `panes/threads/tasks.rs` is the Threads pane's Async Tasks view), `ring.rs` (the
 //! output ring), `tree.rs` (the Variables value tree), `typename.rs` (short type names for the tree),
 //! `cmdline.rs` (the `:` line editor, history and completion), `commands.rs` (the `:` commands the TUI adds), `config.rs` (the `[tui]` tables of `config.toml`), `keymap.rs` (global keys), `launcher.rs` (`ferros tui` launch dialog and attach process picker), `actions/run.rs` (run control: `c n s f i r q`), `search.rs` (`/` search), `help.rs` (the `?` overlay and the hints line), `statusbar.rs` (the top line), `mouse.rs` (mouse hit-testing), `layout.rs` (size classes, tab groups, zoom), `modal.rs` (the lost-program modal), `panic_strip.rs` (the `panicked` strip at a `catch panic` stop), `theme.rs` (roles to styles), `syntax.rs` (Rust token
 //! coloring), `glyphs.rs` (Unicode and ASCII glyphs), `gutter.rs` (breakpoints from the Source gutter), `test_util.rs` (snapshot and style helpers).

@@ -1,5 +1,5 @@
 //! [`Model`]: the engine data every pane reads, kept from the driver's
-//! [`Update`](super::super::msg::Update)s.
+//! [`Update`]s.
 //!
 //! The model holds what the program looks like (state, last stop, selected thread and
 //! frame, the frame's values, breakpoints, threads). Display state (focus, scroll
@@ -10,7 +10,7 @@ use ferros_controller::{
     Watchpoint,
 };
 
-use super::super::msg::{ProgramSnapshot, StopSnapshot, ThreadStop};
+use super::super::msg::{AwaitFrame, ProgramSnapshot, StopSnapshot, ThreadStop, Update};
 use super::super::ring::OutputRing;
 use super::super::watch::{WatchValue, Watches};
 
@@ -27,6 +27,29 @@ pub enum RunState
     Stopped,
     /// The program ended.
     Exited,
+}
+
+/// The async task Stack, Source and Variables show instead of the selected thread
+/// ([`Cmd::SelectTask`](crate::tui::msg::Cmd::SelectTask)), for one stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedTask
+{
+    /// The task's id (`AsyncTask::id`).
+    pub id: u64,
+    /// Its await chain, innermost first.
+    pub frames: Vec<AwaitFrame>,
+    /// The selected frame's index in `frames`.
+    pub frame: usize,
+}
+
+impl SelectedTask
+{
+    /// The selected await frame, if the chain has it.
+    #[must_use]
+    pub fn selected(&self) -> Option<&AwaitFrame>
+    {
+        self.frames.get(self.frame)
+    }
 }
 
 /// The engine data the panes show.
@@ -81,6 +104,11 @@ pub struct Model
     pub program_input: bool,
     /// The watch list, kept across stops and relaunches, with the last values read.
     pub watches: Watches,
+    /// The async task inspected in place of the selected thread, at this stop: Stack lists
+    /// its await frames, Source shows the selected frame's `.await`, and
+    /// [`nodes`](Self::nodes) are that frame's upvars and locals. A stop, selecting a thread
+    /// and selecting a thread's frame end it.
+    pub task: Option<SelectedTask>,
 }
 
 impl Model
@@ -137,6 +165,60 @@ impl Model
         }
         self.selected_frame = index;
         self.nodes = nodes;
+        self.task = None;
+        true
+    }
+
+    /// A frame's values: a thread's ([`Update::Frame`]), an async task's first
+    /// ([`Update::TaskSelected`]) or another of its frames ([`Update::AsyncFrame`]). Returns
+    /// whether the model changed.
+    pub fn frame_update(&mut self, update: Update) -> bool
+    {
+        match update {
+            Update::Frame {
+                stop_generation,
+                index,
+                nodes,
+            } => self.frame_read(stop_generation, index, nodes),
+            Update::TaskSelected {
+                stop_generation,
+                task,
+                frames,
+                nodes,
+            } => self.task_selected(stop_generation, task, frames, nodes),
+            Update::AsyncFrame {
+                stop_generation,
+                index,
+                nodes,
+            } => self.async_frame_read(stop_generation, index, nodes),
+            _ => false,
+        }
+    }
+
+    /// Async task `id` selected at `stop_generation`, with its await chain and frame 0's
+    /// values. Returns `false` (and changes nothing) for a read of another stop.
+    pub fn task_selected(&mut self, stop_generation: u64, id: u64, frames: Vec<AwaitFrame>, nodes: Vec<ValueNode>) -> bool
+    {
+        if stop_generation != self.stop_generation || self.run != RunState::Stopped {
+            return false;
+        }
+        self.task = Some(SelectedTask { id, frames, frame: 0 });
+        self.nodes = nodes;
+        true
+    }
+
+    /// Frame `index` of the selected async task, read at `stop_generation`. Returns `false`
+    /// (and changes nothing) for a read of another stop or with no task selected.
+    pub fn async_frame_read(&mut self, stop_generation: u64, index: usize, nodes: Vec<ValueNode>) -> bool
+    {
+        if stop_generation != self.stop_generation {
+            return false;
+        }
+        let Some(task) = self.task.as_mut() else {
+            return false;
+        };
+        task.frame = index;
+        self.nodes = nodes;
         true
     }
 
@@ -180,6 +262,7 @@ impl Model
         self.thread_stops = thread_stops;
         self.images = images;
         self.watches.read(watches);
+        self.task = None;
     }
 
     /// The watches evaluated for `stop_generation`. Returns `false` (and changes nothing)

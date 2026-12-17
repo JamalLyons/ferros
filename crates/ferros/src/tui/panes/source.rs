@@ -28,6 +28,9 @@
 //! - `Enter` on a breakpoint in the Breakpoints pane shows its file with the cursor on its
 //!   line ([`Pane::show`]); `▶` stays on the frame's line when that is the same file. The
 //!   next stop, a frame selection or `.` goes back to the frame's file.
+//! - While an async task is inspected (the Threads pane's Async Tasks view), the frame is
+//!   the selected await frame and its line is the `.await` it waits at. It has no pc, so
+//!   there is no disassembly.
 //! - A frame without a line, or a file that cannot be read, shows its disassembly
 //!   (`super::disasm`) once the listing arrives; until then, or when it cannot be decoded,
 //!   the function, the address and how to reach a frame with source. `D` switches any frame
@@ -162,6 +165,14 @@ impl SourcePane
     /// The frame's place, if it names a file.
     fn frame_place(model: &Model) -> Option<Place>
     {
+        if let Some(task) = &model.task {
+            // An inspected async task: the `.await` its selected frame waits at.
+            let location = task.selected()?.await_location.as_ref()?;
+            return Some(Place {
+                file: location.file.clone(),
+                line: location.line,
+            });
+        }
         let frame = model.frame()?;
         let location = frame.location.as_ref()?;
         Some(Place {
@@ -203,7 +214,8 @@ impl SourcePane
     /// no source.
     fn wants_disasm(&self, model: &Model) -> bool
     {
-        model.run != RunState::Starting && (self.disasm_mode || self.source_missing(model))
+        // An inspected async task's frame has no pc of its own: there is nothing to decode.
+        model.run != RunState::Starting && model.task.is_none() && (self.disasm_mode || self.source_missing(model))
     }
 
     /// Whether the pane shows the disassembly: wanted, and its listing is here.
@@ -441,7 +453,7 @@ impl Pane for SourcePane
             self.disasm.render(view, area, buf);
             return;
         }
-        let frame = model.frame();
+        let frame = model.frame().filter(|_| model.task.is_none());
         let Some(place) = self.place(model) else {
             let reason = if frame.is_some() {
                 "no source for this frame"
@@ -544,6 +556,11 @@ impl Pane for SourcePane
         match update {
             Update::Disassembly { .. } => self.disasm.engine(update),
             Update::CodeLines { file, lines, .. } => self.code.answered(file, lines),
+            // Inspecting a task, or another of its frames, goes back to the frame's file.
+            Update::TaskSelected { .. } | Update::AsyncFrame { .. } => {
+                *self.shown.borrow_mut() = None;
+                true
+            }
             // A pending breakpoint resolved: an image loaded and may add code to a file.
             Update::BreakpointChanged(breakpoint) if breakpoint.pending.is_none() => {
                 self.code.clear();

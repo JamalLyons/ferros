@@ -18,8 +18,9 @@ use std::path::PathBuf;
 
 use crossterm::event::Event;
 use ferros_controller::{
-    DisassembledInstruction, FunctionSymbol, LoadedImage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, Output,
-    ResumeMode, SourceFile, StackFrame, Status, StopDetails, StopEvent, ThreadId, ValueNode, Watchpoint, WatchpointId,
+    AsyncFrame, AsyncTaskState, CoroutineState, DisassembledInstruction, FunctionSymbol, LoadedImage, LogicalBreakpoint,
+    LogicalBreakpointId, LogpointMessage, Output, ResumeMode, SourceFile, SourceLocation, StackFrame, Status, StopDetails,
+    StopEvent, ThreadId, ValueNode, Watchpoint, WatchpointId,
 };
 use ferros_protocol::payloads::Quit;
 
@@ -183,6 +184,18 @@ pub enum Cmd
     /// [`super::picker`]). Answered with [`Update::Listing`], or an [`Update::Message`] when
     /// the program is not stopped.
     Listing,
+    /// Read the live tasks of the program's async runtime and each task's innermost await
+    /// point (the Threads pane's Async Tasks view). Answered with [`Update::AsyncTasks`], or
+    /// an [`Update::Message`] when the program is not stopped.
+    AsyncTasks,
+    /// Inspect the async task with this id (`AsyncTask::id`): Stack, Source and Variables
+    /// show its await chain, from its innermost frame. Answered with
+    /// [`Update::TaskSelected`], or an [`Update::Message`] saying why not. Selecting a thread
+    /// or a frame of the thread, or the next stop, returns to the thread.
+    SelectTask(u64),
+    /// Select frame `index` of the selected async task's await chain (0 is innermost).
+    /// Answered with [`Update::AsyncFrame`], or an [`Update::Message`].
+    SelectAsyncFrame(usize),
     /// Release the process (kill a launch, detach an attach) and end the driver.
     Quit,
 }
@@ -377,6 +390,38 @@ pub enum Update
         /// The address.
         address: u64,
     },
+    /// The answer to [`Cmd::AsyncTasks`]: the live tasks, each with its innermost await
+    /// point.
+    AsyncTasks
+    {
+        /// The stop the list was read at.
+        stop_generation: u64,
+        /// The tasks, by id, and why the list is empty or incomplete.
+        tasks: TaskList,
+    },
+    /// The answer to [`Cmd::SelectTask`]: the task's await chain and the values of its
+    /// innermost frame.
+    TaskSelected
+    {
+        /// The stop the reads belong to.
+        stop_generation: u64,
+        /// The task's id.
+        task: u64,
+        /// Its await chain, innermost first.
+        frames: Vec<AwaitFrame>,
+        /// Frame 0's upvars, then its locals, top level.
+        nodes: Vec<ValueNode>,
+    },
+    /// The answer to [`Cmd::SelectAsyncFrame`]: the frame's values.
+    AsyncFrame
+    {
+        /// The stop the read belongs to.
+        stop_generation: u64,
+        /// The frame's index in the task's await chain.
+        index: usize,
+        /// The frame's upvars, then its locals, top level.
+        nodes: Vec<ValueNode>,
+    },
     /// Text for the Console transcript: a [`Cmd::RunCommand`] line and what it printed, or
     /// the stop a command line resumed into.
     Console(ConsoleText),
@@ -393,6 +438,59 @@ pub enum Update
     Lost(String),
     /// The process was released; the driver has ended.
     Released(Quit),
+}
+
+/// The async tasks [`Cmd::AsyncTasks`] read.
+#[derive(Debug, Clone, Default)]
+pub struct TaskList
+{
+    /// The runtime the tasks belong to (`tokio`); `None` when no supported runtime is linked.
+    pub runtime: Option<&'static str>,
+    /// Each task with its innermost await point, by id.
+    pub tasks: Vec<TaskRow>,
+    /// Why the list is empty or may be incomplete, for the user.
+    pub diagnostic: Option<String>,
+}
+
+/// One task of a [`TaskList`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRow
+{
+    /// The task's id (`AsyncTask::id`).
+    pub id: u64,
+    /// Its scheduling state.
+    pub state: AsyncTaskState,
+    /// The thread polling it, when one is.
+    pub thread: Option<ThreadId>,
+    /// The function of its innermost coroutine, else of its root future; `None` when
+    /// neither could be read.
+    pub function: Option<String>,
+    /// The `.await` its innermost coroutine waits at.
+    pub await_location: Option<SourceLocation>,
+}
+
+/// One frame of an inspected task's await chain, as Stack and Source show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AwaitFrame
+{
+    /// The function the coroutine runs (`app::fetch`, `app::main::{async_block#0}`).
+    pub function: String,
+    /// The coroutine's state.
+    pub state: CoroutineState,
+    /// The `.await` a suspended coroutine waits at.
+    pub await_location: Option<SourceLocation>,
+}
+
+impl From<&AsyncFrame> for AwaitFrame
+{
+    fn from(frame: &AsyncFrame) -> Self
+    {
+        Self {
+            function: frame.function.clone(),
+            state: frame.state,
+            await_location: frame.await_location.clone(),
+        }
+    }
 }
 
 /// The files and functions [`Cmd::Listing`] read.

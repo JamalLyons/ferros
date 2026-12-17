@@ -21,7 +21,12 @@
 //!
 //! `j`/`k` move, `PgUp`/`PgDn` move a screen, `g`/`G` go to the first or last thread.
 //! `Enter` selects the thread under the cursor ([`Cmd::SelectThread`]): Stack, Source and
-//! Variables then show it.
+//! Variables then show it. On the selected thread while an async task is inspected, it
+//! shows the thread again ([`Cmd::SelectFrame`] of its selected frame).
+//!
+//! `a` switches to the Async Tasks view and back (`tasks.rs`): the live tasks of the
+//! program's async runtime, where `Enter` inspects a task's await chain in Stack, Source and
+//! Variables. The view stays across stops.
 //!
 //! While the program runs, or before the first stop, the pane shows one line instead of
 //! threads from an earlier stop. After the program exits the last stop's rows stay, dimmed.
@@ -59,6 +64,10 @@ pub const NAME_WIDTH: usize = 16;
 /// What a row shows when its thread's stack could not be read.
 const NO_FRAMES: &str = "(no frames)";
 
+mod tasks;
+
+use self::tasks::TasksView;
+
 const HELP: &[Help] = &[
     Help {
         keys: "j/k",
@@ -67,6 +76,25 @@ const HELP: &[Help] = &[
     Help {
         keys: "Enter",
         action: "select thread",
+    },
+    Help {
+        keys: "a",
+        action: "async tasks",
+    },
+];
+
+const TASKS_HELP: &[Help] = &[
+    Help {
+        keys: "j/k",
+        action: "move",
+    },
+    Help {
+        keys: "Enter",
+        action: "inspect task",
+    },
+    Help {
+        keys: "a",
+        action: "threads",
     },
 ];
 
@@ -89,6 +117,10 @@ pub struct ThreadsPane
     asked: RefCell<HashSet<ThreadId>>,
     /// The stop and thread the cursor was last placed on. A new one re-places the cursor.
     followed: Cell<Option<(u64, Option<ThreadId>)>>,
+    /// Whether the pane shows the Async Tasks view (`a`).
+    showing_tasks: Cell<bool>,
+    /// The Async Tasks view.
+    tasks: TasksView,
 }
 
 impl ThreadsPane
@@ -147,10 +179,14 @@ impl ThreadsPane
         self.cursor.set(next.min(model.threads.len().saturating_sub(1)));
     }
 
-    /// `Enter` on row `row`: select its thread when it is not selected already.
+    /// `Enter` on row `row`: select its thread when it is not selected already. On the
+    /// selected thread while an async task is inspected, show the thread again.
     fn select(model: &Model, row: usize) -> Vec<Cmd>
     {
         let thread = model.threads.get(row).copied();
+        if model.task.is_some() && model.run == RunState::Stopped && thread.is_some() && thread == model.selected_thread {
+            return vec![Cmd::SelectFrame(model.selected_frame)];
+        }
         let select = thread.filter(|thread| model.run == RunState::Stopped && model.selected_thread != Some(*thread));
         select.map(Cmd::SelectThread).into_iter().collect()
     }
@@ -158,6 +194,9 @@ impl ThreadsPane
     /// The reads for the rows on screen that this stop has not asked for.
     fn requests(&self, model: &Model) -> Vec<Cmd>
     {
+        if self.showing_tasks.get() {
+            return self.tasks.requests(model);
+        }
         if model.run != RunState::Stopped || model.stop_generation != self.generation.get() {
             return Vec::new();
         }
@@ -185,6 +224,63 @@ impl ThreadsPane
     }
 }
 
+impl ThreadsPane
+{
+    /// Draw the Async Tasks view.
+    fn render_tasks(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
+    {
+        if let Some(text) = self.tasks.placeholder(view.model) {
+            Paragraph::new(Line::styled(text, view.style(Role::Dim)))
+                .wrap(Wrap { trim: true })
+                .render(area, buf);
+            return;
+        }
+        self.tasks.clamp();
+        let height = usize::from(area.height).max(1);
+        self.height.set(Some(height));
+        let top = top_for(&self.tasks.top, self.tasks.cursor.get(), height, self.tasks.len());
+        let mut lines = self.tasks.lines(view, top, height, usize::from(area.width));
+        lines.resize(height, Line::default());
+        Paragraph::new(lines).render(area, buf);
+    }
+
+    /// A key in the Async Tasks view.
+    fn tasks_key(&self, key: KeyEvent, model: &Model) -> KeyOutcome
+    {
+        self.tasks.clamp();
+        let last = self.tasks.len().saturating_sub(1);
+        let page = self.height.get().unwrap_or(1).max(1);
+        let cursor = self.tasks.cursor.get();
+        let next = match key.code {
+            KeyCode::Up | KeyCode::Char('k') => cursor.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => cursor + 1,
+            KeyCode::PageUp => cursor.saturating_sub(page),
+            KeyCode::PageDown => cursor.saturating_add(page),
+            KeyCode::Home | KeyCode::Char('g') => 0,
+            KeyCode::End | KeyCode::Char('G') => last,
+            KeyCode::Enter => return KeyOutcome::Handled(self.tasks.select(model, cursor)),
+            _ => return KeyOutcome::Ignored,
+        };
+        self.tasks.cursor.set(next.min(last));
+        KeyOutcome::Handled(self.requests(model))
+    }
+}
+
+/// The first row on screen for `height` of `rows` rows, moved from `top` as little as
+/// possible so `cursor` is on screen; kept in `top`.
+fn top_for(top: &Cell<usize>, cursor: usize, height: usize, rows: usize) -> usize
+{
+    let height = height.max(1);
+    let mut first = top.get().min(rows.saturating_sub(height));
+    if cursor < first {
+        first = cursor;
+    } else if cursor >= first + height {
+        first = cursor + 1 - height;
+    }
+    top.set(first);
+    first
+}
+
 impl Pane for ThreadsPane
 {
     fn id(&self) -> PaneId
@@ -195,6 +291,10 @@ impl Pane for ThreadsPane
     fn render(&self, view: &View<'_>, area: Rect, buf: &mut Buffer)
     {
         let model = view.model;
+        if self.showing_tasks.get() {
+            self.render_tasks(view, area, buf);
+            return;
+        }
         if let Some(text) = placeholder(model) {
             Paragraph::new(Line::styled(text, view.style(Role::Dim)))
                 .wrap(Wrap { trim: true })
@@ -248,6 +348,13 @@ impl Pane for ThreadsPane
         {
             return KeyOutcome::Ignored;
         }
+        if key.code == KeyCode::Char('a') {
+            self.showing_tasks.set(!self.showing_tasks.get());
+            return KeyOutcome::Handled(self.requests(model));
+        }
+        if self.showing_tasks.get() {
+            return self.tasks_key(key, model);
+        }
         self.sync(model);
         self.clamp(model);
         let last = model.threads.len().saturating_sub(1);
@@ -268,7 +375,7 @@ impl Pane for ThreadsPane
 
     fn help(&self) -> &'static [Help]
     {
-        HELP
+        if self.showing_tasks.get() { TASKS_HELP } else { HELP }
     }
 
     fn searchable(&self) -> Option<&dyn Searchable>
@@ -286,6 +393,7 @@ impl Pane for ThreadsPane
         match update {
             Update::Stopped(snapshot) => {
                 // Selecting a thread sends a snapshot of the same stop: the reads still hold.
+                self.tasks.stopped(snapshot.stop_generation);
                 if snapshot.stop_generation != self.generation.get() {
                     self.generation.set(snapshot.stop_generation);
                     self.frames.borrow_mut().clear();
@@ -298,6 +406,7 @@ impl Pane for ThreadsPane
                 self.followed.set(None);
                 true
             }
+            Update::AsyncTasks { .. } => self.tasks.engine(update),
             Update::ThreadFrames { stop_generation, frames } => {
                 if *stop_generation != self.generation.get() {
                     return false;
@@ -329,6 +438,14 @@ impl Pane for ThreadsPane
         if !matches!(model.run, RunState::Stopped | RunState::Exited) {
             return KeyOutcome::Handled(Vec::new());
         }
+        if self.showing_tasks.get() {
+            let row = self.tasks.top.get() + usize::from(at.y);
+            if row >= self.tasks.len() {
+                return KeyOutcome::Handled(Vec::new());
+            }
+            self.tasks.cursor.set(row);
+            return KeyOutcome::Handled(self.tasks.select(model, row));
+        }
         self.sync(model);
         let row = self.top.get() + usize::from(at.y);
         if row >= model.threads.len() {
@@ -340,6 +457,9 @@ impl Pane for ThreadsPane
 
     fn detail(&self, view: &View<'_>) -> Option<String>
     {
+        if self.showing_tasks.get() {
+            return Some(self.tasks.detail());
+        }
         match view.model.run {
             RunState::Stopped | RunState::Exited => Some(view.model.threads.len().to_string()),
             RunState::Starting | RunState::Running => None,
@@ -573,6 +693,9 @@ impl Searchable for ThreadsPane
     /// Each thread's index, id, name, top function and source location, once read.
     fn search_rows(&self, model: &Model) -> Vec<String>
     {
+        if self.showing_tasks.get() {
+            return self.tasks.search_rows();
+        }
         if placeholder(model).is_some() {
             return Vec::new();
         }
@@ -604,12 +727,19 @@ impl Searchable for ThreadsPane
 
     fn search_origin(&self, model: &Model) -> Option<usize>
     {
+        if self.showing_tasks.get() {
+            return Some(self.tasks.cursor.get());
+        }
         self.sync(model);
         Some(self.cursor.get())
     }
 
     fn reveal(&mut self, row: usize, model: &Model)
     {
+        if self.showing_tasks.get() {
+            self.tasks.cursor.set(row.min(self.tasks.len().saturating_sub(1)));
+            return;
+        }
         self.sync(model);
         self.move_to(model, row);
     }

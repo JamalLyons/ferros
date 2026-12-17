@@ -20,7 +20,8 @@ impl AppState
         vec![Cmd::SetBreakOnPanic(!self.model.break_on_panic)]
     }
 
-    /// `u` (caller, `+1`) or `d` (callee, `-1`): select that frame of the stopped thread.
+    /// `u` (caller, `+1`) or `d` (callee, `-1`): select that frame of the stopped thread, or
+    /// of the inspected async task's await chain.
     ///
     /// The index changes when the driver's [`Update::Frame`]
     /// arrives, so Source and Variables move with the stack. A step's stop selects the
@@ -29,6 +30,13 @@ impl AppState
     {
         if self.model.run != RunState::Stopped {
             return Vec::new();
+        }
+        // An inspected async task: move along its await chain instead.
+        if let Some(task) = &self.model.task {
+            return match task.frame.checked_add_signed(delta) {
+                Some(next) if next < task.frames.len() => vec![Cmd::SelectAsyncFrame(next)],
+                _ => Vec::new(),
+            };
         }
         let Some(next) = self.model.selected_frame.checked_add_signed(delta) else {
             return Vec::new();

@@ -106,6 +106,9 @@ pub(super) fn label(update: &Update) -> &'static str
         Update::Memory { .. } => "memory",
         Update::Disassembly { .. } => "disassembly",
         Update::MemoryAddress { .. } => "memory-address",
+        Update::AsyncTasks { .. } => "async-tasks",
+        Update::TaskSelected { .. } => "task-selected",
+        Update::AsyncFrame { .. } => "async-frame",
     }
 }
 

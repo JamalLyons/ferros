@@ -31,7 +31,9 @@ use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
 };
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
-use ferros_core::{DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication};
+use ferros_core::{
+    AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication,
+};
 
 #[cfg(doc)]
 use crate::{Controller, OUTPUT_DRAIN_TIMEOUT, OUTPUT_EVENT_OVERHEAD, Requester};
@@ -815,6 +817,17 @@ pub enum Request
         /// The path.
         path: Path,
     },
+    /// The live tasks of the program's async runtime ([`Session::async_tasks`], cached
+    /// for the stop). No supported runtime linked is an empty list with a diagnostic, not
+    /// an error. Answered with [`Response::AsyncTasks`].
+    AsyncTasks,
+    /// The logical async call chain of the task with this id ([`Session::async_backtrace`],
+    /// cached for the stop), innermost first. Answered with [`Response::AsyncFrames`].
+    AsyncBacktrace(u64),
+    /// The live locals, upvars and awaited future of an async frame from the current stop
+    /// ([`Session::async_frame_variables`]), as value-tree nodes. Answered with
+    /// [`Response::AsyncFrameVariables`].
+    AsyncFrameVariables(AsyncFrame),
     /// Serve an inspection read ([`ReadRequest`]) and stamp its answer with the stop it
     /// was served in. Answered with [`Response::Stamped`].
     Stamped(ReadRequest),
@@ -822,8 +835,9 @@ pub enum Request
     /// [`ControllerOptions::format`]. Answered as `request` is. Only a request that
     /// renders values may be wrapped: [`Request::Locals`], [`Request::Globals`],
     /// [`Request::Evaluate`], [`Request::FrameNodes`], [`Request::StaticNodes`],
-    /// [`Request::EvaluateNode`], or a [`Request::Stamped`] of one of the last three;
-    /// any other is refused with [`DebuggerError::InvalidArgument`].
+    /// [`Request::EvaluateNode`], [`Request::AsyncFrameVariables`], or a
+    /// [`Request::Stamped`] of one of the last four; any other is refused with
+    /// [`DebuggerError::InvalidArgument`].
     WithFormat
     {
         /// The limits for this request.
@@ -908,6 +922,17 @@ pub enum ReadRequest
         /// The path.
         path: Path,
     },
+    /// The live tasks of the program's async runtime ([`Session::async_tasks`], cached
+    /// for the stop). No supported runtime linked is an empty list with a diagnostic, not
+    /// an error. Answered with [`Response::AsyncTasks`].
+    AsyncTasks,
+    /// The logical async call chain of the task with this id ([`Session::async_backtrace`],
+    /// cached for the stop), innermost first. Answered with [`Response::AsyncFrames`].
+    AsyncBacktrace(u64),
+    /// The live locals, upvars and awaited future of an async frame from the current stop
+    /// ([`Session::async_frame_variables`]), as value-tree nodes. Answered with
+    /// [`Response::AsyncFrameVariables`].
+    AsyncFrameVariables(AsyncFrame),
 }
 
 /// A read's answer and the stop it was served in.
@@ -1069,6 +1094,12 @@ pub enum Response
     },
     /// The node a path evaluated to.
     NodeEvaluation(NodeEvaluation),
+    /// The tasks of the program's async runtime.
+    AsyncTasks(AsyncTasks),
+    /// A task's logical async call chain, innermost first.
+    AsyncFrames(Vec<AsyncFrame>),
+    /// An async frame's variables.
+    AsyncFrameVariables(AsyncFrameVariables),
     /// The answer to the read of a [`Request::Stamped`], and the stop it was served in.
     Stamped(Stamped<Box<Response>>),
     /// The request was carried out.

@@ -1,12 +1,17 @@
 //! Live stable Tokio 1.x tasks are discovered from target memory and DWARF (issue #1077):
 //! each task's id, state, polling thread and root future on multi-thread and
 //! current-thread runtimes and a `LocalSet`, parked tasks with their logical async call chains, and a
-//! program without Tokio reports no runtime instead of an error.
+//! program without Tokio reports no runtime instead of an error. Tasks and task
+//! backtraces are cached for a stop and dropped when target memory is written, and a
+//! `Controller` serves them (issue #1078).
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
 
-use ferros_core::{AsyncTask, AsyncTaskState, CoroutineState, StopEvent, ThreadId};
+use ferros_controller::{Controller, ControllerEvent, ControllerOptions, ResumeMode, Target};
+use ferros_core::{
+    AsyncTask, AsyncTaskState, CoroutineState, DebuggerError, FormatOptions, LaunchSpec, StopEvent, ThreadId,
+};
 use ferros_tests::fixture::Fixture;
 use ferros_tests::{fixture, harness};
 
@@ -85,7 +90,7 @@ fn assert_tasks(args: &'static [&'static str], pending_state: Option<AsyncTaskSt
         let outer_line = fixture.marker_line("outer_await");
         for task in parked {
             assert_eq!((task.state, task.thread), (AsyncTaskState::Idle, None), "{summary:?}");
-            let frames = d.async_task_frames(task).expect("the parked task's async frames");
+            let frames = d.async_backtrace(task.id).expect("the parked task's async frames");
             let chain: Vec<_> = frames
                 .iter()
                 .map(|frame| {
@@ -109,7 +114,7 @@ fn assert_tasks(args: &'static [&'static str], pending_state: Option<AsyncTaskSt
         }
 
         // The running task's chain is its own coroutine, inside `task_running`'s call.
-        let frames = d.async_task_frames(running).expect("the running task's async frames");
+        let frames = d.async_backtrace(running.id).expect("the running task's async frames");
         let functions: Vec<_> = frames.iter().map(|frame| frame.function.as_str()).collect();
         assert_eq!(functions, [format!("{FIXTURE}::running_task")], "{frames:?}");
     });
@@ -152,5 +157,105 @@ fn program_without_tokio_reports_no_runtime()
         assert_eq!((found.runtime, found.tasks.len()), (None, 0), "{found:?}");
         let diagnostic = found.diagnostic.expect("a reason");
         assert!(diagnostic.contains("no supported async runtime"), "{diagnostic}");
+    });
+}
+
+/// The first task running `parked_outer`.
+fn parked_task(tasks: &[AsyncTask]) -> &AsyncTask
+{
+    tasks_running(tasks, "parked_outer").first().copied().expect("a parked task")
+}
+
+#[test]
+fn async_backtrace_is_cached_until_memory_is_written()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_tokio");
+        let (mut d, _) = stop_in_running_task(t, &fixture, &["current"]);
+        let tasks = d.async_tasks().expect("async tasks");
+        assert_eq!(d.async_tasks().expect("cached tasks"), tasks);
+        let task = parked_task(&tasks.tasks).clone();
+
+        let frames = d.async_backtrace(task.id).expect("backtrace");
+        assert_eq!(frames.len(), 2, "{frames:?}");
+        assert_eq!(d.async_backtrace(task.id).expect("cached backtrace"), frames);
+        let leaf = d
+            .async_frame_variables(&frames[0], FormatOptions::default())
+            .expect("the leaf's variables");
+        assert!(!(leaf.locals.is_empty() && leaf.upvars.is_empty()), "{leaf:?}");
+
+        // Writing the bytes back changes nothing in the program, but ends the frames'
+        // handles and the cache: the next backtrace is read again, with live handles.
+        let root = task.future.as_ref().expect("the parked task's future").address;
+        let bytes = d.read_memory(root, 8).expect("read the root future");
+        d.write_memory(root, &bytes).expect("write it back");
+        assert!(matches!(
+            d.async_frame_variables(&frames[0], FormatOptions::default()),
+            Err(DebuggerError::StaleHandle)
+        ));
+        let again = d.async_backtrace(task.id).expect("backtrace after the write");
+        assert_ne!(again, frames, "the backtrace was served from before the write");
+        d.async_frame_variables(&again[0], FormatOptions::default())
+            .expect("the re-read leaf's variables");
+
+        let error = d.async_backtrace(u64::MAX).expect_err("no such task");
+        assert!(matches!(error, DebuggerError::InvalidArgument(_)), "{error}");
+    });
+}
+
+#[test]
+fn controller_serves_async_tasks_and_backtraces()
+{
+    harness::run(|_| {
+        let fixture = fixture!("async_tokio");
+        let controller =
+            Controller::spawn(ferros_macos::new_session().expect("session"), ControllerOptions::default()).expect("spawn");
+        controller
+            .start(Target::Launch(LaunchSpec::new(fixture.path()).arg("current")))
+            .expect("launch");
+        controller
+            .set_breakpoint(fixture.marker_location("task_running"))
+            .expect("break in the running task");
+        controller.resume(ResumeMode::Continue).expect("resume");
+        loop {
+            match controller
+                .next_event(Some(Duration::from_secs(10)))
+                .expect("alive")
+                .expect("event")
+            {
+                ControllerEvent::Stopped(_) => break,
+                ControllerEvent::Exited(event) => panic!("exited before the marker: {event:?}"),
+                _ => {}
+            }
+        }
+        let generation = controller.status().expect("status").stop_generation;
+
+        let tasks = controller.async_tasks_stamped().expect("async tasks");
+        assert_eq!(tasks.stop_generation, generation);
+        assert_eq!(tasks.value.runtime, Some("tokio"), "{:?}", tasks.value);
+        assert_eq!(tasks.value.tasks.len(), 5, "{:?}", tasks.value);
+        let task = parked_task(&tasks.value.tasks);
+
+        let frames = controller.async_backtrace_stamped(task.id).expect("backtrace");
+        assert_eq!(frames.stop_generation, generation);
+        let functions: Vec<_> = frames.value.iter().map(|frame| frame.function.as_str()).collect();
+        assert_eq!(
+            functions,
+            [format!("{FIXTURE}::parked_leaf"), format!("{FIXTURE}::parked_outer")],
+            "{frames:?}"
+        );
+        let leaf = controller
+            .async_frame_variables(frames.value[0].clone())
+            .expect("the leaf's variables");
+        let names: Vec<_> = leaf
+            .upvars
+            .iter()
+            .chain(&leaf.locals)
+            .map(|node| node.name.as_str())
+            .collect();
+        assert!(names.contains(&"index"), "{names:?}");
+
+        let error = controller.async_backtrace(u64::MAX).expect_err("no such task");
+        assert!(matches!(error, DebuggerError::InvalidArgument(_)), "{error}");
     });
 }

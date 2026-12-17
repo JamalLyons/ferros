@@ -467,19 +467,16 @@ impl Worker
             Request::Globals(filter) => inspect::globals(&mut self.session, filter.as_deref(), format).map(Response::Values),
             Request::Evaluate(path) => inspect::evaluate(&mut self.session, &path, format).map(Response::Evaluation),
             Request::StopDetails(event) => Ok(Response::StopDetails(inspect::stop_details(&mut self.session, &event))),
-            Request::StackTrace { thread, limit } => self.serve_read(format, ReadRequest::StackTrace { thread, limit }),
-            Request::ThreadRegisters(thread) => self.serve_read(format, ReadRequest::ThreadRegisters(thread)),
-            Request::FrameRegisters { thread, index } => {
-                self.serve_read(format, ReadRequest::FrameRegisters { thread, index })
-            }
-            Request::FrameNodes { thread, index } => self.serve_read(format, ReadRequest::FrameNodes { thread, index }),
-            Request::StaticNodes { start, count } => self.serve_read(format, ReadRequest::StaticNodes { start, count }),
-            Request::ExpandValue { handle, start, count } => {
-                self.serve_read(format, ReadRequest::ExpandValue { handle, start, count })
-            }
-            Request::EvaluateNode { thread, index, path } => {
-                self.serve_read(format, ReadRequest::EvaluateNode { thread, index, path })
-            }
+            read @ (Request::StackTrace { .. }
+            | Request::ThreadRegisters(_)
+            | Request::FrameRegisters { .. }
+            | Request::FrameNodes { .. }
+            | Request::StaticNodes { .. }
+            | Request::ExpandValue { .. }
+            | Request::EvaluateNode { .. }
+            | Request::AsyncTasks
+            | Request::AsyncBacktrace(_)
+            | Request::AsyncFrameVariables(_)) => self.serve_read(format, as_read(read)),
             Request::Stamped(read) => {
                 // A read never waits, so the generation after it is the one it saw.
                 let response = self.serve_read(format, read)?;
@@ -567,6 +564,12 @@ impl Worker
             ReadRequest::EvaluateNode { thread, index, path } => {
                 inspect::evaluate_node(&mut self.session, thread, index, &path, format).map(Response::NodeEvaluation)
             }
+            ReadRequest::AsyncTasks => self.session.async_tasks().map(Response::AsyncTasks),
+            ReadRequest::AsyncBacktrace(task) => self.session.async_backtrace(task).map(Response::AsyncFrames),
+            ReadRequest::AsyncFrameVariables(frame) => self
+                .session
+                .async_frame_variables(&frame, format)
+                .map(Response::AsyncFrameVariables),
         }
     }
 
@@ -902,6 +905,24 @@ fn is_step(mode: ResumeMode) -> bool
 }
 
 /// Whether `request` renders values, so [`Request::WithFormat`] may wrap it.
+/// The [`ReadRequest`] a plain inspection read stands for, served unstamped.
+fn as_read(request: Request) -> ReadRequest
+{
+    match request {
+        Request::StackTrace { thread, limit } => ReadRequest::StackTrace { thread, limit },
+        Request::ThreadRegisters(thread) => ReadRequest::ThreadRegisters(thread),
+        Request::FrameRegisters { thread, index } => ReadRequest::FrameRegisters { thread, index },
+        Request::FrameNodes { thread, index } => ReadRequest::FrameNodes { thread, index },
+        Request::StaticNodes { start, count } => ReadRequest::StaticNodes { start, count },
+        Request::ExpandValue { handle, start, count } => ReadRequest::ExpandValue { handle, start, count },
+        Request::EvaluateNode { thread, index, path } => ReadRequest::EvaluateNode { thread, index, path },
+        Request::AsyncTasks => ReadRequest::AsyncTasks,
+        Request::AsyncBacktrace(task) => ReadRequest::AsyncBacktrace(task),
+        Request::AsyncFrameVariables(frame) => ReadRequest::AsyncFrameVariables(frame),
+        other => unreachable!("not an inspection read: {other:?}"),
+    }
+}
+
 fn renders_values(request: &Request) -> bool
 {
     matches!(
@@ -912,8 +933,12 @@ fn renders_values(request: &Request) -> bool
             | Request::FrameNodes { .. }
             | Request::StaticNodes { .. }
             | Request::EvaluateNode { .. }
+            | Request::AsyncFrameVariables(_)
             | Request::Stamped(
-                ReadRequest::FrameNodes { .. } | ReadRequest::StaticNodes { .. } | ReadRequest::EvaluateNode { .. },
+                ReadRequest::FrameNodes { .. }
+                    | ReadRequest::StaticNodes { .. }
+                    | ReadRequest::EvaluateNode { .. }
+                    | ReadRequest::AsyncFrameVariables(_),
             )
     )
 }

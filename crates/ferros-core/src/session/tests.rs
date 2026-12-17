@@ -113,3 +113,6 @@ mod process_control;
 
 #[path = "tests/frames.rs"]
 mod frames;
+
+#[path = "tests/async_tasks.rs"]
+mod async_tasks;

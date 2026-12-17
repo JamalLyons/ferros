@@ -5,7 +5,7 @@
 //!
 //! In source order:
 //!
-//! - `---- CLI arguments ----`: `Cli`, `Commands`, `RpcTarget`, `TuiOptions`, `Streams`, `Script`.
+//! - `---- CLI arguments ----`: `AFTER_HELP`, `Cli`, `Commands`, `RpcTarget`, `TuiOptions`, `Streams`, `Script`.
 //! - `---- Entry point and dispatch ----`: `choose_ui`, `main`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
 //! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resign_program`, `start_logging`.
 //! - `---- Subcommand runners ----`: `run_tui_command`, `run_tui_launcher`, `start_launcher_choice`, `run_dap`, `print_log_directory`, `start_error_hint`.
@@ -46,11 +46,16 @@ use crate::rpc::wire::Framing;
 
 // ---- CLI arguments ----
 
+/// Footer of `ferros --help`: where to ask questions and report bugs.
+const AFTER_HELP: &str =
+    "Community: https://discord.gg/THJnqmUSuC\nBug reports: https://github.com/JamalLyons/ferros/issues";
+
 /// A Rust debugger for macOS arm64.
 #[derive(Parser, Debug)]
 #[command(name = "ferros")]
 #[command(version)]
 #[command(about = "A Rust debugger for macOS arm64", long_about = None)]
+#[command(after_help = AFTER_HELP)]
 struct Cli
 {
     /// Set the log level (error, warn, info, debug, trace) or `RUST_LOG`-style

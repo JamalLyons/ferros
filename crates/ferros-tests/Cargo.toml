@@ -39,6 +39,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # TIOCSCTTY) behind a safe API, since this crate forbids `unsafe`; vt100 turns the output
 # into a screen grid; regex matches its rows. Test-only like everything in this crate.
 portable-pty = "0.9.0"
+# The `async_tokio` fixture runs real Tokio runtimes for async task discovery (#1077). Only
+# fixtures use it; ferros-core reads Tokio's layout from DWARF and has no Tokio dependency.
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "sync"] }
 vt100 = "0.18.1"
 regex = "1.12.2"
 
@@ -223,6 +226,11 @@ test = false
 [[bin]]
 name = "ferros-fixture-async_futures"
 path = "fixtures/async_futures/main.rs"
+test = false
+
+[[bin]]
+name = "ferros-fixture-async_tokio"
+path = "fixtures/async_tokio/main.rs"
 test = false
 
 [[bin]]

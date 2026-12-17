@@ -1,0 +1,133 @@
+//! Live Tokio tasks for the async task discovery test (#1077).
+//!
+//! Runs a multi-thread runtime (two workers), a current-thread runtime when the first
+//! argument is `current`, or a `LocalSet` on a current-thread runtime that spawns every
+//! task with `spawn_local` when it is `local`. Before the marker, `PARKED` tasks are each suspended in a
+//! two-deep chain (`parked_outer` awaits `parked_leaf`, which awaits a oneshot that never
+//! fires), `pending_forever` has been spawned from the running task but not polled yet on
+//! the current-thread runtime, and `running_task` stops at `task_running` on the thread
+//! that polls it.
+
+use std::future::Future;
+use std::hint::black_box;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll};
+
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+/// How many parked tasks the program spawns.
+const PARKED: u32 = 3;
+
+/// Whether tasks are spawned on the `LocalSet` instead of the runtime.
+static LOCAL: AtomicBool = AtomicBool::new(false);
+
+/// Spawn `future` on the `LocalSet` or the runtime.
+fn spawn<F>(future: F) -> JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    if LOCAL.load(Ordering::Relaxed) {
+        tokio::task::spawn_local(future)
+    } else {
+        tokio::spawn(future)
+    }
+}
+
+/// Pending forever, and never wakes its task.
+struct Never;
+
+impl Future for Never
+{
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()>
+    {
+        Poll::Pending
+    }
+}
+
+#[inline(never)]
+async fn parked_leaf(index: u32, wake: oneshot::Receiver<u32>) -> u32
+{
+    let scaled = index * 10;
+    let woken = wake.await.unwrap_or(0); // BREAK: leaf_await
+    scaled + woken
+}
+
+#[inline(never)]
+async fn parked_outer(index: u32, ready: mpsc::UnboundedSender<u32>, wake: oneshot::Receiver<u32>) -> u32
+{
+    let _ = ready.send(index);
+    let value = parked_leaf(index, wake).await; // BREAK: outer_await
+    value + 1
+}
+
+#[inline(never)]
+async fn pending_forever()
+{
+    Never.await;
+}
+
+#[inline(never)]
+fn task_running(tag: u32) -> u32
+{
+    black_box(tag) // BREAK: task_running
+}
+
+#[inline(never)]
+#[expect(clippy::unused_async, reason = "a task's root future: the test reads its coroutine")]
+async fn running_task(tag: u32) -> u32
+{
+    // Spawned, not polled: on a current-thread runtime nothing else polls it until this
+    // task yields, so it is still scheduled at the marker.
+    let pending = spawn(pending_forever());
+    let seen = task_running(tag);
+    pending.abort();
+    seen
+}
+
+async fn run()
+{
+    let (ready, mut started) = mpsc::unbounded_channel();
+    let mut wakers = Vec::new();
+    let mut parked = Vec::new();
+    for index in 0..PARKED {
+        let (wake, wait) = oneshot::channel();
+        wakers.push(wake);
+        parked.push(spawn(parked_outer(index, ready.clone(), wait)));
+    }
+    // Every parked task has run up to its `.await` before the running task starts.
+    for _ in 0..PARKED {
+        started.recv().await;
+    }
+    // Let each parked task reach its oneshot after sending.
+    tokio::task::yield_now().await;
+    let seen = spawn(running_task(7)).await.unwrap_or(0);
+    for (index, wake) in (0..).zip(wakers) {
+        let _ = wake.send(index);
+    }
+    let mut total = seen;
+    for task in parked {
+        total += task.await.unwrap_or(0);
+    }
+    black_box(total);
+}
+
+fn main()
+{
+    let mode = std::env::args().nth(1);
+    let runtime = match mode.as_deref() {
+        Some("current" | "local") => tokio::runtime::Builder::new_current_thread().build(),
+        _ => tokio::runtime::Builder::new_multi_thread().worker_threads(2).build(),
+    }
+    .expect("runtime");
+    if mode.as_deref() == Some("local") {
+        LOCAL.store(true, Ordering::Relaxed);
+        tokio::task::LocalSet::new().block_on(&runtime, run());
+    } else {
+        runtime.block_on(run());
+    }
+}

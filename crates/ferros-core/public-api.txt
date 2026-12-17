@@ -88,6 +88,42 @@ pub fn ferros_core::arch::Arm64::strip_pointer_auth(&self, ferros_core::Address)
 pub fn ferros_core::arch::Arm64::trap_instruction(&self) -> &'static [u8]
 pub fn ferros_core::arch::Arm64::undefined_return_address(&self) -> ferros_core::arch::UndefinedReturnAddress
 pub fn ferros_core::arch::for_architecture(ferros_core::Architecture) -> ferros_core::BackendResult<&'static dyn ferros_core::arch::Arch>
+pub mod ferros_core::async_rt
+#[non_exhaustive] pub enum ferros_core::async_rt::AsyncTaskState
+pub ferros_core::async_rt::AsyncTaskState::Complete
+pub ferros_core::async_rt::AsyncTaskState::Idle
+pub ferros_core::async_rt::AsyncTaskState::Running
+pub ferros_core::async_rt::AsyncTaskState::Scheduled
+impl core::fmt::Display for ferros_core::async_rt::AsyncTaskState
+pub fn ferros_core::async_rt::AsyncTaskState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct ferros_core::async_rt::AsyncTask
+pub ferros_core::async_rt::AsyncTask::address: ferros_core::Address
+pub ferros_core::async_rt::AsyncTask::future: core::option::Option<ferros_core::async_rt::TaskFuture>
+pub ferros_core::async_rt::AsyncTask::id: u64
+pub ferros_core::async_rt::AsyncTask::state: ferros_core::async_rt::AsyncTaskState
+pub ferros_core::async_rt::AsyncTask::thread: core::option::Option<ferros_core::ThreadId>
+#[non_exhaustive] pub struct ferros_core::async_rt::AsyncTasks
+pub ferros_core::async_rt::AsyncTasks::diagnostic: core::option::Option<alloc::string::String>
+pub ferros_core::async_rt::AsyncTasks::runtime: core::option::Option<&'static str>
+pub ferros_core::async_rt::AsyncTasks::tasks: alloc::vec::Vec<ferros_core::async_rt::AsyncTask>
+#[non_exhaustive] pub struct ferros_core::async_rt::TaskFuture
+pub ferros_core::async_rt::TaskFuture::address: ferros_core::Address
+pub ferros_core::async_rt::TaskFuture::function: alloc::string::String
+pub ferros_core::async_rt::TaskFuture::type_name: alloc::string::String
+pub struct ferros_core::async_rt::TaskTarget<'a>
+impl core::fmt::Debug for ferros_core::async_rt::TaskTarget<'_>
+pub fn ferros_core::async_rt::TaskTarget<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ferros_core::async_rt::Tokio
+impl ferros_core::async_rt::AsyncRuntime for ferros_core::async_rt::Tokio
+pub fn ferros_core::async_rt::Tokio::discover(&self, &mut ferros_core::async_rt::TaskTarget<'_>) -> core::option::Option<ferros_core::async_rt::AsyncTasks>
+pub fn ferros_core::async_rt::Tokio::name(&self) -> &'static str
+pub static ferros_core::async_rt::RUNTIMES: [&(dyn ferros_core::async_rt::AsyncRuntime + core::marker::Sync); 1]
+pub trait ferros_core::async_rt::AsyncRuntime: core::fmt::Debug
+pub fn ferros_core::async_rt::AsyncRuntime::discover(&self, &mut ferros_core::async_rt::TaskTarget<'_>) -> core::option::Option<ferros_core::async_rt::AsyncTasks>
+pub fn ferros_core::async_rt::AsyncRuntime::name(&self) -> &'static str
+impl ferros_core::async_rt::AsyncRuntime for ferros_core::async_rt::Tokio
+pub fn ferros_core::async_rt::Tokio::discover(&self, &mut ferros_core::async_rt::TaskTarget<'_>) -> core::option::Option<ferros_core::async_rt::AsyncTasks>
+pub fn ferros_core::async_rt::Tokio::name(&self) -> &'static str
 pub mod ferros_core::backend
 pub mod ferros_core::backend::mock
 pub enum ferros_core::backend::mock::MockCall
@@ -1815,6 +1851,9 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::async_frame_variables(&mut self, &ferros_core::AsyncFrame, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::AsyncFrameVariables>
 pub fn ferros_core::session::Session::async_frames(&mut self, &ferros_core::Variable) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::async_task_frames(&mut self, &ferros_core::async_rt::AsyncTask) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
+pub fn ferros_core::session::Session::async_tasks(&mut self) -> ferros_core::error::Result<ferros_core::async_rt::AsyncTasks>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::attach(&mut self, ferros_core::ProcessId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::detach(&mut self) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::detach_with(&mut self, ferros_core::DetachMode) -> ferros_core::error::Result<()>
@@ -2829,6 +2868,13 @@ impl core::convert::From<ferros_core::Architecture> for ferros_core::backend::re
 pub fn ferros_core::backend::record::TraceArchitecture::from(ferros_core::Architecture) -> Self
 impl core::fmt::Display for ferros_core::Architecture
 pub fn ferros_core::Architecture::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ferros_core::AsyncTaskState
+pub ferros_core::AsyncTaskState::Complete
+pub ferros_core::AsyncTaskState::Idle
+pub ferros_core::AsyncTaskState::Running
+pub ferros_core::AsyncTaskState::Scheduled
+impl core::fmt::Display for ferros_core::async_rt::AsyncTaskState
+pub fn ferros_core::async_rt::AsyncTaskState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum ferros_core::BackendError
 pub ferros_core::BackendError::DetachCleanup(alloc::string::String)
 pub ferros_core::BackendError::InvalidState(alloc::string::String)
@@ -3168,6 +3214,16 @@ pub const fn ferros_core::AsyncFrame::suspend_index(&self) -> core::option::Opti
 pub ferros_core::AsyncFrameVariables::awaitee: core::option::Option<ferros_core::ValueNode>
 pub ferros_core::AsyncFrameVariables::locals: alloc::vec::Vec<ferros_core::ValueNode>
 pub ferros_core::AsyncFrameVariables::upvars: alloc::vec::Vec<ferros_core::ValueNode>
+#[non_exhaustive] pub struct ferros_core::AsyncTask
+pub ferros_core::AsyncTask::address: ferros_core::Address
+pub ferros_core::AsyncTask::future: core::option::Option<ferros_core::async_rt::TaskFuture>
+pub ferros_core::AsyncTask::id: u64
+pub ferros_core::AsyncTask::state: ferros_core::async_rt::AsyncTaskState
+pub ferros_core::AsyncTask::thread: core::option::Option<ferros_core::ThreadId>
+#[non_exhaustive] pub struct ferros_core::AsyncTasks
+pub ferros_core::AsyncTasks::diagnostic: core::option::Option<alloc::string::String>
+pub ferros_core::AsyncTasks::runtime: core::option::Option<&'static str>
+pub ferros_core::AsyncTasks::tasks: alloc::vec::Vec<ferros_core::async_rt::AsyncTask>
 pub struct ferros_core::BreakpointHit
 pub ferros_core::BreakpointHit::condition_error: core::option::Option<alloc::string::String>
 pub ferros_core::BreakpointHit::id: ferros_core::LogicalBreakpointId
@@ -3533,6 +3589,9 @@ impl ferros_core::session::Session
 pub fn ferros_core::session::Session::async_frame_variables(&mut self, &ferros_core::AsyncFrame, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::AsyncFrameVariables>
 pub fn ferros_core::session::Session::async_frames(&mut self, &ferros_core::Variable) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::async_task_frames(&mut self, &ferros_core::async_rt::AsyncTask) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
+pub fn ferros_core::session::Session::async_tasks(&mut self) -> ferros_core::error::Result<ferros_core::async_rt::AsyncTasks>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::attach(&mut self, ferros_core::ProcessId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::detach(&mut self) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::detach_with(&mut self, ferros_core::DetachMode) -> ferros_core::error::Result<()>
@@ -3714,6 +3773,10 @@ pub ferros_core::TargetInfo::path: alloc::string::String
 pub ferros_core::TargetInfo::signature: core::option::Option<alloc::string::String>
 impl ferros_core::report::TargetInfo
 pub fn ferros_core::report::TargetInfo::unknown(impl core::convert::Into<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ferros_core::TaskFuture
+pub ferros_core::TaskFuture::address: ferros_core::Address
+pub ferros_core::TaskFuture::function: alloc::string::String
+pub ferros_core::TaskFuture::type_name: alloc::string::String
 pub struct ferros_core::ThreadId(_)
 impl ferros_core::ThreadId
 pub const fn ferros_core::ThreadId::new(u64) -> Self
@@ -3795,5 +3858,11 @@ pub const ferros_core::NEW_ISSUE_URL: &str
 pub const ferros_core::REPORT_SCHEMA_VERSION: u32
 pub const ferros_core::REPORT_TYPE: &str
 pub const ferros_core::SIGKILL: i32
+pub trait ferros_core::AsyncRuntime: core::fmt::Debug
+pub fn ferros_core::AsyncRuntime::discover(&self, &mut ferros_core::async_rt::TaskTarget<'_>) -> core::option::Option<ferros_core::async_rt::AsyncTasks>
+pub fn ferros_core::AsyncRuntime::name(&self) -> &'static str
+impl ferros_core::async_rt::AsyncRuntime for ferros_core::async_rt::Tokio
+pub fn ferros_core::async_rt::Tokio::discover(&self, &mut ferros_core::async_rt::TaskTarget<'_>) -> core::option::Option<ferros_core::async_rt::AsyncTasks>
+pub fn ferros_core::async_rt::Tokio::name(&self) -> &'static str
 pub type ferros_core::BackendResult<T> = core::result::Result<T, ferros_core::BackendError>
 pub type ferros_core::Result<T> = core::result::Result<T, ferros_core::error::DebuggerError>

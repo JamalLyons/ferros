@@ -111,6 +111,51 @@ pub(crate) fn frame_variables(
     FrameScope { pc, image_id }.variables(unit, selected, inspect)
 }
 
+/// The generic type parameters of the function that owns `frames` (`T` and `S` of
+/// `poll<T, S>`), by name, with the `.debug_info` offset of each type argument. Read from
+/// the function's own entry, else from the declaration it completes
+/// (`DW_AT_specification`) or the abstract instance it is (`DW_AT_abstract_origin`).
+pub(crate) fn function_type_params(frames: &DwarfFrames<'_>) -> Vec<(String, DebugInfoOffset<usize>)>
+{
+    fn params(unit: Unit<'_>, offset: UnitOffset<usize>) -> DwarfResult<Vec<(String, DebugInfoOffset<usize>)>>
+    {
+        let mut tree = unit.entries_tree(Some(offset))?;
+        let mut children = tree.root()?.children();
+        let mut params = Vec::new();
+        while let Some(child) = children.next()? {
+            let entry = child.entry();
+            if entry.tag() != gimli::DW_TAG_template_type_parameter {
+                continue;
+            }
+            let (Some(name), Some(ty)) = (entry.attr_value(gimli::DW_AT_name)?, entry.attr_value(gimli::DW_AT_type)?) else {
+                continue;
+            };
+            if let Some(ty) = reference_offset(unit, ty) {
+                params.push((read_name(unit, name)?, ty));
+            }
+        }
+        Ok(params)
+    }
+
+    let unit = frames.unit;
+    let found = (|| {
+        let own = params(unit, frames.owner)?;
+        if !own.is_empty() {
+            return Ok(own);
+        }
+        let entry = unit.entry(frames.owner)?;
+        let origin = match entry.attr_value(gimli::DW_AT_specification)? {
+            Some(origin) => Some(origin),
+            None => entry.attr_value(gimli::DW_AT_abstract_origin)?,
+        };
+        Ok(with_reference(unit, origin, params)?.unwrap_or_default())
+    })();
+    found.unwrap_or_else(|error: gimli::Error| {
+        tracing::debug!(offset = ?frames.owner, %error, "skipping a function's type parameters");
+        Vec::new()
+    })
+}
+
 struct FrameScope
 {
     pc: u64,

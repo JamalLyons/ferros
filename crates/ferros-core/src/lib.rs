@@ -111,6 +111,7 @@
 #![cfg_attr(not(test), warn(clippy::string_slice))]
 
 pub mod arch;
+pub mod async_rt;
 pub mod backend;
 pub mod breakpoints;
 pub mod error;
@@ -158,6 +159,7 @@ pub mod spi
     pub use crate::runtime::{MemoryAccess, TargetRuntime};
 }
 
+pub use async_rt::{AsyncRuntime, AsyncTask, AsyncTaskState, AsyncTasks, TaskFuture};
 pub use backend::{
     BackendError, BackendResult, CaptureEndpoints, CapturedInput, CapturedStream, DetachMode, Environment, FaultKind,
     HardwareWatchpoint, ImageLoadNotifier, ImageRole, LaunchSpec, LoadedImage, ProcessGroup, ResumeRequest, StdioSpec,

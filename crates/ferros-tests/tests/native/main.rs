@@ -15,6 +15,7 @@
 )]
 
 mod async_futures;
+mod async_tokio;
 mod backtrace;
 mod breakpoints;
 mod cli;

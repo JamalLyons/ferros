@@ -13,7 +13,8 @@
 //! graph (#549): it builds the import graph of every top-level module from code and fails on
 //! any cycle. In it a doc link is not an edge, so a lower module may link a higher one in
 //! its docs. The order it allows, lowest first: `report`, `types`, `error`, `arch`,
-//! `backend`, `objfile`, `runtime`, `symbols`, `values`, `breakpoints`, `session`.
+//! `backend`, `objfile`, `runtime`, `symbols`, `values`, `async_rt`, `breakpoints`,
+//! `session`.
 //!
 //! A module is named by a `crate::` path (including a `use crate::{...}` group and an
 //! intra-doc link), by a `super::` chain that climbs to the crate root, or by a crate-root
@@ -600,7 +601,7 @@ fn core_module_graph_has_no_cycles()
     let modules = top_modules(&lib);
     assert_eq!(
         modules.join(" "),
-        "arch backend breakpoints error objfile report runtime session symbols types values",
+        "arch async_rt backend breakpoints error objfile report runtime session symbols types values",
         "lib.rs modules changed: place the new module in this file's layer order"
     );
     let edges = import_graph(&lib, &core_files());
@@ -629,6 +630,8 @@ const LAYER_ORDER: &[&str] = &[
     "runtime",
     "symbols",
     "values",
+    // Async runtimes read stacks and memory through a trait `session` implements.
+    "async_rt",
     "breakpoints",
     "session",
 ];

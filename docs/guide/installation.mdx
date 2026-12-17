@@ -47,7 +47,7 @@ brew uninstall ferros                      # uninstall Ferros
 brew untap jamallyons/tap                  # optional: remove the tap
 ```
 
-Pass `ferros clean --include-config` to remove `config.toml` as well, or `ferros clean --dry-run` to preview what would be deleted. `ferros clean` is newer than `0.1.0-beta.1`; with that release, remove the logs and command history by hand with `rm -r ~/.ferros ~/.ferros_history`.
+Pass `ferros clean --include-config` to remove `config.toml` as well, or `ferros clean --dry-run` to preview what would be deleted. `ferros clean` is newer than `0.1.0-beta.1`; with that release, remove the logs, command history, and debug-info cache by hand with `rm -rf ~/.ferros ~/.ferros_history ~/.cache/ferros` (`-f` because the history file only exists after an interactive session).
 
 The current release is `0.1.0-beta.1`, a pre-release. `trunk` moves ahead of it; to build exactly that release from a clone, run `git checkout 0.1.0-beta.1` after cloning. What changed is in the [changelog](https://github.com/JamalLyons/ferros/blob/trunk/CHANGELOG.md).
 

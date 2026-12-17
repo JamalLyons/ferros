@@ -599,7 +599,7 @@ mod tests
                 .error(None, false, None, ErrorObject::new(ErrorCode::ParseError, "expected value"))
                 .as_deref(),
             Some(
-                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"expected value","data":{"version":1,"code":"parse_error","detail":null}}}"#
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"expected value","data":{"version":1,"code":"parse_error","detail":{"remedy":"Send one complete JSON object per line."}}}}"#
             )
         );
         assert_eq!(
@@ -633,7 +633,7 @@ mod tests
                 )
                 .as_deref(),
             Some(
-                r#"{"version":1,"kind":"error","id":1,"command":"delete","error":{"code":"breakpoint_not_found","message":"no breakpoint 9","detail":null}}"#
+                r#"{"version":1,"kind":"error","id":1,"command":"delete","error":{"code":"breakpoint_not_found","message":"no breakpoint 9","detail":{"remedy":"Run `breakpoints` to list the breakpoint ids."}}}"#
             )
         );
     }

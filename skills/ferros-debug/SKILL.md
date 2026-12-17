@@ -70,7 +70,7 @@ To inspect a process that is already running, use `ferros attach --json -c 'bt' 
 
 ## Errors
 
-An error line has `error.code` (stable) and `error.message` (says what went wrong, often what to do). In `ferros rpc` the same code is in `error.data.code`.
+An error line has `error.code` (stable), `error.message` (says what went wrong) and, for common codes, `error.detail.remedy` (the next step in plain words). In `ferros rpc` the same code and detail are in `error.data.code` and `error.data.detail`. Every code is listed at https://ferros.jamallyons.com/docs/error-codes/.
 
 | `code` | Meaning and what to do |
 | --- | --- |

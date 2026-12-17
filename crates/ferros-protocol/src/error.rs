@@ -182,6 +182,62 @@ impl ErrorCode
             Self::InternalError => -32603,
         }
     }
+
+    /// What to do next, in plain words, for the codes a caller is likely to hit first;
+    /// `None` when the message alone is the best guidance.
+    ///
+    /// [`ErrorObject::new`] copies it into `detail.remedy`. The text may change between
+    /// releases; the code does not.
+    #[must_use]
+    pub fn remedy(self) -> Option<&'static str>
+    {
+        Some(match self {
+            Self::ParseError => "Send one complete JSON object per line.",
+            Self::UnknownCommand => "Run `help` to list the commands.",
+            Self::UnsupportedVersion => "Send `\"version\": 1`; this build speaks contract v1.",
+            Self::NotAttached => {
+                "No program is being debugged; it may have exited (look for an `exited` stop). Launch or attach \
+                 again."
+            }
+            Self::NotStopped => {
+                "The program is running. Send `interrupt`, or wait for a `stopped` event, then retry the command."
+            }
+            Self::AlreadyAttached => "A program is already being debugged. Run `kill` or `detach` first.",
+            Self::NotRunning => "The program is already stopped. Run `continue` to resume it.",
+            Self::NotFound => {
+                "Check the program path (relative to the current directory) or the pid, and that `cargo build` \
+                 ran."
+            }
+            Self::ThreadNotFound => "Run `threads` to list the live thread ids.",
+            Self::NoThreadSelected => "Select a thread with `thread <n>`; `threads` lists them.",
+            Self::BreakpointNotFound => "Run `breakpoints` to list the breakpoint ids.",
+            Self::PermissionDenied => {
+                "The OS refused debugger access. Run `ferros report` and follow its `fix:` lines; see \
+                 https://ferros.jamallyons.com/docs/signing/. Do not use sudo."
+            }
+            Self::SourceLookup => "Use a line inside a function body, or break on the function name.",
+            Self::NoDebugInfo => {
+                "Rebuild with debug info: the dev profile (`cargo build`), or `debug = true` in the Cargo profile."
+            }
+            Self::ResourceExhausted => {
+                "The hardware slots are in use. Remove a watchpoint with `unwatch <id>` (`watchpoints` lists \
+                 them)."
+            }
+            Self::StaleHandle => "The handle is from an earlier stop. Run `locals` or `backtrace` again.",
+            Self::InvalidRequest
+            | Self::InvalidArgument
+            | Self::ProcessNotFound
+            | Self::ImageMapping
+            | Self::SymbolLoad
+            | Self::BackendUnsupported
+            | Self::StopPending
+            | Self::CleanupFailed
+            | Self::OsError
+            | Self::IoError
+            | Self::InvalidState
+            | Self::InternalError => return None,
+        })
+    }
 }
 
 impl fmt::Display for ErrorCode
@@ -240,7 +296,8 @@ pub struct ErrorObject
 
 impl ErrorObject
 {
-    /// An error with `code` and `message` and no detail.
+    /// An error with `code` and `message`. Its detail holds the code's
+    /// [`remedy`](ErrorCode::remedy) when it has one, and is `None` otherwise.
     #[must_use]
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self
     {
@@ -249,14 +306,26 @@ impl ErrorObject
             message: message.into(),
             detail: None,
         }
+        .with_detail(ErrorDetail::default())
     }
 
-    /// Attach `detail`; an empty detail is stored as `null`.
+    /// Attach `detail`, keeping the code's [`remedy`](ErrorCode::remedy) when `detail` has
+    /// none; an empty detail is stored as `null`.
     #[must_use]
-    pub fn with_detail(mut self, detail: ErrorDetail) -> Self
+    pub fn with_detail(mut self, mut detail: ErrorDetail) -> Self
     {
+        if detail.remedy.is_none() {
+            detail.remedy = self.code.remedy().map(str::to_owned);
+        }
         self.detail = (!detail.is_empty()).then(|| Box::new(detail));
         self
+    }
+
+    /// The remedy in `detail`, if any.
+    #[must_use]
+    pub fn remedy(&self) -> Option<&str>
+    {
+        self.detail.as_deref()?.remedy.as_deref()
     }
 }
 

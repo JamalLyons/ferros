@@ -796,7 +796,7 @@ fn run_with_format<R: BufRead>(
 }
 
 /// Report a failed command (named `command` when known): an `error` JSON line on `out`,
-/// or `error: <message>` on `err`.
+/// or `error: <message>` on `err`, followed by `hint: <remedy>` when the error has one.
 fn report_failure(format: OutputFormat, out: &mut dyn Write, err: &mut dyn Write, command: Option<&str>, error: CommandError)
 {
     match format {
@@ -805,6 +805,9 @@ fn report_failure(format: OutputFormat, out: &mut dyn Write, err: &mut dyn Write
         }
         OutputFormat::Text => {
             let _ = writeln!(err, "error: {error}");
+            if let Some(remedy) = error.0.remedy() {
+                let _ = writeln!(err, "hint: {remedy}");
+            }
             let _ = err.flush();
         }
     }

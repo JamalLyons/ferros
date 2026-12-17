@@ -313,8 +313,44 @@ fn error_from_debugger_error()
         let object = ErrorObject::from(&error);
         assert_eq!(object.code, code, "{error:?}");
         assert_eq!(object.message, error.to_string());
+        // The code's remedy joins the error's own detail.
+        let detail = ErrorDetail {
+            remedy: code.remedy().map(str::to_owned),
+            ..detail
+        };
         assert_eq!(object.detail.as_deref().cloned().unwrap_or_default(), detail, "{error:?}");
     }
+}
+
+/// Issue #1058: the errors an agent hits first say what to do next.
+#[test]
+fn first_hit_errors_carry_a_remedy()
+{
+    let permission = ErrorObject::from(DebuggerError::PermissionDenied("no".into()));
+    let remedy = permission.remedy().expect("permission_denied remedy");
+    assert!(remedy.contains("ferros report"), "{remedy}");
+    assert!(remedy.contains("Do not use sudo"), "{remedy}");
+    assert_eq!(
+        ErrorObject::from(BackendError::PermissionDenied("p".into())).remedy(),
+        Some(remedy)
+    );
+
+    let no_debug_info = ErrorObject::from(DebuggerError::NoDebugInfo {
+        path: PathBuf::from("/bin/a"),
+        detail: "none".into(),
+    });
+    let remedy = no_debug_info.remedy().expect("no_debug_info remedy");
+    assert!(remedy.contains("debug = true"), "{remedy}");
+    assert_eq!(no_debug_info.detail.as_ref().and_then(|d| d.path.as_deref()), Some("/bin/a"));
+
+    for error in [DebuggerError::NotStopped, DebuggerError::EditDuringStep] {
+        let object = ErrorObject::from(&error);
+        let remedy = object.remedy().expect("not_stopped remedy");
+        assert!(remedy.contains("interrupt"), "{error:?}: {remedy}");
+    }
+
+    // No remedy for codes whose message is the best guidance; the detail stays `null`.
+    assert_eq!(ErrorObject::from(DebuggerError::InvalidArgument("x".into())).detail, None);
 }
 
 #[test]

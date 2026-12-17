@@ -319,13 +319,15 @@ Derived directly from `StopEvent` (`crates/ferros-core/src/backend/types.rs`), e
 |---|---|---|
 | `code` | `string` | Stable `snake_case` machine-readable error code. |
 | `message` | `string` | Human-readable error message (`Display` of `DebuggerError` or command error). |
-| `detail` | `object \| null` | Optional structured metadata (`pid`, `breakpoint_id`, `thread_id`, `os_code`, `path`, `remedy`). |
+| `detail` | `object \| null` | Optional structured metadata (`pid`, `breakpoint_id`, `thread_id`, `os_code`, `path`, `remedy`). `remedy` is the code's next step in plain words (`ErrorCode::remedy`), set for the codes that have one; [`docs/guide/error-codes.md`](../guide/error-codes.md) lists them. |
 
 ```json
 {
   "code": "not_stopped",
   "message": "Process must be stopped for this operation",
-  "detail": null
+  "detail": {
+    "remedy": "The program is running. Send `interrupt`, or wait for a `stopped` event, then retry the command."
+  }
 }
 ```
 

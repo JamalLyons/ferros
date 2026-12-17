@@ -15,7 +15,7 @@
 //! error.
 //!
 //! A task's root future is its async call chain's outermost coroutine; the
-//! `Session::async_task_frames` method reads that chain the way `Session::async_frames`
+//! `Session::async_backtrace` method reads that chain the way `Session::async_frames`
 //! reads one from a variable.
 
 mod tokio;

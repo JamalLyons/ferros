@@ -230,6 +230,9 @@ pub struct Session
     /// Unwound stack traces for the current stop, keyed by thread. Cleared whenever
     /// execution resumes, target registers or memory are written, or images change.
     stack_cache: HashMap<ThreadId, stack::CachedStack>,
+    /// Async tasks and task backtraces read in the current stop, cleared with
+    /// `stack_cache`.
+    async_cache: async_tasks::AsyncCache,
     /// What the value-tree handles of the current stop name (see `value_tree`).
     value_handles: value_tree::Handles,
     /// The breakpoint the last judged breakpoint stop belongs to (see `conditions`).
@@ -431,6 +434,7 @@ impl Session
             entry_names: stack::EntryNames::default(),
             stop_generation: 0,
             stack_cache: HashMap::new(),
+            async_cache: async_tasks::AsyncCache::default(),
             value_handles: value_tree::Handles::default(),
             judged: None,
             logpoint_messages: Vec::new(),
@@ -577,10 +581,12 @@ impl Session
         self.backend.as_mut()
     }
 
-    /// Drop every cached stack trace for the current stop.
+    /// Drop every cached stack trace, async task list and async task backtrace for the
+    /// current stop.
     pub(super) fn invalidate_stack_cache(&mut self)
     {
         self.stack_cache.clear();
+        self.async_cache.clear();
     }
 
     /// Write raw bytes through the backend and invalidate any cached stack traces and value

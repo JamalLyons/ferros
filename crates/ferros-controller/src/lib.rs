@@ -29,8 +29,8 @@
 //!   program, except the ones in [`ControllerOptions::suppress_on_continue`]. The
 //!   numbers are data from the platform; this crate names none.
 //! - **Inspection**: front ends read and edit the stopped program only through typed
-//!   requests (breakpoints, threads, frames, registers, memory, images, values, stop
-//!   details), so the worker can check what each does and a wire protocol can build each
+//!   requests (breakpoints, threads, frames, registers, memory, images, values, async
+//!   tasks, stop details), so the worker can check what each does and a wire protocol can build each
 //!   from a message. The payloads are in `controller/inspect.rs`.
 //! - **Selected frame at a stop**: before it publishes a [`ControllerEvent::Stopped`], the
 //!   worker selects the frame of the function that stop's position names (the position
@@ -205,6 +205,9 @@
 //! - Values: `Path`, `PathError`, `ValueHandle`, `ValueNode`, `ValueChildren`, `ChildKind`,
 //!   `FormatOptions`, and `MAX_PAGE` (the most children one [`Request::ExpandValue`]
 //!   returns).
+//! - Async tasks ([`Request::AsyncTasks`], [`Request::AsyncBacktrace`],
+//!   [`Request::AsyncFrameVariables`]): `AsyncTasks`, `AsyncTask`, `AsyncTaskState`,
+//!   `TaskFuture`, `AsyncFrame`, `AsyncFrameVariables`, `CoroutineState`, `SourceLocation`.
 //! - Diagnostics (`ferros report`): `DiagnosticReport`, `FerrosInfo`, `SystemInfo`,
 //!   `ToolsInfo`, `TargetInfo`, `ReportCheck`, `CheckStatus`, `REPORT_TYPE`,
 //!   `REPORT_SCHEMA_VERSION`, `NEW_ISSUE_URL`.
@@ -252,15 +255,16 @@ pub use ferros_core::backend::{CaptureEndpoints, CapturedInput, CapturedStream, 
 // embedder needs no direct `ferros_core` import (#651). Kept in step with the "Core types
 // in this API" list above.
 pub use ferros_core::{
-    Address, Architecture, BackendError, BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, CheckStatus,
-    ChildKind, CompareOp, DebuggerError, DetachMode, DiagnosticReport, DisassembledInstruction, Environment, FaultKind,
-    FerrosInfo, FormatOptions, FormattedValue, FrameId, FrameKind, FrameOrigin, FrameRegisters, FunctionSymbol,
-    HitCondition, ImageRole, LaunchSpec, LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage,
-    MAX_DISASSEMBLY, MAX_PAGE, MemoryPermissions, MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, Path, PathError,
-    ProcessGroup, ProcessId, ProcessOwnership, REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation,
-    Result, Session, SessionState, SourceFile, SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent,
-    SymbolFrame, Symbolication, SystemInfo, TargetInfo, ThreadId, ToolsInfo, ValueChildren, ValueCondition, ValueHandle,
-    ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
+    Address, Architecture, AsyncFrame, AsyncFrameVariables, AsyncTask, AsyncTaskState, AsyncTasks, BackendError,
+    BreakpointHit, BreakpointLocation, BreakpointSite, BuildIdentity, CheckStatus, ChildKind, CompareOp, CoroutineState,
+    DebuggerError, DetachMode, DiagnosticReport, DisassembledInstruction, Environment, FaultKind, FerrosInfo, FormatOptions,
+    FormattedValue, FrameId, FrameKind, FrameOrigin, FrameRegisters, FunctionSymbol, HitCondition, ImageRole, LaunchSpec,
+    LoadedImage, LogMessage, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY, MAX_PAGE,
+    MemoryPermissions, MemoryRegion, MemoryRegionId, NEW_ISSUE_URL, Path, PathError, ProcessGroup, ProcessId,
+    ProcessOwnership, REPORT_SCHEMA_VERSION, REPORT_TYPE, Registers, ReportCheck, ResolvedLocation, Result, Session,
+    SessionState, SourceFile, SourceLocation, SourcePosition, StackFrame, StackTrace, StdioSpec, StepFilter, StopEvent,
+    SymbolFrame, Symbolication, SystemInfo, TargetInfo, TaskFuture, ThreadId, ToolsInfo, ValueChildren, ValueCondition,
+    ValueHandle, ValueNode, WatchAccess, Watchpoint, WatchpointHit, WatchpointId,
 };
 
 pub use self::events::OUTPUT_EVENT_OVERHEAD;

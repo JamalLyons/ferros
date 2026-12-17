@@ -1,19 +1,25 @@
 //! Async runtime tasks of the stopped program: [`Session::async_tasks`] asks each of
-//! [`RUNTIMES`] in turn, and [`Session::async_task_frames`] reads a task's logical async
+//! [`RUNTIMES`] in turn, and [`Session::async_backtrace`] reads a task's logical async
 //! call chain from its root future, as [`Session::async_frames`] does from a variable.
+//!
+//! Both answers are cached for the current stop ([`AsyncCache`]), as stack traces are:
+//! the cache is dropped whenever execution resumes, target memory or registers are
+//! written, images change, or the process ends (`Session::invalidate_stack_cache`), and an
+//! entry from an earlier stop is never served.
 //!
 //! The session answers the runtime's questions (stacks, frame variables, memory, the
 //! image's types) through [`Target`]; see [`crate::async_rt`] for how a runtime reads its
 //! tasks.
 
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::Session;
 use super::async_frames::AsyncFrame;
 use super::variables::variable_storage;
 use crate::async_rt::{self, AsyncTask, AsyncTasks, FrameValue, RUNTIMES, Target};
-use crate::error::Result;
+use crate::error::{DebuggerError, Result};
 use crate::symbols::BinaryImage;
 use crate::types::{Address, ThreadId};
 use crate::values::FormatOptions;
@@ -25,12 +31,47 @@ use crate::values::types::{DieOffset, TypeId};
 /// The most frames of one thread a runtime reads.
 const MAX_FRAMES: usize = 256;
 
+/// The async tasks and task backtraces read in one stop.
+#[derive(Debug, Default)]
+pub(super) struct AsyncCache
+{
+    /// The [`Session::stop_generation`] the entries were read in.
+    stop_generation: u64,
+    tasks: Option<AsyncTasks>,
+    /// Task backtraces, by task id.
+    backtraces: HashMap<u64, Vec<AsyncFrame>>,
+}
+
+impl AsyncCache
+{
+    /// Drop every entry.
+    pub(super) fn clear(&mut self)
+    {
+        self.tasks = None;
+        self.backtraces.clear();
+    }
+
+    /// The cache for the stop numbered `stop_generation`, first dropping an earlier
+    /// stop's entries.
+    fn current(&mut self, stop_generation: u64) -> &mut Self
+    {
+        if self.stop_generation != stop_generation {
+            self.stop_generation = stop_generation;
+            self.clear();
+        }
+        self
+    }
+}
+
 impl Session
 {
     /// The live tasks of the async runtime linked into the program (stable Tokio 1.x
-    /// today), read from target memory without running target code. When no supported
-    /// runtime is linked, or none is running, the result has no tasks and
-    /// [`AsyncTasks::diagnostic`] says why. Not cached: each call reads the target again.
+    /// today), read from target memory without running target code, ordered by id. When
+    /// no supported runtime is linked, or none is running, the result has no tasks and
+    /// [`AsyncTasks::diagnostic`] says why.
+    ///
+    /// Cached for the current stop: a second call reads nothing from the target until
+    /// execution resumes, target memory or registers are written, or images change.
     ///
     /// # Errors
     ///
@@ -38,21 +79,51 @@ impl Session
     pub fn async_tasks(&mut self) -> Result<AsyncTasks>
     {
         self.require_stopped()?;
+        if let Some(tasks) = &self.async_cache.current(self.stop_generation).tasks {
+            return Ok(tasks.clone());
+        }
         self.load_images()?;
-        Ok(async_rt::discover(&mut SessionTarget { session: self }, &RUNTIMES))
+        let tasks = async_rt::discover(&mut SessionTarget { session: self }, &RUNTIMES);
+        self.async_cache.current(self.stop_generation).tasks = Some(tasks.clone());
+        Ok(tasks)
     }
 
-    /// The logical async call chain of `task`, from [`Self::async_tasks`] in the current
-    /// stop: one frame per coroutine its root future awaits, innermost first, ending with
-    /// the root's own, as [`Self::async_frames`] reports. Empty when the task has no
-    /// future or it is not a coroutine.
+    /// The logical async call chain of the task numbered `task` ([`AsyncTask::id`]) in
+    /// [`Self::async_tasks`] of the current stop: one frame per coroutine its root future
+    /// awaits, innermost first, ending with the root's own, as [`Self::async_frames`]
+    /// reports. Empty when the task has no future or it is not a coroutine. Read a frame's
+    /// variables with [`Self::async_frame_variables`].
+    ///
+    /// Cached for the current stop as [`Self::async_tasks`] is, so the frames of two calls
+    /// in one stop are equal.
     ///
     /// # Errors
     ///
-    /// A state error unless stopped.
-    pub fn async_task_frames(&mut self, task: &AsyncTask) -> Result<Vec<AsyncFrame>>
+    /// A state error unless stopped, and [`DebuggerError::InvalidArgument`] when the
+    /// current stop has no task numbered `task`.
+    pub fn async_backtrace(&mut self, task: u64) -> Result<Vec<AsyncFrame>>
     {
         self.require_stopped()?;
+        if let Some(frames) = self.async_cache.current(self.stop_generation).backtraces.get(&task) {
+            return Ok(frames.clone());
+        }
+        let tasks = self.async_tasks()?;
+        let Some(found) = tasks.tasks.iter().find(|candidate| candidate.id == task) else {
+            return Err(DebuggerError::InvalidArgument(format!(
+                "no async task {task} in the current stop"
+            )));
+        };
+        let frames = self.task_frames(found)?;
+        self.async_cache
+            .current(self.stop_generation)
+            .backtraces
+            .insert(task, frames.clone());
+        Ok(frames)
+    }
+
+    /// The logical async call chain of `task`'s root future, read from the target.
+    fn task_frames(&mut self, task: &AsyncTask) -> Result<Vec<AsyncFrame>>
+    {
         let Some(future) = &task.future else {
             return Ok(Vec::new());
         };

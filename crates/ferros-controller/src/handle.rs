@@ -27,7 +27,9 @@ use ferros_core::types::{
     Address, FrameRegisters, MemoryRegion, ProcessId, Registers, StackFrame, StackTrace, StepFilter, ThreadId,
 };
 use ferros_core::values::{FormatOptions, LogMessage, Path, ValueCondition, ValueHandle, ValueNode};
-use ferros_core::{DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication};
+use ferros_core::{
+    AsyncFrame, AsyncFrameVariables, AsyncTasks, DisassembledInstruction, FunctionSymbol, SourceFile, Symbolication,
+};
 
 use crate::{
     BreakpointEdits, BreakpointSpec, ControllerEvent, ControllerOptions, Evaluation, NamedThread, NodeEvaluation,
@@ -1410,6 +1412,78 @@ impl Requester
     {
         self.stamped(ReadRequest::EvaluateNode { thread, index, path }, |response| match response {
             Response::NodeEvaluation(evaluation) => Ok(evaluation),
+            other => Err(unexpected(&other)),
+        })
+    }
+
+    /// The live tasks of the program's async runtime ([`Request::AsyncTasks`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn async_tasks(&self) -> Result<AsyncTasks>
+    {
+        self.async_tasks_stamped().map(Stamped::into_value)
+    }
+
+    /// [`async_tasks`](Self::async_tasks), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request.
+    pub fn async_tasks_stamped(&self) -> Result<Stamped<AsyncTasks>>
+    {
+        self.stamped(ReadRequest::AsyncTasks, |response| match response {
+            Response::AsyncTasks(tasks) => Ok(tasks),
+            other => Err(unexpected(&other)),
+        })
+    }
+
+    /// The logical async call chain of the task with id `task`, innermost first
+    /// ([`Request::AsyncBacktrace`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, such as no task with that id in the stop.
+    pub fn async_backtrace(&self, task: u64) -> Result<Vec<AsyncFrame>>
+    {
+        self.async_backtrace_stamped(task).map(Stamped::into_value)
+    }
+
+    /// [`async_backtrace`](Self::async_backtrace), with the stop it was served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, such as no task with that id in the stop.
+    pub fn async_backtrace_stamped(&self, task: u64) -> Result<Stamped<Vec<AsyncFrame>>>
+    {
+        self.stamped(ReadRequest::AsyncBacktrace(task), |response| match response {
+            Response::AsyncFrames(frames) => Ok(frames),
+            other => Err(unexpected(&other)),
+        })
+    }
+
+    /// The live locals, upvars and awaited future of `frame`, from the current stop
+    /// ([`Request::AsyncFrameVariables`]).
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, such as a frame from an earlier stop.
+    pub fn async_frame_variables(&self, frame: AsyncFrame) -> Result<AsyncFrameVariables>
+    {
+        self.async_frame_variables_stamped(frame).map(Stamped::into_value)
+    }
+
+    /// [`async_frame_variables`](Self::async_frame_variables), with the stop it was
+    /// served in.
+    ///
+    /// # Errors
+    ///
+    /// The session's error for the request, such as a frame from an earlier stop.
+    pub fn async_frame_variables_stamped(&self, frame: AsyncFrame) -> Result<Stamped<AsyncFrameVariables>>
+    {
+        self.stamped(ReadRequest::AsyncFrameVariables(frame), |response| match response {
+            Response::AsyncFrameVariables(variables) => Ok(variables),
             other => Err(unexpected(&other)),
         })
     }

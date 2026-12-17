@@ -1848,11 +1848,11 @@ pub fn ferros_core::session::Session::write_memory(&mut self, ferros_core::Addre
 pub fn ferros_core::session::Session::write_registers(&mut self, &ferros_core::Registers) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::write_registers_for(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::async_backtrace(&mut self, u64) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
+pub fn ferros_core::session::Session::async_tasks(&mut self) -> ferros_core::error::Result<ferros_core::async_rt::AsyncTasks>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::async_frame_variables(&mut self, &ferros_core::AsyncFrame, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::AsyncFrameVariables>
 pub fn ferros_core::session::Session::async_frames(&mut self, &ferros_core::Variable) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
-impl ferros_core::session::Session
-pub fn ferros_core::session::Session::async_task_frames(&mut self, &ferros_core::async_rt::AsyncTask) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
-pub fn ferros_core::session::Session::async_tasks(&mut self) -> ferros_core::error::Result<ferros_core::async_rt::AsyncTasks>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::attach(&mut self, ferros_core::ProcessId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::detach(&mut self) -> ferros_core::error::Result<()>
@@ -3586,11 +3586,11 @@ pub fn ferros_core::session::Session::write_memory(&mut self, ferros_core::Addre
 pub fn ferros_core::session::Session::write_registers(&mut self, &ferros_core::Registers) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::write_registers_for(&mut self, ferros_core::ThreadId, &ferros_core::Registers) -> ferros_core::error::Result<()>
 impl ferros_core::session::Session
+pub fn ferros_core::session::Session::async_backtrace(&mut self, u64) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
+pub fn ferros_core::session::Session::async_tasks(&mut self) -> ferros_core::error::Result<ferros_core::async_rt::AsyncTasks>
+impl ferros_core::session::Session
 pub fn ferros_core::session::Session::async_frame_variables(&mut self, &ferros_core::AsyncFrame, ferros_core::FormatOptions) -> ferros_core::error::Result<ferros_core::AsyncFrameVariables>
 pub fn ferros_core::session::Session::async_frames(&mut self, &ferros_core::Variable) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
-impl ferros_core::session::Session
-pub fn ferros_core::session::Session::async_task_frames(&mut self, &ferros_core::async_rt::AsyncTask) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::AsyncFrame>>
-pub fn ferros_core::session::Session::async_tasks(&mut self) -> ferros_core::error::Result<ferros_core::async_rt::AsyncTasks>
 impl ferros_core::session::Session
 pub fn ferros_core::session::Session::attach(&mut self, ferros_core::ProcessId) -> ferros_core::error::Result<()>
 pub fn ferros_core::session::Session::detach(&mut self) -> ferros_core::error::Result<()>

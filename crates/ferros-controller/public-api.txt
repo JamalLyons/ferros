@@ -2,6 +2,11 @@
 pub mod ferros_controller
 pub use ferros_controller::Address
 pub use ferros_controller::Architecture
+pub use ferros_controller::AsyncFrame
+pub use ferros_controller::AsyncFrameVariables
+pub use ferros_controller::AsyncTask
+pub use ferros_controller::AsyncTaskState
+pub use ferros_controller::AsyncTasks
 pub use ferros_controller::BackendError
 pub use ferros_controller::BreakpointHit
 pub use ferros_controller::BreakpointLocation
@@ -13,6 +18,7 @@ pub use ferros_controller::CapturedStream
 pub use ferros_controller::CheckStatus
 pub use ferros_controller::ChildKind
 pub use ferros_controller::CompareOp
+pub use ferros_controller::CoroutineState
 pub use ferros_controller::DebuggerError
 pub use ferros_controller::DetachMode
 pub use ferros_controller::DiagnosticReport
@@ -56,6 +62,7 @@ pub use ferros_controller::Result
 pub use ferros_controller::Session
 pub use ferros_controller::SessionState
 pub use ferros_controller::SourceFile
+pub use ferros_controller::SourceLocation
 pub use ferros_controller::SourcePosition
 pub use ferros_controller::StackFrame
 pub use ferros_controller::StackTrace
@@ -68,6 +75,7 @@ pub use ferros_controller::SymbolFrame
 pub use ferros_controller::Symbolication
 pub use ferros_controller::SystemInfo
 pub use ferros_controller::TargetInfo
+pub use ferros_controller::TaskFuture
 pub use ferros_controller::ThreadId
 pub use ferros_controller::ToolsInfo
 pub use ferros_controller::ValueChildren
@@ -112,6 +120,9 @@ pub ferros_controller::OutputStream::Stdout
 impl ferros_controller::OutputStream
 pub fn ferros_controller::OutputStream::as_str(self) -> &'static str
 #[non_exhaustive] pub enum ferros_controller::ReadRequest
+pub ferros_controller::ReadRequest::AsyncBacktrace(u64)
+pub ferros_controller::ReadRequest::AsyncFrameVariables(ferros_core::session::async_frames::AsyncFrame)
+pub ferros_controller::ReadRequest::AsyncTasks
 pub ferros_controller::ReadRequest::EvaluateNode
 pub ferros_controller::ReadRequest::EvaluateNode::index: usize
 pub ferros_controller::ReadRequest::EvaluateNode::path: ferros_core::values::path::Path
@@ -137,6 +148,9 @@ pub enum ferros_controller::Released
 pub ferros_controller::Released::Detached(ferros_core::types::process::ProcessId)
 pub ferros_controller::Released::Killed(ferros_core::types::process::ProcessId)
 #[non_exhaustive] pub enum ferros_controller::Request
+pub ferros_controller::Request::AsyncBacktrace(u64)
+pub ferros_controller::Request::AsyncFrameVariables(ferros_core::session::async_frames::AsyncFrame)
+pub ferros_controller::Request::AsyncTasks
 pub ferros_controller::Request::Backtrace
 pub ferros_controller::Request::Backtrace::limit: usize
 pub ferros_controller::Request::BreakOnPanic
@@ -250,6 +264,9 @@ pub ferros_controller::Request::WriteThreadRegisters
 pub ferros_controller::Request::WriteThreadRegisters::registers: ferros_core::types::registers::Registers
 pub ferros_controller::Request::WriteThreadRegisters::thread: ferros_core::types::process::ThreadId
 #[non_exhaustive] pub enum ferros_controller::Response
+pub ferros_controller::Response::AsyncFrameVariables(ferros_core::session::async_frames::AsyncFrameVariables)
+pub ferros_controller::Response::AsyncFrames(alloc::vec::Vec<ferros_core::session::async_frames::AsyncFrame>)
+pub ferros_controller::Response::AsyncTasks(ferros_core::async_rt::AsyncTasks)
 pub ferros_controller::Response::Backtrace
 pub ferros_controller::Response::Backtrace::frames: alloc::vec::Vec<ferros_core::types::stack::StackFrame>
 pub ferros_controller::Response::Backtrace::selected: usize
@@ -399,6 +416,12 @@ pub ferros_controller::RenderedValue::type_name: core::option::Option<alloc::str
 pub ferros_controller::RenderedValue::unavailable: core::option::Option<alloc::string::String>
 pub struct ferros_controller::Requester
 impl ferros_controller::Requester
+pub fn ferros_controller::Requester::async_backtrace(&self, u64) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::session::async_frames::AsyncFrame>>
+pub fn ferros_controller::Requester::async_backtrace_stamped(&self, u64) -> ferros_core::error::Result<ferros_controller::Stamped<alloc::vec::Vec<ferros_core::session::async_frames::AsyncFrame>>>
+pub fn ferros_controller::Requester::async_frame_variables(&self, ferros_core::session::async_frames::AsyncFrame) -> ferros_core::error::Result<ferros_core::session::async_frames::AsyncFrameVariables>
+pub fn ferros_controller::Requester::async_frame_variables_stamped(&self, ferros_core::session::async_frames::AsyncFrame) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::session::async_frames::AsyncFrameVariables>>
+pub fn ferros_controller::Requester::async_tasks(&self) -> ferros_core::error::Result<ferros_core::async_rt::AsyncTasks>
+pub fn ferros_controller::Requester::async_tasks_stamped(&self) -> ferros_core::error::Result<ferros_controller::Stamped<ferros_core::async_rt::AsyncTasks>>
 pub fn ferros_controller::Requester::backtrace(&self, usize) -> ferros_core::error::Result<(alloc::vec::Vec<ferros_core::types::stack::StackFrame>, usize)>
 pub fn ferros_controller::Requester::break_on_panic(&self) -> ferros_core::error::Result<bool>
 pub fn ferros_controller::Requester::breakpoints(&self) -> ferros_core::error::Result<alloc::vec::Vec<ferros_core::session::breakpoints::LogicalBreakpoint>>

@@ -30,6 +30,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
 - `async_frames.rs`: `Session::async_frames` (and the place-based `async_frames_at`) and `AsyncFrame`: a future's logical async call chain as frame metadata (function, `CoroutineState`, `.await` file and line, address); `Session::async_frame_variables` reads a frame's locals, upvars and awaitee on demand.
+- `async_stepping.rs`: await-aware continuation traps for `line_stepping` (`next`, `step`, `finish`) across `.await` suspension points, filtered by coroutine pointer across OS worker threads and concurrent tasks.
 - `async_tasks.rs`: `Session::async_tasks` (an async runtime's live tasks) and `Session::async_backtrace` (a task's async call chain by id), both cached per stop in `AsyncCache`; answers `async_rt::Target` for the runtimes.
 - `watchpoints.rs`: hardware watchpoints (`Session::set_watchpoint`), and stepping a thread over the access a watchpoint stop reports.
 - `tests.rs`: shared `Session` unit-test helpers on `MockBackend`.

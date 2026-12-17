@@ -15,6 +15,7 @@
 )]
 
 mod async_futures;
+mod async_stepping;
 mod async_tokio;
 mod async_tokio_unstable;
 mod backtrace;

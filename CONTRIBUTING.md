@@ -164,11 +164,12 @@ A maintainer will review it and may ask for changes.
 
 ## Changelog
 
-[`CHANGELOG.md`](./CHANGELOG.md) tells users what changed between versions. Each pull request writes its own entry while the details are fresh, as a file under [`changelog.d/`](./changelog.d/README.md), rather than editing `CHANGELOG.md`: parallel pull requests would conflict on one `[Unreleased]` list.
+[`CHANGELOG.md`](./CHANGELOG.md) is the project's history: what each version brought, which bugs it fixed, and the pull request and issue behind every change, so a reader (or an agent tracing where a bug came from) can go from a version to the exact change. Each pull request writes its own entry while the details are fresh, as a file under [`changelog.d/`](./changelog.d/README.md), rather than editing `CHANGELOG.md`: parallel pull requests would conflict on one `[Unreleased]` list.
 
 - Name the file `<PR-or-issue-number>.<type>.md`, such as `1082.added.md`. Before the PR exists, use the issue number or a slug (`async-step.fixed.md`).
 - `<type>` picks the section: `added`, `changed`, `deprecated`, `removed`, `fixed`, `security`, or `internal` (library API, architecture or contributor tooling that CLI users do not see).
-- The file holds one entry in Markdown, without a leading `- ` or a heading: what the user sees first, commands and flags in backticks, the issue link last, as in `CHANGELOG.md`. Two entries are two files.
+- An optional header names the issues: `closes: 1083` and `part-of: 1052`. The release finds the PR from git history and appends the links, so the text carries none.
+- The file holds one entry in Markdown, without a leading `- ` or a heading: what the user sees first, commands and flags in backticks. Two entries are two files.
 - A change nobody outside the PR would notice (CI, tests, agent tooling, a typo) adds no fragment; label the PR `no-changelog`.
 
 `just changelog check` validates the fragments and `just changelog preview` prints the pending entries as they will appear. The `Changelog` workflow fails a pull request that adds no fragment and has no `no-changelog` label (bot PRs are exempt), and `score-pr` rule R11 checks the same before merge.
@@ -177,11 +178,12 @@ A maintainer will review it and may ask for changes.
 
 Ferros releases are tagged by the maintainer from `trunk`. All crates share one version (`[workspace.package]` in `Cargo.toml`); tags are the bare version, such as `0.1.0-beta.2`.
 
-1. On a branch from `trunk`, set the new version in `[workspace.package]` and run `just changelog release <version>`. It moves every fragment into a dated `## [<version>]` section of `CHANGELOG.md`, updates the compare links, and deletes the fragments. Add a short summary paragraph under the new heading by hand if the release needs one.
-2. Run `just check`, open the PR, and merge it.
-3. Tag the merge commit with the bare version and push the tag.
-4. Publish the GitHub release with the changelog section as its notes: `just changelog notes <version> > notes.md`, then `gh release create <version> --notes-file notes.md` (add `--prerelease` for a pre-release). `notes` points repository-relative links at the tag. Publishing posts the notes to Discord (`.github/workflows/discord-release.yml`).
-5. Update the Homebrew formula's `url` and `sha256` for the new tag (`packaging/homebrew/ferros.rb`).
+1. On a branch from `trunk`, write `changelog.d/_release.md`: a `title:` header, a short summary of the version's biggest changes, and a `### Highlights` list ([format](./changelog.d/README.md#the-release-file)). Check it with `just changelog preview`.
+2. Set the new version in `[workspace.package]` and run `just changelog release <version>`. It writes a `## [<version>] - <date> - <title>` section into `CHANGELOG.md` (summary, highlights, then Added, Changed, Deprecated, Removed, Fixed, Security and Internal entries, each linking its PR and issues, and a full-diff link), updates the compare links, and deletes the fragments and the release file.
+3. Run `just check`, open the PR, and merge it.
+4. Tag the merge commit with the bare version and push the tag.
+5. Publish the GitHub release with the changelog section as its notes: `just changelog notes <version> > notes.md`, then `gh release create <version> --title "$(just changelog title <version>)" --notes-file notes.md` (add `--prerelease` for a pre-release). `notes` points repository-relative links at the tag. Publishing posts the notes to Discord (`.github/workflows/discord-release.yml`).
+6. Update the Homebrew formula's `url` and `sha256` for the new tag (`packaging/homebrew/ferros.rb`).
 
 Questions, bug reports and feature ideas go in [GitHub Issues](https://github.com/JamalLyons/ferros/issues). Please follow the [Rust Code of Conduct](https://www.rust-lang.org/policies/code-of-conduct).
 

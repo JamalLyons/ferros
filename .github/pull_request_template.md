@@ -4,7 +4,7 @@
 
 ## Changelog
 
-<!-- Name the fragment this PR adds under changelog.d/ (see changelog.d/README.md), or say why it needs none and label the PR no-changelog. -->
+<!-- Name the fragment this PR adds under changelog.d/ (see changelog.d/README.md; issues go in its closes:/part-of: header), or say why it needs none and label the PR no-changelog. -->
 
 ## Failing before
 

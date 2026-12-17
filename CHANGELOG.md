@@ -4,13 +4,13 @@ All notable changes to Ferros are recorded here. The format follows [Keep a Chan
 
 Every crate in the workspace shares one version, set in `[workspace.package]` in the root `Cargo.toml` ([#650](https://github.com/JamalLyons/ferros/issues/650)). Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html); before 1.0.0, a minor release may break the CLI, the JSON contract or the library API. Release tags are the bare version, such as `0.1.0-beta.1`. No crate is published to crates.io yet.
 
-Each pull request adds its entry as a file under [`changelog.d/`](changelog.d/README.md); `just changelog release <version>` collects them into a dated section here. The **Internal** section lists library API and contributor changes that end users of the CLI do not see.
+Each version's section has a title, a summary of its biggest changes and highlights, then the entries by kind. Every entry links the pull request that made it and the issues it closes. **Internal** lists library API and contributor changes that users of the CLI do not see. Each pull request writes its entry as a file under [`changelog.d/`](changelog.d/README.md); `just changelog release <version>` builds the section from them.
 
 ## [Unreleased]
 
 Pending entries live as fragments in [`changelog.d/`](changelog.d/README.md) until the next release merges them here. `just changelog preview` prints them.
 
-## [0.1.0-beta.1] - 2026-12-16
+## [0.1.0-beta.1] - 2026-12-16 - First public beta
 
 The first public release, a pre-release. Ferros is a standalone source-level debugger for Rust programs on macOS on Apple Silicon. It does not wrap LLDB or GDB. Everything listed under "Works" is covered by automated tests that debug real processes; the [roadmap](docs/guide/roadmap.md) maps each area to its tests.
 

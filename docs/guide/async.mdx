@@ -1,0 +1,119 @@
+---
+title: Async debugging
+description: Inspecting Rust futures, listing Tokio 1.x tasks, await-aware stepping, and async views across the REPL, TUI, DAP, and JSON/RPC.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Ferros understands Rust's compiler-generated async state machines and the Tokio 1.x runtime directly from target memory and DWARF debug information, without executing code in the target process.
+
+You can:
+
+- Pretty-print `async fn` and `async` block futures by their coroutine state and live fields.
+- List live Tokio 1.x tasks and walk any parked or running task's logical `.await` call chain.
+- Step across pending `.await` points with `next`, `step`, and `finish`, even across work-stealing OS threads.
+- Inspect async tasks from the REPL, the [terminal UI](/docs/tui/), [editors (`ferros dap`)](/docs/editors/), and scripts or agents (`--json` and `ferros rpc`).
+
+## Requirements and Tokio support
+
+- **Debug info:** Build your program with debug information (Cargo's default `dev` profile, or `debug = 2`). Ferros reads Tokio's task lists and coroutine layouts from DWARF types rather than hard-coded struct offsets.
+- **Stable Tokio 1.x:** Works out of the box with multi-thread runtimes, current-thread runtimes, and `tokio::task::LocalSet`. No special Cargo features or `tokio_unstable` flag are required.
+- **Optional `--cfg tokio_unstable`:** If you build your program with `RUSTFLAGS="--cfg tokio_unstable"`, Tokio records each task's `tokio::spawn` call site (`file`, `line`, `column`), and Ferros reports it automatically in task metadata. Stable Tokio builds omit this metadata; everything else works the same.
+- **No supported runtime linked:** If the program does not link Tokio (or no thread is currently running a Tokio runtime), listing tasks is not an error—Ferros returns an empty list with a diagnostic explaining why. Future state-machine pretty-printing and await-aware stepping still work for any Rust `async fn`, `async` block, or `async` closure regardless of executor.
+
+<Aside type="note" title="Task names on Tokio">
+Tokio 1.x does not store task names in task memory (`tokio::task::Builder::name` records the name only in a `tracing` span). Ferros therefore reports `name: null` for Tokio tasks, even with `--cfg tokio_unstable`.
+</Aside>
+
+## Inspecting futures
+
+Rust compiles every `async fn` and `async` block into a coroutine state machine. `locals`, `print`, and the TUI/DAP variable trees show a future's current state (`Unresumed`, `Suspend0`, `Suspend1`, …, `Returned`, or `Panicked`) along with the fields live in that state: captured variables (upvars), locals held across the `.await`, and the awaited child future as `__awaitee`.
+
+You can drill into a future with `print` paths such as `print fut.__awaitee.count`. Boxed trait-object futures (`Pin<Box<dyn Future>>`) expand to their concrete underlying future. See [Inspecting values](/docs/values/) for path syntax and value formatting.
+
+## REPL commands
+
+| Command | What it does |
+| --- | --- |
+| `tasks` | List every live Tokio task with its id, state (`running`, `scheduled`, `idle`, `complete`), polling OS thread (when running), and current function / `.await` location. `*` marks the selected task. |
+| `task <id>` | Select an async task by id (as listed by `tasks`). `bt`, `frame`, `up`, `down`, `locals`, and `print` then inspect that task's await chain and suspension-point locals. |
+| `task` | Show the currently selected async task and frame (or report that none is selected). |
+| `bt --async [task_id]` | Print the logical async call chain (innermost awaited frame first) without changing the selected task. Without `task_id`, shows the selected async task or, if none is selected, the task running on the selected OS thread. |
+
+Selecting an OS thread with `thread <index>` or resuming execution (`continue`, `next`, `step`, `finish`, `stepi`) returns `bt`, `frame`, `locals`, and `print` to OS thread inspection.
+
+### Example REPL session
+
+```text
+(ferros) tasks
+  task 1 idle my_app::parked_leaf at src/main.rs:69
+  task 2 idle my_app::parked_leaf at src/main.rs:69
+  task 4 running (thread 9219) my_app::running_task
+  task 5 scheduled my_app::pending_forever
+
+(ferros) bt --async 1
+#0 in my_app::parked_leaf at src/main.rs:69 [suspended #0]
+#1 in my_app::parked_outer at src/main.rs:78 [suspended #0]
+
+(ferros) task 1
+selected task 1
+#0 * in my_app::parked_leaf at src/main.rs:69 [suspended #0]
+
+(ferros) locals
+index: u32 = 1
+scaled: u32 = 10
+
+(ferros) up
+#1 * in my_app::parked_outer at src/main.rs:78 [suspended #0]
+
+(ferros) thread 1
+```
+
+## Await-aware stepping
+
+When you step inside an `async fn`, `async` block, or `async` closure, Ferros tracks the pinned coroutine instance (`Pin<&mut Coroutine>`):
+
+- **`next` (`n`):** Stepping over an `.await` that yields `Poll::Pending` resumes execution and stops on the next line of that same `async fn` when the task is polled again—even if Tokio's work-stealing scheduler moves the task to a different OS worker thread. Other concurrent tasks polling the same `async fn` are stepped past silently and do not hijack the step.
+- **`step` (`s`):** Steps across a pending `.await` while respecting [`step-filter`](/docs/stepping/#the-step-filter-step-filter) (for example, `step-filter deps` skips executor poll dispatch).
+- **`finish` (`fin`):** Steps out of an awaited `async fn` and stops back in its awaiting caller, even across suspension points.
+- **Canceling a wait:** If you step over an `.await` that never wakes, press **Ctrl-C** (or send `interrupt`). Ferros stops the program and removes its internal continuation trap.
+
+See [Stepping](/docs/stepping/) for general stepping rules and thread suspension behavior.
+
+## Terminal UI (`--tui`)
+
+In the [terminal UI](/docs/tui/):
+
+1. Focus the **Threads** pane (`4`) and press `a` to toggle the **Async Tasks** view (titled `async tasks N`).
+2. Each row shows the task's id, state (`running`, `scheduled`, `idle`, `complete`), the function it is waiting in, the polling thread (`tid <id>`) for a running task, and the `file:line` of its `.await` (or the diagnostic if no supported runtime is linked).
+3. Select a task with `j`/`k` (or arrow keys / mouse) and press `Enter` to inspect it:
+   - **Stack** (`3`) switches to the task's await chain (titled `task <id>`).
+   - **Source** jumps to the selected async frame's `.await` line.
+   - **Variables** displays that frame's captured upvars and suspension-point locals.
+4. Press `u` and `d` (or pick a frame in Stack) to move up and down the await chain.
+5. To return to OS thread inspection, switch back to the thread list (`4`, `a`) and press `Enter` on a thread, select another thread, or resume execution.
+
+## Editors (`ferros dap`)
+
+When debugging a Tokio program in [VS Code, Zed, or Neovim (`nvim-dap`)](/docs/editors/), `ferros dap` exposes every parked Tokio task as a separate DAP thread alongside the OS threads:
+
+- Parked tasks appear with labels of the form `task #<id>: <function> [<state>]` (for example, `task #1: my_app::parked_outer [idle]`) and disjoint synthetic thread IDs that never collide with OS threads.
+- A task currently being polled on an OS thread is represented by that OS thread rather than duplicated as a parked task thread.
+- Clicking a parked task in your editor's Call Stack / Threads view fetches its await-aware `stackTrace` (with source files and `.await` lines), `scopes` (`Locals` and `Statics`, without `Registers`), `variables` (captured upvars and active suspension-point locals), and `evaluate` path lookups.
+- Stepping (`next`, `stepIn`, `stepOut`) on a parked task returns a clear error because the task is not running on an OS thread; set a breakpoint inside it or step the running task instead.
+- Synthetic task thread IDs, frame IDs, and variable references are scoped to the current stop and invalidate on resume.
+
+## Scripts and agents (`--json` and `ferros rpc`)
+
+Both interactive JSON-lines (`--json`) and JSON-RPC 2.0 (`ferros rpc`) expose two async commands:
+
+- `tasks` (no arguments): returns an `async_tasks_list` payload containing `runtime` (`"tokio"` or `null`), `tasks` (each with `id`, `state`, `thread_id`, `name`, `future`, and `spawn_location`), and an optional `diagnostic`.
+- `async_backtrace`: accepts a task id as a string (`"1"`) or structured params (`{"task_id": 1}`) and returns an `async_backtrace` payload with the task's logical `frames` (function, state, `await_location`, and address).
+
+See [Command reference](/docs/cli/) for framing details and [Coding agents](/docs/agents/) for agent workflows.
+
+## Current limitations
+
+- **Tokio 1.x only for task discovery:** Other async runtimes (`async-std`, `smol`, custom executors) are not yet discovered by `tasks`. Coroutine pretty-printing and await-aware stepping still work for any Rust `async fn` or `async` block.
+- **No Tokio task names:** Tokio does not keep task names in task memory, so task names are not reported.
+- **No stepping a parked task directly:** Only a task currently running on an OS thread can be stepped.

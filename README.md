@@ -136,10 +136,10 @@ Ferros is early and under active development. Everything listed as working below
 - Backtraces with demangled names, source lines and inlined frames.
 - Reading values: `locals`, `print` with paths like `point.x`, `numbers[1]` or `ages["ada"]`, and `globals` for statics.
 - An interactive prompt, a terminal UI (`--tui`), batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
-- Printing async state machines: a future shows its state and live fields.
+- Async debugging for Tokio 1.x: inspecting future state machines, listing live tasks (`tasks`, `task <id>`, `bt --async`), await-aware stepping across `.await`, parked tasks as DAP threads, and the TUI's Async Tasks view ([Async debugging](./docs/guide/async.mdx)).
 - Launching a copy of a hardened or system program re-signed for debugging (`launch --resign`), and `ferros report` for bug-report diagnostics.
 
-**Not yet:** hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), await-aware stepping and commands to list async tasks (Phase 4, in progress), Intel Macs, Linux and Windows. See [Known issues and limitations](./docs/guide/known-issues.md) for the full list and how to report problems.
+**Not yet:** hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async runtimes other than Tokio 1.x (`async-std`, `smol`), Intel Macs, Linux and Windows. See [Known issues and limitations](./docs/guide/known-issues.md) for the full list and how to report problems.
 
 **Milestones:**
 
@@ -155,7 +155,7 @@ Ferros is early and under active development. Everything listed as working below
 | TUI 3 | Disassembly, program stdin, `ferros tui` with a launcher and process picker, hardware watchpoints | Done ([#864](https://github.com/JamalLyons/ferros/issues/864)) |
 | Perf | Runtime performance: faster DWARF indexing, image loading and stepping | Done ([#982](https://github.com/JamalLyons/ferros/issues/982)) |
 | 0.1 beta | `ferros report` diagnostics, `launch --resign`, the Homebrew tap; `0.1.0-beta.1` released 2026-12-16 | Done |
-| 4 | Async debugging: futures, Tokio tasks, await-aware backtraces and stepping | In progress ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) |
+| 4 | [Async debugging](./docs/guide/async.mdx): futures, Tokio 1.x tasks, await-aware backtraces and stepping, DAP and TUI | Implemented, pending sign-off ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) |
 
 Progress across all phases is tracked in [#41](https://github.com/JamalLyons/ferros/issues/41).
 
@@ -185,6 +185,7 @@ The full documentation is published at [ferros.jamallyons.com/docs](https://ferr
 
 - [Install and build](./docs/guide/installation.mdx)
 - [Walkthrough](./docs/guide/walkthrough.md), a complete session from start to finish
+- [Async debugging](./docs/guide/async.mdx), Tokio 1.x tasks, await-aware stepping, DAP, and TUI
 - [Command reference](./docs/guide/cli.md)
 - [Known issues and limitations](./docs/guide/known-issues.md)
 - [Editor setup](./docs/guide/editors/index.md)

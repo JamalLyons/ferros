@@ -8,8 +8,9 @@ The walker follows only the published docs. A failure, a confusing step, or a sh
 
 | File | What it is |
 |---|---|
-| [`CHECKLIST.md`](CHECKLIST.md) | Numbered checks per surface, each naming the doc it follows, the demo marker it uses and the expected result, with empty Result and Issue columns. Section 10 covers the TUI: workflows U1-U8 and a terminal matrix. Ends with a coverage map of the epic criteria and Phase 3.5 features. |
+| [`CHECKLIST.md`](CHECKLIST.md) | Numbered checks per surface, each naming the doc it follows, the demo marker it uses and the expected result, with empty Result and Issue columns. Section 10 covers the TUI: workflows U1-U8 and a terminal matrix. Section 11 covers Phase 4 async debugging on Tokio 1.x (A1-A9). Ends with a coverage map of the epic criteria and Phase 3.5 features. |
 | [`demo/`](demo/README.md) | Standalone Cargo project to debug (own `[workspace]`, no dependencies, no ferros crates): a panic path behind `--panic`, a linked shared library, a library loaded with `dlopen`, an `#[inline(always)]` helper, `std::thread::scope` workers, a struct, `Vec` and `HashMap`, a static, and a `--loop SECS` mode for attach. `// BP-<NAME>` comments mark the lines to break on. |
+| [`async-demo/`](async-demo/README.md) | Standalone Tokio 1.x Cargo project (own `[workspace]`, no ferros crates) for section 11: two parked tasks in a two-deep async chain, a running task stop, a pending oneshot `.await` for await-aware `next`, and an awaited `async fn` for await-aware `finish`. `// BP-ASYNC-<NAME>` comments mark the lines to break on. |
 | `drive.swift` | GUI driver for any app by bundle id: `activate`, `key <combo>`, `type <text>` (paste), `text <text>` (typed keys), `click <x> <y> [mods]`, `drag <x1> <y1> <x2> <y2> [mods]`, `scroll <x> <y> <lines>`, `resize <w> <h>`, `shot <png>`, `wid`, `running`. Generalizes `tools/zed-e2e/zedctl.swift`. AppKit and CoreGraphics only. |
 | `results/` | Per-run output: `results/<YYYY-MM-DD>-<surface>.md` summaries are tracked; screenshots, DAP logs and traces under it are git-ignored. |
 
@@ -25,12 +26,13 @@ DAP logging reuses [`tools/zed-e2e/ferros-logged`](../zed-e2e/ferros-logged) by 
 
 2. **A signed ferros.** Follow the docs being walked: `just install` puts a signed release build at `~/.cargo/bin/ferros` ([installation](../../docs/guide/installation.mdx)). A debug build needs `just sign-debugger target/debug/ferros` after every rebuild.
 
-3. **Build the demo and the driver**, from the repository root:
+3. **Build the demos and the driver**, from the repository root:
    ```sh
    cargo build --manifest-path tools/dx-walkthrough/demo/Cargo.toml
+   cargo build --manifest-path tools/dx-walkthrough/async-demo/Cargo.toml
    swiftc -O tools/dx-walkthrough/drive.swift -o target/dx-drive
    ```
-   The demo is outside the ferros workspace (the root `Cargo.toml` lists members explicitly), so it has its own `target/` and `Cargo.lock` under `demo/`, both git-ignored.
+   Both demos are outside the ferros workspace (the root `Cargo.toml` lists members explicitly), so each has its own `target/` and `Cargo.lock`, both git-ignored.
 
 4. **DAP logs.** Point the editor's adapter binary at `tools/zed-e2e/ferros-logged` (absolute path) instead of `ferros`, with `args: ["dap"]`. It tees each session into `<stamp>-<pid>.{in,out,err}`. Keep this run's logs with the results:
    ```sh

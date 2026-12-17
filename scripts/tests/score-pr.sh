@@ -341,6 +341,10 @@ printf 'Entry.\n' >changelog.d/7.fixed.md
 commit_head
 score "$good_body"
 expect changelog-fragment R11 pass
+printf -- '---\ntitle: T\n---\nSummary.\n' >changelog.d/_release.md
+commit_head
+score "$good_body"
+expect changelog-release-file R11 pass
 
 echo
 echo "$((cases - failures))/$cases passed"

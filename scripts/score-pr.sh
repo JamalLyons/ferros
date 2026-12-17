@@ -409,7 +409,7 @@ fi
 # --- R11 Changelog entry ---------------------------------------------------------
 
 fragments=$(git diff --name-only --diff-filter=AR "$mb" "$head" -- changelog.d | grep -v '/README\.md$' || true)
-bad_fragments=$(printf '%s\n' "$fragments" | grep -vE '^changelog\.d/[A-Za-z0-9_-]+\.(added|changed|deprecated|removed|fixed|security|internal)\.md$' | grep . || true)
+bad_fragments=$(printf '%s\n' "$fragments" | grep -vE '^changelog\.d/([A-Za-z0-9_-]+\.(added|changed|deprecated|removed|fixed|security|internal)|_release)\.md$' | grep . || true)
 if [ -n "$bad_fragments" ]; then
     emit R11 "Changelog entry" fail "fragment name is not changelog.d/<name>.<type>.md with a known type:
 $bad_fragments"

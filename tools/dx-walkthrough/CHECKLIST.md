@@ -15,7 +15,7 @@ Run as a macOS user account that has never had Ferros, a Ferros clone, or `~/.fe
 
 | # | Check | Follows | Target | Expected | Result | Issue |
 |---|---|---|---|---|---|---|
-| H1 | Install | README.md "Quick start"; installation.mdx "Homebrew" | `brew install jamallyons/tap/ferros` | Builds and installs `/opt/homebrew/bin/ferros`; no sudo prompt | | |
+| H1 | Install | README.md "Quick start"; installation.mdx "Homebrew" | `brew install jamallyons/tap/ferros` | Builds and installs `/opt/homebrew/bin/ferros`; no sudo prompt (Homebrew 7 asks once to trust the tap: answer `y`) | | |
 | H2 | On `PATH` | installation.mdx "Homebrew" | `ferros --version` | Prints the current release version | | |
 | H3 | Report | installation.mdx "Homebrew" | `ferros report` | Every line under `checks:` says `pass`, or a failing one prints a fix that works | | |
 | H4 | First debug session | README.md "Quick start"; installation.mdx "Homebrew" | `cargo new hello`, then the `ferros launch --no-tui -c ...` line as written | Stops at `hello::main at .../hello/src/main.rs:2` and prints a backtrace; note whether the **Developer Tools Access** dialog appeared | | |

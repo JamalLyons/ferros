@@ -111,6 +111,63 @@ pub(crate) fn frame_variables(
     FrameScope { pc, image_id }.variables(unit, selected, inspect)
 }
 
+/// The first `DW_TAG_formal_parameter` of the concrete subprogram owning `frames`, even
+/// when unnamed (as rustc emits for a coroutine's `Pin<&mut Coroutine>` parameter).
+/// Returns its `.debug_info` type offset and evaluated value.
+pub(crate) fn first_formal_parameter(
+    frames: DwarfFrames<'_>,
+    pc: u64,
+    registers: &FrameRegisters,
+    read_memory: impl FnMut(Address, usize) -> Result<Vec<u8>>,
+    relocate: impl Fn(u64) -> Option<Address>,
+) -> std::result::Result<Option<(DebugInfoOffset<usize>, VariableValue)>, String>
+{
+    let unit = frames.unit;
+    let owner_die = unit
+        .entry(frames.owner)
+        .map_err(|error| die_error(unit, frames.owner, error))?;
+    let frame_base = owner_die
+        .attr_value(gimli::DW_AT_frame_base)
+        .map_err(dwarf)
+        .and_then(|attr| expression_at(unit, attr, pc));
+    let mut evaluator = LocationEvaluator::new(unit, registers, read_memory, relocate, frame_base);
+    let scope_error = |error| die_error(unit, frames.owner, error);
+    let mut tree = unit.entries_tree(Some(frames.owner)).map_err(scope_error)?;
+    let root = tree.root().map_err(scope_error)?;
+    let mut children = root.children();
+    while let Some(child) = children.next().map_err(scope_error)? {
+        let entry = child.entry();
+        if entry.tag() != gimli::DW_TAG_formal_parameter {
+            continue;
+        }
+        let ty = inherited_attribute(unit, entry, gimli::DW_AT_type, &|unit, attr| {
+            with_reference(unit, Some(attr), |unit, offset| describe_type(unit, offset, 0))
+        })
+        .map_err(scope_error)?
+        .flatten();
+        let Some(ty) = ty else {
+            return Ok(None);
+        };
+        let Some(type_offset) = ty.offset else {
+            return Ok(None);
+        };
+        let location = entry
+            .attr_value(gimli::DW_AT_location)
+            .map_err(dwarf)
+            .and_then(|attr| expression_at(unit, attr, pc));
+        let value = match location {
+            Ok(Some(location)) => evaluator.read_value(location, ty.byte_size),
+            Ok(None) => {
+                let constant = inherited_attribute(unit, entry, gimli::DW_AT_const_value, &|_, attr| Ok(attr));
+                read_constant(unit, constant, ty.byte_size)
+            }
+            Err(reason) => VariableValue::unavailable(reason),
+        };
+        return Ok(Some((type_offset, value)));
+    }
+    Ok(None)
+}
+
 /// The generic type parameters of the function that owns `frames` (`T` and `S` of
 /// `poll<T, S>`), by name, with the `.debug_info` offset of each type argument. Read from
 /// the function's own entry, else from the declaration it completes

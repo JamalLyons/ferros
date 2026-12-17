@@ -234,6 +234,11 @@ path = "fixtures/async_tokio/main.rs"
 test = false
 
 [[bin]]
+name = "ferros-fixture-async_stepping"
+path = "fixtures/async_stepping/main.rs"
+test = false
+
+[[bin]]
 name = "ferros-fixture-values_enums"
 path = "fixtures/values_enums.rs"
 test = false

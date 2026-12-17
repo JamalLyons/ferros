@@ -51,6 +51,27 @@ async_tokio_unstable spawn_parked
 async_tokio_unstable spawn_running
 async_tokio_unstable task_running
 
+# Await-aware stepping (#1080): Tokio scenarios for next, step, work-stealing, concurrent
+# tasks, finish, and cancel.
+async_stepping next_before -- next
+async_stepping next_await -- next
+async_stepping next_after -- next
+async_stepping step_before -- step
+async_stepping step_await -- step
+async_stepping step_after -- step
+async_stepping steal_before -- work_steal
+async_stepping steal_await -- work_steal
+async_stepping steal_after -- work_steal
+async_stepping conc_before -- concurrent
+async_stepping conc_await -- concurrent
+async_stepping conc_after -- concurrent
+async_stepping finish_inner_start -- finish
+async_stepping finish_inner_await -- finish
+async_stepping finish_outer_await -- finish
+async_stepping finish_outer_after -- finish
+async_stepping cancel_before -- cancel
+async_stepping cancel_await -- cancel
+
 caught_panic after_catch
 caught_panic call_inner
 caught_panic in_inner

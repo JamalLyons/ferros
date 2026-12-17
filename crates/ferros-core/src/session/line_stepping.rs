@@ -30,9 +30,12 @@
 //!   `line_stopped`.
 //! - `---- Leaving filtered callers ----`: `leave_filtered`, `returned_past_filtered`
 //!   (issue #1021).
+//! - `---- Async continuations ----`: `suspend_if_async_pending`,
+//!   `async_continuation_stopped` (issue #1080).
 
 use std::ops::Range;
 
+use super::async_stepping::AsyncStep;
 use super::exits::{ExitHooks, ExitStep, SiteOwner};
 use super::inline_exit::FrameKey;
 use super::step_closures::ClosureTraps;
@@ -96,6 +99,8 @@ pub(super) struct LinePlan
     /// function's post-prologue address, trapped meanwhile: a skipped caller calling it
     /// again (the next call of a closure) ends the step there.
     leaving_filtered: Option<Address>,
+    /// Await-aware continuation trap state when the step started in a coroutine (issue #1080).
+    async_step: AsyncStep,
 }
 
 impl LinePlan
@@ -108,11 +113,12 @@ impl LinePlan
                 .as_ref()
                 .is_some_and(|site| site.id == id && !matches!(site.owner, SiteOwner::User))
                 || self.exits.as_ref().is_some_and(|exits| exits.cleanup_pending_at(id))
-                || self.closures.cleanup_pending_at(id))
+                || self.closures.cleanup_pending_at(id)
+                || self.async_step.cleanup_pending_at(id))
     }
 
     /// Whether `address` is one of this plan's private traps (not a user breakpoint's
-    /// site): the return trap or an exit trap.
+    /// site): the return trap, an exit trap, a closure trap, or an async continuation trap.
     fn private_site_at(&self, address: Address) -> bool
     {
         !self.cleanup_pending
@@ -121,7 +127,8 @@ impl LinePlan
                 .as_ref()
                 .is_some_and(|site| site.address == address && !matches!(site.owner, SiteOwner::User))
                 || self.exits.as_ref().is_some_and(|exits| exits.private_hook_at(address))
-                || self.closures.private_trap_at(address))
+                || self.closures.private_trap_at(address)
+                || self.async_step.private_trap_at(address))
     }
 
     pub(super) fn claim_site(&mut self, id: BreakpointId)
@@ -135,6 +142,7 @@ impl LinePlan
             exits.claim_site(id);
         }
         self.closures.claim_site(id);
+        self.async_step.claim_site(id);
     }
 }
 
@@ -332,6 +340,7 @@ impl Session
         let registers = self.backend.read_registers(thread)?;
         let position = self.position_at(registers.pc, None);
         let ranges = self.line_ranges(registers.pc);
+        let async_step = self.detect_async_step(thread, registers.pc);
         tracing::debug!(pc = %registers.pc, line = ?position.line, ranges = ranges.len(), "line step starts");
         let mut plan = LinePlan {
             thread,
@@ -354,6 +363,7 @@ impl Session
             catch_closures: false,
             closures: ClosureTraps::default(),
             leaving_filtered: None,
+            async_step,
         };
         let result = if mode == Mode::Out
             && let Some(exit) = self.selected_inline_exit(thread, registers.pc)
@@ -632,7 +642,8 @@ impl Session
         let return_site = self.release_line_return(plan);
         let exits = self.restore_exit_hooks(&mut plan.exits);
         let closures = self.release_closure_traps(&mut plan.closures);
-        return_site.and(exits).and(closures)
+        let async_trap = self.release_async_trap(&mut plan.async_step);
+        return_site.and(exits).and(closures).and(async_trap)
     }
 
     fn finish_line_cleanup(&mut self, mut plan: LinePlan) -> Result<()>
@@ -805,6 +816,9 @@ impl Session
     #[tracing::instrument(level = "debug", skip(self, plan), fields(mode = ?plan.mode))]
     fn line_stopped(&mut self, plan: &mut LinePlan, event: StopEvent) -> Result<Option<StopEvent>>
     {
+        if plan.async_step.is_waiting() {
+            return self.async_continuation_stopped(plan, event);
+        }
         let hook = match (&plan.run_to, &plan.exits) {
             (Some(_), Some(exits)) => self.exit_hook_hit(exits, &event)?,
             _ => None,
@@ -883,6 +897,9 @@ impl Session
                     return self.run_on(plan);
                 }
                 if plan.mode == Mode::Out {
+                    if self.suspend_if_async_pending(plan, registers.pc, false)? {
+                        return Ok(None);
+                    }
                     return Ok(Some(StopEvent::SingleStep { thread }));
                 }
                 self.release_line_site(plan)?;
@@ -993,8 +1010,20 @@ impl Session
             }
         } else if plan.position.line.is_none() {
             return Ok(Some(StopEvent::SingleStep { thread: plan.thread }));
-        } else if !plan.ranges.iter().any(|range| range.contains(&registers.pc)) {
+        } else if plan.ranges.iter().any(|range| range.contains(&registers.pc)) {
+            plan.async_step.clear_resuming_await();
+        } else {
             let position = self.position_at(registers.pc, None);
+            if plan.async_step.is_resuming_await() {
+                if plan.async_step.is_dispatch_position(&position) {
+                    self.advance_line(plan)?;
+                    return Ok(None);
+                }
+                plan.async_step.clear_resuming_await();
+            }
+            if self.suspend_if_async_pending(plan, registers.pc, true)? {
+                return Ok(None);
+            }
             // Inlined helpers can have line rows in std while the physical source
             // position is still the original statement. Keep those within this step.
             if position.line.is_some() && position != plan.position {
@@ -1082,5 +1111,139 @@ impl Session
         }
         self.advance_line(plan)?;
         Ok(None)
+    }
+
+    // ---- Async continuations ----
+
+    /// When `plan`'s coroutine has just returned `Poll::Pending` (`CoroutineState::Suspend`),
+    /// release any active return/exit/closure traps, plant a task-scoped continuation trap on
+    /// the coroutine's poll re-entry, and resume execution. Returns `true` when the step is
+    /// now waiting for that coroutine to be re-polled.
+    fn suspend_if_async_pending(&mut self, plan: &mut LinePlan, pc: Address, require_left_function: bool) -> Result<bool>
+    {
+        if !self.coroutine_suspended(&plan.async_step, pc, require_left_function) {
+            return Ok(false);
+        }
+        self.release_line_site(plan)?;
+        loop {
+            if let Some(event) = self.pending_event()? {
+                if self.swallow_queued_breakpoint(&event)? {
+                    continue;
+                }
+                tracing::debug!(?event, "retaining a queued stop instead of waiting for async continuation");
+                self.deferred = Some(event);
+                break;
+            }
+            if !self.arm_async_trap(&mut plan.async_step)? {
+                return Ok(false);
+            }
+            if !plan.lock_peers {
+                let threads = self.backend.threads()?;
+                self.update_threads(threads);
+            }
+            let request = self.run_over_request(plan.thread, plan.lock_peers);
+            let started = self.start_continue(request);
+            match started {
+                Err(error) if super::stepping::is_stop_pending(&error) => {
+                    let released = self.release_async_trap(&mut plan.async_step);
+                    plan.cleanup_pending |= released.is_err();
+                    self.note_refusal_cleanup(released);
+                    match self.refusal()? {
+                        Refusal::Stop(event) => {
+                            if self.swallow_queued_breakpoint(&event)? {
+                                continue;
+                            }
+                            self.deferred = Some(event);
+                            break;
+                        }
+                        Refusal::Retry => tracing::debug!("retrying async continuation wait"),
+                        Refusal::Pending => break,
+                    }
+                }
+                started => {
+                    started?;
+                    self.stale_step = None;
+                    break;
+                }
+            }
+        }
+        self.state = SessionState::Running;
+        self.last_stop = None;
+        self.reset_selected_frame();
+        Ok(true)
+    }
+
+    /// Judge a stop while `plan` is waiting for its suspended coroutine to be re-polled.
+    /// Any OS thread may pick up the task (work-stealing), and other concurrent tasks polling
+    /// the same `async fn` are stepped over the trap and continue unreported.
+    fn async_continuation_stopped(&mut self, plan: &mut LinePlan, event: StopEvent) -> Result<Option<StopEvent>>
+    {
+        if let StopEvent::Breakpoint { thread, pc } = event
+            && let address = self.arch()?.pc_after_trap(pc)
+            && let Some(user) = plan.async_step.armed_at(address)
+        {
+            if self.interrupt_requested {
+                return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
+            }
+            if !self.threads.contains(&thread) {
+                let threads = self.backend.threads()?;
+                self.update_threads(threads);
+            }
+            let matches = self.matches_async_continuation(&plan.async_step, thread, address);
+            if user && !self.swallow_breakpoint_hit(thread, address) {
+                return Ok(Some(event));
+            }
+            if !matches {
+                tracing::trace!(
+                    thread = thread.raw(),
+                    %address,
+                    "ignoring other task at async continuation trap"
+                );
+                return self.run_on(plan);
+            }
+            tracing::debug!(
+                old_thread = plan.thread.raw(),
+                new_thread = thread.raw(),
+                %address,
+                "resuming source step on matching async task"
+            );
+            self.release_async_trap(&mut plan.async_step)?;
+            plan.thread = thread;
+            if plan.mode == Mode::Out {
+                let frames = self.stack_trace_for(thread, 32)?;
+                let mut physical = frames.iter().filter(|frame| !frame.is_inlined());
+                let current = physical.next();
+                let caller = physical.next();
+                return match (current.and_then(|frame| frame.return_address), caller) {
+                    (Some(return_addr), Some(caller)) => {
+                        self.run_line_to(plan, return_addr, caller.sp)?;
+                        Ok(None)
+                    }
+                    _ => Ok(Some(StopEvent::SingleStep { thread })),
+                };
+            }
+            plan.async_step.set_resuming_await();
+            self.advance_line(plan)?;
+            return Ok(None);
+        }
+        if self.stale_trap(None, &event)? {
+            return self.run_on(plan);
+        }
+        if let StopEvent::Breakpoint { thread, pc } = event
+            && {
+                let address = self.arch()?.pc_after_trap(pc);
+                self.swallow_image_load_hit(thread, address) || self.swallow_breakpoint_hit(thread, address)
+            }
+        {
+            if self.interrupt_requested {
+                return Ok(Some(StopEvent::Interrupted { thread: Some(thread) }));
+            }
+            if !self.threads.contains(&thread) {
+                let threads = self.backend.threads()?;
+                self.update_threads(threads);
+            }
+            return self.run_on(plan);
+        }
+        Ok(Some(event))
     }
 }

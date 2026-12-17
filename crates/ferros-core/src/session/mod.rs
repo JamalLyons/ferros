@@ -77,6 +77,7 @@
 #![forbid(unsafe_code)]
 
 mod async_frames;
+mod async_stepping;
 mod async_tasks;
 mod breakpoints;
 mod conditions;

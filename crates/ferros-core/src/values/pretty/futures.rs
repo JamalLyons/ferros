@@ -318,7 +318,7 @@ fn last_top(text: &str, needle: &str) -> Option<usize>
 /// `place` when its type is a coroutine, else the coroutine it holds through at most
 /// [`MAX_INDIRECTION`] pointers and [`TRANSPARENT`] wrappers, in any order
 /// (`Pin<Box<ManuallyDrop<F>>>`, `RefCell<Pin<Box<F>>>`, `UnsafeCell<F>`).
-fn coroutine_place(mut place: Place, formatter: &mut ValueFormatter<'_>) -> Option<Place>
+pub(crate) fn coroutine_place(mut place: Place, formatter: &mut ValueFormatter<'_>) -> Option<Place>
 {
     for _ in 0..=MAX_INDIRECTION {
         let types = formatter.types();

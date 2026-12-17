@@ -48,8 +48,7 @@ use crate::rpc::wire::Framing;
 
 /// Footer of `ferros --help`: where to ask questions and report bugs.
 const AFTER_HELP: &str =
-    "Community: https://discord.gg/THJnqmUSuC\nBug reports: https://github.com/JamalLyons/ferros/issues (include ferros \
-     report info)";
+    "Community: https://discord.gg/THJnqmUSuC\nBug reports: https://github.com/JamalLyons/ferros/issues";
 
 /// A Rust debugger for macOS arm64.
 #[derive(Parser, Debug)]

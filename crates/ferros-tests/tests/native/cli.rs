@@ -485,7 +485,7 @@ fn help_lists_no_stub_subcommands()
     );
 }
 
-/// Issue #1055: the `ferros --help` footer names the Discord invite and where to report bugs.
+/// Issue #1055: the `ferros --help` footer names the Discord invite and the issue tracker.
 #[test]
 fn help_footer_links_discord_and_bug_reports()
 {
@@ -501,7 +501,6 @@ fn help_footer_links_discord_and_bug_reports()
         footer.contains("Bug reports: https://github.com/JamalLyons/ferros/issues"),
         "{help}"
     );
-    assert!(footer.contains("ferros report"), "{help}");
 }
 
 /// Issue #451: the command loop's controller. A real running debuggee is interrupted from a

@@ -124,18 +124,60 @@ fn debugger_entitlement_warning(exe: Option<&Path>) -> String
     format!("warning: {which} lacks {DEBUGGER_ENTITLEMENT}, so task_for_pid will fail; run `just install` or {sign}")
 }
 
-/// What to do when `task_for_pid` is refused: sign the executable hosting ferros.
+/// What to do when `task_for_pid` is refused, chosen by cause.
 ///
-/// Front-end neutral: it names this process's executable (the `ferros` CLI, or an
-/// embedder linking `ferros-sdk`), not `ferros` itself, and suggests no CLI command, so
-/// each front end adds its own next step.
+/// - When this process lacks [`DEBUGGER_ENTITLEMENT`], returns [`host_hint`] to sign the
+///   executable hosting ferros.
+/// - When the entitlement is present, there is no graphic session (such as over SSH), and
+///   the `system.privilege.taskport` rule requires user authentication, names the missing
+///   graphic session and its fixes.
+/// - Otherwise, points to `ferros report`.
+///
+/// Front-end neutral: serves both the `ferros` CLI and `ferros-sdk` embedders, and
+/// suggests no CLI launch command.
 #[must_use]
-pub(crate) fn sign_host_hint() -> String
+pub(crate) fn task_for_pid_hint() -> String
 {
-    host_hint(std::env::current_exe().ok().as_deref())
+    let access = debugger_access();
+    if access == DebuggerAccess::Missing {
+        return host_hint(std::env::current_exe().ok().as_deref());
+    }
+    let graphic_access = crate::report::has_graphic_access();
+    let taskport_needs_auth =
+        !graphic_access && crate::report::read_taskport_rule().is_some_and(|rule| rule.requires_user_auth());
+    task_for_pid_hint_for(
+        access,
+        std::env::current_exe().ok().as_deref(),
+        graphic_access,
+        taskport_needs_auth,
+    )
 }
 
-/// [`sign_host_hint`] for an executable at `exe`; `None` uses the placeholder `<binary>`.
+/// Pure hint selector for [`task_for_pid_hint`].
+fn task_for_pid_hint_for(
+    access: DebuggerAccess,
+    exe: Option<&Path>,
+    graphic_access: bool,
+    taskport_needs_auth: bool,
+) -> String
+{
+    match access {
+        DebuggerAccess::Missing => host_hint(exe),
+        DebuggerAccess::Entitled if !graphic_access && taskport_needs_auth => format!(
+            "This binary has the `{DEBUGGER_ENTITLEMENT}` entitlement, but macOS cannot show the Developer Tools Access \
+             authorization dialog without a graphic session (such as over SSH). Run from a desktop session to approve the \
+             dialog once, or allow headless debugging with `sudo security authorizationdb write {} allow`. Run `ferros \
+             report` for details.",
+            crate::report::TASKPORT_RIGHT,
+        ),
+        DebuggerAccess::Entitled | DebuggerAccess::Root => "Run `ferros report` to check debugger permissions and target \
+                                                            restrictions (such as Hardened Runtime or System Integrity \
+                                                            Protection)."
+            .to_owned(),
+    }
+}
+
+/// [`task_for_pid_hint`] for an unsigned executable at `exe`; `None` uses `<binary>`.
 fn host_hint(exe: Option<&Path>) -> String
 {
     let (which, sign) = match exe {
@@ -173,7 +215,7 @@ mod tests
 {
     use std::path::Path;
 
-    use super::{debugger_entitlement_warning, host_hint};
+    use super::{DebuggerAccess, debugger_entitlement_warning, host_hint, task_for_pid_hint_for};
 
     #[test]
     fn host_hint_names_the_host_executable_not_the_cli()
@@ -220,5 +262,94 @@ mod tests
         assert!(line.contains("this binary lacks"), "{line}");
         assert!(line.contains("`just install`"), "{line}");
         assert!(line.contains("`just sign-debugger <path>`"), "{line}");
+    }
+
+    #[test]
+    fn task_for_pid_hint_missing_entitlement_gives_signing_hint()
+    {
+        for graphic_access in [false, true] {
+            for taskport_needs_auth in [false, true] {
+                let hint = task_for_pid_hint_for(
+                    DebuggerAccess::Missing,
+                    Some(Path::new("/opt/homebrew/bin/ferros")),
+                    graphic_access,
+                    taskport_needs_auth,
+                );
+                assert!(
+                    hint.contains("Sign the executable that hosts ferros (/opt/homebrew/bin/ferros)"),
+                    "{hint}"
+                );
+                assert!(hint.contains("`just sign-debugger /opt/homebrew/bin/ferros`"), "{hint}");
+                assert!(hint.contains("com.apple.security.cs.debugger"), "{hint}");
+                assert!(!hint.contains("graphic session"), "{hint}");
+            }
+        }
+    }
+
+    #[test]
+    fn task_for_pid_hint_signed_without_graphic_session_and_auth_rule_names_ssh_fixes()
+    {
+        let hint = task_for_pid_hint_for(
+            DebuggerAccess::Entitled,
+            Some(Path::new("/opt/homebrew/bin/ferros")),
+            false,
+            true,
+        );
+        assert!(!hint.contains("Sign the executable"), "{hint}");
+        assert!(!hint.contains("just sign-debugger"), "{hint}");
+        assert!(hint.contains("graphic session"), "{hint}");
+        assert!(hint.contains("SSH"), "{hint}");
+        assert!(hint.contains("desktop session"), "{hint}");
+        assert!(
+            hint.contains("sudo security authorizationdb write system.privilege.taskport allow"),
+            "{hint}"
+        );
+        assert!(hint.contains("ferros report"), "{hint}");
+        assert!(!hint.contains("ferros launch"), "{hint}");
+        assert!(!hint.contains("sudo ferros"), "{hint}");
+    }
+
+    #[test]
+    fn task_for_pid_hint_signed_with_graphic_session_or_no_auth_points_to_report()
+    {
+        let cases = [
+            (DebuggerAccess::Entitled, true, true),
+            (DebuggerAccess::Entitled, true, false),
+            (DebuggerAccess::Entitled, false, false),
+            (DebuggerAccess::Root, false, true),
+            (DebuggerAccess::Root, true, false),
+        ];
+        for (access, graphic_access, taskport_needs_auth) in cases {
+            let hint = task_for_pid_hint_for(
+                access,
+                Some(Path::new("/opt/homebrew/bin/ferros")),
+                graphic_access,
+                taskport_needs_auth,
+            );
+            assert!(
+                hint.contains("ferros report"),
+                "{access:?} {graphic_access} {taskport_needs_auth}: {hint}"
+            );
+            assert!(
+                !hint.contains("Sign the executable"),
+                "{access:?} {graphic_access} {taskport_needs_auth}: {hint}"
+            );
+            assert!(
+                !hint.contains("just sign-debugger"),
+                "{access:?} {graphic_access} {taskport_needs_auth}: {hint}"
+            );
+            assert!(
+                !hint.contains("graphic session"),
+                "{access:?} {graphic_access} {taskport_needs_auth}: {hint}"
+            );
+            assert!(
+                !hint.contains("ferros launch"),
+                "{access:?} {graphic_access} {taskport_needs_auth}: {hint}"
+            );
+            assert!(
+                !hint.contains("sudo ferros"),
+                "{access:?} {graphic_access} {taskport_needs_auth}: {hint}"
+            );
+        }
     }
 }

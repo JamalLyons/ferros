@@ -5,9 +5,9 @@ description: A complete debugging session on macOS arm64, from a small example t
 
 This page walks through a complete debugging session. You build a small Rust program, stop it at a breakpoint, step through it, and read its variables.
 
-Run the commands from the root of a Ferros clone on a Mac with Apple Silicon. You need the Xcode command-line tools, and Developer Mode must be enabled (`DevToolsSecurity -status` checks it). [Install and build](/docs/installation/) covers setup.
+You need a Mac with Apple Silicon, the Xcode command-line tools, Developer Mode enabled (`DevToolsSecurity -status` checks it), and a signed `ferros` on your `PATH`. `brew install jamallyons/tap/ferros` installs one; `ferros report` confirms it can debug. [Install and build](/docs/installation/) covers setup. You do not need `sudo`.
 
-The examples use `cargo run -p ferros`, which signs Ferros with the debugger entitlement macOS requires before it runs. You do not need `sudo`. To run Ferros some other way, for example from an editor, see [Signing and permissions](/docs/signing/).
+The commands work from any directory. From a Ferros clone without an installed copy, write `cargo run -p ferros --` wherever a command starts with `ferros`; Cargo signs Ferros with the debugger entitlement before it runs ([Signing and permissions](/docs/signing/)).
 
 ## Build a small example project
 
@@ -80,7 +80,7 @@ next
 continue
 quit
 COMMANDS
-cargo run -p ferros -- launch --batch "$FERROS_DEMO/session.ferros" \
+ferros launch --batch "$FERROS_DEMO/session.ferros" \
   "$FERROS_DEMO/target/debug/ferros_walkthrough"
 ```
 
@@ -187,7 +187,7 @@ print value
 continue
 quit
 COMMANDS
-cargo run -p ferros -- launch --batch "$FERROS_DEMO/values.ferros" \
+ferros launch --batch "$FERROS_DEMO/values.ferros" \
   "$FERROS_DEMO/target/debug/ferros_walkthrough"
 ```
 
@@ -281,7 +281,7 @@ continue
 breakpoints
 quit
 COMMANDS
-cargo run -p ferros -- launch --batch "$FERROS_DEMO/logs.ferros" \
+ferros launch --batch "$FERROS_DEMO/logs.ferros" \
   "$FERROS_DEMO/target/debug/ferros_walkthrough"
 ```
 
@@ -310,7 +310,7 @@ With `--json`, each message is a `log` event instead of a text line, between the
 program's `output` events:
 
 ```sh
-cargo run -p ferros -- launch --json \
+ferros launch --json \
   -c 'break ferros_walkthrough::add_one log "add_one({value})"' -c continue -c quit \
   "$FERROS_DEMO/target/debug/ferros_walkthrough"
 ```
@@ -355,7 +355,7 @@ locals
 continue
 quit
 COMMANDS
-cargo run -p ferros -- launch --batch "$FERROS_DEMO/panic.ferros" \
+ferros launch --batch "$FERROS_DEMO/panic.ferros" \
   "$FERROS_DEMO/target/debug/panics"
 ```
 
@@ -464,7 +464,7 @@ locals
 continue
 quit
 COMMANDS
-cargo run -p ferros -- launch --batch "$FERROS_PLUGIN/session.ferros" \
+ferros launch --batch "$FERROS_PLUGIN/session.ferros" \
   "$FERROS_PLUGIN/target/debug/ferros_app"
 ```
 
@@ -516,7 +516,7 @@ breakpoints
 continue
 quit
 COMMANDS
-cargo run -p ferros -- launch --batch "$FERROS_DEMO/hits.ferros" \
+ferros launch --batch "$FERROS_DEMO/hits.ferros" \
   "$FERROS_DEMO/target/debug/ferros_walkthrough"
 ```
 
@@ -554,7 +554,7 @@ locals
 continue
 quit
 COMMANDS
-cargo run -p ferros -- launch --batch "$FERROS_DEMO/value.ferros" \
+ferros launch --batch "$FERROS_DEMO/value.ferros" \
   "$FERROS_DEMO/target/debug/ferros_walkthrough"
 ```
 

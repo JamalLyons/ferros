@@ -9,6 +9,11 @@ Every crate in the workspace shares one version, set in `[workspace.package]` in
 ### Added
 
 - Homebrew tap: `brew install jamallyons/tap/ferros` builds Ferros from source and signs it with the debugger entitlement ([#756](https://github.com/JamalLyons/ferros/issues/756)). The editor guides now use `/opt/homebrew/bin/ferros`.
+- `ferros clean` removes Ferros's logs, caches and command history (`--include-config` also removes `config.toml`, `--dry-run` previews); `just uninstall` removes a `just install` copy; `ferros report` flags more than one `ferros` on `PATH`.
+
+### Changed
+
+- The walkthrough runs the installed `ferros` from any directory instead of `cargo run -p ferros` from a clone ([#1052](https://github.com/JamalLyons/ferros/issues/1052)).
 
 ## [0.1.0-beta.1] - 2026-12-16
 

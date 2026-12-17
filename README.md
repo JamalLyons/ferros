@@ -20,7 +20,7 @@
 
 ```bash
 brew install jamallyons/tap/ferros
-ferros report    # every check should say "pass"
+ferros report    # every check should say "pass"; run any fix it prints
 ```
 
 [Install guide](./docs/guide/installation.mdx) · [Known issues](./docs/guide/known-issues.md) · [Discord](https://discord.gg/THJnqmUSuC) · [Coding agents](./docs/guide/agents.md) · [Docs](https://ferros.jamallyons.com/docs/)
@@ -65,7 +65,7 @@ Install with Homebrew on macOS on Apple Silicon (the commands at the top of this
 
 ```bash
 brew install jamallyons/tap/ferros
-ferros report    # every check should say "pass"
+ferros report    # every check should say "pass"; run any fix it prints
 ```
 
 Prove it works by debugging a fresh project:

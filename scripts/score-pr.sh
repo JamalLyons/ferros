@@ -394,9 +394,9 @@ fi
 
 # --- R10 Doc claims true at head -------------------------------------------------
 
-claims=$(grep -E '(^|/)README\.md$|^docs/guide/|^website/src/' "$work/files" || true)
+claims=$(grep -E '(^|/)README\.md$|^docs/guide/|^website/src/|^skills/' "$work/files" || true)
 if [ -z "$claims" ]; then
-    emit R10 "Doc claims true at head" na "no change to a README, docs/guide/ or website/src/"
+    emit R10 "Doc claims true at head" na "no change to a README, docs/guide/, website/src/ or skills/"
 else
     emit R10 "Doc claims true at head" review "user-facing docs changed; check each changed sentence that describes CLI, RPC, DAP or engine behavior against the code at the head:
 $claims"

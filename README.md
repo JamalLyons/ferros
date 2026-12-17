@@ -114,7 +114,7 @@ cargo run -p ferros -- launch target/debug/ferros-fixture-nested_calls
 ferros launch --json -c 'break main' -c continue -c locals -c quit ./my_app
 ```
 
-The [command reference](./docs/guide/cli.md) covers both.
+The [command reference](./docs/guide/cli.md) covers both. To have a coding agent reach for Ferros on its own, give it the [ferros-debug skill or the AGENTS.md snippet](./docs/guide/agents.md).
 
 ## Status
 
@@ -174,6 +174,7 @@ The full documentation is published at [ferros.jamallyons.com/docs](https://ferr
 - [Walkthrough](./docs/guide/walkthrough.md), a complete session from start to finish
 - [Command reference](./docs/guide/cli.md)
 - [Editor setup](./docs/guide/editors/index.md)
+- [Coding agents](./docs/guide/agents.md), the ferros-debug skill and an AGENTS.md snippet
 - [Roadmap](./docs/guide/roadmap.md)
 
 ## Community

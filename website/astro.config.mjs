@@ -70,6 +70,7 @@ export default defineConfig({
             { label: 'Inspecting values', slug: 'docs/values' },
             { label: 'Processes and sessions', slug: 'docs/processes' },
             { label: 'Terminal UI', slug: 'docs/tui' },
+            { label: 'Coding agents', slug: 'docs/agents' },
           ],
         },
         {

@@ -1,0 +1,34 @@
+# Ferros
+
+> Ferros is a debugger for Rust programs, written in Rust, for macOS on Apple Silicon (arm64). It has a REPL, a terminal UI, one-JSON-object-per-line output (`--json`), a JSON-RPC 2.0 server (`ferros rpc`) and a Debug Adapter Protocol server (`ferros dap`). Install with `brew install jamallyons/tap/ferros`. It is in its 0.1 beta.
+
+Agents: build the program with `cargo build` (debug info is required), then run `ferros launch --json -c 'break my_crate::func' -c continue -c locals -c 'bt 8' -c quit ./target/debug/my_app`. Each command answers with one JSON line; an `error` line's `code` says what failed. For `permission_denied`, run `ferros report` and follow its `fix:` lines. Never use sudo.
+
+## Start
+
+- [Install and build](https://ferros.jamallyons.com/docs/installation/): Homebrew install, building from source, requirements, a first session
+- [Signing and permissions](https://ferros.jamallyons.com/docs/signing/): the debugger entitlement, the Developer Tools Access prompt, `permission_denied`
+- [Coding agents](https://ferros.jamallyons.com/docs/agents/): how an agent drives Ferros, the ferros-debug skill and an AGENTS.md snippet
+- [ferros-debug agent skill](https://github.com/JamalLyons/ferros/blob/trunk/skills/ferros-debug/SKILL.md): recipes for breakpoints, panics, failing tests, live sessions, attaching, and error codes
+
+## Machine interfaces
+
+- [`--json` output](https://ferros.jamallyons.com/docs/cli/#machine-interfaces---json-ferros-rpc-ferros-dap): batch and interactive JSON-lines, one object per line
+- [`ferros rpc`](https://ferros.jamallyons.com/docs/cli/#json-rpc-20-ferros-rpc): JSON-RPC 2.0 session over stdio
+- [`ferros dap`](https://ferros.jamallyons.com/docs/cli/#debug-adapter-protocol-ferros-dap): Debug Adapter Protocol server
+- [Editors](https://ferros.jamallyons.com/docs/editors/): VS Code, Zed and nvim-dap over `ferros dap`
+- [Interface layer and error codes](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/interface-layer.md): every message, payload and stable error code of JSON contract v1
+
+## Reference
+
+- [Command reference](https://ferros.jamallyons.com/docs/cli/): every subcommand, flag, REPL command and alias
+- [Configuration](https://ferros.jamallyons.com/docs/configuration/): config.toml tables and environment variables
+- [Known issues](https://ferros.jamallyons.com/docs/known-issues/): what the beta does not support yet and how to report problems
+- [Platform support](https://ferros.jamallyons.com/docs/platforms/): supported OS and architectures
+
+## Optional
+
+- [Full documentation](https://ferros.jamallyons.com/llms-full.txt): every guide page as one markdown file
+- [Walkthrough](https://ferros.jamallyons.com/docs/walkthrough/): a complete session on a small program
+- [Architecture](https://ferros.jamallyons.com/docs/architecture/): how the CLI, controller, engine and macOS backend fit together
+- [Source](https://github.com/JamalLyons/ferros/tree/trunk/): the repository

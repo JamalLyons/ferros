@@ -45,6 +45,12 @@ async_tokio task_running
 async_tokio task_running -- current
 async_tokio task_running -- local
 
+# tokio_unstable spawn locations (#1079): the spawn call lines the test reads, and the
+# running task.
+async_tokio_unstable spawn_parked
+async_tokio_unstable spawn_running
+async_tokio_unstable task_running
+
 caught_panic after_catch
 caught_panic call_inner
 caught_panic in_inner

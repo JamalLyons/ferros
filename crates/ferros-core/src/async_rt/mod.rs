@@ -4,7 +4,8 @@
 //! An [`AsyncRuntime`] knows one executor's layout. [`RUNTIMES`] lists the ones the engine
 //! tries, in order; the first that finds itself linked into the program answers. Today
 //! that is [`Tokio`] (stable Tokio 1.x, multi-thread and current-thread schedulers, and
-//! `LocalSet`s), which needs no `tokio_unstable` build.
+//! `LocalSet`s), which needs no `tokio_unstable` build; a `tokio_unstable` build adds each
+//! task's spawn location.
 //!
 //! A runtime reads the stopped program through [`TaskTarget`], which only the engine
 //! builds, so an adapter needs no OS API: stack frames and their variables, memory, and
@@ -19,13 +20,14 @@
 //! reads one from a variable.
 
 mod tokio;
+mod tokio_unstable;
 
 use std::fmt;
 use std::sync::Arc;
 
 pub use self::tokio::Tokio;
 use crate::symbols::{BinaryImage, ImageId};
-use crate::types::{Address, ThreadId};
+use crate::types::{Address, SourceLocation, ThreadId};
 use crate::values::format::ValueFormatter;
 use crate::values::path::Place;
 use crate::values::types::TypeId;
@@ -109,6 +111,13 @@ pub struct AsyncTask
     /// The future the task runs, while it has one: `None` once it completed, or when its
     /// type is not in the debug information.
     pub future: Option<TaskFuture>,
+    /// The task's name, when the runtime keeps one in task memory. Always `None` for
+    /// Tokio 1.x, which gives a name (`task::Builder::name`) only to the task's `tracing`
+    /// span.
+    pub name: Option<String>,
+    /// Where the program spawned the task (the caller of `tokio::spawn`), when the runtime
+    /// records it: Tokio does only when built with `--cfg tokio_unstable`.
+    pub spawn_location: Option<SourceLocation>,
 }
 
 /// The root future of an [`AsyncTask`].

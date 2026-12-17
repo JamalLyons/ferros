@@ -1,6 +1,7 @@
 //! Builds the assembly and C code linked into individual arm64 macOS fixtures, plus
 //! the dynamic library loaded by the `dyld_aliases` fixture, the standalone packed-DWARF fixture,
-//! the optimized `inlined_calls` fixture, and the `shared_lib` fixture with its Rust library.
+//! the optimized `inlined_calls` fixture, the `shared_lib` fixture with its Rust library,
+//! and the `async_tokio_unstable` fixture with a `tokio_unstable` build of Tokio.
 //!
 //! It also selects the compiler that builds the value fixtures, the debuggees of the
 //! formatter tests. Cargo builds every fixture with the pinned toolchain. With
@@ -81,6 +82,9 @@ const SHARED_LIB_LIBRARY_SOURCE: &str = "fixtures/shared_lib/lib.rs";
 const SHARED_LIB_MAIN_SOURCE: &str = "fixtures/shared_lib/main.rs";
 const DLOPEN_LIB_LIBRARY_SOURCE: &str = "fixtures/dlopen_lib/lib.rs";
 const DLOPEN_LIB_MAIN_SOURCE: &str = "fixtures/dlopen_lib/main.rs";
+const TOKIO_UNSTABLE_MAIN_SOURCE: &str = "fixtures/async_tokio_unstable/main.rs";
+/// The Tokio features the `async_tokio_unstable` fixture compiles, as in `Cargo.toml`.
+const TOKIO_FEATURES: &[&str] = &["rt", "rt-multi-thread", "sync"];
 /// Flags for both halves of the `shared_lib` fixture: unoptimized, DWARF in a dSYM next to
 /// each file, so the session finds the library's debug info as it finds the program's.
 const SHARED_LIB_FLAGS: &[&str] = &["--edition", "2024", "-g", "-Copt-level=0", "-Csplit-debuginfo=packed"];
@@ -138,6 +142,7 @@ fn main()
     println!("cargo::rerun-if-changed={SHARED_LIB_MAIN_SOURCE}");
     println!("cargo::rerun-if-changed={DLOPEN_LIB_LIBRARY_SOURCE}");
     println!("cargo::rerun-if-changed={DLOPEN_LIB_MAIN_SOURCE}");
+    println!("cargo::rerun-if-changed={TOKIO_UNSTABLE_MAIN_SOURCE}");
     println!("cargo::rerun-if-env-changed={TOOLCHAIN_VAR}");
     println!("cargo::rustc-check-cfg=cfg(fixture_rustc_at_least, values(any()))");
 
@@ -162,6 +167,7 @@ fn main()
         build_rustc_fixture(&out_dir, "inlined_calls", INLINED_SOURCE, INLINED_FLAGS);
         build_shared_lib_fixture(&out_dir);
         build_dlopen_lib_fixture(&out_dir);
+        build_tokio_unstable_fixture(&out_dir);
     }
     if os != "macos" || arch != "aarch64" {
         if toolchain.is_some() {
@@ -413,6 +419,119 @@ fn build_dlopen_lib_fixture(out_dir: &Path)
         "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-dlopen_lib={}",
         binary.display()
     );
+}
+
+/// Build the `async_tokio_unstable` fixture (#1079): Tokio and its one dependency,
+/// `pin-project-lite`, compiled from Cargo's registry sources with `--cfg tokio_unstable`
+/// (which Cargo cannot set for one binary of a package), at the versions in the workspace's
+/// `Cargo.lock`, then `fixtures/async_tokio_unstable/main.rs` linked against them. The
+/// program gets a dSYM next to it, holding Tokio's DWARF too.
+fn build_tokio_unstable_fixture(out_dir: &Path)
+{
+    let rustc = env::var_os("RUSTC").expect("RUSTC is set by cargo");
+    let target = env::var_os("TARGET").expect("TARGET is set by cargo");
+    let lock = Path::new("../../Cargo.lock");
+    println!("cargo::rerun-if-changed={}", lock.display());
+    let lock_text = fs::read_to_string(lock).unwrap_or_else(|err| panic!("read {}: {err}", lock.display()));
+    let pin_project = registry_source(&lock_text, "pin-project-lite");
+    let tokio = registry_source(&lock_text, "tokio");
+    let dir = out_dir.join("tokio_unstable");
+    fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("create {}: {err}", dir.display()));
+    let compile = |crate_name: &str, edition: &str, source: &Path, extra: &[String], output: &Path| {
+        let status = Command::new(&rustc)
+            .arg("--target")
+            .arg(&target)
+            .args(["--crate-type", "lib", "--crate-name", crate_name, "--edition", edition])
+            .args(["-g", "-Copt-level=0", "--cap-lints", "allow"])
+            .args(extra)
+            .arg(source)
+            .arg("-o")
+            .arg(output)
+            .status()
+            .unwrap_or_else(|err| panic!("run rustc to build {crate_name}: {err}"));
+        assert!(status.success(), "rustc failed to build {crate_name}: {status}");
+    };
+    let pin_project_rlib = dir.join("libpin_project_lite.rlib");
+    if !is_up_to_date(&[&pin_project_rlib], &[lock, Path::new("build.rs")]) {
+        compile(
+            "pin_project_lite",
+            "2018",
+            &pin_project.join("src/lib.rs"),
+            &[],
+            &pin_project_rlib,
+        );
+    }
+    let tokio_rlib = dir.join("libtokio.rlib");
+    if !is_up_to_date(&[&tokio_rlib], &[lock, &pin_project_rlib, Path::new("build.rs")]) {
+        let mut extra = vec!["--cfg".to_owned(), "tokio_unstable".to_owned()];
+        for feature in TOKIO_FEATURES {
+            extra.extend(["--cfg".to_owned(), format!("feature=\"{feature}\"")]);
+        }
+        extra.extend([
+            "--extern".to_owned(),
+            format!("pin_project_lite={}", pin_project_rlib.display()),
+        ]);
+        compile("tokio", "2021", &tokio.join("src/lib.rs"), &extra, &tokio_rlib);
+    }
+
+    let binary = out_dir.join("ferros-fixture-async_tokio_unstable");
+    let binary_dsym = dsym_dwarf_path(&binary);
+    if !is_up_to_date(
+        &[&binary, &binary_dsym],
+        &[Path::new(TOKIO_UNSTABLE_MAIN_SOURCE), &tokio_rlib, Path::new("build.rs")],
+    ) {
+        let status = Command::new(&rustc)
+            .arg("--target")
+            .arg(&target)
+            .args(["--crate-type", "bin", "--crate-name", "async_tokio_unstable"])
+            .args(SHARED_LIB_FLAGS)
+            .arg("--extern")
+            .arg(format!("tokio={}", tokio_rlib.display()))
+            .arg("-L")
+            .arg(format!("dependency={}", dir.display()))
+            .arg(TOKIO_UNSTABLE_MAIN_SOURCE)
+            .arg("-o")
+            .arg(&binary)
+            .status()
+            .unwrap_or_else(|err| panic!("run rustc to build {TOKIO_UNSTABLE_MAIN_SOURCE}: {err}"));
+        assert!(
+            status.success(),
+            "rustc failed to build {TOKIO_UNSTABLE_MAIN_SOURCE}: {status}"
+        );
+    }
+    println!(
+        "cargo::rustc-env=CARGO_BIN_EXE_ferros-fixture-async_tokio_unstable={}",
+        binary.display()
+    );
+}
+
+/// The source directory Cargo unpacked for the registry package `name` at the version
+/// `lock` (a `Cargo.lock`) pins: `$CARGO_HOME/registry/src/<index>/<name>-<version>`.
+fn registry_source(lock: &str, name: &str) -> PathBuf
+{
+    let header = format!("name = \"{name}\"");
+    let version = lock
+        .split("[[package]]")
+        .find(|package| package.lines().any(|line| line.trim() == header))
+        .and_then(|package| {
+            package
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("version = \""))
+                .and_then(|rest| rest.strip_suffix('"'))
+        })
+        .unwrap_or_else(|| panic!("Cargo.lock pins no version of {name}"));
+    let cargo_home = env::var_os("CARGO_HOME").map_or_else(
+        || PathBuf::from(env::var_os("HOME").expect("HOME is set")).join(".cargo"),
+        PathBuf::from,
+    );
+    let registries = cargo_home.join("registry/src");
+    let package = format!("{name}-{version}");
+    fs::read_dir(&registries)
+        .unwrap_or_else(|err| panic!("read {}: {err}", registries.display()))
+        .filter_map(Result::ok)
+        .map(|index| index.path().join(&package))
+        .find(|source| source.join("src/lib.rs").is_file())
+        .unwrap_or_else(|| panic!("no source of {package} under {}", registries.display()))
 }
 
 /// A `rustc` release, as `rustc -vV` reports it.

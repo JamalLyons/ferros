@@ -1,26 +1,33 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/JamalLyons/ferros/refs/heads/trunk/assets/Ferros_Logo_v3.png" alt="Ferros Logo" width="120" style="border-radius: 50%;">
+
 # Ferros
 
-**A debugger for Rust, written in Rust.**
+**A debugger for Rust, written in Rust: breakpoints, stepping, backtraces and Rust-aware values on macOS (Apple Silicon), without LLDB or GDB.**
 
 [![GitHub stars](https://img.shields.io/github/stars/jamallyons/ferros.svg?style=social&label=Star)](https://github.com/jamallyons/ferros)
-![Crates.io Downloads (recent)](https://img.shields.io/crates/dr/ferros)
+[![Discord](https://img.shields.io/badge/chat-Discord-5865F2.svg)](https://discord.gg/THJnqmUSuC)
 [![Lines of Code](https://img.shields.io/endpoint?url=https%3A%2F%2Ftokei.kojix2.net%2Fbadge%2Fgithub%2Fjamallyons%2Fferros%2Flines)](https://tokei.kojix2.net/github/jamallyons/ferros)
 ![X (formerly Twitter) Follow](https://img.shields.io/twitter/follow/ferros_rs)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 
-<img src="https://raw.githubusercontent.com/JamalLyons/ferros/refs/heads/trunk/assets/Ferros_Logo_v3.png" alt="Ferros Logo" width="300" style="border-radius: 50%;">
-
 </div>
-
-Ferros (from *ferrum*, Latin for iron) is a standalone debugger for Rust programs on macOS (Apple Silicon). It does not wrap LLDB or GDB. It talks to the macOS kernel directly, reads the debug information Rust emits, unwinds the stack itself, and formats Rust values such as `Vec`, `HashMap`, `Option` and `Rc` with built-in pretty-printers instead of external scripts.
-
-You can use it from the terminal (a line prompt or a full-screen terminal UI), from scripts and AI agents through a JSON interface, or from VS Code, Zed and Neovim through the Debug Adapter Protocol.
 
 <p align="center">
   <img src="./assets/demo.gif" width="900" alt="The Ferros terminal UI debugging a multithreaded Rust program: it stops at entry, sets a line breakpoint, a logpoint and a pending breakpoint in a library that loads later, steps into an inlined function and back out, stops in a rayon worker on a conditional breakpoint, expands order.items[2].qty to -3 in the variables tree, and catches the panic that bad quantity causes.">
 </p>
+
+```bash
+brew install jamallyons/tap/ferros
+ferros report    # every check should say "pass"
+```
+
+[Install guide](./docs/guide/installation.mdx) · [Known issues](./docs/guide/known-issues.md) · [Discord](https://discord.gg/THJnqmUSuC) · [Coding agents](./docs/guide/agents.md) · [Docs](https://ferros.jamallyons.com/docs/)
+
+Ferros (from *ferrum*, Latin for iron) is a standalone debugger for Rust programs on macOS (Apple Silicon). It does not wrap LLDB or GDB. It talks to the macOS kernel directly, reads the debug information Rust emits, unwinds the stack itself, and formats Rust values such as `Vec`, `HashMap`, `Option` and `Rc` with built-in pretty-printers instead of external scripts.
+
+You can use it from the terminal (a line prompt or a full-screen terminal UI), from scripts and AI agents through a JSON interface, or from VS Code, Zed and Neovim through the Debug Adapter Protocol.
 
 The longer-term goal is a debugger that understands Rust itself: ownership, lifetimes and the compiler's mid-level IR (MIR), on Linux and Windows as well as macOS. None of that exists yet. Today Ferros is a working source-level debugger for one platform.
 
@@ -54,7 +61,7 @@ The [walkthrough](./docs/guide/walkthrough.md) builds this program and runs the 
 
 ## Quick start
 
-Install with Homebrew on macOS on Apple Silicon:
+Install with Homebrew on macOS on Apple Silicon (the commands at the top of this page):
 
 ```bash
 brew install jamallyons/tap/ferros
@@ -129,8 +136,10 @@ Ferros is early and under active development. Everything listed as working below
 - Backtraces with demangled names, source lines and inlined frames.
 - Reading values: `locals`, `print` with paths like `point.x`, `numbers[1]` or `ages["ada"]`, and `globals` for statics.
 - An interactive prompt, a terminal UI (`--tui`), batch scripts, JSON output, JSON-RPC, and a DAP server for editors.
+- Printing async state machines: a future shows its state and live fields.
+- Launching a copy of a hardened or system program re-signed for debugging (`launch --resign`), and `ferros report` for bug-report diagnostics.
 
-**Not yet:** hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), async-aware debugging, Intel Macs, Linux and Windows. See [Known issues and limitations](./docs/guide/known-issues.md) for the full list and how to report problems.
+**Not yet:** hardware breakpoints, expression evaluation (`print` cannot call functions or do arithmetic), await-aware stepping and commands to list async tasks (Phase 4, in progress), Intel Macs, Linux and Windows. See [Known issues and limitations](./docs/guide/known-issues.md) for the full list and how to report problems.
 
 **Milestones:**
 
@@ -141,8 +150,12 @@ Ferros is early and under active development. Everything listed as working below
 | 2 | Inspecting values: frames, locals, `print`, statics, pretty-printers | Done |
 | 3 | A shared session controller, JSON and JSON-RPC output, the DAP server, conditional and panic breakpoints | Done |
 | 3.6 | A second round of real-world use to find rough edges before the TUI | Done ([#758](https://github.com/JamalLyons/ferros/issues/758)) |
-| TUI | The terminal UI (`--tui`) | First release done ([#803](https://github.com/JamalLyons/ferros/issues/803)); second release in progress ([#845](https://github.com/JamalLyons/ferros/issues/845)) |
-| 4 | Async debugging | Planned |
+| TUI 1 | The terminal UI (`--tui`): panes, single-key run control, mouse, size classes | Done ([#803](https://github.com/JamalLyons/ferros/issues/803)) |
+| TUI 2 | Watch expressions, registers, memory, stop history, thread names, the config file; the TUI becomes the default on a terminal | Done ([#845](https://github.com/JamalLyons/ferros/issues/845)) |
+| TUI 3 | Disassembly, program stdin, `ferros tui` with a launcher and process picker, hardware watchpoints | Done ([#864](https://github.com/JamalLyons/ferros/issues/864)) |
+| Perf | Runtime performance: faster DWARF indexing, image loading and stepping | Done ([#982](https://github.com/JamalLyons/ferros/issues/982)) |
+| 0.1 beta | `ferros report` diagnostics, `launch --resign`, the Homebrew tap; `0.1.0-beta.1` released 2026-12-16 | Done |
+| 4 | Async debugging: futures, Tokio tasks, await-aware backtraces and stepping | In progress ([#1074](https://github.com/JamalLyons/ferros/issues/1074)) |
 
 Progress across all phases is tracked in [#41](https://github.com/JamalLyons/ferros/issues/41).
 
@@ -173,13 +186,14 @@ The full documentation is published at [ferros.jamallyons.com/docs](https://ferr
 - [Install and build](./docs/guide/installation.mdx)
 - [Walkthrough](./docs/guide/walkthrough.md), a complete session from start to finish
 - [Command reference](./docs/guide/cli.md)
+- [Known issues and limitations](./docs/guide/known-issues.md)
 - [Editor setup](./docs/guide/editors/index.md)
 - [Coding agents](./docs/guide/agents.md), the ferros-debug skill and an AGENTS.md snippet
 - [Roadmap](./docs/guide/roadmap.md)
 
 ## Community
 
-Ask questions and follow releases on [Discord](https://discord.gg/THJnqmUSuC). Report bugs on [GitHub Issues](https://github.com/JamalLyons/ferros/issues) and paste the output of `ferros report`.
+Ask questions and follow releases on [Discord](https://discord.gg/THJnqmUSuC). Report bugs on [GitHub Issues](https://github.com/JamalLyons/ferros/issues) and paste the output of `ferros report`. Using Ferros on a real project? [Add your testimonial](https://github.com/JamalLyons/ferros/issues/new?template=testimonial.yml).
 
 ## Contributing
 

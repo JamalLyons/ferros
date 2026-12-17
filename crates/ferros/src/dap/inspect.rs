@@ -49,21 +49,22 @@
 //! (`ferros_protocol::HexAddress`); one format per surface (#669). A value's own summary
 //! (a pointer printed as `0x...`) is the engine's text and is left as it is.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use ferros_controller::{FrameOrigin, NodeEvaluation, Stamped, Status};
 use ferros_core::types::{Architecture, FrameKind, FrameRegisters, Registers};
 use ferros_core::values::{ChildKind, MAX_PAGE, Path, ValueHandle, ValueNode};
-use ferros_core::{DebuggerError, ThreadId};
-use ferros_protocol::dap::events::core_thread;
+use ferros_core::{AsyncTask, AsyncTaskState, DebuggerError, ThreadId};
+use ferros_protocol::dap::events::thread_id;
 use ferros_protocol::dap::{
     EvaluateArguments, EvaluateResponseBody, Request, Scope, ScopesArguments, ScopesResponseBody, Source, StackFrame,
-    StackFramePresentationHint, StackTraceArguments, StackTraceResponseBody, Variable, VariablesArguments, VariablesFilter,
-    VariablesResponseBody,
+    StackFramePresentationHint, StackTraceArguments, StackTraceResponseBody, Thread, Variable, VariablesArguments,
+    VariablesFilter, VariablesResponseBody,
 };
 use ferros_protocol::payloads::RegisterSet;
 
-use super::handles::{FrameRef, Reference};
+use super::handles::{FrameRef, Reference, ThreadRef};
 use super::lifecycle::arguments;
 use super::{Handler, Reply, Server, to_value};
 
@@ -140,11 +141,65 @@ fn number(value: impl TryInto<i64>) -> i64
     value.try_into().unwrap_or(i64::MAX)
 }
 
+/// Parked async tasks of the current stop, formatted as DAP [`Thread`] entries with
+/// stop-scoped synthetic ids disjoint from `server.threads`.
+///
+/// Only tasks that are not currently running on an OS thread and not already complete
+/// (`Idle` or `Scheduled`) are exposed as separate DAP threads; running tasks appear on
+/// their polling OS thread's call stack. Returns an empty list if no supported runtime is
+/// linked or the process is not stopped.
+pub(super) fn async_task_threads(server: &mut Server) -> Vec<Thread>
+{
+    let Ok(controller) = server.controller() else {
+        return Vec::new();
+    };
+    let Ok(read) = controller.async_tasks_stamped() else {
+        return Vec::new();
+    };
+    server.handles.enter_stop(read.stop_generation);
+    let os_ids: HashSet<i64> = server.threads.iter().map(|(tid, _)| thread_id(*tid)).collect();
+    read.value
+        .tasks
+        .into_iter()
+        .filter(|task| matches!(task.state, AsyncTaskState::Idle | AsyncTaskState::Scheduled))
+        .map(|task| {
+            let id = server.handles.async_thread_id(task.id, &os_ids);
+            Thread {
+                id,
+                name: format_async_task_label(&task),
+            }
+        })
+        .collect()
+}
+
+/// Readable DAP thread label for a parked async task.
+fn format_async_task_label(task: &AsyncTask) -> String
+{
+    use std::fmt::Write as _;
+
+    let mut label = format!("task #{}", task.id);
+    if let Some(name) = task.name.as_deref().filter(|name| !name.is_empty()) {
+        let _ = write!(label, " ({name})");
+    }
+    if let Some(future) = task.future.as_ref() {
+        let _ = write!(label, ": {}", future.function);
+    }
+    let _ = write!(label, " [{}]", task.state);
+    label
+}
+
 fn stack_trace(server: &mut Server, request: &Request) -> Reply
 {
     let arguments: StackTraceArguments = arguments(request)?;
-    enter_stop(server)?;
-    let thread = core_thread(arguments.thread_id);
+    let looked_up = enter_stop(server)?.stop_generation;
+    match server.handles.thread(arguments.thread_id)? {
+        ThreadRef::Os(thread) => os_stack_trace(server, thread, &arguments),
+        ThreadRef::AsyncTask(task_id) => async_stack_trace(server, looked_up, task_id, &arguments),
+    }
+}
+
+fn os_stack_trace(server: &mut Server, thread: ThreadId, arguments: &StackTraceArguments) -> Reply
+{
     let budget = unwind_budget(index(arguments.start_frame), index(arguments.levels));
     let read = server.controller()?.stack_trace_stamped(thread, budget);
     let trace = served(server, None, read)?;
@@ -157,7 +212,7 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
     let stack_frames = frames[start..end]
         .iter()
         .map(|frame| {
-            let id = server.handles.frame_id(FrameRef {
+            let id = server.handles.frame_id(FrameRef::Os {
                 thread,
                 index: frame.index,
             });
@@ -188,6 +243,42 @@ fn stack_trace(server: &mut Server, request: &Request) -> Reply
     Ok(Some(to_value(StackTraceResponseBody {
         stack_frames,
         total_frames,
+    })))
+}
+
+fn async_stack_trace(server: &mut Server, looked_up: u64, task_id: u64, arguments: &StackTraceArguments) -> Reply
+{
+    let read = server.controller()?.async_backtrace_stamped(task_id);
+    let frames = served(server, Some(looked_up), read)?;
+    let total = frames.len();
+    let start = index(arguments.start_frame).min(total);
+    let end = match index(arguments.levels) {
+        0 => total,
+        levels => start.saturating_add(levels).min(total),
+    };
+    let stack_frames = frames
+        .into_iter()
+        .enumerate()
+        .skip(start)
+        .take(end - start)
+        .map(|(frame_index, frame)| {
+            let name = frame.function.clone();
+            let location = frame.await_location.clone();
+            let id = server.handles.async_frame_id(task_id, frame_index, frame);
+            StackFrame {
+                id,
+                name,
+                source: location.as_ref().map(|loc| Source::from_path(loc.file.clone())),
+                line: location.as_ref().and_then(|loc| loc.line).map_or(0, i64::from),
+                column: location.as_ref().and_then(|loc| loc.column).map_or(0, i64::from),
+                instruction_pointer_reference: None,
+                presentation_hint: None,
+            }
+        })
+        .collect();
+    Ok(Some(to_value(StackTraceResponseBody {
+        stack_frames,
+        total_frames: Some(number(total)),
     })))
 }
 
@@ -222,10 +313,16 @@ fn scopes(server: &mut Server, request: &Request) -> Reply
     let locals = scope("Locals", Some("locals"), Reference::Locals(frame), false);
     let mut statics = scope("Statics", None, Reference::Statics, true);
     statics.named_variables = statics_total;
-    let registers = scope("Registers", Some("registers"), Reference::Registers(frame), false);
-    Ok(Some(to_value(ScopesResponseBody {
-        scopes: vec![locals, statics, registers],
-    })))
+    let mut scopes = vec![locals, statics];
+    if let FrameRef::Os { thread, index } = frame {
+        scopes.push(scope(
+            "Registers",
+            Some("registers"),
+            Reference::Registers { thread, index },
+            false,
+        ));
+    }
+    Ok(Some(to_value(ScopesResponseBody { scopes })))
 }
 
 fn variables(server: &mut Server, request: &Request) -> Reply
@@ -255,17 +352,28 @@ fn variables(server: &mut Server, request: &Request) -> Reply
         return Ok(Some(to_value(VariablesResponseBody { variables: Vec::new() })));
     }
     let variables = match reference {
-        Reference::Locals(frame) => {
-            let read = server.controller()?.frame_nodes_stamped(frame.thread, frame.index);
+        Reference::Locals(FrameRef::Os { thread, index }) => {
+            let read = server.controller()?.frame_nodes_stamped(thread, index);
             let nodes = served(server, Some(looked_up), read)?;
             page(nodes, start, count)
                 .into_iter()
                 .map(|node| node_variable(server, node))
                 .collect()
         }
+        Reference::Locals(FrameRef::Async { task_id, index }) => {
+            // Decision (#1098): present upvars first, then locals, each in DWARF order.
+            let frame = server.handles.async_frame(task_id, index)?.clone();
+            let read = server.controller()?.async_frame_variables_stamped(frame);
+            let vars = served(server, Some(looked_up), read)?;
+            let nodes: Vec<ValueNode> = vars.upvars.into_iter().chain(vars.locals).collect();
+            page(nodes, start, count)
+                .into_iter()
+                .map(|node| node_variable(server, node))
+                .collect()
+        }
         Reference::Statics => statics_page(server, looked_up, start, count)?,
-        Reference::Registers(frame) => {
-            let registers = frame_registers(server, looked_up, frame)?;
+        Reference::Registers { thread, index } => {
+            let registers = frame_registers(server, looked_up, thread, index)?;
             page(registers, start, count)
         }
         Reference::Node {
@@ -422,19 +530,19 @@ fn register(name: impl Into<String>, value: u64) -> Variable
     }
 }
 
-/// The registers of `frame`, whose reference is from stop `looked_up`: the thread's own
-/// for the innermost frame, the recovered ones for a caller, named for the thread's
-/// architecture.
-fn frame_registers(server: &mut Server, looked_up: u64, frame: FrameRef) -> Result<Vec<Variable>, String>
+/// The registers of frame `index` on `thread`, whose reference is from stop `looked_up`:
+/// the thread's own for the innermost frame, the recovered ones for a caller, named for
+/// the thread's architecture.
+fn frame_registers(server: &mut Server, looked_up: u64, thread: ThreadId, index: usize) -> Result<Vec<Variable>, String>
 {
-    let read = server.controller()?.thread_registers_stamped(frame.thread);
+    let read = server.controller()?.thread_registers_stamped(thread);
     let registers = served(server, Some(looked_up), read)?;
-    if frame.index == 0 {
-        return Ok(thread_registers(frame.thread, &registers));
+    if index == 0 {
+        return Ok(thread_registers(thread, &registers));
     }
-    let read = server.controller()?.frame_registers_stamped(frame.thread, frame.index);
-    let recovered = served(server, Some(looked_up), read)?
-        .ok_or_else(|| format!("no frame {} on thread {}", frame.index, frame.thread.raw()))?;
+    let read = server.controller()?.frame_registers_stamped(thread, index);
+    let recovered =
+        served(server, Some(looked_up), read)?.ok_or_else(|| format!("no frame {index} on thread {}", thread.raw()))?;
     Ok(recovered_registers(registers.architecture(), &recovered))
 }
 
@@ -499,21 +607,26 @@ fn evaluate(server: &mut Server, request: &Request) -> Reply
         server.handles.frame(id)?
     } else {
         let thread = status.selected_thread.ok_or_else(|| "no thread is selected".to_owned())?;
-        FrameRef {
+        FrameRef::Os {
             thread,
             index: status.selected_frame,
         }
     };
-    let read = server
-        .controller()?
-        .evaluate_node_stamped(frame.thread, frame.index, path.clone());
-    let evaluation = served(server, Some(status.stop_generation), read)?;
-    let node = match evaluation {
-        NodeEvaluation::Value(node) => node,
-        NodeEvaluation::NotFound => {
-            return Err(format!("no variable or static named '{}' in the frame", path.root()));
+    let node = match frame {
+        FrameRef::Os { thread, index } => {
+            let read = server.controller()?.evaluate_node_stamped(thread, index, path.clone());
+            let evaluation = served(server, Some(status.stop_generation), read)?;
+            match evaluation {
+                NodeEvaluation::Value(node) => node,
+                NodeEvaluation::NotFound => {
+                    return Err(format!("no variable or static named '{}' in the frame", path.root()));
+                }
+                NodeEvaluation::Invalid(error) => return Err(format!("cannot evaluate '{path}': {error}")),
+            }
         }
-        NodeEvaluation::Invalid(error) => return Err(format!("cannot evaluate '{path}': {error}")),
+        FrameRef::Async { task_id, index } => {
+            evaluate_async(server, status.stop_generation, task_id, index, expression, &path)?
+        }
     };
     let (variables_reference, named_variables, indexed_variables) = children(server, &node);
     Ok(Some(to_value(EvaluateResponseBody {
@@ -523,6 +636,72 @@ fn evaluate(server: &mut Server, request: &Request) -> Reply
         named_variables,
         indexed_variables,
     })))
+}
+
+/// Evaluate `expression` (parsed as `path`) in an async frame: looks up a variable name
+/// (or a dotted field path rooted at one) in the frame's upvars and locals.
+fn evaluate_async(
+    server: &mut Server,
+    looked_up: u64,
+    task_id: u64,
+    index: usize,
+    expression: &str,
+    path: &Path,
+) -> Result<ValueNode, String>
+{
+    let frame = server.handles.async_frame(task_id, index)?.clone();
+    let read = server.controller()?.async_frame_variables_stamped(frame);
+    let vars = served(server, Some(looked_up), read)?;
+    let mut node = vars
+        .upvars
+        .into_iter()
+        .chain(vars.locals)
+        .find(|candidate| candidate.name == path.root())
+        .ok_or_else(|| format!("no variable named '{}' in the async frame", path.root()))?;
+    if path.is_variable() {
+        return Ok(node);
+    }
+    if expression.contains(['*', '[', ']', '(', ')', '"']) {
+        return Err(format!(
+            "cannot evaluate '{path}' in an async frame: only local names and field paths are supported"
+        ));
+    }
+    for field in expression.split('.').skip(1) {
+        let Some(children) = node.children else {
+            return Err(format!("cannot evaluate '{path}': '{}' has no fields", node.name));
+        };
+        if !matches!(children.kind, ChildKind::Fields | ChildKind::Pointee) {
+            return Err(format!("cannot evaluate '{path}': '{}' has no field '{field}'", node.name));
+        }
+        node = find_child_node(server, looked_up, children.handle, children.count, field)?
+            .ok_or_else(|| format!("cannot evaluate '{path}': no field '{field}'"))?;
+    }
+    Ok(node)
+}
+
+/// Find a child named `name` among the `total` children of `handle`.
+fn find_child_node(
+    server: &mut Server,
+    looked_up: u64,
+    handle: ValueHandle,
+    total: u64,
+    name: &str,
+) -> Result<Option<ValueNode>, String>
+{
+    let mut next = 0;
+    while next < total {
+        let want = usize::try_from(total - next).unwrap_or(usize::MAX).min(MAX_PAGE);
+        let read = server.controller()?.expand_value_stamped(handle, next, want);
+        let nodes = served(server, Some(looked_up), read)?;
+        if nodes.is_empty() {
+            break;
+        }
+        next += number(nodes.len()).cast_unsigned();
+        if let Some(found) = nodes.into_iter().find(|node| node.name == name) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

@@ -245,23 +245,28 @@ fn begin(server: &mut Server) -> Result<(), String>
     Ok(())
 }
 
-/// The threads of the stopped process; while it runs, those of its last stop (the
-/// process cannot be asked then). Empty without a process.
+/// The threads of the stopped process, including any discovered parked async tasks with
+/// disjoint synthetic ids; while it runs, the OS threads of its last stop (the process
+/// cannot be asked then). Empty without a process.
 #[expect(clippy::unnecessary_wraps, reason = "every handler has the `Handler` signature")]
 fn threads(server: &mut Server, _request: &Request) -> Reply
 {
+    let mut stopped = false;
     if let Some(debuggee) = &server.debuggee
         && let Ok((threads, _)) = debuggee.controller.named_threads()
     {
         server.threads = threads;
+        stopped = true;
     }
-    let body = ThreadsResponseBody {
-        threads: server
-            .threads
-            .iter()
-            .map(|(thread, name)| Thread::named(*thread, name.as_deref()))
-            .collect(),
-    };
+    let mut dap_threads: Vec<Thread> = server
+        .threads
+        .iter()
+        .map(|(thread, name)| Thread::named(*thread, name.as_deref()))
+        .collect();
+    if stopped {
+        dap_threads.extend(super::inspect::async_task_threads(server));
+    }
+    let body = ThreadsResponseBody { threads: dap_threads };
     Ok(Some(to_value(body)))
 }
 

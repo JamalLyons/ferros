@@ -26,6 +26,7 @@ mod cli_rpc;
 mod code_writes;
 mod conditional_breakpoints;
 mod dap;
+mod dap_async;
 mod dap_breakpoints;
 mod dap_inspect;
 mod dap_panics;

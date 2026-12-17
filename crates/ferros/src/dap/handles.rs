@@ -1,42 +1,83 @@
-//! Stop-scoped handles: the DAP `frameId`s and `variablesReference`s of the current stop.
+//! Stop-scoped handles: the DAP `threadId`s of parked async tasks, `frameId`s, and
+//! `variablesReference`s of the current stop.
 //!
-//! Every id is a positive `i64` from one counter that is never reset, so an id handed out
-//! before a resume is never reused for something else. The table belongs to one engine
-//! stop, named by the controller's `stop_generation`: [`Handles::enter_stop`] forgets
-//! every id when that number changed, which also covers internal stops that publish no
-//! event, and the server calls [`Handles::invalidate`] on each resume and end of the
-//! process. The generation the ids are filed under is the one the controller stamped on
-//! the read they were made from ([`Handles::served_in`]), not one sampled in an earlier
-//! request, so a stop landing between the two cannot file them under the wrong stop. An id from an earlier stop is answered with a `stale_handle` error, never with
-//! the current stop's data. The engine's value handles end at the next stop too, so a
-//! `Node` reference that somehow outlived its stop would still fail in the engine.
+//! Every id is a positive `i64` from a monotonic counter that is never reset, so an id
+//! handed out before a resume is never reused for something else. Parked async task
+//! `threadId`s are allocated from a disjoint range starting at [`ASYNC_THREAD_ID_BASE`]
+//! (within the positive JSON safe-integer range `< 2^53`) and skip any id already used by
+//! an OS thread in the current stop. The table belongs to one engine stop, named by the
+//! controller's `stop_generation`: [`Handles::enter_stop`] forgets every id when that
+//! number changed, which also covers internal stops that publish no event, and the server
+//! calls [`Handles::invalidate`] on each resume and end of the process. The generation
+//! the ids are filed under is the one the controller stamped on the read they were made
+//! from ([`Handles::served_in`]), not one sampled in an earlier request, so a stop
+//! landing between the two cannot file them under the wrong stop. An id from an earlier
+//! stop is answered with a `stale_handle` error, never with the current stop's data. The
+//! engine's value handles end at the next stop too, so a `Node` reference that somehow
+//! outlived its stop would still fail in the engine.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use ferros_core::ThreadId;
 use ferros_core::values::{ChildKind, ValueHandle};
+use ferros_core::{AsyncFrame, ThreadId};
 use ferros_protocol::dap::Variable;
+use ferros_protocol::dap::events::core_thread;
 
-/// What a frame id names: a frame of a thread, as `Session::stack_trace_for` numbers it.
+/// Base for synthetic DAP `threadId`s assigned to parked async tasks.
+///
+/// Kept in the positive JSON safe-integer range (`< 2^53`) for JavaScript/Lua DAP clients
+/// (VS Code, Zed, nvim-dap) and above typical OS thread ids; allocation also skips any id
+/// already used by an OS thread in the current stop.
+pub(super) const ASYNC_THREAD_ID_BASE: i64 = 1 << 40;
+
+/// What a DAP `threadId` names: an OS thread or a parked async task of the current stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FrameRef
+pub(super) enum ThreadRef
 {
-    /// The frame's thread.
-    pub thread: ThreadId,
-    /// Its index, innermost first, inline frames included.
-    pub index: usize,
+    /// A real OS thread (`ThreadId`).
+    Os(ThreadId),
+    /// A parked async runtime task (`AsyncTask::id`).
+    AsyncTask(u64),
+}
+
+/// What a frame id names: an OS stack frame or an async coroutine frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FrameRef
+{
+    /// A frame of an OS thread, as `Session::stack_trace_for` numbers it.
+    Os
+    {
+        /// The frame's OS thread.
+        thread: ThreadId,
+        /// Its index, innermost first, inline frames included.
+        index: usize,
+    },
+    /// A coroutine frame of a parked async task, as `Session::async_backtrace` numbers it.
+    Async
+    {
+        /// The runtime task id (`AsyncTask::id`).
+        task_id: u64,
+        /// Its index, innermost first.
+        index: usize,
+    },
 }
 
 /// What a `variablesReference` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reference
 {
-    /// The arguments and locals of a frame.
+    /// The arguments and locals of a frame (or upvars and locals of an async frame).
     Locals(FrameRef),
     /// The main executable's statics.
     Statics,
-    /// The registers of a frame.
-    Registers(FrameRef),
+    /// The registers of an OS frame.
+    Registers
+    {
+        /// The frame's OS thread.
+        thread: ThreadId,
+        /// Its index, innermost first.
+        index: usize,
+    },
     /// The children of a value-tree node.
     Node
     {
@@ -53,21 +94,39 @@ pub(super) enum Reference
 #[derive(Debug)]
 pub(super) struct Handles
 {
-    /// The next id handed out.
+    /// The next frame or variable reference id handed out.
     next: i64,
+    /// The next synthetic DAP `threadId` handed out for a parked async task.
+    next_async_thread: i64,
     /// The engine stop the ids belong to, once one was entered.
     generation: Option<u64>,
     /// What the ids of that stop name.
     stop: Stop,
 }
 
-/// What the ids of one stop name, and the statics read in it.
+/// What the ids of one stop name, and the statics and async frames read in it.
 #[derive(Debug, Default)]
 struct Stop
 {
     frames: HashMap<i64, FrameRef>,
     references: HashMap<i64, Reference>,
     statics: Statics,
+    async_tasks: AsyncStop,
+}
+
+/// Parked async task thread and frame handles for one stop.
+#[derive(Debug, Default)]
+struct AsyncStop
+{
+    /// Synthetic DAP `threadId` -> `AsyncTask::id`.
+    threads: HashMap<i64, u64>,
+    /// `AsyncTask::id` -> synthetic DAP `threadId`, so repeated `threads` calls in one
+    /// stop return the same DAP id for each task.
+    thread_by_task: HashMap<u64, i64>,
+    /// OS thread DAP ids seen in this stop, kept disjoint from `threads`.
+    os_threads: HashSet<i64>,
+    /// Async frames fetched in this stop, keyed by `(task_id, index)`.
+    frames: HashMap<(u64, usize), AsyncFrame>,
 }
 
 /// The statics read in one stop.
@@ -87,6 +146,7 @@ impl Default for Handles
     {
         Self {
             next: 1,
+            next_async_thread: ASYNC_THREAD_ID_BASE,
             generation: None,
             stop: Stop::default(),
         }
@@ -162,6 +222,69 @@ impl Handles
         self.stop.statics.built.insert(index, variable);
     }
 
+    /// The synthetic DAP `threadId` for parked async task `task_id` in the current stop,
+    /// reusing the existing id if one was already assigned in this stop and skipping any
+    /// id in `os_ids`.
+    pub fn async_thread_id(&mut self, task_id: u64, os_ids: &HashSet<i64>) -> i64
+    {
+        self.stop.async_tasks.os_threads.extend(os_ids.iter().copied());
+        if let Some(&id) = self.stop.async_tasks.thread_by_task.get(&task_id) {
+            return id;
+        }
+        while self.stop.async_tasks.os_threads.contains(&self.next_async_thread) {
+            self.next_async_thread += 1;
+        }
+        let id = self.next_async_thread;
+        self.next_async_thread += 1;
+        self.stop.async_tasks.threads.insert(id, task_id);
+        self.stop.async_tasks.thread_by_task.insert(task_id, id);
+        id
+    }
+
+    /// Resolve a DAP `threadId` in the current stop to an OS thread or a parked async task.
+    ///
+    /// # Errors
+    ///
+    /// A `stale_handle` message when `id` is a synthetic async task thread id from an
+    /// earlier stop.
+    pub fn thread(&self, id: i64) -> Result<ThreadRef, String>
+    {
+        if let Some(&task_id) = self.stop.async_tasks.threads.get(&id) {
+            return Ok(ThreadRef::AsyncTask(task_id));
+        }
+        if self.stop.async_tasks.os_threads.contains(&id) {
+            return Ok(ThreadRef::Os(core_thread(id)));
+        }
+        if (ASYNC_THREAD_ID_BASE..self.next_async_thread).contains(&id) {
+            return Err(format!(
+                "stale_handle: async task thread id {id} is not from the current stop"
+            ));
+        }
+        Ok(ThreadRef::Os(core_thread(id)))
+    }
+
+    /// Remember an async frame for `(task_id, index)` in the current stop and return a
+    /// new DAP `frameId` for it.
+    pub fn async_frame_id(&mut self, task_id: u64, index: usize, frame: AsyncFrame) -> i64
+    {
+        self.stop.async_tasks.frames.insert((task_id, index), frame);
+        self.frame_id(FrameRef::Async { task_id, index })
+    }
+
+    /// The stored [`AsyncFrame`] for `(task_id, index)` in the current stop.
+    ///
+    /// # Errors
+    ///
+    /// A `stale_handle` message when the frame is not in the current stop.
+    pub fn async_frame(&self, task_id: u64, index: usize) -> Result<&AsyncFrame, String>
+    {
+        self.stop
+            .async_tasks
+            .frames
+            .get(&(task_id, index))
+            .ok_or_else(|| format!("stale_handle: async frame ({task_id}, {index}) is not from the current stop"))
+    }
+
     fn allocate(&mut self) -> i64
     {
         let id = self.next;
@@ -228,7 +351,7 @@ mod tests
     fn invalidated_ids_are_stale_and_never_reused()
     {
         let mut handles = Handles::default();
-        let frame = FrameRef {
+        let frame = FrameRef::Os {
             thread: ThreadId::new(1),
             index: 0,
         };
@@ -281,5 +404,37 @@ mod tests
     {
         let error = Handles::default().resolve(0).unwrap_err();
         assert!(error.starts_with("invalid reference"), "{error}");
+    }
+
+    #[test]
+    fn async_thread_ids_are_disjoint_stable_within_stop_and_invalidated_on_resume()
+    {
+        let mut handles = Handles::default();
+        handles.enter_stop(1);
+        let os_ids = HashSet::from([1, 7, ASYNC_THREAD_ID_BASE]);
+        let task_a = handles.async_thread_id(42, &os_ids);
+        assert_ne!(task_a, ASYNC_THREAD_ID_BASE, "skips colliding OS thread id");
+        assert!(task_a > ASYNC_THREAD_ID_BASE);
+        // Repeated lookup in the same stop returns the same DAP id.
+        assert_eq!(handles.async_thread_id(42, &os_ids), task_a);
+        let task_b = handles.async_thread_id(99, &os_ids);
+        assert_ne!(task_a, task_b);
+        assert_eq!(handles.thread(task_a), Ok(ThreadRef::AsyncTask(42)));
+        assert_eq!(handles.thread(task_b), Ok(ThreadRef::AsyncTask(99)));
+        assert_eq!(handles.thread(7), Ok(ThreadRef::Os(ThreadId::new(7))));
+        assert_eq!(
+            handles.thread(ASYNC_THREAD_ID_BASE),
+            Ok(ThreadRef::Os(core_thread(ASYNC_THREAD_ID_BASE)))
+        );
+
+        // Resume invalidates async task thread ids and never reuses them.
+        handles.invalidate();
+        assert!(handles.thread(task_a).unwrap_err().starts_with("stale_handle"));
+        assert!(handles.thread(task_b).unwrap_err().starts_with("stale_handle"));
+        handles.enter_stop(2);
+        let task_a_next = handles.async_thread_id(42, &HashSet::from([1, 7]));
+        assert!(task_a_next > task_b, "ids are not reused across stops");
+        assert_eq!(handles.thread(task_a_next), Ok(ThreadRef::AsyncTask(42)));
+        assert!(handles.thread(task_a).unwrap_err().starts_with("stale_handle"));
     }
 }

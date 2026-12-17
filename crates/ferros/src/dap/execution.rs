@@ -18,9 +18,9 @@
 //! A resume forgets the stop's frame ids and variable references ([`super::handles`]).
 
 use ferros_controller::ResumeMode;
-use ferros_protocol::dap::events::core_thread;
 use ferros_protocol::dap::{ContinueResponseBody, Request, ThreadArguments};
 
+use super::handles::ThreadRef;
 use super::lifecycle::arguments;
 use super::{Handler, Reply, Server, to_value};
 
@@ -54,10 +54,15 @@ fn continue_(server: &mut Server, request: &Request) -> Reply
 fn step(server: &mut Server, request: &Request, mode: fn(ferros_core::ThreadId) -> ResumeMode) -> Reply
 {
     let arguments: ThreadArguments = arguments(request)?;
-    server
-        .controller()?
-        .resume(mode(core_thread(arguments.thread_id)))
-        .map_err(|error| error.to_string())?;
+    let thread = match server.handles.thread(arguments.thread_id)? {
+        ThreadRef::Os(thread) => thread,
+        ThreadRef::AsyncTask(task_id) => {
+            return Err(format!(
+                "cannot step parked async task {task_id}: it is not running on an OS thread"
+            ));
+        }
+    };
+    server.controller()?.resume(mode(thread)).map_err(|error| error.to_string())?;
     server.handles.invalidate();
     Ok(None)
 }

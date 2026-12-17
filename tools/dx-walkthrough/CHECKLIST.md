@@ -5,9 +5,23 @@ The contract the walkthrough tasks (W2, W3 of epic [#758](https://github.com/Jam
 Conventions used below:
 
 - `DEMO=tools/dx-walkthrough/demo` and `BIN=$DEMO/target/debug/dx-demo`, after `cargo build --manifest-path $DEMO/Cargo.toml`. Markers are `// BP-<NAME>` comments ([demo/README.md](demo/README.md#markers)); find the line with `rg -n 'BP-<NAME>' $DEMO`. `<L:NAME>` below means that line number.
-- `ferros` is the binary from `just install` (`~/.cargo/bin/ferros`). Where a doc says `cargo run -p ferros --`, follow the doc.
+- `ferros` is the binary from `just install` (`~/.cargo/bin/ferros`), except in section 0, where it is the Homebrew one (`/opt/homebrew/bin/ferros`). Where a doc says `cargo run -p ferros --`, follow the doc.
 - Doc paths are under `docs/guide/` unless they start with `crates/` or `tools/`. Epic criteria: C1 install and CLI docs, C2 Phase 3.5 features (REPL and at least one editor), C3 machine interfaces, C4 editors, C5 ferros-sdk. Section 10 (TUI) uses epic [#803](https://github.com/JamalLyons/ferros/issues/803)'s own criteria, named `#803 C<n>`.
 - After **every** session (CLI or editor): `pgrep -fl dx-demo` must print nothing (exit 1). If a run was interrupted, `just kill-fixtures` for this worktree's test fixtures. Never `pkill -f ferros-fixture-`: it kills other worktrees' fixtures. Kill a leftover dx-demo by its own pid.
+
+## 0. Homebrew install on a clean account ([#1052](https://github.com/JamalLyons/ferros/issues/1052))
+
+Run as a macOS user account that has never had Ferros, a Ferros clone, or `~/.ferros` (System Settings, Users & Groups, Add User; log in to it at the screen, not over SSH, so the permission dialog can appear). Homebrew is shared across accounts, so `brew uninstall ferros` first if another account installed it. Record the whole terminal transcript and paste it into #1052.
+
+| # | Check | Follows | Target | Expected | Result | Issue |
+|---|---|---|---|---|---|---|
+| H1 | Install | README.md "Quick start"; installation.mdx "Homebrew" | `brew install jamallyons/tap/ferros` | Builds and installs `/opt/homebrew/bin/ferros`; no sudo prompt | | |
+| H2 | On `PATH` | installation.mdx "Homebrew" | `ferros --version` | Prints the current release version | | |
+| H3 | Report | installation.mdx "Homebrew" | `ferros report` | Every line under `checks:` says `pass`, or a failing one prints a fix that works | | |
+| H4 | First debug session | README.md "Quick start"; installation.mdx "Homebrew" | `cargo new hello`, then the `ferros launch --no-tui -c ...` line as written | Stops at `hello::main at .../hello/src/main.rs:2` and prints a backtrace; note whether the **Developer Tools Access** dialog appeared | | |
+| H5 | Walkthrough with the installed binary | walkthrough.md "Launch, break, inspect and step", from the home directory | the doc's `$FERROS_DEMO` project | Same output as I8 | | |
+| H6 | Editor path | editors/index.md "Before you start"; one editor guide | `/opt/homebrew/bin/ferros dap` | The editor starts a session and stops at a line breakpoint | | |
+| H7 | Uninstall | installation.mdx "Upgrade and uninstall" | `ferros clean` (on `0.1.0-beta.1`, the documented `rm` instead), `brew uninstall ferros`, `brew untap jamallyons/tap` | `command -v ferros` prints nothing; `~/.ferros` and `~/.ferros_history` are gone; `~/.config/ferros/config.toml` stays if one was written | | |
 
 ## 1. Install (C1)
 

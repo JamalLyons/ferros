@@ -58,6 +58,9 @@ use crate::values::tree::{self, ValueNode};
 
 /// One coroutine of a logical async call chain: its metadata. Its variables are read
 /// with [`Session::async_frame_variables`] in the stop the frame was made in.
+///
+/// Equality also compares the stop a frame was read in, so the same coroutine read in two
+/// stops is unequal; identify a frame across stops by [`Self::address`] instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AsyncFrame

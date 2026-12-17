@@ -8,12 +8,14 @@
 #   just score-pr 370
 #   sh scripts/score-pr.sh --pr 370 [--json] [--run-checks] [--mutants]
 #   sh scripts/score-pr.sh --base REV --head REV --body FILE \
-#       [--issue FILE] [--checks FILE] [--repo DIR] [--json] [--run-checks] [--mutants]
+#       [--issue FILE] [--checks FILE] [--labels LIST] [--repo DIR] [--json]
+#       [--run-checks] [--mutants]
 #
 # --pr N        Read base, head, body, CI checks and the linked issue with gh;
 #               fetches the PR head, so merged PRs work too.
 # --body FILE   PR description. --issue FILE: linked issue body (for owned paths).
 # --checks FILE gh `statusCheckRollup` JSON for the head commit.
+# --labels LIST Comma-separated PR labels (read with gh under --pr).
 # --run-checks  Run `just check-boundary` and `just check` (HEAD must be --head, clean).
 # --mutants     Run `just mutants BASE` for fail-then-pass evidence (slow; HEAD
 #               must be --head, clean).
@@ -25,11 +27,11 @@ set -eu
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 repo="$script_dir/.."
-pr="" base="" head="" body_file="" issue_file="" checks_file=""
+pr="" base="" head="" body_file="" issue_file="" checks_file="" labels=""
 json=0 run_checks=0 mutants=0
 
 usage() {
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 64
 }
 
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
         --body) body_file=${2:?}; shift 2 ;;
         --issue) issue_file=${2:?}; shift 2 ;;
         --checks) checks_file=${2:?}; shift 2 ;;
+        --labels) labels=${2?}; shift 2 ;;
         --repo) repo=${2:?}; shift 2 ;;
         --json) json=1; shift ;;
         --run-checks) run_checks=1; shift ;;
@@ -60,7 +63,7 @@ trap 'rm -rf "$work"' EXIT INT TERM
 
 if [ -n "$pr" ]; then
     command -v gh >/dev/null 2>&1 || { echo "score-pr: gh not found: brew install gh" >&2; exit 64; }
-    gh pr view "$pr" --json baseRefName,baseRefOid,headRefOid,body,statusCheckRollup >"$work/pr.json"
+    gh pr view "$pr" --json baseRefName,baseRefOid,headRefOid,body,statusCheckRollup,labels >"$work/pr.json"
     base_ref=$(jq -r .baseRefName "$work/pr.json")
     head=$(jq -r .headRefOid "$work/pr.json")
     remote=$(git remote | head -n 1)
@@ -71,6 +74,7 @@ if [ -n "$pr" ]; then
     body_file="$work/body.md"
     jq '.statusCheckRollup // []' "$work/pr.json" >"$work/checks.json"
     checks_file="$work/checks.json"
+    labels=$(jq -r '[.labels[]?.name] | join(",")' "$work/pr.json")
 fi
 
 [ -n "$base" ] && [ -n "$head" ] && [ -n "$body_file" ] || usage
@@ -400,6 +404,21 @@ if [ -z "$claims" ]; then
 else
     emit R10 "Doc claims true at head" review "user-facing docs changed; check each changed sentence that describes CLI, RPC, DAP or engine behavior against the code at the head:
 $claims"
+fi
+
+# --- R11 Changelog entry ---------------------------------------------------------
+
+fragments=$(git diff --name-only --diff-filter=AR "$mb" "$head" -- changelog.d | grep -v '/README\.md$' || true)
+bad_fragments=$(printf '%s\n' "$fragments" | grep -vE '^changelog\.d/[A-Za-z0-9_-]+\.(added|changed|deprecated|removed|fixed|security|internal)\.md$' | grep . || true)
+if [ -n "$bad_fragments" ]; then
+    emit R11 "Changelog entry" fail "fragment name is not changelog.d/<name>.<type>.md with a known type:
+$bad_fragments"
+elif [ -n "$fragments" ]; then
+    emit R11 "Changelog entry" pass "$fragments"
+elif printf ',%s,' "$labels" | grep -q ',no-changelog,'; then
+    emit R11 "Changelog entry" pass "labeled no-changelog"
+else
+    emit R11 "Changelog entry" fail "no fragment added under changelog.d/ and no no-changelog label"
 fi
 
 # --- Roll-up ----------------------------------------------------------------------

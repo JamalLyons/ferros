@@ -1,6 +1,6 @@
 ---
 name: score-pr
-description: Score a ferros pull request against the fixed rubric in rubric.md (boundary, checks on head, integration test for engine changes, no bare ignore, no dropped tests, fail-then-pass evidence, issue link, scope, docs drift, doc claims true at head) and report pass, fail or not applicable per rule with evidence. Use before merging an agent's PR, when asked to score, grade or rubric-check a PR, or as the workforce lead's pre-merge gate. The author agent never scores its own PR. Do not use for a bug-hunting review (code-review) or to fix the PR (pr-follow-through).
+description: Score a ferros pull request against the fixed rubric in rubric.md (boundary, checks on head, integration test for engine changes, no bare ignore, no dropped tests, fail-then-pass evidence, issue link, scope, docs drift, doc claims true at head, changelog entry) and report pass, fail or not applicable per rule with evidence. Use before merging an agent's PR, when asked to score, grade or rubric-check a PR, or as the workforce lead's pre-merge gate. The author agent never scores its own PR. Do not use for a bug-hunting review (code-review) or to fix the PR (pr-follow-through).
 ---
 
 # Score a PR

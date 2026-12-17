@@ -2,6 +2,10 @@
 
 <!-- Link the issue: Closes #n or Part of #n. -->
 
+## Changelog
+
+<!-- Name the fragment this PR adds under changelog.d/ (see changelog.d/README.md), or say why it needs none and label the PR no-changelog. -->
+
 ## Failing before
 
 <!-- Output of the new or changed test failing without the change, or a `just mutants` run. Delete for a change with no engine or test change. -->

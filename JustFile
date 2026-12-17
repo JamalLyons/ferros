@@ -569,9 +569,16 @@ docs-drift:
 score-pr PR *ARGS:
     @sh scripts/score-pr.sh --pr "$@"
 
+# Changelog fragments in changelog.d/: check, preview, release VERSION, notes VERSION
+# (see scripts/changelog.sh and "Changelog" in CONTRIBUTING.md).
+[positional-arguments]
+changelog *ARGS:
+    @sh scripts/changelog.sh "$@"
+
 # Run the shell-script tests in scripts/tests (needs git and jq)
 test-scripts:
     @sh scripts/tests/score-pr.sh
+    @sh scripts/tests/changelog.sh
     @sh scripts/tests/dwarfdump.sh
     @sh scripts/tests/mutants-cargo.sh
     @sh scripts/tests/demo.sh

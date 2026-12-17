@@ -79,3 +79,9 @@ When a reviewer catches a problem a passing score missed, add a rule here with a
 - Evidence: `review` with the changed doc files. The reviewer reads each behavioral claim the diff adds or rewrites and cites the code that confirms it (file and line), or fails the rule on one the code contradicts.
 - N/A: no README, `docs/guide/`, `website/src/` or `skills/` change.
 - Origin: PR #788 (a docs rewrite scored pass while `docs/guide/cli.md` said attach sessions capture program output; attach passes capture `false`).
+
+### R11: Changelog entry
+- Holds when: the PR adds a fragment under `changelog.d/` named `<name>.<type>.md` with a known type, or carries the `no-changelog` label (`CONTRIBUTING.md`, Changelog).
+- Evidence: the added fragment paths, or the label. A misnamed fragment fails. `changelog.d/README.md` does not count.
+- N/A: never. A reviewer may overrule a `no-changelog` label on a change users would notice.
+- Origin: #1123 (27 PRs merged in two days after the release with four changelog entries between them).

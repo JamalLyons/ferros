@@ -94,6 +94,8 @@ just check passed.'
 new_repo good
 printf 'pub fn engine() { let _ = 1; }\n' >crates/ferros-core/src/lib.rs
 printf '#[test]\nfn keeps_working() {}\n\n#[test]\nfn old_check() {}\n\n#[test]\nfn new_check() {}\n' >crates/ferros-tests/tests/native/area.rs
+mkdir -p changelog.d
+printf 'Engine does more ([#1](https://example.invalid/1)).\n' >changelog.d/1.added.md
 commit_head
 score "$good_body
 just check passed at $(printf %.7s "$head")."
@@ -103,6 +105,7 @@ expect good R4 na
 expect good R5 na
 expect good R6 pass
 expect good R7 pass
+expect good R11 pass
 expect good verdict pass
 
 # --- just check on another commit does not count for the head ------------------------
@@ -290,7 +293,9 @@ new_repo docs-only
 mkdir -p docs/guide
 printf 'Attach output arrives as `output` events.\n' >docs/guide/cli.md
 commit_head
-score "Closes #1."
+flags="--labels docs,no-changelog" score "Closes #1."
+flags=""
+expect docs-only R11 pass
 expect docs-only R9 na
 expect docs-only R10 review
 expect docs-only verdict review
@@ -309,6 +314,33 @@ printf 'pub fn engine() { let _ = 4; }\n' >crates/ferros-core/src/lib.rs
 commit_head
 score "$good_body"
 expect no-docs R10 na
+
+# --- R11: a changelog fragment or the no-changelog label (#1123) -----------------
+new_repo changelog
+printf 'pub fn engine() { let _ = 5; }\n' >crates/ferros-core/src/lib.rs
+commit_head
+flags=""
+score "$good_body"
+expect changelog-missing R11 fail
+flags="--labels no-changelog-ish" score "$good_body"
+expect changelog-label-prefix R11 fail
+flags="--labels no-changelog" score "$good_body"
+expect changelog-label R11 pass
+flags=""
+mkdir -p changelog.d
+printf 'Readme.\n' >changelog.d/README.md
+commit_head
+score "$good_body"
+expect changelog-readme-only R11 fail
+printf 'Entry.\n' >changelog.d/7.feature.md
+commit_head
+score "$good_body"
+expect changelog-bad-type R11 fail
+git rm -q changelog.d/7.feature.md
+printf 'Entry.\n' >changelog.d/7.fixed.md
+commit_head
+score "$good_body"
+expect changelog-fragment R11 pass
 
 echo
 echo "$((cases - failures))/$cases passed"

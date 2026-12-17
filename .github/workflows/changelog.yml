@@ -1,0 +1,30 @@
+name: Changelog
+
+# Every pull request into trunk adds a fragment under changelog.d/ (see
+# changelog.d/README.md) or carries the no-changelog label. Fragments are also
+# validated, so a malformed one fails here rather than at release time.
+# Bot pull requests (Renovate, Dependabot) are exempt. Runs on every PR, with
+# no path filter, and again when labels change.
+on:
+  pull_request:
+    branches: [ "trunk" ]
+    types: [ opened, synchronize, reopened, labeled, unlabeled ]
+
+permissions:
+  contents: read
+
+jobs:
+  fragment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Validate fragments
+        run: sh scripts/changelog.sh check
+      - name: Require a fragment or the no-changelog label
+        if: ${{ github.event.pull_request.user.type != 'Bot' && !contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: sh scripts/changelog.sh require "$(git merge-base "$BASE" "$HEAD")" "$HEAD"

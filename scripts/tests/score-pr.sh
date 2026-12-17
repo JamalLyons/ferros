@@ -295,6 +295,14 @@ expect docs-only R9 na
 expect docs-only R10 review
 expect docs-only verdict review
 
+# --- A user agent skill makes claims too (#1056) ---------------------------------
+new_repo skill-docs
+mkdir -p skills/ferros-debug
+printf -- '---\nname: ferros-debug\n---\nRun `ferros launch --json`.\n' >skills/ferros-debug/SKILL.md
+commit_head
+score "Closes #1."
+expect skill-docs R10 review
+
 # --- Engine-only change has no doc claims ----------------------------------------
 new_repo no-docs
 printf 'pub fn engine() { let _ = 4; }\n' >crates/ferros-core/src/lib.rs

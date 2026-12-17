@@ -86,6 +86,7 @@ jobs:
       run: |
         sh scripts/tests/score-pr.sh
         sh scripts/tests/dwarfdump.sh
+        sh scripts/tests/changelog.sh
     - name: Build
       run: cargo build --workspace --verbose
     # ferros-core, ferros-controller, ferros-protocol and ferros-utils hold no OS-specific code,

@@ -46,7 +46,7 @@ Read before changing engine behavior; module docs carry the contracts. One line 
 | `ObjectFormat` | `ferros-core/src/objfile/` | Format-neutral image trait (ADR 0001); Mach-O paired by `new_session`. |
 | `session::images` | `ferros-core/src/session/images.rs` | `Backend::images` into the symbol cache. `objfile::same_build`: distinct known ids are a new build; `Unknown` is no evidence; `Absent` never matches. |
 | `session::exits` | `ferros-core/src/session/exits.rs` | Non-local exits so step-out sees a frame leave (`TargetRuntime`). |
-| `AsyncRuntime` | `ferros-core/src/async_rt/` | An executor's live tasks from target memory and DWARF (`Tokio`, stable 1.x); `Session::async_tasks`, `Session::async_backtrace` (cached per stop). No runtime linked is an empty list with a diagnostic. |
+| `AsyncRuntime` | `ferros-core/src/async_rt/` | An executor's live tasks from target memory and DWARF (`Tokio`, stable 1.x; spawn locations when built with `tokio_unstable`); `Session::async_tasks`, `Session::async_backtrace` (cached per stop). No runtime linked is an empty list with a diagnostic. |
 | `TargetRuntime` | `ferros-core/src/runtime/` | Exits, signal saved state, mutex lock state. Without one, nothing is trapped. |
 | Stop channel | `ferros-core/src/backend/types.rs` | `Session::wait` returns `StopEvent`. |
 | `MacOSBackend` | `ferros-macos/src/task/` | Mach task ports. Map: [`crates/ferros-macos/AGENTS.md`](crates/ferros-macos/AGENTS.md). |

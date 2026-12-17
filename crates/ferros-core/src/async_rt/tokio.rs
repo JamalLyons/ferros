@@ -18,12 +18,15 @@
 //!
 //! Only names and offsets from DWARF are used, never Tokio's source layout, so the reader
 //! follows any Tokio 1.x whose types it can find; nothing here needs `tokio_unstable`.
+//! When Tokio was built with it, each task also gets where it was spawned
+//! (`super::tokio_unstable`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use gimli::RunTimeEndian;
 
+use super::tokio_unstable::SpawnLayout;
 use super::{AsyncRuntime, AsyncTask, AsyncTaskState, AsyncTasks, Target, TaskFuture, TaskTarget};
 use crate::symbols::BinaryImage;
 use crate::types::{Address, ThreadId};
@@ -322,6 +325,8 @@ struct Layout
     id_offset: u64,
     /// The owned list's next pointer, from the trailer.
     next: u64,
+    /// Where a task's spawn location is, when Tokio was built with `tokio_unstable`.
+    spawn: Option<SpawnLayout>,
 }
 
 impl Layout
@@ -340,6 +345,7 @@ impl Layout
             trailer_offset: member(types, vtable, "trailer_offset")?.0,
             id_offset: member(types, vtable, "id_offset")?.0,
             next: owned.checked_add(next)?,
+            spawn: SpawnLayout::read(types),
         })
     }
 }
@@ -347,7 +353,7 @@ impl Layout
 /// The offset and type of the member named `name` of `ty`, or of a struct `ty` holds
 /// inline (`UnsafeCell`, `Mutex`, newtypes), nearest first, at most [`MEMBER_DEPTH`]
 /// structs deep.
-fn member(types: &TypeTable, ty: TypeId, name: &str) -> Option<(u64, TypeId)>
+pub(super) fn member(types: &TypeTable, ty: TypeId, name: &str) -> Option<(u64, TypeId)>
 {
     member_where(types, ty, &|member_name, _| member_name == Some(name))
 }
@@ -394,7 +400,7 @@ fn member_where(
 }
 
 /// The unsigned `size`-byte word at `offset` of `bytes`.
-fn word(bytes: &[u8], offset: usize, size: usize, endian: RunTimeEndian) -> Option<u64>
+pub(super) fn word(bytes: &[u8], offset: usize, size: usize, endian: RunTimeEndian) -> Option<u64>
 {
     let bytes = bytes.get(offset..offset.checked_add(size)?)?;
     let mut value = [0u8; 8];
@@ -515,6 +521,11 @@ impl TaskReader<'_>
             AsyncTaskState::Idle
         };
         let future = self.future(header, vtable);
+        let spawn_location = layout.spawn.and_then(|spawn| {
+            let target = &mut *self.target;
+            let mut read = |address, len| target.read(Address::new(address), len).ok();
+            spawn.spawn_location(header, vtable, self.pointer, self.endian, &mut read)
+        });
         Some((
             AsyncTask {
                 id,
@@ -522,6 +533,8 @@ impl TaskReader<'_>
                 thread: self.running.get(&header).copied(),
                 address: Address::new(header),
                 future,
+                name: None,
+                spawn_location,
             },
             next,
         ))

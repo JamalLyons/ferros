@@ -2,7 +2,7 @@
 
 use ferros_core::{DebuggerError, StackFrame};
 use ferros_protocol::payloads::FrameSelected;
-use ferros_protocol::{ErrorCode, Frame as FrameObject, ResponseData};
+use ferros_protocol::{AsyncBacktrace, AsyncFrame, ErrorCode, Frame as FrameObject, ResponseData};
 
 use super::{CommandError, CommandResult, ReplCommand, parse_number};
 use crate::repl::Ctx;
@@ -38,6 +38,14 @@ impl ReplCommand for Frame
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult
     {
+        let status = ctx.status()?;
+        if ctx.debugger.selected_task(status.stop_generation).is_some() {
+            if args.is_empty() {
+                return print_selected_async(ctx, status.stop_generation);
+            }
+            let index = parse_index(args)?;
+            return select_async_frame(ctx, status.stop_generation, index);
+        }
         if args.is_empty() {
             return print_selected(ctx);
         }
@@ -103,7 +111,29 @@ enum Direction
 
 fn move_frame(ctx: &mut Ctx<'_>, direction: Direction, count: usize) -> CommandResult
 {
-    let current = ctx.status()?.selected_frame;
+    let status = ctx.status()?;
+    if let Some(task) = ctx.debugger.selected_task_mut(status.stop_generation) {
+        if task.frames.is_empty() {
+            return Err(CommandError::invalid(format!("task {} has no async frames", task.task_id)));
+        }
+        let target = match direction {
+            Direction::Up => match task.frame_index.checked_add(count) {
+                Some(target) if target < task.frames.len() => target,
+                _ => return Err(CommandError::invalid("already at the oldest frame")),
+            },
+            Direction::Down => match task.frame_index.checked_sub(count) {
+                Some(target) => target,
+                None => return Err(CommandError::invalid("already at the newest frame")),
+            },
+        };
+        task.frame_index = target;
+        let frame = AsyncFrame::new(target, &task.frames[target]);
+        return Ok(ResponseData::AsyncBacktrace(AsyncBacktrace {
+            task_id: task.task_id,
+            frames: vec![frame],
+        }));
+    }
+    let current = status.selected_frame;
     let target = match direction {
         Direction::Up => match current.checked_add(count) {
             Some(target) => target,
@@ -151,6 +181,43 @@ fn end_of_stack(error: DebuggerError, direction: Direction) -> CommandError
 fn print_selected(ctx: &mut Ctx<'_>) -> CommandResult
 {
     Ok(selected(&ctx.controller().selected_frame()?))
+}
+
+fn print_selected_async(ctx: &Ctx<'_>, stop_generation: u64) -> CommandResult
+{
+    let task = ctx
+        .debugger
+        .selected_task(stop_generation)
+        .ok_or_else(|| CommandError::invalid("no async task is selected"))?;
+    let frame = task
+        .frames
+        .get(task.frame_index)
+        .ok_or_else(|| CommandError::invalid(format!("task {} has no async frames", task.task_id)))?;
+    Ok(ResponseData::AsyncBacktrace(AsyncBacktrace {
+        task_id: task.task_id,
+        frames: vec![AsyncFrame::new(task.frame_index, frame)],
+    }))
+}
+
+fn select_async_frame(ctx: &mut Ctx<'_>, stop_generation: u64, index: usize) -> CommandResult
+{
+    let task = ctx
+        .debugger
+        .selected_task_mut(stop_generation)
+        .ok_or_else(|| CommandError::invalid("no async task is selected"))?;
+    if index >= task.frames.len() {
+        return Err(CommandError::invalid(format!(
+            "no frame {index} in task {} (task has {})",
+            task.task_id,
+            task.frames.len()
+        )));
+    }
+    task.frame_index = index;
+    let frame = AsyncFrame::new(index, &task.frames[index]);
+    Ok(ResponseData::AsyncBacktrace(AsyncBacktrace {
+        task_id: task.task_id,
+        frames: vec![frame],
+    }))
 }
 
 fn parse_index(args: &str) -> Result<usize, CommandError>

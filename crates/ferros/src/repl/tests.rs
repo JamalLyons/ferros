@@ -857,6 +857,8 @@ fn every_command_returns_its_structured_payload()
     assert!(matches!(ok(run("threads")), Data::ThreadsList(list) if list.threads.len() == 1));
     assert!(matches!(ok(run("thread")), Data::ThreadSelected(selected) if selected.thread_id == Some(7)));
     assert!(matches!(ok(run("thread 0")), Data::ThreadSelected(selected) if selected.index == Some(0)));
+    assert!(matches!(ok(run("tasks")), Data::AsyncTasksList(list) if list.tasks.is_empty()));
+    assert!(matches!(ok(run("task")), Data::AsyncBacktrace(bt) if bt.frames.is_empty()));
     assert!(
         matches!(ok(run("backtrace")), Data::Backtrace(trace) if trace.frames[0].function.as_deref() == Some("function"))
     );
@@ -1045,4 +1047,42 @@ fn start_with_sets_the_configured_step_filter_and_break_on_panic()
         ferros_controller::StepFilter::Std
     );
     assert!(!debugger.controller.break_on_panic().expect("break on panic"));
+}
+
+#[test]
+fn tasks_task_and_bt_async_handle_help_completion_and_no_runtime()
+{
+    const OK_COMMANDS: &[&str] = &["help tasks", "help task", "help bt", "tasks", "task"];
+    const BAD_COMMANDS: &[&str] = &[
+        "tasks extra",
+        "task 7",
+        "task nope",
+        "bt --async",
+        "bt --async 7",
+        "bt --nope",
+    ];
+    assert_eq!(find("tasks").map(|command| command.names()[0]), Some("tasks"));
+    assert_eq!(find("task").map(|command| command.names()[0]), Some("task"));
+    let tas_names: Vec<&str> = super::commands::COMMANDS
+        .iter()
+        .flat_map(|command| command.names().iter().copied())
+        .filter(|name| name.starts_with("tas"))
+        .collect();
+    assert_eq!(tas_names, vec!["tasks", "task"]);
+
+    let t = batch(&mock(), OK_COMMANDS);
+    assert!(t.ok, "err: {}", t.err);
+    assert!(t.out.contains("List the live tasks"), "{}", t.out);
+    assert!(t.out.contains("Select the async task"), "{}", t.out);
+    assert!(t.out.contains("backtrace --async"), "{}", t.out);
+    assert!(t.out.contains("tokio"), "diagnostic for missing runtime:\n{}", t.out);
+    assert!(t.out.contains("no async task is selected"), "{}", t.out);
+
+    let bad = batch(&mock(), BAD_COMMANDS);
+    assert!(!bad.ok);
+    assert!(bad.err.contains("'tasks' takes no arguments"), "{}", bad.err);
+    assert!(bad.err.contains("no async task 7"), "{}", bad.err);
+    assert!(bad.err.contains("invalid number 'nope'"), "{}", bad.err);
+    assert!(bad.err.contains("tokio"), "{}", bad.err);
+    assert!(bad.err.contains("usage: backtrace [n | --async [task_id]]"), "{}", bad.err);
 }

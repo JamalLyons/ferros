@@ -222,7 +222,9 @@ These are the commands you type at the `(ferros)` prompt or put in a batch file,
 | `disassemble` | `dis` | list instructions: disassemble [address \| function] [count] |
 | `threads` |  | list the threads; '*' marks the selected one |
 | `thread` |  | select a thread: thread &lt;index \| --id &lt;tid&gt;&gt; (as listed by 'threads') |
-| `backtrace` | `bt` | show the selected thread's stack: backtrace [n] |
+| `tasks` |  | list live async tasks; '*' marks the selected one |
+| `task` |  | select an async task: task &lt;id&gt; (as listed by 'tasks') |
+| `backtrace` | `bt` | show the stack (or async call chain): backtrace [n \| --async [task_id]] |
 | `frame` | `f` | show or select a stack frame: frame [n] |
 | `up` |  | select an older frame: up [n] |
 | `down` |  | select a newer frame: down [n] |

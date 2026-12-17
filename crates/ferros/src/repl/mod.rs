@@ -49,14 +49,14 @@ use ferros_controller::{
     StepFilter, ValueChildren, ValueHandle,
 };
 use ferros_core::backend::ProcessGroup;
-use ferros_core::{ProcessId, ProcessOwnership, Session, StopEvent};
+use ferros_core::{AsyncFrame, ProcessId, ProcessOwnership, Session, StopEvent};
 use ferros_protocol::payloads::Quit;
 use ferros_protocol::{ErrorCode, ResponseData, Stop};
 use ferros_utils::warn;
 
 use self::commands::CommandError;
 use self::jobs::JobControl;
-use self::output::Text;
+use self::output::{AsyncRenderContext, Text};
 
 /// How the command loop formats its output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +128,20 @@ pub struct SessionDefaults
     pub format: FormatOptions,
 }
 
+/// The async task currently selected in the REPL, scoped to one stop generation.
+#[derive(Debug, Clone)]
+pub(crate) struct SelectedAsyncTask
+{
+    /// The stop generation in which this task was selected.
+    pub stop_generation: u64,
+    /// The selected task's runtime id (`AsyncTask::id`).
+    pub task_id: u64,
+    /// The selected frame index in [`Self::frames`] (`0` is innermost).
+    pub frame_index: usize,
+    /// The task's cached async frames for this stop, innermost first.
+    pub frames: Vec<AsyncFrame>,
+}
+
 /// The controller that owns the session, and what the loop needs from the platform.
 ///
 /// No front-end struct holds the [`Session`]: commands reach it through the controller's
@@ -139,6 +153,8 @@ pub struct Debugger
     pub controller: Controller,
     terminal_signals: TerminalSignals,
     value_handles: ValueHandles,
+    selected_task: Option<SelectedAsyncTask>,
+    task_await_points: Option<(u64, HashMap<u64, ferros_protocol::AsyncFrame>)>,
 }
 
 impl Debugger
@@ -211,6 +227,8 @@ impl Debugger
                 controller,
                 terminal_signals,
                 value_handles: ValueHandles::default(),
+                selected_task: None,
+                task_await_points: None,
             },
             message,
         ))
@@ -247,6 +265,63 @@ impl Debugger
     pub(crate) fn lookup_value_handle(&self, id: u64) -> Option<ValueHandleEntry>
     {
         self.value_handles.entries.get(&id).copied()
+    }
+
+    /// Select async task `task_id` with its `frames` for `stop_generation`, starting at
+    /// frame `0`.
+    pub(crate) fn select_async_task(&mut self, stop_generation: u64, task_id: u64, frames: Vec<AsyncFrame>)
+    {
+        self.selected_task = Some(SelectedAsyncTask {
+            stop_generation,
+            task_id,
+            frame_index: 0,
+            frames,
+        });
+    }
+
+    /// Clear the selected async task, returning inspection commands to the selected OS
+    /// thread.
+    pub(crate) fn clear_selected_task(&mut self)
+    {
+        self.selected_task = None;
+    }
+
+    /// The selected async task when it belongs to `stop_generation`.
+    pub(crate) fn selected_task(&self, stop_generation: u64) -> Option<&SelectedAsyncTask>
+    {
+        self.selected_task
+            .as_ref()
+            .filter(|task| task.stop_generation == stop_generation)
+    }
+
+    /// Mutable access to the selected async task when it belongs to `stop_generation`.
+    pub(crate) fn selected_task_mut(&mut self, stop_generation: u64) -> Option<&mut SelectedAsyncTask>
+    {
+        self.selected_task
+            .as_mut()
+            .filter(|task| task.stop_generation == stop_generation)
+    }
+
+    /// Record each task's innermost async frame for `stop_generation`, so `tasks` can
+    /// render each task's current await point.
+    pub(crate) fn set_task_await_points(
+        &mut self,
+        stop_generation: u64,
+        await_points: HashMap<u64, ferros_protocol::AsyncFrame>,
+    )
+    {
+        self.task_await_points = Some((stop_generation, await_points));
+    }
+
+    /// Render `data` for `command` and `args` using this debugger's async selection and
+    /// await-point context.
+    pub(crate) fn render_text(&self, command: &str, args: &str, data: &ResponseData) -> String
+    {
+        let async_ctx = AsyncRenderContext {
+            selected_async_frame: self.selected_task.as_ref().map(|task| (task.task_id, task.frame_index)),
+            task_await_points: self.task_await_points.as_ref().map(|(_, map)| map),
+        };
+        self.text().render_with_async(command, args, data, &async_ctx)
     }
 
     /// Release the process: kill it if it was launched, detach if attached.
@@ -432,6 +507,8 @@ impl Ctx<'_>
         // Events of earlier requests (a kill) are not this run's stop; their output is
         // still printed.
         self.emit_queued_output();
+        self.debugger.clear_selected_task();
+        self.debugger.task_await_points = None;
         if let Err(error) = self.debugger.controller.resume(mode) {
             let _ = self.jobs.program_stopped();
             return Err(error.into());
@@ -719,7 +796,6 @@ fn run_with_format<R: BufRead>(
 {
     let mut ok = true;
     let mut quit = false;
-    let text = debugger.text();
     loop {
         let echo = format == OutputFormat::Text;
         let line = match input.next_line(out, echo) {
@@ -749,7 +825,7 @@ fn run_with_format<R: BufRead>(
         let mut outcome: Result<(), CommandError> = match (ran.result, ran.command) {
             (Ok(data), Some(command)) => match format {
                 OutputFormat::Text => out
-                    .write_all(text.render(command, ran.args, &data).as_bytes())
+                    .write_all(debugger.render_text(command, ran.args, &data).as_bytes())
                     .map_err(CommandError::from),
                 OutputFormat::Json | OutputFormat::Rpc => {
                     json::write_response(out, command, data).map_err(CommandError::from)
@@ -781,7 +857,7 @@ fn run_with_format<R: BufRead>(
         match release_with_format(debugger, out, err, format) {
             Ok(data) => {
                 if format == OutputFormat::Text {
-                    let _ = out.write_all(text.render("quit", "", &ResponseData::Quit(data)).as_bytes());
+                    let _ = out.write_all(debugger.render_text("quit", "", &ResponseData::Quit(data)).as_bytes());
                 }
             }
             Err(error) => {

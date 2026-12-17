@@ -568,7 +568,7 @@ pub(in crate::values) fn children_of(view: ValueView<'_>, formatter: &mut ValueF
     children(&place_of(view), formatter)
 }
 
-pub(in crate::values) fn address(place: &Place) -> Option<Address>
+pub(crate) fn address(place: &Place) -> Option<Address>
 {
     match &place.storage {
         Storage::Bytes(_, address) => *address,

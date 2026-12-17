@@ -1,0 +1,156 @@
+//! Live stable Tokio 1.x tasks are discovered from target memory and DWARF (issue #1077):
+//! each task's id, state, polling thread and root future on multi-thread and
+//! current-thread runtimes and a `LocalSet`, parked tasks with their logical async call chains, and a
+//! program without Tokio reports no runtime instead of an error.
+#![cfg(target_os = "macos")]
+
+use std::time::Duration;
+
+use ferros_core::{AsyncTask, AsyncTaskState, CoroutineState, StopEvent, ThreadId};
+use ferros_tests::fixture::Fixture;
+use ferros_tests::{fixture, harness};
+
+const FIXTURE: &str = "ferros_fixture_async_tokio";
+
+/// Launch the fixture with `args` and stop where the running task calls `task_running`.
+fn stop_in_running_task(t: &harness::TestContext, fixture: &Fixture, args: &[&str]) -> (harness::Debuggee, ThreadId)
+{
+    let mut d = t.launch_with_args(fixture, args);
+    d.set_breakpoint(fixture.marker_location("task_running"))
+        .expect("break in the running task");
+    d.resume().expect("resume");
+    let stop = d.wait(Some(Duration::from_secs(10))).expect("wait");
+    let Some(StopEvent::Breakpoint { thread, .. }) = stop else {
+        panic!("expected the breakpoint, got {stop:?}");
+    };
+    (d, thread)
+}
+
+fn function(task: &AsyncTask) -> &str
+{
+    task.future.as_ref().map_or("<no future>", |future| future.function.as_str())
+}
+
+fn tasks_running<'a>(tasks: &'a [AsyncTask], name: &str) -> Vec<&'a AsyncTask>
+{
+    let function = format!("{FIXTURE}::{name}");
+    tasks.iter().filter(|task| self::function(task) == function).collect()
+}
+
+/// The tasks both runtimes hold at the marker, and the state of the task spawned but not
+/// polled yet, where the runtime decides it.
+fn assert_tasks(args: &'static [&'static str], pending_state: Option<AsyncTaskState>)
+{
+    harness::run(move |t| {
+        let fixture = fixture!("async_tokio");
+        let (mut d, thread) = stop_in_running_task(t, &fixture, args);
+        let found = d.async_tasks().expect("async tasks");
+        assert_eq!(found.runtime, Some("tokio"), "{found:?}");
+        assert_eq!(found.diagnostic, None, "{found:?}");
+        let tasks = found.tasks;
+        let summary: Vec<_> = tasks
+            .iter()
+            .map(|task| (task.id, task.state, task.thread, function(task).to_owned()))
+            .collect();
+        assert_eq!(tasks.len(), 5, "three parked, the running one and its spawn: {summary:?}");
+        let mut ids: Vec<u64> = tasks.iter().map(|task| task.id).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), tasks.len(), "ids are distinct and sorted: {summary:?}");
+        assert!(ids.iter().all(|id| *id != 0), "{summary:?}");
+
+        // The task this thread is polling.
+        let running = tasks_running(&tasks, "running_task");
+        let [running] = running.as_slice() else {
+            panic!("one running task: {summary:?}");
+        };
+        assert_eq!(running.state, AsyncTaskState::Running, "{summary:?}");
+        assert_eq!(running.thread, Some(thread), "{summary:?}");
+        let future = running.future.as_ref().expect("the running task's future");
+        assert_eq!(future.type_name, format!("{FIXTURE}::running_task::{{async_fn_env#0}}"));
+
+        // Spawned by the running task.
+        let pending = tasks_running(&tasks, "pending_forever");
+        let [pending] = pending.as_slice() else {
+            panic!("one pending task: {summary:?}");
+        };
+        if let Some(state) = pending_state {
+            assert_eq!(pending.state, state, "{summary:?}");
+            assert_eq!(pending.thread, None, "{summary:?}");
+        }
+
+        // Parked at their oneshot, on no thread's stack, each a two-deep async chain.
+        let parked = tasks_running(&tasks, "parked_outer");
+        assert_eq!(parked.len(), 3, "{summary:?}");
+        let leaf_line = fixture.marker_line("leaf_await");
+        let outer_line = fixture.marker_line("outer_await");
+        for task in parked {
+            assert_eq!((task.state, task.thread), (AsyncTaskState::Idle, None), "{summary:?}");
+            let frames = d.async_task_frames(task).expect("the parked task's async frames");
+            let chain: Vec<_> = frames
+                .iter()
+                .map(|frame| {
+                    (
+                        frame.function.clone(),
+                        frame.state,
+                        frame.await_location.as_ref().and_then(|location| location.line),
+                    )
+                })
+                .collect();
+            let suspended = |name: &str, line| (format!("{FIXTURE}::{name}"), CoroutineState::Suspend(0), Some(line));
+            assert_eq!(
+                chain,
+                vec![suspended("parked_leaf", leaf_line), suspended("parked_outer", outer_line)],
+                "task {}",
+                task.id
+            );
+            let root = frames.last().expect("the root frame");
+            let future = task.future.as_ref().expect("a parked task's future");
+            assert_eq!(root.address, Some(future.address));
+        }
+
+        // The running task's chain is its own coroutine, inside `task_running`'s call.
+        let frames = d.async_task_frames(running).expect("the running task's async frames");
+        let functions: Vec<_> = frames.iter().map(|frame| frame.function.as_str()).collect();
+        assert_eq!(functions, [format!("{FIXTURE}::running_task")], "{frames:?}");
+    });
+}
+
+#[test]
+fn multi_thread_runtime_tasks()
+{
+    // Another worker may steal and poll the spawned task, so its state is not fixed.
+    assert_tasks(&[], None);
+}
+
+#[test]
+fn current_thread_runtime_tasks()
+{
+    // Nothing else polls the spawned task until the running one yields.
+    assert_tasks(&["current"], Some(AsyncTaskState::Scheduled));
+}
+
+#[test]
+fn local_set_tasks()
+{
+    // A `LocalSet` keeps its own task list; nothing polls the spawn until the running task
+    // yields.
+    assert_tasks(&["local"], Some(AsyncTaskState::Scheduled));
+}
+
+#[test]
+fn program_without_tokio_reports_no_runtime()
+{
+    harness::run(|t| {
+        let fixture = fixture!("async_futures");
+        let mut d = t.launch(&fixture);
+        d.set_breakpoint(fixture.marker_location("inspect"))
+            .expect("break at the futures");
+        d.resume().expect("resume");
+        let stop = d.wait(Some(Duration::from_secs(5))).expect("wait");
+        assert!(matches!(stop, Some(StopEvent::Breakpoint { .. })), "got {stop:?}");
+        let found = d.async_tasks().expect("no runtime is not an error");
+        assert_eq!((found.runtime, found.tasks.len()), (None, 0), "{found:?}");
+        let diagnostic = found.diagnostic.expect("a reason");
+        assert!(diagnostic.contains("no supported async runtime"), "{diagnostic}");
+    });
+}

@@ -30,6 +30,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
 - `async_frames.rs`: `Session::async_frames` (and the place-based `async_frames_at`) and `AsyncFrame`: a future's logical async call chain as frame metadata (function, `CoroutineState`, `.await` file and line, address); `Session::async_frame_variables` reads a frame's locals, upvars and awaitee on demand.
+- `async_tasks.rs`: `Session::async_tasks` (an async runtime's live tasks, uncached) and `Session::async_task_frames` (a task's async call chain); answers `async_rt::Target` for the runtimes.
 - `watchpoints.rs`: hardware watchpoints (`Session::set_watchpoint`), and stepping a thread over the access a watchpoint stop reports.
 - `tests.rs`: shared `Session` unit-test helpers on `MockBackend`.
 - `tests/breakpoints.rs`: breakpoint unit tests.
@@ -71,6 +72,11 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `pretty/newtypes.rs`: newtype printers.
 - `pretty/dyn_trait.rs`: `dyn` trait printers.
 - `pretty/futures.rs`: coroutine (`async fn`, `async` block) state printer, `CoroutineState`, and `coroutine_chain` (the awaited coroutines `Session::async_frames` reports).
+
+## `src/async_rt/`
+Sits above `values` and below `session`: a runtime reads the stopped program through the crate-internal `Target` trait, which `session/async_tasks.rs` implements.
+- `mod.rs`: `AsyncRuntime` (one executor's task layout), `RUNTIMES`, `AsyncTasks`, `AsyncTask`, `AsyncTaskState`, `TaskFuture`, `TaskTarget`.
+- `tokio.rs`: `Tokio`: stable Tokio 1.x tasks from `OwnedTasks` and `LocalOwnedTasks` lists found through runtime frames' variables, read with DWARF offsets.
 
 ## `src/backend/`
 - `mod.rs`: `Backend` trait.

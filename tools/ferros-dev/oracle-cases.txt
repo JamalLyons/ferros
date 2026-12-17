@@ -37,6 +37,14 @@ async_futures middle_second_await
 async_futures outer_await
 async_futures shadow_await
 
+# Tokio task discovery (#1077): parked tasks' `.await` lines and the running task, on the
+# multi-thread runtime, the current-thread runtime and a LocalSet.
+async_tokio leaf_await
+async_tokio outer_await
+async_tokio task_running
+async_tokio task_running -- current
+async_tokio task_running -- local
+
 caught_panic after_catch
 caught_panic call_inner
 caught_panic in_inner

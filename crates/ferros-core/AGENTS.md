@@ -29,7 +29,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `exits.rs`: non-local exits for step-out (`TargetRuntime`).
 - `panics.rs`: break-on-panic traps, payload decoding, and user-frame origin (`TargetRuntime`).
 - `value_tree.rs`: `Session::variable_node`, `path_node`, `expand_value`.
-- `async_frames.rs`: `Session::async_frames` and `AsyncFrame`: a future's logical async call chain, with each `.await`'s file and line.
+- `async_frames.rs`: `Session::async_frames` (and the place-based `async_frames_at`) and `AsyncFrame`: a future's logical async call chain as frame metadata (function, `CoroutineState`, `.await` file and line, address); `Session::async_frame_variables` reads a frame's locals, upvars and awaitee on demand.
 - `watchpoints.rs`: hardware watchpoints (`Session::set_watchpoint`), and stepping a thread over the access a watchpoint stop reports.
 - `tests.rs`: shared `Session` unit-test helpers on `MockBackend`.
 - `tests/breakpoints.rs`: breakpoint unit tests.
@@ -70,7 +70,7 @@ Open first: `src/session/mod.rs` (`Session`), then `src/backend/mod.rs` (`Backen
 - `pretty/sync.rs`: lock, cell, atomic, and `Pin` printers.
 - `pretty/newtypes.rs`: newtype printers.
 - `pretty/dyn_trait.rs`: `dyn` trait printers.
-- `pretty/futures.rs`: coroutine (`async fn`, `async` block) state printer, and `coroutine_chain` (the awaited coroutines `Session::async_frames` reports).
+- `pretty/futures.rs`: coroutine (`async fn`, `async` block) state printer, `CoroutineState`, and `coroutine_chain` (the awaited coroutines `Session::async_frames` reports).
 
 ## `src/backend/`
 - `mod.rs`: `Backend` trait.

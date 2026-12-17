@@ -43,6 +43,25 @@ impl Handles
         self.generation = self.generation.wrapping_add(1);
         self.entries = Vec::new();
     }
+
+    /// The generation of handles issued in the stop numbered `stop_generation`, first
+    /// emptying the table when it still holds an earlier stop's handles.
+    pub(super) fn current(&mut self, stop_generation: u64) -> u64
+    {
+        if self.stop_generation != stop_generation {
+            self.stop_generation = stop_generation;
+            self.generation = self.generation.wrapping_add(1);
+            self.entries.clear();
+        }
+        self.generation
+    }
+
+    /// Whether `generation`, from [`Self::current`], still names the stop numbered
+    /// `stop_generation`, with no memory or register write since.
+    pub(super) fn is_current(&self, generation: u64, stop_generation: u64) -> bool
+    {
+        self.stop_generation == stop_generation && self.generation == generation
+    }
 }
 
 struct HandleEntry
@@ -159,7 +178,7 @@ impl Session
     pub fn expand_value(&mut self, handle: ValueHandle, start: u64, count: usize) -> Result<Vec<ValueNode>>
     {
         self.require_stopped()?;
-        if self.value_handles.stop_generation != self.stop_generation || handle.generation != self.value_handles.generation {
+        if !self.value_handles.is_current(handle.generation, self.stop_generation) {
             return Err(DebuggerError::StaleHandle);
         }
         let entry = usize::try_from(handle.index)
@@ -219,12 +238,8 @@ impl Session
     pub(super) fn node(&mut self, image: &Arc<BinaryImage>, options: FormatOptions, described: Described) -> ValueNode
     {
         let children = described.children.and_then(|(place, kind, count)| {
+            let generation = self.value_handles.current(self.stop_generation);
             let handles = &mut self.value_handles;
-            if handles.stop_generation != self.stop_generation {
-                handles.stop_generation = self.stop_generation;
-                handles.generation = handles.generation.wrapping_add(1);
-                handles.entries.clear();
-            }
             let index = u32::try_from(handles.entries.len()).ok()?;
             handles.entries.push(HandleEntry {
                 image: Arc::clone(image),
@@ -232,10 +247,7 @@ impl Session
                 options,
             });
             Some(ValueChildren {
-                handle: ValueHandle {
-                    generation: handles.generation,
-                    index,
-                },
+                handle: ValueHandle { generation, index },
                 kind,
                 count,
             })

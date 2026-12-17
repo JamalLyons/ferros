@@ -171,9 +171,10 @@ pub use report::{
     TargetInfo, ToolsInfo,
 };
 pub use session::{
-    AsyncFrame, BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT, DisassembledInstruction, HitCondition,
-    LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY, ProcessOwnership, ResolvedLocation, SIGKILL,
-    Session, SessionState, SourcePosition, ThreadStopReason, Watchpoint, WatchpointHit, WatchpointId,
+    AsyncFrame, AsyncFrameVariables, BreakpointHit, BreakpointLocation, BreakpointSite, DROP_STOP_TIMEOUT,
+    DisassembledInstruction, HitCondition, LogicalBreakpoint, LogicalBreakpointId, LogpointMessage, MAX_DISASSEMBLY,
+    ProcessOwnership, ResolvedLocation, SIGKILL, Session, SessionState, SourcePosition, ThreadStopReason, Watchpoint,
+    WatchpointHit, WatchpointId,
 };
 pub use symbols::{FunctionSymbol, SourceFile, SymbolCache, SymbolFrame, Symbolication};
 pub use types::{
@@ -182,6 +183,7 @@ pub use types::{
     StackFrame, StackTrace, StepFilter, SymbolLanguage, SymbolName, SymbolSource, ThreadId, VectorRegisterValue,
 };
 pub use values::{
-    ChildKind, CompareOp, FormatOptions, FormattedValue, LogMessage, MAX_PAGE, Path, PathError, Static, Unavailable,
-    ValueChildren, ValueCondition, ValueHandle, ValueLocation, ValueNode, Variable, VariableKind, VariableValue,
+    ChildKind, CompareOp, CoroutineState, FormatOptions, FormattedValue, LogMessage, MAX_PAGE, Path, PathError, Static,
+    Unavailable, ValueChildren, ValueCondition, ValueHandle, ValueLocation, ValueNode, Variable, VariableKind,
+    VariableValue,
 };

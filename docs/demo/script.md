@@ -18,7 +18,7 @@ Run all of it on the demo machine, on the account you will present from, no earl
 
 - [ ] A clean macOS account on Apple Silicon (no rustup, no old ferros, no `~/.ferros`). macOS version: `sw_vers -productVersion`.
 - [ ] Homebrew installed (`brew --version`). It installs the Xcode command-line tools, which provide `git`, `codesign` and the linker.
-- [ ] `brew install jamallyons/tap/ferros`. Answer `y` to Homebrew's trust prompt. This also installs Homebrew's `rust`, which builds tokei below.
+- [ ] `brew install jamallyons/tap/ferros`. Answer `y` to Homebrew's trust prompt. This also installs Homebrew's `rust`, which builds tokei below. It builds from source: about 6 minutes on a 6-core machine.
 - [ ] `ferros --version` prints `ferros 0.1.0-beta.1` (or the release you are demoing).
 - [ ] `ferros report`: every line under `checks:` says `pass`. If `developer tools` fails, run the fix it prints (`sudo DevToolsSecurity -enable`) and run `ferros report` again.
 
@@ -49,7 +49,7 @@ ferros launch --no-tui -c 'break tokei::language::Language::total' -c continue -
 
 ### Terminal
 
-- [ ] One terminal window, full screen, on the display you will share. Terminal.app or Ghostty; no tmux (it adds a layer that can eat keys).
+- [ ] One terminal window, full screen, on the display you will share. Terminal.app or Ghostty; no tmux (it adds a layer that can eat keys). Run it in the logged-in desktop session, never over SSH: without a graphic session macOS cannot ask for Developer Tools Access, and the launch fails with `task_for_pid() failed with KERN_FAILURE`.
 - [ ] Font at least 15 pt, so the back row can read it. Then `tput cols; tput lines` reports at least `160` and `40`: the TUI's Wide layout, all seven panes on screen. If it reports less, lower the font one step; below 160×40 the TUI falls back to the Medium layout, which still works (see the fallbacks).
 - [ ] `echo "NO_COLOR=[$NO_COLOR]"` prints `NO_COLOR=[]`. If not, `unset NO_COLOR`.
 - [ ] Dark theme, cursor visible, notifications off (Do Not Disturb), other apps closed.
@@ -105,9 +105,9 @@ Say: "tokei builds the language total in `Language::total`. I fuzzy-search it, a
 
 | Keys | What the audience sees |
 |---|---|
-| `c` | The header says `STOPPED breakpoint 1`. Source highlights line 104 (`▶`). Stack shows `Language::total` called from rayon, from `tokei::main`. Threads lists about 11 threads, the rayon pool. |
+| `c` | The header says `STOPPED breakpoint 1`. Source highlights line 104 (`▶`). Stack shows `Language::total` called from rayon, from `tokei::main`. Threads lists the main thread, marked `● bp 1`, and rayon's worker pool, one per CPU core (7 threads on a 6-core machine, 11 on a 10-core one). |
 
-Say: "We stopped inside a rayon worker: tokei counts in parallel. Ferros stops every thread, and Stack shows how we got here, through rayon back to `main`."
+Say: "tokei counts in parallel with rayon. Ferros stopped every thread, and Stack shows how we got here: `main`, through rayon's parallel iterator, into `total`."
 
 **Fallback:** the program exits (`exited with code 0`) without stopping: the breakpoint was not set. `r` relaunches stopped at entry, then redo the previous step.
 
@@ -131,7 +131,7 @@ Say: "These are Rust values printed as Rust: a `Vec`, a `BTreeMap`, an enum key,
 | `:watch comments⏎` | Variables gets a **Watch** section: `comments 0`. |
 | `:watch report.stats.comments⏎` | A second watch, dimmed with an error: `report` does not exist yet on this line. |
 | `n` six times | The `▶` walks 105, 106, 108, 109, 110 and stops on 111, `comments += report.stats.code;`. The watches read `comments 0` and `report.stats.comments 2`. |
-| `n` | `comments` jumps to `33`. |
+| `n` | `comments` jumps to `33`. The loop has moved on, so `report.stats.comments` dims again. |
 
 Say: "The file has 2 comments, and after this line the total says 33. Line 111 adds the *code* count to *comments*. That's the bug: a copy-paste slip that a test of per-file counts would never catch."
 
@@ -263,4 +263,5 @@ The presenter fills this in after each rehearsal and comments the summary on #10
 
 | Date | Account | macOS | ferros | Run | What broke or needed improvising | Fixed in |
 |---|---|---|---|---|---|---|
+| 2026-12-17 | clean tart VM, `admin` (agent dry run) | 26.6.2 | 0.1.0-beta.1 | 5 and 10 minute, end to end | Nothing on stage. Thread count differs per machine (script updated). Over SSH the launch fails with a signing hint; run from the desktop session (checklist updated). | this PR |
 | | | | | | | |

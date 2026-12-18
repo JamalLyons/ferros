@@ -41,6 +41,7 @@ mod fixture_staging;
 mod fixtures;
 mod frames;
 mod harness;
+mod launch_errors;
 mod lifecycle;
 mod live_breakpoints;
 mod macos_crate;

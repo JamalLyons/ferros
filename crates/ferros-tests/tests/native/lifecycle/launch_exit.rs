@@ -133,9 +133,10 @@ fn failed_launches_are_typed_and_leave_no_process()
         ));
         fs::copy(fixture!("hello").path(), &path.0).expect("copy fixture");
         fs::set_permissions(&path.0, fs::Permissions::from_mode(0o644)).expect("permissions");
+        // A missing execute bit is a file-system error, not a debugger-access denial.
         assert!(matches!(
             backend.launch(&LaunchSpec::new(&path.0)),
-            Err(BackendError::PermissionDenied(_))
+            Err(BackendError::Os { code, .. }) if code == i64::from(nix::errno::Errno::EACCES as i32)
         ));
         assert_eq!(harness::tagged_pids(&tag), Vec::<u32>::new());
         // The same backend remains usable after both failures.

@@ -497,6 +497,13 @@ pub enum Request
     /// Let the stopped program run. Answered with [`Response::Resumed`] once it runs;
     /// its stop is published as an event.
     Resume(ResumeMode),
+    /// Continue the stopped program to `location` once: set a breakpoint there, let every
+    /// thread run, and delete that breakpoint when this run stops or ends, wherever it
+    /// stopped. Answered with [`Response::Resumed`] once it runs; its stop is published as
+    /// an event, and [`Request::StopDetails`] still names the deleted breakpoint for a stop
+    /// at it. Fails, leaving the program stopped and no breakpoint behind, when the location
+    /// is in no loaded image (the error a breakpoint there would be kept pending for).
+    RunTo(BreakpointLocation),
     /// Ask a running program to stop; does nothing while it is stopped. Answered with
     /// [`Response::Done`]; the stop is published as an event.
     Interrupt,

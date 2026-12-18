@@ -160,6 +160,8 @@ A global key works in every pane. A pane that is taking text (the `:` line, the 
 | `Ctrl-C` | `F6` | Interrupt the running program. At a stop it shows `press q to quit`; a second `Ctrl-C` within a second asks `quit ferros?`. It never ends ferros on its own. | `interrupt` |
 | `r` | | Relaunch. At once after the program exited; while it lives, asks `relaunch?` first. An attached process cannot be relaunched. | `run` |
 
+To run to your code instead of stepping from the entry stop, type `:start`: it runs the program to the first line of `main` without leaving a breakpoint behind, relaunching it first after it exited. `ferros launch --stop-at-main` opens the TUI at that stop.
+
 F-keys are alternates because terminals and tmux often take them. Some terminals send `Shift-F11` as `F23` (VS Code) or `F19` (Terminal.app); all of them work. VS Code keeps `F5` and `F6` for its own debugger: use `c` and `Ctrl-C` there. Inside tmux in Terminal.app, `Shift-F11` reaches ferros as `Shift-F9`, which does nothing: use `f`. macOS binds `F11` to Show Desktop by default (System Settings → Keyboard → Keyboard Shortcuts → Mission Control); turn that off to use `F11`. While a resume or relaunch is in flight, or the program is running, a run key does nothing but say why on the message line.
 
 ### Navigate

@@ -66,6 +66,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--cwd <DIR>` | `launch`, `rpc launch` | Run the program with DIR as its working directory |
 | `--env <KEY=VALUE>` | `launch`, `rpc launch` | Set or override an environment variable (KEY=VALUE, repeatable) |
 | `--resign` | `launch`, `rpc launch` | Debug a re-signed copy of the program instead of the program itself, for one macOS will not let a debugger control (Hardened Runtime without get-task-allow, or an Apple platform binary such as /bin/zsh). The copy is ad-hoc signed with only get-task-allow and kept under $TMPDIR/ferros-resign (`FERROS_RESIGN_DIR` overrides); the program itself is not changed. An app bundle is copied whole |
+| `--stop-at-main` | `launch`, `rpc launch` | Stop at the first line of `main` instead of the entry point, as the `start` command does: the program runs there once and that breakpoint is deleted at the stop. A program without a `main` stays at its entry point and a warning says so |
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
 | `--dry-run`, `-n` | `clean` | Print what would be removed without deleting anything |
 | `--include-config` | `clean` | Also remove `config.toml` (kept by default) |
@@ -108,7 +109,7 @@ ferros launch --json -c 'break main' -c continue -c locals -c quit ./target/debu
 ferros attach --json --batch script.ferros <pid>
 ```
 
-The output starts with a `launched` (or `attached`) event, followed by one `response` or `error` line per command. The program's output arrives as `output` events, and logpoint messages as `log` events, in between. Commands that resume the program (`run`, `continue`, `next`, `step`, `finish`, `stepi`) and `kill` wait until it stops, and their response has `"type": "stop"`. The exit status is `0` if every command succeeded and `1` otherwise.
+The output starts with a `launched` (or `attached`) event, followed by one `response` or `error` line per command. The program's output arrives as `output` events, and logpoint messages as `log` events, in between. Commands that resume the program (`run`, `start`, `continue`, `next`, `step`, `finish`, `stepi`) and `kill` wait until it stops, and their response has `"type": "stop"`. The exit status is `0` if every command succeeded and `1` otherwise.
 
 ### Interactive JSON-lines (`--json` without `--batch`/`--command`)
 
@@ -181,7 +182,7 @@ The events are `event/launched`, `event/attached`, `event/continued`, `event/sto
 
 ### How interactive sessions handle a running program
 
-In interactive `--json` mode and in `ferros rpc`, commands that resume the program (`continue`, `run` from the entry stop, `next`, `step`, `finish`, `stepi`) answer right away with a `status` payload saying `"state": "running"`. When the program stops later, a `stopped` or `exited` event follows.
+In interactive `--json` mode and in `ferros rpc`, commands that resume the program (`continue`, `run` from the entry stop, `start`, `next`, `step`, `finish`, `stepi`) answer right away with a `status` payload saying `"state": "running"`. When the program stops later, a `stopped` or `exited` event follows.
 
 While the program runs, you can still send `status` and edit breakpoints (`break`, `delete`, `enable`, `disable`). An `interrupt` sent with an `id` waits for the program to stop and answers with that stop. A line that is not valid JSON gets a `parse_error` (`-32700`), and the session carries on.
 
@@ -197,6 +198,7 @@ These are the commands you type at the `(ferros)` prompt or put in a batch file,
 | Command | Aliases | What it does |
 | --- | --- | --- |
 | `run` | `r` | start the program from its entry stop; after it exited, relaunch it stopped at entry |
+| `start` |  | run the program to the first line of main; after it exited, relaunch it first |
 | `continue` | `c` | resume the program and wait for it to stop (Ctrl-C interrupts it) |
 | `interrupt` |  | stop the program (Ctrl-C does this while it runs) |
 | `kill` |  | terminate the program ('run' launches it again) |

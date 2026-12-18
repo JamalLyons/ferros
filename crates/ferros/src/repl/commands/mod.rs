@@ -195,8 +195,10 @@ macro_rules! registry {
     };
 }
 
+pub use process::{main_location_in, run_to_main};
+
 registry! {
-    process: [Run, Continue, Interrupt, Kill, Status, Detach, Quit],
+    process: [Run, Start, Continue, Interrupt, Kill, Status, Detach, Quit],
     step: [Next, Step, Finish, StepInstruction, StepFilter],
     breakpoints: [Break, Condition, Delete, Enable, Disable, Breakpoints],
     watchpoints: [Watch, Unwatch, Watchpoints],

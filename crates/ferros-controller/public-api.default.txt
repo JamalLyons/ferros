@@ -194,6 +194,7 @@ pub ferros_controller::Request::Relaunch
 pub ferros_controller::Request::Release
 pub ferros_controller::Request::ResolveLocation(ferros_core::session::location::BreakpointLocation)
 pub ferros_controller::Request::Resume(ferros_controller::ResumeMode)
+pub ferros_controller::Request::RunTo(ferros_core::session::location::BreakpointLocation)
 pub ferros_controller::Request::SchedulerLocking
 pub ferros_controller::Request::SelectFrame(usize)
 pub ferros_controller::Request::SelectThread(ferros_core::types::process::ThreadId)
@@ -450,6 +451,7 @@ pub fn ferros_controller::Requester::release(&self) -> ferros_core::error::Resul
 pub fn ferros_controller::Requester::request(&self, ferros_controller::Request) -> ferros_core::error::Result<ferros_controller::Response>
 pub fn ferros_controller::Requester::resolve_location(&self, ferros_core::session::location::BreakpointLocation) -> ferros_core::error::Result<ferros_core::session::location::ResolvedLocation>
 pub fn ferros_controller::Requester::resume(&self, ferros_controller::ResumeMode) -> ferros_core::error::Result<()>
+pub fn ferros_controller::Requester::run_to(&self, ferros_core::session::location::BreakpointLocation) -> ferros_core::error::Result<()>
 pub fn ferros_controller::Requester::scheduler_locking(&self) -> ferros_core::error::Result<bool>
 pub fn ferros_controller::Requester::select_frame(&self, usize) -> ferros_core::error::Result<ferros_core::types::stack::StackFrame>
 pub fn ferros_controller::Requester::select_thread(&self, ferros_core::types::process::ThreadId) -> ferros_core::error::Result<()>

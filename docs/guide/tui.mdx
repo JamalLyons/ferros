@@ -35,7 +35,7 @@ The full flag list is in the [command reference](/docs/cli/#subcommand-options).
 
 ## Pick a target: `ferros tui`
 
-`ferros tui` takes no program or pid. It opens a dialog with two tabs, **Launch** and **Attach**, and hands the terminal straight to the debugging screen once the target starts. If the launch or attach fails, the error shows on the dialog's message line and the dialog stays open, so you can fix the input or pick another target. It takes `--color`, `--ascii`, `--no-mouse` and `--command` (`-c`) as `launch --tui` does, and needs a terminal on stdin and stdout.
+`ferros tui` takes no program or pid. It opens a dialog with two tabs, **Launch** and **Attach**, and hands the terminal straight to the debugging screen once the target starts. If the launch or attach fails, the error shows on the dialog's message line and the dialog stays open, so you can fix the input or pick another target. It takes `--color`, `--ascii`, `--no-mouse` and `--command` (`-c`) as `launch --tui` does, and needs a terminal on stdin and stdout. A bare `ferros` on a terminal opens it too, unless the config file sets `default_ui = "repl"`; then it prints a short quickstart and the usage and exits 0.
 
 ```sh
 ferros tui

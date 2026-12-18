@@ -6,7 +6,7 @@
 //! In source order:
 //!
 //! - `---- CLI arguments ----`: `AFTER_HELP`, `Cli`, `Commands`, `RpcTarget`, `TuiOptions`, `Streams`, `Script`.
-//! - `---- Entry point and dispatch ----`: `choose_ui`, `main`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
+//! - `---- Entry point and dispatch ----`: `choose_ui`, `QUICKSTART`, `parse_cli`, `main`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
 //! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resign_program`, `LogSetup`, `opens_tui`, `Notices`.
 //! - `---- Subcommand runners ----`: `run_tui_command`, `run_tui_launcher`, `start_launcher_choice`, `run_dap`, `print_log_directory`, `start_error_hint`.
 //! - `---- Session execution ----`: `Mode`, `debuggee_stdin`, `Start`, `run_session`.
@@ -363,9 +363,46 @@ fn choose_ui(command: &mut Commands, terminals: bool, default_ui: Option<config:
     }
 }
 
+/// The quickstart `ferros` prints with no subcommand on a terminal when config
+/// `default_ui = "repl"` keeps it from opening `ferros tui`; the usage line follows it.
+const QUICKSTART: &str = "Ferros, a Rust debugger for macOS arm64. To start:
+  ferros launch ./target/debug/my-app   debug a program, stopped at its entry
+  ferros attach <PID>                   debug a running process
+  ferros tui                            pick a program or process in the terminal UI";
+
+/// Parse the command line. With no subcommand on an interactive terminal (stdin and stdout),
+/// open `ferros tui`, or print [`QUICKSTART`] and the usage and exit 0 when config
+/// `default_ui = "repl"`; elsewhere clap's usage error stands (exit 2), so scripts see the
+/// same failure as before.
+fn parse_cli() -> Result<Cli, ExitCode>
+{
+    let error = match Cli::try_parse() {
+        Ok(cli) => return Ok(cli),
+        Err(error) => error,
+    };
+    let terminals = io::stdin().is_terminal() && io::stdout().is_terminal();
+    let missing = matches!(
+        error.kind(),
+        clap::error::ErrorKind::MissingSubcommand | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
+    if !missing || !terminals {
+        error.exit();
+    }
+    if config::load_from_env().config.default_ui == Some(config::DefaultUi::Repl) {
+        let usage = <Cli as clap::CommandFactory>::command().render_usage();
+        println!("{QUICKSTART}\n\n{usage}\n\nRun 'ferros --help' for every command and option.");
+        return Err(ExitCode::SUCCESS);
+    }
+    // The global flags given (`--log-level`) apply to the launcher too.
+    Ok(Cli::parse_from(std::env::args_os().chain([std::ffi::OsString::from("tui")])))
+}
+
 fn main() -> ExitCode
 {
-    let cli = Cli::parse();
+    let cli = match parse_cli() {
+        Ok(cli) => cli,
+        Err(code) => return code,
+    };
     if let Commands::Report {
         json,
         issue_url,
@@ -1123,6 +1160,9 @@ fn run_session(
     let Some(framing) = wire else {
         let _ = writeln!(out, "{message}");
         if matches!(&input, Input::Editor(..)) {
+            if launched {
+                let _ = writeln!(out, "{}", repl::ENTRY_STOP_HINT);
+            }
             let _ = writeln!(out, "Type 'help' for the commands; 'quit' or Ctrl-D ends the session.");
         }
         return repl::run(&mut debugger, input, &mut out, &mut err, &interrupt, jobs);

@@ -142,6 +142,11 @@ pub(crate) struct SelectedAsyncTask
     pub frames: Vec<AsyncFrame>,
 }
 
+/// The interactive line REPL's line under `launched process <pid>`: a launch stops at the
+/// program's entry point, before `main` runs, so nothing has happened yet.
+pub const ENTRY_STOP_HINT: &str =
+    "The program is stopped at its entry point, before main. Try 'break main', then 'continue'.";
+
 /// The controller that owns the session, and what the loop needs from the platform.
 ///
 /// No front-end struct holds the [`Session`]: commands reach it through the controller's

@@ -27,6 +27,19 @@ sh "$updater" "$copy" "$new_url" "$new_sha"
 grep -qxF "  url \"$new_url\"" "$copy" || fail "url was not updated"
 grep -qxF "  sha256 \"$new_sha\"" "$copy" || fail "sha256 was not updated"
 grep -qF "ferros clean" "$copy" || fail "caveats were lost"
+grep -qF 'ENV["FERROS_GIT_COMMIT"]' "$copy" || fail "commit line was lost without a commit argument"
+
+# 1b. With a commit, also rewrites the FERROS_GIT_COMMIT line and keeps the HEAD branch.
+new_commit="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+sh "$updater" "$copy" "$new_url" "$new_sha" "$new_commit"
+grep -qxF "    ENV[\"FERROS_GIT_COMMIT\"] = build.head? ? Utils.git_head : \"$new_commit\"" "$copy" \
+    || fail "commit was not updated"
+grep -qxF "  url \"$new_url\"" "$copy" || fail "url changed when updating the commit"
+
+# 1c. Rejects an invalid commit.
+if sh "$updater" "$copy" "$new_url" "$new_sha" "abc123" 2>/dev/null; then
+    fail "expected short commit to fail"
+fi
 
 # 2. Rejects invalid sha256.
 if sh "$updater" "$copy" "$new_url" "not-a-sha" 2>/dev/null; then
@@ -43,6 +56,14 @@ broken="$work/broken.rb"
 printf 'class Ferros < Formula\nend\n' > "$broken"
 if sh "$updater" "$broken" "$new_url" "$new_sha" 2>/dev/null; then
     fail "expected missing url/sha256 to fail"
+fi
+
+# 5. Rejects a commit when the formula has no FERROS_GIT_COMMIT line.
+no_commit="$work/no-commit.rb"
+printf 'class Ferros < Formula\n  url "https://example.com/a.tar.gz"\n  sha256 "%s"\nend\n' "$new_sha" > "$no_commit"
+sh "$updater" "$no_commit" "$new_url" "$new_sha" || fail "expected url/sha256-only update to pass"
+if sh "$updater" "$no_commit" "$new_url" "$new_sha" "$new_commit" 2>/dev/null; then
+    fail "expected missing FERROS_GIT_COMMIT line to fail"
 fi
 
 echo "ok: update-homebrew-formula.sh"

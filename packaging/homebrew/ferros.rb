@@ -14,6 +14,9 @@ class Ferros < Formula
     # rust-toolchain.toml pins the exact toolchain for contributors; Homebrew's rust
     # satisfies the workspace rust-version, so build with it instead.
     rm "rust-toolchain.toml"
+    # `ferros report` prints the commit it was built from. The release tarball has no git
+    # metadata, so name the tag's commit here; the tap sync workflow rewrites it per release.
+    ENV["FERROS_GIT_COMMIT"] = build.head? ? Utils.git_head : "91638667ad491b3b1d3a8564ded09d9604355adf"
     system "cargo", "install", *std_cargo_args(path: "crates/ferros")
 
     # macOS only lets a process debug another when it holds this entitlement. The binary is

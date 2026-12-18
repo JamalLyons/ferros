@@ -103,7 +103,8 @@ export type Testimonial = { quote: string; name: string; role?: string; source: 
 
 // Real quotes only. A quote goes here after its author consented through the
 // testimonial issue form (or in writing elsewhere) and Jamal approved it.
-// `source` links that consent. See website/README.md, "Testimonials".
+// `source` links that consent. An empty list omits the Testimonials section;
+// the footer still links the form. See website/README.md, "Testimonials".
 export const testimonials: Testimonial[] = [];
 
 export const faq: { q: string; a: string }[] = [

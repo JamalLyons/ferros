@@ -50,7 +50,7 @@ The landing page shows only real quotes. A quote goes on the site only after bot
 1. The person consented to show it, with the name and role used. The [testimonial issue form](../.github/ISSUE_TEMPLATE/testimonial.yml) has a required consent checkbox; a quote from anywhere else (Discord #showcase, email) needs the same consent in writing.
 2. Jamal approved it.
 
-Then add it to `testimonials` in `src/data/landing.ts`, with `source` linking to the consent. Never invent a quote or a name, even as a layout placeholder. With no approved quotes, the section shows an empty state and the "Add your testimonial" link to the form. If someone withdraws consent, remove their quote.
+Then add it to `testimonials` in `src/data/landing.ts`, with `source` linking to the consent. Never invent a quote or a name, even as a layout placeholder. With no approved quotes, the homepage omits the Testimonials section. The footer still links the form ("Add a testimonial"). If someone withdraws consent, remove their quote.
 
 ## Versions
 

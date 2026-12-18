@@ -281,13 +281,41 @@ h2 {
   color: var(--ink);
 }
 
-/* The install command, above the fold. */
+/* The install commands, above the fold, with a copy control beside them. */
+.install {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  width: fit-content;
+  max-width: 100%;
+  margin: 2rem 0 0;
+}
+
 .cmd.hero-cmd {
   display: block;
   width: fit-content;
-  margin: 2rem 0 0;
+  max-width: 100%;
+  margin: 0;
   line-height: 1.6;
   font-size: 0.9rem;
+}
+
+.copy {
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  min-height: 2.4rem;
+  padding: 0 0.95rem;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  color: var(--ink);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.copy:hover {
+  border-color: var(--dim);
 }
 
 .hero-mark {
@@ -849,22 +877,6 @@ h2 {
   background: linear-gradient(180deg, var(--raised), var(--surface));
   color: var(--dim);
   font-weight: 650;
-}
-
-.voices-empty {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 1rem 1.5rem;
-  margin: 2rem 0 0;
-  padding-top: 1.5rem;
-  border-top: 2px solid var(--copper);
-}
-
-.voices-empty p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 1.15rem;
 }
 
 /* FAQ */

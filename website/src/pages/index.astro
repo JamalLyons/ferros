@@ -117,7 +117,42 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
           <p class="sub">
             No LLDB. No GDB. No debugserver. Every layer above the kernel is Rust you can read.
           </p>
-          <pre class="cmd hero-cmd" tabindex="0" aria-label="Install command"><code><span class="prompt">$</span> {install}</code></pre>
+          <div class="install">
+            <pre class="cmd hero-cmd" id="install-commands" tabindex="0" aria-label="Install commands"><code><span class="prompt">$</span> {install}
+<span class="prompt">$</span> ferros report</code></pre>
+            <button type="button" class="copy" data-label="Copy" aria-live="polite">Copy</button>
+          </div>
+          <script is:inline>
+            const installBlock = document.querySelector('.install');
+            const copyButton = installBlock?.querySelector('.copy');
+            const installPre = installBlock?.querySelector('pre');
+            copyButton?.addEventListener('click', async () => {
+              const text = installPre.innerText
+                .split('\n')
+                .map((line) => line.replace(/^\s*\$\s*/, '').trim())
+                .filter(Boolean)
+                .join('\n');
+              let copied = false;
+              try {
+                await navigator.clipboard.writeText(text);
+                copied = true;
+              } catch {
+                const area = document.createElement('textarea');
+                area.value = text;
+                area.setAttribute('readonly', '');
+                area.style.position = 'fixed';
+                area.style.opacity = '0';
+                document.body.append(area);
+                area.select();
+                copied = document.execCommand('copy');
+                area.remove();
+              }
+              copyButton.textContent = copied ? 'Copied' : 'Copy failed';
+              window.setTimeout(() => {
+                copyButton.textContent = copyButton.getAttribute('data-label') || 'Copy';
+              }, 2000);
+            });
+          </script>
           <div class="actions">
             <a class="btn primary" href="/docs/installation/">Install guide</a>
             <a class="btn" href={repo}>Source on GitHub</a>
@@ -145,8 +180,9 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
         <div class="head">
           <h2 id="demo-h">A full-screen debugger in your terminal</h2>
           <p>
-            <code>ferros launch --tui</code> puts source, variables, the stack, threads, breakpoints and the
-            program's output on one screen. Here it debugs a multithreaded program from entry to the panic.{' '}
+            <code>ferros launch</code> opens the terminal UI: source, variables, the stack, threads, breakpoints
+            and the program's output on one screen. Here it debugs a multithreaded program from entry to the
+            panic.{' '}
             <a href="/docs/tui/">Terminal UI guide</a>
           </p>
         </div>
@@ -164,7 +200,11 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
             preload="metadata"
             aria-label="The Ferros terminal UI debugging a multithreaded Rust program: it stops at entry, sets a line breakpoint, a logpoint and a pending breakpoint in a library that loads later, steps into an inlined function and back out, stops in a rayon worker on a conditional breakpoint, expands order.items[2].qty to -3 in the variables tree, and catches the panic that bad quantity causes."
           ></video>
-          <figcaption>Recorded with <code>just demo</code> from a VHS tape in the repository.</figcaption>
+          <figcaption>
+            Ferros stops at the start of a multithreaded program, sets breakpoints (including one in a library
+            that loads later), steps through an inlined function, inspects a bad quantity, and catches the panic
+            that quantity causes.
+          </figcaption>
         </figure>
         <script is:inline>
           // Autoplay ignores prefers-reduced-motion; stop it here and leave the controls.
@@ -321,10 +361,10 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
         </p>
       </section>
 
-      <section class="voices" aria-labelledby="voices-h">
-        <h2 id="voices-h">From people debugging with it</h2>
-        {
-          testimonials.length > 0 ? (
+      {
+        testimonials.length > 0 && (
+          <section class="voices" aria-labelledby="voices-h">
+            <h2 id="voices-h">From people debugging with it</h2>
             <ul class="quotes">
               {testimonials.map((t) => (
                 <li>
@@ -343,21 +383,12 @@ const cellTone = (c: string | { tone: string }) => (typeof c === 'string' ? unde
                 </li>
               ))}
             </ul>
-          ) : (
-            <div class="voices-empty">
-              <p>No quotes yet. Be the first to share how you use ferros.</p>
-              <a class="btn" href={testimonialForm}>
-                Add your testimonial
-              </a>
-            </div>
-          )
-        }
-        {testimonials.length > 0 && (
-          <p class="aside">
-            Using ferros? <a href={testimonialForm}>Add your testimonial</a>
-          </p>
-        )}
-      </section>
+            <p class="aside">
+              Using ferros? <a href={testimonialForm}>Add your testimonial</a>
+            </p>
+          </section>
+        )
+      }
 
       <section class="faq" id="faq" aria-labelledby="faq-h">
         <h2 id="faq-h">Questions</h2>

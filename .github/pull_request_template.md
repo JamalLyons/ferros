@@ -12,13 +12,15 @@
 
 ## Checks
 
-<!-- Name the head commit `just check` passed on, e.g. "just check passed at abc1234". -->
-
+<!-- Name the head commit `just check` passed on, e.g. "just check passed at abc1234". `just check` runs the steps below, in this order. -->
 
 - [ ] `just fmt-check`
-- [ ] `just lint`
-- [ ] `just test`
-- [ ] `just test-integration` (then `pgrep -fl ferros-fixture-` prints nothing from this worktree)
 - [ ] `just check-boundary`
-- [ ] `just public-api` (after a deliberate ferros-core, ferros-controller, ferros-macos or ferros-protocol API change, `just public-api bless` in the same commit)
+- [ ] `just public-api` (after a deliberate ferros-core, ferros-controller, ferros-macos, ferros-protocol or ferros-sdk API change, `just public-api bless` in the same commit)
+- [ ] `just lint`
+- [ ] `just doc-check`
+- [ ] `just test`
+- [ ] `just test-scripts`
+- [ ] `just test-tools` (macOS only)
+- [ ] `just test-integration` (then `pgrep -fl ferros-fixture-` prints nothing from this worktree)
 - [ ] An engine change has an integration test in `crates/ferros-tests` that fails without it (or: no engine change)

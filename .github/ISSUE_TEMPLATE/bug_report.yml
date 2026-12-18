@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a bug or permission/environment problem in Ferros
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Please check the [known issues](https://ferros.jamallyons.com/docs/known-issues/) first. Everything in this issue is public.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe what went wrong and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran and, if you can share it, a small program that shows the problem.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostics (`ferros report`)
+      description: Run `ferros report` (add `--target <binary>` if the issue happens with a specific executable, or pass the error code such as `ferros report permission_denied`) and paste the output. Home-directory paths are redacted as `~` and no environment variables are printed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (optional)
+      description: If the issue happened during a debugging session, run `ferros find-logs` to locate the session log (`YYYY-MM-DD-ferros-<pid>.log`) and paste the relevant lines.
+      render: text
+    validations:
+      required: false

@@ -1,12 +1,12 @@
 name: Testimonial
-description: Share how you use ferros, for the quotes section of the website
+description: Share how you use Ferros, for the quotes section of the website
 title: "Testimonial: "
 labels: ["testimonial"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for using ferros. A quote appears on ferros.jamallyons.com only after you consent below and the maintainer approves it. Everything in this issue is public.
+        Thanks for using Ferros. A quote appears on ferros.jamallyons.com only after you consent below and the maintainer approves it. Everything in this issue is public.
   - type: textarea
     id: quote
     attributes:
@@ -31,7 +31,7 @@ body:
   - type: textarea
     id: usage
     attributes:
-      label: How you use ferros
+      label: How you use Ferros
       description: What you debug with it and how (REPL, TUI, DAP in an editor, JSON-RPC, SDK). Not shown on the site unless you ask.
     validations:
       required: true
@@ -40,5 +40,5 @@ body:
     attributes:
       label: Consent
       options:
-        - label: I consent to ferros showing this quote, with the name and role above, on its website and in its project materials. I can withdraw by commenting on this issue.
+        - label: I consent to Ferros showing this quote, with the name and role above, on its website and in its project materials. I can withdraw by commenting on this issue.
           required: true

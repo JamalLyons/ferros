@@ -333,6 +333,39 @@ fn continue_then_ctrl_d_ends_the_session()
     });
 }
 
+/// The interactive banner says the launched program is stopped at its entry point and
+/// suggests `break main` then `continue` (#1138), and that suggestion works as typed.
+#[test]
+fn launch_banner_explains_the_entry_stop_and_its_suggestion_works()
+{
+    run(|t| {
+        let tag = t.tag();
+        let scratch = Scratch::new();
+        let mut ferros = PtyFerros::launch(&tag, &fixture!("hello"), &scratch);
+        let text = ferros.text();
+        let banner = text
+            .lines()
+            .skip_while(|line| !line.starts_with("launched process "))
+            .nth(1)
+            .unwrap_or_default()
+            .trim_end()
+            .to_owned();
+        assert_eq!(
+            banner, "The program is stopped at its entry point, before main. Try 'break main', then 'continue'.",
+            "terminal output:\n{text}"
+        );
+
+        ferros.type_line("break main");
+        ferros.expect("breakpoint 1 at ");
+        ferros.type_line("continue");
+        ferros.expect("stopped: breakpoint 1 at ");
+        ferros.expect("ferros_fixture_hello::main at ");
+        ferros.expect(PROMPT);
+
+        end_with_ctrl_d(&mut ferros, &tag);
+    });
+}
+
 #[test]
 fn ctrl_c_at_the_prompt_discards_the_line_and_keeps_the_session()
 {

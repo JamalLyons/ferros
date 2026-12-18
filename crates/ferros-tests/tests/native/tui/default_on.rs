@@ -227,3 +227,47 @@ fn an_error_in_one_table_leaves_the_others_in_use()
         assert_repl_and_end(&tag, ferros);
     });
 }
+
+/// A bare `ferros` on a terminal opens the `ferros tui` launcher instead of failing with a
+/// usage error (#1138); Esc quits it with status 0.
+#[test]
+fn bare_ferros_on_a_terminal_opens_the_launcher()
+{
+    run(|t| {
+        let tag = t.tag();
+        let home = config_home(t, None);
+        let home = home.display().to_string();
+        let mut tui = TuiScreen::bare(&tag, &[("XDG_CONFIG_HOME", home.as_str())]);
+
+        tui.wait_for(r"\[1 Launch\]", TIMEOUT);
+        tui.send_keys(b"\x1b");
+        let status = tui.wait_exit();
+        assert!(status.success(), "ferros exited with {status:?}\n{}", tui.dump());
+    });
+}
+
+/// With config `default_ui = "repl"`, a bare `ferros` on a terminal prints a quickstart and
+/// the usage line and exits 0, opening no TUI (#1138).
+#[test]
+fn bare_ferros_with_default_ui_repl_prints_a_quickstart()
+{
+    run(|t| {
+        let tag = t.tag();
+        let home = config_home(t, Some("default_ui = \"repl\"\n"));
+        let home = home.display().to_string();
+        let mut ferros = TuiScreen::bare(&tag, &[("XDG_CONFIG_HOME", home.as_str())]);
+
+        let status = ferros.wait_exit();
+        let output = ferros.raw_output();
+        assert!(status.success(), "ferros exited with {status:?}\n{}", ferros.dump());
+        let needles = vec!["ferros launch ", "ferros attach <PID>", "ferros tui ", "Usage: ferros"];
+        for needle in needles {
+            assert!(output.contains(needle), "no {needle:?} in the output\n{output}");
+        }
+        assert!(
+            !output.contains("\x1b[?1049h"),
+            "the alternate screen was entered\n{}",
+            ferros.dump()
+        );
+    });
+}

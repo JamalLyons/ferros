@@ -296,6 +296,22 @@ impl TuiScreen
         Self::spawn(tag, &args, Stdout::Terminal, &env)
     }
 
+    /// Start `ferros` with no arguments on a new pty with `env` set, for a test of what a bare
+    /// `ferros` does on a terminal.
+    ///
+    /// # Panics
+    ///
+    /// As for [`TuiScreen::launch`].
+    #[must_use]
+    pub fn bare(tag: &Tag, env: &[(&str, &str)]) -> Self
+    {
+        let env: Vec<(String, String)> = env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        Self::spawn(tag, &[], Stdout::Terminal, &env)
+    }
+
     fn start(tag: &Tag, fixture: &Fixture, stdout: Stdout, commands: &[&str], appearance: &Look) -> Self
     {
         let mut args = vec!["launch".to_owned(), "--tui".to_owned()];

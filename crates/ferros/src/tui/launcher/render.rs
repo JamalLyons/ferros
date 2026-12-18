@@ -7,11 +7,19 @@ use ratatui::widgets::{Block, Paragraph, Widget as _};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::super::layout::MIN;
+use super::super::panes::console::wrap;
+use super::super::statusbar::cut;
 use super::super::theme::Role;
 use super::attach::resignable;
 use super::field::{TextField, scroll_window, truncate, visible_window};
 use super::{HitAreas, LaunchField, LauncherState, Tab};
 use crate::platform::Attachability;
+
+/// The most rows the message line grows to for a wrapped error and its hint.
+const MAX_MESSAGE_ROWS: usize = 5;
+
+/// The most of [`MAX_MESSAGE_ROWS`] an error's hint takes; the error keeps the rest.
+const MAX_HINT_ROWS: usize = 2;
 
 impl LauncherState
 {
@@ -19,14 +27,18 @@ impl LauncherState
     pub fn draw(&self, frame: &mut Frame<'_>)
     {
         let area = frame.area();
-        if area.width < MIN.width || area.height < MIN.height {
+        let too_small = area.width < MIN.width || area.height < MIN.height;
+        self.too_small.set(too_small);
+        if too_small {
+            self.hits.set(HitAreas::default());
             self.draw_too_small(frame, area);
             return;
         }
+        let message_rows = self.message_rows(usize::from(area.width));
         let [top, body, message, hints] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(0),
-            Constraint::Length(1),
+            Constraint::Length(u16::try_from(message_rows.len()).unwrap_or(1).max(1)),
             Constraint::Length(1),
         ])
         .areas(area);
@@ -38,21 +50,23 @@ impl LauncherState
             Tab::Attach => self.draw_attach(frame, body, &mut areas),
         }
         self.hits.set(areas);
-        self.draw_message(frame, message);
+        Paragraph::new(message_rows).render(message, frame.buffer_mut());
         self.draw_hints(frame, hints);
     }
 
     fn draw_too_small(&self, frame: &mut Frame<'_>, area: Rect)
     {
-        let text = format!(
-            "terminal too small ({}{}{} needed; Esc quits)",
-            MIN.width, self.glyphs.times, MIN.height
-        );
-        let y = area.y + area.height / 2;
-        let line = Rect::new(area.x, y, area.width, 1);
-        Paragraph::new(Line::styled(text, self.theme.style(Role::Warning)))
-            .centered()
-            .render(line, frame.buffer_mut());
+        let style = self.theme.style(Role::Warning);
+        let lines = vec![
+            Line::styled(
+                format!("terminal too small ({}{}{} needed)", MIN.width, self.glyphs.times, MIN.height),
+                style,
+            ),
+            Line::styled("q or Esc quits", style),
+        ];
+        let y = area.y + area.height.saturating_sub(1) / 2;
+        let rows = Rect::new(area.x, y, area.width, 2).intersection(area);
+        Paragraph::new(lines).centered().render(rows, frame.buffer_mut());
     }
 
     fn draw_top_bar(&self, frame: &mut Frame<'_>, area: Rect, hits: &mut HitAreas)
@@ -250,7 +264,7 @@ impl LauncherState
 
         if entries.is_empty() {
             let empty = Line::styled(
-                " (no recent launches — enter a binary path above and press Enter)",
+                " (no recent launches: enter a binary path above and press Enter)",
                 self.theme.style(Role::Dim),
             );
             Paragraph::new(empty).render(inner, frame.buffer_mut());
@@ -399,40 +413,86 @@ impl LauncherState
         Paragraph::new(lines).render(rows_area, frame.buffer_mut());
     }
 
-    fn draw_message(&self, frame: &mut Frame<'_>, area: Rect)
+    /// The message line's rows at `width`: the banner wrapped, then an error's remedy on its
+    /// own `hint:` rows (at most [`MAX_HINT_ROWS`]), at most [`MAX_MESSAGE_ROWS`] in all. A
+    /// part with more rows than its share has its last row cut with an ellipsis. One empty
+    /// row without a banner.
+    fn message_rows(&self, width: usize) -> Vec<Line<'static>>
     {
         let Some(banner) = &self.banner else {
-            return;
+            return vec![Line::default()];
         };
-        let text = if banner.error {
-            format!(" error: {}", banner.text)
+        let (prefix, role) = if banner.error {
+            (" error: ", Role::Error)
         } else {
-            format!(" {}", banner.text)
+            (" ", Role::Dim)
         };
-        let role = if banner.error { Role::Error } else { Role::Dim };
-        let truncated = truncate(&text, usize::from(area.width), self.glyphs.ellipsis);
-        Paragraph::new(Line::styled(truncated, self.theme.style(role))).render(area, frame.buffer_mut());
+        let ellipsis = self.glyphs.ellipsis;
+        let capped = |mut rows: Vec<String>, cap: usize| {
+            if rows.len() > cap {
+                rows.truncate(cap);
+                if let Some(last) = rows.last_mut() {
+                    *last = cut(last, width, ellipsis);
+                }
+            }
+            rows
+        };
+        let hint = banner
+            .hint
+            .as_ref()
+            .map_or_else(Vec::new, |hint| capped(wrap(&format!(" hint: {hint}"), width), MAX_HINT_ROWS));
+        let text: Vec<String> = banner
+            .text
+            .lines()
+            .enumerate()
+            .flat_map(|(index, line)| {
+                let line = if index == 0 {
+                    format!("{prefix}{line}")
+                } else {
+                    format!(" {line}")
+                };
+                wrap(&line, width)
+            })
+            .collect();
+        let text = capped(text, MAX_MESSAGE_ROWS - hint.len());
+        let styled = |rows: Vec<String>, role: Role| {
+            rows.into_iter()
+                .map(move |row| Line::styled(truncate(&row, width, ellipsis), self.theme.style(role)))
+        };
+        let mut lines: Vec<Line<'static>> = styled(text, role).chain(styled(hint, Role::Warning)).collect();
+        if lines.is_empty() {
+            lines.push(Line::default());
+        }
+        lines
     }
 
     fn draw_hints(&self, frame: &mut Frame<'_>, area: Rect)
     {
+        let arrows = format!("{}{}", self.glyphs.up, self.glyphs.down);
         let hints = match self.tab {
-            Tab::Launch if !self.completions.is_empty() => " ↑↓/Tab select completion  Enter insert  Esc close completions",
-            Tab::Launch if self.field == LaunchField::Recent => {
-                " ↑↓/jk select  Enter launch  Space/Tab edit  Alt-2 attach  Esc quit"
+            Tab::Launch if !self.completions.is_empty() => {
+                format!(" {arrows}/Tab select completion  Enter insert  Esc close completions")
             }
-            Tab::Launch => " Tab complete path  ↑↓ field  Enter launch  Alt-2/F2 attach  Esc quit",
+            Tab::Launch if self.field == LaunchField::Recent => {
+                format!(" {arrows}/jk select  Enter launch  Space/Tab edit  Shift-Tab attach  q/Esc quit")
+            }
+            Tab::Launch => format!(" Tab complete path  {arrows} field  Enter launch  Shift-Tab attach  Esc quit"),
             Tab::Attach
                 if self
                     .filtered
                     .get(self.process_selected)
                     .is_some_and(|&index| resignable(&self.processes[index]).is_some()) =>
             {
-                " type to filter  ↑↓ select  Ctrl-O launch re-signed copy  Ctrl-R refresh  Alt-1/F1 launch  Esc quit"
+                format!(
+                    " type to filter  {arrows} select  Ctrl-O launch re-signed copy  Ctrl-R refresh  Shift-Tab launch  Esc \
+                     quit"
+                )
             }
-            Tab::Attach => " type to filter  ↑↓ select  Enter attach  Ctrl-R refresh  Alt-1/F1 launch  Esc quit",
+            Tab::Attach => {
+                format!(" type to filter  {arrows} select  Enter attach  Ctrl-R refresh  Shift-Tab launch  Esc quit")
+            }
         };
-        let truncated = truncate(hints, usize::from(area.width), self.glyphs.ellipsis);
+        let truncated = truncate(&hints, usize::from(area.width), self.glyphs.ellipsis);
         Paragraph::new(Line::styled(truncated, self.theme.style(Role::Dim))).render(area, frame.buffer_mut());
     }
 }

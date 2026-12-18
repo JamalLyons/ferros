@@ -7,7 +7,7 @@
 //!   variables, assisted by filesystem path completion (`Tab`) and a persisted list of
 //!   recent launches; or
 //! - **Attach** to a running process by fuzzy-searching the host process list
-//!   ([`platform::list_processes`]), with non-attachable processes explicitly marked and
+//!   ([`platform::list_processes`](crate::platform::list_processes)), with non-attachable processes explicitly marked and
 //!   explained rather than hidden. A `[system protected]` process with a known path can
 //!   instead be launched as a re-signed copy (`Ctrl-O`, as `ferros launch --resign`); the
 //!   running original stays out of reach.
@@ -18,11 +18,12 @@
 //! another target.
 //!
 //! Submodules: `attach` (process scoring and the re-signed launch offer), `complete` (path
-//! completion and shell-word parsing), `field` (single-line text editor and viewport
+//! completion and shell-word parsing), `event_loop` ([`run`]), `field` (single-line text editor and viewport
 //! helpers), `recent` (persisted recent launches), `render` (ratatui drawing).
 
 mod attach;
 mod complete;
+mod event_loop;
 mod field;
 mod recent;
 mod render;
@@ -30,9 +31,7 @@ mod render;
 mod tests;
 
 use std::cell::Cell;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ferros_core::ProcessId;
@@ -40,17 +39,12 @@ use ratatui::layout::{Position, Rect};
 
 use self::attach::{resignable, score_process};
 use self::complete::{PathCompletion, complete_path, expand_tilde, split_shell_words};
+pub use self::event_loop::run;
 use self::field::TextField;
 use self::recent::{RecentEntry, RecentStore};
-use super::Settings;
 use super::glyphs::Glyphs;
-use super::input::InputThread;
-use super::msg::Msg;
-use super::signals::Signal;
-use super::terminal::Tui;
 use super::theme::Theme;
-use crate::platform::{self, Attachability, ProcessEntry};
-use crate::repl::Debugger;
+use crate::platform::{Attachability, ProcessEntry};
 
 /// Active tab of the launcher dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +113,27 @@ pub struct LaunchRequest
     pub resign: bool,
 }
 
+/// Why [`run`]'s `start_target` could not start the chosen target.
+///
+/// The launcher shows `message` on its message line, wrapped across rows, with `remedy`
+/// below it as a `hint:` row when there is one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartError
+{
+    /// What failed, as `error: ...` would say it.
+    pub message: String,
+    /// What to try next (`ErrorObject::remedy`), when the error has one.
+    pub remedy: Option<String>,
+}
+
+impl From<String> for StartError
+{
+    fn from(message: String) -> Self
+    {
+        Self { message, remedy: None }
+    }
+}
+
 /// What an input event asks the launcher loop to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LauncherAction
@@ -138,6 +153,8 @@ struct Banner
 {
     error: bool,
     text: String,
+    /// What to try next, drawn as a `hint:` row under an error.
+    hint: Option<String>,
 }
 
 /// Clickable regions recorded during the last draw for mouse hit-testing.
@@ -184,6 +201,9 @@ pub struct LauncherState
     theme: Theme,
     glyphs: &'static Glyphs,
     hits: Cell<HitAreas>,
+    /// The last draw found the terminal too small: only quitting, redrawing and
+    /// suspending act, as in the debugging TUI.
+    too_small: Cell<bool>,
 }
 
 impl LauncherState
@@ -224,6 +244,7 @@ impl LauncherState
             theme,
             glyphs,
             hits: Cell::new(HitAreas::default()),
+            too_small: Cell::new(false),
         }
     }
 
@@ -233,6 +254,17 @@ impl LauncherState
         self.banner = Some(Banner {
             error: true,
             text: message.into(),
+            hint: None,
+        });
+    }
+
+    /// Show why a target did not start, with its remedy as a hint when there is one.
+    pub fn set_start_error(&mut self, error: StartError)
+    {
+        self.banner = Some(Banner {
+            error: true,
+            text: error.message,
+            hint: error.remedy,
         });
     }
 
@@ -242,6 +274,7 @@ impl LauncherState
         self.banner = Some(Banner {
             error: false,
             text: message.into(),
+            hint: None,
         });
     }
 
@@ -296,6 +329,9 @@ impl LauncherState
 
     fn handle_paste(&mut self, text: &str) -> LauncherAction
     {
+        if self.too_small.get() {
+            return LauncherAction::None;
+        }
         self.banner = None;
         self.completions.clear();
         match self.tab {
@@ -323,6 +359,10 @@ impl LauncherState
             KeyCode::Char('c') if ctrl => return LauncherAction::Quit,
             KeyCode::Char('l') if ctrl => return LauncherAction::Clear,
             KeyCode::Char('z') if ctrl => return LauncherAction::Suspend,
+            // Nothing is drawn but the too-small screen: `q` quits there as in the debugging
+            // TUI, and `Esc` as everywhere else in the launcher.
+            KeyCode::Esc | KeyCode::Char('q') if self.too_small.get() => return LauncherAction::Quit,
+            _ if self.too_small.get() => return LauncherAction::None,
             KeyCode::F(1) => return self.switch_tab(Tab::Launch),
             KeyCode::F(2) => return self.switch_tab(Tab::Attach),
             KeyCode::Char('1') if alt => return self.switch_tab(Tab::Launch),
@@ -868,122 +908,5 @@ impl LauncherState
             _ => {}
         }
         LauncherAction::None
-    }
-}
-
-/// Run the launcher dialog until the user starts a target or cancels.
-///
-/// Returns `Ok(Some((debugger, started_message, tui)))` when a target is started, leaving
-/// the terminal entered so the debugging TUI can take it over without flickering. Returns
-/// `Ok(None)` when the user quits or cancels, with the terminal already restored.
-///
-/// # Errors
-///
-/// Terminal setup, drawing, or restoration failed.
-pub fn run<S, P>(
-    settings: &Settings,
-    recent_path: Option<PathBuf>,
-    mut start_target: S,
-    mut list_processes: P,
-) -> io::Result<Option<(Debugger, String, Tui)>>
-where
-    S: FnMut(Choice) -> Result<(Debugger, String), String>,
-    P: FnMut() -> io::Result<Vec<ProcessEntry>>,
-{
-    let mut theme = Theme::choose(settings.color, None);
-    if settings.errors.is_empty() && !settings.section.colors.is_empty() {
-        theme = theme.with_colors(&settings.section.colors);
-    }
-    let glyphs = Glyphs::choose(settings.ascii, None);
-    crossterm::style::force_color_output(theme.has_color());
-    let mouse = !settings.config.no_mouse && settings.section.mouse.unwrap_or(true);
-
-    let work_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let home_dir = settings.config.home.clone();
-    let recent = RecentStore::load(recent_path);
-    let mut state = LauncherState::new(recent, work_dir, home_dir, theme, glyphs);
-
-    let (tx, rx) = mpsc::channel();
-    let signal_tx = tx.clone();
-    let _signals = platform::watch_tui_signals(move |signal| {
-        let _ = signal_tx.send(Msg::Signal(signal));
-    })?;
-    let mut tui = Tui::enter(mouse)?;
-    let mut input = InputThread::spawn(tx.clone())?;
-
-    let mut dirty = true;
-    let outcome = loop {
-        if dirty {
-            tui.terminal().draw(|frame| state.draw(frame))?;
-            dirty = false;
-        }
-        let Ok(msg) = rx.recv() else {
-            break Ok(None);
-        };
-        let action = match msg {
-            Msg::Input(event) => state.handle_event(event),
-            Msg::Signal(Signal::Terminate | Signal::Hangup) => LauncherAction::Quit,
-            Msg::Signal(Signal::Suspend) => LauncherAction::Suspend,
-            Msg::Signal(Signal::Continue) => LauncherAction::Clear,
-            Msg::InputFailed(error) => break Err(io::Error::other(error)),
-            Msg::Engine(_) => LauncherAction::None,
-        };
-        match action {
-            LauncherAction::None => {}
-            LauncherAction::Redraw => dirty = true,
-            LauncherAction::Clear => {
-                tui.clear()?;
-                dirty = true;
-            }
-            LauncherAction::Suspend => {
-                input.stop();
-                let suspended = tui.suspend(platform::suspend_self);
-                input = InputThread::spawn(tx.clone())?;
-                if let Err(error) = suspended {
-                    state.set_error(format!("cannot suspend: {error}"));
-                }
-                dirty = true;
-            }
-            LauncherAction::RefreshProcesses => {
-                match list_processes() {
-                    Ok(processes) => state.set_processes(processes),
-                    Err(error) => state.set_error(format!("cannot list processes: {error}")),
-                }
-                dirty = true;
-            }
-            LauncherAction::Submit(choice) => {
-                // A re-signed launch comes from the Attach tab, not the Launch fields.
-                let is_launch = matches!(&choice, Choice::Launch(request) if !request.resign);
-                match start_target(choice) {
-                    Ok((debugger, started)) => {
-                        if is_launch {
-                            state.record_launch();
-                        }
-                        break Ok(Some((debugger, started)));
-                    }
-                    Err(error) => {
-                        state.set_error(error);
-                        dirty = true;
-                    }
-                }
-            }
-            LauncherAction::Quit => break Ok(None),
-        }
-    };
-
-    input.stop();
-    match outcome {
-        Ok(Some((debugger, started))) => {
-            tui.clear()?;
-            Ok(Some((debugger, started, tui)))
-        }
-        Ok(None) => {
-            tui.restore()?;
-            Ok(None)
-        }
-        Err(error) => {
-            let _ = tui.restore();
-            Err(error)
-        }
     }
 }

@@ -935,7 +935,10 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: N
 }
 
 /// Start a target chosen in `ferros tui`'s launcher dialog.
-fn start_launcher_choice(choice: tui::launcher::Choice, defaults: SessionDefaults) -> Result<(Debugger, String), String>
+fn start_launcher_choice(
+    choice: tui::launcher::Choice,
+    defaults: SessionDefaults,
+) -> Result<(Debugger, String), tui::launcher::StartError>
 {
     let (target, capture) = match choice {
         tui::launcher::Choice::Launch(req) => {
@@ -962,7 +965,10 @@ fn start_launcher_choice(choice: tui::launcher::Choice, defaults: SessionDefault
     };
     create_session()
         .and_then(|session| Debugger::start_with(session, target, platform::terminal_signals(), capture, defaults))
-        .map_err(|error| error.to_string())
+        .map_err(|error| tui::launcher::StartError {
+            message: error.to_string(),
+            remedy: ErrorObject::from(&error).remedy().map(str::to_owned),
+        })
 }
 
 /// Run `ferros dap` with file logging (stdout carries only DAP messages).

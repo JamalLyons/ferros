@@ -74,7 +74,7 @@ ferros launch --resign /Applications/Ghostty.app
 - The copy has none of the original's other entitlements and no Hardened Runtime. Library validation is off in the copy, so libraries signed by the original's team still load. A program that depends on a restricted entitlement (an app group, a keychain group, an Apple-private one) may lose that capability or refuse to start.
 - A running process cannot be re-signed. To debug a `[system protected]` program, launch a copy of it; the running original stays out of reach.
 
-In the TUI launcher, `Ctrl-O` on a `[system protected]` Attach row launches a re-signed copy of that process's program ([Pick a target](/docs/tui/#pick-a-target-ferros-tui)).
+In the TUI launcher, the Launch tab's `Resign copy` toggle launches a re-signed copy of the program typed in, and `Ctrl-O` on a `[system protected]` Attach row launches a re-signed copy of that process's program ([Pick a target](/docs/tui/#pick-a-target-ferros-tui)).
 
 ## Troubleshooting
 

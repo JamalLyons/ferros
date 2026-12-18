@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 const MAX_RECENT: usize = 20;
 
 /// One persisted launch entry in the recent list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentEntry
 {
     pub program: String,
@@ -20,17 +20,39 @@ pub struct RecentEntry
     pub cwd: String,
     #[serde(default)]
     pub env: String,
+    /// Launched as a re-signed copy (`--resign`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resign: bool,
+    /// Launched with interactive stdin (`--stdin tty`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stdin_tty: bool,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_false(value: &bool) -> bool
+{
+    !*value
 }
 
 impl RecentEntry
 {
     pub(super) fn label(&self) -> String
     {
-        if self.args.is_empty() {
-            self.program.clone()
-        } else {
-            format!("{}  {}", self.program, self.args)
+        let mut label = self.program.clone();
+        if !self.args.is_empty() {
+            label.push_str("  ");
+            label.push_str(&self.args);
         }
+        if self.resign {
+            label.push_str("  [--resign]");
+        }
+        if self.stdin_tty {
+            label.push_str("  [--stdin tty]");
+        }
+        label
     }
 }
 

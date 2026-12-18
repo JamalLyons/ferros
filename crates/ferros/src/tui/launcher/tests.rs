@@ -13,7 +13,7 @@ use super::complete::{PathCompletion, complete_path, split_shell_words};
 use super::recent::{RecentEntry, RecentStore};
 use super::{Choice, LaunchRequest, LauncherAction, LauncherState, Tab};
 use crate::platform::{Attachability, NotAttachableReason, ProcessEntry};
-use crate::tui::glyphs::UNICODE;
+use crate::tui::glyphs::{ASCII, UNICODE};
 use crate::tui::theme::Theme;
 
 fn press(code: KeyCode) -> KeyEvent
@@ -416,4 +416,105 @@ fn a_relative_program_and_cwd_are_recorded_against_the_working_directory()
     }
     state.record_launch();
     assert_eq!(state.recent.entries()[0].program, "~/bin/app");
+}
+
+fn launcher(glyphs: &'static crate::tui::glyphs::Glyphs) -> LauncherState
+{
+    LauncherState::new(
+        RecentStore::default(),
+        PathBuf::from("/work"),
+        None,
+        Theme::monochrome(),
+        glyphs,
+    )
+}
+
+#[test]
+fn ascii_glyphs_draw_no_unicode_in_any_hint_row()
+{
+    let mut state = launcher(&ASCII);
+    let launch = render_text(&state, 120, 24);
+    assert!(launch.is_ascii(), "{launch}");
+    assert!(launch.contains("^v field"), "{launch}");
+
+    state.tab = Tab::Attach;
+    state.set_processes(sample_processes());
+    let attach = render_text(&state, 120, 24);
+    assert!(attach.is_ascii(), "{attach}");
+    assert!(attach.contains("^v select"), "{attach}");
+
+    let tiny = render_text(&state, 40, 10);
+    assert!(tiny.is_ascii(), "{tiny}");
+
+    let unicode = render_text(&launcher(&UNICODE), 120, 24);
+    assert!(unicode.contains("↑↓ field"), "{unicode}");
+}
+
+#[test]
+fn hints_advertise_shift_tab_which_switches_tabs()
+{
+    let mut state = launcher(&UNICODE);
+    let launch = render_text(&state, 120, 24);
+    assert!(launch.contains("Shift-Tab attach"), "{launch}");
+    assert!(!launch.contains("Alt-2"), "{launch}");
+
+    assert_eq!(state.handle_key(press(KeyCode::BackTab)), LauncherAction::RefreshProcesses);
+    assert_eq!(state.tab, Tab::Attach);
+    state.set_processes(sample_processes());
+    let attach = render_text(&state, 120, 24);
+    assert!(attach.contains("Shift-Tab launch"), "{attach}");
+    assert!(!attach.contains("Alt-1"), "{attach}");
+
+    assert_eq!(state.handle_key(press(KeyCode::BackTab)), LauncherAction::Redraw);
+    assert_eq!(state.tab, Tab::Launch);
+}
+
+#[test]
+fn a_start_error_wraps_and_shows_its_remedy()
+{
+    let mut state = launcher(&UNICODE);
+    state.set_start_error(super::StartError {
+        message: "task_for_pid was denied for /very/long/path/to/some/program: the debugger lacks the entitlement"
+            .to_owned(),
+        remedy: Some("Run `just doctor`, then sign ferros with the debugger entitlement.".to_owned()),
+    });
+    let screen = render_text(&state, 60, 20);
+    assert!(screen.contains(" error: task_for_pid was denied"), "{screen}");
+    assert!(screen.contains("lacks the\n  entitlement"), "{screen}");
+    assert!(screen.contains(" hint: Run `just doctor`"), "{screen}");
+    assert!(screen.contains("entitlement."), "{screen}");
+    let rows: Vec<&str> = screen.lines().collect();
+    let message = &rows[rows.len() - 6..rows.len() - 1];
+    assert!(
+        message[0].starts_with(" error: "),
+        "five message rows above the hints: {screen}"
+    );
+    assert!(message.iter().all(|row| !row.contains('…')), "nothing is cut: {screen}");
+    // The hints row stays last.
+    assert!(rows[rows.len() - 1].starts_with(" Tab complete path"), "{screen}");
+
+    // Past the row cap, the last row is cut with an ellipsis.
+    state.set_start_error(super::StartError {
+        message: "word ".repeat(80).trim_end().to_owned(),
+        remedy: Some("try again".to_owned()),
+    });
+    let capped = render_text(&state, 60, 20);
+    assert!(capped.contains("word…"), "{capped}");
+    assert!(capped.contains(" hint: try again"), "the hint keeps its row: {capped}");
+}
+
+#[test]
+fn the_too_small_screen_quits_on_q_or_esc_and_ignores_other_keys()
+{
+    let mut state = launcher(&UNICODE);
+    let tiny = render_text(&state, 40, 10);
+    assert!(tiny.contains("q or Esc quits"), "{tiny}");
+    assert_eq!(state.handle_key(press(KeyCode::Char('x'))), LauncherAction::None);
+    assert_eq!(state.handle_key(press(KeyCode::BackTab)), LauncherAction::None);
+    assert_eq!(state.handle_key(press(KeyCode::Char('q'))), LauncherAction::Quit);
+    assert_eq!(state.handle_key(press(KeyCode::Esc)), LauncherAction::Quit);
+
+    // Full size again: `q` types into the Program field.
+    render_text(&state, 100, 24);
+    assert_eq!(state.handle_key(press(KeyCode::Char('q'))), LauncherAction::Redraw);
 }

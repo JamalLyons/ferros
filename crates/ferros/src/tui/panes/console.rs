@@ -290,7 +290,7 @@ impl Searchable for ConsolePane
 /// row's first half, or mid-word when none does (a long path or value fills its rows),
 /// continuation rows starting with [`INDENT`]. One row when it
 /// fits or `width` is `0`.
-fn wrap(text: &str, width: usize) -> Vec<String>
+pub(in crate::tui) fn wrap(text: &str, width: usize) -> Vec<String>
 {
     if width == 0 || text.width() <= width {
         return vec![text.to_owned()];

@@ -67,7 +67,9 @@ A field edits with `←→`, `Home`/`End` (`Ctrl-A`/`Ctrl-E`), `Ctrl-B`/`Ctrl-F`
 | `Tab` | Back to Launch. |
 | `Esc` | Quit. |
 
-On either tab, `F1` or `Alt-1` shows Launch, `F2` or `Alt-2` shows Attach, `Shift-Tab` switches tabs, `Ctrl-C` quits, `Ctrl-L` redraws and `Ctrl-Z` suspends. A click on a tab, a field or a list row selects it.
+On either tab, `Shift-Tab` switches tabs (the hint row shows it; `F1` or `Alt-1` shows Launch and `F2` or `Alt-2` shows Attach where the terminal passes those keys), `Ctrl-C` quits, `Ctrl-L` redraws and `Ctrl-Z` suspends. A click on a tab, a field or a list row selects it. With `--ascii`, the hint row draws the arrow keys as `^v`.
+
+When a launch or attach fails, the error stays on the message line above the hints, wrapped across rows, with a `hint:` row naming what to try next when ferros knows one. In a terminal smaller than 60×16 the launcher draws only a notice; there, `q` or `Esc` quits, as `q` does in the debugging screen.
 
 ## The screen
 

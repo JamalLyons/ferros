@@ -19,6 +19,7 @@ fn entry(input: &str, output: &str) -> Update
         input: Some(input.to_owned()),
         output: output.to_owned(),
         error: None,
+        hint: None,
     })
 }
 
@@ -64,6 +65,7 @@ fn an_entry_shows_the_prompt_line_then_its_output_and_an_error_in_the_error_role
         input: Some("bogus".to_owned()),
         output: String::new(),
         error: Some("unknown command 'bogus' (try 'help')".to_owned()),
+        hint: None,
     })));
     assert_eq!(
         console.lines(),
@@ -202,6 +204,7 @@ fn a_failed_command_shows_its_error_on_the_message_line_and_in_the_console()
         input: Some("frame 9".to_owned()),
         output: String::new(),
         error: Some("no frame 9".to_owned()),
+        hint: None,
     })));
     let message = state.message.clone().expect("a message");
     assert_eq!(message.text, "error: no frame 9");
@@ -211,4 +214,68 @@ fn a_failed_command_shows_its_error_on_the_message_line_and_in_the_console()
         screen.contains("(ferros) frame 9"),
         "Console is on screen at 200x50:\n{screen}"
     );
+}
+
+#[test]
+fn a_failed_entry_with_a_remedy_shows_the_hint_line_after_the_error()
+{
+    let mut console = ConsolePane::new();
+    console.engine(&Update::Console(ConsoleText {
+        input: Some("delete 9".to_owned()),
+        output: String::new(),
+        error: Some("no breakpoint 9".to_owned()),
+        hint: Some("Run `breakpoints` to list the breakpoint ids.".to_owned()),
+    }));
+    assert_eq!(
+        console.lines(),
+        [
+            "(ferros) delete 9",
+            "error: no breakpoint 9",
+            "hint: Run `breakpoints` to list the breakpoint ids."
+        ]
+    );
+    let buf = draw(&console, 70, 6);
+    let at = find(&buf, "hint: Run").expect("the hint line");
+    assert_style(&buf, at, 5, Theme::color().style(Role::Normal));
+}
+
+/// A long error wraps across rows instead of being cut, and its hint stays on screen
+/// below it while the pane follows the tail.
+#[test]
+fn a_long_error_wraps_and_keeps_its_hint_on_screen()
+{
+    let mut console = ConsolePane::new();
+    console.engine(&entry("help", "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\n"));
+    let error = "cannot read the value: the memory at 0x16fdff000 is not mapped in the stopped process".to_owned();
+    console.engine(&Update::Console(ConsoleText {
+        input: Some("print *p".to_owned()),
+        output: String::new(),
+        error: Some(error),
+        hint: Some("The handle is from an earlier stop. Run `locals` or `backtrace` again.".to_owned()),
+    }));
+    // 30 columns minus the border: the error and the hint take several rows each.
+    let screen = text(&draw(&console, 30, 12));
+    for word in [
+        "error: cannot read the",
+        "0x16fdff000",
+        "stopped process",
+        "hint: The handle is",
+        "again.",
+    ] {
+        assert!(screen.contains(word), "`{word}` is on screen:\n{screen}");
+    }
+}
+
+#[test]
+fn wrap_breaks_at_spaces_indents_continuations_and_cuts_long_words()
+{
+    assert_eq!(wrap("short", 10), ["short"]);
+    assert_eq!(wrap("short", 0), ["short"]);
+    assert_eq!(wrap("error: one two three", 12), ["error: one", "  two three"]);
+    assert_eq!(wrap("abcdefghij", 4), ["abcd", "  ef", "  gh", "  ij"]);
+    // A space early in the row is no break: the long word after it fills the row.
+    assert_eq!(wrap("ab cdefghijkl", 8), ["ab cdefg", "  hijkl"]);
+    for row in wrap("hint: Run `breakpoints` to list the breakpoint ids.", 12) {
+        assert!(row.width() <= 12, "`{row}` fits");
+    }
 }

@@ -516,6 +516,9 @@ pub struct ConsoleText
     pub output: String,
     /// The error the REPL prints as `error: <message>`, if the command failed.
     pub error: Option<String>,
+    /// What to do next, which the REPL prints as `hint: <remedy>` after the error: the
+    /// error code's [`ErrorObject::remedy`](ferros_protocol::ErrorObject::remedy), if any.
+    pub hint: Option<String>,
 }
 
 /// Why one thread is stopped, as the Threads pane marks it.

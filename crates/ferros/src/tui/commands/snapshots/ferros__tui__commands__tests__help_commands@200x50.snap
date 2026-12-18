@@ -37,16 +37,16 @@ expression: screen
 ┃      ┃Shift-drag selects text while the mouse is on                                                                                                                                           ┃      │
 ┗━━━━━━┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛──────┘
 ┌ 5 Breakpoints 1 ────────────────────────────────────────────────┐┌ 6 Output ──────────────────────────────────────────────────────┐┌ 7 Console ──────────────────────────────────────────────────────┐
-│    id  location     condition / message                     hits││(no output yet)                                                 ││down          select a newer frame: down [n]                     │
-│▶ ●  1  main.rs:206                                             1││                                                                ││images        list the loaded executable and libraries with their│
-│                                                                 ││                                                                ││help          list the commands, or show one: help <command>     │
-│  catch panic: off                                               ││                                                                ││locals        show the selected frame's arguments and locals     │
-│                                                                 ││                                                                ││print         show a local or static, or a field, element or poin│
-│                                                                 ││                                                                ││expand_value  expand a value's children by handle                │
+│    id  location     condition / message                     hits││(no output yet)                                                 ││locals        show the selected frame's arguments and locals     │
+│▶ ●  1  main.rs:206                                             1││                                                                ││print         show a local or static, or a field, element or     │
+│                                                                 ││                                                                ││  pointee inside one                                             │
+│  catch panic: off                                               ││                                                                ││expand_value  expand a value's children by handle                │
 │                                                                 ││                                                                ││globals       list the main executable's statics and their values│
 │                                                                 ││                                                                ││mouse         turn mouse capture on or off                       │
 │                                                                 ││                                                                ││output        show or hide program output's colors in the Output │
-│                                                                 ││                                                                ││layout        fix the layout class, or follow the terminal size (│
+│                                                                 ││                                                                ││  pane                                                           │
+│                                                                 ││                                                                ││layout        fix the layout class, or follow the terminal size  │
+│                                                                 ││                                                                ││  (auto)                                                         │
 │                                                                 ││                                                                ││expand        open a value in Variables by path and select it    │
 │                                                                 ││                                                                ││config        show where the config file is, or read it again    │
 └─────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────── follow ┘└───────────────────────────────────────────────────────── follow ┘

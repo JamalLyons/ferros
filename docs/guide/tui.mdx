@@ -358,7 +358,7 @@ With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its
 
 ## Errors, exits and suspend
 
-- A command that fails shows `error: <message>` on the message line until the next key (or five seconds); the full text is in the Console.
+- A command that fails shows `error: <message>` on the message line until the next key (or five seconds); the full text is in the Console, followed by `hint: <what to do next>` when the error has one, as in the REPL. The message line then ends with `hint in Console (7)`. Console lines wider than the pane wrap instead of being cut.
 - When the program exits, the status bar shows `□ EXITED code N` (or the signal that killed it) and the hints offer `r relaunch` and `q quit`.
 - If the debugger loses the program (waiting for it fails), a box says `the debugger lost the program: <error>` and offers `r relaunch` (launched programs only) and `q quit`. It takes every key until you choose; `Ctrl-C`, `Ctrl-L` and `Ctrl-Z` still work.
 - The terminal is restored on every way out: `q`, a panic in ferros, `SIGTERM`, `SIGHUP`, and `Ctrl-Z` (redrawn on `fg`). After quitting, ferros prints one line on the normal screen, such as `killed process 11350` or `detached from process 71927`.

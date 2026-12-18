@@ -26,6 +26,7 @@ pub fn ferros_macos::diagnostics::send_right_references() -> ferros_core::error:
 pub mod ferros_macos::entitlement
 pub const ferros_macos::entitlement::DEBUGGER_ENTITLEMENT: &str
 pub fn ferros_macos::entitlement::missing_debugger_entitlement_warning() -> core::option::Option<alloc::string::String>
+pub fn ferros_macos::entitlement::resign_hint_applies() -> bool
 pub mod ferros_macos::exception
 pub const ferros_macos::exception::DEFAULT_STOP_PUBLICATION_DEADLINE: core::time::Duration
 pub const ferros_macos::exception::SUSPEND_RETRY_BUDGET: core::time::Duration

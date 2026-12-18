@@ -9,12 +9,12 @@
 //! In source order:
 //!
 //! - `---- Constants and FFI ----`: Security framework constants, `TASKPORT_RIGHT`,
-//!   `BREW_REINSTALL_FIX`, and `SessionGetInfo`.
+//!   and `SessionGetInfo`.
 //! - `---- Public probes ----`: `probe_system`, `probe_developer_tools`, `probe_checks`,
 //!   `inspect_target`, and `inspect_macho_bytes`.
 //! - `---- Code signing and self checks ----`: `CodeSignInfo`, `probe_codesign`,
-//!   `parse_codesign_details`, Homebrew install detection (`is_homebrew_install`,
-//!   `signature_fix_hint`, `entitlement_fix_hint`), `probe_self_signature`,
+//!   `parse_codesign_details`, install-specific fixes (`signature_fix_hint`,
+//!   `entitlement_fix_hint`, over `entitlement::is_homebrew_install`), `probe_self_signature`,
 //!   `evaluate_self_signature`, `probe_self_entitlement`, and `evaluate_self_entitlement`.
 //! - `---- Host policy probes ----`: `DevToolsSecurity`, `system.privilege.taskport`
 //!   authorization rule parsing and evaluation, and `csrutil` SIP status.
@@ -24,13 +24,13 @@
 
 use std::ffi::{CStr, CString, c_int, c_void};
 use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use ferros_core::report::{CheckStatus, ReportCheck, SystemInfo, TargetInfo};
 use object::{Object as _, ObjectKind};
 
-use crate::entitlement::{DEBUGGER_ENTITLEMENT, DebuggerAccess, debugger_access};
+use crate::entitlement::{BREW_REINSTALL_FIX, DEBUGGER_ENTITLEMENT, DebuggerAccess, debugger_access, is_homebrew_install};
 use crate::macho::debuginfo::{
     CompanionSearch, DebugInfoOptions, discover_companion, has_debug_map, has_dwarf, universal_slices,
 };
@@ -46,9 +46,6 @@ const ERR_SESSION_SUCCESS: i32 = 0;
 
 /// Authorization right controlling `task_for_pid`.
 pub(crate) const TASKPORT_RIGHT: &str = "system.privilege.taskport";
-
-/// Fix hint for Homebrew-managed `ferros` binaries.
-const BREW_REINSTALL_FIX: &str = "brew reinstall ferros";
 
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
@@ -319,33 +316,6 @@ fn parse_codesign_details(stderr: &str) -> CodeSignInfo
     }
 
     info
-}
-
-/// Returns `true` when `exe` looks like a Homebrew-managed `ferros` binary.
-///
-/// Matches either a `Cellar/ferros` path-component pair (covering custom Homebrew
-/// prefixes after symlink canonicalization) or the standard Homebrew prefixes
-/// `/opt/homebrew`, `/usr/local/Cellar`, and `/home/linuxbrew/.linuxbrew`.
-fn is_homebrew_install(exe: &Path) -> bool
-{
-    if exe.starts_with("/opt/homebrew")
-        || exe.starts_with("/usr/local/Cellar")
-        || exe.starts_with("/home/linuxbrew/.linuxbrew")
-    {
-        return true;
-    }
-    let mut prev_cellar = false;
-    for component in exe.components() {
-        if let Component::Normal(name) = component {
-            if prev_cellar && name == "ferros" {
-                return true;
-            }
-            prev_cellar = name == "Cellar";
-        } else {
-            prev_cellar = false;
-        }
-    }
-    false
 }
 
 fn signature_fix_hint(exe: &Path) -> String

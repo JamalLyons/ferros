@@ -3,6 +3,7 @@ pub mod ferros_macos
 pub mod ferros_macos::entitlement
 pub const ferros_macos::entitlement::DEBUGGER_ENTITLEMENT: &str
 pub fn ferros_macos::entitlement::missing_debugger_entitlement_warning() -> core::option::Option<alloc::string::String>
+pub fn ferros_macos::entitlement::resign_hint_applies() -> bool
 pub mod ferros_macos::processes
 pub enum ferros_macos::processes::Attachability
 pub ferros_macos::processes::Attachability::Attachable

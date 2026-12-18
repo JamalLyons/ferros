@@ -87,13 +87,18 @@ fn unsigned_ferros_warns_before_task_for_pid_fails()
     assert!(line_start < error_at, "warning must precede the error:\n{stderr}");
     let warning_line = stderr[line_start..].lines().next().unwrap_or("");
     assert!(warning_line.starts_with("warning: "), "{warning_line}");
-    assert!(warning_line.contains("`just install`"), "{warning_line}");
-    assert!(warning_line.contains("just sign-debugger"), "{warning_line}");
+    // A copy outside a ferros checkout and outside Homebrew (#1135): a `codesign` fix,
+    // never the repository's `just` recipes.
+    assert!(warning_line.contains("codesign --force --sign -"), "{warning_line}");
+    assert!(!warning_line.contains("just "), "{warning_line}");
     assert!(warning_line.contains(&dest.display().to_string()), "{warning_line}");
     let error_line = stderr[error_at..].lines().next().unwrap_or("");
     assert!(error_line.contains("task_for_pid"), "{error_line}");
     assert!(error_line.contains("Sign the executable that hosts ferros"), "{error_line}");
-    assert!(error_line.contains("just sign-debugger"), "{error_line}");
+    assert!(error_line.contains("codesign --force --sign -"), "{error_line}");
+    assert!(!error_line.contains("just sign-debugger"), "{error_line}");
+    // Re-signing the target cannot help an unsigned debugger (#1135).
+    assert!(!stderr.contains("--resign"), "unsigned ferros suggested --resign:\n{stderr}");
     assert!(!output.status.success(), "unsigned launch succeeded: {stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(

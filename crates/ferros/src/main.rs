@@ -7,7 +7,7 @@
 //!
 //! - `---- CLI arguments ----`: `AFTER_HELP`, `Cli`, `Commands`, `RpcTarget`, `TuiOptions`, `Streams`, `Script`.
 //! - `---- Entry point and dispatch ----`: `choose_ui`, `QUICKSTART`, `parse_cli`, `main`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
-//! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `prepare_launch_options`, `LogSetup`, `opens_tui`, `Notices`.
+//! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resigned_copy_notice`, `prepare_launch_options`, `LogSetup`, `opens_tui`, `Notices`.
 //! - `---- Subcommand runners ----`: `run_tui_command`, `run_tui_launcher`, `start_launcher_choice`, `run_dap`, `print_log_directory`, `start_error_hint`.
 //! - `---- Session execution ----`: `Mode`, `debuggee_stdin`, `Start`, `run_session`.
 
@@ -788,6 +788,16 @@ fn wire_format(command: &Commands) -> Option<Framing>
     }
 }
 
+/// Notice text for a re-signed copy of `original` at `copy`.
+fn resigned_copy_notice(original: &std::path::Path, copy: &std::path::Path) -> String
+{
+    format!(
+        "note: debugging a re-signed copy of {}: {}",
+        original.display(),
+        copy.display()
+    )
+}
+
 /// Apply a launch's `--resign` (replacing the program with a re-signed copy) and return its
 /// `--stop-at-main`; `false` for any other command.
 fn prepare_launch_options(command: &mut Commands, notices: &mut Notices) -> Result<bool, String>
@@ -798,11 +808,7 @@ fn prepare_launch_options(command: &mut Commands, notices: &mut Notices) -> Resu
             target: RpcTarget::Launch { program, launch, .. },
         } => {
             if let Some((original, copy)) = launch.resign_program(program)? {
-                notices.push(format!(
-                    "note: debugging a re-signed copy of {}: {}",
-                    original.display(),
-                    copy.display()
-                ));
+                notices.push(resigned_copy_notice(&original, &copy));
             }
             Ok(launch.stop_at_main)
         }
@@ -972,11 +978,13 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: N
         Ok(Some(tui::launcher::Started {
             debugger,
             message,
+            notices: start_notices,
             tui,
             program_input,
         })) => {
             info!("{message}");
             settings.notices = notices.take();
+            settings.notices.extend(start_notices);
             settings.program_input = program_input;
             if tui::run_on(debugger, &message, options.commands, settings, tui) {
                 ExitCode::SUCCESS
@@ -994,18 +1002,19 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: N
 }
 
 /// Start a target chosen in `ferros tui`'s launcher dialog.
-fn start_launcher_choice(
-    choice: tui::launcher::Choice,
-    defaults: SessionDefaults,
-) -> Result<(Debugger, String), tui::launcher::StartError>
+fn start_launcher_choice(choice: tui::launcher::Choice, defaults: SessionDefaults) -> tui::launcher::StartResult
 {
+    let mut notices = Vec::new();
     let (target, capture) = match choice {
         tui::launcher::Choice::Launch(req) => {
+            let original = absolute(&req.program);
             let program = if req.resign {
-                platform::resigned_copy(&absolute(&req.program))
-                    .map_err(|error| format!("re-signed copy of {}: {error}", req.program.display()))?
+                let copy = platform::resigned_copy(&original)
+                    .map_err(|error| format!("re-signed copy of {}: {error}", req.program.display()))?;
+                notices.push(resigned_copy_notice(&original, &copy));
+                copy
             } else {
-                absolute(&req.program)
+                original
             };
             let mut spec = LaunchSpec::new(program)
                 .args(req.args)
@@ -1026,12 +1035,17 @@ fn start_launcher_choice(
         }
         tui::launcher::Choice::Attach(pid) => (Target::Attach(pid), None),
     };
-    create_session()
+    let (debugger, message) = create_session()
         .and_then(|session| Debugger::start_with(session, target, platform::terminal_signals(), capture, defaults))
         .map_err(|error| tui::launcher::StartError {
             message: error.to_string(),
             remedy: ErrorObject::from(&error).remedy().map(str::to_owned),
-        })
+        })?;
+    Ok(tui::launcher::StartOutput {
+        debugger,
+        message,
+        notices,
+    })
 }
 
 /// Run `ferros dap` with file logging (stdout carries only DAP messages).

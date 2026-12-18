@@ -25,6 +25,7 @@ mod platform;
 mod repl;
 mod report;
 mod rpc;
+mod slow_start;
 mod tui;
 
 use std::collections::VecDeque;
@@ -1086,8 +1087,13 @@ fn run_session(
     if let Some(warning) = platform::missing_debugger_entitlement() {
         notices.push(warning);
     }
+    // The reminder thread writes to stderr, so this thread must not hold its lock meanwhile.
+    drop(err);
+    let reminder = slow_start_reminder(wire.is_some());
     let started = create_session()
         .and_then(|session| Debugger::start_with(session, target, platform::terminal_signals(), capture, start.defaults));
+    drop(reminder);
+    let mut err = stderr.lock();
     let (mut debugger, message) = match started {
         Ok(started) => started,
         Err(error) => {
@@ -1147,6 +1153,15 @@ fn run_session(
         return rpc::run(&mut debugger, framing, io::BufReader::new(stdin), &mut out, &interrupt);
     }
     repl::run_json(&mut debugger, input, &mut out, &mut err, &interrupt, jobs)
+}
+
+/// Arm the stderr reminder about the macOS Developer Tools Access dialog for a session
+/// start ([`slow_start`]). None with a `wire` format: `--json` and `ferros rpc` clients get
+/// only protocol output, and on an operating system without that dialog.
+fn slow_start_reminder(wire: bool) -> Option<slow_start::Reminder>
+{
+    let message = platform::slow_start_reminder().filter(|_| !wire)?;
+    Some(slow_start::Reminder::start(message.to_owned(), slow_start::DELAY, io::stderr))
 }
 
 #[cfg(test)]

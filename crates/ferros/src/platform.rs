@@ -47,6 +47,26 @@ pub fn missing_debugger_entitlement() -> Option<String>
     }
 }
 
+/// The note printed when a launch or attach is still starting after
+/// [`crate::slow_start::DELAY`]: macOS may be waiting on its Developer Tools Access dialog,
+/// which can open behind another window. `None` on any operating system other than macOS.
+#[allow(clippy::unnecessary_wraps, reason = "None on an operating system without that dialog")]
+pub fn slow_start_reminder() -> Option<&'static str>
+{
+    #[cfg(target_os = "macos")]
+    {
+        Some(
+            "note: still waiting for macOS to allow debugging; look for a Developer Tools Access dialog (it may be behind \
+             another window), or press Ctrl-C and run `ferros report`",
+        )
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 /// Whether a refused launch may be fixed by `ferros launch --resign`.
 ///
 /// `false` when ferros itself lacks the debugger entitlement, or when macOS needs an

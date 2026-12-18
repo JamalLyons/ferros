@@ -128,8 +128,8 @@ Say: "These are Rust values printed as Rust: a `Vec`, a `BTreeMap`, an enum key,
 
 | Keys | What the audience sees |
 |---|---|
-| `:watch comments⏎` | Variables gets a **Watch** section: `comments 0`. |
-| `:watch report.stats.comments⏎` | A second watch, dimmed with an error: `report` does not exist yet on this line. |
+| `:display comments⏎` | Variables gets a **Watch** section: `comments 0`. |
+| `:display report.stats.comments⏎` | A second watch, dimmed with an error: `report` does not exist yet on this line. |
 | `n` six times | The `▶` walks 105, 106, 108, 109, 110 and stops on 111, `comments += report.stats.code;`. The watches read `comments 0` and `report.stats.comments 2`. |
 | `n` | `comments` jumps to `33`. The loop has moved on, so `report.stats.comments` dims again. |
 

@@ -100,7 +100,7 @@ fn under(state: &AppState, title: &str) -> Vec<String>
 fn a_watch_updates_at_each_stop_and_stays_across_them()
 {
     let mut state = stopped();
-    assert_eq!(command(&mut state, "watch counter"), [set(&["counter"])]);
+    assert_eq!(command(&mut state, "display counter"), [set(&["counter"])]);
     assert_eq!(under(&state, "Watch").join(" "), format!("counter {PENDING}"));
 
     state.update(watches(1, vec![ok("counter", "0")]));
@@ -126,8 +126,8 @@ fn a_watch_updates_at_each_stop_and_stays_across_them()
 fn a_failed_watch_shows_its_error_dim_and_the_stop_reads_as_usual()
 {
     let mut state = stopped();
-    command(&mut state, "watch nothing");
-    command(&mut state, "watch counter");
+    command(&mut state, "display nothing");
+    command(&mut state, "display counter");
     state.update(stop(
         2,
         vec![leaf("counter", "u64", "5")],
@@ -145,7 +145,7 @@ fn a_failed_watch_shows_its_error_dim_and_the_stop_reads_as_usual()
 }
 
 #[test]
-fn w_watches_the_selected_value_and_unwatch_removes_it()
+fn w_watches_the_selected_value_and_undisplay_removes_it()
 {
     let mut state = AppState::new("launched process 4242");
     state.update(stop(1, value_nodes(), Vec::new()));
@@ -160,10 +160,10 @@ fn w_watches_the_selected_value_and_unwatch_removes_it()
     );
     assert_eq!(under(&state, "Watch")[0], "point");
 
-    assert_eq!(command(&mut state, "watch"), [], "a listing only");
-    assert_eq!(command(&mut state, "unwatch 2"), [], "no second watch");
-    assert!(text(&render(&state, 120, 34)).contains("error: no watch 2"));
-    assert_eq!(command(&mut state, "unwatch 1"), [set(&[])]);
+    assert_eq!(command(&mut state, "display"), [], "a listing only");
+    assert_eq!(command(&mut state, "undisplay 2"), [], "no second watch");
+    assert!(text(&render(&state, 120, 34)).contains("error: no watch expression 2"));
+    assert_eq!(command(&mut state, "undisplay 1"), [set(&[])]);
     assert!(!lines(&state).iter().any(|line| line == "Watch"), "{:#?}", lines(&state));
 }
 
@@ -173,7 +173,7 @@ fn a_watch_opens_like_a_local_and_selection_skips_the_titles()
     let mut state = AppState::new("launched process 4242");
     state.update(stop(1, value_nodes(), Vec::new()));
     state.update(key(KeyCode::Char('2')));
-    command(&mut state, "watch point");
+    command(&mut state, "display point");
     let point = value_nodes().into_iter().find(|node| node.name == "point").expect("point");
     state.update(watches(
         1,

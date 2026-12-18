@@ -46,6 +46,52 @@ fn each_command_parses_its_arguments_and_rejects_others()
 }
 
 #[test]
+fn display_owns_the_watch_expressions_and_watch_reaches_the_repls_watchpoints()
+{
+    assert_eq!(parse("display", ""), Some(Ok(TuiLine::Display(None))));
+    assert_eq!(
+        parse("display", " order.items[0] "),
+        Some(Ok(TuiLine::Display(Some("order.items[0]".to_owned()))))
+    );
+    assert_eq!(parse("undisplay", "2"), Some(Ok(TuiLine::Undisplay(2))));
+    for bad in ["", "0", "x"] {
+        assert_eq!(
+            parse("undisplay", bad),
+            Some(Err("usage: undisplay <n> (display lists the numbers)".to_owned())),
+            "{bad}"
+        );
+    }
+    // Hardware watchpoints are the REPL's, as `:watchpoints` always was.
+    for (name, args) in [
+        ("watch", "counter"),
+        ("watch", "counter read"),
+        ("watch", ""),
+        ("unwatch", "1"),
+        ("watchpoints", ""),
+    ] {
+        assert_eq!(parse(name, args), None, "{name} {args}");
+    }
+    assert_eq!(parse("help", "watch"), None, "`:help watch` is the REPL's page");
+    let display = super::find("display").expect("display");
+    assert!(
+        display.help.contains("watch <path> sets a hardware watchpoint"),
+        "{}",
+        display.help
+    );
+    let list = command_list();
+    for name in ["watch ", "unwatch ", "display ", "undisplay "] {
+        assert!(list.lines().any(|line| line.starts_with(name)), "{name}\n{list}");
+    }
+    assert!(
+        list.lines()
+            .any(|line| line.starts_with("watch ") && line.contains("watch <path> [read")),
+        "`watch` keeps the REPL's summary\n{list}"
+    );
+    assert_eq!(crate::tui::cmdline::command_names("undis"), ["undisplay"]);
+    assert_eq!(crate::tui::cmdline::command_names("unw"), ["unwatch"]);
+}
+
+#[test]
 fn help_without_an_argument_or_of_a_tui_command_is_the_tuis_and_the_rest_the_repls()
 {
     assert_eq!(parse("help", ""), Some(Ok(TuiLine::HelpOverlay)));

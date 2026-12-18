@@ -21,7 +21,7 @@
 //! the pages it needs one at a time, then selects the value; a path that names nothing
 //! leaves an error for the message line ([`Pane::take_error`]).
 //!
-//! Watch expressions (`:watch <path>`, `w` on a row) form a Watch section above the frame's
+//! Watch expressions (`:display <path>`, `w` on a row) form a Watch section above the frame's
 //! values (`super::watch`), under `Watch` and `Locals` titles: each watch is a top-level row
 //! named by its expression, opened like a local, and a watch that cannot be evaluated shows
 //! its error in the dim role. The titles are screen lines, not rows ([`Sections`]).

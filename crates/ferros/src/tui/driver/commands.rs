@@ -18,7 +18,7 @@
 //!
 //! Commands the TUI owns update the panes instead of printing: `frame N`, `up`, `down`
 //! answer with [`Update::Frame`] (and [`Update::Watches`] when there are watches), `thread N` with a new snapshot, breakpoint edits with
-//! [`Update::Breakpoints`], `catch panic` with [`Update::BreakOnPanic`], and `detach`
+//! [`Update::Breakpoints`], `watch` and `unwatch` (hardware watchpoints) with [`Update::Watchpoints`], `catch panic` with [`Update::BreakOnPanic`], and `detach`
 //! releases the process and ends the TUI ([`Update::Released`]). `quit` never reaches the
 //! driver: the UI thread quits at once.
 
@@ -151,6 +151,10 @@ impl Serve
                 vec![self.snapshot_update(event)]
             }
             "break" | "condition" | "delete" | "enable" | "disable" => vec![self.edited(Ok(()))],
+            "watch" | "unwatch" => match self.debugger.controller.watchpoints() {
+                Ok(watchpoints) => vec![Update::Watchpoints(watchpoints)],
+                Err(error) => vec![Update::Message(format!("cannot read watchpoints: {error}"))],
+            },
             "catch" if !args.is_empty() => match self.debugger.controller.break_on_panic() {
                 Ok(enabled) => vec![Update::BreakOnPanic(enabled)],
                 Err(error) => vec![Update::Message(format!("cannot read catch panic: {error}"))],

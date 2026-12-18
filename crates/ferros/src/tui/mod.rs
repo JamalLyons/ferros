@@ -117,6 +117,10 @@ pub struct Settings
     /// The launched program runs on a terminal ferros holds (`--stdin tty`), so the Output
     /// pane can type into it.
     pub program_input: bool,
+    /// What the CLI said before the screen opened (config errors, the `--resign` copy, a
+    /// missing-entitlement warning), one notice per entry, some of several lines: logged
+    /// to the Console, the first error or warning also on the message line.
+    pub notices: Vec<String>,
 }
 
 /// Run the TUI over a started `debugger` until the user quits, then restore the terminal,
@@ -152,6 +156,9 @@ fn run_inner(debugger: Debugger, started: &str, startup: Vec<String>, settings: 
             if let Some(mut tui) = existing_tui {
                 let _ = tui.restore();
             }
+            for notice in &settings.notices {
+                eprintln!("{notice}");
+            }
             eprintln!("error: cannot start the TUI driver: {error}");
             return false;
         }
@@ -167,9 +174,10 @@ fn run_inner(debugger: Debugger, started: &str, startup: Vec<String>, settings: 
         && existing_tui.is_none()
     {
         // Key conflicts, found only here. Printed before the screen opens, so it is still
-        // there after the TUI closes; the CLI printed the loader's errors already.
+        // there after the TUI closes; the loader's errors are in `settings.notices`.
         eprintln!("{error}");
     }
+    app.startup_notices(&settings.notices);
     // The terminal may be gone (its window closed): a failed write here must not panic, as
     // `println!` would, so every line below ignores its error.
     let mut ok = match ui(tx, &rx, &driver, app, existing_tui) {

@@ -1247,3 +1247,86 @@ fn render_stop_history()
     state.update(key_with(KeyCode::Char('H'), KeyModifiers::SHIFT));
     snapshot_sizes!("stop_history", &mut state);
 }
+
+// ---- startup notices ----
+
+fn console_rows(state: &AppState) -> Vec<String>
+{
+    state
+        .panes
+        .get(PaneId::Console)
+        .searchable()
+        .expect("the Console is searchable")
+        .search_rows(&state.model)
+}
+
+#[test]
+fn startup_notices_go_to_the_console_and_the_first_warning_to_the_message_line()
+{
+    let mut state = AppState::new("launched process 4242");
+    state.startup_notices(&[
+        "note: debugging a re-signed copy of /bin/ls: /tmp/ferros-resign/ls".to_owned(),
+        "error: config /home/u/.config/ferros/config.toml: a section with an error uses its defaults:\n  \
+         session.step_filter: expected a boolean"
+            .to_owned(),
+        "warning: /usr/local/bin/ferros lacks com.apple.security.cs.debugger".to_owned(),
+    ]);
+    assert_eq!(
+        console_rows(&state),
+        [
+            "note: debugging a re-signed copy of /bin/ls: /tmp/ferros-resign/ls",
+            "error: config /home/u/.config/ferros/config.toml: a section with an error uses its defaults:",
+            "  session.step_filter: expected a boolean",
+            "warning: /usr/local/bin/ferros lacks com.apple.security.cs.debugger",
+        ]
+    );
+    assert_eq!(
+        state.message,
+        Some(Message {
+            text: "error: config /home/u/.config/ferros/config.toml: a section with an error uses its defaults; see Console"
+                .to_owned(),
+            role: Role::Error,
+        }),
+        "the first error or warning, pointing at the rest in the Console"
+    );
+    assert!(state.take_flow().redraw);
+}
+
+#[test]
+fn a_startup_note_alone_goes_only_to_the_console()
+{
+    let mut state = AppState::new("launched process 4242");
+    state.startup_notices(&["note: debugging a re-signed copy of /bin/ls: /tmp/ls".to_owned()]);
+    assert_eq!(console_rows(&state), ["note: debugging a re-signed copy of /bin/ls: /tmp/ls"]);
+    assert_eq!(state.message, None);
+}
+
+#[test]
+fn a_startup_warning_keeps_a_tui_config_error_on_the_message_line()
+{
+    let mut state = AppState::new("launched process 4242");
+    state.message = Some(Message::error("config: tui.layout: unknown layout"));
+    state.startup_notices(&["warning: logging is disabled: denied".to_owned()]);
+    assert_eq!(state.message, Some(Message::error("config: tui.layout: unknown layout")));
+    assert_eq!(console_rows(&state), ["warning: logging is disabled: denied"]);
+    let mut warned = AppState::new("launched process 4242");
+    warned.startup_notices(&["warning: logging is disabled: denied".to_owned()]);
+    assert_eq!(
+        warned.message,
+        Some(Message {
+            text: "warning: logging is disabled: denied".to_owned(),
+            role: Role::Warning,
+        })
+    );
+}
+
+#[test]
+fn no_startup_notices_change_nothing()
+{
+    let mut state = AppState::new("launched process 4242");
+    state.take_flow();
+    state.startup_notices(&[]);
+    assert_eq!(console_rows(&state), Vec::<String>::new());
+    assert_eq!(state.message, None);
+    assert!(!state.take_flow().redraw);
+}

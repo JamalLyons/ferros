@@ -7,7 +7,7 @@
 //!
 //! - `---- CLI arguments ----`: `AFTER_HELP`, `Cli`, `Commands`, `RpcTarget`, `TuiOptions`, `Streams`, `Script`.
 //! - `---- Entry point and dispatch ----`: `choose_ui`, `main`, `report_error`, `write_wire_error`, `parse_logging`, `run`.
-//! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resign_program`, `start_logging`.
+//! - `---- Session preparation ----`: `take_stdin_tty`, `open_capture`, `session_defaults`, `prepare_launch_stdin`, `tui_settings`, `session_parts`, `wire_format`, `resign_program`, `LogSetup`, `opens_tui`, `Notices`.
 //! - `---- Subcommand runners ----`: `run_tui_command`, `run_tui_launcher`, `start_launcher_choice`, `run_dap`, `print_log_directory`, `start_error_hint`.
 //! - `---- Session execution ----`: `Mode`, `debuggee_stdin`, `Start`, `run_session`.
 
@@ -396,29 +396,29 @@ fn write_wire_error(framing: Framing, out: &mut dyn io::Write, error: ErrorObjec
 
 /// The log filter, format and file: the flags, then `RUST_LOG`, `FERROS_LOG_FORMAT` and
 /// `FERROS_LOG_FILE`, then config `[log]` ([`config::log_filter`] and the others).
-fn parse_logging(cli: &Cli, log: &config::Log) -> Result<(Option<LogFilter>, LogFormat, Option<PathBuf>), String>
+fn parse_logging(cli: &Cli, log: &config::Log) -> Result<LogSetup, String>
 {
     let flag = cli.log_level.as_deref().map(str::parse::<LogFilter>).transpose()?;
     let level = config::log_filter(flag, std::env::var_os("RUST_LOG").as_deref(), log);
     let env_format = std::env::var("FERROS_LOG_FORMAT").ok();
     let format = config::log_format(cli.log_format.as_deref(), env_format.as_deref(), log)?;
     let file = config::log_file(cli.log_file.clone(), std::env::var_os("FERROS_LOG_FILE").as_deref(), log);
-    Ok((level, format, file))
+    Ok(LogSetup { level, format, file })
 }
 
 fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> ExitCode
 {
-    // Read once, before any UI opens; its errors and the moved-file notice go to stderr.
+    // Read once, before any UI opens.
     let loaded = config::load_from_env();
-    if let Some(report) = loaded.report() {
-        eprintln!("{report}");
-    }
     let terminals = io::stdin().is_terminal() && io::stdout().is_terminal();
     choose_ui(&mut cli.command, terminals, loaded.config.default_ui);
+    // Its errors go to stderr, or to the TUI's Console once the screen is open.
+    let mut notices = Notices::new(opens_tui(&cli.command, terminals));
+    loaded.report().into_iter().for_each(|report| notices.push(report));
     let wire = wire_format(&cli.command);
     let json = wire.is_some();
 
-    let (level, format, log_file) = match parse_logging(&cli, &loaded.config.log) {
+    let logs = match parse_logging(&cli, &loaded.config.log) {
         Ok(parsed) => parsed,
         Err(error) => {
             report_error(wire, ErrorCode::InvalidArgument, error);
@@ -426,7 +426,7 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
         }
     };
 
-    if let Err(error) = resign_program(&mut cli.command) {
+    if let Err(error) = resign_program(&mut cli.command, &mut notices) {
         report_error(wire, ErrorCode::IoError, error);
         return ExitCode::FAILURE;
     }
@@ -434,21 +434,11 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     let stdin_is_terminal = io::stdin().is_terminal();
     let (script, mut target, mut stdin_file, give_terminal, capture_output) = match cli.command {
         Commands::FindLogs => return print_log_directory(),
-        Commands::Tui(options) => {
-            return run_tui_command(
-                logging,
-                level.as_ref(),
-                format,
-                log_file.as_deref(),
-                terminals,
-                &loaded,
-                options,
-            );
-        }
+        Commands::Tui(options) => return run_tui_command(logging, &logs, terminals, &loaded, options, notices),
         Commands::Dap { port } => {
             // Before any client `launch` or `attach`, and on stderr so DAP stdout stays a protocol stream.
             platform::warn_if_missing_debugger_entitlement();
-            return run_dap(logging, level.as_ref(), format, log_file.as_deref(), port);
+            return run_dap(logging, &logs, port);
         }
         command => session_parts(command, json, stdin_is_terminal, loaded.config.launch),
     };
@@ -462,7 +452,7 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     };
 
     // Logs go to a file so the session output stays deterministic (no timestamps, no colour).
-    *logging = start_logging(level.as_ref(), format, log_file.as_deref(), !json);
+    *logging = logs.start((!json).then_some(&mut notices));
 
     let lines = match script.lines() {
         Ok(lines) => lines,
@@ -515,7 +505,12 @@ fn run(mut cli: Cli, logging: &mut Option<ferros_utils::LoggingSession>) -> Exit
     };
 
     let defaults = session_defaults(&loaded.config);
-    if run_session(target, mode, &mut *jobs, capture, wire, Start { history, defaults }) {
+    let start = Start {
+        history,
+        defaults,
+        notices,
+    };
+    if run_session(target, mode, &mut *jobs, capture, wire, start) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -599,6 +594,7 @@ fn tui_settings(script: &Script, loaded: &config::Loaded, history: Option<PathBu
         errors: loaded.section_errors("tui"),
         history,
         program_input: false,
+        notices: Vec::new(),
     }
 }
 
@@ -686,8 +682,8 @@ fn wire_format(command: &Commands) -> Option<Framing>
 }
 
 /// With `--resign`, point a `launch` or `rpc launch` at a re-signed copy of its program and
-/// name both on stderr.
-fn resign_program(command: &mut Commands) -> Result<(), String>
+/// name both in `notices`.
+fn resign_program(command: &mut Commands, notices: &mut Notices) -> Result<(), String>
 {
     match command {
         Commands::Launch { program, launch, .. }
@@ -695,11 +691,11 @@ fn resign_program(command: &mut Commands) -> Result<(), String>
             target: RpcTarget::Launch { program, launch, .. },
         } => {
             if let Some((original, copy)) = launch.resign_program(program)? {
-                eprintln!(
+                notices.push(format!(
                     "note: debugging a re-signed copy of {}: {}",
                     original.display(),
                     copy.display()
-                );
+                ));
             }
             Ok(())
         }
@@ -707,21 +703,97 @@ fn resign_program(command: &mut Commands) -> Result<(), String>
     }
 }
 
-/// Start file logging; when it fails, say so on stderr if `warn`.
-fn start_logging(
-    level: Option<&LogFilter>,
-    format: LogFormat,
-    file: Option<&Path>,
-    warn: bool,
-) -> Option<ferros_utils::LoggingSession>
+/// The log filter, format and file ([`parse_logging`]).
+struct LogSetup
 {
-    start_file_logging(level, format, file)
-        .inspect_err(|error| {
-            if warn {
-                eprintln!("warning: logging is disabled: {error}");
-            }
-        })
-        .ok()
+    level: Option<LogFilter>,
+    format: LogFormat,
+    file: Option<PathBuf>,
+}
+
+impl LogSetup
+{
+    /// Start file logging; when it fails, say so in `notices` when given.
+    fn start(&self, notices: Option<&mut Notices>) -> Option<ferros_utils::LoggingSession>
+    {
+        start_file_logging(self.level.as_ref(), self.format, self.file.as_deref())
+            .inspect_err(|error| {
+                if let Some(notices) = notices {
+                    notices.push(format!("warning: logging is disabled: {error}"));
+                }
+            })
+            .ok()
+    }
+}
+
+/// Whether `command` opens the terminal UI: `ferros tui`, or a `launch` or `attach` with
+/// `--tui` (or `default_ui`, already chosen), on a terminal.
+fn opens_tui(command: &Commands, terminals: bool) -> bool
+{
+    let tui = match command {
+        Commands::Tui(_) => true,
+        Commands::Launch { script, .. } | Commands::Attach { script, .. } => script.tui,
+        Commands::Rpc { .. }
+        | Commands::Dap { .. }
+        | Commands::FindLogs
+        | Commands::Clean { .. }
+        | Commands::Report { .. } => false,
+    };
+    tui && terminals
+}
+
+/// What the CLI says before a session starts (config errors, the `--resign` copy, a
+/// missing-entitlement or logging warning): printed on stderr at once, or held for the TUI,
+/// whose alternate screen would hide stderr, to log in its Console.
+///
+/// Held lines nobody took ([`take`](Self::take)) are printed on stderr when dropped, so an
+/// early failure before the TUI opens still shows them.
+struct Notices
+{
+    /// `Some` while held for the TUI.
+    held: Option<Vec<String>>,
+}
+
+impl Notices
+{
+    /// Held for the TUI when `tui`, otherwise printed as they come.
+    const fn new(tui: bool) -> Self
+    {
+        Self {
+            held: if tui { Some(Vec::new()) } else { None },
+        }
+    }
+
+    /// Say `notice` (one or more lines, no trailing newline).
+    fn push(&mut self, notice: String)
+    {
+        match &mut self.held {
+            Some(held) => held.push(notice),
+            None => eprintln!("{notice}"),
+        }
+    }
+
+    /// The held notices, for the TUI; later ones are printed on stderr.
+    fn take(&mut self) -> Vec<String>
+    {
+        self.held.take().unwrap_or_default()
+    }
+
+    /// Print the held notices on stderr now, before an error that follows them.
+    fn flush(&mut self)
+    {
+        for notice in self.take() {
+            eprintln!("{notice}");
+        }
+    }
+}
+
+impl Drop for Notices
+{
+    fn drop(&mut self)
+    {
+        self.flush();
+    }
 }
 
 // ---- Subcommand runners ----
@@ -729,25 +801,26 @@ fn start_logging(
 /// Check terminal requirements, start logging, and run `ferros tui`.
 fn run_tui_command(
     logging: &mut Option<ferros_utils::LoggingSession>,
-    level: Option<&LogFilter>,
-    format: LogFormat,
-    log_file: Option<&Path>,
+    logs: &LogSetup,
     terminals: bool,
     loaded: &config::Loaded,
     options: TuiOptions,
+    mut notices: Notices,
 ) -> ExitCode
 {
     if !terminals {
+        notices.flush();
         eprintln!("error: {}", tui::NEEDS_TERMINAL);
         return ExitCode::FAILURE;
     }
-    *logging = start_logging(level, format, log_file, true);
-    run_tui_launcher(loaded, options)
+    *logging = logs.start(Some(&mut notices));
+    run_tui_launcher(loaded, options, notices)
 }
 
 /// Run `ferros tui`: open the launch dialog / attach process picker, then hand off the
-/// started session and terminal directly to the debugging TUI.
-fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions) -> ExitCode
+/// started session and terminal directly to the debugging TUI, which logs `notices` in its
+/// Console. Closing the launcher without a session prints them on stderr instead.
+fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: Notices) -> ExitCode
 {
     let history = config::history(
         std::env::var_os("FERROS_HISTORY"),
@@ -755,7 +828,7 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions) -> ExitCode
         &loaded.config.repl,
     );
     let section = &loaded.config.tui;
-    let settings = tui::Settings {
+    let mut settings = tui::Settings {
         color: config::color(options.color, std::env::var_os("NO_COLOR").as_deref(), section),
         ascii: config::ascii(options.ascii, std::env::var_os("FERROS_ASCII").as_deref(), section),
         config: tui::ConfigSource {
@@ -767,6 +840,7 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions) -> ExitCode
         errors: loaded.section_errors("tui"),
         history,
         program_input: false,
+        notices: Vec::new(),
     };
     let defaults = session_defaults(&loaded.config);
     let recent_path = loaded
@@ -775,8 +849,9 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions) -> ExitCode
         .and_then(|path| path.parent())
         .map(|dir| dir.join("recent.json"));
 
-    // Print any missing-entitlement warning before taking over the terminal.
-    platform::warn_if_missing_debugger_entitlement();
+    if let Some(warning) = platform::missing_debugger_entitlement() {
+        notices.push(warning);
+    }
     let _interrupt = repl::interrupt::install();
 
     let started = tui::launcher::run(
@@ -788,6 +863,7 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions) -> ExitCode
     match started {
         Ok(Some((debugger, message, tui))) => {
             info!("{message}");
+            settings.notices = notices.take();
             if tui::run_on(debugger, &message, options.commands, settings, tui) {
                 ExitCode::SUCCESS
             } else {
@@ -796,6 +872,7 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions) -> ExitCode
         }
         Ok(None) => ExitCode::SUCCESS,
         Err(error) => {
+            notices.flush();
             eprintln!("error: terminal UI: {error}");
             ExitCode::FAILURE
         }
@@ -834,15 +911,9 @@ fn start_launcher_choice(choice: tui::launcher::Choice, defaults: SessionDefault
 }
 
 /// Run `ferros dap` with file logging (stdout carries only DAP messages).
-fn run_dap(
-    logging: &mut Option<ferros_utils::LoggingSession>,
-    level: Option<&LogFilter>,
-    format: LogFormat,
-    file: Option<&Path>,
-    port: Option<u16>,
-) -> ExitCode
+fn run_dap(logging: &mut Option<ferros_utils::LoggingSession>, logs: &LogSetup, port: Option<u16>) -> ExitCode
 {
-    *logging = start_logging(level, format, file, true);
+    *logging = logs.start(Some(&mut Notices::new(false)));
     match dap::run(port) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -943,6 +1014,8 @@ struct Start
     history: Option<PathBuf>,
     /// The starting step filter, break-on-panic and value limits.
     defaults: SessionDefaults,
+    /// What the CLI said so far; held for `--tui`, already printed otherwise.
+    notices: Notices,
 }
 
 /// Start the session and run the command loop. Returns `true` when nothing failed.
@@ -990,13 +1063,19 @@ fn run_session(
     // At the prompt Ctrl-C is a raw-mode key, handled by the editor itself.
     let interrupt = repl::interrupt::install();
     let launched = matches!(target, Target::Launch(_));
-    // Before `task_for_pid`. Stderr only: `--json` and `ferros rpc` keep stdout for the wire format.
-    platform::warn_if_missing_debugger_entitlement();
+    // Before `task_for_pid`. Stderr or the TUI's Console: `--json` and `ferros rpc` keep stdout
+    // for the wire format.
+    let mut notices = start.notices;
+    if let Some(warning) = platform::missing_debugger_entitlement() {
+        notices.push(warning);
+    }
     let started = create_session()
         .and_then(|session| Debugger::start_with(session, target, platform::terminal_signals(), capture, start.defaults));
     let (mut debugger, message) = match started {
         Ok(started) => started,
         Err(error) => {
+            // The TUI never opened: its notices go to stderr, above the error.
+            notices.flush();
             if let Some(framing) = wire {
                 write_wire_error(framing, &mut out, ErrorObject::from(&error));
             } else {
@@ -1013,8 +1092,9 @@ fn run_session(
         }
     };
     info!("{message}");
-    if let Some((startup, settings)) = tui {
+    if let Some((startup, mut settings)) = tui {
         drop((input, out, err));
+        settings.notices = notices.take();
         return tui::run(debugger, &message, startup, *settings);
     }
     let Some(framing) = wire else {

@@ -407,6 +407,45 @@ fn resign_is_a_launch_option_and_off_by_default()
     assert!(Cli::try_parse_from(vec!["ferros", "attach", "--resign", "1"]).is_err());
 
     let mut cli = Cli::try_parse_from(vec!["ferros", "launch", "/bin/echo"]).expect("parse");
-    assert_eq!(resign_program(&mut cli.command), Ok(()));
+    let mut notices = Notices::new(true);
+    assert_eq!(resign_program(&mut cli.command, &mut notices), Ok(()));
+    assert!(notices.take().is_empty(), "no --resign, no note");
     assert!(matches!(&cli.command, Commands::Launch { program, .. } if program == Path::new("/bin/echo")));
+}
+
+#[test]
+fn startup_notices_are_held_only_when_the_tui_opens_on_a_terminal()
+{
+    let parse = |args: Vec<&str>| {
+        let mut cli = Cli::try_parse_from(args).expect("parse");
+        choose_ui(&mut cli.command, true, None);
+        cli.command
+    };
+    let tui = parse(vec!["ferros", "launch", "--tui", "/bin/echo"]);
+    assert!(opens_tui(&tui, true));
+    assert!(
+        !opens_tui(&tui, false),
+        "no terminal: the error is printed, and the notices with it"
+    );
+    assert!(opens_tui(&parse(vec!["ferros", "tui"]), true));
+    assert!(opens_tui(&parse(vec!["ferros", "attach", "--tui", "1"]), true));
+    let stderr_commands = "ferros launch --no-tui /bin/echo
+ferros launch --batch /dev/null /bin/echo
+ferros launch --json /bin/echo
+ferros rpc launch /bin/echo
+ferros dap";
+    for line in stderr_commands.lines() {
+        let args = line.split(' ').collect();
+        assert!(!opens_tui(&parse(args), true), "{line} keeps notices on stderr");
+    }
+
+    let mut held = Notices::new(true);
+    held.push("note: one".to_owned());
+    held.push("error: two\n  detail".to_owned());
+    assert_eq!(held.take(), ["note: one", "error: two\n  detail"]);
+    assert!(held.take().is_empty(), "taken once");
+
+    let mut printed = Notices::new(false);
+    printed.push("note: printed at once".to_owned());
+    assert!(printed.take().is_empty(), "nothing is held outside the TUI");
 }

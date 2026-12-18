@@ -36,6 +36,8 @@ The longer-term goal is a debugger that understands Rust itself: ownership, life
 ```text
 $ ferros launch --no-tui target/debug/my_app
 launched process 71927
+The program is stopped at its entry point, before main. Try 'break main', then 'continue'.
+Type 'help' for the commands; 'quit' or Ctrl-D ends the session.
 (ferros) break my_app::main
 breakpoint 1 at 0x10044cc50: my_app::main at src/main.rs:8
 (ferros) continue

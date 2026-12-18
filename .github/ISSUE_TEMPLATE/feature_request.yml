@@ -1,0 +1,44 @@
+name: Feature request
+description: Suggest a new feature or an improvement to Ferros
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Please search existing issues first; if one matches, add your use case there instead. Everything in this issue is public.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What you would like Ferros to do. Commands, output, or a sketch of the interaction help.
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where would you use it?
+      multiple: true
+      options:
+        - REPL
+        - TUI
+        - DAP (editor)
+        - JSON-RPC
+        - SDK (embedding)
+        - Docs or website
+        - Other
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+      description: Workarounds you use now, or how another debugger handles this.
+    validations:
+      required: false

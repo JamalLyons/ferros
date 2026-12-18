@@ -1,4 +1,4 @@
-//! Real-process pty tests for watch expressions (`:watch <path>`, a Watch section at the
+//! Real-process pty tests for watch expressions (`:display <path>`, a Watch section at the
 //! top of Variables): a watch on a loop variable updates at each step, a watch that fails
 //! shows its error without breaking the stop, and the list outlives a relaunch.
 
@@ -23,7 +23,7 @@ fn watching_counter(tag: &ferros_tests::harness::Tag) -> (TuiScreen, u16)
     tui.wait_for(r"STOPPED +breakpoint 1", TIMEOUT);
     tui.send_keys(b"2");
     tui.wait_for(r"\[2 Variables\]", TIMEOUT);
-    tui.send_keys(b":watch counter\r");
+    tui.send_keys(b":display counter\r");
     let (title, _) = tui.wait_for(r"┃Watch +┃", TIMEOUT);
     (tui, title)
 }
@@ -60,7 +60,7 @@ fn a_failed_watch_shows_its_error_and_the_others_still_update()
     run(|t| {
         let tag = t.tag();
         let (mut tui, title) = watching_counter(&tag);
-        tui.send_keys(b":watch nothing\r");
+        tui.send_keys(b":display nothing\r");
         let (row, _) = tui.wait_for(r"nothing +no variable 'nothing' in this", TIMEOUT);
         assert_eq!(row, title + 2, "the second watch\n{}", tui.dump());
 
@@ -72,9 +72,9 @@ fn a_failed_watch_shows_its_error_and_the_others_still_update()
         // The rest of the stop is read as usual: the local is under its title.
         tui.wait_for(r"┃Locals +┃", TIMEOUT);
 
-        // `:unwatch 2` removes the failing one.
-        tui.send_keys(b":unwatch 2\r");
-        tui.wait_for(r"unwatched nothing", TIMEOUT);
+        // `:undisplay 2` removes the failing one.
+        tui.send_keys(b":undisplay 2\r");
+        tui.wait_for(r"stopped displaying nothing", TIMEOUT);
         assert!(tui.find("no variable 'nothing'").is_none(), "{}", tui.dump());
     });
 }

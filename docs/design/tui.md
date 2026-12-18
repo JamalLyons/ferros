@@ -365,7 +365,7 @@ On by default (`--no-mouse` and a config key turn it off). Click focuses a pane 
 - Every REPL command and alias works, with the same syntax, errors and help text (`:help break` shows the same page). Nothing in the REPL is lost, and nothing has to be documented twice.
 - Resuming commands typed at `:` (`:c`, `:next`) behave exactly like their keys: they return at once and the stop arrives as an event (the `resume_mode` path `ferros rpc` uses).
 - Commands the TUI owns get TUI-native behavior: `:quit`, `:detach`, `:frame N`, `:thread N` update the panes; `:help` with no argument opens the help overlay plus the command list.
-- New TUI-only commands are few and listed in `:help`: `:mouse on|off`, `:layout wide|compact|narrow|auto`, `:expand <path>` (#779), `:watch <path>` and `:unwatch <n>` (#850).
+- New TUI-only commands are few and listed in `:help`: `:mouse on|off`, `:layout wide|compact|narrow|auto`, `:expand <path>` (#779), `:display <path>` and `:undisplay <n>` (#850; renamed from `:watch`/`:unwatch` in #1147 so those reach the REPL's hardware watchpoints).
 
 A command palette (`Ctrl-P`, fuzzy over commands and actions) is not in the first release; `:` with completion covers the same need with less surface.
 
@@ -588,7 +588,7 @@ Readiness: **ready** = the controller has what is needed today; **engine** = nee
 
 | Feature | Readiness |
 |---|---|
-| Watch expressions (a Watch section in Variables, `:watch <path>`, kept across stops) | done (#850) |
+| Watch expressions (a Watch section in Variables, `:display <path>`, kept across stops) | done (#850) |
 | Registers pane (frame registers for caller frames) | done (#854: pane `8` over `ThreadRegisters`/`FrameRegisters`, changed values marked `•`, `x` hex/decimal) |
 | Memory pane (hex view at an address or a value's pointer) | done (#855: pane `9`, `:memory <address or path>`, `m` in Variables, reads of the rows on screen, `??` for unreadable rows) |
 | Statics/globals section | ready (#851: a `Statics` section in Variables over `StaticNodes`) |

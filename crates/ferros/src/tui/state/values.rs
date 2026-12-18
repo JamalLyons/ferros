@@ -1,5 +1,5 @@
-//! The commands that act on Variables: `:expand <path>`, and the watch list (`:watch <path>`,
-//! `w` on a Variables row, `:unwatch <n>`; `super::super::watch`).
+//! The commands that act on Variables: `:expand <path>`, and the watch list (`:display <path>`,
+//! `w` on a Variables row, `:undisplay <n>`; `super::super::watch`).
 
 use super::super::msg::{Cmd, ConsoleText};
 use super::super::pane::PaneId;
@@ -35,14 +35,14 @@ impl AppState
         vec![Cmd::SetWatches(self.model.watches.exprs())]
     }
 
-    /// `:unwatch <n>`: remove the `n`th watch and send the list to the driver.
+    /// `:undisplay <n>`: remove the `n`th watch and send the list to the driver.
     pub(super) fn unwatch(&mut self, n: usize, console: &mut ConsoleText) -> Vec<Cmd>
     {
         let Some(expr) = self.model.watches.remove(n) else {
-            console.error = Some(format!("no watch {n} (watch lists the numbers)"));
+            console.error = Some(format!("no watch expression {n} (display lists the numbers)"));
             return Vec::new();
         };
-        self.message = Some(Message::info(format!("unwatched {expr}")));
+        self.message = Some(Message::info(format!("stopped displaying {expr}")));
         vec![Cmd::SetWatches(self.model.watches.exprs())]
     }
 }

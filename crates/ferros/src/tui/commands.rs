@@ -1,6 +1,6 @@
 //! The commands the TUI adds to the REPL's (`docs/design/tui.md`, "Command line and
 //! Console"): `:mouse on|off`, `:output colors on|off`, `:layout wide|medium|compact|narrow|auto`, `:expand <path>`,
-//! `:watch <path>`, `:unwatch <n>`, `:memory <address or path>`, `:config path|reload`, and `:help` with no argument, which opens the help overlay with the command list.
+//! `:display <path>`, `:undisplay <n>`, `:memory <address or path>`, `:config path|reload`, and `:help` with no argument, which opens the help overlay with the command list.
 //!
 //! A `:` line is looked up here first ([`parse`]); only a line this table does not own goes
 //! to the driver and the REPL's registry. `:help <name>` of a command here shows its
@@ -61,17 +61,19 @@ pub const COMMANDS: &[TuiCommand] = &[
                must be stopped.",
     },
     TuiCommand {
-        name: "watch",
-        summary: "watch a value at every stop, at the top of Variables",
-        help: "watch [<path>]\n\nAdd <path> to the Watch section at the top of the Variables pane. Every watch is \
-               evaluated in the selected frame at each stop and kept across stops and relaunches; it opens like a local. A \
-               path is what print takes: counter, order.items[0], (*boxed).0. A watch that cannot be evaluated shows why. \
-               w on a Variables row watches it. Without an argument, list the watches with their numbers.",
+        name: "display",
+        summary: "show a value at every stop, in the Watch section of Variables",
+        help: "display [<path>]\n\nAdd <path> to the Watch section at the top of the Variables pane. Every watch \
+               expression is evaluated in the selected frame at each stop and kept across stops and relaunches; it opens \
+               like a local. A path is what print takes: counter, order.items[0], (*boxed).0. One that cannot be evaluated \
+               shows why. w on a Variables row adds it. Without an argument, list them with their numbers. This does not \
+               stop the program: watch <path> sets a hardware watchpoint, as in the REPL.",
     },
     TuiCommand {
-        name: "unwatch",
-        summary: "remove a watch by its number",
-        help: "unwatch <n>\n\nRemove the nth watch, as watch with no argument numbers them (the first is 1).",
+        name: "undisplay",
+        summary: "remove a watch expression by its number",
+        help: "undisplay <n>\n\nRemove the nth watch expression, as display with no argument numbers them (the first is \
+               1). unwatch <id> deletes a hardware watchpoint, as in the REPL.",
     },
     TuiCommand {
         name: "memory",
@@ -113,12 +115,12 @@ pub const OVERLAY: &[Help] = &[
         action: "open a value in Variables",
     },
     Help {
-        keys: ":watch <path>",
-        action: "watch a value at every stop",
+        keys: ":display <path>",
+        action: "show a value at every stop",
     },
     Help {
-        keys: ":unwatch <n>",
-        action: "remove a watch",
+        keys: ":undisplay <n>",
+        action: "remove a watch expression",
     },
     Help {
         keys: ":memory <address>",
@@ -145,10 +147,10 @@ pub enum TuiLine
     Layout(Option<LayoutChoice>),
     /// `:expand <path>`.
     Expand(String),
-    /// `:watch <path>`; `None` lists the watches.
-    Watch(Option<String>),
-    /// `:unwatch <n>`, 1-based.
-    Unwatch(usize),
+    /// `:display <path>`; `None` lists the watch expressions.
+    Display(Option<String>),
+    /// `:undisplay <n>`, 1-based.
+    Undisplay(usize),
     /// `:memory <address or path>`.
     Memory(MemoryTarget),
     /// `:config` or `:config path`: where the config file is.
@@ -218,14 +220,14 @@ pub fn parse(name: &str, args: &str) -> Option<Result<TuiLine, String>>
             .ok_or_else(|| format!("unknown layout '{word}': use {}", LayoutChoice::WORDS)),
         ("expand", "") => Err("usage: expand <path>".to_owned()),
         ("expand", path) => Ok(TuiLine::Expand(path.to_owned())),
-        ("watch", "") => Ok(TuiLine::Watch(None)),
-        ("watch", path) => Ok(TuiLine::Watch(Some(path.to_owned()))),
-        ("unwatch", n) => n
+        ("display", "") => Ok(TuiLine::Display(None)),
+        ("display", path) => Ok(TuiLine::Display(Some(path.to_owned()))),
+        ("undisplay", n) => n
             .parse()
             .ok()
             .filter(|&n| n > 0)
-            .map(TuiLine::Unwatch)
-            .ok_or_else(|| "usage: unwatch <n> (watch lists the numbers)".to_owned()),
+            .map(TuiLine::Undisplay)
+            .ok_or_else(|| "usage: undisplay <n> (display lists the numbers)".to_owned()),
         ("memory", "") => Err("usage: memory <address or path>".to_owned()),
         ("memory", target) => Ok(TuiLine::Memory(match repl::commands::parse_address(target) {
             Ok(address) => MemoryTarget::Address(address.raw()),
@@ -247,10 +249,10 @@ fn is_hexdump(args: &str) -> bool
 }
 
 /// The commands of [`COMMANDS`] that take a REPL command's name: `memory` opens the Memory
-/// pane, and only `memory <address> <len>` still reaches the REPL's hexdump. `watch` and
-/// `unwatch` keep the Variables pane's watch expressions; the REPL's hardware watchpoints
-/// of the same names are set with `W` on a Variables row instead.
-pub const SHADOWED: &[&str] = &["memory", "watch", "unwatch"];
+/// pane, and only `memory <address> <len>` still reaches the REPL's hexdump. The REPL's
+/// `watch`, `unwatch` and `watchpoints` (hardware watchpoints) are not shadowed: the Watch
+/// section's expressions are `display` and `undisplay`.
+pub const SHADOWED: &[&str] = &["memory"];
 
 /// [`COMMANDS`] the REPL does not have, as entries of the REPL's `help` list.
 #[must_use]

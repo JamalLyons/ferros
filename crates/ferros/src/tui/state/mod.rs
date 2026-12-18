@@ -33,7 +33,7 @@
 //! history and completion: [`super::cmdline`]): it takes every key but `Ctrl-C`, `Ctrl-L` and
 //! `Ctrl-Z`; `Enter` sends the line to the driver as [`Cmd::RunCommand`], whose text the
 //! Console pane shows, and `Esc` cancels it. `:quit` quits at once, without `q`'s question. The commands the TUI
-//! adds (`:mouse`, `:layout`, `:expand`, `:watch`, `:unwatch`, `:memory <address or path>`, and `:help` with no argument or of one of those) run
+//! adds (`:mouse`, `:layout`, `:expand`, `:display`, `:undisplay`, `:memory <address or path>`, and `:help` with no argument or of one of those) run
 //! here instead ([`super::commands`]); their text and errors go to the Console as a driver's
 //! would. A failed command's
 //! error is also shown on the message line, for [`ERROR_SHOWN`] or until the next key
@@ -63,7 +63,7 @@
 //! A lost program ([`Update::Lost`]) opens a modal that takes every key (`lost.rs`).
 //!
 //! Map: `mod.rs` (`AppState`, `update`), `model.rs` (`Model`, engine data), `render.rs` (the
-//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:watch`, `:unwatch`, `w`), `memory.rs` (`:memory`, `m`), `search_keys.rs` (the `/` line, `]` and `[`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help, stop history and picker overlays' keys and wheel), `config.rs` (applying the `[tui]` tables of `config.toml`).
+//! status bar, body, message and hints lines), `run_keys.rs` (applying run-key outcomes, `may_run`), `values.rs` (`:expand`, `:display`, `:undisplay`, `w`), `memory.rs` (`:memory`, `m`), `search_keys.rs` (the `/` line, `]` and `[`), `lost.rs` (the exited and lost-program states), `overlays.rs` (the help, stop history and picker overlays' keys and wheel), `config.rs` (applying the `[tui]` tables of `config.toml`).
 
 mod config;
 pub use self::config::ConfigSource;
@@ -770,9 +770,9 @@ impl AppState
             }
             TuiLine::Layout(None) => console.output = format!("layout: {}\n", self.layout_text()),
             TuiLine::Expand(path) => return self.expand(&path, console),
-            TuiLine::Watch(None) => console.output = self.model.watches.listing(),
-            TuiLine::Watch(Some(path)) => return self.watch(&path),
-            TuiLine::Unwatch(n) => return self.unwatch(n, console),
+            TuiLine::Display(None) => console.output = self.model.watches.listing(),
+            TuiLine::Display(Some(path)) => return self.watch(&path),
+            TuiLine::Undisplay(n) => return self.unwatch(n, console),
             TuiLine::Memory(target) => return self.memory_line(target, console),
             TuiLine::HelpOverlay => {
                 self.help = Some(HelpOverlay::with_commands(self.focus));

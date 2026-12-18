@@ -12,33 +12,33 @@ expression: screen
 ┃                                                                                              ┃│                                                              │
 ┃                                                                                              ┃│                                                              │
 ┃                                                                                              ┃│                                                              │
-┃       ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓        │
-┃       ┃Source                  Navigate                Other                   Commands                                                             ┃        │
-┃       ┃ j/k   move              Tab    next pane        :       command         :mouse on|off                            mouse capture              ┃        │
-┃       ┃ .     back to stop      S-Tab  previous pane    ?       help            :output colors on|off                    program output colors      ┃────────┘
-┃       ┃ b/F9  breakpoint        1-7    jump to pane     H       stop history    :layout wide|medium|compact|narrow|auto  arrange the panes          ┃────────┐
-┃       ┃ D     disassembly       8/9/0  extra panes      Esc     back out        :expand <path>                           open a value in Variables  ┃n.rs:206│
-┃       ┃                         z      zoom pane        Ctrl-L  redraw          :watch <path>                            watch a value at every stop┃n.rs:250│
-┃       ┃Run                      u      caller frame     Ctrl-Z  suspend         :unwatch <n>                             remove a watch             ┃        │
-┃       ┃ c/F5       continue     d      callee frame     q       quit            :memory <address>                        show memory in pane 9      ┃        │
-┃       ┃ n/F10      next         o      open file/fn                             :config path|reload                      the config file            ┃        │
-┃       ┃ s/F11      step                                Search                                                                                       ┃────────┘
-┃       ┃ f/S-F11    finish      Breakpoints              /  search                                                                                   ┃────────┐
-┃       ┃ i          stepi        b/F9  breakpoint        ]  next match                                                                               ┃n.rs:206│
-┃       ┃ Ctrl-C/F6  interrupt    P     catch panic       [  previous match                                                                           ┃        │
-┃       ┃ r          relaunch                                                                                                                         ┃        │
-┃       ┃                                                                                                                                             ┃        │
-┗━━━━━━━┃Every REPL command works after ':' (:help <command>)                                                                                         ┃────────┘
-┌ 5 Brea┃Shift-drag selects text while the mouse is on                                                                                                ┃────────┐
-│    id ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛        │
-│▶ ●  1  main.rs:206                               1││                                                    ││output        show or hide program output's colors │
-│                                                   ││                                                    ││  in the Output pane                               │
-│  catch panic: off                                 ││                                                    ││layout        fix the layout class, or follow the  │
-│                                                   ││                                                    ││  terminal size (auto)                             │
-│                                                   ││                                                    ││expand        open a value in Variables by path and│
-│                                                   ││                                                    ││  select it                                        │
+┃        ┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓        │
+┃        ┃Source                  Navigate                Other                   Commands                                                            ┃        │
+┃        ┃ j/k   move              Tab    next pane        :       command         :mouse on|off                            mouse capture             ┃        │
+┃        ┃ .     back to stop      S-Tab  previous pane    ?       help            :output colors on|off                    program output colors     ┃────────┘
+┃        ┃ b/F9  breakpoint        1-7    jump to pane     H       stop history    :layout wide|medium|compact|narrow|auto  arrange the panes         ┃────────┐
+┃        ┃ D     disassembly       8/9/0  extra panes      Esc     back out        :expand <path>                           open a value in Variables ┃n.rs:206│
+┃        ┃                         z      zoom pane        Ctrl-L  redraw          :display <path>                          show a value at every stop┃n.rs:250│
+┃        ┃Run                      u      caller frame     Ctrl-Z  suspend         :undisplay <n>                           remove a watch expression ┃        │
+┃        ┃ c/F5       continue     d      callee frame     q       quit            :memory <address>                        show memory in pane 9     ┃        │
+┃        ┃ n/F10      next         o      open file/fn                             :config path|reload                      the config file           ┃        │
+┃        ┃ s/F11      step                                Search                                                                                      ┃────────┘
+┃        ┃ f/S-F11    finish      Breakpoints              /  search                                                                                  ┃────────┐
+┃        ┃ i          stepi        b/F9  breakpoint        ]  next match                                                                              ┃n.rs:206│
+┃        ┃ Ctrl-C/F6  interrupt    P     catch panic       [  previous match                                                                          ┃        │
+┃        ┃ r          relaunch                                                                                                                        ┃        │
+┃        ┃                                                                                                                                            ┃        │
+┗━━━━━━━━┃Every REPL command works after ':' (:help <command>)                                                                                        ┃────────┘
+┌ 5 Break┃Shift-drag selects text while the mouse is on                                                                                               ┃────────┐
+│    id  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛path and│
+│▶ ●  1  main.rs:206                               1││                                                    ││  select it                                        │
+│                                                   ││                                                    ││display       show a value at every stop, in the   │
+│  catch panic: off                                 ││                                                    ││  Watch section of Variables                       │
+│                                                   ││                                                    ││undisplay     remove a watch expression by its     │
+│                                                   ││                                                    ││  number                                           │
 │                                                   ││                                                    ││config        show where the config file is, or    │
 │                                                   ││                                                    ││  read it again                                    │
+│                                                   ││                                                    ││                                                   │
 └───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
 
  ↑↓ scroll  Esc back out  q quit

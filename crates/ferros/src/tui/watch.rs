@@ -2,8 +2,8 @@
 //! keeps on screen at every stop, in a Watch section at the top of Variables.
 //!
 //! - **The list is the UI's.** [`Watches`] lives in the [`Model`](super::state::Model) and is
-//!   kept by expression across stops and relaunches. `:watch <path>` and `w` on a Variables
-//!   row add one, `:unwatch <n>` removes the `n`th. Every change sends the whole list to the
+//!   kept by expression across stops and relaunches. `:display <path>` and `w` on a Variables
+//!   row add one, `:undisplay <n>` removes the `n`th. Every change sends the whole list to the
 //!   driver ([`Cmd::SetWatches`](super::msg::Cmd::SetWatches)).
 //! - **The driver evaluates.** It keeps its copy of the list and evaluates every watch with
 //!   `EvaluateNode` in the selected frame: in each stop snapshot (stamped with the stop), after
@@ -111,13 +111,13 @@ impl Watches
         changed
     }
 
-    /// The Console text of `:watch` with no argument: each watch, numbered as `:unwatch`
+    /// The Console text of `:display` with no argument: each watch, numbered as `:undisplay`
     /// takes it, with its value.
     #[must_use]
     pub fn listing(&self) -> String
     {
         if self.nodes.is_empty() {
-            return "no watches (add one with `watch <path>`)\n".to_owned();
+            return "no watch expressions (add one with `display <path>`)\n".to_owned();
         }
         let mut text = String::new();
         for (index, node) in self.nodes.iter().enumerate() {

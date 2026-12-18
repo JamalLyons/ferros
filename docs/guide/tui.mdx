@@ -104,7 +104,7 @@ A medium-size terminal (120×34), stopped at a breakpoint:
 | # | Pane | Shows |
 | --- | --- | --- |
 | 1 | Source | The selected frame's file: line numbers, breakpoint marks, `▶` on the current line, `›` on the cursor line, Rust token coloring. The title names the file relative to the program's directory (`std/…` for the standard library); the bottom border shows `line/lines`, and `source is newer than the binary` when the file changed after the build. |
-| 2 | Variables | The selected frame's arguments and locals as a tree. Children load a page at a time as they come on screen. Open values stay open by path across steps. Long standard-library type names are shortened (`Vec<u64>`, `HashMap<&str, u32>`); the last line shows the selected row's full type. After the frame's values, a closed `Statics` row opens to the main executable's statics (what `:globals` lists), read a page at a time; each opens like a local, and a long qualified name keeps its tail (`…config::LIMIT`). Watch expressions (`:watch <path>`) sit in a Watch section above the frame's values. |
+| 2 | Variables | The selected frame's arguments and locals as a tree. Children load a page at a time as they come on screen. Open values stay open by path across steps. Long standard-library type names are shortened (`Vec<u64>`, `HashMap<&str, u32>`); the last line shows the selected row's full type. After the frame's values, a closed `Statics` row opens to the main executable's statics (what `:globals` lists), read a page at a time; each opens like a local, and a long qualified name keeps its tail (`…config::LIMIT`). Watch expressions (`:display <path>`) sit in a Watch section above the frame's values. |
 | 3 | Stack | The selected thread's frames, `[inlined]` frames marked. Runtime frames after your `main` and thread start-up frames fold into one `┄ N runtime frames` row. |
 | 4 | Threads | Every thread, its name and where it is; each thread that stopped carries its stop's mark (`● bp 4`), so two workers at one breakpoint are both marked. `a` switches to the **Async Tasks** view (title `async tasks N`): each live Tokio task's id, state (`running`, `scheduled`, `idle`, `complete`), the function it waits in, the thread polling a running task, and the `file:line` of the `.await` it waits at, or why there are none (no supported runtime linked). `Enter` on a task inspects it: Stack lists its await chain (titled `task <id>`), Source shows the selected frame's `.await` line, and Variables its upvars and locals. `u`/`d` move along the chain. `Enter` on the selected thread in the thread view, selecting another thread, or the next stop goes back to the thread. |
 | 5 | Breakpoints | Each breakpoint's mark, id, location, condition or log message (or `pending:` and the reason), hit count; then each watchpoint (`◉`) with its id, the path it watches, `write` and the value's type, and hit count; and a `catch panic: on\|off` row. |
@@ -270,11 +270,13 @@ The TUI adds these:
 | `:output colors on\|off` | Show the program's ANSI colors and styles in the Output pane (on, the default), or show its output plain. Without `on` or `off`, say which. |
 | `:layout wide\|medium\|compact\|narrow\|auto` | Arrange the panes as that size class whatever the terminal size (while it is at least 60×16). `auto`, the default, follows the size again. Without an argument, say which is in use. |
 | `:expand <path>` | Open every value on the way to `<path>` in Variables, open the value, select it and focus Variables. A path is what `print` takes: `inventory.owner`, `numbers[3]`, `(*boxed).0`. The program must be stopped. |
-| `:watch <path>` | Add `<path>` to the Watch section at the top of Variables. Watches are evaluated in the selected frame at every stop, kept across stops and relaunches, and open like locals. A watch that cannot be evaluated shows its error, dimmed, and the rest of the stop reads as usual. `:watch` alone lists the watches with their numbers. |
-| `:unwatch <n>` | Remove the `n`th watch, as `:watch` numbers them. |
+| `:display <path>` | Add `<path>` to the Watch section at the top of Variables. Watch expressions are evaluated in the selected frame at every stop, kept across stops and relaunches, and open like locals. One that cannot be evaluated shows its error, dimmed, and the rest of the stop reads as usual. `:display` alone lists them with their numbers. It never stops the program; for that, see the watchpoints below. |
+| `:undisplay <n>` | Remove the `n`th watch expression, as `:display` numbers them. |
 | `:memory <address>` | Show memory at `<address>` (decimal or `0x` hex) in the Memory pane and focus it. `:memory <path>` shows what the value at `<path>` points to, as `m` in Variables does. `:memory <address> <len>` is still the REPL's hexdump, printed in the Console. |
 | `:config path\|reload` | `path` (the default) shows where the [config file](#config-file) is; `reload` reads it again and applies its `[tui]` tables. A `[tui]` table with an error changes nothing. |
 | `:help` | Open the help overlay with this list. |
+
+Hardware watchpoints are the REPL's commands, unchanged: `:watch <path> [read\|write\|access]` sets one (write by default) and the program stops right after the next matching access, `:unwatch <id>` deletes one, and `:watchpoints` lists them. Each change shows at once in the Breakpoints pane, as `W` and `x` there do.
 
 Editing keys on the `:` line follow the REPL's emacs-style editor:
 
@@ -368,7 +370,7 @@ With `--stdin tty` the program runs on a pseudo-terminal of its own instead: its
 
 - **Interactive stdin needs `--stdin tty`.** Without it a program that reads the terminal gets `/dev/null` or `--stdin FILE` only. The `ferros tui` launch dialog gives the program `/dev/null`.
 - **`s` enters only closures defined in the function you step from.** With the default step filter, `s` on `values.iter().map(|v| v * 2).collect()` stops inside the closure. A named function passed to a skipped call (`map(double)`) runs with the call; set a breakpoint in it, use `:step-filter off`, or press `i`. See [the step filter](/docs/stepping/#the-step-filter-step-filter).
-- **`W` watchpoints stop on writes only.** In the TUI `:watch` adds a watch expression, not a watchpoint, so a read or access watchpoint (`watch <path> read`) needs the line REPL.
+- **`W` watchpoints stop on writes only.** For a read or access watchpoint, type `:watch <path> read` or `:watch <path> access`.
 
 <Aside>
 The design behind the TUI, with its mockups and decisions, is in [`docs/design/tui.md`](https://github.com/JamalLyons/ferros/blob/trunk/docs/design/tui.md).

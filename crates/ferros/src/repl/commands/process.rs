@@ -263,8 +263,8 @@ impl ReplCommand for Kill
 
     fn help(&self) -> &'static str
     {
-        "kill\n\nTerminate the program with SIGKILL. Its breakpoints are forgotten. 'run' launches a killed \
-         program again."
+        "kill\n\nTerminate the program with SIGKILL. 'run' launches a killed program again, with its \
+         file:line and function breakpoints resolved again (address breakpoints are deleted)."
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, args: &str) -> CommandResult

@@ -70,6 +70,7 @@ pub use self::config::ConfigSource;
 mod lost;
 mod memory;
 mod model;
+mod notices;
 mod overlays;
 mod render;
 mod run_keys;

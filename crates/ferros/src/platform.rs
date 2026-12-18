@@ -20,17 +20,30 @@ use crate::tui::input::TerminalInput;
 use crate::tui::signals::Signal;
 
 /// Print one stderr line when this process lacks the debugger entitlement and is not
-/// root. Launch, attach, `ferros rpc`, and `ferros dap` call this before `task_for_pid`.
-///
-/// An entitled process, root, and any operating system other than macOS print nothing,
-/// so a binary the signing runner executed stays quiet and DAP/RPC stdout is untouched.
+/// root ([`missing_debugger_entitlement`]). `ferros dap` calls this before any `task_for_pid`.
 pub fn warn_if_missing_debugger_entitlement()
+{
+    if let Some(warning) = missing_debugger_entitlement() {
+        eprintln!("{warning}");
+    }
+}
+
+/// The one-line warning when this process lacks the debugger entitlement and is not root.
+/// Launch, attach, `ferros rpc`, and `ferros tui` say it (on stderr, or in the TUI's Console)
+/// before `task_for_pid`.
+///
+/// An entitled process, root, and any operating system other than macOS get `None`, so a
+/// binary the signing runner executed stays quiet and DAP/RPC stdout is untouched.
+pub fn missing_debugger_entitlement() -> Option<String>
 {
     #[cfg(target_os = "macos")]
     {
-        if let Some(warning) = ferros_macos::entitlement::missing_debugger_entitlement_warning() {
-            eprintln!("{warning}");
-        }
+        ferros_macos::entitlement::missing_debugger_entitlement_warning()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
     }
 }
 

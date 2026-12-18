@@ -25,7 +25,7 @@ So `--no-tui` beats `default_ui = "tui"`, `--tui` beats `default_ui = "repl"`, `
 
 ## Errors
 
-Ferros checks the file at start and prints each problem on stderr before any UI opens. Each problem names the full key path:
+Ferros checks the file at start and prints each problem on stderr before any UI opens; the TUI, whose screen would hide stderr, lists them in its Console pane instead and names one on the message line. Each problem names the full key path:
 
 ```text
 error: config /Users/me/.config/ferros/config.toml: a section with an error uses its defaults:

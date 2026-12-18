@@ -28,7 +28,7 @@ ferros launch --json -c 'break my_crate::parse' -c continue -c locals -c 'bt 8' 
 - After `continue` stops, use `locals`, `print <path>` (`print config.items[0]`, `print *node`), `bt [n]`, `frame <n>` then `locals`, `next`, `step`, `finish`.
 - Arguments for the program go after `--`.
 
-Output: a `launched` event, then one `response` or `error` line per command, with the program's stdout and stderr as `output` events in between. A resume command's response has `"type":"stop"`: read `data.reason` (`breakpoint`, `panic`, `exited`, `fault`, `signal`), `data.location` and `data.source_line`. The exit status is 0 when every command succeeded and 1 otherwise.
+Output: a `launched` event, then one `response` or `error` line per command, with the program's stdout and stderr as `output` events in between. A resume command's response has `"type":"stop"`: read `data.reason` (`breakpoint`, `watchpoint`, `panic`, `single_step`, `signal`, `fault`, `interrupted`, `exited`, `killed`, `other`), `data.location` and `data.source_line`. The exit status is 0 when every command succeeded and 1 otherwise.
 
 A breakpoint response whose `data.sites` is empty and whose `data.pending` is a string did not resolve: fix the function path or file name before continuing, or the program runs to the end.
 
@@ -48,6 +48,18 @@ ferros launch --json -c 'catch panic' -c continue -c locals -c quit <test-binary
 ```
 
 The first command prints each test target's name and binary path; `-- test_name` runs only that test. `catch panic` stops at a failing `assert!` with the assertion message in `data.detail`; use `break` instead to stop earlier.
+
+## Recipe: async code and Tokio tasks
+
+```sh
+ferros launch --json -c 'break my_crate::handler' -c continue -c tasks -c 'bt --async' -c 'task 3' -c locals -c quit ./target/debug/my_app
+```
+
+- `tasks` lists live Tokio 1.x tasks: `id`, `state` (`running`, `scheduled`, `idle`, `complete`), the `thread_id` polling a running task, and the `future` it is in. `runtime` is null with a `diagnostic` when no Tokio runtime is found; that is not an error.
+- `task <id>` selects a task, parked or running; `bt`, `frame`, `up`, `down`, `locals` and `print` then read its `.await` chain and the locals saved at its suspension point.
+- `bt --async [id]` prints a task's logical call chain, innermost `.await` first, without changing the selection.
+- `next`, `step` and `finish` are await-aware: `next` over an `.await` stops on the next line of the same `async fn` when that task runs again, even on another worker thread. Only a task running on an OS thread can be stepped; for a parked task, set a breakpoint inside it.
+- Task names are always null (Tokio does not keep them); `spawn_location` is filled only when the program is built with `--cfg tokio_unstable`.
 
 ## Recipe: a live session (hangs, multi-step investigation)
 
@@ -89,4 +101,4 @@ An error line has `error.code` (stable), `error.message` (says what went wrong) 
 
 ## Limits
 
-No expression evaluation (`print` reads values, it cannot call functions or do arithmetic), no async-aware stepping, no Linux, Windows or Intel Macs. Command reference: https://ferros.jamallyons.com/docs/cli/
+No expression evaluation (`print` reads values, it cannot call functions or do arithmetic), task discovery for Tokio 1.x only (not `async-std` or `smol`), no Linux, Windows or Intel Macs. Command reference: https://ferros.jamallyons.com/docs/cli/

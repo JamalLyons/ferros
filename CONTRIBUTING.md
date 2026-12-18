@@ -183,7 +183,7 @@ Ferros releases are tagged by the maintainer from `trunk`. All crates share one 
 3. Run `just check`, open the PR, and merge it.
 4. Tag the merge commit with the bare version and push the tag.
 5. Publish the GitHub release with the changelog section as its notes: `just changelog notes <version> > notes.md`, then `gh release create <version> --title "$(just changelog title <version>)" --notes-file notes.md` (add `--prerelease` for a pre-release). `notes` points repository-relative links at the tag. Publishing posts the notes to Discord (`.github/workflows/discord-release.yml`).
-6. Update the Homebrew formula's `url` and `sha256` for the new tag (`packaging/homebrew/ferros.rb`).
+6. Publishing also runs `.github/workflows/homebrew-tap.yml`, which writes the tag's `url`, `sha256` and commit (the `FERROS_GIT_COMMIT` that `ferros report` prints) into the tap's `Formula/ferros.rb`. Check that `ferros report` from `brew install jamallyons/tap/ferros` names the tag's commit, not `commit unknown`, and copy the new `url`, `sha256` and commit into `packaging/homebrew/ferros.rb` so the source formula matches the tap.
 
 Questions, bug reports and feature ideas go in [GitHub Issues](https://github.com/JamalLyons/ferros/issues). Please follow the [Rust Code of Conduct](https://www.rust-lang.org/policies/code-of-conduct).
 

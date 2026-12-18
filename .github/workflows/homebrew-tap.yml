@@ -52,6 +52,7 @@ jobs:
           tap_formula="homebrew-tap/Formula/ferros.rb"
 
           tag=""
+          commit=""
           if [ "$EVENT_NAME" = "release" ]; then
             tag="$RELEASE_TAG"
           elif [ -n "$INPUT_TAG" ]; then
@@ -64,12 +65,17 @@ jobs:
             trap 'rm -f -- "$tarball"' EXIT
             curl -fsSL "$url" -o "$tarball"
             sha=$(sha256sum "$tarball" | awk '{print $1}')
+            # `ferros report` prints this; the tarball has no git metadata to read it from.
+            git fetch --quiet --depth=1 origin "refs/tags/${tag}:refs/tags/${tag}"
+            commit=$(git rev-parse "refs/tags/${tag}^{commit}")
             commit_msg="ferros ${tag}"
           elif [ -f "$tap_formula" ]; then
             # Preserve the tap's currently published release url and sha256 when syncing
             # formula-only edits from trunk, so trunk changes never downgrade a release.
             url=$(sed -n 's/^  url "\(.*\)"$/\1/p' "$tap_formula" | head -n 1)
             sha=$(sed -n 's/^  sha256 "\([0-9a-f]\{64\}\)"$/\1/p' "$tap_formula" | head -n 1)
+            # Empty when the tap predates the FERROS_GIT_COMMIT line; the source formula's value stays.
+            commit=$(sed -n 's/^ *ENV\["FERROS_GIT_COMMIT"\] = .*"\([0-9a-f]\{40\}\)"$/\1/p' "$tap_formula" | head -n 1)
             commit_msg="ferros: sync formula from ferros@${GITHUB_SHA::7}"
           else
             url=""
@@ -79,7 +85,7 @@ jobs:
 
           cp packaging/homebrew/ferros.rb "$tap_formula"
           if [ -n "$url" ] && [ -n "$sha" ]; then
-            sh scripts/update-homebrew-formula.sh "$tap_formula" "$url" "$sha"
+            sh scripts/update-homebrew-formula.sh "$tap_formula" "$url" "$sha" ${commit:+"$commit"}
           fi
 
           echo "COMMIT_MSG=$commit_msg" >> "$GITHUB_ENV"

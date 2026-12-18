@@ -116,3 +116,42 @@ fn ferros_tui_esc_quits_cleanly_and_restores_terminal()
         }
     });
 }
+
+#[test]
+fn the_interactive_stdin_toggle_launches_the_program_on_a_terminal_of_its_own()
+{
+    run(|t| {
+        let fixture = fixture!("read_line");
+        let tag = t.tag();
+        let mut tui = TuiScreen::tui_launcher(&tag, &[], &[]);
+
+        tui.wait_for(r"\[1 Launch\]", TIMEOUT);
+        tui.send_keys(fixture.path().display().to_string().as_bytes());
+        // Args: the harness tag, so cleanup tracks the launched fixture.
+        tui.send_keys(b"\x1b[B");
+        tui.send_keys(tag.as_str().as_bytes());
+        // Cwd, Env, Resign copy, then Interactive stdin; Space turns it on.
+        tui.send_keys(b"\x1b[B\x1b[B\x1b[B\x1b[B");
+        tui.wait_for(r"Space toggle", TIMEOUT);
+        tui.send_keys(b" ");
+        tui.wait_for(r"\[x\] Interactive stdin", TIMEOUT);
+        tui.send_keys(b"\r");
+        tui.wait_for(r"STOPPED", TIMEOUT);
+
+        // As with `--stdin tty`: the Output pane's input mode types into the program.
+        tui.send_keys(b"6");
+        tui.wait_for(r"\[6 Output\]", TIMEOUT);
+        tui.send_keys(b"c");
+        tui.wait_for(r"RUNNING", TIMEOUT);
+        tui.send_keys(b"\r");
+        tui.wait_for(r"INPUT \(Esc leaves\)", TIMEOUT);
+        tui.send_keys(b"from the launcher\r");
+        tui.wait_for(r"  read: from the launcher", TIMEOUT);
+        tui.wait_for(r"EXITED", TIMEOUT);
+
+        tui.send_keys(b"\x1b");
+        tui.wait_for(r"follow ━*┛", TIMEOUT);
+        tui.send_keys(b"q");
+        assert!(tui.wait_exit().success(), "{}", tui.dump());
+    });
+}

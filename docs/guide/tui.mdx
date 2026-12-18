@@ -42,18 +42,18 @@ ferros tui
 ferros tui -c 'break my_app::main' -c continue
 ```
 
-**Launch** has four fields: `Program` (the binary), `Args` (split as a shell splits words, so quotes group), `Cwd` (the working directory; empty means ferros's own) and `Env` (`KEY=VALUE` words). `~` at the start of `Program` or `Cwd` is your home directory. Below them, **Recent** lists the last 20 launches that started, newest first, kept in `recent.json` next to the [config file](#config-file); a relative `Program` or `Cwd` is kept joined to the directory ferros started in, so the entry launches from anywhere.
+**Launch** has four fields: `Program` (the binary), `Args` (split as a shell splits words, so quotes group), `Cwd` (the working directory; empty means ferros's own) and `Env` (`KEY=VALUE` words). `~` at the start of `Program` or `Cwd` is your home directory. The `Options` row under them has two toggles: `Resign copy` launches a re-signed copy of the program, as `ferros launch --resign` does ([Hardened and system programs](/docs/signing/#hardened-and-system-programs)), and `Interactive stdin` runs the program on a terminal of its own that the Output pane types into, as `ferros launch --tui --stdin tty` does. Below them, **Recent** lists the last 20 launches that started, newest first, kept in `recent.json` next to the [config file](#config-file); a relative `Program` or `Cwd` is kept joined to the directory ferros started in, so the entry launches from anywhere. An entry keeps its toggles, shown after it as `[--resign]` or `[--stdin tty]`.
 
 | Key | Action |
 | --- | --- |
-| `Tab` | In `Program` or `Cwd`: complete the path (`Cwd` offers directories only). One match fills in; several fill in their common prefix and open a completion list. In `Args` or `Env`: the next field. On a Recent row: copy it into the fields. |
+| `Tab` | In `Program` or `Cwd`: complete the path (`Cwd` offers directories only). One match fills in; several fill in their common prefix and open a completion list. In `Args`, `Env` or a toggle: the next field. On a Recent row: copy it into the fields. |
 | `↑↓` (`Ctrl-P`/`Ctrl-N`) | The previous or next field; in Recent, the previous or next entry. |
 | `j`/`k` | In Recent: the next or previous entry. |
-| `Space` | In Recent: copy the entry into the fields to edit it. |
+| `Space` | On a toggle: turn it on or off. In Recent: copy the entry into the fields to edit it. |
 | `Enter` | Launch. On a Recent row, launch that entry as it was. In a completion list, insert the selected path. |
 | `Esc` | Close the completion list; otherwise quit. |
 
-A field edits with `←→`, `Home`/`End` (`Ctrl-A`/`Ctrl-E`), `Ctrl-B`/`Ctrl-F`, `Ctrl-Left`/`Ctrl-Right` (or `Alt-Left`/`Alt-Right`) a word, `Backspace`, `Delete` (`Ctrl-D`), `Ctrl-W` (or `Alt-Backspace`), `Ctrl-U` and `Ctrl-K`, as the [`:` line](#commands) does; a paste goes into the focused field. The launched program's stdin is `/dev/null`.
+A field edits with `←→`, `Home`/`End` (`Ctrl-A`/`Ctrl-E`), `Ctrl-B`/`Ctrl-F`, `Ctrl-Left`/`Ctrl-Right` (or `Alt-Left`/`Alt-Right`) a word, `Backspace`, `Delete` (`Ctrl-D`), `Ctrl-W` (or `Alt-Backspace`), `Ctrl-U` and `Ctrl-K`, as the [`:` line](#commands) does; a paste goes into the focused field. Without `Interactive stdin`, the launched program's stdin is `/dev/null`.
 
 **Attach** lists the running processes with their pid, user, name and path, attachable ones first, then newest first. Type to filter: the query's characters must appear in order, in any case, in the name, pid, path or user. Among the attachable (or the non-attachable) processes, an exact pid comes first, and a name match weighs more than a pid, path or user match. A process ferros cannot attach to stays in the list with the reason in brackets (`[current process]`, `[different user]`, `[system protected]`, `[already traced]`, `[unsupported architecture]`), and `Enter` on it explains instead of trying. macOS refuses every debugger a `[system protected]` process (a hardened app or an Apple system binary such as `/bin/zsh`), so its row offers the one thing that works: `Ctrl-O` launches a re-signed copy of its program, with no arguments, as `ferros launch --resign` does ([Hardened and system programs](/docs/signing/#hardened-and-system-programs)). The running original is not touched, and such a launch is not added to Recent.
 
@@ -67,7 +67,9 @@ A field edits with `←→`, `Home`/`End` (`Ctrl-A`/`Ctrl-E`), `Ctrl-B`/`Ctrl-F`
 | `Tab` | Back to Launch. |
 | `Esc` | Quit. |
 
-On either tab, `Shift-Tab` switches tabs (the hint row shows it; `F1` or `Alt-1` shows Launch and `F2` or `Alt-2` shows Attach where the terminal passes those keys), `Ctrl-C` quits, `Ctrl-L` redraws and `Ctrl-Z` suspends. A click on a tab, a field or a list row selects it. With `--ascii`, the hint row draws the arrow keys as `^v`.
+On either tab, `Shift-Tab` switches tabs (the hint row shows it; `F1` or `Alt-1` shows Launch and `F2` or `Alt-2` shows Attach where the terminal passes those keys), `Ctrl-C` quits, `Ctrl-L` redraws and `Ctrl-Z` suspends. A click on a tab, a field or a list row selects it; a click on a toggle also flips it. With `--ascii`, the hint row draws the arrow keys as `^v`.
+
+While a target starts, the message line shows a spinner with `Starting <program>...` (or `Re-signing a copy of <program> and starting it...`, or `Attaching to process <pid>...`): copying and signing a program, or macOS asking for Developer Tools access, can take a while. Other keys wait meanwhile; `Ctrl-C` or `Esc` quits once the start returns, killing a program it launched.
 
 When a launch or attach fails, the error stays on the message line above the hints, wrapped across rows, with a `hint:` row naming what to try next when ferros knows one. In a terminal smaller than 60×16 the launcher draws only a notice; there, `q` or `Esc` quits, as `q` does in the debugging screen.
 

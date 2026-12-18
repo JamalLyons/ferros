@@ -969,9 +969,15 @@ fn run_tui_launcher(loaded: &config::Loaded, options: TuiOptions, mut notices: N
         platform::list_processes,
     );
     match started {
-        Ok(Some((debugger, message, tui))) => {
+        Ok(Some(tui::launcher::Started {
+            debugger,
+            message,
+            tui,
+            program_input,
+        })) => {
             info!("{message}");
             settings.notices = notices.take();
+            settings.program_input = program_input;
             if tui::run_on(debugger, &message, options.commands, settings, tui) {
                 ExitCode::SUCCESS
             } else {
@@ -1011,7 +1017,11 @@ fn start_launcher_choice(
             for (key, value) in req.env {
                 spec = spec.env(key, value);
             }
-            let capture = platform::stdio_capture().map_err(|error| format!("stdio capture: {error}"))?;
+            let capture = if req.stdin_tty {
+                platform::pty_capture().map_err(|error| format!("--stdin tty: {error}"))?
+            } else {
+                platform::stdio_capture().map_err(|error| format!("stdio capture: {error}"))?
+            };
             (Target::Launch(spec), Some(capture))
         }
         tui::launcher::Choice::Attach(pid) => (Target::Attach(pid), None),

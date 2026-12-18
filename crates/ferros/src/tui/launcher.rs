@@ -5,12 +5,17 @@
 //!
 //! - **Launch** a binary with optional arguments, working directory, and environment
 //!   variables, assisted by filesystem path completion (`Tab`) and a persisted list of
-//!   recent launches; or
+//!   recent launches, optionally as a re-signed copy (`Resign copy`, as `--resign`) or on a
+//!   terminal of its own (`Interactive stdin`, as `--stdin tty`), both toggled with `Space`; or
 //! - **Attach** to a running process by fuzzy-searching the host process list
 //!   ([`platform::list_processes`](crate::platform::list_processes)), with non-attachable processes explicitly marked and
 //!   explained rather than hidden. A `[system protected]` process with a known path can
 //!   instead be launched as a re-signed copy (`Ctrl-O`, as `ferros launch --resign`); the
 //!   running original stays out of reach.
+//!
+//! A chosen target starts on a worker thread while the dialog shows a spinner with
+//! `Starting ...` or `Re-signing ...`, so copying and signing a program or waiting on the
+//! system's Developer Tools access dialog never leaves the screen frozen.
 //!
 //! Once a target is chosen and started, the dialog hands off its terminal directly to the
 //! debugging TUI without leaving the alternate screen. If starting the target fails, the
@@ -19,29 +24,33 @@
 //!
 //! Submodules: `attach` (process scoring and the re-signed launch offer), `complete` (path
 //! completion and shell-word parsing), `event_loop` ([`run`]), `field` (single-line text editor and viewport
-//! helpers), `recent` (persisted recent launches), `render` (ratatui drawing).
+//! helpers), `mouse` (clicks and the wheel), `recent` (persisted recent launches), `render`
+//! (ratatui drawing), `starting` (the spinner while a target starts).
 
 mod attach;
 mod complete;
 mod event_loop;
 mod field;
+mod mouse;
 mod recent;
 mod render;
+mod starting;
 #[cfg(test)]
 mod tests;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ferros_core::ProcessId;
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 
 use self::attach::{resignable, score_process};
 use self::complete::{PathCompletion, complete_path, expand_tilde, split_shell_words};
-pub use self::event_loop::run;
+pub use self::event_loop::{Started, run};
 use self::field::TextField;
 use self::recent::{RecentEntry, RecentStore};
+use self::starting::Starting;
 use super::glyphs::Glyphs;
 use super::theme::Theme;
 use crate::platform::{Attachability, ProcessEntry};
@@ -64,6 +73,10 @@ pub enum LaunchField
     Args,
     Cwd,
     Env,
+    /// The `Resign copy` toggle (`ferros launch --resign`).
+    Resign,
+    /// The `Interactive stdin` toggle (`ferros launch --stdin tty`).
+    Stdin,
     Recent,
 }
 
@@ -75,8 +88,10 @@ impl LaunchField
             Self::Program => Self::Args,
             Self::Args => Self::Cwd,
             Self::Cwd => Self::Env,
-            Self::Env if has_recent => Self::Recent,
-            Self::Env | Self::Recent => Self::Program,
+            Self::Env => Self::Resign,
+            Self::Resign => Self::Stdin,
+            Self::Stdin if has_recent => Self::Recent,
+            Self::Stdin | Self::Recent => Self::Program,
         }
     }
 
@@ -84,11 +99,19 @@ impl LaunchField
     {
         match self {
             Self::Program if has_recent => Self::Recent,
-            Self::Program | Self::Recent => Self::Env,
+            Self::Program | Self::Recent => Self::Stdin,
             Self::Args => Self::Program,
             Self::Cwd => Self::Args,
             Self::Env => Self::Cwd,
+            Self::Resign => Self::Env,
+            Self::Stdin => Self::Resign,
         }
+    }
+
+    /// Whether this field is an on/off toggle rather than a text field.
+    const fn is_toggle(self) -> bool
+    {
+        matches!(self, Self::Resign | Self::Stdin)
     }
 }
 
@@ -108,9 +131,40 @@ pub struct LaunchRequest
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, String)>,
-    /// Launch a re-signed copy of `program` (`ferros launch --resign`), chosen with `Ctrl-O`
-    /// on a `[system protected]` Attach row. Such a launch is not recorded as recent.
+    /// Launch a re-signed copy of `program` (`ferros launch --resign`): the Launch tab's
+    /// `Resign copy` toggle, or `Ctrl-O` on a `[system protected]` Attach row (which is not
+    /// recorded as recent).
     pub resign: bool,
+    /// Run the program on a terminal of its own that the Output pane types into
+    /// (`ferros launch --stdin tty`): the Launch tab's `Interactive stdin` toggle.
+    pub stdin_tty: bool,
+}
+
+impl LaunchRequest
+{
+    /// What the launcher says while this request starts: re-signing comes first when asked.
+    #[must_use]
+    pub fn progress_label(&self) -> String
+    {
+        if self.resign {
+            format!("Re-signing a copy of {} and starting it...", self.program.display())
+        } else {
+            format!("Starting {}...", self.program.display())
+        }
+    }
+}
+
+impl Choice
+{
+    /// What the launcher says while this choice starts.
+    #[must_use]
+    pub fn progress_label(&self) -> String
+    {
+        match self {
+            Self::Launch(request) => request.progress_label(),
+            Self::Attach(pid) => format!("Attaching to process {}...", pid.raw()),
+        }
+    }
 }
 
 /// Why [`run`]'s `start_target` could not start the chosen target.
@@ -167,6 +221,8 @@ struct HitAreas
     args: Rect,
     cwd: Rect,
     env: Rect,
+    resign: Rect,
+    stdin: Rect,
     list: Rect,
 }
 
@@ -179,6 +235,10 @@ pub struct LauncherState
     args: TextField,
     cwd: TextField,
     env: TextField,
+    /// The `Resign copy` toggle (`--resign`).
+    resign: bool,
+    /// The `Interactive stdin` toggle (`--stdin tty`).
+    stdin_tty: bool,
     recent: RecentStore,
     recent_selected: usize,
     recent_top: Cell<usize>,
@@ -198,6 +258,8 @@ pub struct LauncherState
     work_dir: PathBuf,
     home_dir: Option<PathBuf>,
     banner: Option<Banner>,
+    /// The target being started, while the event loop waits on it.
+    starting: Option<Starting>,
     theme: Theme,
     glyphs: &'static Glyphs,
     hits: Cell<HitAreas>,
@@ -225,6 +287,8 @@ impl LauncherState
             args: TextField::default(),
             cwd: TextField::default(),
             env: TextField::default(),
+            resign: false,
+            stdin_tty: false,
             recent,
             recent_selected: 0,
             recent_top: Cell::new(0),
@@ -241,6 +305,7 @@ impl LauncherState
             work_dir,
             home_dir,
             banner: None,
+            starting: None,
             theme,
             glyphs,
             hits: Cell::new(HitAreas::default()),
@@ -278,6 +343,13 @@ impl LauncherState
         });
     }
 
+    /// Whether the dialog shows the Launch tab, so a started launch came from its fields.
+    #[must_use]
+    pub fn on_launch_tab(&self) -> bool
+    {
+        self.tab == Tab::Launch
+    }
+
     /// Replace the process list and reapply the current attach filter.
     pub fn set_processes(&mut self, processes: Vec<ProcessEntry>)
     {
@@ -301,6 +373,8 @@ impl LauncherState
             args: self.args.text.trim().to_owned(),
             cwd,
             env: self.env.text.trim().to_owned(),
+            resign: self.resign,
+            stdin_tty: self.stdin_tty,
         });
     }
 
@@ -318,6 +392,9 @@ impl LauncherState
     /// Handle one crossterm event.
     pub fn handle_event(&mut self, event: Event) -> LauncherAction
     {
+        if self.starting.is_some() {
+            return Self::starting_action(&event);
+        }
         match event {
             Event::Key(key) => self.handle_key(key),
             Event::Paste(text) => self.handle_paste(&text),
@@ -340,7 +417,7 @@ impl LauncherState
                 LaunchField::Args => self.args.insert_str(text),
                 LaunchField::Cwd => self.cwd.insert_str(text),
                 LaunchField::Env => self.env.insert_str(text),
-                LaunchField::Recent => return LauncherAction::None,
+                LaunchField::Resign | LaunchField::Stdin | LaunchField::Recent => return LauncherAction::None,
             },
             Tab::Attach => {
                 self.filter.insert_str(text);
@@ -352,6 +429,9 @@ impl LauncherState
 
     fn handle_key(&mut self, key: KeyEvent) -> LauncherAction
     {
+        if self.starting.is_some() {
+            return Self::starting_action(&Event::Key(key));
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
 
@@ -486,25 +566,10 @@ impl LauncherState
 
         match key.code {
             KeyCode::Esc => return LauncherAction::Quit,
-            KeyCode::Tab => match self.field {
-                LaunchField::Program => {
-                    self.complete_active_path(false);
-                    return LauncherAction::Redraw;
-                }
-                LaunchField::Cwd => {
-                    self.complete_active_path(true);
-                    return LauncherAction::Redraw;
-                }
-                LaunchField::Args | LaunchField::Env => {
-                    self.field = self.field.next(has_recent);
-                    return LauncherAction::Redraw;
-                }
-                LaunchField::Recent => {
-                    self.populate_from_recent();
-                    self.field = LaunchField::Program;
-                    return LauncherAction::Redraw;
-                }
-            },
+            KeyCode::Tab => {
+                self.launch_tab_key(has_recent);
+                return LauncherAction::Redraw;
+            }
             KeyCode::Down => {
                 if self.field == LaunchField::Recent && has_recent {
                     if self.recent_selected + 1 < self.recent.entries().len() {
@@ -564,18 +629,54 @@ impl LauncherState
         if self.field == LaunchField::Recent {
             return self.handle_recent_key(key);
         }
+        if self.field.is_toggle() {
+            return match key.code {
+                KeyCode::Char(' ') => {
+                    self.toggle(self.field);
+                    LauncherAction::Redraw
+                }
+                _ => LauncherAction::None,
+            };
+        }
 
         let edited = match self.field {
             LaunchField::Program => self.program.handle_key(key),
             LaunchField::Args => self.args.handle_key(key),
             LaunchField::Cwd => self.cwd.handle_key(key),
             LaunchField::Env => self.env.handle_key(key),
-            LaunchField::Recent => false,
+            LaunchField::Resign | LaunchField::Stdin | LaunchField::Recent => false,
         };
         if edited {
             LauncherAction::Redraw
         } else {
             LauncherAction::None
+        }
+    }
+
+    /// `Tab` on the Launch tab: complete a path in `Program` or `Cwd`, fill the fields from
+    /// a Recent row, otherwise move to the next field.
+    fn launch_tab_key(&mut self, has_recent: bool)
+    {
+        match self.field {
+            LaunchField::Program => self.complete_active_path(false),
+            LaunchField::Cwd => self.complete_active_path(true),
+            LaunchField::Args | LaunchField::Env | LaunchField::Resign | LaunchField::Stdin => {
+                self.field = self.field.next(has_recent);
+            }
+            LaunchField::Recent => {
+                self.populate_from_recent();
+                self.field = LaunchField::Program;
+            }
+        }
+    }
+
+    /// Flip the `Resign copy` or `Interactive stdin` toggle.
+    fn toggle(&mut self, field: LaunchField)
+    {
+        match field {
+            LaunchField::Resign => self.resign = !self.resign,
+            LaunchField::Stdin => self.stdin_tty = !self.stdin_tty,
+            _ => {}
         }
     }
 
@@ -588,6 +689,8 @@ impl LauncherState
         self.args.set(entry.args);
         self.cwd.set(entry.cwd);
         self.env.set(entry.env);
+        self.resign = entry.resign;
+        self.stdin_tty = entry.stdin_tty;
     }
 
     fn complete_active_path(&mut self, dirs_only: bool)
@@ -675,7 +778,8 @@ impl LauncherState
             args,
             cwd,
             env,
-            resign: false,
+            resign: self.resign,
+            stdin_tty: self.stdin_tty,
         }))
     }
 
@@ -782,6 +886,7 @@ impl LauncherState
             cwd: None,
             env: Vec::new(),
             resign: true,
+            stdin_tty: false,
         }))
     }
 
@@ -809,104 +914,5 @@ impl LauncherState
         self.filtered = scored.into_iter().map(|(_, _, idx)| idx).collect();
         self.process_selected = 0;
         self.process_top.set(0);
-    }
-
-    fn handle_mouse(&mut self, mouse: MouseEvent) -> LauncherAction
-    {
-        let hits = self.hits.get();
-        let point = Position::new(mouse.column, mouse.row);
-        match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                if hits.launch_tab.contains(point) {
-                    return self.switch_tab(Tab::Launch);
-                }
-                if hits.attach_tab.contains(point) {
-                    return self.switch_tab(Tab::Attach);
-                }
-                match self.tab {
-                    Tab::Launch => {
-                        if hits.program.contains(point) {
-                            self.field = LaunchField::Program;
-                            self.completions.clear();
-                            return LauncherAction::Redraw;
-                        }
-                        if hits.args.contains(point) {
-                            self.field = LaunchField::Args;
-                            self.completions.clear();
-                            return LauncherAction::Redraw;
-                        }
-                        if hits.cwd.contains(point) {
-                            self.field = LaunchField::Cwd;
-                            self.completions.clear();
-                            return LauncherAction::Redraw;
-                        }
-                        if hits.env.contains(point) {
-                            self.field = LaunchField::Env;
-                            self.completions.clear();
-                            return LauncherAction::Redraw;
-                        }
-                        if hits.list.contains(point) {
-                            let row = usize::from(mouse.row - hits.list.y);
-                            if self.completions.is_empty() {
-                                let idx = self.recent_top.get() + row;
-                                if idx < self.recent.entries().len() {
-                                    self.field = LaunchField::Recent;
-                                    self.recent_selected = idx;
-                                    return LauncherAction::Redraw;
-                                }
-                            } else {
-                                let idx = self.completion_top.get() + row;
-                                if idx < self.completions.len() {
-                                    self.completion_selected = idx;
-                                    return LauncherAction::Redraw;
-                                }
-                            }
-                        }
-                    }
-                    Tab::Attach => {
-                        if hits.list.contains(point) {
-                            let row = usize::from(mouse.row - hits.list.y);
-                            let idx = self.process_top.get() + row;
-                            if idx < self.filtered.len() {
-                                self.process_selected = idx;
-                                return LauncherAction::Redraw;
-                            }
-                        }
-                    }
-                }
-            }
-            MouseEventKind::ScrollDown => match self.tab {
-                Tab::Launch if !self.completions.is_empty() => {
-                    self.completion_selected = (self.completion_selected + 1).min(self.completions.len() - 1);
-                    return LauncherAction::Redraw;
-                }
-                Tab::Launch if !self.recent.entries().is_empty() => {
-                    self.recent_selected = (self.recent_selected + 1).min(self.recent.entries().len() - 1);
-                    return LauncherAction::Redraw;
-                }
-                Tab::Launch => {}
-                Tab::Attach => {
-                    self.move_process(1);
-                    return LauncherAction::Redraw;
-                }
-            },
-            MouseEventKind::ScrollUp => match self.tab {
-                Tab::Launch if !self.completions.is_empty() => {
-                    self.completion_selected = self.completion_selected.saturating_sub(1);
-                    return LauncherAction::Redraw;
-                }
-                Tab::Launch if !self.recent.entries().is_empty() => {
-                    self.recent_selected = self.recent_selected.saturating_sub(1);
-                    return LauncherAction::Redraw;
-                }
-                Tab::Launch => {}
-                Tab::Attach => {
-                    self.move_process(-1);
-                    return LauncherAction::Redraw;
-                }
-            },
-            _ => {}
-        }
-        LauncherAction::None
     }
 }

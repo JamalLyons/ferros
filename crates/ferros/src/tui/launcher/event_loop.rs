@@ -1,9 +1,10 @@
 //! The launcher's event loop: terminal setup, input and signals, and starting the chosen
-//! target.
+//! target on a worker thread while a spinner shows it is starting.
 
-use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
+use std::{io, thread};
 
 use super::super::Settings;
 use super::super::glyphs::Glyphs;
@@ -17,11 +18,31 @@ use super::{Choice, LauncherAction, LauncherState, StartError};
 use crate::platform::{self, ProcessEntry};
 use crate::repl::Debugger;
 
+/// How often the starting spinner advances while a target starts.
+const SPINNER_TICK: Duration = Duration::from_millis(120);
+
+/// A target the launcher started, with the terminal still entered for the debugging TUI.
+pub struct Started
+{
+    pub debugger: Debugger,
+    /// The start line (`launched process <pid>`).
+    pub message: String,
+    pub tui: Tui,
+    /// The program runs on a terminal of its own (`Interactive stdin`, `--stdin tty`).
+    pub program_input: bool,
+}
+
+/// What [`run`]'s `start_target` returns for one choice.
+type StartResult = Result<(Debugger, String), StartError>;
+
 /// Run the launcher dialog until the user starts a target or cancels.
 ///
-/// Returns `Ok(Some((debugger, started_message, tui)))` when a target is started, leaving
-/// the terminal entered so the debugging TUI can take it over without flickering. Returns
-/// `Ok(None)` when the user quits or cancels, with the terminal already restored.
+/// `start_target` runs on a worker thread, so the dialog keeps drawing a `Starting ...` or
+/// `Re-signing ...` spinner while it copies, signs or waits on a system dialog.
+///
+/// Returns `Ok(Some(started))` when a target is started, leaving the terminal entered so
+/// the debugging TUI can take it over without flickering. Returns `Ok(None)` when the user
+/// quits or cancels, with the terminal already restored.
 ///
 /// # Errors
 ///
@@ -29,11 +50,11 @@ use crate::repl::Debugger;
 pub fn run<S, P>(
     settings: &Settings,
     recent_path: Option<PathBuf>,
-    mut start_target: S,
-    mut list_processes: P,
-) -> io::Result<Option<(Debugger, String, Tui)>>
+    start_target: S,
+    list_processes: P,
+) -> io::Result<Option<Started>>
 where
-    S: FnMut(Choice) -> Result<(Debugger, String), StartError>,
+    S: FnMut(Choice) -> StartResult + Send,
     P: FnMut() -> io::Result<Vec<ProcessEntry>>,
 {
     let mut theme = Theme::choose(settings.color, None);
@@ -57,71 +78,38 @@ where
     let mut tui = Tui::enter(mouse)?;
     let mut input = InputThread::spawn(tx.clone())?;
 
-    let mut dirty = true;
-    let outcome = loop {
-        if dirty {
-            tui.terminal().draw(|frame| state.draw(frame))?;
-            dirty = false;
-        }
-        let Ok(msg) = rx.recv() else {
-            break Ok(None);
+    let outcome = thread::scope(|scope| {
+        let (job_tx, job_rx) = mpsc::channel::<Choice>();
+        let (done_tx, done_rx) = mpsc::channel::<StartResult>();
+        let mut start_target = start_target;
+        scope.spawn(move || {
+            for choice in job_rx {
+                if done_tx.send(start_target(choice)).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut looped = Loop {
+            state: &mut state,
+            tui: &mut tui,
+            input: &mut input,
+            tx: &tx,
+            jobs: &job_tx,
+            program_input: false,
         };
-        let action = match msg {
-            Msg::Input(event) => state.handle_event(event),
-            Msg::Signal(Signal::Terminate | Signal::Hangup) => LauncherAction::Quit,
-            Msg::Signal(Signal::Suspend) => LauncherAction::Suspend,
-            Msg::Signal(Signal::Continue) => LauncherAction::Clear,
-            Msg::InputFailed(error) => break Err(io::Error::other(error)),
-            Msg::Engine(_) => LauncherAction::None,
-        };
-        match action {
-            LauncherAction::None => {}
-            LauncherAction::Redraw => dirty = true,
-            LauncherAction::Clear => {
-                tui.clear()?;
-                dirty = true;
-            }
-            LauncherAction::Suspend => {
-                input.stop();
-                let suspended = tui.suspend(platform::suspend_self);
-                input = InputThread::spawn(tx.clone())?;
-                if let Err(error) = suspended {
-                    state.set_error(format!("cannot suspend: {error}"));
-                }
-                dirty = true;
-            }
-            LauncherAction::RefreshProcesses => {
-                match list_processes() {
-                    Ok(processes) => state.set_processes(processes),
-                    Err(error) => state.set_error(format!("cannot list processes: {error}")),
-                }
-                dirty = true;
-            }
-            LauncherAction::Submit(choice) => {
-                // A re-signed launch comes from the Attach tab, not the Launch fields.
-                let is_launch = matches!(&choice, Choice::Launch(request) if !request.resign);
-                match start_target(choice) {
-                    Ok((debugger, started)) => {
-                        if is_launch {
-                            state.record_launch();
-                        }
-                        break Ok(Some((debugger, started)));
-                    }
-                    Err(error) => {
-                        state.set_start_error(error);
-                        dirty = true;
-                    }
-                }
-            }
-            LauncherAction::Quit => break Ok(None),
-        }
-    };
+        looped.run(&rx, &done_rx, list_processes)
+    });
 
     input.stop();
     match outcome {
-        Ok(Some((debugger, started))) => {
+        Ok(Some((debugger, message, program_input))) => {
             tui.clear()?;
-            Ok(Some((debugger, started, tui)))
+            Ok(Some(Started {
+                debugger,
+                message,
+                tui,
+                program_input,
+            }))
         }
         Ok(None) => {
             tui.restore()?;
@@ -130,6 +118,135 @@ where
         Err(error) => {
             let _ = tui.restore();
             Err(error)
+        }
+    }
+}
+
+/// The launcher loop's borrowed parts while the start worker runs.
+struct Loop<'a>
+{
+    state: &'a mut LauncherState,
+    tui: &'a mut Tui,
+    input: &'a mut InputThread,
+    tx: &'a mpsc::Sender<Msg>,
+    jobs: &'a mpsc::Sender<Choice>,
+    /// The submitted launch asked for `--stdin tty`.
+    program_input: bool,
+}
+
+impl Loop<'_>
+{
+    /// Handle input and start results until a target starts (with its start line and
+    /// whether it has program input) or the user quits.
+    fn run<P>(
+        &mut self,
+        rx: &mpsc::Receiver<Msg>,
+        done: &mpsc::Receiver<StartResult>,
+        mut list_processes: P,
+    ) -> io::Result<Option<(Debugger, String, bool)>>
+    where
+        P: FnMut() -> io::Result<Vec<ProcessEntry>>,
+    {
+        let state = &mut *self.state;
+        let tui = &mut *self.tui;
+        let mut dirty = true;
+        // Whether the running start's launch came from the Launch tab's fields.
+        let mut record = false;
+        loop {
+            if dirty {
+                tui.terminal().draw(|frame| state.draw(frame))?;
+                dirty = false;
+            }
+            if state.is_starting() {
+                match done.try_recv() {
+                    Ok(result) => {
+                        let quit = state.finish_starting();
+                        match result {
+                            Ok((debugger, started)) if quit => {
+                                drop((debugger, started));
+                                return Ok(None);
+                            }
+                            Ok((debugger, started)) => {
+                                if record {
+                                    state.record_launch();
+                                }
+                                return Ok(Some((debugger, started, self.program_input)));
+                            }
+                            Err(_) if quit => return Ok(None),
+                            Err(error) => state.set_start_error(error),
+                        }
+                        dirty = true;
+                        continue;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        return Err(io::Error::other("the launcher's start worker stopped"));
+                    }
+                }
+            }
+            let msg = if state.is_starting() {
+                match rx.recv_timeout(SPINNER_TICK) {
+                    Ok(msg) => msg,
+                    Err(RecvTimeoutError::Timeout) => {
+                        state.tick_starting();
+                        dirty = true;
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return Ok(None),
+                }
+            } else {
+                let Ok(msg) = rx.recv() else {
+                    return Ok(None);
+                };
+                msg
+            };
+            let action = match msg {
+                Msg::Input(event) => state.handle_event(event),
+                Msg::Signal(Signal::Terminate | Signal::Hangup) => LauncherAction::Quit,
+                Msg::Signal(Signal::Suspend) => LauncherAction::Suspend,
+                Msg::Signal(Signal::Continue) => LauncherAction::Clear,
+                Msg::InputFailed(error) => return Err(io::Error::other(error)),
+                Msg::Engine(_) => LauncherAction::None,
+            };
+            match action {
+                LauncherAction::None => {}
+                LauncherAction::Redraw => dirty = true,
+                LauncherAction::Clear => {
+                    tui.clear()?;
+                    dirty = true;
+                }
+                LauncherAction::Suspend => {
+                    self.input.stop();
+                    let suspended = tui.suspend(platform::suspend_self);
+                    *self.input = InputThread::spawn(self.tx.clone())?;
+                    if let Err(error) = suspended {
+                        state.set_error(format!("cannot suspend: {error}"));
+                    }
+                    dirty = true;
+                }
+                LauncherAction::RefreshProcesses => {
+                    match list_processes() {
+                        Ok(processes) => state.set_processes(processes),
+                        Err(error) => state.set_error(format!("cannot list processes: {error}")),
+                    }
+                    dirty = true;
+                }
+                LauncherAction::Submit(choice) => {
+                    // A re-signed launch from the Attach tab (`Ctrl-O`) is not a recent launch.
+                    record = matches!(choice, Choice::Launch(_)) && state.on_launch_tab();
+                    self.program_input = matches!(&choice, Choice::Launch(request) if request.stdin_tty);
+                    state.begin_starting(choice.progress_label());
+                    if self.jobs.send(choice).is_err() {
+                        return Err(io::Error::other("the launcher's start worker stopped"));
+                    }
+                    dirty = true;
+                }
+                LauncherAction::Quit if state.is_starting() => {
+                    state.defer_quit();
+                    dirty = true;
+                }
+                LauncherAction::Quit => return Ok(None),
+            }
         }
     }
 }

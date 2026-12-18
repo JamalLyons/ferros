@@ -99,7 +99,7 @@ impl LauncherState
 
     fn draw_launch(&self, frame: &mut Frame<'_>, body: Rect, hits: &mut HitAreas)
     {
-        let [form_area, list_area] = Layout::vertical([Constraint::Length(6), Constraint::Min(0)]).areas(body);
+        let [form_area, list_area] = Layout::vertical([Constraint::Length(7), Constraint::Min(0)]).areas(body);
 
         let form_focused = self.field != LaunchField::Recent && self.completions.is_empty();
         let form_block = Block::bordered()
@@ -116,7 +116,8 @@ impl LauncherState
         let inner = form_block.inner(form_area);
         form_block.render(form_area, frame.buffer_mut());
 
-        let [row_prog, row_args, row_cwd, row_env] = Layout::vertical([
+        let [row_prog, row_args, row_cwd, row_env, row_opts] = Layout::vertical([
+            Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
@@ -162,6 +163,7 @@ impl LauncherState
             "KEY=VALUE ...",
             self.field == LaunchField::Env,
         );
+        self.draw_toggles(frame, row_opts, hits);
 
         if self.completions.is_empty() {
             self.draw_recent(frame, list_area, hits);
@@ -202,6 +204,49 @@ impl LauncherState
             let max_x = area.x + area.width.saturating_sub(1);
             frame.set_cursor_position(Position::new(cx.min(max_x), area.y));
         }
+    }
+
+    /// The `Options` row: `[x] Resign copy` and `[ ] Interactive stdin`, each focusable and
+    /// clickable.
+    fn draw_toggles(&self, frame: &mut Frame<'_>, area: Rect, hits: &mut HitAreas)
+    {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let focused = self.field.is_toggle();
+        let marker = if focused { self.glyphs.current } else { " " };
+        let prefix = format!(" {marker} Options : ");
+        let label_style = self.theme.style(if focused { Role::Focus } else { Role::Dim });
+        let mut spans = vec![Span::styled(prefix.clone(), label_style)];
+        let mut x = area.x + u16::try_from(prefix.width()).unwrap_or(0);
+        let toggles = [
+            (LaunchField::Resign, self.resign, "Resign copy"),
+            (LaunchField::Stdin, self.stdin_tty, "Interactive stdin"),
+        ];
+        for (index, (field, on, label)) in toggles.into_iter().enumerate() {
+            if index > 0 {
+                spans.push(Span::raw("   "));
+                x += 3;
+            }
+            let text = format!("[{}] {label}", if on { "x" } else { " " });
+            let width = u16::try_from(text.width()).unwrap_or(0);
+            let rect = Rect::new(x, area.y, width, 1).intersection(area);
+            match field {
+                LaunchField::Resign => hits.resign = rect,
+                _ => hits.stdin = rect,
+            }
+            x += width;
+            let role = if self.field == field {
+                Role::Selection
+            } else if on {
+                Role::Normal
+            } else {
+                Role::Dim
+            };
+            spans.push(Span::styled(text, self.theme.style(role)));
+        }
+        let line = Line::from(spans);
+        Paragraph::new(line).render(area, frame.buffer_mut());
     }
 
     fn draw_completions(&self, frame: &mut Frame<'_>, area: Rect, hits: &mut HitAreas)
@@ -419,6 +464,21 @@ impl LauncherState
     /// row without a banner.
     fn message_rows(&self, width: usize) -> Vec<Line<'static>>
     {
+        let ellipsis = self.glyphs.ellipsis;
+        if let Some(starting) = &self.starting {
+            let spinner = self.glyphs.spinner[starting.frame % self.glyphs.spinner.len()];
+            let mut rows = vec![Line::styled(
+                truncate(&format!(" {spinner} {}", starting.label), width, ellipsis),
+                self.theme.style(Role::Focus),
+            )];
+            let note = if starting.quit_pending {
+                " quitting once the start returns"
+            } else {
+                " macOS may ask for Developer Tools access; Ctrl-C quits once the start returns"
+            };
+            rows.push(Line::styled(truncate(note, width, ellipsis), self.theme.style(Role::Dim)));
+            return rows;
+        }
         let Some(banner) = &self.banner else {
             return vec![Line::default()];
         };
@@ -427,7 +487,6 @@ impl LauncherState
         } else {
             (" ", Role::Dim)
         };
-        let ellipsis = self.glyphs.ellipsis;
         let capped = |mut rows: Vec<String>, cap: usize| {
             if rows.len() > cap {
                 rows.truncate(cap);
@@ -470,11 +529,15 @@ impl LauncherState
     {
         let arrows = format!("{}{}", self.glyphs.up, self.glyphs.down);
         let hints = match self.tab {
+            _ if self.starting.is_some() => " please wait  Ctrl-C quit".to_owned(),
             Tab::Launch if !self.completions.is_empty() => {
                 format!(" {arrows}/Tab select completion  Enter insert  Esc close completions")
             }
             Tab::Launch if self.field == LaunchField::Recent => {
                 format!(" {arrows}/jk select  Enter launch  Space/Tab edit  Shift-Tab attach  q/Esc quit")
+            }
+            Tab::Launch if self.field.is_toggle() => {
+                format!(" Space toggle  {arrows}/Tab field  Enter launch  Shift-Tab attach  Esc quit")
             }
             Tab::Launch => format!(" Tab complete path  {arrows} field  Enter launch  Shift-Tab attach  Esc quit"),
             Tab::Attach

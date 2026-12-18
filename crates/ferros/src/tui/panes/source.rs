@@ -39,6 +39,10 @@
 //!   source), a one-row banner above the disassembly says how to get to the program's code:
 //!   `:break main` then `c`, or `o` to open a file. The next stop, or a frame with source,
 //!   clears it.
+//! - `b`/`F9` (a global key, `tui::gutter`) toggles a breakpoint on the cursor line
+//!   ([`Pane::breakpoint_line`]). A click in the gutter (the mark, pointer and line number
+//!   columns) toggles one on the clicked line; a click on the text moves the cursor there. Lines that can take a breakpoint show a dim `·` in the mark
+//!   column, asked for the lines on screen at a stop ([`Pane::wants`]) and cached per file.
 //!
 //! ## Map of this file
 //!
@@ -50,10 +54,6 @@
 //! - `---- Gutter ----`: `gutter_marks`, `mark_rank`, `same_file`, `digits`, `is_rust`.
 //! - `---- Text ----`: `cell_width`, `fit`, `paint`, `push_piece`, `push_shown`, `spans`.
 //! - `---- Search ----`: `tests`, then `SourcePane`'s `Searchable` impl.
-//! - `b`/`F9` (a global key, `tui::gutter`) toggles a breakpoint on the cursor line
-//!   ([`Pane::breakpoint_line`]). A click in the gutter (the mark, pointer and line number
-//!   columns) toggles one on the clicked line; a click on the text moves the cursor there. Lines that can take a breakpoint show a dim `·` in the mark
-//!   column, asked for the lines on screen at a stop ([`Pane::wants`]) and cached per file.
 
 use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;

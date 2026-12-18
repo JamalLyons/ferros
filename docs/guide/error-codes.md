@@ -33,13 +33,13 @@ Rows marked "sent" carry that text in `detail.remedy` and in the REPL's `hint:` 
 | `thread_not_found` | `-32006` | No thread has that id or index. | Sent: Run `threads` to list the live thread ids. |
 | `no_thread_selected` | `-32007` | The command works on one thread and none is selected. | Sent: Select a thread with `thread <n>`; `threads` lists them. |
 | `breakpoint_not_found` | `-32008` | No breakpoint has that id or address. | Sent: Run `breakpoints` to list the breakpoint ids. |
-| `permission_denied` | `-32009` | macOS refused debugger access to the process. | Sent: The OS refused debugger access. Run `ferros report` and follow its `fix:` lines; see https://ferros.jamallyons.com/docs/signing/. Do not use sudo. |
+| `permission_denied` | `-32009` | macOS refused debugger access to the process. | Sent: The OS refused debugger access. Run `ferros report --target <program>` and follow its `fix:` lines; see https://ferros.jamallyons.com/docs/signing/. Do not use sudo. |
 | `source_lookup` | `-32010` | The file, line or function could not be found, or the line has no code. | Sent: Use a line inside a function body, or break on the function name. |
 | `no_debug_info` | `-32011` | The image has no usable debug information. | Sent: Rebuild with debug info: the dev profile (`cargo build`), or `debug = true` in the Cargo profile. |
 | `image_mapping` | `-32012` | A loaded image could not be read. | Check that the file at `detail.path` still exists and was not rebuilt while it ran; relaunch. |
 | `symbol_load` | `-32013` | Symbols for an image could not be loaded. | Check the file at `detail.path`; rebuild the program and relaunch. |
 | `resource_exhausted` | `-32014` | Every hardware watchpoint or breakpoint slot is in use. | Sent: The hardware slots are in use. Remove a watchpoint with `unwatch <id>` (`watchpoints` lists them). |
-| `backend_unsupported` | `-32015` | This platform does not support the operation. | Use another command; see [known issues](/docs/known-issues/). |
+| `backend_unsupported` | `-32015` | This platform or this program's architecture does not support the operation (for example an x86_64 program). | Sent: This build cannot do that for this program. If the program is not arm64 (check with `file <program>`), rebuild it for aarch64-apple-darwin (`cargo build --target aarch64-apple-darwin`); `ferros report --target <program>` shows its architecture. |
 | `stop_pending` | `-32016` | A stop is waiting to be reported, so the program cannot resume yet. | Read the pending `stopped` event, then retry. |
 | `cleanup_failed` | `-32017` | Detach or kill could not fully restore or end the program. | Check whether the program still runs (`ps -p <pid>`) and end it yourself if needed. |
 | `os_error` | `-32018` | Any other operating-system failure; `detail.os_code` holds the raw code. | Retry once; if it repeats, [report it](https://github.com/JamalLyons/ferros/issues) with `ferros report`. |

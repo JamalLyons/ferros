@@ -32,8 +32,9 @@ fn attach_to_exited_pid_returns_not_found()
 }
 
 /// When the executable hosting ferros is already signed with the debugger entitlement, a
-/// `task_for_pid` refusal does not tell the user to re-sign; it points to `ferros report`
-/// and stays front-end neutral (no CLI launch command).
+/// `task_for_pid` refusal does not tell the user to re-sign; it names the likely target
+/// restrictions and stays front-end neutral (no CLI launch command). It does not repeat
+/// `ferros report`, which the `permission_denied` remedy printed beside it names (#1136).
 #[test]
 fn attach_permission_denial_does_not_tell_signed_host_to_resign()
 {
@@ -45,7 +46,8 @@ fn attach_permission_denial_does_not_tell_signed_host_to_resign()
         let BackendError::PermissionDenied(detail) = err else {
             panic!("expected PermissionDenied, got {err:?}");
         };
-        assert!(detail.contains("ferros report"), "{detail}");
+        assert!(detail.contains("Hardened Runtime"), "{detail}");
+        assert!(!detail.contains("ferros report"), "{detail}");
         assert!(!detail.contains("Sign the executable"), "{detail}");
         assert!(!detail.contains("just sign-debugger"), "{detail}");
         assert!(!detail.contains("ferros launch"), "{detail}");

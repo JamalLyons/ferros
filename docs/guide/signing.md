@@ -78,7 +78,7 @@ In the TUI launcher, `Ctrl-O` on a `[system protected]` Attach row launches a re
 
 ## Troubleshooting
 
-If you are running an installed `ferros` binary and hit a bug or permission error, run `ferros report` (pass `--target <binary>` to inspect the program you were debugging, or `--json` for machine-readable output). It checks the running binary's signature and debugger entitlement, Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing anything, redacts your home directory as `~`, and prints a prefilled GitHub issue link.
+If you are running an installed `ferros` binary and hit a bug or permission error, run `ferros report` (pass `--target <binary>` to inspect the program you were debugging, or `--json` for machine-readable output). It checks the running binary's signature and debugger entitlement, Developer Mode, the `system.privilege.taskport` rule, and SIP without `sudo` or writing anything, redacts your home directory as `~`, and ends with a short GitHub Issues link to paste the output into (`--issue-url` prints a prefilled issue URL instead). With `--target`, it also prints the program's CPU architecture and warns when it has no arm64 slice (an x86_64-only build).
 
 If you have a clone of the repository, run `just doctor` first. It checks the debugger's signature and entitlement, Developer Mode, the macOS authorization rule that controls debugging, your `_developer` group membership, and your toolchains. It needs no sudo and changes nothing, and for each problem it prints the command that fixes it.
 

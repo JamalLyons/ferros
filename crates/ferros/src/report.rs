@@ -52,11 +52,27 @@ pub fn collect(target: Option<&Path>, code: Option<&str>) -> DiagnosticReport
     report
 }
 
-/// Run `ferros report` and write either human-readable text or one JSON object to stdout.
-pub fn run(json: bool, target: Option<&Path>, code: Option<&str>) -> ExitCode
+/// How `ferros report` prints the report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format
+{
+    /// Human-readable text ending with a short GitHub issue link.
+    Text,
+    /// Human-readable text ending with a GitHub issue URL prefilled with the report.
+    TextWithIssueUrl,
+    /// One JSON object.
+    Json,
+}
+
+/// Run `ferros report` and write the report to stdout in `format`.
+pub fn run(format: Format, target: Option<&Path>, code: Option<&str>) -> ExitCode
 {
     let report = collect(target, code);
-    let output = if json { render_json(&report) } else { report.render_text() };
+    let output = match format {
+        Format::Text => report.render_text(),
+        Format::TextWithIssueUrl => report.render_text_with_issue_url(),
+        Format::Json => render_json(&report),
+    };
     let mut stdout = io::stdout().lock();
     if writeln!(stdout, "{}", output.trim_end()).is_err() {
         return ExitCode::FAILURE;
@@ -73,7 +89,7 @@ pub fn is_known_error_code(code: &str) -> bool
 
 /// Render `report` as one pretty-printed JSON object with stable `snake_case` keys.
 ///
-/// The prefilled GitHub issue URL is intentionally omitted from `--json` output so the
+/// Any GitHub issue URL is intentionally omitted from `--json` output so the
 /// structured object stays compact and machine-friendly.
 #[must_use]
 pub fn render_json(report: &DiagnosticReport) -> String
@@ -144,6 +160,8 @@ struct WireTarget<'a>
     hardened_runtime: Option<bool>,
     debug_info: Option<&'a str>,
     signature: Option<&'a str>,
+    architecture: Option<&'a str>,
+    architecture_warning: Option<&'a str>,
 }
 
 impl<'a> From<&'a DiagnosticReport> for WireReport<'a>
@@ -229,6 +247,8 @@ impl<'a> From<&'a TargetInfo> for WireTarget<'a>
             hardened_runtime: info.hardened_runtime,
             debug_info: info.debug_info.as_deref(),
             signature: info.signature.as_deref(),
+            architecture: info.architecture.as_deref(),
+            architecture_warning: info.architecture_warning.as_deref(),
         }
     }
 }
@@ -449,6 +469,8 @@ mod tests
             hardened_runtime: Some(true),
             debug_info: Some("embedded".to_owned()),
             signature: Some("valid (ad-hoc)".to_owned()),
+            architecture: Some("x86_64".to_owned()),
+            architecture_warning: Some("x86_64 only".to_owned()),
         });
         report.code = Some("permission_denied".to_owned());
         report.code_known = Some(true);
@@ -461,6 +483,8 @@ mod tests
         assert_eq!(value["target"]["hardened_runtime"], true);
         assert_eq!(value["target"]["debug_info"], "embedded");
         assert_eq!(value["target"]["signature"], "valid (ad-hoc)");
+        assert_eq!(value["target"]["architecture"], "x86_64");
+        assert_eq!(value["target"]["architecture_warning"], "x86_64 only");
         assert_eq!(value["code"], "permission_denied");
     }
 

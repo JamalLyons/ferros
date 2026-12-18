@@ -57,10 +57,12 @@ fn report_text_prints_sections_issue_url_and_redacts_home()
     assert!(stdout.contains("system:"), "{stdout}");
     assert!(stdout.contains("tools:"), "{stdout}");
     assert!(stdout.contains("logs:   ~/.ferros"), "{stdout}");
-    assert!(
-        stdout.contains("https://github.com/JamalLyons/ferros/issues/new?"),
-        "missing prefilled GitHub issue URL:\n{stdout}"
+    let last = stdout.trim_end().lines().last().unwrap_or_default();
+    assert_eq!(
+        last, "To file an issue, paste the output above at: https://github.com/JamalLyons/ferros/issues/new",
+        "default text should end with one short issue link:\n{stdout}"
     );
+    assert!(!stdout.contains("issues/new?"), "no prefilled URL by default:\n{stdout}");
     assert!(
         !stdout.contains(&home.display().to_string()),
         "home directory leaked into text report:\n{stdout}"
@@ -71,6 +73,29 @@ fn report_text_prints_sections_issue_url_and_redacts_home()
     );
     // Read-only: must not create ~/.ferros.
     assert!(!home.join(".ferros").exists(), "ferros report should not create ~/.ferros");
+}
+
+#[test]
+fn report_issue_url_flag_prints_prefilled_url()
+{
+    let (home, _cleanup) = scratch("issue-url");
+    let output = run_ferros(
+        Path::new(env!("CARGO_BIN_EXE_ferros")),
+        &["report", "--issue-url", "permission_denied"],
+        &home,
+    );
+    assert!(
+        output.status.success(),
+        "ferros report --issue-url failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let last = stdout.trim_end().lines().last().unwrap_or_default();
+    assert!(
+        last.starts_with("https://github.com/JamalLyons/ferros/issues/new?title=Bug%20report%20%28permission_denied%29"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains(&home.display().to_string()), "{stdout}");
 }
 
 #[test]
@@ -149,7 +174,52 @@ fn report_target_inspects_existing_and_missing_binaries()
         assert_eq!(value["target"]["exists"], true);
         assert_eq!(value["target"]["executable"], true);
         assert!(value["target"]["signature"].is_string());
+        let architecture = value["target"]["architecture"].as_str().expect("architecture");
+        assert!(architecture.contains("arm64"), "{architecture}");
+        assert_eq!(value["target"]["architecture_warning"], Value::Null);
     }
+}
+
+/// An x86_64-only binary is named as such and warned about (issue #1136).
+#[test]
+fn report_target_warns_on_x86_64_only_binary()
+{
+    if std::env::consts::OS != "macos" {
+        return;
+    }
+    let (home, _cleanup) = scratch("x86-64");
+    let thin = home.join("echo-x86_64");
+    let lipo = Command::new("lipo")
+        .arg("/bin/echo")
+        .args(["-thin", "x86_64", "-output"])
+        .arg(&thin)
+        .output();
+    let Ok(lipo) = lipo else {
+        eprintln!("skipping: lipo is not installed");
+        return;
+    };
+    assert!(
+        lipo.status.success(),
+        "lipo failed: {}",
+        String::from_utf8_lossy(&lipo.stderr)
+    );
+
+    let bin = Path::new(env!("CARGO_BIN_EXE_ferros"));
+    let target = thin.to_str().unwrap();
+    let json_args = vec!["report", "--json", "--target", target];
+    let json = run_ferros(bin, &json_args, &home);
+    assert!(json.status.success());
+    let value: Value = serde_json::from_slice(&json.stdout).expect("valid json");
+    assert_eq!(value["target"]["architecture"], "x86_64");
+    let warning = value["target"]["architecture_warning"].as_str().expect("warning");
+    assert!(warning.contains("aarch64-apple-darwin"), "{warning}");
+
+    let text_args = vec!["report", "--target", target];
+    let text = run_ferros(bin, &text_args, &home);
+    assert!(text.status.success());
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(stdout.contains("architecture:     x86_64"), "{stdout}");
+    assert!(stdout.contains("warning:          x86_64 only:"), "{stdout}");
 }
 
 #[test]

@@ -11,7 +11,9 @@
 //! - `---- Constants and FFI ----`: Security framework constants, `TASKPORT_RIGHT`,
 //!   `BREW_REINSTALL_FIX`, and `SessionGetInfo`.
 //! - `---- Public probes ----`: `probe_system`, `probe_developer_tools`, `probe_checks`,
-//!   `inspect_target`, and `inspect_macho_bytes`.
+//!   `inspect_target`, `inspect_macho_bytes`, and target architecture helpers
+//!   (`host_architecture`, `architecture_name`, `record_architecture`,
+//!   `architecture_warning`).
 //! - `---- Code signing and self checks ----`: `CodeSignInfo`, `probe_codesign`,
 //!   `parse_codesign_details`, Homebrew install detection (`is_homebrew_install`,
 //!   `signature_fix_hint`, `entitlement_fix_hint`), `probe_self_signature`,
@@ -164,11 +166,9 @@ fn inspect_macho_bytes(path: &Path, bytes: &[u8], info: &mut TargetInfo)
 {
     let slice_bytes = match universal_slices(bytes) {
         Some(Ok(slices)) => {
-            let host_arch = match std::env::consts::ARCH {
-                "aarch64" => object::Architecture::Aarch64,
-                "x86_64" => object::Architecture::X86_64,
-                _ => object::Architecture::Unknown,
-            };
+            let arches: Vec<object::Architecture> = slices.iter().map(|s| s.architecture).collect();
+            record_architecture(info, &arches, true);
+            let host_arch = host_architecture();
             slices
                 .iter()
                 .find(|s| s.architecture == host_arch)
@@ -195,6 +195,9 @@ fn inspect_macho_bytes(path: &Path, bytes: &[u8], info: &mut TargetInfo)
         return;
     }
 
+    if info.architecture.is_none() {
+        record_architecture(info, &[file.architecture()], false);
+    }
     info.executable = Some(file.kind() == ObjectKind::Executable);
 
     if has_dwarf(&file) {
@@ -218,6 +221,59 @@ fn inspect_macho_bytes(path: &Path, bytes: &[u8], info: &mut TargetInfo)
     } else {
         info.debug_info = Some("none".to_owned());
     }
+}
+
+/// The architecture this process runs as.
+fn host_architecture() -> object::Architecture
+{
+    match std::env::consts::ARCH {
+        "aarch64" => object::Architecture::Aarch64,
+        "x86_64" => object::Architecture::X86_64,
+        _ => object::Architecture::Unknown,
+    }
+}
+
+/// Short name for a CPU architecture as `file` and `lipo` print it.
+fn architecture_name(architecture: object::Architecture) -> String
+{
+    match architecture {
+        object::Architecture::Aarch64 => "arm64".to_owned(),
+        object::Architecture::X86_64 => "x86_64".to_owned(),
+        object::Architecture::I386 => "i386".to_owned(),
+        object::Architecture::Arm => "arm".to_owned(),
+        other => format!("{other:?}").to_lowercase(),
+    }
+}
+
+/// Fill `info.architecture` from the binary's slice `arches` (`universal` when it is a
+/// multi-architecture file) and warn when no slice is arm64, the only architecture the
+/// backend debugs.
+fn record_architecture(info: &mut TargetInfo, arches: &[object::Architecture], universal: bool)
+{
+    let names: Vec<String> = arches.iter().copied().map(architecture_name).collect();
+    info.architecture = Some(if universal {
+        format!("universal ({})", names.join(", "))
+    } else {
+        names.join(", ")
+    });
+    info.architecture_warning = architecture_warning(arches, &names);
+}
+
+/// The warning for a binary with slice `arches`, or `None` when one of them is arm64.
+fn architecture_warning(arches: &[object::Architecture], names: &[String]) -> Option<String>
+{
+    if arches.is_empty() || arches.contains(&object::Architecture::Aarch64) {
+        return None;
+    }
+    let what = if arches.iter().all(|arch| *arch == object::Architecture::X86_64) {
+        "x86_64 only".to_owned()
+    } else {
+        format!("no arm64 slice ({})", names.join(", "))
+    };
+    Some(format!(
+        "{what}: ferros debugs arm64 programs; rebuild for aarch64-apple-darwin (`cargo build --target \
+         aarch64-apple-darwin`) and confirm with `file <binary>`"
+    ))
 }
 
 // ---- Code signing and self checks ----
@@ -991,6 +1047,47 @@ mod tests
         assert_eq!(info.hardened_runtime, None);
         assert_eq!(info.debug_info, None);
         assert_eq!(info.signature, None);
+        assert_eq!(info.architecture, None);
+        assert_eq!(info.architecture_warning, None);
+    }
+
+    #[test]
+    fn record_architecture_flags_targets_without_an_arm64_slice()
+    {
+        use object::Architecture::{Aarch64, I386, X86_64};
+
+        let mut info = TargetInfo::unknown("app");
+        record_architecture(&mut info, &[Aarch64], false);
+        assert_eq!(info.architecture.as_deref(), Some("arm64"));
+        assert_eq!(info.architecture_warning, None);
+
+        record_architecture(&mut info, &[X86_64, Aarch64], true);
+        assert_eq!(info.architecture.as_deref(), Some("universal (x86_64, arm64)"));
+        assert_eq!(info.architecture_warning, None);
+
+        record_architecture(&mut info, &[X86_64], false);
+        assert_eq!(info.architecture.as_deref(), Some("x86_64"));
+        let warning = info.architecture_warning.clone().expect("x86_64 warning");
+        assert!(warning.starts_with("x86_64 only:"), "{warning}");
+        assert!(warning.contains("aarch64-apple-darwin"), "{warning}");
+        assert!(warning.contains("file <binary>"), "{warning}");
+
+        record_architecture(&mut info, &[X86_64, I386], true);
+        assert_eq!(info.architecture.as_deref(), Some("universal (x86_64, i386)"));
+        let warning = info.architecture_warning.clone().expect("no-arm64 warning");
+        assert!(warning.starts_with("no arm64 slice (x86_64, i386):"), "{warning}");
+    }
+
+    #[test]
+    fn inspect_own_test_binary_reports_host_architecture()
+    {
+        let exe = std::env::current_exe().expect("current exe");
+        let info = inspect_target(&exe);
+        assert_eq!(
+            info.architecture.as_deref(),
+            Some(architecture_name(host_architecture()).as_str())
+        );
+        assert_eq!(info.architecture_warning, None);
     }
 
     #[test]

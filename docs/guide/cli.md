@@ -69,6 +69,7 @@ Most of these flags have a persistent setting in the config file, `~/.config/fer
 | `--port <PORT>` | `dap` | Serve one client over TCP on 127.0.0.1:PORT instead of stdio (for debugging the adapter; 0 picks a free port, printed on stderr) |
 | `--dry-run`, `-n` | `clean` | Print what would be removed without deleting anything |
 | `--include-config` | `clean` | Also remove `config.toml` (kept by default) |
+| `--issue-url` | `report` | End the text output with a GitHub issue URL prefilled with the report |
 | `--target <BINARY>` | `report` | Also inspect the target executable you were trying to debug |
 <!-- END GENERATED: cli-subcommand-options -->
 

@@ -3,7 +3,12 @@
 //! Design: `docs/design/tui.md`, section 2 ("Panes") and "Command line and Console". Each
 //! [`Update::Console`] adds its lines as the REPL prints them: the line after the prompt
 //! (`(ferros) print x`), then its output, then `error: <message>` in the error role when it
-//! failed. The stop a `:` line resumed into adds the REPL's stop lines when it arrives.
+//! failed, followed by `hint: <remedy>` when the error has one. The stop a `:` line resumed
+//! into adds the REPL's stop lines when it arrives.
+//!
+//! A line wider than the pane wraps onto the rows below it (continuation rows indented by
+//! [`INDENT`]) instead of being cut, so a long error and its hint stay readable. Scrolling
+//! still moves by transcript line.
 //!
 //! The transcript keeps the last [`CAPACITY`] lines. Like Output, the pane follows the tail
 //! (`follow` on its border); scrolling up pauses that, and `G` or scrolling back to the
@@ -17,6 +22,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget as _};
+use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use super::super::msg::{ConsoleText, Update};
 use super::super::pane::{Help, KeyOutcome, Pane, PaneId, View};
@@ -27,6 +33,9 @@ use crate::repl::PROMPT;
 
 /// The most transcript lines the pane keeps; older lines are dropped first.
 pub const CAPACITY: usize = 4096;
+
+/// What a wrapped line's continuation rows start with.
+const INDENT: &str = "  ";
 
 /// The Console pane's own keys, for the help overlay and the hints line.
 const HELP: &[Help] = &[
@@ -59,6 +68,9 @@ pub struct ConsolePane
     top: usize,
     /// The inner height of the last draw, for page scrolls and the bottom.
     last_height: Cell<usize>,
+    /// The inner width of the last draw, for how many rows a wrapped line takes; `0`
+    /// before the first draw (no wrapping).
+    last_width: Cell<usize>,
 }
 
 impl Default for ConsolePane
@@ -80,6 +92,7 @@ impl ConsolePane
             follow: true,
             top: 0,
             last_height: Cell::new(1),
+            last_width: Cell::new(0),
         }
     }
 
@@ -102,6 +115,9 @@ impl ConsolePane
         if let Some(error) = &entry.error {
             self.push_line(&format!("error: {error}"), Role::Error);
         }
+        if let Some(hint) = &entry.hint {
+            self.push_line(&format!("hint: {hint}"), Role::Normal);
+        }
     }
 
     fn push_line(&mut self, text: &str, role: Role)
@@ -119,10 +135,19 @@ impl ConsolePane
         self.lines.push_back(Entry { text, role });
     }
 
-    /// The last top line: the one that shows the newest line at the bottom.
+    /// The last top line: the first of the newest lines whose wrapped rows fit in
+    /// `height` (the newest line alone when it takes more).
     fn bottom(&self, height: usize) -> usize
     {
-        self.lines.len().saturating_sub(height)
+        let width = self.last_width.get();
+        let mut rows = 0;
+        for (index, entry) in self.lines.iter().enumerate().rev() {
+            rows += wrap(&entry.text, width).len();
+            if rows > height {
+                return (index + 1).min(self.lines.len() - 1);
+            }
+        }
+        0
     }
 
     /// The first line shown at `height`.
@@ -164,15 +189,23 @@ impl Pane for ConsolePane
             return;
         }
         let height = usize::from(area.height);
+        let width = usize::from(area.width);
         self.last_height.set(height);
+        self.last_width.set(width);
         if self.lines.is_empty() {
             Paragraph::new(Line::styled("(press : to run a command)", view.style(Role::Dim))).render(area, buf);
             return;
         }
         let top = self.current_top(height);
-        for (row, entry) in self.lines.iter().skip(top).take(height).enumerate() {
-            let y = area.y + u16::try_from(row).unwrap_or(0);
-            Line::styled(entry.text.as_str(), view.style(entry.role)).render(Rect::new(area.x, y, area.width, 1), buf);
+        let rows = self
+            .lines
+            .iter()
+            .skip(top)
+            .flat_map(|entry| wrap(&entry.text, width).into_iter().map(move |row| (row, entry.role)))
+            .take(height);
+        for (index, (row, role)) in rows.enumerate() {
+            let y = area.y + u16::try_from(index).unwrap_or(0);
+            Line::styled(row, view.style(role)).render(Rect::new(area.x, y, area.width, 1), buf);
         }
     }
 
@@ -250,6 +283,58 @@ impl Searchable for ConsolePane
         if !(top..top + height).contains(&row) {
             self.scroll_to(row.saturating_sub(height / 3), height);
         }
+    }
+}
+
+/// `text` as rows at most `width` cells wide: broken at the last space that fits past the
+/// row's first half, or mid-word when none does (a long path or value fills its rows),
+/// continuation rows starting with [`INDENT`]. One row when it
+/// fits or `width` is `0`.
+fn wrap(text: &str, width: usize) -> Vec<String>
+{
+    if width == 0 || text.width() <= width {
+        return vec![text.to_owned()];
+    }
+    let mut rows = Vec::new();
+    let mut rest = text;
+    let mut indent = "";
+    loop {
+        let room = width.saturating_sub(indent.len()).max(1);
+        if rest.width() <= room {
+            rows.push(format!("{indent}{rest}"));
+            return rows;
+        }
+        let mut cells = 0;
+        let mut cut = rest.len();
+        let mut space = None;
+        for (at, c) in rest.char_indices() {
+            let w = c.width().unwrap_or(0);
+            if cells + w > room {
+                cut = at;
+                break;
+            }
+            // A break past the row's first half; an earlier one would waste the row.
+            if c == ' ' && cells * 2 >= room {
+                space = Some(at);
+            }
+            cells += w;
+        }
+        let at = if rest.get(cut..).is_some_and(|tail| tail.starts_with(' ')) {
+            cut
+        } else {
+            match space {
+                Some(at) => at,
+                // No space to break at: cut mid-word, at least one character.
+                _ => cut.max(rest.chars().next().map_or(rest.len(), char::len_utf8)),
+            }
+        };
+        let (row, tail) = rest.split_at(at);
+        rows.push(format!("{indent}{}", row.trim_end()));
+        rest = tail.trim_start_matches(' ');
+        if rest.is_empty() {
+            return rows;
+        }
+        indent = INDENT;
     }
 }
 

@@ -378,7 +378,7 @@ A command palette (`Ctrl-P`, fuzzy over commands and actions) is not in the firs
 | Exited | `□ EXITED code 0` (or `killed by SIGKILL`); panes keep the last stop's data dimmed with "program exited"; hint `r relaunch · q quit` |
 | Pending breakpoint | `◌` in gutter and list, the engine's reason in the list ("pending: no source file matching `plugin.rs` …"), and a message when it resolves (`BreakpointChanged`): "breakpoint 5 resolved in libdx_plugin.dylib" |
 | Request in flight | A spinner in the status bar after 150 ms (never for fast requests); input stays live |
-| Command error | The message line shows `error: <message>` in the error role (red **and** bold **and** the word `error:`), for 5 s or until the next key; the full text is also in the Console |
+| Command error | The message line shows `error: <message>` in the error role (red **and** bold **and** the word `error:`), for 5 s or until the next key; the full text is also in the Console, with the REPL's `hint: <remedy>` line when the error code has one (the message line then ends `; hint in Console (7)`), wrapped to the pane's width |
 | Engine wait failure | `WaitFailed`: a modal "the debugger lost the program: <error>" with `r relaunch`, `q quit`; the terminal is never left broken |
 | Output dropped | `… 12.4 KB dropped` row in Output (from `OutputDropped`) |
 | Value unavailable | `<optimized out>` / `<unavailable: …>` in the dim role with the reason text |

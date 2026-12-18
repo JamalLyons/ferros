@@ -6,7 +6,8 @@
 //! and leaves the controller's events queued, so the driver's pump still turns them into
 //! updates. Its answer is rendered with the REPL's plain-text renderer
 //! ([`Debugger::text`](crate::repl::Debugger)), so every command prints exactly what the
-//! REPL prints, and becomes one [`Update::Console`].
+//! REPL prints, and becomes one [`Update::Console`]. A failed line carries the REPL's
+//! `error: <message>` and, when its error code has a remedy, the `hint: <remedy>` line.
 //!
 //! Exceptions, as in `ferros rpc`:
 //!
@@ -59,6 +60,7 @@ impl Serve
         };
         let Some(command) = commands::find(name) else {
             console.error = Some(format!("unknown command '{name}' (try 'help')"));
+            console.hint = ErrorCode::UnknownCommand.remedy().map(str::to_owned);
             self.send(Update::Console(console));
             return Vec::new();
         };
@@ -82,6 +84,7 @@ impl Serve
             }
             Err(error) => {
                 console.error = Some(error.to_string());
+                console.hint = error.0.remedy().map(str::to_owned);
                 self.send(Update::Console(console));
                 if let Some(quit) = self.released {
                     // A failed detach that still released the process ends the session.
@@ -181,6 +184,7 @@ impl Serve
             input: None,
             output,
             error: None,
+            hint: None,
         }))
     }
 }

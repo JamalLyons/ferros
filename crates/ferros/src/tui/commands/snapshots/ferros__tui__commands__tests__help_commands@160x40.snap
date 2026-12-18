@@ -30,15 +30,15 @@ expression: screen
 ┃       ┃                                                                                                                                             ┃        │
 ┗━━━━━━━┃Every REPL command works after ':' (:help <command>)                                                                                         ┃────────┘
 ┌ 5 Brea┃Shift-drag selects text while the mouse is on                                                                                                ┃────────┐
-│    id ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛uments a│
-│▶ ●  1  main.rs:206                               1││                                                    ││print         show a local or static, or a field, e│
-│                                                   ││                                                    ││expand_value  expand a value's children by handle  │
-│  catch panic: off                                 ││                                                    ││globals       list the main executable's statics an│
-│                                                   ││                                                    ││mouse         turn mouse capture on or off         │
-│                                                   ││                                                    ││output        show or hide program output's colors │
-│                                                   ││                                                    ││layout        fix the layout class, or follow the t│
+│    id ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Esc closes ┛        │
+│▶ ●  1  main.rs:206                               1││                                                    ││output        show or hide program output's colors │
+│                                                   ││                                                    ││  in the Output pane                               │
+│  catch panic: off                                 ││                                                    ││layout        fix the layout class, or follow the  │
+│                                                   ││                                                    ││  terminal size (auto)                             │
 │                                                   ││                                                    ││expand        open a value in Variables by path and│
-│                                                   ││                                                    ││config        show where the config file is, or rea│
+│                                                   ││                                                    ││  select it                                        │
+│                                                   ││                                                    ││config        show where the config file is, or    │
+│                                                   ││                                                    ││  read it again                                    │
 └───────────────────────────────────────────────────┘└──────────────────────────────────────────── follow ┘└─────────────────────────────────────────── follow ┘
 
  ↑↓ scroll  Esc back out  q quit

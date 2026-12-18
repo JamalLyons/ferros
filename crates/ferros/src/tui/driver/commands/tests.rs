@@ -58,8 +58,10 @@ fn an_unknown_command_and_a_failing_one_answer_with_the_repl_error()
     let (driver, rx) = started(session(&mock()));
     let entry = console(&driver, &rx, "bogus 1");
     assert_eq!(entry.error.as_deref(), Some("unknown command 'bogus' (try 'help')"));
+    assert_eq!(entry.hint.as_deref(), Some("Run `help` to list the commands."));
     let entry = console(&driver, &rx, "status extra");
     assert_eq!(entry.error.as_deref(), Some("'status' takes no arguments"));
+    assert_eq!(entry.hint, None, "invalid_argument has no remedy");
     assert_eq!(entry.output, "");
 
     // A blank line or a comment runs nothing and answers nothing.
@@ -204,4 +206,19 @@ fn detach_releases_the_process_and_ends_the_session()
         .filter(|call| matches!(call.kind(), MockCallKind::Detach | MockCallKind::Kill))
         .count();
     assert_eq!(detaches, 1, "released once");
+}
+
+/// A failing line whose error code has a remedy carries the REPL's `hint:` text, line for
+/// line what the REPL prints after `error:`.
+#[test]
+fn a_failing_command_with_a_remedy_carries_the_repl_hint()
+{
+    let repl = batch(&mock(), &["delete 9"]);
+    assert!(!repl.ok);
+    let (driver, rx) = started(session(&mock()));
+    let entry = console(&driver, &rx, "delete 9");
+    let error = entry.error.expect("delete 9 fails");
+    let hint = entry.hint.expect("breakpoint_not_found has a remedy");
+    assert!(repl.err.contains(&format!("error: {error}\nhint: {hint}\n")), "{}", repl.err);
+    driver.quit().expect("release");
 }

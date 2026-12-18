@@ -28,6 +28,7 @@ impl AppState
             input: None,
             output,
             error: None,
+            hint: None,
         }));
         if self.message.is_none()
             && let Some(banner) = banner

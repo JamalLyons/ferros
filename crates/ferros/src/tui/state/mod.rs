@@ -180,6 +180,17 @@ impl Message
             role: Role::Error,
         }
     }
+
+    /// A failed `:` line's error; with a hint, it points at the Console, which shows it.
+    #[must_use]
+    pub fn command_error(error: &str, hint: bool) -> Self
+    {
+        if hint {
+            Self::error(format_args!("{error}; hint in Console (7)"))
+        } else {
+            Self::error(error)
+        }
+    }
 }
 
 /// What the event loop does after a batch of updates.
@@ -929,9 +940,9 @@ impl AppState
             }
             Update::Console(entry) => {
                 // The Console pane keeps the transcript (`Pane::engine`); an error also goes
-                // to the message line.
+                // to the message line, which points at the Console for its hint.
                 if let Some(error) = entry.error {
-                    self.show_transient(Message::error(error));
+                    self.show_transient(Message::command_error(&error, entry.hint.is_some()));
                     return true;
                 }
                 false

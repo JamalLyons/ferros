@@ -827,7 +827,22 @@ fn command_error(state: &mut AppState, error: &str)
         input: Some("frame 9".to_owned()),
         output: String::new(),
         error: Some(error.to_owned()),
+        hint: None,
     })));
+}
+
+/// An error with a hint names it on the message line; the hint itself is in the Console.
+#[test]
+fn a_command_error_with_a_hint_points_at_the_console()
+{
+    let mut state = stopped();
+    state.update(Msg::Engine(Update::Console(crate::tui::msg::ConsoleText {
+        input: Some("delete 9".to_owned()),
+        output: String::new(),
+        error: Some("no breakpoint 9".to_owned()),
+        hint: Some("Run `breakpoints` to list the breakpoint ids.".to_owned()),
+    })));
+    assert_eq!(state.message, Some(Message::error("no breakpoint 9; hint in Console (7)")));
 }
 
 #[test]
